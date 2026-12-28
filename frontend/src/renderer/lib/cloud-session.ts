@@ -152,6 +152,22 @@ function subscribe(listener: () => void): () => void {
 
 const getSnapshot = () => snapshot;
 
+/** Aborts once `accountId` is no longer the signed-in account, also after the caller unmounts. */
+export function watchSignedInAccount(accountId: string): { signal: AbortSignal; stop: () => void } {
+  const controller = new AbortController();
+  const stop = subscribe(() => {
+    if (snapshot.session?.user.id !== accountId) controller.abort();
+  });
+  return { signal: controller.signal, stop };
+}
+
+async function signOutAccount(account?: string): Promise<boolean> {
+  const startedAt = changes;
+  if ((await aoBridge.cloud.signOut(account)) === false) return false;
+  if (startedAt === changes) publishChange(null);
+  return true;
+}
+
 export function useCloudSession(): UseCloudSessionResult {
   const configured = isCloudSignInConfigured();
   const { session, status } = useSyncExternalStore(subscribe, getSnapshot);
@@ -164,16 +180,7 @@ export function useCloudSession(): UseCloudSessionResult {
     void aoBridge.cloud.signIn();
   };
 
-  const signOut = async () => {
-    if ((await aoBridge.cloud.signOut()) === false) return;
-    publishChange(null);
-  };
-
-  const signOutAccount = async (account: string) => {
-    if ((await aoBridge.cloud.signOut(account)) === false) return false;
-    publishChange(null);
-    return true;
-  };
+  const signOut = async () => { await signOutAccount(); };
 
   return { configured, session, status, signIn, signOut, signOutAccount };
 }

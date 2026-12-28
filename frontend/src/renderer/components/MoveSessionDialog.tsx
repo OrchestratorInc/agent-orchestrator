@@ -4,6 +4,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
+import { useMoveProgress, type MoveProgressText } from "../hooks/useMoveProgress";
 import { MOVE_STEPS, planRefused, useSessionMove } from "../hooks/useSessionMove";
 
 export { moveNeedsPlan } from "../hooks/useSessionMove";
@@ -18,11 +19,11 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
 import { artifactDownloader } from "../lib/move-artifacts";
-import { CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, localHarness, MoveError, moveLeftSessionAsItWas, moveSessionHere, stepsReaching, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
+import { CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, localHarness, MOVE_LOOSE_FILES, MoveError, moveLeftSessionAsItWas, moveSessionHere, stepsReaching, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { gitHubFullName, gitHubRepositoryNameFromFolder } from "../lib/cloud-project-repos";
 import { repoKey } from "../lib/repo-key";
-import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
+import { gitRefusalText, moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
@@ -43,7 +44,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { MoveCloudAccess, useMoveSignIn } from "./MoveCloudAccess";
 import { MoveIllustration } from "./MoveIllustration";
 
-/** The session the Move to AO Cloud dialog is open for, mounted once in the shell. */
+/** The session the Move to AO Cloud dialog is open for, mounted once, beside the shell. */
 export function MoveSessionDialog() {
 	const session = useUiStore((state) => state.moveSessionTarget);
 	const close = useUiStore((state) => state.closeMoveSession);
@@ -66,7 +67,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, accessRepos, needsPlan, repoName, repoNames, renamedFolders, project, newProject, branch, target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript } = move;
+	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, checkAgain, access, accessRepos, needsPlan, repoName, repoNames, renamedFolders, project, newProject, branch, target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, progress, carriesTranscript } = move;
 	const offering = useCloudOffering();
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const choosePlan = () => {
@@ -183,6 +184,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 							finished={Boolean(result)}
 							lastFailed={Boolean(result?.completeError)}
 							artifactsProgress={artifactsProgress}
+							progress={progress}
 							label={(candidate) =>
 								candidate === "project"
 									? t("move.step.project", { repo: repoName })
@@ -247,6 +249,10 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 										{error ? t("move.retry") : t("move.submit")}
 									</Button>
 								</>
+							) : checkAgain ? (
+								<Button type="button" variant="primary" onClick={checkAgain}>
+									{t("move.retry")}
+								</Button>
 							) : null}
 						</>
 					)}
@@ -350,7 +356,26 @@ function UncommittedList({ changes }: { changes: { path: string; status: keyof t
 		</>
 	);
 }
-
+/** The files a move to this computer leaves behind, to be deleted with the Cloud session. */
+function LooseFileList({ files }: { files?: { total: number; paths: string[] } }) {
+	const { t } = useTranslation();
+	if (!files) return null;
+	const more = files.total - files.paths.length;
+	return (
+		<>
+			<p className="text-sm text-warning">{t("moveHere.looseFiles", { count: files.total })}</p>
+			<ul
+				className="settings-thin-scrollbar flex max-h-40 flex-col gap-0.5 overflow-y-auto font-mono text-xs text-muted-foreground"
+				aria-label={t("moveHere.looseFiles", { count: files.total })}
+			>
+				{files.paths.map((path) => (
+					<li key={path} className="break-all">{path}</li>
+				))}
+				{more > 0 ? <li>{t("bots.repoSetup.more", { count: more })}</li> : null}
+			</ul>
+		</>
+	);
+}
 
 /** The move's four steps; finished is set once the session runs at its destination. */
 /** A few file names for a notice, and that there are more. */
@@ -358,13 +383,14 @@ function nameFiles(paths: readonly string[]): string {
 	return paths.slice(0, 5).join(", ") + (paths.length > 5 ? ", …" : "");
 }
 
-function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, artifactsProgress, label }: {
+function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, artifactsProgress, progress, label }: {
 	steps?: MoveStep[];
 	step: MoveStep;
 	error?: Error;
 	finished: boolean;
 	lastFailed: boolean;
 	artifactsProgress?: { doneBytes: number; totalBytes: number };
+	progress?: MoveProgressText;
 	label: (step: MoveStep) => string;
 }) {
 	const { t } = useTranslation();
@@ -381,22 +407,30 @@ function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, artifa
 			{steps.map((candidate) => {
 				const state = stepState(candidate);
 				return (
-					<li key={candidate} className="flex items-center gap-2.5 text-sm">
-						{state === "done" ? (
-							<Check className="size-icon-sm text-success" aria-hidden="true" />
-						) : state === "running" ? (
-							<Loader2 className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" />
-						) : state === "failed" ? (
-							<CircleAlert className="size-icon-sm text-destructive" aria-hidden="true" />
-						) : (
-							<span className="size-icon-sm" aria-hidden="true" />
-						)}
-						<span className={state === "pending" ? "text-settings-muted" : "text-settings-label"}>{label(candidate)}</span>
-						{candidate === "artifacts" && state === "running" && artifactsProgress?.totalBytes ? (
-							// Read out once per step, not at every chunk.
-							<span aria-live="off" className="text-settings-muted tabular-nums">
-								{t("move.artifactsProgress", { done: formatBytes(artifactsProgress.doneBytes), total: formatBytes(artifactsProgress.totalBytes) })}
-							</span>
+					<li key={candidate} className="text-sm">
+						<div className="flex items-center gap-2.5">
+							{state === "done" ? (
+								<Check className="size-icon-sm text-success" aria-hidden="true" />
+							) : state === "running" ? (
+								<Loader2 className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" />
+							) : state === "failed" ? (
+								<CircleAlert className="size-icon-sm text-destructive" aria-hidden="true" />
+							) : (
+								<span className="size-icon-sm" aria-hidden="true" />
+							)}
+							<span className={state === "pending" ? "text-settings-muted" : "text-settings-label"}>{label(candidate)}</span>
+							{candidate === "artifacts" && state === "running" && artifactsProgress?.totalBytes ? (
+								// Read out once per step, not at every chunk.
+								<span aria-live="off" className="text-settings-muted tabular-nums">
+									{t("move.artifactsProgress", { done: formatBytes(artifactsProgress.doneBytes), total: formatBytes(artifactsProgress.totalBytes) })}
+								</span>
+							) : null}
+						</div>
+						{state === "running" && progress ? (
+							<>
+								<span className="sr-only">{progress.announced}</span>
+								<p aria-live="off" className="pl-6 text-control break-words text-settings-muted tabular-nums" data-testid="move-progress">{progress.text}</p>
+							</>
 						) : null}
 					</li>
 				);
@@ -448,13 +482,22 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	const cloned = useRef<string | undefined>(savedHere?.projectId);
 	// The folder the New project flow last cloned into, as it defaults to.
 	const cloneParent = useRef(window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY) || "~/ao/projects").current;
+	const progress = useMoveProgress(moveId, moving && (step === "clone" || step === "import"));
+	// Try again moves what the person confirmed, whatever the preview says by then.
+	const confirmed = useRef<{ input: Parameters<typeof moveSessionHere>[0]; projectName: string }>(undefined);
 
 	const cloudProject = cloudProjects.data?.find((project) => project.id === session.workspaceId);
 	const repositoryUrl = cloudProject?.repositoryUrl ?? "";
 	const carriesRepositories = offering.features.includes(CLOUD_REPOSITORIES_FEATURE);
+	const previewKey = ["move-here-preview", orgId, session.id, carriesRepositories];
+	const readPreviewAgain = () => void queryClient.resetQueries({ queryKey: previewKey });
+	const checkAgain = () => {
+		readPreviewAgain();
+		void queryClient.resetQueries({ queryKey: ["move-here-targets"] });
+	};
 	const preview = useQuery({
-		queryKey: ["move-here-preview", orgId, session.id, carriesRepositories],
-		queryFn: () => cloudClient!.previewSessionMove(orgId, session.id, carriesRepositories ? { repositories: true } : undefined).catch((error: unknown) => {
+		queryKey: previewKey,
+		queryFn: () => cloudClient!.previewSessionMove(orgId, session.id, { looseFiles: true, ...(carriesRepositories ? { repositories: true } : {}) }).catch((error: unknown) => {
 			throw withMoveStateText(error);
 		}),
 		enabled: Boolean(cloudClient),
@@ -512,18 +555,47 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 								: // Finishing an earlier move replays it here; its own session may hold the branch.
 									savedHere
 									? undefined
-									: target?.refusal?.message;
-	// Try again moves into the project the first attempt chose or cloned, so it needs neither.
-	const ready = !loading && !unavailable && (step !== undefined || savedHere !== undefined || target !== undefined || cloneInto !== undefined);
+									: target?.refusal && gitRefusalText(target.refusal.code, target.refusal.message);
+	const ready = step !== undefined ? Boolean(cloudClient) : !loading && !unavailable && (savedHere !== undefined || target !== undefined || cloneInto !== undefined);
+	const checkFailed = step === undefined && !loading && Boolean(preview.error || (unavailable && (targets.error || target?.refusal)));
 	const changes = (preview.data?.changes ?? []).map((change) => (change.repository ? { ...change, path: `${change.repository}/${change.path}` } : change));
+	const looseFiles = preview.data?.looseFiles;
 	const transcript = ["claude-code", "codex", "opencode", "cursor"].includes(session.provider) ? preview.data?.transcript : undefined;
 
 	const start = async () => {
 		if (!ready || !cloudClient) return;
-		const projectId = cloned.current ?? target?.projectId;
 		if (step === undefined) {
+			const picked = chosen && !importUnsettled.current ? target?.projectId : undefined;
+			const projectId = picked ?? cloned.current ?? target?.projectId;
+			confirmed.current = {
+				projectName: target?.name ?? cloneName,
+				input: {
+					orgId,
+					cloudSessionId: session.id,
+					...(projectId ? { projectId } : { clone: {
+						remoteUrl: several ? repositories[0].url : repositoryUrl, destinationParent: cloneParent, repoKey: repo,
+						...(several ? { workspace: { name: cloneName, remoteUrls: repositories.slice(1).map((candidate) => candidate.url) } } : {}),
+					} }),
+					...(several ? { repositories: true } : {}),
+					...(looseFiles?.id ? { looseFilesId: looseFiles.id } : {}),
+					moveId,
+					cloudKeepsArtifacts: false,
+					...(branch ? { branch } : {}),
+					settings: {
+						autoReview: session.autoReviewEnabled ?? false,
+						terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind !== "orchestrator"),
+						autoInjectReview: session.autoInjectReview ?? false,
+						autoInjectCI: session.autoInjectCI ?? false,
+					},
+				},
+			};
 			setSteps([...(projectId ? [] : ["clone" as const]), ...STEPS.flatMap((item) => (item === "import" && preview.data?.artifacts?.files ? ["artifacts" as const, item] : [item]))]);
 		}
+		const agreed = confirmed.current;
+		if (!agreed) return;
+		// Cloud may have these only since the person confirmed.
+		agreed.input.expectTranscript ||= Boolean(preview.data?.transcript);
+		agreed.input.cloudKeepsArtifacts ||= offering.artifacts || Boolean(preview.data?.artifacts);
 		setArtifactsProgress(undefined);
 		setError(undefined);
 		setResult(undefined);
@@ -537,25 +609,9 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 		try {
 			const moved = await moveSessionHere(
 				{
-					orgId,
-					cloudSessionId: session.id,
-					...(projectId ? { projectId } : { clone: {
-						remoteUrl: several ? repositories[0].url : repositoryUrl, destinationParent: cloneParent, repoKey: repo,
-						...(several ? { workspace: { name: cloneName, remoteUrls: repositories.slice(1).map((candidate) => candidate.url) } } : {}),
-					} }),
-					...(several ? { repositories: true } : {}),
-					moveId,
-					expectTranscript: Boolean(preview.data?.transcript),
-					cloudKeepsArtifacts: offering.artifacts || Boolean(preview.data?.artifacts),
+					...agreed.input,
 					...(exportMove.current ? { exportMoveId: exportMove.current } : {}),
-					...(branch ? { branch } : {}),
 					...(importUnsettled.current ? { importUnsettled: true } : {}),
-					settings: {
-						autoReview: session.autoReviewEnabled ?? false,
-						terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind !== "orchestrator"),
-						autoInjectReview: session.autoInjectReview ?? false,
-						autoInjectCI: session.autoInjectCI ?? false,
-					},
 				},
 				{
 					daemon: clientForSessionHost(LOCAL_HOST),
@@ -567,12 +623,14 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 					downloadArtifacts: artifactDownloader({ baseUrl: cloudBaseUrl, orgId, account: userId, sessionId: session.id, moveId, onProgress: setArtifactsProgress }),
 					onCloned: (id) => {
 						cloned.current = id;
+						agreed.input.projectId = id;
 					},
 					// Saved before the request goes out, so a crash or reload while it
 					// runs still reopens as unsettled. A definitive answer clears it.
 					onImport: (projectId) => keep({ projectId, importUnsettled: true }),
 					onImportUnsettled: () => {
 						importUnsettled.current = true;
+						cloned.current = useUnsettledMoveHereStore.getState().moves[hereKey]?.projectId ?? cloned.current;
 						keep({ importUnsettled: true });
 					},
 					onExportMove: (id) => {
@@ -596,7 +654,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			}
 			onClose();
 			navigateToSession(moved.projectId, moved.sessionId);
-			const body = [t("moveHere.doneBody", { title: session.title, project: target?.name ?? cloneName }), ...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
+			const body = [t("moveHere.doneBody", { title: session.title, project: agreed.projectName }), ...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
 				...(moved.artifactsLeft ? [t("moveHere.artifactsLeft", { count: moved.artifactsLeft.files, size: formatBytes(moved.artifactsLeft.bytes) }), nameFiles(moved.artifactsLeft.paths ?? [])] : []),
 				...(moved.artifactsUnconfirmed ? [t("moveHere.artifactsUnconfirmed")] : []),
 				...(moved.artifactsUnlisted ? [t("moveHere.artifactsUnlisted")] : []),
@@ -609,6 +667,11 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			const unsettled = failure instanceof MoveError && (failure.step === "import" || failure.step === "export") && failure.followUp !== undefined;
 			if (!unsettled) useUnsettledMoveHereStore.getState().set(hereKey, undefined);
 			setExportRunning(false);
+			if (failure instanceof MoveError && failure.code === MOVE_LOOSE_FILES) {
+				readPreviewAgain();
+				if (cloned.current) setChosen((current) => current ?? cloned.current);
+				setStep(undefined);
+			}
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
 		} finally {
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(LOCAL_HOST) });
@@ -713,13 +776,17 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 								{unavailable ? (
 									<p className="text-sm text-settings-muted">{unavailable}</p>
 								) : savedHere ? (
-									<p className="text-sm text-settings-muted">{t("moveHere.finishEarlier")}</p>
+									<>
+										<p className="text-sm text-settings-muted">{t("moveHere.finishEarlier")}</p>
+										<LooseFileList files={looseFiles} />
+									</>
 								) : (
 									<>
 										<UncommittedList changes={changes} />
 										<p className="text-sm text-settings-muted">
 											{changes.length > 0 ? t(several ? "moveHere.consequenceSeveral" : "moveHere.consequence", { branch }) : t("moveHere.consequenceClean", { branch })}
 										</p>
+										<LooseFileList files={looseFiles} />
 									</>
 								)}
 							</>
@@ -732,6 +799,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 							finished={Boolean(result)}
 							lastFailed={Boolean(result?.deleteError)}
 							artifactsProgress={artifactsProgress}
+							progress={progress}
 							label={(candidate) =>
 								candidate === "export"
 									? t("move.step.export", { branch })
@@ -791,8 +859,8 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 							<Button type="button" variant="secondary" onClick={onClose} disabled={moving}>
 								{t("confirm.cancel")}
 							</Button>
-							<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!ready}>
-								{error ? t("move.retry") : t("moveHere.submit")}
+							<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => (checkFailed ? checkAgain() : void start())} disabled={!ready && !checkFailed}>
+								{error || checkFailed ? t("move.retry") : t("moveHere.submit")}
 							</Button>
 						</>
 					)}

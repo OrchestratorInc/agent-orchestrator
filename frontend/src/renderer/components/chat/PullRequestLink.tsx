@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Check, CircleDashed, X } from "@/components/app-icons";
 import { useLinkPreview } from "../../hooks/useLinkPreview";
-import { usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
+import { usePullRequestCardPreview, usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { isPullRequestLink } from "../../lib/link-preload";
 import { formatRelativeTime } from "../../lib/usage-format";
@@ -159,7 +159,7 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
  * shows the page's own preview, as any other web link does.
  */
 export function PullRequestHoverCard({ url, onBrowserOpen }: { url: string; onBrowserOpen?: (url: string) => void }) {
-	const query = usePullRequestPreview(url, true);
+	const query = usePullRequestCardPreview(url);
 	const unreadable = !query.data && query.isError;
 	const pageQuery = useLinkPreview(url, unreadable);
 	if (unreadable) return <LinkPreviewHoverCard url={url} query={pageQuery} onBrowserOpen={onBrowserOpen} />;

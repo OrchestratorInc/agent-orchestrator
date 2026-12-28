@@ -3,6 +3,7 @@ import { attentionZone as presentationAttentionZone } from "../lib/session-prese
 import {
 	AGENT_OPTIONS,
 	agentLabel,
+	otherOpenCode,
 	toKanbanColumn,
 	toSessionActivity,
 	toSessionStatus,
@@ -272,6 +273,8 @@ export type WorkspaceSession = {
 	/** ISO timestamp of human direction or deliberate same-project orchestrator direction. */
 	lastInteractionAt?: string;
 	replyAt?: string;
+	/** The reply position any of the person's devices last read up to. */
+	readAt?: string;
 	unread?: boolean;
 	/** One plain line of the newest transcript text: the agent's latest reply, or the prompt before one. */
 	latestMessage?: string;
@@ -523,6 +526,11 @@ export function sessionDeliverables(session: WorkspaceSession): Deliverable<Sess
 
 export function isOrchestratorSession(session: Pick<WorkspaceSession, "id" | "kind">): boolean {
 	return session.kind === "orchestrator" || session.id.endsWith("-orchestrator");
+}
+
+/** An orchestrator in Orchestrator V2 works out of sight: nothing says it is working, only that it is typing in its chat. */
+export function worksOutOfSight(session: Pick<WorkspaceSession, "id" | "kind" | "cloud">, v2: boolean): boolean {
+	return isOrchestratorSession(session) && (session.cloud ? session.cloud.orchestratorV2 === true : v2);
 }
 
 /**
@@ -794,7 +802,7 @@ export function orchestratorAgentSettingChanged(
 ): boolean {
 	const configured = workspace.orchestratorAgent;
 	if (!orchestrator?.roleAgent || !configured) return false;
-	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured;
+	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured && otherOpenCode(orchestrator.provider) !== configured;
 }
 
 export type OrchestratorHealth =

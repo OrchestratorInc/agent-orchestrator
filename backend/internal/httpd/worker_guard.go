@@ -28,6 +28,7 @@ var orchestratorOnlyRoutes = map[string]string{
 	"POST /api/v1/sessions/{sessionId}/follow-ups":                     "ao follow-up",
 	"POST /api/v1/sessions/{sessionId}/follow-ups/{followUpId}/cancel": "ao follow-up cancel",
 	"POST /api/v1/projects/{id}/routines/{routineId}/pause":            "ao orchestrator routine pause",
+	"POST /api/v1/projects/{id}/follow-ups/{followUpId}/cancel":        "canceling a follow-up",
 	"POST /api/v1/projects/{id}/orchestrator/ensure-chat":              "starting the orchestrator chat",
 }
 
@@ -40,6 +41,7 @@ var projectAdminRoutes = map[string]string{
 	"POST /api/v1/projects/clone":                "cloning a project",
 	"POST /api/v1/projects/clone/prepare":        "cloning a project",
 	"POST /api/v1/projects/clone/prepare/stream": "cloning a project",
+	"POST /api/v1/sessions/move/clone":           "cloning a project",
 	"POST /api/v1/projects/initialize":           "creating a project",
 	"DELETE /api/v1/projects/{id}":               "ao project rm",
 	"POST /api/v1/projects/{id}/move":            "moving a project",

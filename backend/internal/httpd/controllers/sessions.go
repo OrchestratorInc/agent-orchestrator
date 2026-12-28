@@ -48,6 +48,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 const (
@@ -63,7 +64,7 @@ const (
 	// (uploadAttachment) and named by its uploadId, which costs a few bytes here;
 	// clients inline only small files. The count cap stays: it bounds how many
 	// files one message names, not how big they are.
-	maxAttachments = 8
+	maxAttachments = messagefiles.MaxFiles
 	// maxInlineAttachmentsBytes is the decoded total one body may inline.
 	maxInlineAttachmentsBytes = 100 << 20
 	// maxSpawnBodyBytes bounds the raw request body before it is decoded, so an
@@ -531,11 +532,32 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_ISOLATION", "isolation must be \"shared\" or \"worktree\", and is for a subagent only", nil)
 		return
 	}
+	if in.BrowserTemporary && c.AgentBrowser != nil {
+		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "TEMPORARY_BROWSER_UNSUPPORTED", "This computer has one browser that all its sessions share, so a session cannot start in a temporary browser", nil)
+		return
+	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
 	if attachErr != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)
 		return
 	}
+	files, space, ok := receiveMessageFiles(w, r, c.Attachments, in.ClientRequestID, len(attachments) > 0 || in.Kind == domain.KindSubagent)
+	if !ok {
+		return
+	}
+	var retainSpace func() func()
+	if space != nil {
+		retainSpace = space.retain
+		defer space.done()
+		// Even an async spawn takes its canonical links before returning.
+		// A refused or replayed request has no use for its pending uploads.
+		defer func() {
+			for _, file := range files {
+				c.Attachments.DiscardUpload(context.WithoutCancel(r.Context()), file.Upload)
+			}
+		}()
+	}
+	attachments = append(attachments, files...)
 	requestHash := ""
 	if in.ClientRequestID != "" {
 		keyless := in
@@ -549,7 +571,7 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, Walled: origin != nil && origin.Walled, CloudOrigin: origin})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, RetainAttachmentSpace: retainSpace, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, Walled: origin != nil && origin.Walled, CloudOrigin: origin, BrowserTemporary: in.BrowserTemporary})
 	if errors.Is(err, ports.ErrWalledUnsupported) {
 		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "WALLED_UNSUPPORTED", ports.ErrWalledUnsupported.Error(), nil)
 		return
@@ -565,7 +587,7 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 	if origin != nil && sess.CloudOrigin != nil && c.Notify != nil {
 		name := cmp.Or(sess.DisplayName, string(sess.ID))
 		_ = c.Notify(r.Context(), ports.NotificationIntent{Type: domain.NotificationOrchestratorMessage, SessionID: sess.ID, ProjectID: sess.ProjectID,
-			SourceKey: "cloud_spawn:" + string(sess.ID), SessionDisplayName: name, Title: fmt.Sprintf("A Cloud agent started %s in %s", name, cmp.Or(origin.ProjectName, "Cloud"))})
+			SourceKey: "cloud_spawn:" + string(sess.ID), SessionDisplayName: name, Title: fmt.Sprintf("%s started %s from Cloud", origin.Name, name)})
 	}
 	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes})
 }
@@ -720,13 +742,22 @@ func (c *SessionsController) uploadAttachment(w http.ResponseWriter, r *http.Req
 // idleDeadlineReader pushes the connection's read deadline out before every
 // read, so an upload fails only when its client stops sending.
 type idleDeadlineReader struct {
-	rc   *http.ResponseController
-	body io.Reader
-	idle time.Duration
+	rc    *http.ResponseController
+	body  io.Reader
+	idle  time.Duration
+	until time.Time
 }
 
 func (r idleDeadlineReader) Read(p []byte) (int, error) {
-	_ = r.rc.SetReadDeadline(time.Now().Add(r.idle))
+	now := time.Now()
+	deadline := now.Add(r.idle)
+	if !r.until.IsZero() && r.until.Before(deadline) {
+		if !now.Before(r.until) {
+			return 0, context.DeadlineExceeded
+		}
+		deadline = r.until
+	}
+	_ = r.rc.SetReadDeadline(deadline)
 	return r.body.Read(p)
 }
 
@@ -2800,12 +2831,20 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		}
 		attachment = &decoded
 	}
+	images, release, ok := c.stageMessageFiles(w, r, in.ClientMessageID, attachment != nil, &in.Message)
+	if !ok {
+		return
+	}
+	if release != nil {
+		defer release()
+	}
 	message := domain.SanitizeControlChars(in.Message)
 	name := senderName(r, in.SenderName, in.SenderSessionID)
+	host := senderHost(r, in.SenderHost, in.SenderSessionID)
 	var err error
 	var delivery ports.MessageDeliveryState
-	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
-		options := ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name}
+	if in.ClientMessageID != "" || in.UserAuthored || in.SenderSessionID != "" || name != "" || host.HostID != "" {
+		options := ports.MessageDeliveryOptions{ClientMessageID: in.ClientMessageID, Content: images, AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, SenderHost: host}
 		switch sender := c.Svc.(type) {
 		case sessionMessageDeliveryStateSender:
 			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
@@ -2818,7 +2857,7 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
-	if errors.Is(err, chatsvc.ErrControllerHandoff) {
+	if errors.Is(err, chatsvc.ErrControllerHandoff) || errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_INTERFACE_TRANSITION",
 			"the session is switching agents or interfaces; send again after the handoff completes", nil)
 		return
@@ -2950,7 +2989,9 @@ func clientRequestFingerprint(route string, request any, attachments []ports.Spa
 		_, _ = h.Write(attachment.Data)
 		// An upload is named, not hashed: its id is unique to its bytes, and a
 		// retry of the same request names the same upload.
-		if attachment.Upload != "" {
+		if attachment.Fingerprint != "" {
+			_, _ = fmt.Fprintf(h, "file:%s:", attachment.Fingerprint)
+		} else if attachment.Upload != "" {
 			_, _ = fmt.Fprintf(h, "upload:%d:%s:", len(attachment.Upload), attachment.Upload)
 		}
 	}

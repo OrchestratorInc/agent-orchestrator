@@ -8,6 +8,7 @@ package gen
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -267,7 +268,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE id = ?
 `
 
@@ -364,6 +365,7 @@ type GetSessionRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -462,6 +464,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.EngagedAt,
 		&i.StartedByUser,
 		&i.CloudOrigin,
+		&i.BrowserTemporary,
 	)
 	return i, err
 }
@@ -486,7 +489,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -583,6 +586,7 @@ type GetSessionByAutomationRunIDRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -681,6 +685,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.EngagedAt,
 		&i.StartedByUser,
 		&i.CloudOrigin,
+		&i.BrowserTemporary,
 	)
 	return i, err
 }
@@ -713,7 +718,7 @@ INSERT INTO sessions (
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
     client_request_id, client_request_hash, import_source, display_name_explicit, role_agent,
-    parent_session_id, workspace_layout, started_by_user, cloud_origin
+    parent_session_id, workspace_layout, started_by_user, cloud_origin, browser_temporary
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -721,7 +726,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -796,6 +801,7 @@ type InsertSessionParams struct {
 	WorkspaceLayout                  string
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -870,6 +876,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.WorkspaceLayout,
 		arg.StartedByUser,
 		arg.CloudOrigin,
+		arg.BrowserTemporary,
 	)
 	return err
 }
@@ -894,7 +901,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions ORDER BY project_id, num
 `
 
@@ -991,6 +998,7 @@ type ListAllSessionsRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -1095,6 +1103,7 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.EngagedAt,
 			&i.StartedByUser,
 			&i.CloudOrigin,
+			&i.BrowserTemporary,
 		); err != nil {
 			return nil, err
 		}
@@ -1142,6 +1151,52 @@ func (q *Queries) ListChatHibernationCandidates(ctx context.Context) ([]domain.S
 	return items, nil
 }
 
+const listHarnessSessionUsage = `-- name: ListHarnessSessionUsage :many
+SELECT harness, COUNT(*) AS session_count, CAST(MAX(created_at) AS TEXT) AS last_used_at
+FROM sessions
+WHERE harness IN (/*SLICE:harnesses*/?)
+GROUP BY harness
+`
+
+type ListHarnessSessionUsageRow struct {
+	Harness      domain.AgentHarness
+	SessionCount int64
+	LastUsedAt   string
+}
+
+func (q *Queries) ListHarnessSessionUsage(ctx context.Context, harnesses []domain.AgentHarness) ([]ListHarnessSessionUsageRow, error) {
+	query := listHarnessSessionUsage
+	var queryParams []interface{}
+	if len(harnesses) > 0 {
+		for _, v := range harnesses {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:harnesses*/?", strings.Repeat(",?", len(harnesses))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:harnesses*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListHarnessSessionUsageRow{}
+	for rows.Next() {
+		var i ListHarnessSessionUsageRow
+		if err := rows.Scan(&i.Harness, &i.SessionCount, &i.LastUsedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveSessions = `-- name: ListLiveSessions :many
 SELECT id, project_id, num, issue_id, kind, harness,
     activity_state, activity_last_at, is_terminated, branch, workspace_path,
@@ -1162,7 +1217,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE is_terminated = 0 ORDER BY +project_id, num
 `
 
@@ -1259,6 +1314,7 @@ type ListLiveSessionsRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 // The unary + keeps SQLite on the live-row index; ordering by the project index reads every archived row.
@@ -1364,6 +1420,7 @@ func (q *Queries) ListLiveSessions(ctx context.Context) ([]ListLiveSessionsRow, 
 			&i.EngagedAt,
 			&i.StartedByUser,
 			&i.CloudOrigin,
+			&i.BrowserTemporary,
 		); err != nil {
 			return nil, err
 		}
@@ -1568,7 +1625,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
-    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1665,6 +1722,7 @@ type ListSessionsByProjectRow struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1769,6 +1827,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.EngagedAt,
 			&i.StartedByUser,
 			&i.CloudOrigin,
+			&i.BrowserTemporary,
 		); err != nil {
 			return nil, err
 		}
@@ -1963,6 +2022,40 @@ func (q *Queries) MarkSessionMoved(ctx context.Context, arg MarkSessionMovedPara
 		arg.UpdatedAt,
 		arg.ID,
 		arg.MoveStarted,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const moveSessionHarness = `-- name: MoveSessionHarness :execrows
+UPDATE sessions SET
+    harness = ?1,
+    provider_conversation_id = ?2
+WHERE id = ?3
+  AND harness = ?4
+  AND agent_session_id = ?5
+  AND provider_conversation_id = ?6
+`
+
+type MoveSessionHarnessParams struct {
+	Harness                        domain.AgentHarness
+	ProviderConversationID         string
+	ID                             domain.SessionID
+	ExpectedHarness                domain.AgentHarness
+	ExpectedAgentSessionID         string
+	ExpectedProviderConversationID string
+}
+
+func (q *Queries) MoveSessionHarness(ctx context.Context, arg MoveSessionHarnessParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, moveSessionHarness,
+		arg.Harness,
+		arg.ProviderConversationID,
+		arg.ID,
+		arg.ExpectedHarness,
+		arg.ExpectedAgentSessionID,
+		arg.ExpectedProviderConversationID,
 	)
 	if err != nil {
 		return 0, err

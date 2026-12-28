@@ -9,6 +9,7 @@ import { useCloud } from "../lib/cloud/CloudProvider";
 import { isCloudHost } from "../lib/cloud/mapping";
 import { hostedProjectKey, hostedProjectSections, hostedRowKey, sessionHostId } from "../lib/hostedRows";
 import { carryShare, forgetSharedFiles, handOnShare, takeCarriedShare, takeIncomingShare, type IncomingShare } from "../lib/incomingShare";
+import { useOrchestratorNames } from "../lib/orchestrator/useOrchestratorPresentation";
 import { cloudLastReply, sendCloudShare } from "../lib/share/sendCloudShare";
 import { sendShare, type ShareSendMemo } from "../lib/share/sendShare";
 import { ShareSheet, shareContextLoader, targetProjectId, targetSessionId, type ShareTarget } from "../lib/share/ShareSheet";
@@ -114,7 +115,8 @@ export default function ShareScreen() {
 		const hosts = cloudEnvironment ? [...hostStates, cloudEnvironment] : hostStates;
 		return hosts.length ? hostedProjectSections(hosts).flatMap((section) => section.data).filter(shareableOrchestrator) : [];
 	}, [cloudEnvironment, hostStates]);
-	const projectNames = useMemo(() => new Map(allProjects.map((project) => [hostedProjectKey(project), project.name])), [allProjects]);
+	const nameOf = useOrchestratorNames();
+	const projectNames = useMemo(() => new Map(allProjects.map((project) => [hostedProjectKey(project), nameOf(project)])), [allProjects, nameOf]);
 	const projectNameFor = useCallback((session: DashboardSession) => {
 		const hostId = sessionHostId(session);
 		return session.projectId ? projectNames.get(hostId ? hostedRowKey(hostId, session.projectId) : session.projectId) ?? session.projectId : "Standalone";

@@ -14,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // maxDisplayNameLen caps the sidebar label set by `--name`. Mirrored by the
@@ -21,27 +23,30 @@ import (
 const maxDisplayNameLen = 100
 
 type spawnOptions struct {
-	project         string
-	standalone      bool
-	harness         string
-	kind            string
-	mode            string
-	branch          string
-	baseBranch      string
-	prompt          string
-	issue           string
-	name            string
-	model           string
-	output          string
-	effort          string
-	permission      string
-	account         string
-	claimPR         string
-	noTakeover      bool
-	review          bool
-	skipAgentCheck  bool
-	json            bool
-	trackerProvider string
+	files            []string
+	clientMessageID  string
+	project          string
+	standalone       bool
+	harness          string
+	kind             string
+	mode             string
+	branch           string
+	baseBranch       string
+	prompt           string
+	issue            string
+	name             string
+	model            string
+	output           string
+	effort           string
+	permission       string
+	account          string
+	claimPR          string
+	noTakeover       bool
+	review           bool
+	skipAgentCheck   bool
+	temporaryBrowser bool
+	json             bool
+	trackerProvider  string
 	// removedRepo catches the removed --repo flag, so using it is a clear
 	// usage error rather than an unknown flag.
 	removedRepo []string
@@ -50,9 +55,11 @@ type spawnOptions struct {
 // spawnRequest mirrors the daemon's SpawnSessionRequest body for
 // POST /api/v1/sessions. The CLI keeps its own copy so it need not import httpd.
 type spawnRequest struct {
+	ClientRequestID     string `json:"clientRequestId,omitempty"`
 	ProjectID           string `json:"projectId,omitempty"`
 	IssueID             string `json:"issueId,omitempty"`
 	ParentSessionID     string `json:"parentSessionId,omitempty"`
+	SenderSessionID     string `json:"senderSessionId,omitempty"`
 	TrackerProvider     string `json:"trackerProvider,omitempty"`
 	Kind                string `json:"kind,omitempty"`
 	Mode                string `json:"mode,omitempty"`
@@ -68,6 +75,7 @@ type spawnRequest struct {
 	DisplayName         string `json:"displayName"`
 	DisplayNameExplicit bool   `json:"displayNameExplicit,omitempty"`
 	TerminateOnPRMerge  *bool  `json:"terminateOnPrMerge,omitempty"`
+	BrowserTemporary    bool   `json:"browserTemporary,omitempty"`
 	// Async publishes a Chat session as starting, with its prompt queued, before
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
@@ -75,6 +83,10 @@ type spawnRequest struct {
 }
 
 type spawnedSession struct {
+	Harness        string `json:"harness,omitempty"`
+	Model          string `json:"model,omitempty"`
+	ModelPending   bool   `json:"modelPending,omitempty"`
+	Effort         string `json:"effort,omitempty"`
 	ID             string `json:"id"`
 	URL            string `json:"url,omitempty"`
 	Status         string `json:"status"`
@@ -108,6 +120,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			if opts.review && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--review requires --claim-pr")}
+			}
+			if opts.review && ctx.host != "" {
+				return usageError{fmt.Errorf("--host doesn't take --review")}
 			}
 			name := strings.TrimSpace(opts.name)
 			if name == "" {
@@ -166,6 +181,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				opts.project = project.ID
 			}
 
+			namedHarness := strings.TrimSpace(opts.harness)
 			opts.harness = resolveSpawnHarness(opts.harness, opts.kind, project)
 
 			if isScratchProject(project) {
@@ -180,10 +196,13 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 
-			if !opts.skipAgentCheck && opts.harness != "" {
+			if !opts.skipAgentCheck && !ctx.dryRun && opts.harness != "" {
 				if err := ctx.preflightSpawnAgentAuth(cmd.Context(), cmd, opts.harness); err != nil {
 					return err
 				}
+			}
+			if namedHarness == "" && domain.OtherOpenCode(domain.AgentHarness(opts.harness)) != "" {
+				opts.harness = ""
 			}
 			claimRef := ""
 			if opts.claimPR != "" {
@@ -192,10 +211,14 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 			}
-			req := spawnRequest{
+			if opts.clientMessageID != "" && len(opts.files) == 0 {
+				return usageError{errors.New("--client-message-id requires --attach")}
+			}
+			req := spawnRequest{ClientRequestID: deliveryHandle(opts.clientMessageID, opts.files),
 				ProjectID:           opts.project,
 				IssueID:             opts.issue,
 				ParentSessionID:     strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
+				SenderSessionID:     ctx.fromSession,
 				TrackerProvider:     opts.trackerProvider,
 				Kind:                opts.kind,
 				Harness:             opts.harness,
@@ -210,10 +233,15 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				RequestedOutput:     opts.output,
 				DisplayName:         name,
 				DisplayNameExplicit: true,
+				BrowserTemporary:    opts.temporaryBrowser,
 				Async:               !opts.standalone,
 			}
+			// A session id names a session on this machine only.
+			if ctx.host != "" {
+				req.SenderSessionID = ""
+			}
 			var res spawnResult
-			if err := ctx.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
+			if err := ctx.postMessage(cmd.Context(), "sessions", req, &res, opts.files, req.ClientRequestID); err != nil {
 				return err
 			}
 			if strings.TrimSpace(res.Session.ID) == "" {
@@ -224,6 +252,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			res.Session = started
+			if !opts.json && namedHarness != "" && started.Harness != "" && started.Harness != namedHarness {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: session %s started on %s instead of the requested %s\n", started.ID, started.Harness, namedHarness)
+			}
 			if opts.review {
 				// A review claim turns every switch off before the claim, so the
 				// claimed PR's CI failures, merge conflicts and review comments
@@ -239,6 +270,14 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			var claim claimPRResponse
 			if opts.claimPR != "" {
 				if err := ctx.postJSON(cmd.Context(), "sessions/"+url.PathEscape(res.Session.ID)+"/pr/claim", claimPRRequest{PR: claimRef, AllowTakeover: !opts.noTakeover && !opts.review}, &claim); err != nil {
+					if ctx.host != "" && ctx.daemonHosted() {
+						noTakeover := ""
+						if opts.noTakeover {
+							noTakeover = " --no-takeover"
+						}
+						return fmt.Errorf("failed to claim PR %s: %w; worker %s keeps running on %s, maybe without it: claim it with `ao session claim-pr --host %s %s %s%s`, which is safe to repeat, since running this spawn again starts a second worker",
+							opts.claimPR, err, res.Session.ID, ctx.host, shellQuote(ctx.host), res.Session.ID, shellQuote(claimRef), noTakeover)
+					}
 					if killErr := ctx.rollbackSpawnedSession(cmd.Context(), res.Session.ID); killErr != nil {
 						return fmt.Errorf("failed to claim PR %s: %w; rollback of session %s failed: %w", opts.claimPR, err, res.Session.ID, killErr)
 					}
@@ -297,10 +336,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.mode, "mode", "", "Initial session interface: chat (structured agent connection) or tui (the agent's native terminal). Omitted uses the daemon default; compatible sessions can switch later.")
 	f.StringVar(&opts.branch, "branch", "", "Branch for git project sessions (default: orchestrator/<session-id>/root; unsupported for standalone or Scratch sessions)")
 	f.StringVar(&opts.baseBranch, "base", "", "Start the session's branch from this branch, to stack on its pull request (default: the project's default branch); with --branch, that branch must be new")
+	f.StringArrayVar(&opts.files, "attach", nil, "File to send with the opening prompt (repeat for more files)")
+	f.StringVar(&opts.clientMessageID, "client-message-id", "", "Stable delivery handle for --attach")
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
 	f.StringVar(&opts.output, "output", "", "Deliverable for the session: artifact asks the agent to write a file in its artifact directory instead of opening a PR (default: ordinary task)")
-	f.StringVar(&opts.account, "account", "", "Claude Code, Codex or Antigravity (agy) account id to start on, from ao account ls; empty uses the agent's default account")
+	f.StringVar(&opts.account, "account", "", "Claude Code, Codex, Antigravity (agy) or OpenCode account id to start on, from ao account ls; empty uses the agent's default account")
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort override for this session only (e.g. low, medium, high); empty defers to the agent/model default")
 	f.StringVar(&opts.permission, "permission", "", "Permission mode for this session only: default, accept-edits, auto, or bypass-permissions; a same-project parent cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none")
 	f.StringVar(&opts.issue, "issue", "", "Issue id to associate with the session")
@@ -309,6 +350,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.claimPR, "claim-pr", "", "Claim PR ownership metadata only for the spawned session; does not check out the PR branch")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
+	f.BoolVar(&opts.temporaryBrowser, "temporary-browser", false, "Start the session's browser signed out and separate from every other session; its data is cleared when the session ends")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd
@@ -333,6 +375,9 @@ func (c *commandContext) awaitSpawnStart(ctx context.Context, sess spawnedSessio
 		if err := c.getJSON(ctx, "sessions/"+url.PathEscape(sess.ID), &res); err != nil {
 			return sess, fmt.Errorf("session %s: wait for start: %w", sess.ID, err)
 		}
+		if res.Session.ID != sess.ID {
+			return sess, fmt.Errorf("could not confirm start of session %s: unexpected session id %q; check `ao session get %s`", sess.ID, res.Session.ID, sess.ID)
+		}
 		sess = res.Session
 	}
 	switch {
@@ -344,6 +389,8 @@ func (c *commandContext) awaitSpawnStart(ctx context.Context, sess spawnedSessio
 			reason = "unknown error"
 		}
 		return sess, fmt.Errorf("session %s failed to start: %s (fix the cause, then retry with `ao session resume-agent %s`, or archive it with `ao session kill %s`)", sess.ID, reason, sess.ID, sess.ID)
+	case sess.ProvisionState != "" && sess.ProvisionState != "ready":
+		return sess, fmt.Errorf("session %s has unknown start state %q; check `ao session get %s`", sess.ID, sess.ProvisionState, sess.ID)
 	}
 	return sess, nil
 }
@@ -376,6 +423,9 @@ func (c *commandContext) resolveSpawnProject(ctx context.Context, explicit strin
 			return projectDetails{}, err
 		}
 		return project, nil
+	}
+	if c.host != "" {
+		return projectDetails{}, usageError{fmt.Errorf("--host needs --project: this folder names no project on that machine")}
 	}
 	project, ok, err := c.resolveProjectFromCWD(ctx)
 	if err != nil {
@@ -504,7 +554,7 @@ func (c *commandContext) preflightSpawnAgentAuth(ctx context.Context, cmd *cobra
 	if err != nil {
 		var apiErr apiResponseError
 		if errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "UNKNOWN_AGENT_ID" {
-			return fmt.Errorf("agent %q is not supported by this daemon; pass a supported --agent or run `ao agent ls`", agentID)
+			return fmt.Errorf("agent %q is not supported by this daemon; pass a supported --agent or run `ao agent ls`: %w", agentID, err)
 		}
 		return err
 	}
@@ -512,6 +562,9 @@ func (c *commandContext) preflightSpawnAgentAuth(ctx context.Context, cmd *cobra
 		return fmt.Errorf("agent %q is not supported by this daemon; pass a supported --agent or run `ao agent ls`", agentID)
 	}
 	snapshot := readiness.Agents[0]
+	if !domain.SameAgent(domain.AgentHarness(agentID), domain.AgentHarness(snapshot.ID)) {
+		return fmt.Errorf("requested readiness for %q but got %q; check `ao agent ls` before spawning", agentID, snapshot.ID)
+	}
 	if snapshot.Installation.State == "not_installed" {
 		return fmt.Errorf("agent %q needs install; install the agent CLI before spawning", agentID)
 	}

@@ -1,43 +1,46 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
-import { addProjectRepo, listProjectRepos, removeProjectRepo, type ProjectInfo, type ProjectRepo } from "../api";
+import type { ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
 import { Feather } from "../icons";
-import { listDirectories, type DirectoryEntry } from "../localProject/api";
 import { Spinner } from "../Spinner";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { iconSize, radius, space, type } from "../tokens";
-import { repoCandidates } from "./objectives";
+import type { OrchestratorBackend, OrchestratorRepo } from "./backend";
+import { cloneOntoMachine } from "./cloneRepo";
+import { folderHints, type GitHubPick } from "./repoChoices";
+import { GitHubRepos, LONG_REPO_LIST, RepoAction, RepoRow, RepoSearchField } from "./RepoPicker";
+import { useGitHubRepoSource } from "./useGitHubRepoSource";
+import { useRepoFolders } from "./useRepoFolders";
 
-/** The repos an orchestrator's agents work in: add one of the machine's folders, or remove one that was added. */
-export function OrchestratorRepos({ config, projectId, projects }: {
-	config: ServerConfig;
+const folderKey = (path: string) => path.replace(/[\\/]+$/, "");
+
+/** The repos an orchestrator's agents work in: add one from GitHub or its machine, or remove one that was added. */
+export function OrchestratorRepos({ backend, config, projectId, projects, readOnly = false }: {
+	backend: OrchestratorBackend;
+	/** Its machine, whose folders are offered; none for Cloud. */
+	config?: ServerConfig;
 	projectId: string;
 	/** The machine's projects, whose folders are offered first. */
 	projects: readonly ProjectInfo[];
+	readOnly?: boolean;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const [repos, setRepos] = useState<ProjectRepo[]>();
+	const [repos, setRepos] = useState<OrchestratorRepo[]>();
 	const [adding, setAdding] = useState(false);
-	const [homeFolders, setHomeFolders] = useState<DirectoryEntry[]>();
-	const [foldersError, setFoldersError] = useState<string>();
+	const [fromGitHub, setFromGitHub] = useState(false);
+	const [query, setQuery] = useState("");
 	const [saving, setSaving] = useState<string>();
 	const [error, setError] = useState<string>();
-	const read = useCallback(() => listProjectRepos(config, projectId).then(setRepos), [config, projectId]);
+	const gitHubOpen = adding && (backend.cloud || fromGitHub);
+	const source = useGitHubRepoSource(gitHubOpen);
+	const { folders, loading, error: foldersError } = useRepoFolders(config, projects, adding);
+	const read = useCallback(() => backend.listRepos(projectId).then(setRepos), [backend, projectId]);
 	useEffect(() => { read().catch((cause) => setError(userFacingError(cause))); }, [read]);
-	useEffect(() => {
-		if (!adding || homeFolders) return;
-		let cancelled = false;
-		setFoldersError(undefined);
-		listDirectories(config)
-			.then((listing) => { if (!cancelled) setHomeFolders(listing.entries); })
-			.catch((cause) => { if (!cancelled) setFoldersError(userFacingError(cause)); });
-		return () => { cancelled = true; };
-	}, [adding, config, homeFolders]);
 
 	const change = async (key: string, work: () => Promise<void>) => {
 		setError(undefined);
@@ -53,13 +56,25 @@ export function OrchestratorRepos({ config, projectId, projects }: {
 			setSaving(undefined);
 		}
 	};
-	const remove = (repo: ProjectRepo) => Alert.alert(`Remove ${repo.name}?`, undefined, [
+	const remove = (repo: OrchestratorRepo) => Alert.alert(`Remove ${repo.name}?`, undefined, [
 		{ text: "Cancel", style: "cancel" },
-		{ text: "Remove", style: "destructive", onPress: () => void change(repo.name, () => removeProjectRepo(config, projectId, repo.name)) },
+		{ text: "Remove", style: "destructive", onPress: () => void change(repo.name, () => backend.removeRepo(projectId, repo.name)) },
 	]);
-	const taken = new Set((repos ?? []).map((repo) => repo.path?.replace(/\/+$/, "")));
-	// A failed read still offers the projects' folders; opening the picker again reads the rest.
-	const folders = homeFolders || foldersError ? repoCandidates(projects, homeFolders ?? []).filter((folder) => !taken.has(folder.path.replace(/\/+$/, ""))) : undefined;
+	// A clone whose add then failed: trying again only adds it.
+	const cloned = useRef(new Map<string, string>());
+	const addFromGitHub = (pick: GitHubPick) => void change(pick.key, async () => {
+		const added = config ? cloned.current.get(pick.key) ?? await cloneOntoMachine(config, pick.cloneUrl) : pick.id;
+		if (!added) return;
+		if (config) cloned.current.set(pick.key, added);
+		await backend.addRepo(projectId, added);
+		cloned.current.delete(pick.key);
+	});
+	const taken = new Set((repos ?? []).map((repo) => folderKey(repo.source ?? "")));
+	const offered = folders.filter((folder) => !taken.has(folderKey(folder.path)));
+	const hints = folderHints(offered);
+	const needle = query.trim().toLowerCase();
+	const shown = offered.filter((folder) => folder.name.toLowerCase().includes(needle));
+	const cloudRepos = backend.cloud ? repos?.flatMap((repo) => (repo.detail ? [repo.detail.toLowerCase()] : [])) ?? [] : [];
 	return (
 		<>
 			<Text style={styles.section}>Repos</Text>
@@ -67,33 +82,39 @@ export function OrchestratorRepos({ config, projectId, projects }: {
 				<View key={repo.name} style={styles.row}>
 					<View style={styles.text}>
 						<Text style={styles.name} numberOfLines={1}>{repo.name}</Text>
-						{repo.path ? <Text style={styles.path} numberOfLines={1}>{repo.path}</Text> : null}
+						{repo.detail ? <Text style={styles.detail} numberOfLines={1}>{repo.detail}</Text> : null}
 					</View>
-					{repo.fixed ? null : saving === repo.name ? <Spinner accessibilityLabel={`Removing ${repo.name}`} /> : (
+					{repo.fixed || readOnly ? null : saving === repo.name ? <Spinner accessibilityLabel={`Removing ${repo.name}`} /> : (
 						<Pressable testID={`details-repo-remove-${repo.name}`} accessibilityRole="button" accessibilityLabel={`Remove ${repo.name}`} disabled={Boolean(saving)} hitSlop={space.md} onPress={() => remove(repo)}>
 							<Feather name="x" size={iconSize.sm} color={t.textTertiary} />
 						</Pressable>
 					)}
 				</View>
 			))}
-			{repos ? (
-				<Pressable testID="details-repo-add" accessibilityRole="button" accessibilityState={{ expanded: adding }} onPress={() => setAdding((open) => !open)} style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-					<Feather name={adding ? "x" : "plus"} size={iconSize.sm} color={t.textSecondary} />
-					<Text style={styles.add}>Add repo</Text>
-				</Pressable>
+			{repos && readOnly && !repos.length ? <Text style={styles.empty}>None yet</Text> : null}
+			{repos && !readOnly ? <RepoAction testID="details-repo-add" icon={adding ? "x" : "plus"} label="Add repo" expanded={adding} onPress={() => setAdding((open) => !open)} /> : null}
+			{adding ? (
+				<View style={styles.adding}>
+					{backend.cloud ? null : <RepoAction testID="details-repo-github" icon="git-branch" label="Add from GitHub" expanded={fromGitHub} onPress={() => setFromGitHub((open) => !open)} />}
+					<GitHubRepos source={source} cloud={backend.cloud} open={gitHubOpen} taken={new Set(cloudRepos)} busyKey={saving} disabled={Boolean(saving)} onToggle={addFromGitHub} />
+					{offered.length > LONG_REPO_LIST || query ? <RepoSearchField testID="details-repo-search" value={query} onChange={setQuery} placeholder="Search this machine" /> : null}
+					{shown.map((folder) => (
+						<RepoRow
+							key={folder.path}
+							testID={`details-repo-pick-${folder.name}`}
+							accessibilityLabel={`Add ${folder.name}`}
+							name={folder.name}
+							detail={hints.get(folder.path)}
+							busy={saving === folder.path}
+							disabled={Boolean(saving)}
+							onPress={() => void change(folder.path, () => backend.addRepo(projectId, folder.path))}
+						/>
+					))}
+					{loading ? <View style={styles.loading}><Spinner accessibilityLabel="Loading repos" /></View> : null}
+					{config && !loading && !foldersError && offered.length === 0 ? <Text style={styles.empty}>No other repos found on this machine</Text> : null}
+					{foldersError ? <Text accessibilityRole="alert" style={styles.error}>{foldersError}</Text> : null}
+				</View>
 			) : null}
-			{adding && !folders ? <View style={styles.loading}><Spinner accessibilityLabel="Loading folders" /></View> : null}
-			{adding && homeFolders && folders?.length === 0 ? <Text style={styles.empty}>No other repos found on this machine</Text> : null}
-			{adding ? folders?.map((folder) => (
-				<Pressable key={folder.path} testID={`details-repo-pick-${folder.name}`} accessibilityRole="button" accessibilityLabel={`Add ${folder.name}`} disabled={Boolean(saving)} onPress={() => void change(folder.path, () => addProjectRepo(config, projectId, folder.path))} style={({ pressed }) => [styles.row, styles.option, pressed && styles.pressed]}>
-					<View style={styles.text}>
-						<Text style={styles.name} numberOfLines={1}>{folder.name}</Text>
-						<Text style={styles.path} numberOfLines={1}>{folder.path}</Text>
-					</View>
-					{saving === folder.path ? <Spinner accessibilityLabel={`Adding ${folder.name}`} /> : null}
-				</Pressable>
-			)) : null}
-			{adding && foldersError ? <Text accessibilityRole="alert" style={styles.error}>{foldersError}</Text> : null}
 			{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
 		</>
 	);
@@ -103,12 +124,10 @@ const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		section: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
 		row: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, paddingHorizontal: space.md, paddingVertical: space.xs, borderRadius: radius.md, backgroundColor: t.bgSurface },
-		option: { marginLeft: space.lg },
-		pressed: { backgroundColor: t.bgElevated },
 		text: { flex: 1, minWidth: 0 },
 		name: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		path: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		add: { fontFamily: "DMSans_500Medium", color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		detail: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		adding: { gap: space.xs, paddingLeft: space.lg },
 		loading: { paddingVertical: space.sm, alignItems: "center" },
 		empty: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
