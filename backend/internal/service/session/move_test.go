@@ -265,7 +265,7 @@ func transcriptService(c transcriptCommander, state domain.ActivityState) *Servi
 
 func TestMoveTranscriptGzipsTheConversation(t *testing.T) {
 	svc := transcriptService(transcriptCommander{id: "aid-1", data: "{\"cwd\":\"/ao-moved/cwd\"}\n"}, domain.ActivityExited)
-	out, err := svc.MoveTranscript(context.Background(), "mer-2")
+	out, err := svc.MoveTranscript(context.Background(), "mer-2", MoveTranscriptLimits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestMoveTranscriptRefusals(t *testing.T) {
 		{"no transcript", transcriptCommander{writeErr: errors.New("no Claude Code transcript")}, domain.ActivityExited, "MOVE_TRANSCRIPT_UNAVAILABLE"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := transcriptService(tc.c, tc.state).MoveTranscript(context.Background(), "mer-2")
+			_, err := transcriptService(tc.c, tc.state).MoveTranscript(context.Background(), "mer-2", MoveTranscriptLimits{})
 			var got *apierr.Error
 			if !errors.As(err, &got) || got.Code != tc.code {
 				t.Fatalf("err = %v, want %s", err, tc.code)
@@ -313,7 +313,7 @@ func TestMoveTranscriptInfoSaysWhyTheConversationStays(t *testing.T) {
 		{transcriptCommander{size: CloudTranscriptMaxBytes + 1}, MoveTranscriptInfo{Bytes: CloudTranscriptMaxBytes + 1, Unavailable: "too_large"}},
 	} {
 		svc := transcriptService(tc.c, domain.ActivityIdle)
-		if got := svc.moveTranscriptInfo(context.Background(), domain.SessionRecord{}, domain.ProjectRecord{}); got != tc.want {
+		if got := svc.moveTranscriptInfo(context.Background(), domain.SessionRecord{}, domain.ProjectRecord{}, MoveTranscriptLimits{}); got != tc.want {
 			t.Errorf("moveTranscriptInfo = %+v, want %+v", got, tc.want)
 		}
 	}
@@ -766,7 +766,7 @@ func TestExportMoveRefusesTheDefaultBranch(t *testing.T) {
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
 	var refusal *apierr.Error
-	if _, err := svc.PreviewMove(context.Background(), "mer-2", false); !errors.As(err, &refusal) || refusal.Code != "MOVE_DEFAULT_BRANCH" {
+	if _, err := svc.PreviewMove(context.Background(), "mer-2", false, MoveTranscriptLimits{}); !errors.As(err, &refusal) || refusal.Code != "MOVE_DEFAULT_BRANCH" {
 		t.Fatalf("PreviewMove err = %v, want MOVE_DEFAULT_BRANCH", err)
 	}
 	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"}); !errors.As(err, &refusal) || refusal.Code != "MOVE_DEFAULT_BRANCH" {
@@ -822,7 +822,7 @@ func TestExportMoveRecordsTheMoveBeforePushing(t *testing.T) {
 		Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt},
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
-	if preview, err := svc.PreviewMove(context.Background(), "mer-2", false); err != nil || preview.DefaultBranch != "main" {
+	if preview, err := svc.PreviewMove(context.Background(), "mer-2", false, MoveTranscriptLimits{}); err != nil || preview.DefaultBranch != "main" {
 		t.Fatalf("PreviewMove = %+v, %v; want default branch main", preview, err)
 	}
 	out, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"})
@@ -879,7 +879,7 @@ func TestPreviewMoveRefusesCredentialsOriginRejects(t *testing.T) {
 	}
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
 	var refusal *apierr.Error
-	if _, err := svc.PreviewMove(context.Background(), "mer-2", false); !errors.As(err, &refusal) || refusal.Code != "MOVE_ORIGIN_AUTH" {
+	if _, err := svc.PreviewMove(context.Background(), "mer-2", false, MoveTranscriptLimits{}); !errors.As(err, &refusal) || refusal.Code != "MOVE_ORIGIN_AUTH" {
 		t.Fatalf("PreviewMove err = %v, want MOVE_ORIGIN_AUTH", err)
 	}
 	if got := st.sessions["mer-2"]; got.MoveStarted != "" || got.Activity.State != domain.ActivityActive {
@@ -1040,13 +1040,27 @@ func TestImportMoveKeepsTheIssueAndPullRequests(t *testing.T) {
 	}
 }
 
+func TestMoveTranscriptLimitsUseIndependentDefaultsAndCeilings(t *testing.T) {
+	for _, tc := range []struct{ advertised, want MoveTranscriptLimits }{
+		{MoveTranscriptLimits{}, MoveTranscriptLimits{64 << 20, 32 << 20}},
+		{MoveTranscriptLimits{MaxBytes: 96 << 20}, MoveTranscriptLimits{96 << 20, 32 << 20}},
+		{MoveTranscriptLimits{MaxUploadBytes: 16 << 20}, MoveTranscriptLimits{64 << 20, 16 << 20}},
+		{MoveTranscriptLimits{512 << 20, 256 << 20}, MoveTranscriptLimits{256 << 20, 128 << 20}},
+	} {
+		if got := tc.advertised.bounded(); got != tc.want {
+			t.Fatalf("advertised %+v, got %+v, want %+v", tc.advertised, got, tc.want)
+		}
+	}
+}
+
 // What AO Cloud would refuse to take is said before the move, and refused or
 // left out by the move itself, never dropped silently: a conversation over the
 // upload limit once gzipped, and a sidecar folder over it.
 func TestMoveTranscriptKeepsWithinCloudsUploadLimit(t *testing.T) {
-	prev := cloudUploadMaxBytes
-	cloudUploadMaxBytes = 64 << 10
-	t.Cleanup(func() { cloudUploadMaxBytes = prev })
+	prev := cloudSidecarUploadMaxBytes
+	cloudSidecarUploadMaxBytes = 64 << 10
+	t.Cleanup(func() { cloudSidecarUploadMaxBytes = prev })
+	limits := MoveTranscriptLimits{MaxUploadBytes: 64 << 10}
 	noisy := func(n int) string {
 		b := make([]byte, n)
 		_, _ = rand.Read(b)
@@ -1054,25 +1068,28 @@ func TestMoveTranscriptKeepsWithinCloudsUploadLimit(t *testing.T) {
 	}
 
 	big := transcriptCommander{id: "aid-1", size: 300 << 10, data: noisy(150 << 10)}
-	if got := transcriptService(big, domain.ActivityIdle).moveTranscriptInfo(context.Background(), domain.SessionRecord{}, domain.ProjectRecord{}); got.Unavailable != "too_large" {
+	if got := transcriptService(big, domain.ActivityIdle).moveTranscriptInfo(context.Background(), domain.SessionRecord{}, domain.ProjectRecord{}, limits); got.Unavailable != "too_large" {
 		t.Fatalf("preview of a conversation over the upload limit = %+v, want too_large", got)
 	}
-	_, err := transcriptService(big, domain.ActivityExited).MoveTranscript(context.Background(), "mer-2")
+	_, err := transcriptService(big, domain.ActivityExited).MoveTranscript(context.Background(), "mer-2", limits)
 	var refused *apierr.Error
 	if !errors.As(err, &refused) || refused.Code != "MOVE_TRANSCRIPT_TOO_LARGE" {
 		t.Fatalf("MoveTranscript err = %v, want MOVE_TRANSCRIPT_TOO_LARGE", err)
 	}
 
+	if out, err := transcriptService(big, domain.ActivityExited).MoveTranscript(t.Context(), "mer-2", MoveTranscriptLimits{MaxUploadBytes: 1 << 20}); err != nil || int64(len(out.Gzip)) <= limits.MaxUploadBytes {
+		t.Fatalf("larger advertised limit: %d bytes, %v", len(out.Gzip), err)
+	}
 	withSidecar := transcriptCommander{id: "aid-1", size: 100, data: "{}\n", sidecar: noisy(100 << 10)}
-	if got := transcriptService(withSidecar, domain.ActivityIdle).moveTranscriptInfo(context.Background(), domain.SessionRecord{}, domain.ProjectRecord{}); got.Unavailable != "" || got.SidecarUnavailable != "too_large" || got.Subagents != 0 {
+	if got := transcriptService(withSidecar, domain.ActivityIdle).moveTranscriptInfo(context.Background(), domain.SessionRecord{}, domain.ProjectRecord{}, MoveTranscriptLimits{}); got.Unavailable != "" || got.SidecarUnavailable != "too_large" || got.Subagents != 0 {
 		t.Fatalf("preview of a sidecar over the upload limit = %+v, want the transcript alone and sidecar too_large", got)
 	}
-	out, err := transcriptService(withSidecar, domain.ActivityExited).MoveTranscript(context.Background(), "mer-2")
+	out, err := transcriptService(withSidecar, domain.ActivityExited).MoveTranscript(context.Background(), "mer-2", MoveTranscriptLimits{})
 	if err != nil || out.SidecarGzip != nil || out.SidecarOmitted != "too_large" {
 		t.Fatalf("MoveTranscript = %d sidecar bytes, omitted %q, %v; want it left out as too_large", len(out.SidecarGzip), out.SidecarOmitted, err)
 	}
 	broken := transcriptCommander{id: "aid-1", size: 100, data: "{}\n", sidecar: "x", sidecarErr: errors.New("permission denied")}
-	if out, err := transcriptService(broken, domain.ActivityExited).MoveTranscript(context.Background(), "mer-2"); err != nil || out.SidecarOmitted != "unreadable" {
+	if out, err := transcriptService(broken, domain.ActivityExited).MoveTranscript(context.Background(), "mer-2", MoveTranscriptLimits{}); err != nil || out.SidecarOmitted != "unreadable" {
 		t.Fatalf("MoveTranscript = omitted %q, %v; want unreadable", out.SidecarOmitted, err)
 	}
 }
@@ -1278,9 +1295,7 @@ func TestAbandonMoveDoesNotClearANewerMove(t *testing.T) {
 }
 
 func TestMoveTranscriptOmitsOldImagesOnlyWhenNeeded(t *testing.T) {
-	prev := cloudUploadMaxBytes
-	cloudUploadMaxBytes = 4096
-	t.Cleanup(func() { cloudUploadMaxBytes = prev })
+	limits := MoveTranscriptLimits{MaxUploadBytes: 4096}.bounded()
 	noise := make([]byte, 12000)
 	_, _ = rand.Read(noise)
 	old := hex.EncodeToString(noise)
@@ -1301,12 +1316,12 @@ func TestMoveTranscriptOmitsOldImagesOnlyWhenNeeded(t *testing.T) {
 			svc := transcriptService(c, domain.ActivityExited)
 			svc.dataDir = t.TempDir()
 			rec := domain.SessionRecord{Harness: tc.harness}
-			info := svc.moveTranscriptInfo(t.Context(), rec, domain.ProjectRecord{})
+			info := svc.moveTranscriptInfo(t.Context(), rec, domain.ProjectRecord{}, limits)
 			if info.Unavailable != "" || info.ImagesOmitted != 1 {
 				t.Fatalf("preview %+v", info)
 			}
-			out, err := svc.packMoveTranscript(t.Context(), c, rec, domain.ProjectRecord{}, false)
-			if err != nil || out.ImagesOmitted != 1 || len(out.Gzip) > cloudUploadMaxBytes {
+			out, err := svc.packMoveTranscript(t.Context(), c, rec, domain.ProjectRecord{}, limits, false)
+			if err != nil || out.ImagesOmitted != 1 || int64(len(out.Gzip)) > limits.MaxUploadBytes {
 				t.Fatalf("export omitted %d, %v", out.ImagesOmitted, err)
 			}
 			zr, err := gzip.NewReader(bytes.NewReader(out.Gzip))

@@ -138,6 +138,8 @@ export interface ResolvedCloudOffering {
 	 * offers to attach.
 	 */
 	maxAttachmentBytes: number | undefined;
+	maxTranscriptBytes?: number;
+	maxTranscriptUploadBytes?: number;
 	/**
 	 * The org may connect its own Coder deployment (a paid plan or the coder
 	 * capability) or still has one connected, which shows the Coder settings
@@ -234,6 +236,8 @@ export function resolveCloudOffering(
 			kind: offering.kind ?? offeringKindFor(providers),
 			billingMode: offering.billingMode ?? billingModeFromSummary(billing) ?? (billingFailed ? "off" : undefined),
 			features: offering.features ?? [],
+			maxTranscriptBytes: offering.maxTranscriptBytes,
+			maxTranscriptUploadBytes: offering.maxTranscriptUploadBytes,
 			maxAttachmentBytes: offering.features?.includes(ATTACHMENTS_FEATURE)
 				? (offering.maxAttachmentBytes && offering.maxAttachmentBytes > 0 ? offering.maxAttachmentBytes : CLOUD_MAX_ATTACHMENT_BYTES)
 				: undefined,

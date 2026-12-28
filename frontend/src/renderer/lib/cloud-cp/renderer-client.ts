@@ -8,30 +8,58 @@ import { instrumentCloudClient, isCloudLimitCode, reportPlanRefusal } from "../c
 import { openCloudUpgrade } from "../cloud-upgrade";
 import { subscribeSideChatEventsBridged } from "./stream-bridge";
 import { raceAbort } from "./transport";
+import type { CloudCpProxyRequestInit, CloudCpProxyResponse, CloudCpStreamEvent } from "../../../main/cloud-cp-proxy";
 
-type CloudCpBridgeRequest = (init: {
-	baseUrl: string;
-	path: string;
-	method: string;
-	headers?: Record<string, string>;
-	body?: string;
-	account?: string;
-}) => Promise<{ status: number; headers: Record<string, string>; body: string }>;
+interface RequestBridge {
+	request(init: CloudCpProxyRequestInit): Promise<CloudCpProxyResponse>;
+	onStreamEvent(id: string, listener: (event: CloudCpStreamEvent) => void): () => void;
+	closeStream(id: string): void;
+}
+
+function exportStream(bridge: RequestBridge, id: string, signal?: AbortSignal | null) {
+	const encoder = new TextEncoder();
+	let cleanup: () => void;
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			const abort = () => {
+				cleanup();
+				controller.error(signal?.reason);
+			};
+			const off = bridge.onStreamEvent(id, (event) => {
+				if (event.type === "chunk") {
+					controller.enqueue(encoder.encode(event.data));
+					return;
+				}
+				cleanup();
+				if (event.type === "end") controller.close();
+				else controller.error(new Error(event.message));
+			});
+			cleanup = () => {
+				off();
+				signal?.removeEventListener("abort", abort);
+				bridge.closeStream(id);
+			};
+			signal?.addEventListener("abort", abort, { once: true });
+			if (signal?.aborted) abort();
+		},
+		cancel() { cleanup(); },
+	});
+}
 
 const API_PREFIX = "/api/cloud/v1";
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 const MAIN_PROCESS_TOKEN = "delegated-to-main-process";
 
-function bridgeRequest(): CloudCpBridgeRequest | undefined {
+function requestBridge(): RequestBridge | undefined {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const w = window as any;
-	return (w.aoBridge?.cloudCp?.request ?? w.ao?.cloudCp?.request) as CloudCpBridgeRequest | undefined;
+	return w.aoBridge?.cloudCp?.request ? w.aoBridge.cloudCp : w.ao?.cloudCp;
 }
 
 /** With `account`, the main process sends the request only while that account is signed in. */
 export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit, account?: string): Promise<Response> => {
-	const request = bridgeRequest();
-	if (request === undefined) return window.fetch(input, init);
+	const bridge = requestBridge();
+	if (!bridge?.request) return window.fetch(input, init);
 	const source = input instanceof Request ? input : undefined;
 	const signal = init?.signal ?? source?.signal;
 	const url = new URL(source ? source.url : String(input));
@@ -40,7 +68,7 @@ export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit,
 	const body = typeof init?.body === "string" ? init.body : source?.body ? await source.text() : undefined;
 	// An aborted caller sends nothing, as with fetch.
 	if (signal?.aborted) throw signal.reason;
-	const pending = request({
+	const pending = bridge.request({
 		baseUrl: url.origin + mount,
 		path: url.pathname.slice(mount.length) + url.search,
 		method: init?.method ?? source?.method ?? "GET",
@@ -50,8 +78,13 @@ export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit,
 	});
 	// The main process finishes the request regardless; the caller stops
 	// waiting when its signal fires, as with fetch.
-	const result = signal ? await raceAbort(pending, signal) : await pending;
-	const answer = NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
+	const result = signal ? await raceAbort(pending, signal).catch((error) => {
+		if (signal?.aborted) void pending.then((reply) => {
+			if (reply.streamId) bridge.closeStream(reply.streamId);
+		}, () => {});
+		throw error;
+	}) : await pending;
+	const answer = result.streamId ? exportStream(bridge, result.streamId, signal) : NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
 	return new Response(answer, { status: result.status, headers: result.headers });
 };
 

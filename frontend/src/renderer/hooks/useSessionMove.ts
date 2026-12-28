@@ -160,12 +160,13 @@ export function useSessionMove(session: WorkspaceSession) {
 		},
 	});
 	// What the move would push now, or why it cannot move.
-	const previewKey = ["move-preview", sourceHost, session.id];
+	const transcriptLimits = { maxTranscriptBytes: offering.maxTranscriptBytes, maxTranscriptUploadBytes: offering.maxTranscriptUploadBytes };
+	const previewKey = ["move-preview", sourceHost, session.id, transcriptLimits];
 	const preview = useQuery({
 		queryKey: previewKey,
 		queryFn: async () => {
 			const { data, error: failure } = await clientForSessionHost(sourceHost).GET("/api/v1/sessions/{sessionId}/move/preview", {
-				params: { path: { sessionId: session.id }, query: { repositories: true } },
+				params: { path: { sessionId: session.id }, query: { repositories: true, ...transcriptLimits } },
 			});
 			if (failure || !data) throw apiErrorException(failure, "Could not read the session's changes");
 			return data;
@@ -392,6 +393,7 @@ export function useSessionMove(session: WorkspaceSession) {
 							moveId, orgId: target.orgId, request, key, pushed, artifacts, agentWasRunning, imagesOmitted: cloudRequest.imagesOmitted, projectId: createdProject.current, accountId: userId,
 						});
 					},
+					transcriptLimits,
 					transcriptUnavailable: offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) ? transcript?.unavailable ?? "empty" : "cloud_unsupported",
 					...(copiesArtifacts
 						? { uploadArtifacts: artifactUploader({ daemon: clientForSessionHost(sourceHost), sessionId: session.id, baseUrl: cloudBaseUrl, orgId: target.orgId, account: userId, onProgress: setArtifactsProgress, signal }) }

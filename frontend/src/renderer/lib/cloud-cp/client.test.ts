@@ -973,10 +973,10 @@ describe("move export", () => {
 		expect(await client.exportSessionMove("org", "s")).toEqual({ moveId: "exp-1", status: "running", branchMayBePushed: true, message: "still moving", retryAfterMs: 5_000 });
 		expect(await client.getSessionMoveExport("org", "s", "exp-1")).toMatchObject({ moveId: "exp-1", handoffNote: "note" });
 		const calls = fetchImpl.mock.calls as Array<[string, RequestInit]>;
-		expect(calls[0]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export?copyArtifacts=true");
-		expect([calls[1]?.[0], calls[1]?.[1].method]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export/exp-1?copyArtifacts=true", "GET"]);
+		expect(calls[0]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export?maxTranscriptBytes=268435456&copyArtifacts=true");
+		expect([calls[1]?.[0], calls[1]?.[1].method]).toEqual(["https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export/exp-1?maxTranscriptBytes=268435456&copyArtifacts=true", "GET"]);
 		await client.exportSessionMove("org", "s", { moveId: "exp-1" }).catch(() => undefined);
-		expect(fetchImpl.mock.calls[2]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export?moveId=exp-1&copyArtifacts=true");
+		expect(fetchImpl.mock.calls[2]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export?moveId=exp-1&maxTranscriptBytes=268435456&copyArtifacts=true");
 	});
 
 	it("asks for an export under an id of its own, and cancels the move that id names", async () => {
@@ -985,7 +985,7 @@ describe("move export", () => {
 		await client.exportSessionMove("org", "s", { newMoveId: "exp-1" });
 		expect(await client.cancelSessionMove("org", "s", "exp-1")).toEqual({ branchMayBePushed: true, agentStopped: false });
 		const url = "https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move";
-		expect((fetchImpl.mock.calls as Array<[string, RequestInit]>).map(([to, init]) => [init.method, to])).toEqual([["POST", `${url}/export?newMoveId=exp-1&copyArtifacts=true`], ["POST", `${url}/cancel?moveId=exp-1`]]);
+		expect((fetchImpl.mock.calls as Array<[string, RequestInit]>).map(([to, init]) => [init.method, to])).toEqual([["POST", `${url}/export?newMoveId=exp-1&maxTranscriptBytes=268435456&copyArtifacts=true`], ["POST", `${url}/cancel?moveId=exp-1`]]);
 	});
 
 	it("keeps a timed-out export's details", async () => {
