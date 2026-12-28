@@ -9,7 +9,7 @@ Orchestrator has a desktop app for macOS, Windows, and Linux, and a CLI-only ins
 	macos="full"
 	linux="full"
 	windows="full"
-	note={<>New Terminal UI sessions use Orchestrator's native terminal hosts on macOS/Linux and ConPTY on Windows. Older sessions and fallback launches can use tmux. Available agents vary by platform.</>}
+	note={<>Terminal UI sessions use Orchestrator's native terminal hosts on macOS/Linux and ConPTY on Windows. Available agents vary by platform.</>}
 />
 
 ## Desktop downloads
@@ -37,11 +37,7 @@ Linux arm64 has only the CLI install; there is no desktop app for it.
 
 ## macOS
 
-Both Chat and Terminal UI are supported when the selected agent allows them. New terminal sessions use Orchestrator's native pseudo-terminal (PTY) host. Packaged builds include tmux for older sessions and fallback launches. macOS still checks that tmux is available when starting a session. Source builds can install it with:
-
-```bash
-brew install tmux
-```
+Both Chat and Terminal UI are supported when the selected agent allows them. Terminal sessions use Orchestrator's native pseudo-terminal (PTY) host.
 
 macOS packages include both a `.dmg` for first installation and a `.zip` used by the updater. Keep both release artifacts available.
 
@@ -49,15 +45,15 @@ If macOS says the developer cannot be verified, follow [Common Installation Prob
 
 ## Linux
 
-Linux supports the desktop app, Chat, Orchestrator's native terminal host, and the browser inspector. Older sessions and fallback launches still use tmux; desktop packages include it. Source builds can install tmux with the distribution package manager, for example `sudo apt install tmux`.
+Linux supports the desktop app, Chat, Orchestrator's native terminal host, and the browser inspector.
 
-Choose the AppImage for a portable launch, or the `.deb`/`.rpm` package that matches your distribution. Only the `.deb` and `.rpm` packages can put `ao` on your `PATH` from **Settings → General**; with the AppImage, run the bundled `ao` by its path or use the CLI installer. The AppImage registers itself as the handler for `ao-app://` and `ao://` links with a desktop entry in `~/.local/share/applications`. `ao doctor` still probes tmux even though new Linux sessions normally use the native host.
+Choose the AppImage for a portable launch, or the `.deb`/`.rpm` package that matches your distribution. Only the `.deb` and `.rpm` packages can put `ao` on your `PATH` from **Settings → General**; with the AppImage, run the bundled `ao` by its path or use the CLI installer. The AppImage registers itself as the handler for `ao-app://` and `ao://` links with a desktop entry in `~/.local/share/applications`.
 
-Linux has no tray icon: closing the window quits Orchestrator. A daemon the app started stops with it; one started by `ao serve` or `ao service` keeps running.
+Closing the window leaves Orchestrator and its agents running in the system tray. Open it again from the tray icon or your app launcher. Some desktops, such as GNOME without the AppIndicator extension, show no tray icons; Orchestrator still keeps running, so open it from the launcher. To exit, use **Quit Orchestrator Completely** in the tray menu, or press Alt in the window and choose it from the **File** menu. Ctrl+Q works too, except while a terminal has the keyboard. A daemon the app started stops with it, and so do its agents. If `ao serve` or `ao service` was already running when you opened the app, the daemon and its agents keep running.
 
 ## Windows
 
-Windows supports the desktop workflow, structured Chat, and native Terminal UI through Orchestrator's ConPTY host. It does not require tmux, and iTerm2-specific helpers do not apply. Closing the window leaves Orchestrator running in the notification-area tray; use **Quit Orchestrator Completely** in the tray menu to exit.
+Windows supports the desktop workflow, structured Chat, and native Terminal UI through Orchestrator's ConPTY host. iTerm2-specific helpers do not apply. Closing the window leaves Orchestrator running in the notification-area tray; use **Quit Orchestrator Completely** in the tray menu to exit.
 
 Use PowerShell, Command Prompt, or Git Bash for optional CLI commands. The app does not add `ao` to your `PATH` on Windows, so run `resources\daemon\ao.exe` from the app's install folder by its full path. The installer installs per user by default, in a folder under `%LOCALAPPDATA%\Programs`; it also lets you choose an all-users install in Program Files, or another folder. The CLI installer and `ao service` are not available on Windows. Orchestrator suppresses transient console windows for tools launched by the desktop daemon.
 

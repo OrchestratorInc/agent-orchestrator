@@ -113,6 +113,11 @@ export function createCloudDesktopProxy(
 	const allowOrigin = rendererOrigin ?? "*";
 	const originAllowed = (origin: string | undefined): boolean => !rendererOrigin || origin === rendererOrigin;
 	const bearer = async (): Promise<string | null> => (await getCloudAccessToken(getDataDir()).catch(() => null)) || null;
+	const targetIsConfigured = async (base: URL): Promise<boolean> => {
+		if (!controlPlaneUrl) return true;
+		const configured = await controlPlaneUrl();
+		return configured !== null && sameControlPlaneUrl(base.href, configured);
+	};
 	let current: Promise<RunningProxy> | undefined;
 	const sessionTokens = new Map<string, string>();
 
@@ -167,6 +172,9 @@ export function createCloudDesktopProxy(
 			const token = await bearer();
 			if (aborted) return;
 			if (!token) return answerJson(res, 401, "no Orchestrator Cloud session");
+			const configured = await targetIsConfigured(found.target.base);
+			if (aborted) return;
+			if (!configured) return answerJson(res, 502, "Orchestrator Cloud desktop unreachable");
 
 			const headers: OutgoingHttpHeaders = {};
 			for (const [name, value] of Object.entries(req.headers)) {
@@ -198,6 +206,7 @@ export function createCloudDesktopProxy(
 					if (!STRIP_RESPONSE_HEADERS.has(name.toLowerCase())) out[name] = value;
 				}
 				out["access-control-allow-origin"] = allowOrigin;
+				out["access-control-expose-headers"] = "retry-after";
 				out.vary = "origin";
 				res.writeHead(status, out);
 				upstream.once("end", clearDeadline);
@@ -222,7 +231,7 @@ export function createCloudDesktopProxy(
 			if (!found || found.tail !== "ws/desktop") return void socket.destroy();
 			if (!originAllowed(req.headers.origin)) return void socket.destroy();
 			const token = await bearer();
-			if (!token || socket.destroyed) return void socket.destroy();
+			if (!token || !(await targetIsConfigured(found.target.base)) || socket.destroyed) return void socket.destroy();
 
 			const url = cpDesktopUrl(found.target, found.tail, found.search);
 			url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -305,10 +314,7 @@ export function createCloudDesktopProxy(
 			if (typeof orgId !== "string" || typeof sessionId !== "string" || !ID.test(orgId) || !ID.test(sessionId)) {
 				throw new AoError("CLOUD_DESKTOP_INVALID_SESSION", "invalid cloud desktop session");
 			}
-			if (controlPlaneUrl) {
-				const configured = await controlPlaneUrl();
-				if (!configured || !sameControlPlaneUrl(base.href, configured)) return null;
-			}
+			if (!(await targetIsConfigured(base))) return null;
 			const token = await bearer();
 			if (!token) return null;
 

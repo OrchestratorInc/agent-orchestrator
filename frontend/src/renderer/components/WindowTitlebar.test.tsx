@@ -62,16 +62,13 @@ describe("WindowTitlebar", () => {
     }
   });
 
-  it("puts the V2 home control in the Windows titlebar", async () => {
+  it("keeps the V2 sidebar toggle without Home in the Windows titlebar", async () => {
     const { WindowTitlebar } = await loadWindowTitlebar();
     const { useUiStore } = await import("../stores/ui-store");
     useUiStore.setState({ isSidebarOpen: true });
-    const onHome = vi.fn();
-    render(<TooltipProvider><WindowTitlebar onHome={onHome} /></TooltipProvider>);
-    const home = screen.getByRole("button", { name: "Go to home" });
-    expect(home.closest(".window-titlebar")).not.toBeNull();
-    await userEvent.click(home);
-    expect(onHome).toHaveBeenCalledOnce();
+    render(<TooltipProvider><WindowTitlebar sidebarV2 /></TooltipProvider>);
+    expect(screen.queryByRole("button", { name: "Go to home" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Collapse sidebar" }).closest(".window-titlebar")).not.toBeNull();
   });
 
   it("shows only View and Help in the top menu", async () => {

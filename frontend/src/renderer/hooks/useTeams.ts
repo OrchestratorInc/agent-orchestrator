@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
-import { CloudCpError, type CloudCpShareCandidate, type CloudCpTeam, type CloudCpTeamDetail } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpOrgMember, type CloudCpShareCandidate, type CloudCpTeam, type CloudCpTeamDetail } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
 
 /**
@@ -125,11 +125,24 @@ export function useShareCandidates(orgId: string, query: string, enabled: boolea
  * be read.
  */
 export function useWorkspaceMemberCount(orgId: string, enabled: boolean) {
+	return useWorkspaceMembersQuery(orgId, enabled, memberCount);
+}
+
+/** The people in a workspace, from the same read as useWorkspaceMemberCount. */
+export function useWorkspaceMembers(orgId: string, enabled: boolean) {
+	return useWorkspaceMembersQuery(orgId, enabled, allMembers);
+}
+
+const memberCount = (members: CloudCpOrgMember[]) => members.length;
+const allMembers = (members: CloudCpOrgMember[]) => members;
+
+function useWorkspaceMembersQuery<T>(orgId: string, enabled: boolean, select: (members: CloudCpOrgMember[]) => T) {
 	const { client, baseUrl, ready } = useCloudCp();
 	return useQuery({
 		queryKey: workspaceMembersQueryKey(baseUrl, orgId),
 		enabled: enabled && ready && Boolean(orgId),
-		queryFn: async ({ signal }): Promise<number> => (await client.listOrgMembers(orgId, { signal })).members.length,
+		queryFn: async ({ signal }): Promise<CloudCpOrgMember[]> => (await client.listOrgMembers(orgId, { signal })).members,
+		select,
 		staleTime: 30_000,
 		retry: retryCloudRead,
 	});

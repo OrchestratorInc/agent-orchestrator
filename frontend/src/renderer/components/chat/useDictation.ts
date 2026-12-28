@@ -105,6 +105,8 @@ export function useDictation(target: DictationTarget) {
 				case "exit":
 					end(true, false, "Dictation stopped unexpectedly.");
 					break;
+				case "levels":
+					break;
 			}
 		},
 		[end, playOffSoundOnce],

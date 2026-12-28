@@ -381,7 +381,7 @@ describe("archived session delete", () => {
 		const dialog = await screen.findByRole("dialog", { name: "Delete this session permanently?" });
 		const box = within(dialog).getByRole("checkbox", { name: "Also delete its 2 artifacts" });
 		expect(box).not.toBeChecked();
-		expect(dialog).toHaveTextContent("Otherwise they stay on the Artifacts page, view only.");
+		expect(dialog).toHaveTextContent("Otherwise they stay on the Artifacts page. They can't be edited, and comments on them don't go to an agent.");
 		await userEvent.click(within(dialog).getByRole("button", { name: "Confirm, delete session permanently" }));
 
 		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", {
@@ -389,6 +389,22 @@ describe("archived session delete", () => {
 		}));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(useArtifactCommentsStore.getState().pending[threadKey]?.threads).toHaveLength(1);
+	});
+
+	it("says a single kept artifact stays on the Artifacts page, not editable, its comments not sent", async () => {
+		const one = archived({
+			workspaceCleanup: "removed",
+			outputType: "artifact",
+			artifactFiles: [{ kind: "html", name: "report.html", path: "report.html", size: 1, updatedAt: "2026-11-16T00:00:00Z", registered: true }],
+		});
+		workspaceQueryMock.mockReturnValue({ data: [one], isError: false, isSuccess: true });
+		renderArchive();
+
+		await userEvent.click(screen.getByRole("button", { name: "Delete archived ad hoc permanently" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete this session permanently?" });
+		expect(within(dialog).getByRole("checkbox", { name: "Also delete its artifact" })).not.toBeChecked();
+		expect(dialog).toHaveTextContent("Otherwise it stays on the Artifacts page. It can't be edited, and comments on it don't go to an agent.");
+		expect(dialog).not.toHaveTextContent("view only");
 	});
 
 	it("deletes the artifacts with the session when the box is checked", async () => {

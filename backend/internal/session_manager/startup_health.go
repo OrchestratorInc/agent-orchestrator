@@ -56,6 +56,9 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 			(errors.Is(err, ports.ErrChatLaunchChanged) || errors.Is(err, persistenthost.ErrIncompatible)) {
 			return m.relaunchChangedOrchestrator(ctx, rec)
 		}
+		if rec.Kind == domain.KindSubagent && errors.Is(err, persistenthost.ErrIncompatible) {
+			return m.stopIncompatibleSubagent(ctx, rec)
+		}
 		if errors.Is(err, ports.ErrChatHostNotRunning) {
 			return m.recordAgentExited(ctx, rec)
 		}

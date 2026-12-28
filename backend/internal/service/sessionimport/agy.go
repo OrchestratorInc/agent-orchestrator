@@ -107,6 +107,7 @@ func readAgyTranscript(ctx context.Context, root string, paths ...string) (trans
 	}
 	t.path, t.nativeID, t.cwd, t.fingerprint = path, a.ID, a.CWD, a.Fingerprint
 	t.messages, t.shortened = a.Messages, a.Shortened
+	t.title = agy.ImportTitle(ctx, t.root, path)
 	for _, m := range a.Messages {
 		if m.At.After(t.last) {
 			t.last = m.At

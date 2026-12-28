@@ -140,6 +140,36 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 	}
 	defer unlock()
 	var result domain.ProviderSwitchResult
+	if request.QueueWhenBusy {
+		if !request.TargetHarness.IsKnown() || request.Force || request.ResetContext {
+			return result, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "invalid queued agent selection"}
+		}
+		controller, err := s.Controller(id)
+		if err != nil {
+			return result, err
+		}
+		pick := ""
+		if request.TargetHarness != controller.harness {
+			pick, err = encodeQueuedProviderSwitch(request)
+			if err != nil {
+				return result, err
+			}
+		}
+		controller.sendMu.Lock()
+		defer controller.sendMu.Unlock()
+		count, err := s.store.SetQueuedComposerSwitch(ctx, controller.conversation.ID, pick)
+		if err != nil || count == 0 {
+			return result, err
+		}
+		result.SettingsUpdated = true
+		controller.mu.Lock()
+		waiting := controller.queuedSwitchAsked
+		controller.mu.Unlock()
+		if pick == "" && waiting {
+			return result, controller.drainLocked(ctx, true)
+		}
+		return result, nil
+	}
 	err = s.switchProvider(ctx, id, request, &result, false)
 	if !errors.Is(err, domain.ErrProviderAlreadyActive) || (request.Model == "" && request.Effort == "" && request.PermissionMode == "") {
 		return result, err
@@ -620,7 +650,29 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 	return nil
 }
 
+type pauseDrainOnStartKey struct{}
+
+func withPauseDrainOnStart(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pauseDrainOnStartKey{}, true)
+}
+
+func pauseDrainOnStart(ctx context.Context) bool {
+	v, _ := ctx.Value(pauseDrainOnStartKey{}).(bool)
+	return v
+}
+
+type switchAgentOptions struct {
+	expectedTurnID           string
+	refusePendingInteraction bool
+	pauseTargetDrain         bool
+	target                   **Controller
+}
+
 func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, result *domain.ProviderSwitchResult) error {
+	return s.switchProviderAgentWithOptions(ctx, id, request, result, switchAgentOptions{})
+}
+
+func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, result *domain.ProviderSwitchResult, opts switchAgentOptions) error {
 	if request.TargetHarness == "" {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "target provider is required"}
 	}
@@ -632,6 +684,8 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 		return err
 	} else if !found {
 		return errors.Errorf("switch %s: %w", id, ports.ErrSessionNotFound)
+	} else if request.TargetHarness != domain.HarnessClaudeCode && stored.CloudOrigin != nil && stored.CloudOrigin.Walled {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: ports.ErrWalledUnsupported.Error()}
 	} else if request.ResetContext && domain.NormalizeSessionMode(stored.Mode) != domain.SessionModeChat {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "fresh sessions require Chat mode"}
 	} else if domain.NormalizeSessionMode(stored.Mode) == domain.SessionModeTUI && s.terminalSwitcher != nil {
@@ -677,7 +731,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 			}
 		}
 		if err != nil && !errors.Is(err, ErrNoController) {
-			if s.coldSwitchLaunch != nil && !stored.IsTerminated && ctx.Err() == nil {
+			if opts.expectedTurnID == "" && s.coldSwitchLaunch != nil && !stored.IsTerminated && ctx.Err() == nil {
 				// The agent cannot start, so it cannot take part in the handoff.
 				// The note is built from AO's stored transcript either way; only
 				// stopping a running source is skipped.
@@ -744,7 +798,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID)
 	if err != nil {
 		return err
-	} else if pending && !request.Force {
+	} else if pending && (!request.Force || opts.refusePendingInteraction) {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalPendingInteraction, Detail: "the agent is waiting on an approval or question"}
 	}
 	if !request.Force && source.busy() {
@@ -784,7 +838,20 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 		return domain.ProviderSwitchResult{}, source.BeginIdleProviderSwitchHandoff(ctx, request.QueuedTurnID)
 	}
 	if request.Force {
-		beginHandoff = source.BeginForcedBranchHandoff
+		if request.KeepQueue {
+			beginHandoff = func(ctx context.Context) (domain.ProviderSwitchResult, error) {
+				return source.beginForcedBranchHandoff(ctx, opts.expectedTurnID)
+			}
+		} else {
+			beginHandoff = source.BeginForcedBranchHandoff
+		}
+	}
+	if opts.refusePendingInteraction {
+		if latestPending, pendingErr := s.store.HasPendingConversationInteractions(ctx, conversation.ID); pendingErr != nil {
+			return pendingErr
+		} else if latestPending {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalPendingInteraction, Detail: "the agent is waiting on an approval or question"}
+		}
 	}
 	forced, err := beginHandoff(ctx)
 	if err != nil {
@@ -795,6 +862,10 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 				err = errors.Join(err, sourceRestoreError{restoreErr})
 			}
 			source.AbortHandoff()
+		}
+		var refusal *domain.ProviderSwitchError
+		if errors.As(err, &refusal) {
+			return err
 		}
 		detail := err.Error()
 		if errors.Is(err, ErrTurnRunning) {
@@ -882,9 +953,16 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 		s.log.Warn("clear source usage before provider switch", "session", id, "error", err)
 	}
 	targetStarted := time.Now()
-	target, err := s.startLocked(operationCtx, targetCfg)
+	startCtx := operationCtx
+	if opts.pauseTargetDrain {
+		startCtx = withPauseDrainOnStart(operationCtx)
+	}
+	target, err := s.startLocked(startCtx, targetCfg)
 	if err != nil {
 		return errors.Errorf("start target provider: %w", restore(err))
+	}
+	if opts.target != nil {
+		*opts.target = target
 	}
 	source.completeBranchHandoff()
 	abortSource = false

@@ -1,6 +1,7 @@
 import { createWorkOS, type User } from "@workos-inc/node";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { app, dialog, ipcMain, safeStorage, shell } from "electron";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -117,8 +118,6 @@ let notifyRenderersFn: ((session: CloudAccount | null) => void) | null = null;
 let onSignedOutFn: () => Promise<void> = async () => undefined;
 // At most one loopback callback server is armed at a time.
 let loopbackServer: Server | null = null;
-
-let activeProviderAuthAbort: AbortController | null = null;
 
 export interface StoredSession extends CloudAccount {
   accessToken: string;
@@ -246,6 +245,32 @@ export function protectedStorageAvailable(): boolean {
   if (process.platform !== "linux") return true;
   const backend = safeStorage.getSelectedStorageBackend();
   return backend !== "basic_text" && backend !== "unknown";
+}
+
+function unlockKeyringWithoutPrompt(): boolean {
+  try {
+    const reply = execFileSync(
+      "gdbus",
+      [
+        "call", "--session", "--timeout", "2",
+        "--dest", "org.freedesktop.secrets",
+        "--object-path", "/org/freedesktop/secrets",
+        "--method", "org.freedesktop.Secret.Service.Unlock",
+        "['/org/freedesktop/secrets/aliases/default']",
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3_000 },
+    );
+    return reply.startsWith("([objectpath ");
+  } catch {
+    return false;
+  }
+}
+
+// Choosing a keyring that needs a password would block startup on its prompt.
+export function selectLinuxKeyring(env: Record<string, string | undefined>): void {
+  if (process.platform !== "linux" || app.commandLine.hasSwitch("password-store")) return;
+  const usesKWallet = env.XDG_CURRENT_DESKTOP?.split(":").includes("KDE");
+  if (!usesKWallet && unlockKeyringWithoutPrompt()) app.commandLine.appendSwitch("password-store", "gnome-libsecret");
 }
 
 function encodeStore(store: AuthStore): Buffer {
@@ -1168,14 +1193,18 @@ async function controlPlaneRefusal(response: Response): Promise<string | undefin
   }
 }
 
-// Whether the control plane saved an account login as its harness's default
-// account, from its answer ({ agentAccount: { isDefault } }).
-async function savedAsDefaultAccount(response: Response): Promise<boolean> {
+// Account saves return one row. Read it once for both the local fallback and
+// Settings verification. Only the saved UUID may cross IPC from this response.
+async function savedAgentAccount(response: Response) {
   try {
-    const answer = (await response.json()) as { agentAccount?: { isDefault?: unknown } };
-    return answer.agentAccount?.isDefault === true;
+    const { agentAccount } = (await response.json()) as { agentAccount?: { id?: unknown; isDefault?: unknown } };
+    const id = agentAccount?.id;
+    return {
+      id: typeof id === "string" && UUID_PATTERN.test(id) ? id : undefined,
+      isDefault: agentAccount?.isDefault === true,
+    };
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -1274,12 +1303,11 @@ export function installCloudIPC(
   ipcMain.handle("cloud:providerAuthAvailable", (_event, provider: unknown) =>
     typeof provider === "string" && providerAuthAvailable(provider),
   );
-  ipcMain.handle("cloud:cancelProviderAuth", async () => {
-    if (activeProviderAuthAbort) {
-      activeProviderAuthAbort.abort();
-      activeProviderAuthAbort = null;
-    }
-  });
+  let activeProviderAuth: { controller: AbortController; saved: boolean } | undefined;
+  const cancelProviderAuth = () => {
+    if (activeProviderAuth && !activeProviderAuth.saved) activeProviderAuth.controller.abort(new Error("Login was cancelled."));
+  };
+  ipcMain.handle("cloud:cancelProviderAuth", cancelProviderAuth);
   ipcMain.handle("cloud:connectProviderAuth", async (_event, input: unknown) => {
     if (typeof input !== "object" || input === null) throw new Error("Invalid Cloud provider login request.");
     const { baseUrl, provider, persistLocalClaudeToken, account } = input as Record<string, unknown>;
@@ -1296,60 +1324,80 @@ export function installCloudIPC(
     if (base.protocol !== "https:" && !(base.protocol === "http:" && (base.hostname === "localhost" || base.hostname === "127.0.0.1"))) throw new Error("Cloud control plane must use HTTPS.");
     if (base.username !== "" || base.password !== "" || base.search !== "" || base.hash !== "") throw new Error("Cloud control plane URL must not include credentials, a query string, or a fragment.");
     const dataDir = getDataDir();
-    const token = await getCloudAccessToken(dataDir);
-    if (!token) throw new Error("Sign in to Orchestrator Cloud before connecting a provider.");
-    
-    const basePath = base.pathname.replace(/\/+$/, "");
-    if (activeProviderAuthAbort) activeProviderAuthAbort.abort();
-    activeProviderAuthAbort = new AbortController();
-    let credential;
+    cancelProviderAuth();
+    const attempt = { controller: new AbortController(), saved: false };
+    activeProviderAuth = attempt;
+    const { signal } = attempt.controller;
+    const generation = authGeneration(dataDir);
+    const checkOwner = () => {
+      if (activeProviderAuth !== attempt || authGeneration(dataDir) !== generation) throw new Error("Login was cancelled.");
+    };
     try {
-      credential = await providerAuthFlow(provider).authenticate(dataDir, activeProviderAuthAbort.signal, { apiBase: `${base.origin}${basePath}/api/cloud/v1`, token });
+      const token = await getCloudAccessToken(dataDir);
+      signal.throwIfAborted();
+      if (!token) throw new Error("Sign in to Orchestrator Cloud before connecting a provider.");
+
+      const basePath = base.pathname.replace(/\/+$/, "");
+      const credential = await providerAuthFlow(provider).authenticate(dataDir, signal, { apiBase: `${base.origin}${basePath}/api/cloud/v1`, token });
+      signal.throwIfAborted();
+      checkOwner();
+      if (credential.provider !== provider) throw new Error("Cloud provider login returned an unexpected provider.");
+
+      if (provider === "github") {
+        // Returned to the renderer, which saves it via the daemon's
+        // PUT /api/v1/github/pat endpoint. Include the OAuth refresh material so
+        // the daemon can renew an expiring GitHub App token without a reconnect.
+        return {
+          secret: credential.secret,
+          refreshToken: credential.refreshToken,
+          expiresIn: credential.expiresIn,
+          refreshTokenExpiresIn: credential.refreshTokenExpiresIn,
+        };
+      }
+
+      // Cloud agent credentials are always personal: the caller's own connection,
+      // usable in every org they belong to.
+      const save = account === "new"
+        ? { method: "POST", path: "/me/agent-accounts", body: { agent: credential.provider, credentialType: credential.credentialType, secret: credential.secret } }
+        : typeof account === "string"
+          ? { method: "PUT", path: `/me/agent-accounts/${account}/credential`, body: { credentialType: credential.credentialType, secret: credential.secret } }
+          : { method: "PUT", path: `/me/providers/${encodeURIComponent(credential.provider)}`, body: { credentialType: credential.credentialType, secret: credential.secret } };
+      const target = new URL(`${base.origin}${basePath}/api/cloud/v1${save.path}`);
+      const response = await fetch(target, {
+        method: save.method,
+        redirect: "error",
+        signal,
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(save.body),
+      });
+      checkOwner();
+      if (!response.ok) {
+        signal.throwIfAborted();
+        throw new Error(await controlPlaneRefusal(response) ?? "Orchestrator Cloud could not save the provider credential.");
+      }
+      // A confirmed save wins a simultaneous Cancel. Finish reading the default
+      // account and updating its fallback unless another login takes ownership.
+      attempt.saved = true;
+      const saved = account === undefined ? undefined : await savedAgentAccount(response);
+
+      // Persist the captured Claude setup-token locally as a fallback for local
+      // sessions, only once the cloud copy is saved: a failed cloud save must not
+      // leave a local login behind. The daemon's claudecode adapter injects it only
+      // when no native login is present, so it never shadows an existing login.
+      // Of a harness's several accounts only the default's: the control plane
+      // says which account the login became (an added one is the default when it
+      // is the first, or when the default stopped working).
+      if (persistLocalClaudeToken === true && credential.provider === "claude-code" && credential.credentialType === "oauth_token" &&
+        (account === undefined || saved?.isDefault)) {
+        await withAuthMutation(dataDir, async () => {
+          checkOwner();
+          await persistLocalClaudeOAuthToken(dataDir, credential.secret);
+        });
+      }
+      checkOwner();
+      return saved?.id ? { accountId: saved.id } : undefined;
     } finally {
-      activeProviderAuthAbort = null;
+      if (activeProviderAuth === attempt) activeProviderAuth = undefined;
     }
-
-    if (credential.provider !== provider) throw new Error("Cloud provider login returned an unexpected provider.");
-
-    if (provider === "github") {
-      // Returned to the renderer, which saves it via the daemon's
-      // PUT /api/v1/github/pat endpoint. Include the OAuth refresh material so
-      // the daemon can renew an expiring GitHub App token without a reconnect.
-      return {
-        secret: credential.secret,
-        refreshToken: credential.refreshToken,
-        expiresIn: credential.expiresIn,
-        refreshTokenExpiresIn: credential.refreshTokenExpiresIn,
-      };
-    }
-
-    // Cloud agent credentials are always personal: the caller's own connection,
-    // usable in every org they belong to.
-    const save = account === "new"
-      ? { method: "POST", path: "/me/agent-accounts", body: { agent: credential.provider, credentialType: credential.credentialType, secret: credential.secret } }
-      : typeof account === "string"
-        ? { method: "PUT", path: `/me/agent-accounts/${account}/credential`, body: { credentialType: credential.credentialType, secret: credential.secret } }
-        : { method: "PUT", path: `/me/providers/${encodeURIComponent(credential.provider)}`, body: { credentialType: credential.credentialType, secret: credential.secret } };
-    const target = new URL(`${base.origin}${basePath}/api/cloud/v1${save.path}`);
-    const response = await fetch(target, {
-      method: save.method,
-      redirect: "error",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(save.body),
-    });
-    if (!response.ok) throw new Error(await controlPlaneRefusal(response) ?? "Orchestrator Cloud could not save the provider credential.");
-
-    // Persist the captured Claude setup-token locally as a fallback for local
-    // sessions, only once the cloud copy is saved: a failed cloud save must not
-    // leave a local login behind. The daemon's claudecode adapter injects it only
-    // when no native login is present, so it never shadows an existing login.
-    // Of a harness's several accounts only the default's: the control plane
-    // says which account the login became (an added one is the default when it
-    // is the first, or when the default stopped working).
-    if (persistLocalClaudeToken === true && credential.provider === "claude-code" && credential.credentialType === "oauth_token" &&
-      (account === undefined || await savedAsDefaultAccount(response))) {
-      await persistLocalClaudeOAuthToken(dataDir, credential.secret);
-    }
-    return undefined;
   });
 }

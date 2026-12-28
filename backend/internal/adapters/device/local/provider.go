@@ -126,6 +126,7 @@ var (
 	_ ports.DeviceAgentActivity  = (*Provider)(nil)
 	_ ports.DeviceStreamRestorer = (*Provider)(nil)
 	_ ports.DeviceListReporter   = (*Provider)(nil)
+	_ ports.DeviceMaker          = (*Provider)(nil)
 )
 
 // New returns a provider that starts nothing until EnsureReady.
@@ -265,24 +266,27 @@ func (p *Provider) EnsureReady(ctx context.Context) error {
 		return errors.New("npm was not found on PATH; install Node.js 20 or newer")
 	}
 	root := p.toolsRoot()
-	for _, t := range []tool{hubTool, agentDeviceTool} {
-		if err := ensureTool(ctx, root, npmPath, t); err != nil {
-			return err
-		}
+	hubDir, err := ensureTool(ctx, p.log, root, npmPath, hubTool)
+	if err != nil {
+		return err
+	}
+	agentDeviceDir, err := ensureTool(ctx, p.log, root, npmPath, agentDeviceTool)
+	if err != nil {
+		return err
 	}
 	agentState := filepath.Join(p.stateRoot(), "agent-device")
 	if err := os.MkdirAll(agentState, 0o750); err != nil {
 		return errors.Errorf("create agent-device state dir: %w", err)
 	}
-	if err := writeAgentDeviceShim(p.ShimPath(), nodePath, agentDeviceTool.entryPath(root), agentState); err != nil {
+	if err := writeAgentDeviceShim(p.ShimPath(), nodePath, agentDeviceTool.entryPath(agentDeviceDir), agentState); err != nil {
 		return err
 	}
-	p.stopStaleHub(hubTool.entryPath(root))
+	p.stopStaleHub()
 	// Read before the hub starts: its helpers are made for these boots or
 	// later ones, so a reboot from here on reads as a change (at worst one
 	// restart too many, never one missed).
 	boots := p.currentBoots(ctx)
-	hub, err := p.startHub(ctx, nodePath, hubTool.entryPath(root))
+	hub, err := p.startHub(ctx, nodePath, hubTool.entryPath(hubDir))
 	if err != nil {
 		if p.life.Err() != nil {
 			return errProviderClosed
@@ -368,6 +372,10 @@ func (p *Provider) startHub(ctx context.Context, nodePath, entry string) (*hubPr
 	// The SDK the daemon uses for adb is the one the hub must use too.
 	if sdk := androidSDK(); sdk != "" {
 		cmd.Env = append(cmd.Env, "ANDROID_HOME="+sdk, "ANDROID_SDK_ROOT="+sdk)
+	}
+	// So its avdmanager lists the AVDs the emulator can start (see avdmanager).
+	if home := avdHome(); home != "" && os.Getenv("ANDROID_USER_HOME") != "" {
+		cmd.Env = append(cmd.Env, "ANDROID_AVD_HOME="+home)
 	}
 	announced := newPortWatcher()
 	cmd.Stdout, cmd.Stderr = io.MultiWriter(logFile, announced), logFile
@@ -1040,13 +1048,9 @@ func (p *Provider) emulatorBoots(ctx context.Context) map[string]string {
 // avdVersion reads the Android API level an AVD targets ("target=android-35"
 // in its .ini) as "API 35"; empty when it cannot.
 func avdVersion(name string) string {
-	home := os.Getenv("ANDROID_AVD_HOME")
+	home := avdHome()
 	if home == "" {
-		user, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		home = filepath.Join(user, ".android", "avd")
+		return ""
 	}
 	raw, err := os.ReadFile(filepath.Join(home, name+".ini"))
 	if err != nil {
@@ -1058,6 +1062,24 @@ func avdVersion(name string) string {
 		}
 	}
 	return ""
+}
+
+// avdHome is the folder the emulator reads AVDs from; empty when it cannot be
+// told.
+func avdHome() string {
+	if home := os.Getenv("ANDROID_AVD_HOME"); home != "" {
+		return home
+	}
+	for _, name := range []string{"ANDROID_PREFS_ROOT", "ANDROID_SDK_HOME"} {
+		if root := os.Getenv(name); root != "" {
+			return filepath.Join(root, ".android", "avd")
+		}
+	}
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(user, ".android", "avd")
 }
 
 // iosRuntimeVersion turns "com.apple.CoreSimulator.SimRuntime.iOS-26-5" into
@@ -1256,6 +1278,7 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 	if device.Platform == ports.DevicePlatformAndroid && startedHere {
 		// The emulator process the hub just started: the boot AO started.
 		device.BootID = p.emulatorBoots(ctx)[device.Name]
+		p.awaitAndroid(ctx, device.ID)
 	}
 	if device.Platform == ports.DevicePlatformIOS {
 		// Booting alone does not attach a stream helper; the grid start does

@@ -102,6 +102,11 @@ const KIND_COPY: Record<NotificationKindId, { icon: AppIcon; label: MessageKey; 
 		label: "settings.notifications.kind.automations",
 		description: "settings.notifications.kind.automations.description",
 	},
+	sharing: {
+		icon: Users,
+		label: "settings.notifications.kind.sharing",
+		description: "settings.notifications.kind.sharing.description",
+	},
 	other: {
 		icon: Bell,
 		label: "settings.notifications.kind.other",

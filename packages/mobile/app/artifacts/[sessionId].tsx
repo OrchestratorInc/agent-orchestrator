@@ -12,7 +12,7 @@ import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { relativeTime } from "../../lib/notificationView";
 import type { ArtifactsBackend } from "../../lib/artifactsBackend";
 import { useArtifactsBackend } from "../../lib/useArtifactsBackend";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { ToastHost } from "../../lib/Toast";
@@ -35,11 +35,12 @@ function SessionArtifactsContent() {
 	const sessionId = String(rawId ?? "");
 	const navigation = useNavigation();
 	const router = useRouter();
-	const app = useApp();
-	const { currentHostId } = app;
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const appMachine = useAppSelector(machineState);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
 	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "");
+	const machine = !backend && !cloud ? appMachine : "ok";
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { width } = useWindowDimensions();
@@ -126,7 +127,6 @@ function SessionArtifactsContent() {
 	if (unavailable) return <View style={styles.center}><EmptyState icon="cloud" title="Artifacts unavailable" message={unavailable} /></View>;
 	// Not for a connection an app switch closed: that one reconnects. A machine
 	// that refused this phone says so rather than spinning (see machineState).
-	const machine = !backend && !cloud ? machineState(app) : "ok";
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
 	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="Artifacts load once the app reconnects." /></View>;
 	if (!artifacts && (loading || !backend)) return <View style={styles.center}><ActivityIndicator color={t.accent} /></View>;

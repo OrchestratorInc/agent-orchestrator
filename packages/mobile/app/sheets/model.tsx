@@ -7,16 +7,17 @@ import { agentModelCatalog } from "../../lib/cloud/modelCatalog";
 import { cloudModelCatalog } from "../../lib/cloud/spawnSource";
 import { ModelPickerSheet } from "../../lib/ModelPickerSheet";
 import { releaseSheetResult, takeSheetResult } from "../../lib/sheetResult";
-import { useAppSelector, useAppSnapshot } from "../../lib/store";
+import { hostConfig, useAppSelector, useAppSnapshot } from "../../lib/store";
 import { backOr } from "../../lib/backNavigation";
 import { userFacingError } from "../../lib/connectionError";
 
 export default function ModelSheetRoute() {
 	const router = useRouter();
-	const config = useAppSelector((state) => state.config);
+	const { resultKey, agentId = "", projectId = "", selected = "", hostId } = useLocalSearchParams<{ resultKey?: string; agentId?: string; projectId?: string; selected?: string; hostId?: string }>();
+	const machineId = isCloudHost(hostId) ? undefined : hostId;
+	const config = useAppSelector((state) => hostConfig(state, machineId));
 	const getAppState = useAppSnapshot();
 	const cloud = useCloud();
-	const { resultKey, agentId = "", projectId = "", selected = "", hostId } = useLocalSearchParams<{ resultKey?: string; agentId?: string; projectId?: string; selected?: string; hostId?: string }>();
 	// Orchestrator Cloud's catalog for a cloud task, else the paired machine's.
 	const cloudOrgId = isCloudHost(hostId) ? cloud.org?.id : undefined;
 	const cloudClient = cloud.client;
@@ -28,7 +29,7 @@ export default function ModelSheetRoute() {
 	useEffect(() => {
 		if (!agentId) return;
 		if (isCloudHost(hostId) && !cloudOrgId) return;
-		if (!isCloudHost(hostId) && (!config || getAppState().config !== config)) return;
+		if (!isCloudHost(hostId) && (!config || hostConfig(getAppState(), machineId) !== config)) return;
 		let cancelled = false;
 		const polling = new AbortController();
 		const load = cloudOrgId
@@ -38,7 +39,7 @@ export default function ModelSheetRoute() {
 			.catch((cause) => { if (!cancelled) setError(userFacingError(cause)); })
 			.finally(() => { if (!cancelled) setLoading(false); });
 		return () => { cancelled = true; polling.abort(); };
-	}, [agentId, cloudClient, cloudOrgId, config, getAppState, hostId, projectId]);
+	}, [agentId, cloudClient, cloudOrgId, config, getAppState, hostId, machineId, projectId]);
 	const refresh = async () => {
 		if (!agentId || refreshing) return;
 		if (cloudOrgId) {

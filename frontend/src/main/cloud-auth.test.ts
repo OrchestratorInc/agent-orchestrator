@@ -18,6 +18,9 @@ const mocks = vi.hoisted(() => ({
   decryptString: vi.fn((value: Buffer) => value.toString("utf8")),
   encryptString: vi.fn((value: string) => Buffer.from(value, "utf8")),
   encryptionAvailable: true,
+  hasSwitch: vi.fn((_name: string) => false),
+  appendSwitch: vi.fn(),
+  execFileSync: vi.fn(),
   selectedStorageBackend: "gnome_libsecret",
   getAuthorizationUrlWithPKCE: vi.fn(),
   ipcHandle: vi.fn(),
@@ -29,6 +32,12 @@ const mocks = vi.hoisted(() => ({
   storeReadFailures: [] as string[],
   storeReads: 0,
 }));
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  const mocked = { ...actual, execFileSync: mocks.execFileSync };
+  return { ...mocked, default: mocked };
+});
 
 // Reads of the login file can be made to fail with a chosen code; every other
 // file operation is the real one.
@@ -64,6 +73,7 @@ vi.mock("@workos-inc/node", () => ({
 
 vi.mock("electron", () => ({
   app: {
+    commandLine: { hasSwitch: mocks.hasSwitch, appendSwitch: mocks.appendSwitch },
     isDefaultProtocolClient: vi.fn(() => false),
     once: vi.fn(),
     removeAsDefaultProtocolClient: vi.fn(),
@@ -100,6 +110,7 @@ import {
   showCloudSignInFailure,
   signOutCloud,
   signOutDeletedCloudAccount,
+  selectLinuxKeyring,
   writeAuthStore,
   type StoredSession,
 } from "./cloud-auth";
@@ -467,6 +478,79 @@ describe("native WorkOS authentication", () => {
       });
     });
 
+    const cancelLogin = () => {
+      const cancel = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:cancelProviderAuth")![1];
+      return cancel({});
+    };
+
+    it("cancels a provider login while the Cloud session is still loading", async () => {
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+      const login = connect();
+      await cancelLogin();
+      await expect(login).rejects.toThrow("cancelled");
+      expect(mocks.providerAuthenticate).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+    });
+
+    it("keeps the replacement login cancellable after the previous adapter settles late", async () => {
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+      const start = async () => {
+        let finish!: () => void;
+        let started!: (signal: AbortSignal) => void;
+        const ready = new Promise<AbortSignal>((resolve) => { started = resolve; });
+        mocks.providerAuthenticate.mockImplementationOnce((_dir: string, signal: AbortSignal) => new Promise((resolve) => {
+          started(signal);
+          finish = () => resolve({ provider: "claude-code", credentialType: "oauth_token", secret: "old-test-token" });
+        }));
+        const result = connect().catch((err: unknown) => err);
+        return { result, signal: await ready, finish };
+      };
+      const first = await start();
+      const next = await start();
+      expect(first.signal.aborted).toBe(true);
+      first.finish();
+      const oldResult = await first.result;
+      await cancelLogin();
+      next.finish();
+      const nextResult = await next.result;
+      expect(next.signal.aborted).toBe(true);
+      expect(oldResult).toMatchObject({ message: "Login was cancelled." });
+      expect(nextResult).toMatchObject({ message: "Login was cancelled." });
+      expect(save).not.toHaveBeenCalled();
+      await connect();
+      expect(save).toHaveBeenCalledTimes(1);
+      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+    });
+
+    it("finishes a confirmed Claude save if Cancel races the successful response", async () => {
+      vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
+        await cancelLogin();
+        return new Response("{}");
+      });
+      await connect();
+      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+    });
+
+    it("ignores a late Cloud save after a cancelled Claude login and a successful retry", async () => {
+      let sent!: (signal: AbortSignal) => void;
+      const saving = new Promise<AbortSignal>((resolve) => { sent = resolve; });
+      let answer!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => { answer = resolve; });
+      vi.spyOn(globalThis, "fetch").mockImplementationOnce((_url, init) => {
+        sent(init?.signal as AbortSignal);
+        return pending;
+      }).mockResolvedValueOnce(new Response("{}"));
+      mocks.providerAuthenticate.mockResolvedValueOnce({ provider: "claude-code", credentialType: "oauth_token", secret: "old-test-token" });
+      const first = connect();
+      const signal = await saving;
+      await cancelLogin();
+      await connect();
+      answer(new Response("{}"));
+      await expect(first).rejects.toThrow("cancelled");
+      expect(signal.aborted).toBe(true);
+      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+    });
+
     it("keeps the local token once the cloud credential is saved", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
       await connect();
@@ -490,7 +574,7 @@ describe("native WorkOS authentication", () => {
     const connectAccount = async (account: string) => {
       const handler = mocks.ipcHandle.mock.calls.find(
         ([channel]) => channel === "cloud:connectProviderAuth",
-      )?.[1] as (event: unknown, input: unknown) => Promise<void>;
+      )?.[1] as (event: unknown, input: unknown) => Promise<{ accountId: string } | undefined>;
       return handler({}, { baseUrl: "https://cloud.example", provider: "claude-code", persistLocalClaudeToken: true, account });
     };
 
@@ -502,6 +586,21 @@ describe("native WorkOS authentication", () => {
 
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer(true));
       await connectAccount("new");
+      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+    });
+
+    it("returns only the saved ID and keeps the default fallback through a late Cancel", async () => {
+      const accountId = "33333333-3333-4333-8333-333333333333";
+      vi.spyOn(globalThis, "fetch").mockImplementationOnce(async (_url, init) => {
+        const response = new Response("{}");
+        vi.spyOn(response, "json").mockImplementationOnce(async () => {
+          await cancelLogin();
+          init?.signal?.throwIfAborted();
+          return { agentAccount: { id: accountId, isDefault: true, email: "private@example.test" } };
+        });
+        return response;
+      });
+      await expect(connectAccount("new")).resolves.toStrictEqual({ accountId });
       await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
     });
 
@@ -517,7 +616,7 @@ describe("native WorkOS authentication", () => {
     const connect = (account: unknown) => {
       const handler = mocks.ipcHandle.mock.calls.find(
         ([channel]) => channel === "cloud:connectProviderAuth",
-      )?.[1] as (event: unknown, input: unknown) => Promise<void>;
+      )?.[1] as (event: unknown, input: unknown) => Promise<{ accountId: string } | undefined>;
       return handler({}, { baseUrl: "https://cloud.example", provider: "codex", account });
     };
     const accountId = "33333333-3333-4333-8333-333333333333";
@@ -529,14 +628,47 @@ describe("native WorkOS authentication", () => {
     });
 
     it("saves a login as another account, or signs an account in again", async () => {
-      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 201 }));
-      await connect("new");
-      await connect(accountId);
+      const saved = { agentAccount: { id: accountId, agent: "codex", name: "private", isDefault: false } };
+      const fetchMock = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(Response.json(saved, { status: 201 }))
+        .mockResolvedValueOnce(Response.json(saved));
+      await expect(connect("new")).resolves.toStrictEqual({ accountId });
+      await expect(connect(accountId)).resolves.toStrictEqual({ accountId });
       const requests = fetchMock.mock.calls.map(([url, init]) => ({ url: String(url), method: init?.method, body: JSON.parse(String(init?.body)) }));
       expect(requests).toEqual([
         { url: "https://cloud.example/api/cloud/v1/me/agent-accounts", method: "POST", body: { agent: "codex", credentialType: "auth_json", secret: "{\"tokens\":{}}" } },
         { url: `https://cloud.example/api/cloud/v1/me/agent-accounts/${accountId}/credential`, method: "PUT", body: { credentialType: "auth_json", secret: "{\"tokens\":{}}" } },
       ]);
+    });
+
+    it("returns only the newer account ID when two additions finish out of order", async () => {
+      const previousId = "11111111-1111-4111-8111-111111111111";
+      let reading!: () => void;
+      const started = new Promise<void>((resolve) => { reading = resolve; });
+      let finish!: () => void;
+      const response = new Response(null, { status: 201 });
+      vi.spyOn(response, "json").mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve({ agentAccount: { id: previousId } });
+        reading();
+      }));
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response)
+        .mockResolvedValueOnce(Response.json({ agentAccount: { id: accountId } }, { status: 201 }));
+      const first = connect("new");
+      await started;
+      await expect(connect("new")).resolves.toStrictEqual({ accountId });
+      finish();
+      await expect(first).rejects.toThrow("cancelled");
+      expect(save).toHaveBeenCalledTimes(2);
+    });
+
+    it("never substitutes a provider ID, request ID or malformed response for the saved account ID", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(Response.json({ providerConnection: { id: accountId } }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+        .mockResolvedValueOnce(Response.json({ agentAccount: { id: "invalid" } }));
+      await expect(connect(undefined)).resolves.toBeUndefined();
+      await expect(connect(accountId)).resolves.toBeUndefined();
+      await expect(connect("new")).resolves.toBeUndefined();
     });
 
     it("refuses an account that is not an id before the login starts", async () => {
@@ -1553,6 +1685,38 @@ describe("registerCloudProtocol", () => {
     registerCloudProtocol();
     expect(app.setAsDefaultProtocolClient).toHaveBeenCalledWith("ao-app", process.execPath, [devScript]);
     expect(app.once).not.toHaveBeenCalled();
+  });
+});
+
+describe("selectLinuxKeyring", () => {
+  const OPEN = "([objectpath '/org/freedesktop/secrets/aliases/default'], objectpath '/')\n";
+  const NEEDS_PASSWORD = "(@ao [], objectpath '/org/freedesktop/secrets/prompt/u1')\n";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["an open keyring on Hyprland", { XDG_CURRENT_DESKTOP: "Hyprland" }, OPEN, true],
+    ["a keyring that would ask for its password", { XDG_CURRENT_DESKTOP: "Hyprland" }, NEEDS_PASSWORD, false],
+    ["KDE, which has KWallet", { XDG_CURRENT_DESKTOP: "KDE" }, OPEN, false],
+  ])("%s", (_name, env, reply, used) => {
+    mocks.execFileSync.mockReturnValue(reply);
+    selectLinuxKeyring(env);
+    expect(mocks.appendSwitch.mock.calls).toEqual(used ? [["password-store", "gnome-libsecret"]] : []);
+  });
+
+  it("starts without a keyring service", () => {
+    mocks.execFileSync.mockImplementation(() => {
+      throw new Error("ServiceUnknown");
+    });
+    selectLinuxKeyring({ XDG_CURRENT_DESKTOP: "Hyprland" });
+    expect(mocks.appendSwitch).not.toHaveBeenCalled();
   });
 });
 

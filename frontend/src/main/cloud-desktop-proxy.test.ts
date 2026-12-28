@@ -30,6 +30,11 @@ describe("createCloudDesktopProxy", () => {
 				if (req.url.includes("ses-hang")) {
 					return;
 				}
+				if (req.url.includes("ses-busy")) {
+					res.writeHead(429, { "content-type": "application/json", "retry-after": "30" });
+					res.end(JSON.stringify({ code: "RATE_LIMITED" }));
+					return;
+				}
 				res.writeHead(200, {
 					"content-type": "application/json",
 					"access-control-allow-origin": "https://app.example.test",
@@ -107,6 +112,30 @@ describe("createCloudDesktopProxy", () => {
 			expect(await proxy2.desktopEndpoint(cpUrl, "org-1", "ses-1")).toBeNull();
 		} finally {
 			await proxy2.close();
+		}
+	});
+
+	it("stops sending the token to a registered session once the control plane changes", async () => {
+		let configured = cpUrl;
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => configured);
+		try {
+			const endpoint = await proxy.desktopEndpoint(cpUrl, "org-1", "ses-1");
+			configured = "https://other.example";
+
+			expect((await fetch(`${endpoint!.httpUrl}/stats`)).status).toBe(502);
+			const ws = new WebSocket(endpoint!.wsUrl);
+			const outcome = await new Promise<string>((resolve) => {
+				ws.once("open", () => resolve("open"));
+				ws.once("error", () => resolve("refused"));
+			});
+			ws.terminate();
+			expect(outcome).toBe("refused");
+			expect(lastAuthHeader).toBeUndefined();
+
+			configured = cpUrl;
+			expect((await fetch(`${endpoint!.httpUrl}/stats`)).status).toBe(200);
+		} finally {
+			await proxy.close();
 		}
 	});
 
@@ -214,6 +243,19 @@ describe("createCloudDesktopProxy", () => {
 				ws.once("error", () => resolve(false));
 			});
 			expect(opened).toBe(true);
+		} finally {
+			await proxy.close();
+		}
+	});
+
+	it("exposes Retry-After to the renderer so a 429 waits as long as Orchestrator Cloud asks", async () => {
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl, { rendererOrigin: "app://renderer" });
+		try {
+			const endpoint = await proxy.desktopEndpoint(cpUrl, "org-1", "ses-busy");
+			const res = await fetch(`${endpoint!.httpUrl}/stats`, { headers: { origin: "app://renderer" } });
+			expect(res.status).toBe(429);
+			expect(res.headers.get("retry-after")).toBe("30");
+			expect(res.headers.get("access-control-expose-headers")?.split(",").map((name) => name.trim().toLowerCase())).toContain("retry-after");
 		} finally {
 			await proxy.close();
 		}
