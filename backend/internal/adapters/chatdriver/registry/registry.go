@@ -54,10 +54,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/unrealagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/vibe"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/agyacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/auggieacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/bridgeacp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/claudeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/clineacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commandcodeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/copilotacp"
@@ -91,6 +89,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/vibeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/agyacp"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/claudeacp"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver"
 )
 

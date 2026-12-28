@@ -14,11 +14,11 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 func TestClaudeACPLaunchEnvAdvertisesProviderModels(t *testing.T) {
@@ -945,7 +945,7 @@ func TestFailureOriginStack(t *testing.T) {
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("error = %v, want checkpoint mismatch", err)
 	}
-	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/claudeacp")
+	errorstest.RequireOriginStack(t, err, "pkg/chatdriver/claudeacp")
 }
 
 // A V2 orchestrator's workspace stays read-only through Claude's own deny rules;

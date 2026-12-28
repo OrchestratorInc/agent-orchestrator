@@ -9454,7 +9454,7 @@ func TestFailureOriginStack(t *testing.T) {
 	if !errors.Is(err, ports.ErrChatCapabilityUnavailable) {
 		t.Fatalf("error = %v, want wrapped cause", err)
 	}
-	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/acp")
+	errorstest.RequireOriginStack(t, err, "pkg/chatdriver/acp")
 	errorstest.RequireStackless(t, errSteerUnconfirmed)
 	errorstest.RequireStackless(t, errSteerDeclined)
 	errorstest.RequireStackless(t, errSteerNotAcknowledged)

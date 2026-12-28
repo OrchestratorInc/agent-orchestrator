@@ -16,9 +16,9 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 func TestSessionModeMapsApprovalTiersOntoAntigravityModes(t *testing.T) {
@@ -693,5 +693,5 @@ func TestPromptErrorFailureExtractsUsageLimits(t *testing.T) {
 
 func TestFailureOriginStack(t *testing.T) {
 	err := validateInitialize(acpsdk.InitializeResponse{})
-	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/agyacp")
+	errorstest.RequireOriginStack(t, err, "pkg/chatdriver/agyacp")
 }
