@@ -78,7 +78,7 @@ func TestStartAndPollAndroid(t *testing.T) {
 	r := NewRunner(android, nil)
 
 	status, err := r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-1",
+		RequestID: "00000000-0000-0000-0000-000000000001",
 		Platform:  "android",
 		DeviceID:  "serial-ABC123",
 		BuildRef:  "pr-42-abc123",
@@ -91,14 +91,14 @@ func TestStartAndPollAndroid(t *testing.T) {
 		t.Fatal("expected running after start")
 	}
 
-	status = waitForResult(t, r, "req-1")
+	status = waitForResult(t, r, "00000000-0000-0000-0000-000000000001")
 	if !status.Result.Passed || status.Result.Summary != "2 tests passed" {
 		t.Fatalf("unexpected result: %+v", status.Result)
 	}
 	if len(android.testedIDs) != 1 || android.testedIDs[0] != "serial-ABC123" {
 		t.Fatalf("android tested IDs = %v, want [serial-ABC123]", android.testedIDs)
 	}
-	if len(android.installedArt) != 1 || android.installedArt[0] != "/builds/build-req-1.apk" {
+	if len(android.installedArt) != 1 || android.installedArt[0] != "/builds/build-00000000-0000-0000-0000-000000000001.apk" {
 		t.Fatalf("installed artifacts = %v", android.installedArt)
 	}
 }
@@ -110,7 +110,7 @@ func TestStartAndPollIOS(t *testing.T) {
 	r := NewRunner(nil, ios)
 
 	status, err := r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-ios-1",
+		RequestID: "00000000-0000-0000-0000-000000000002",
 		Platform:  "ios",
 		DeviceID:  "00008101-001A2B3C4D5E6F",
 		BuildRef:  "build-ios-99",
@@ -123,7 +123,7 @@ func TestStartAndPollIOS(t *testing.T) {
 		t.Fatal("expected running")
 	}
 
-	status = waitForResult(t, r, "req-ios-1")
+	status = waitForResult(t, r, "00000000-0000-0000-0000-000000000002")
 	if status.Result.Passed {
 		t.Fatal("expected failure")
 	}
@@ -135,7 +135,7 @@ func TestStartAndPollIOS(t *testing.T) {
 func TestBuildRefRequired(t *testing.T) {
 	r := NewRunner(&fakePlatform{}, nil)
 	_, err := r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-no-build",
+		RequestID: "00000000-0000-0000-0000-000000000003",
 		Platform:  "android",
 		DeviceID:  "serial-X",
 		TestPlan:  "test",
@@ -151,7 +151,7 @@ func TestBuildVerificationFailed(t *testing.T) {
 	}
 	r := NewRunner(android, nil)
 	_, err := r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-bad-build",
+		RequestID: "00000000-0000-0000-0000-000000000004",
 		Platform:  "android",
 		DeviceID:  "serial-X",
 		BuildRef:  "pr-999",
@@ -172,13 +172,13 @@ func TestInstallFailureFails(t *testing.T) {
 	}
 	r := NewRunner(android, nil)
 	_, _ = r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-install-fail",
+		RequestID: "00000000-0000-0000-0000-000000000005",
 		Platform:  "android",
 		DeviceID:  "serial-X",
 		BuildRef:  "build-1",
 		TestPlan:  "test",
 	})
-	status := waitForResult(t, r, "req-install-fail")
+	status := waitForResult(t, r, "00000000-0000-0000-0000-000000000005")
 	if status.Result.Passed {
 		t.Fatal("expected failure when install fails")
 	}
@@ -193,7 +193,7 @@ func TestPlatformUnavailable(t *testing.T) {
 	}
 	r := NewRunner(android, nil)
 	_, err := r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-fail",
+		RequestID: "00000000-0000-0000-0000-000000000006",
 		Platform:  "android",
 		DeviceID:  "serial-X",
 		BuildRef:  "build-1",
@@ -213,7 +213,7 @@ func TestIOSUnavailable(t *testing.T) {
 	}
 	r := NewRunner(nil, ios)
 	_, err := r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-ios-fail",
+		RequestID: "00000000-0000-0000-0000-000000000007",
 		Platform:  "ios",
 		DeviceID:  "UDID-123",
 		BuildRef:  "build-1",
@@ -227,7 +227,7 @@ func TestIOSUnavailable(t *testing.T) {
 func TestNilPlatform(t *testing.T) {
 	r := NewRunner(nil, nil)
 	_, err := r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-nil",
+		RequestID: "00000000-0000-0000-0000-000000000008",
 		Platform:  "android",
 		DeviceID:  "serial-X",
 		BuildRef:  "build-1",
@@ -241,7 +241,7 @@ func TestNilPlatform(t *testing.T) {
 func TestUnsupportedPlatform(t *testing.T) {
 	r := NewRunner(&fakePlatform{}, &fakePlatform{})
 	_, err := r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-bad",
+		RequestID: "00000000-0000-0000-0000-000000000009",
 		Platform:  "windows",
 		DeviceID:  "device-1",
 		BuildRef:  "build-1",
@@ -258,16 +258,16 @@ func TestIdempotentStart(t *testing.T) {
 	}
 	r := NewRunner(android, nil)
 	_, _ = r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-idem",
+		RequestID: "00000000-0000-0000-0000-00000000000a",
 		Platform:  "android",
 		DeviceID:  "serial-1",
 		BuildRef:  "build-1",
 		TestPlan:  "com.test/runner",
 	})
-	waitForResult(t, r, "req-idem")
+	waitForResult(t, r, "00000000-0000-0000-0000-00000000000a")
 
 	status, err := r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-idem",
+		RequestID: "00000000-0000-0000-0000-00000000000a",
 		Platform:  "android",
 		DeviceID:  "serial-1",
 		BuildRef:  "build-1",
@@ -301,16 +301,16 @@ func TestTwoDistinctRunsIsolated(t *testing.T) {
 	}
 	r := NewRunner(android, ios)
 	_, _ = r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-a", Platform: "android", DeviceID: "serial-A",
+		RequestID: "00000000-0000-0000-0000-00000000000b", Platform: "android", DeviceID: "serial-A",
 		BuildRef: "build-a", TestPlan: "android-test",
 	})
 	_, _ = r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-b", Platform: "ios", DeviceID: "UDID-B",
+		RequestID: "00000000-0000-0000-0000-00000000000c", Platform: "ios", DeviceID: "UDID-B",
 		BuildRef: "build-b", TestPlan: "ios-test",
 	})
 
-	statusA := waitForResult(t, r, "req-a")
-	statusB := waitForResult(t, r, "req-b")
+	statusA := waitForResult(t, r, "00000000-0000-0000-0000-00000000000b")
+	statusB := waitForResult(t, r, "00000000-0000-0000-0000-00000000000c")
 	if !statusA.Result.Passed {
 		t.Fatal("A should pass")
 	}
@@ -542,7 +542,7 @@ func TestBuildProvisioningFromURL(t *testing.T) {
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID:   "req-provision",
+		RequestID:   "00000000-0000-0000-0000-00000000000d",
 		Platform:    "android",
 		DeviceID:    "serial-X",
 		BuildRef:    "pr-100-abc",
@@ -554,7 +554,7 @@ func TestBuildProvisioningFromURL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	artifact := filepath.Join(buildDir, "build-req-provision.apk")
+	artifact := filepath.Join(buildDir, "build-00000000-0000-0000-0000-00000000000d.apk")
 	data, err := os.ReadFile(artifact)
 	if err != nil {
 		t.Fatalf("artifact not provisioned: %v", err)
@@ -570,7 +570,7 @@ func TestBuildProvisioningMissingNoURL(t *testing.T) {
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "req-no-url",
+		RequestID: "00000000-0000-0000-0000-00000000000e",
 		Platform:  "android",
 		DeviceID:  "serial-X",
 		BuildRef:  "missing-build",
@@ -588,7 +588,7 @@ func TestBuildProvisioningSkipsExisting(t *testing.T) {
 	content := []byte("pre-staged-artifact")
 	digest := digestOf(content)
 	buildDir := t.TempDir()
-	artifact := filepath.Join(buildDir, "build-req-existing.apk")
+	artifact := filepath.Join(buildDir, "build-00000000-0000-0000-0000-00000000000f.apk")
 	os.WriteFile(artifact, content, 0o644)
 
 	fetched := false
@@ -602,7 +602,7 @@ func TestBuildProvisioningSkipsExisting(t *testing.T) {
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID:   "req-existing",
+		RequestID:   "00000000-0000-0000-0000-00000000000f",
 		Platform:    "android",
 		DeviceID:    "serial-X",
 		BuildRef:    "existing-build",
@@ -635,7 +635,7 @@ func TestBuildDigestMismatchRejected(t *testing.T) {
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID:   "req-bad-digest",
+		RequestID:   "00000000-0000-0000-0000-000000000010",
 		Platform:    "android",
 		DeviceID:    "serial-X",
 		BuildRef:    "tampered-build",
@@ -649,7 +649,7 @@ func TestBuildDigestMismatchRejected(t *testing.T) {
 	if !strings.Contains(err.Error(), "expected sha256:") {
 		t.Fatalf("error = %q, want digest verification failure", err.Error())
 	}
-	if _, statErr := os.Stat(filepath.Join(buildDir, "build-req-bad-digest.apk")); statErr == nil {
+	if _, statErr := os.Stat(filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000010.apk")); statErr == nil {
 		t.Fatal("mismatched artifact should have been removed")
 	}
 }
@@ -658,13 +658,13 @@ func TestBuildDigestMismatchOnCachedArtifact(t *testing.T) {
 	staleContent := []byte("stale-or-corrupted-artifact")
 	correctDigest := digestOf([]byte("expected-content"))
 	buildDir := t.TempDir()
-	os.WriteFile(filepath.Join(buildDir, "build-req-stale.apk"), staleContent, 0o644)
+	os.WriteFile(filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000011.apk"), staleContent, 0o644)
 
 	android := &AndroidPlatform{BuildDir: buildDir}
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID:   "req-stale",
+		RequestID:   "00000000-0000-0000-0000-000000000011",
 		Platform:    "android",
 		DeviceID:    "serial-X",
 		BuildRef:    "stale-build",
@@ -691,7 +691,7 @@ func TestBuildURLRedactedInErrors(t *testing.T) {
 
 	signedURL := srv.URL + "/builds/secret.apk?token=supersecret&sig=abc123"
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "req-redact",
+		RequestID: "00000000-0000-0000-0000-000000000012",
 		Platform:  "android",
 		DeviceID:  "serial-X",
 		BuildRef:  "secret-build",
@@ -718,7 +718,7 @@ func TestBuildURLSchemeRejected(t *testing.T) {
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "req-bad-scheme",
+		RequestID: "00000000-0000-0000-0000-000000000013",
 		Platform:  "android",
 		DeviceID:  "serial-X",
 		BuildRef:  "build-1",
@@ -730,5 +730,96 @@ func TestBuildURLSchemeRejected(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "scheme") {
 		t.Fatalf("error = %q, want scheme validation error", err.Error())
+	}
+}
+
+func TestInvalidRequestIDRejected(t *testing.T) {
+	r := NewRunner(&fakePlatform{}, nil)
+	for _, id := range []string{
+		"../etc/passwd",
+		"foo/bar",
+		"not-a-uuid",
+		"00000000-0000-0000-0000-00000000000g",
+		"",
+	} {
+		_, err := r.StartTest(context.Background(), StartRequest{
+			RequestID: id,
+			Platform:  "android",
+			DeviceID:  "serial-X",
+			BuildRef:  "some-build",
+			TestPlan:  "com.test/runner",
+		})
+		if err == nil {
+			t.Fatalf("expected error for request ID %q", id)
+		}
+		if id != "" && !strings.Contains(err.Error(), "invalid request ID format") {
+			t.Fatalf("request ID %q: error = %q, want 'invalid request ID format'", id, err.Error())
+		}
+	}
+}
+
+func TestNestedArtifactPathWithOpaqueLocalName(t *testing.T) {
+	apkContent := []byte("nested-path-artifact")
+	digest := digestOf(apkContent)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(apkContent)
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   "00000000-0000-0000-0000-000000000020",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "builds/subdir/my-app.apk",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/artifacts/builds/subdir/my-app.apk",
+		TestPlan:    "com.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	artifact := filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000020.apk")
+	data, err := os.ReadFile(artifact)
+	if err != nil {
+		t.Fatalf("artifact not provisioned: %v", err)
+	}
+	if string(data) != string(apkContent) {
+		t.Fatal("artifact content mismatch")
+	}
+}
+
+func TestBuildURLRedirectToDifferentHostRejected(t *testing.T) {
+	evilServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("should not reach evil server")
+	}))
+	defer evilServer.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, evilServer.URL+"/evil.apk", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-000000000021",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-safe",
+		BuildURL:  srv.URL + "/builds/safe.apk",
+		TestPlan:  "com.test/runner",
+	})
+	if err == nil {
+		t.Fatal("expected error for redirect to different host")
+	}
+	if !strings.Contains(err.Error(), "redirect to different host") {
+		t.Fatalf("error = %q, want redirect to different host", err.Error())
 	}
 }

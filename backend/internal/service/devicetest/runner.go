@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -98,6 +99,11 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		return Status{}, errors.New("build reference is required")
 	}
 
+	if !validRequestID.MatchString(req.RequestID) {
+		r.mu.Unlock()
+		return Status{}, fmt.Errorf("invalid request ID format: %q", req.RequestID)
+	}
+
 	localName := localBuildName(req.RequestID)
 
 	if req.BuildURL != "" {
@@ -182,6 +188,8 @@ func (r *Runner) platformFor(ctx context.Context, platform string) (Platform, er
 	return nil, fmt.Errorf("unsupported platform %q", platform)
 }
 
+var validRequestID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 func localBuildName(requestID string) string {
 	return "build-" + requestID
 }
@@ -213,12 +221,16 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 	defer cancel()
 
 	client := &http.Client{
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) > 5 {
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) > 2 {
 				return errors.New("too many redirects")
 			}
-			if req.URL.Scheme != "https" && req.URL.Scheme != "http" {
-				return fmt.Errorf("redirect to disallowed scheme %q", req.URL.Scheme)
+			if next.URL.Scheme != "https" && next.URL.Scheme != "http" {
+				return fmt.Errorf("redirect to disallowed scheme %q", next.URL.Scheme)
+			}
+			origin := via[0].URL.Host
+			if next.URL.Host != origin {
+				return fmt.Errorf("redirect to different host %q (expected %q)", next.URL.Host, origin)
 			}
 			return nil
 		},

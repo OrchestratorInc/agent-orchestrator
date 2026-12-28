@@ -56,7 +56,7 @@ func TestDeviceTestControllerDispatchAndPoll(t *testing.T) {
 	runner := devicetest.NewRunner(android, nil)
 	handler := deviceTestRouter(runner)
 
-	body := `{"requestId":"req-router-1","platform":"android","buildRef":"pr-42","testPlan":"com.test/runner","deviceId":"serial-XYZ"}`
+	body := `{"requestId":"00000000-0000-0000-0000-000000000101","platform":"android","buildRef":"pr-42","testPlan":"com.test/runner","deviceId":"serial-XYZ"}`
 	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -74,7 +74,7 @@ func TestDeviceTestControllerDispatchAndPoll(t *testing.T) {
 	// Poll until result.
 	for i := 0; i < 100; i++ {
 		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodPost, "/device-tests?requestId=req-router-1", nil)
+		req = httptest.NewRequest(http.MethodPost, "/device-tests?requestId=00000000-0000-0000-0000-000000000101", nil)
 		handler.ServeHTTP(rec, req)
 		if rec.Code == http.StatusOK {
 			break
@@ -101,7 +101,7 @@ func TestDeviceTestControllerNilRunner501(t *testing.T) {
 	c := &controllers.DeviceTestsController{}
 	c.Register(r)
 
-	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(`{"requestId":"x","platform":"android","buildRef":"b","testPlan":"t","deviceId":"d"}`))
+	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(`{"requestId":"00000000-0000-0000-0000-000000000102","platform":"android","buildRef":"b","testPlan":"t","deviceId":"d"}`))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotImplemented {
@@ -114,7 +114,7 @@ func TestDeviceTestControllerMissingBuild(t *testing.T) {
 	runner := devicetest.NewRunner(android, nil)
 	handler := deviceTestRouter(runner)
 
-	body := `{"requestId":"req-no-build","platform":"android","testPlan":"com.test/runner","deviceId":"serial-X"}`
+	body := `{"requestId":"00000000-0000-0000-0000-000000000103","platform":"android","testPlan":"com.test/runner","deviceId":"serial-X"}`
 	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -150,7 +150,7 @@ func TestDeviceTestControllerFirstRunWithBuildProvisioning(t *testing.T) {
 	runner := devicetest.NewRunner(android, nil)
 	handler := deviceTestRouter(runner)
 
-	body := `{"requestId":"req-first-run","platform":"android","buildRef":"pr-99-abc","buildDigest":"` + digest + `","buildURL":"` + artifactServer.URL + `/builds/pr-99-abc.apk","testPlan":"com.example.test/InstrumentationTestRunner","deviceId":"serial-FIRST"}`
+	body := `{"requestId":"00000000-0000-0000-0000-000000000104","platform":"android","buildRef":"pr-99-abc","buildDigest":"` + digest + `","buildURL":"` + artifactServer.URL + `/builds/pr-99-abc.apk","testPlan":"com.example.test/InstrumentationTestRunner","deviceId":"serial-FIRST"}`
 	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -160,7 +160,7 @@ func TestDeviceTestControllerFirstRunWithBuildProvisioning(t *testing.T) {
 		t.Fatalf("first-run dispatch: status = %d, want 202; body = %s", rec.Code, rec.Body.String())
 	}
 
-	artifact := filepath.Join(buildDir, "build-req-first-run.apk")
+	artifact := filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000104.apk")
 	data, err := os.ReadFile(artifact)
 	if err != nil {
 		t.Fatalf("artifact not provisioned at %s: %v", artifact, err)
@@ -171,7 +171,7 @@ func TestDeviceTestControllerFirstRunWithBuildProvisioning(t *testing.T) {
 
 	for i := 0; i < 100; i++ {
 		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodPost, "/device-tests?requestId=req-first-run", nil)
+		req = httptest.NewRequest(http.MethodPost, "/device-tests?requestId=00000000-0000-0000-0000-000000000104", nil)
 		handler.ServeHTTP(rec, req)
 		if rec.Code == http.StatusOK {
 			break
@@ -202,7 +202,7 @@ func TestDeviceTestControllerFirstRunDigestMismatch(t *testing.T) {
 	runner := devicetest.NewRunner(android, nil)
 	handler := deviceTestRouter(runner)
 
-	body := `{"requestId":"req-bad-digest","platform":"android","buildRef":"bad-ref","buildDigest":"` + wrongDigest + `","buildURL":"` + artifactServer.URL + `/builds/bad-ref.apk","testPlan":"com.test/runner","deviceId":"serial-X"}`
+	body := `{"requestId":"00000000-0000-0000-0000-000000000105","platform":"android","buildRef":"bad-ref","buildDigest":"` + wrongDigest + `","buildURL":"` + artifactServer.URL + `/builds/bad-ref.apk","testPlan":"com.test/runner","deviceId":"serial-X"}`
 	req := httptest.NewRequest(http.MethodPost, "/device-tests", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -211,7 +211,7 @@ func TestDeviceTestControllerFirstRunDigestMismatch(t *testing.T) {
 	if rec.Code < 400 {
 		t.Fatalf("digest mismatch should fail: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if _, err := os.Stat(filepath.Join(buildDir, "build-req-bad-digest.apk")); err == nil {
+	if _, err := os.Stat(filepath.Join(buildDir, "build-00000000-0000-0000-0000-000000000105.apk")); err == nil {
 		t.Fatal("mismatched artifact should have been cleaned up")
 	}
 }
