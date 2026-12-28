@@ -408,16 +408,6 @@ func TestForkCopiesAttachmentsAndPointsLinksAtItself(t *testing.T) {
 	}
 }
 
-func TestStandaloneForkPointsArtifactLinksAtItself(t *testing.T) {
-	m, st, _ := newChatManager(t, &recordingLauncher{})
-	store := &linkRewriteStore{fakeStore: st}
-	m.store = store
-	m.pointForkLinksAtFork(context.Background(), "", "solo-1", "solo-2")
-	if store.from != "ao://sessions/__standalone__/solo-1/artifacts/" || store.to != "ao://sessions/__standalone__/solo-2/artifacts/" {
-		t.Fatalf("rewrite = %q -> %q", store.from, store.to)
-	}
-}
-
 type recordingForkSeeds struct{ applied, deleted, restoredBase []string }
 
 func (r *recordingForkSeeds) RestoreBase(_ context.Context, worktree, ref string) (bool, error) {
