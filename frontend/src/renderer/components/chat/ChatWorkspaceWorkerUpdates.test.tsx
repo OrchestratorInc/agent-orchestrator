@@ -2639,6 +2639,11 @@ describe("Orchestrator V2 chat", () => {
 				const drawn = (items: ConversationItem[], state: "completed" | "interrupted" | "running", list = items) => {
 					const value = { ...(state === "running" ? running("t3", list) : snapshot(list)), items, sessionId: `joined-${rendered += 1}` };
 					const view = show({ ...value, turns: value.turns.map((turn) => ({ ...turn, providerTurnId: `p-${turn.id}`, ...(turn.id === "t3" ? { state } : {}) })) }, { onRollback: vi.fn() }, bubbles);
+					if (items.some((item) => item.id === "answer-50")) {
+						const answer = view.container.querySelector("[data-history-answer]");
+						expect(answer).toHaveAttribute("data-chat-focus-id", "answer-50");
+						answer?.removeAttribute("data-chat-focus-id");
+					}
 					const html = [...view.container.querySelectorAll("[data-chat-turn]")].map((turn) => turn.outerHTML.replace(/_r_\w+_/g, "")).join("\n");
 					view.unmount();
 					return html;
