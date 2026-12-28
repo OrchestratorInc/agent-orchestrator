@@ -240,10 +240,15 @@ function useRoutedProjectIsCloud(): boolean {
 	// their own beyond what the scope reads.
 	const cloudProjects = useCloudProjectsQuery({ enabled: !hostId });
 	const cloudSessions = useCloudSessionsQuery({ enabled: !hostId });
+	const boardCloud = useMatch({
+		from: "/_shell/projects/$projectId",
+		shouldThrow: false,
+		select: (match) => match.search.cloud,
+	});
 	if (hostId) return false;
+	if (typeof boardCloud === "boolean") return boardCloud;
 	if (projectId === CLOUD_STANDALONE_WORKSPACE_ID) return true;
-	// A project the scope resolved decides, so a local project keeps its
-	// precedence over a Cloud one that shares its id.
+	// Without a board selector, keep local-first project resolution.
 	if (scope.data?.project) return scope.data.project.kind === CLOUD_PROJECT_KIND;
 	if (projectId && cloudProjects.data?.some((project) => project.id === projectId)) return true;
 	return Boolean(params.sessionId && cloudSessions.data?.some((session) => session.id === params.sessionId));
