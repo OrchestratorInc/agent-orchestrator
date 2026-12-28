@@ -108,7 +108,7 @@ function CloudAccounts({ agent, addFirst = false, withdrawn = false, endpoint = 
 		{withdrawn ? <p className="px-3 py-2.5 text-xs text-muted-foreground">{t("settings.cloudAgents.withdrawn", { agent: agentLabel(agent) })}</p> : null}
 		{operation.error || (subscriptions && limits.isError) ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{operation.error || t("usage.limits.refreshFailed")}</p> : null}
 		{subscriptions && limits.data === null ? <p className="px-3 py-2 text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p> : null}
-		{endpoint && org?.id ? <CloudEndpointSavedRow agentId={agent} orgId={org.id} disabled={operation.busy !== null || login !== null} onEdit={() => { operation.clear(); setEditEndpoint(true); setLogin("new"); }} /> : null}
+		{endpoint && org?.id ? <CloudEndpointSavedRow agentId={agent} orgId={org.id} disabled={operation.busy || login !== null} onEdit={() => { operation.clear(); setEditEndpoint(true); setLogin("new"); }} /> : null}
 		{loginPanel("new")}
 	</HarnessAccounts>;
 }

@@ -105,7 +105,7 @@ function HostAccountsPanel({ provider, cliLogin: cliLoginControls, cliLoginPanel
 		setNeedsDeveloperMode(developerMode);
 		return developerMode ? t("settings.agentAccounts.unshared") : error instanceof Error ? error.message : String(error);
 	}, () => setNeedsDeveloperMode(false));
-	const { busy, run, error, setError } = operation;
+	const { busy, isPending, run, error, setError } = operation;
 	// The in-app sign-in: adding an account, or signing one in again. The
 	// account's own sign-in it started is kept to save or cancel it.
 	// endpoint opens it on the custom base URL, as Edit on a saved one does.
@@ -347,7 +347,7 @@ function HostAccountsPanel({ provider, cliLogin: cliLoginControls, cliLoginPanel
 			},
 		} : undefined}
 	/> : null;
-	const loginTerminal = hasTerminal(login) ? <div className="px-3 py-2.5"><LoginTerminal login={login} hostId={hostId} note={loginNote} pending={busy === `verify:${provider}`} onCheck={checkLogin} onClose={closeLogin} /></div> : null;
+	const loginTerminal = hasTerminal(login) ? <div className="px-3 py-2.5"><LoginTerminal login={login} hostId={hostId} note={loginNote} pending={isPending(`verify:${provider}`)} onCheck={checkLogin} onClose={closeLogin} /></div> : null;
 	// A sign-in again opens under the row it signs in, so it is plain which account it is for.
 	const onRow = (id?: string) => Boolean(id && rows.some((row) => row.id === id));
 	const cliRowId = (rows.find((row) => row.device) ?? rows.find((row) => cliTwinOf(row)?.device))?.id;
@@ -392,9 +392,9 @@ function HostAccountsPanel({ provider, cliLogin: cliLoginControls, cliLoginPanel
 				signIn: deviceLogin ? { start: deviceLogin.onSignIn, disabled: deviceLogin.disabled }
 					: !replace && !usable && !account.device ? { start: ready ? () => openSignIn(account) : undefined } : undefined,
 				extraActions: <>
-					{replace ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null || !ready} onClick={() => openSignIn(account)}>{t(account.kind === "api_key" ? "settings.agentAccounts.replaceKey" : "settings.agentAccounts.replaceToken")}</Button> : null}
-					{resets > 0 ? <Tooltip><TooltipTrigger asChild><Button loading={busy === `reset:${account.id}`} loadingLabel={t("settings.harness.working")} type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={() => void run(`reset:${account.id}`, () => actions.useReset(account.id))}><RotateCcw aria-hidden="true" />{t("settings.codexAccounts.useReset")}</Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.resetCount", { count: resets })}</TooltipContent></Tooltip> : null}
-					{deviceLogin?.canLogout && account.loggedIn ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null || deviceLogin.disabled} onClick={deviceLogin.onLogout}>{t("settings.harness.logout")}</Button> : null}
+					{replace ? <Button type="button" size="sm" variant="ghost" disabled={busy || !ready} onClick={() => openSignIn(account)}>{t(account.kind === "api_key" ? "settings.agentAccounts.replaceKey" : "settings.agentAccounts.replaceToken")}</Button> : null}
+					{resets > 0 ? <Tooltip><TooltipTrigger asChild><Button loading={isPending(`reset:${account.id}`)} loadingLabel={t("settings.harness.working")} type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void run(`reset:${account.id}`, () => actions.useReset(account.id))}><RotateCcw aria-hidden="true" />{t("settings.codexAccounts.useReset")}</Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.resetCount", { count: resets })}</TooltipContent></Tooltip> : null}
+					{deviceLogin?.canLogout && account.loggedIn ? <Button type="button" size="sm" variant="ghost" disabled={busy || deviceLogin.disabled} onClick={deviceLogin.onLogout}>{t("settings.harness.logout")}</Button> : null}
 				</>,
 				details: <><AccountProblemNote account={account} />{!perToken(account) ? <AccountLimits account={account} /> : null}</>,
 			};
@@ -420,9 +420,9 @@ function HostAccountsPanel({ provider, cliLogin: cliLoginControls, cliLoginPanel
 		{/* The CLI login does not wait on the list: a cold read can take a while, and a failed one has no row. */}
 		{cliLogin && !providerAccounts.some((account) => account.device) ? <div className="flex items-center justify-between gap-3 px-3 py-2.5">
 			<p className="truncate text-sm font-medium text-foreground">{t("settings.agentAccounts.cliLoginOf", { provider: providerNames[provider] })}</p>
-			<Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onSignIn}>{t("settings.harness.login")}</Button>
+			<Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy || cliLogin.disabled} onClick={cliLogin.onSignIn}>{t("settings.harness.login")}</Button>
 		</div> : null}
-		{customEndpoint && endpointSaved(customEndpoint) ? <EndpointRow endpoint={customEndpoint} agent={harness} disabled={busy !== null || signIn !== null || signInBlocked} onEdit={() => openSignIn(undefined, true)} /> : null}
+		{customEndpoint && endpointSaved(customEndpoint) ? <EndpointRow endpoint={customEndpoint} agent={harness} disabled={busy || signIn !== null || signInBlocked} onEdit={() => openSignIn(undefined, true)} /> : null}
 	</HarnessAccounts>;
 }
 

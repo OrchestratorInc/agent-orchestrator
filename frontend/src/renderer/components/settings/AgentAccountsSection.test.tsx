@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -172,6 +172,47 @@ it("shows a removal in progress until it finishes", async () => {
 	expect(within(dialog).getByRole("button", { name: "Removing", busy: true })).toBeDisabled();
 	finish({ data: { accounts: [device] } });
 	await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it.each(["refresh", "verify"])("keeps account actions disabled when %s finishes first during terminal verification", async (first) => {
+	const user = userEvent.setup();
+	const refresh = Promise.withResolvers<unknown>();
+	const verify = Promise.withResolvers<unknown>();
+	const accounts = [device, saved, { ...saved, id: "other", email: "other@example.test", signedIn: true, loggedIn: true }];
+	getMock.mockImplementation((path: string, options) => {
+		if (path.endsWith("usage")) return Promise.resolve({ data: { usage: [] } });
+		if (options.params.query.refresh) return refresh.promise;
+		return Promise.resolve({ data: { accounts } });
+	});
+	renderPanel();
+	await user.click(await screen.findByRole("button", { name: "Sign in again" }));
+	await screen.findByTestId("agent-account-login-terminal");
+	const reload = screen.getByRole("button", { name: "Refresh limits" });
+	await user.click(reload);
+	postMock.mockReturnValueOnce(verify.promise);
+	act(() => terminalState.value?.("exited"));
+	expect(postMock).toHaveBeenLastCalledWith("/api/v1/agents/accounts/login/{operationId}/verify", expect.anything());
+
+	const finishRefresh = () => refresh.resolve({ data: { accounts } });
+	const finishVerify = () => verify.resolve({ data: { status: "mismatch", account: saved } });
+	const [finishFirst, finishLast] = first === "refresh" ? [finishRefresh, finishVerify] : [finishVerify, finishRefresh];
+	await act(async () => finishFirst());
+	const actions = screen.getAllByRole("button", { name: /^(Edit|Remove account|Make default)$/ });
+	for (const button of actions) expect(button).toBeDisabled();
+	expect(reload).toBeDisabled();
+	if (first === "refresh") {
+		expect(screen.getByText("No newer usage readings.")).toBeInTheDocument();
+		expect(within(screen.getByTestId("agent-account-login-terminal")).getByRole("button", { busy: true })).toBeDisabled();
+	} else {
+		expect(screen.getByRole("alert")).toHaveTextContent("Sign in again with that login.");
+		expect(reload).toHaveAttribute("aria-busy", "true");
+	}
+
+	await act(async () => finishLast());
+	for (const button of actions) expect(button).toBeEnabled();
+	expect(reload).toBeEnabled();
+	expect(screen.getByRole("alert")).toHaveTextContent("Sign in again with that login.");
+	expect(screen.getByRole("status")).toHaveTextContent("No newer usage readings.");
 });
 
 it("checks a sign-in once when the CLI exits during a check", async () => {

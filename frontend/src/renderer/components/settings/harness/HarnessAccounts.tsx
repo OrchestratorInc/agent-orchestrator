@@ -30,7 +30,10 @@ export function accountBadges<T extends Identity>(accounts: T[], provider: strin
 }
 
 export function useAccountOperation(onError?: (error: unknown) => string, onClear?: () => void) {
-	const [busy, setBusy] = useState<string | null>(null);
+	// Terminal exit can start verification during a refresh. Track each call
+	// independently so either can settle first without unlocking the rows.
+	const [pending, setPending] = useState<{ key: string }[]>([]);
+	const isPending = (key: string) => pending.some((call) => call.key === key);
 	const [error, setError] = useState("");
 	const [notice, setNotice] = useState("");
 	useEffect(() => {
@@ -44,7 +47,8 @@ export function useAccountOperation(onError?: (error: unknown) => string, onClea
 		setNotice("");
 	};
 	const run = async (key: string, action: () => Promise<unknown>) => {
-		setBusy(key);
+		const call = { key };
+		setPending((calls) => [...calls, call]);
 		clear();
 		try {
 			const result = await action();
@@ -52,10 +56,10 @@ export function useAccountOperation(onError?: (error: unknown) => string, onClea
 		} catch (err) {
 			setError(onError ? onError(err) : err instanceof Error ? err.message : String(err));
 		} finally {
-			setBusy(null);
+			setPending((calls) => calls.filter((item) => item !== call));
 		}
 	};
-	return { busy, run, error, setError, clear, notice };
+	return { busy: pending.length > 0, isPending, run, error, setError, clear, notice };
 }
 
 type AccountRow = {
@@ -99,17 +103,18 @@ export function HarnessAccounts({ harness, cloud = false, rows, badges, actions,
 	const { t, i18n } = useTranslation();
 	const [editing, setEditing] = useState<AccountRow | null>(null);
 	const [removing, setRemoving] = useState<AccountRow | null>(null);
-	const { busy, error, notice, clear, run } = operation;
-	const disabled = busy !== null || (cloud && loginOpen);
+	const { busy, isPending, error, notice, clear, run } = operation;
+	const refreshing = isPending("refresh");
+	const disabled = busy || (cloud && loginOpen);
 	const refreshLabel = t(cloud ? "usage.refresh" : "settings.agentAccounts.refresh");
 	const under = (id?: string) => panels.filter((item) => item.id === id).map((item) => item.node);
 	const number = new Intl.NumberFormat(i18n.language, { notation: "compact", maximumFractionDigits: 1 });
 	return <>
 		<HarnessDetailGroup title={t("settings.codexAccounts.title")} action={<div className="flex items-center gap-1">
-			<Tooltip><TooltipTrigger asChild><Button loading={busy === "refresh"} type="button" size="icon-sm" variant="ghost" aria-label={refreshLabel} disabled={disabled} onClick={() => void run("refresh", refresh)}><RefreshCw aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{refreshLabel}</TooltipContent></Tooltip>
+			<Tooltip><TooltipTrigger asChild><Button loading={refreshing} type="button" size="icon-sm" variant="ghost" aria-label={refreshLabel} disabled={disabled} onClick={() => void run("refresh", refresh)}><RefreshCw aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{refreshLabel}</TooltipContent></Tooltip>
 			{onAdd ? <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} aria-expanded={adding} data-terminal-focus-handoff="true" disabled={disabled || loginOpen || addBlocked} onClick={() => { clear(); onAdd(); }}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip> : null}
 		</div>}>
-			<div aria-live="polite" aria-atomic="true" role={notice || busy === "refresh" ? "status" : undefined} className={notice || busy === "refresh" ? "px-3 py-2 text-xs text-muted-foreground" : "sr-only"}>{busy === "refresh" ? t("settings.codexPlugins.refreshing") : notice}</div>
+			<div aria-live="polite" aria-atomic="true" role={notice || refreshing ? "status" : undefined} className={notice || refreshing ? "px-3 py-2 text-xs text-muted-foreground" : "sr-only"}>{refreshing ? t("settings.codexPlugins.refreshing") : notice}</div>
 			{children}
 			{readError ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{readError.message}</p> : null}
 			{loading ? <p className="px-3 py-2.5 text-xs text-muted-foreground">{t("settings.agentAccounts.loading")}</p> : null}
@@ -149,7 +154,7 @@ export function HarnessAccounts({ harness, cloud = false, rows, badges, actions,
 			description={t(cloud ? "settings.agentAccounts.cloudRemoveDescription" : removing.account.kind === "api_key" ? "settings.agentAccounts.removeApiKeyDescription" : "settings.agentAccounts.removeDescription", { email: removing.label })}
 			busyLabel={t("settings.agentAccounts.removing")}
 			confirmLabel={t("settings.agentAccounts.remove")}
-			busy={busy === `remove:${removing.account.id}`}
+			busy={isPending(`remove:${removing.account.id}`)}
 			error={error || undefined}
 			onConfirm={() => void run(`remove:${removing.account.id}`, async () => { await actions.remove(removing.account.id); setRemoving(null); })}
 			onOpenChange={(open) => { if (!open) setRemoving(null); }}
