@@ -10149,3 +10149,73 @@ func TestHostedOptionPolicyPreservesDesktopSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestACPCancelWorkRetriesOnlyTheUnsettledTurn(t *testing.T) {
+	cancels := make(chan struct{}, 4)
+	started, finish := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(finish) })
+	defer release()
+	agent := &fakeAgent{onCancel: func() { cancels <- struct{}{} }, customPrompt: func(context.Context, acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		close(started)
+		<-finish
+		return acpsdk.PromptResponse{StopReason: "cancelled"}, nil
+	}}
+	driver := New(Config{Harness: domain.HarnessClaudeCode, Probe: func(context.Context) error { return nil }, Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil }}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+	ref, err := conv.SendTurn(t.Context(), ports.ChatUserMessage{Text: "wait"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	for _, id := range []string{"", ref.ProviderTurnID} {
+		if err := conv.CancelWork(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-cancels:
+		case <-time.After(time.Second):
+			t.Fatal("cancel was not sent")
+		}
+	}
+	if err := conv.Interrupt(t.Context(), ref.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	conv.mu.Lock()
+	conv.settlingTurn = ref.ProviderTurnID
+	conv.mu.Unlock()
+	if err := conv.CancelWork(t.Context(), ref.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-cancels:
+		t.Fatal("repeated Interrupt or settling retry sent cancel")
+	case <-time.After(100 * time.Millisecond):
+	}
+	conv.mu.Lock()
+	conv.settlingTurn = ""
+	conv.mu.Unlock()
+	release()
+	if err := conv.WaitTurnIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	conv.mu.Lock()
+	conv.workState.Running = true
+	conv.mu.Unlock()
+	if err := conv.CancelWork(t.Context(), ref.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-cancels:
+		t.Fatal("old root retry cancelled an own cycle")
+	case <-time.After(100 * time.Millisecond):
+	}
+}

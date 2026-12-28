@@ -25,7 +25,7 @@ type WorkState struct {
 
 type WorkReporter interface {
 	OffersWorkModel(string) bool
-	CancelWork(context.Context) error
+	CancelWork(context.Context, string) error
 	AbandonIdlePrompt(context.Context, string) error
 	ApplyWorkSettings(context.Context, chatdriver.TurnSettings) error
 	WorkState() WorkState
@@ -136,11 +136,23 @@ func backgroundSDKState(status string) string {
 	return "completed"
 }
 
-func (c *conversation) CancelWork(ctx context.Context) error {
+func (c *conversation) CancelWork(ctx context.Context, turnID string) error {
 	c.mu.Lock()
-	active, sessionID := c.activeTurn, c.sessionID
+	active, sessionID, settling, attempt := c.activeTurn, c.sessionID, c.settlingTurn, c.interrupt
+	if turnID != "" && (active != turnID || settling == active) {
+		c.mu.Unlock()
+		return nil
+	}
+	resend := false
+	if active != "" && settling != active && attempt != nil && attempt.turnID == active {
+		select {
+		case <-attempt.done:
+			resend = attempt.err == nil
+		default:
+		}
+	}
 	c.mu.Unlock()
-	if active != "" {
+	if active != "" && !resend {
 		return c.Interrupt(ctx, active)
 	}
 	return c.conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
