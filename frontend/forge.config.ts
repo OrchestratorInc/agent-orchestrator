@@ -53,7 +53,6 @@ const SESSION_PROTOCOL_MIME_TYPE = "x-scheme-handler/ao";
 
 function ignoreFromVitePackage(file: string): boolean {
 	if (!file) return false;
-	if (file === "/.vite/build/wrapped-worker.js") return true;
 	// Release source maps are uploaded to Sentry, never shipped (vite.sentry.ts).
 	if (file.startsWith("/.vite")) return file.endsWith(".map");
 	return true;
