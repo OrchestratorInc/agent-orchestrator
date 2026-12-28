@@ -40,6 +40,7 @@ const shellMocks = vi.hoisted(() => {
 		remoteHostsState: null as null | { hosts: Array<{ hostId: string; status: string }>; listed: boolean; settled: boolean; refresh: () => Promise<void> },
 		routeParams: {} as { hostId?: string; projectId?: string; sessionId?: string },
 		routeSearch: {} as Record<string, unknown>,
+		linkedSession: undefined as { sessionId: string; projectId: string; scope: "cloud" | "local" } | undefined,
 		matchRouteTarget: null as string | null,
 		workspaces: [] as WorkspaceSummary[],
 		remoteWorkspaces: [] as WorkspaceSummary[],
@@ -179,10 +180,10 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	useRouterState: ({
 		select,
 	}: {
-		select: (state: { location: { search: unknown; pathname: string }; matches: { pathname: string }[] }) => unknown;
+		select: (state: { location: { search: unknown; pathname: string; state: { linkedSession: typeof shellMocks.state.linkedSession } }; matches: { pathname: string }[] }) => unknown;
 	}) =>
 		select({
-			location: { search: shellMocks.state.routeSearch ?? {}, pathname: shellMocks.state.matchRouteTarget ?? "" },
+			location: { state: { linkedSession: shellMocks.state.linkedSession }, search: shellMocks.state.routeSearch ?? {}, pathname: shellMocks.state.matchRouteTarget ?? "" },
 			matches: [{ pathname: shellMocks.state.matchRouteTarget ?? "" }],
 		}),
 }));
@@ -641,6 +642,7 @@ beforeEach(() => {
 	shellMocks.onOpenSessionDeepLink.mockClear();
 	shellMocks.state.routeParams = {};
 	shellMocks.state.routeSearch = {};
+	shellMocks.state.linkedSession = undefined;
 	shellMocks.state.matchRouteTarget = null;
 	shellMocks.state.orchestratorMode = "v1";
 	useSidebarViewStore.setState(useSidebarViewStore.getInitialState());
@@ -1313,6 +1315,26 @@ describe("shell new-shell-terminal shortcut subscription", () => {
 		expect(shellMocks.openShellTerminal).toHaveBeenCalledWith(
 			expect.objectContaining({ projectId: "proj-1", sessionId: "sess-1" }),
 		);
+	});
+
+	it.each(["verified", "missing", "local collision", "other organization", "wrong project"])("keeps a linked off-page worker's terminal off the local daemon (%s)", async (result) => {
+		const route = { projectId: "proj-cloud", sessionId: "worker" };
+		shellMocks.state.routeParams = route;
+		shellMocks.state.linkedSession = { ...route, scope: "cloud" };
+		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
+		shellMocks.state.cloudReady = true;
+		if (result === "local collision") setWorkspaces([{ id: route.projectId, sessions: [{ id: route.sessionId }] }] as WorkspaceSummary[]);
+		const worker = {
+			id: "worker",
+			projectId: result === "wrong project" ? "other" : "proj-cloud",
+			orgId: result === "other organization" ? "other" : "org-1",
+		};
+		shellMocks.queryClient.getQueryState.mockImplementation((key: string[]) =>
+			key[0] === "cloud-session" && result !== "missing" ? { status: "success", data: worker } : undefined);
+		await renderShell();
+		pressNewShellTerminal();
+		if (result === "verified") expect(shellMocks.openShellTerminal).toHaveBeenCalledExactlyOnceWith({ ...route, cloud: { orgId: "org-1" } });
+		else expect(shellMocks.openShellTerminal).not.toHaveBeenCalled();
 	});
 
 	it("preserves the cloud identity for a session-scoped terminal", async () => {

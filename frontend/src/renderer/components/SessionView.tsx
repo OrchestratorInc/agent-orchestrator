@@ -834,7 +834,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	// with them, so it is gone because it no longer is.
 	const { org: ownCloudOrg } = useCloudOrg(Boolean(routeCloudOrgId) && !hostId);
 	const localLookupEnabled = linkScope !== "cloud" && !ambiguousRoute && !isCloudRoute && !(listedSession && !listedSession.cloud) && (
-		!cloudOrgId || !projectId ||
+		linkScope === "local" || !cloudOrgId || !projectId ||
 		Boolean(routedWorkspace) || cloudRouteSession.isError ||
 		Boolean(projectId && cloudRouteSession.data && cloudRouteSession.data.projectId !== projectId)
 	);

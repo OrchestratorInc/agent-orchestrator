@@ -81,6 +81,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
+import type { CloudCpSession } from "../lib/cloud-cp";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, getApiDaemonStatus, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
@@ -295,6 +296,11 @@ function captureSessionViewCrash(error: Error) {
 	void captureRendererException(error, { source: "react-error-boundary", operation: "session_view" });
 }
 
+function useLinkedSessionScope(projectId?: string, sessionId?: string) {
+	const linked = useRouterState({ select: (state) => state.location.state?.linkedSession });
+	return linked && linked.sessionId === sessionId && linked.projectId === projectId ? linked.scope : undefined;
+}
+
 /**
  * Project sessions and scratchpads are separate routes, so rendering
  * SessionView from each route remounted the whole session surface (chat,
@@ -317,8 +323,7 @@ function LocalSessionHost() {
 	const cloudOrgId = org?.id;
 	const liveSessionId = projectSession?.sessionId ?? scratchpadSessionId;
 	const liveProjectId = projectSession?.projectId;
-	const linked = useRouterState({ select: (state) => state.location.state?.linkedSession });
-	const liveScope = linked && linked.sessionId === liveSessionId && linked.projectId === liveProjectId ? linked.scope : undefined;
+	const liveScope = useLinkedSessionScope(liveProjectId, liveSessionId);
 	const historyPending = useSwitchHistoryRead(liveScope === "cloud" ? undefined : liveSessionId);
 	const { sessionId, projectId, linkScope } = useHeldSession(liveSessionId, liveProjectId, historyPending, liveScope);
 	useSessionOpenTiming(liveSessionId, sessionId);
@@ -620,6 +625,7 @@ function ShellLayout() {
 		useUiStore.getState().openGlobalSettings("shortcuts", { preserveProject: true });
 	}, []);
 	const routeParams = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
+	const linkedScope = useLinkedSessionScope(routeParams.hostId ? undefined : routeParams.projectId, routeParams.sessionId);
 	const openShellTerminal = useOpenShellTerminal(routeParams.hostId);
 	const routeParamsRef = useRef(routeParams);
 	routeParamsRef.current = routeParams;
@@ -632,11 +638,12 @@ function ShellLayout() {
 		userId: cloudAccount?.user.id ?? null,
 		ready: accountStatus !== "loading",
 		queryClient,
-		onLocalPage: !routeParams.projectId ||
+		onLocalPage: linkedScope ? linkedScope === "local" : !routeParams.projectId ||
 			workspaces.some((workspace) => workspace.id === routeParams.projectId && workspace.kind !== CLOUD_PROJECT_KIND),
 		leavePage: () => void navigate({ to: "/", replace: true, state: { scopeReset: true } }),
 	});
 	const linkSession = (routeParams.hostId ? remoteWorkspaces ?? [] : workspaces)
+		.filter((workspace) => !linkedScope || (workspace.id === routeParams.projectId && (workspace.kind === CLOUD_PROJECT_KIND) === (linkedScope === "cloud")))
 		.flatMap((workspace) => workspace.sessions)
 		.find((session) => session.id === routeParams.sessionId && session.hostId === routeParams.hostId);
 	const openBrowserLink = useSessionBrowserLink(linkSession);
@@ -750,7 +757,7 @@ function ShellLayout() {
 			// Without it a new session outside a project starts in the scratchpad.
 		}
 	}, [scopedIsProject, scopedProjectId]);
-	const scopedSession = routeParams.sessionId
+	const scopedSession = linkedScope ? linkSession : routeParams.sessionId
 		? (routeParams.hostId ? remoteWorkspaces : workspaces)
 			.flatMap((workspace) => workspace.sessions)
 			.find((session) => session.id === routeParams.sessionId)
@@ -1635,10 +1642,27 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (handledShellNonceRef.current === newShellTerminalNonce) return;
 		handledShellNonceRef.current = newShellTerminalNonce;
 		if (!routeParams.sessionId) return;
+		let cloud = scopedSession?.cloud;
+		// An off-page Cloud worker is resolved by SessionView's direct query.
+		// Missing or stale evidence must never send the shortcut to the daemon.
+		if (linkedScope === "cloud") {
+			const project = workspacesRef.current.find((entry) => entry.id === scopedProjectId && entry.kind === CLOUD_PROJECT_KIND);
+			const orgId = project?.cloudOrgId ?? cloudOrg?.id;
+			if (!cloud && orgId) {
+				const lookup = queryClient.getQueryState<CloudCpSession>(["cloud-session", cloudBaseUrl, orgId, routeParams.sessionId]);
+				const worker = lookup?.status === "success" ? lookup.data : undefined;
+				if (worker?.orgId === orgId && worker.projectId === scopedProjectId && worker.id === routeParams.sessionId) cloud = { orgId };
+			}
+			if (!cloudReady || !cloud || cloud.orgId !== orgId || !scopedProjectId || cloudSessionRouteAmbiguous(workspacesRef.current, scopedProjectId, routeParams.sessionId)) {
+				cancelUnboundTerminalTypeAhead();
+				useUiStore.getState().showGlobalToast(t("deepLink.sessionNotFound"));
+				return;
+			}
+		}
 		const shell = openShellTerminal.open({
 			projectId: routeParams.hostId ? routeParams.projectId : scopedProjectId,
 			sessionId: routeParams.sessionId,
-			cloud: scopedSession?.cloud,
+			cloud,
 		});
 		cancelUnboundTerminalTypeAhead();
 		if (!shell) return;
@@ -1646,6 +1670,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	}, [
 		newShellTerminalNonce,
 		openShellTerminal,
+		linkedScope,
+		queryClient,
+		cloudBaseUrl,
+		cloudOrg?.id,
+		cloudReady,
+		t,
 		scopedProjectId,
 		scopedSession?.cloud,
 		routeParams.sessionId,
