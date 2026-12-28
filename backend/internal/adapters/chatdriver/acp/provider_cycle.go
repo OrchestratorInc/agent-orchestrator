@@ -285,10 +285,8 @@ func (c *conversation) emitEndedCycle(cycle *providerCycle) {
 	settled := &settledCycle{messages: maps.Clone(cycle.settled.messages),
 		thoughts: maps.Clone(cycle.settled.thoughts), thoughtParents: maps.Clone(cycle.settled.thoughtParents),
 		nested: maps.Clone(cycle.settled.nested)}
-	// A compaction the cycle left open settles with it, as one a turn left open
-	// does when the turn ends.
 	compaction := c.providerCompaction
-	if compaction != nil && compaction.turnID != cycle.id {
+	if compaction != nil && (compaction.turnID != cycle.id || (!c.closed && compaction.providerID != "" && !compaction.finished)) {
 		compaction = nil
 	}
 	if compaction != nil && !compaction.finished {

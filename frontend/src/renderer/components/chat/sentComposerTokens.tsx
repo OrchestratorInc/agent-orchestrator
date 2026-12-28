@@ -132,11 +132,17 @@ function escapeRegExp(text: string): string {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Closing punctuation that ends a sentence or clause in Latin text, typographic marks included. */
+const CLOSERS = ".,;:!?)\\]…’”";
+/** CJK full-width sentence and closing marks, which the next word follows with no space. */
+const CJK_CLOSERS = "。．，、！？：；）」』】〕〉》";
+
 /**
  * Builds a splitter for text at known chip wires, compiled once per token set. A
  * wire counts only as a whole word: at the start or after whitespace, and followed
- * by the end, whitespace, or closing punctuation. So `/reviewer`, `a/review`,
- * `@review` and `/Users/me` stay text.
+ * by the end, whitespace, or closing punctuation. Latin punctuation must itself end
+ * the word; a CJK mark may run straight into more text, just not into a path. So
+ * `/reviewer`, `a/review`, `@review`, `/Users/me`, `a.ts’s` and `a.ts。bak` stay text.
  */
 export function composerTokenSplitter(tokens: readonly ComposerSentToken[]): (text: string) => ComposerTokenSegment[] {
 	const byWire = new Map<string, ComposerSentToken>();
@@ -144,7 +150,11 @@ export function composerTokenSplitter(tokens: readonly ComposerSentToken[]): (te
 	if (byWire.size === 0) return (text) => [{ text }];
 	// Longest first, so a wire that extends another wins.
 	const alternatives = [...byWire.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
-	const pattern = new RegExp(`(?<=^|\\s)(?:${alternatives.join("|")})(?=$|\\s|[.,;:!?)\\]]+(?:$|\\s))`, "g");
+	// The path check follows the whole CJK run, so `a.ts。。bak` cannot backtrack into a match.
+	const pattern = new RegExp(
+		`(?<=^|\\s)(?:${alternatives.join("|")})(?=$|\\s|[${CLOSERS}]+(?:$|\\s)|[${CLOSERS}]*[${CJK_CLOSERS}]+(?![\\w./\\\\${CJK_CLOSERS}-]))`,
+		"g",
+	);
 	return (text) => (text ? splitAt(text, pattern, byWire) : [{ text }]);
 }
 

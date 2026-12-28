@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -147,6 +148,32 @@ func testAsyncChatAnswersBeforeWorkspaceAndController(t *testing.T, kind domain.
 	}
 	if got := st.sessions[rec.ID].ProvisionState; got != domain.SessionProvisionReady {
 		t.Fatalf("provision state after start = %q, want ready", got)
+	}
+}
+
+func TestSpawnAsyncChatNamesTheCallingSessionAsTheBriefsSender(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sender domain.SessionID
+		want   ports.PromptSender
+	}{
+		{name: "an orchestrator's ao spawn", sender: "orchestrator-1", want: ports.PromptSender{SessionID: "orchestrator-1", UserTask: true}},
+		{name: "the user's spawn", want: ports.PromptSender{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			m, _, _ := newChatManager(t, launcher)
+			m.browserCapabilities = browsersvc.NewAuthority()
+			deferredBackground(m)
+			cfg := asyncChatSpawnConfig("do the thing")
+			cfg.SenderSessionID = tc.sender
+			if _, _, _, err := m.Spawn(context.Background(), cfg); err != nil {
+				t.Fatalf("spawn: %v", err)
+			}
+			if got := launcher.queuedSenders; !reflect.DeepEqual(got, []ports.PromptSender{tc.want}) {
+				t.Fatalf("queued brief senders = %+v, want [%+v]", got, tc.want)
+			}
+		})
 	}
 }
 

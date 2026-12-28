@@ -1,44 +1,45 @@
 -- name: ListLatestSessionArtifactVersions :many
-SELECT v.* FROM session_artifact_versions AS v
-WHERE v.session_id = sqlc.arg(session_id)
+SELECT sqlc.embed(v), a.path FROM session_artifact_versions AS v
+JOIN session_artifacts AS a ON a.id = v.artifact_id
+WHERE a.session_id = sqlc.arg(session_id)
   AND v.version = (
       SELECT MAX(m.version) FROM session_artifact_versions AS m
-      WHERE m.session_id = v.session_id AND m.path = v.path
+      WHERE m.artifact_id = v.artifact_id
   )
-ORDER BY v.path;
+ORDER BY a.path;
 
 -- name: ListSessionArtifactVersions :many
-SELECT * FROM session_artifact_versions
-WHERE session_id = sqlc.arg(session_id) AND path = sqlc.arg(path)
-ORDER BY version DESC;
+SELECT v.* FROM session_artifact_versions AS v
+JOIN session_artifacts AS a ON a.id = v.artifact_id
+WHERE a.session_id = sqlc.arg(session_id) AND a.path = sqlc.arg(path)
+ORDER BY v.version DESC;
 
 -- name: NextSessionArtifactVersion :one
 SELECT CAST(COALESCE(MAX(version), 0) + 1 AS INTEGER) AS next_version
 FROM session_artifact_versions
-WHERE session_id = sqlc.arg(session_id) AND path = sqlc.arg(path);
+WHERE artifact_id = sqlc.arg(artifact_id);
 
 -- name: InsertSessionArtifactVersion :one
 INSERT INTO session_artifact_versions (
-    session_id, path, version, sha256, size, content_type, mtime, created_at, source, harness, restored_from
+    artifact_id, version, sha256, size, content_type, mtime, created_at, source, harness, restored_from
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
 
 -- name: DeleteSessionArtifactVersionsBelow :many
 DELETE FROM session_artifact_versions
-WHERE session_id = sqlc.arg(session_id) AND path = sqlc.arg(path)
-  AND version < sqlc.arg(min_version)
+WHERE artifact_id = sqlc.arg(artifact_id) AND version < sqlc.arg(min_version)
 RETURNING sha256;
 
 -- name: DeleteSessionArtifactPathVersions :many
 DELETE FROM session_artifact_versions
-WHERE session_id = sqlc.arg(session_id) AND path = sqlc.arg(path)
+WHERE artifact_id = (
+    SELECT a.id FROM session_artifacts AS a
+    WHERE a.session_id = sqlc.arg(session_id) AND a.path = sqlc.arg(path)
+)
 RETURNING sha256;
 
--- name: DeleteSessionArtifactVersions :exec
-DELETE FROM session_artifact_versions
-WHERE session_id = sqlc.arg(session_id);
-
 -- name: CountSessionArtifactVersionsBySHA :one
-SELECT COUNT(*) FROM session_artifact_versions
-WHERE session_id = sqlc.arg(session_id) AND sha256 = sqlc.arg(sha256);
+SELECT COUNT(*) FROM session_artifact_versions AS v
+JOIN session_artifacts AS a ON a.id = v.artifact_id
+WHERE a.session_id = sqlc.arg(session_id) AND v.sha256 = sqlc.arg(sha256);

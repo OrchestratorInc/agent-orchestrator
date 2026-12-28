@@ -870,6 +870,44 @@ func TestEditAndBranchActivationRotateControllerCredentialsAfterStoppingSource(t
 	}
 }
 
+func TestBranchReplacementReportsTaskChanges(t *testing.T) {
+	h, _, driver := newEditHarness(t, true)
+	var replacement *watchedConversation
+	driver.mu.Lock()
+	driver.target = func(fresh *fakeConversation) ports.ChatConversation {
+		replacement = &watchedConversation{backgroundConversation: &backgroundConversation{fakeConversation: fresh}}
+		return replacement
+	}
+	driver.mu.Unlock()
+	first := completeTurn(t, h, "A", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	if _, err := h.svc.EditMessage(t.Context(), testSession, first, ports.ChatUserMessage{
+		Text: "A edited", ClientMessageID: "task-edit", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("EditMessage: %v", err)
+	}
+	if replacement == nil || replacement.changed == nil {
+		t.Fatal("the replacement controller does not receive task changes")
+	}
+	read := func() int {
+		t.Helper()
+		got, err := h.svc.BackgroundTasks(t.Context(), testSession)
+		if err != nil || !got.Watching {
+			t.Fatalf("reading=%+v err=%v", got, err)
+		}
+		return len(got.Tasks)
+	}
+	read()
+	replacement.tasks = []ports.ChatBackgroundTask{{ID: "shell", State: "running"}}
+	if read() != 0 {
+		t.Fatal("a watched reading changed without a change")
+	}
+	replacement.changed()
+	if read() != 1 {
+		t.Fatal("the replacement's change did not reach the reading")
+	}
+}
+
 // A branch install rewrites the session's durable controller owner, including
 // its agent-session identity (ActivateConversationBranchSession). The owner the
 // next credential rotation expects must match it, or Session Manager's fence

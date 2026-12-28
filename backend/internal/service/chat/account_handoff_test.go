@@ -165,10 +165,16 @@ func (hh *handoffHarness) boundAccount(t *testing.T) string {
 
 func usageLimitMessage(agentHarness domain.AgentHarness, knownReset bool, now time.Time) string {
 	if !knownReset {
+		if agentHarness == domain.HarnessAgy {
+			return "You have exhausted your quota on this model."
+		}
 		return "You've hit your usage limit. Please try again later."
 	}
 	if agentHarness == domain.HarnessCodex {
 		return fmt.Sprintf("Usage limit exceeded\n\nYou've hit your usage limit.\n\nResets at %s", now.Add(time.Minute).Format(time.RFC3339))
+	}
+	if agentHarness == domain.HarnessAgy {
+		return fmt.Sprintf("You've reached your weekly quota limit. Resets %s.", now.Add(time.Minute).Format(time.RFC3339))
 	}
 	return timedUsageLimit
 }
@@ -196,7 +202,7 @@ func handoffNotes(t *testing.T, h *harness, turnID string) (notes int, retry str
 	return notes, retry
 }
 
-var bothAccountHarnesses = []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex}
+var bothAccountHarnesses = []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessAgy}
 
 func TestAccountHandoffMovesAndRetriesExactlyOnce(t *testing.T) {
 	for _, agentHarness := range bothAccountHarnesses {
@@ -575,7 +581,8 @@ func TestAccountHandoffMoveDrainsAQueueNothingHolds(t *testing.T) {
 	go func() {
 		prepared <- hh.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain)
 	}()
-	for _, text := range []string{"finish this task", "note 1", "note 2"} {
+	// The two notes drain as one turn, led by "note 1".
+	for _, text := range []string{"finish this task", "note 1"} {
 		var running string
 		hh.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 			running = ""
@@ -862,5 +869,207 @@ func TestWakeKnowsWhetherTheChatIsOpen(t *testing.T) {
 	}
 	if !<-open {
 		t.Fatal("opening the chat did not count as open")
+	}
+}
+
+func TestAccountHandoffAgyFallbackResolvesResetFromAccountLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		model     string
+		windows   func(now time.Time) ([]domain.AgentAccountLimitWindow, *time.Time)
+		wantReset func(now time.Time) *time.Time
+	}{
+		{
+			name: "single saturated group without model",
+			windows: func(now time.Time) ([]domain.AgentAccountLimitWindow, *time.Time) {
+				gemini := now.Add(2 * time.Hour)
+				return []domain.AgentAccountLimitWindow{
+					{ID: "gemini-weekly", UsedPercent: 100, Scope: "Gemini", ResetsAt: &gemini},
+					{ID: "3p-weekly", UsedPercent: 0, Scope: "Claude and GPT"},
+				}, &gemini
+			},
+			wantReset: func(now time.Time) *time.Time {
+				r := now.Add(2 * time.Hour)
+				return &r
+			},
+		},
+		{
+			name:  "both groups saturated picks active model group",
+			model: "claude-opus-5-5-high",
+			windows: func(now time.Time) ([]domain.AgentAccountLimitWindow, *time.Time) {
+				gemini := now.Add(48 * time.Hour)
+				thirdParty := now.Add(3 * time.Hour)
+				return []domain.AgentAccountLimitWindow{
+					{ID: "gemini-weekly", UsedPercent: 100, Scope: "Gemini", ResetsAt: &gemini},
+					{ID: "3p-5h", UsedPercent: 100, Scope: "Claude and GPT", ResetsAt: &thirdParty},
+				}, nil
+			},
+			wantReset: func(now time.Time) *time.Time {
+				r := now.Add(3 * time.Hour)
+				return &r
+			},
+		},
+		{
+			name:  "other group saturated does not leak its reset",
+			model: "claude-opus-5-5-high",
+			windows: func(now time.Time) ([]domain.AgentAccountLimitWindow, *time.Time) {
+				gemini := now.Add(48 * time.Hour)
+				return []domain.AgentAccountLimitWindow{
+					{ID: "gemini-weekly", UsedPercent: 100, Scope: "Gemini", ResetsAt: &gemini},
+					{ID: "3p-weekly", UsedPercent: 5, Scope: "Claude and GPT"},
+				}, &gemini
+			},
+			wantReset: func(time.Time) *time.Time { return nil },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hh := newHandoffHarness(t, domain.HarnessAgy)
+			ctx := context.Background()
+			hh.accounts.target = ""
+			if tc.model != "" {
+				if _, err := hh.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: tc.model}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			windows, autoReset := tc.windows(hh.now())
+			hh.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(_ context.Context, id domain.SessionID, harness domain.AgentHarness, refresh bool) (string, domain.AgentAccountLimits, error) {
+				if id != testSession || harness != domain.HarnessAgy || !refresh {
+					t.Fatalf("unexpected SessionLimits call: %s %s refresh=%v", id, harness, refresh)
+				}
+				return handoffSource, domain.AgentAccountLimits{
+					FetchedAt:          hh.now(),
+					Windows:            windows,
+					AutoResumeResetsAt: autoReset,
+				}, nil
+			}))
+			source := failUsageLimitedTurn(t, hh.harness, "You have exhausted your quota on this model.")
+			hh.tick(t)
+
+			stored, err := hh.st.TurnByID(ctx, source.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := tc.wantReset(hh.now())
+			if want == nil {
+				if stored.UsageLimit != nil && (stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt != nil) {
+					t.Fatalf("stored usageLimit = %+v, want unknown reset without auto-resume", stored.UsageLimit)
+				}
+				return
+			}
+			if stored.UsageLimit == nil || !stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt == nil || !stored.UsageLimit.ResetsAt.Equal(*want) {
+				t.Fatalf("stored usageLimit = %+v, want auto-resume armed at %s", stored.UsageLimit, want)
+			}
+		})
+	}
+}
+
+func TestAccountHandoffAgyFallbackRetriesTransientResetLookup(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessAgy)
+	ctx := context.Background()
+	hh.accounts.target = ""
+	var failLookup atomic.Bool
+	failLookup.Store(true)
+	reset := hh.now().Add(2 * time.Hour)
+	hh.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+		if failLookup.Load() {
+			return "", domain.AgentAccountLimits{}, context.DeadlineExceeded
+		}
+		return handoffSource, domain.AgentAccountLimits{
+			FetchedAt: hh.now(),
+			Windows: []domain.AgentAccountLimitWindow{
+				{ID: "gemini-weekly", UsedPercent: 100, Scope: "Gemini", ResetsAt: &reset},
+			},
+			AutoResumeResetsAt: &reset,
+		}, nil
+	}))
+	source := failUsageLimitedTurn(t, hh.harness, "You have exhausted your quota on this model.")
+	if err := hh.svc.HandoffUsageLimitedTurns(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first tick err = %v, want context.DeadlineExceeded", err)
+	}
+	stored, err := hh.st.TurnByID(ctx, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.UsageLimit == nil || stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt != nil {
+		t.Fatalf("after transient failure usageLimit = %+v, want unarmed unknown reset", stored.UsageLimit)
+	}
+	failLookup.Store(false)
+	hh.advance(time.Minute)
+	hh.tick(t)
+
+	stored, err = hh.st.TurnByID(ctx, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.UsageLimit == nil || !stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt == nil || !stored.UsageLimit.ResetsAt.Equal(reset) {
+		t.Fatalf("after retry usageLimit = %+v, want auto-resume armed at %s", stored.UsageLimit, reset)
+	}
+}
+
+func TestAccountHandoffAgyFallbackWaitsForVerifiedLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, account string
+		rebind        bool
+		probeErr      error
+	}{
+		{"original login recovers", handoffSource, false, ports.ErrAgentAccountLimitsUnverified},
+		{"wrong account reading", handoffTarget, false, ports.ErrAgentAccountLimitsUnverified},
+		{"binding changes during recovery", handoffSource, true, ports.ErrAgentAccountLimitsUnverified},
+		{"login changed", handoffSource, false, ports.ErrAgentAccountChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			hh := newHandoffHarness(t, domain.HarnessAgy)
+			hh.accounts.target = ""
+			svc := chatsvc.New(chatsvc.Options{Store: hh.st, Sessions: hh.st, Now: hh.now})
+			hh.wire(svc)
+			source := failUsageLimitedTurn(t, hh.harness, "You have exhausted your quota on this model.")
+			reset := hh.now().Add(2 * time.Hour)
+			wrong := reset.Add(time.Hour)
+			verified := false
+			svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(ctx context.Context, id domain.SessionID, _ domain.AgentHarness, _ bool) (string, domain.AgentAccountLimits, error) {
+				if !verified {
+					return handoffSource, domain.AgentAccountLimits{AutoResumeResetsAt: &wrong}, fmt.Errorf("probe: %w", tc.probeErr)
+				}
+				if tc.rebind {
+					if err := hh.st.BindSessionAgentAccount(ctx, id, hh.provider, handoffTarget, hh.now()); err != nil {
+						return "", domain.AgentAccountLimits{}, err
+					}
+				}
+				return tc.account, domain.AgentAccountLimits{AutoResumeResetsAt: &reset}, nil
+			}))
+			check := func(armed bool) {
+				t.Helper()
+				got, err := hh.st.TurnByID(ctx, source.ID)
+				if err != nil || got.UsageLimit == nil || got.UsageLimit.AutoResume != armed ||
+					armed && (got.UsageLimit.ResetsAt == nil || !got.UsageLimit.ResetsAt.Equal(reset)) ||
+					!armed && got.UsageLimit.ResetsAt != nil || len(hh.mover.moves()) != 0 {
+					t.Fatalf("want armed=%t, got %+v, moves=%v, err=%v", armed, got.UsageLimit, hh.mover.moves(), err)
+				}
+			}
+			err := svc.HandoffUsageLimitedTurns(ctx)
+			if !errors.Is(tc.probeErr, ports.ErrAgentAccountLimitsUnverified) {
+				if err != nil || !svc.AccountHandoffIdle() {
+					t.Fatalf("changed login kept fallback pending: %v", err)
+				}
+				check(false)
+				return
+			}
+			if !errors.Is(err, ports.ErrAgentAccountLimitsUnverified) || svc.AccountHandoffIdle() {
+				t.Fatalf("lost pending fallback: %v", err)
+			}
+			check(false)
+			verified = true
+			hh.accounts.target = handoffTarget
+			if err := svc.HandoffUsageLimitedTurns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			check(false)
+			hh.advance(time.Minute)
+			if err := svc.HandoffUsageLimitedTurns(ctx); err != nil || !svc.AccountHandoffIdle() {
+				t.Fatalf("fallback did not settle: %v", err)
+			}
+			check(tc.account == handoffSource && !tc.rebind)
+		})
 	}
 }

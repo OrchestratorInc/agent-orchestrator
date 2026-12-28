@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -5,6 +6,124 @@ import { describe, expect, it, vi } from "vitest";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { useUiStore } from "../stores/ui-store";
 import { ReviewerSelect } from "./ReviewerSelect";
+import { ReviewerPicker } from "./ReviewerPicker";
+import type { AgentModelCatalog } from "../hooks/useAgentModelsQuery";
+
+vi.mock("../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({ ready: false, baseUrl: "https://cp.test", userId: "user", client: {} }),
+}));
+
+function renderPicker(harness: string, models: AgentModelCatalog["models"], props: Partial<ComponentProps<typeof ReviewerPicker>> = {}) {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+	client.setQueryData(["agent-models", harness, ""], { agentId: harness, selectionMode: "catalog", models });
+	client.setQueryData(["settings"], {});
+	if (props.cloudOrgId) client.setQueryData(["cloud-agent-models", "https://cp.test", "user", props.cloudOrgId, harness, "", ""], {
+		source: "worker", models: models.map((item) => ({ id: item.id, displayName: item.label, default: item.isDefault })),
+	});
+	const onConfigChange = vi.fn();
+	render(<QueryClientProvider client={client}><ReviewerPicker
+		ariaLabel="Reviewer" value={harness} defaultHarness={harness} projectId="project"
+		model="" mode="" effort="" onAgentChange={() => undefined} onConfigChange={onConfigChange}
+		{...props}
+	/></QueryClientProvider>);
+	return onConfigChange;
+}
+
+describe("ReviewerPicker", () => {
+	it("saves an agy effort as a catalog model ID", async () => {
+		const onConfigChange = renderPicker("agy", [
+			{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", isDefault: true },
+			{ id: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)" },
+		]);
+		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		expect(onConfigChange).toHaveBeenCalledWith({ model: "gemini-4-neon-low" });
+	});
+
+	it("keeps every Cursor variant in the flat model list", async () => {
+		const onConfigChange = renderPicker("cursor", [
+			{ id: "gpt-5-high", label: "GPT 5 High", isDefault: true },
+			{ id: "gpt-5-low", label: "GPT 5 Low" },
+			{ id: "gpt-5-high-thinking-fast", label: "GPT 5 High Thinking Fast" },
+			{ id: "gpt-5-low-thinking-fast", label: "GPT 5 Low Thinking Fast" },
+		], { model: "gpt-5-high-thinking-fast" });
+		expect(screen.getByRole("button", { name: /^Reviewer:/ })).toHaveTextContent("GPT 5 High Thinking Fast");
+		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
+		expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Model/ }));
+		expect(screen.getAllByRole("menuitemradio").map((row) => row.textContent)).toEqual([
+			"GPT 5 HighDefault", "GPT 5 Low", "GPT 5 High Thinking Fast", "GPT 5 Low Thinking Fast",
+		]);
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "GPT 5 Low Thinking Fast" }));
+		expect(onConfigChange).toHaveBeenCalledWith({ model: "gpt-5-low-thinking-fast" });
+	});
+
+	it("uses an inherited agy variant from the Cloud catalog", async () => {
+		const onConfigChange = renderPicker("agy", [
+			{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+			{ id: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)" },
+		], { inherited: { model: "gemini-4-neon-high" }, cloudOrgId: "org" });
+		expect(screen.getByRole("button", { name: /^Reviewer:/ })).toHaveTextContent("Gemini 4 NeonHigh");
+		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		expect(onConfigChange).toHaveBeenCalledWith({ model: "gemini-4-neon-low" });
+	});
+
+	it("searches folded model names and keeps the level when picking a family", async () => {
+		const onConfigChange = renderPicker("agy", [
+			{ id: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)" },
+			{ id: "gemini-4-flash-high", label: "Gemini 4 Flash (High)", isDefault: true },
+			{ id: "gemini-4-flash-low", label: "Gemini 4 Flash (Low)" },
+		], { model: "gemini-4-neon-low" });
+		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
+		await userEvent.type(screen.getByRole("searchbox"), "Flash");
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
+		await userEvent.click(screen.getByRole("menuitemradio", { name: /Gemini 4 Flash/ }));
+		expect(onConfigChange).toHaveBeenCalledWith({ model: "gemini-4-flash-low" });
+	});
+
+	it("keeps a removed reviewer ID visible and lets Use agent model clear it", async () => {
+		const onConfigChange = renderPicker("agy", [], { model: "removed-model-low", effort: "high" });
+		expect(screen.getByRole("button", { name: /^Reviewer:/ })).toHaveTextContent("removed-model-low");
+		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
+		expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Model/ }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Use agent model" }));
+		expect(onConfigChange).toHaveBeenCalledWith({});
+	});
+
+	it("disables a locked family and offers only runnable levels of an unlocked family", async () => {
+		const onConfigChange = renderPicker("agy", [
+			{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", unavailableReason: "Needs an upgrade" },
+			{ id: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)", isDefault: true },
+			{ id: "gemini-4-flash-high", label: "Gemini 4 Flash (High)", unavailableReason: "Not supported" },
+		]);
+		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Model/ }));
+		const locked = screen.getByRole("menuitemradio", { name: /Gemini 4 Flash.*Not supported/ });
+		expect(locked).toHaveAttribute("data-disabled");
+		await userEvent.click(locked);
+		expect(onConfigChange).not.toHaveBeenCalled();
+		expect(screen.getByRole("menuitemradio", { name: /Gemini 4 Neon/ })).not.toHaveAttribute("data-disabled");
+		await userEvent.keyboard("{ArrowLeft}");
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
+		expect(screen.queryByRole("menuitemradio", { name: "High" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		expect(onConfigChange).toHaveBeenCalledWith({ model: "gemini-4-neon-low" });
+	});
+
+	it.each(["claude-code", "codex"])("keeps %s effort separate from its model", async (harness) => {
+		const onConfigChange = renderPicker(harness, [
+			{ id: "model", label: "Model", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" },
+		], { model: "model", effort: "high" });
+		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
+		await userEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		expect(onConfigChange).toHaveBeenCalledWith({ model: "model", effort: "low" });
+	});
+});
 
 describe("ReviewerSelect", () => {
 	it("hides unavailable reviewers and opens Harness from the menu while preserving its value", async () => {

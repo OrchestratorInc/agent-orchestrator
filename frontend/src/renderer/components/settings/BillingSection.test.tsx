@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import type { CloudCpBillingSummary } from "../../lib/cloud-cp/types";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
+import { takeUpgradeSignIn, useReturnToUpgradeAfterSignIn } from "../../lib/cloud-upgrade";
+import { useUiStore } from "../../stores/ui-store";
 import { BillingSection } from "./BillingSection";
 
 const mocks = vi.hoisted(() => ({
@@ -13,14 +15,19 @@ const mocks = vi.hoisted(() => ({
 		createBillingPortal: vi.fn(),
 		resetBillingUsage: vi.fn(),
 		me: vi.fn(),
+		getPublicPlans: vi.fn(),
+		getPublicFreeCloud: vi.fn(),
 	},
+	status: "authenticated",
+	signIn: vi.fn(),
 	openExternal: vi.fn(),
 	orgRole: "owner",
 	orgId: "org-1",
 }));
 
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true }) }));
-vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: "authenticated" }) }));
+vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: mocks.status, signIn: mocks.signIn }) }));
+vi.mock("../../hooks/useCloudLocalAuth", () => ({ useCloudLocalAuth: () => ({ available: false }) }));
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: mocks.client, ready: true, baseUrl: "https://cp.test", userId: "user-1" }),
 }));
@@ -77,6 +84,8 @@ describe("BillingSection", () => {
 		vi.clearAllMocks();
 		mocks.orgRole = "owner";
 		mocks.orgId = "org-1";
+		mocks.status = "authenticated";
+		mocks.client.getPublicFreeCloud.mockResolvedValue({ enabled: false, minutesTotal: 0 });
 		// An older control plane without `offering`: the billing mode comes from
 		// the /billing summary (the fallback path).
 		mocks.client.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [{ id: "org-1", role: "owner" }] });
@@ -302,19 +311,19 @@ describe("BillingSection", () => {
 		expect(within(card("starter")).getByText("Unlimited devices, including mobile (bring your own)")).toBeInTheDocument();
 		// Plan limits only cap cloud agents, so they sit under their own label.
 		const starterCloud = within(card("starter")).getByRole("list", { name: "Cloud agents" });
-		expect(within(starterCloud).getByText("1 cloud project")).toBeInTheDocument();
 		expect(within(starterCloud).getByText("2 simultaneous cloud agents")).toBeInTheDocument();
-		expect(within(starterCloud).queryByText("8 sessions in total")).not.toBeInTheDocument();
+		expect(within(starterCloud).getByText("8 session hours per 6-hour window")).toBeInTheDocument();
+		expect(within(starterCloud).getByText("20 session hours a week")).toBeInTheDocument();
+		expect(within(starterCloud).queryByText(/cloud project|in total/)).not.toBeInTheDocument();
 		expect(within(starterCloud).queryByText("Agents keep working when your computer sleeps")).not.toBeInTheDocument();
 		expect(within(within(card("pro")).getByRole("list", { name: "Cloud agents" })).getByText("4 simultaneous cloud agents")).toBeInTheDocument();
 		const enterpriseCloud = within(card("enterprise")).getByRole("list", { name: "Cloud agents" });
-		expect(within(enterpriseCloud).getByText("Unlimited cloud projects")).toBeInTheDocument();
 		expect(within(enterpriseCloud).getByText("Unlimited simultaneous cloud agents")).toBeInTheDocument();
 		expect(within(card("enterprise")).getByText("Collaborate on cloud agents")).toBeInTheDocument();
-		// Bring-your-own Coder is a Pro feature.
-		expect(within(card("pro")).getByText("Bring your own Coder deployment")).toBeInTheDocument();
+		// Every paid plan has bring-your-own Coder.
+		expect(within(card("starter")).getByText("Bring your own Coder deployment")).toBeInTheDocument();
+		expect(within(card("free")).queryByText("Bring your own Coder deployment")).not.toBeInTheDocument();
 		expect(within(card("enterprise")).queryByText("Bring your own Coder deployment")).not.toBeInTheDocument();
-		expect(within(card("starter")).queryByText(/Coder/)).not.toBeInTheDocument();
 		expect(within(card("pro")).getByText("Everything in Starter")).toBeInTheDocument();
 		expect(within(card("pro")).queryByText("Agents keep working when your computer sleeps")).not.toBeInTheDocument();
 		const enterprise = card("enterprise");
@@ -658,5 +667,108 @@ describe("BillingSection yearly billing", () => {
 		chooseInterval(/Yearly/);
 		expect(within(card("starter")).getByText("¥30,000")).toBeInTheDocument();
 		expect(within(card("pro")).getByText("$199.90")).toBeInTheDocument();
+	});
+
+	describe("signed out", () => {
+		beforeEach(() => {
+			mocks.status = "unauthenticated";
+		});
+
+		it("shows every plan with its price, read-only, and reads nothing that needs a sign-in", async () => {
+			mocks.client.getPublicPlans.mockResolvedValue({ enabled: true, plans });
+			mocks.client.getPublicFreeCloud.mockResolvedValue({ enabled: true, minutesTotal: 60 });
+			renderSection();
+			await findCard("starter");
+			expect(screen.getAllByTestId("plan-card").map((element) => element.dataset.plan)).toEqual(["free", "starter", "pro", "enterprise"]);
+			expect(within(card("starter")).getByText("$20")).toBeInTheDocument();
+			expect(within(card("pro")).getByText("$40")).toBeInTheDocument();
+			expect(within(card("starter")).getByText("Recommended")).toBeInTheDocument();
+			expect(within(card("pro")).getByText("4 simultaneous cloud agents")).toBeInTheDocument();
+			expect(within(card("free")).getByText("60 free minutes in Orchestrator Cloud, no card")).toBeInTheDocument();
+			expect(screen.queryByText("Current")).not.toBeInTheDocument();
+			expect(within(card("free")).queryByRole("button")).not.toBeInTheDocument();
+			expect(within(card("starter")).getByRole("button", { name: "Sign in to upgrade" })).toBeInTheDocument();
+			expect(within(card("pro")).getByRole("button", { name: "Sign in to upgrade" })).toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Upgrade" })).not.toBeInTheDocument();
+			for (const call of [mocks.client.getBilling, mocks.client.me, mocks.client.createBillingCheckout, mocks.client.createBillingPortal, mocks.client.resetBillingUsage]) {
+				expect(call).not.toHaveBeenCalled();
+			}
+		});
+
+		it("signs in from a plan, then reopens Upgrade once the sign-in completes", async () => {
+			mocks.client.getPublicPlans.mockResolvedValue({ enabled: true, plans });
+			const openGlobalSettings = vi.spyOn(useUiStore.getState(), "openGlobalSettings");
+			function Returner() {
+				useReturnToUpgradeAfterSignIn();
+				return null;
+			}
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const view = render(<QueryClientProvider client={client}><Returner /><BillingSection /></QueryClientProvider>);
+			await findCard("starter");
+			fireEvent.click(within(card("pro")).getByRole("button", { name: "Sign in to upgrade" }));
+			expect(mocks.signIn).toHaveBeenCalledTimes(1);
+			expect(openGlobalSettings).not.toHaveBeenCalled();
+			mocks.status = "authenticated";
+			mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans });
+			view.rerender(<QueryClientProvider client={client}><Returner /><BillingSection /></QueryClientProvider>);
+			await waitFor(() => expect(openGlobalSettings).toHaveBeenCalledWith("billing"));
+			expect(await within(await findCard("starter")).findByRole("button", { name: "Upgrade" })).toBeInTheDocument();
+			expect(takeUpgradeSignIn()).toBe(false);
+			openGlobalSettings.mockRestore();
+		});
+
+		it("lists every plan with what it includes, unpriced, when the control plane predates the public plans", async () => {
+			mocks.client.getPublicPlans.mockRejectedValue(new CloudCpError("not found", { status: 404, code: "not_found" }));
+			renderSection();
+			await screen.findByText("Sign in to Orchestrator Cloud to manage billing.");
+			expect(screen.getAllByTestId("plan-card").map((element) => element.dataset.plan)).toEqual(["free", "starter", "pro", "enterprise"]);
+			expect(within(card("starter")).getByText("Agents keep working when your computer sleeps")).toBeInTheDocument();
+			expect(within(card("starter")).getByText("Bring your own Coder deployment")).toBeInTheDocument();
+			expect(within(card("starter")).getByText("—")).toBeInTheDocument();
+			expect(screen.queryByText("Loading billing")).not.toBeInTheDocument();
+			fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+			expect(mocks.signIn).toHaveBeenCalledTimes(1);
+			expect(mocks.client.getBilling).not.toHaveBeenCalled();
+		});
+
+		it("shows the same plan contents as the signed-in page, monthly usage credits included", async () => {
+			const withCredits = [{ ...plans[0], includedCredits: 10 }, { ...plans[1], includedCredits: 40 }];
+			// Free's free-hour line is the deployment's offer signed out and the org's minutes signed in.
+			const contents = () => screen.getAllByTestId("plan-card").filter((element) => element.dataset.plan !== "free").map((element) =>
+				[...element.querySelectorAll("li")].map((item) => item.textContent));
+			mocks.status = "authenticated";
+			mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans: withCredits });
+			const signedIn = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><BillingSection /></QueryClientProvider>);
+			await findCard("starter");
+			const signedInContents = contents();
+			signedIn.unmount();
+			mocks.status = "unauthenticated";
+			mocks.client.getPublicPlans.mockResolvedValue({ enabled: true, plans: withCredits });
+			renderSection();
+			await findCard("starter");
+			expect(contents()).toEqual(signedInContents);
+			expect(within(card("starter")).getByText("10 usage credits a month")).toBeInTheDocument();
+			expect(within(card("pro")).getByText("40 usage credits a month")).toBeInTheDocument();
+			expect(within(card("starter")).getByText("Agents keep working when your computer sleeps")).toBeInTheDocument();
+		});
+
+		it("sells a plan above Pro from its own limits, signed in and out", async () => {
+			const scaleLimits = { ...starter, plan: "scale", maxActiveSandboxes: 10000, maxRunningSandboxes: 100, orchestratorSlots: 0, windowHours: 5, windowSessionHours: 400, weeklySessionHours: 400 };
+			const withScale = [...plans, { name: "scale", id: "price_3", unitAmount: 10000, currency: "usd", interval: "month", limits: scaleLimits, includedCredits: 500 }];
+			mocks.client.getPublicPlans.mockResolvedValue({ enabled: true, plans: withScale });
+			mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans: withScale });
+			for (const status of ["unauthenticated", "authenticated"]) {
+				mocks.status = status;
+				const page = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><BillingSection /></QueryClientProvider>);
+				const scale = await findCard("scale");
+				expect(screen.getAllByTestId("plan-card").map((element) => element.dataset.plan)).toEqual(["free", "starter", "pro", "scale", "enterprise"]);
+				expect(within(scale).getByText("Everything in Pro")).toBeInTheDocument();
+				expect([...scale.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+					"100 simultaneous cloud agents", "400 session hours a week", "500 usage credits a month",
+				]);
+				expect(within(card("pro")).getByText(/session hours per \d+-hour window/)).toBeInTheDocument();
+				page.unmount();
+			}
+		});
 	});
 });

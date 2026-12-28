@@ -391,6 +391,39 @@
     ]
   },
   {
+    "name": "inline br is a line break",
+    "markdown": true,
+    "source": "| Notes |\n| --- |\n| first<br>second<BR />third |",
+    "blocks": [
+      "Notes",
+      "first\nsecond\nthird"
+    ],
+    "query": "third",
+    "ranges": [
+      {
+        "block": 1,
+        "start": 13,
+        "end": 18
+      }
+    ]
+  },
+  {
+    "name": "block br remains text",
+    "markdown": true,
+    "source": "<br>",
+    "blocks": [
+      "<br>"
+    ],
+    "query": "br",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 1,
+        "end": 3
+      }
+    ]
+  },
+  {
     "name": "hard break",
     "markdown": true,
     "source": "hello  \nworld",

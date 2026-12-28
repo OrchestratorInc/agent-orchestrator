@@ -52,7 +52,6 @@ export function buildAgentInventory(catalog: AgentReadiness): AgentInventory {
  */
 export type SetupCheck = {
   git?: boolean;
-  tmux?: boolean;
   gh?: boolean;
   gh_signed_in?: boolean;
   agents_installed: number;
@@ -85,7 +84,7 @@ export function buildSetupCheck(
     agents_installed_ids: installed.join(",").slice(0, MAX_AGENT_LIST_LENGTH),
     agents_signed_in_ids: signedIn.join(",").slice(0, MAX_AGENT_LIST_LENGTH),
   };
-  for (const id of ["git", "tmux", "gh"] as const) {
+  for (const id of ["git", "gh"] as const) {
     const value = satisfied(id);
     if (value !== undefined) check[id] = value;
   }

@@ -3,7 +3,7 @@ import { Activity, Profiler } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
-import { formatMediaTime, VideoPlayer } from "./VideoPlayer";
+import { formatMediaTime, VideoPlayer, WAITING_SPINNER_DELAY_MS } from "./VideoPlayer";
 
 function renderPlayer(props: Partial<Parameters<typeof VideoPlayer>[0]> = {}) {
 	render(<VideoPlayer label="clips/demo.mp4" src="http://127.0.0.1:3001/demo.mp4" {...props} />);
@@ -440,20 +440,57 @@ describe("VideoPlayer", () => {
 	});
 
 	it("marks a paused video in the middle of the frame, and a stall while playing", () => {
+		vi.useFakeTimers();
 		const video = renderPlayer({ autoPlay: false });
 		// Not autoplaying: paused from the start.
 		expect(document.querySelector('[data-video-status="paused"]')).toBeInTheDocument();
 		fireEvent.play(video);
 		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
-		// Waiting for data while playing shows the spinner instead.
 		Object.defineProperty(video, "paused", { configurable: true, value: false });
+		// A wait that ends at once, as resuming after a pause usually does, shows nothing.
 		fireEvent.waiting(video);
+		act(() => { vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS - 1); });
+		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
+		fireEvent.playing(video);
+		act(() => { vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS); });
+		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
+		// One that lasts shows the spinner.
+		fireEvent.waiting(video);
+		act(() => { vi.advanceTimersByTime(WAITING_SPINNER_DELAY_MS); });
 		expect(document.querySelector('[data-video-status="waiting"]')).toBeInTheDocument();
 		fireEvent.playing(video);
 		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
 		// Paused again by the person: marked again.
 		fireEvent.pause(video);
 		expect(document.querySelector('[data-video-status="paused"]')).toBeInTheDocument();
+	});
+
+	it("covers the frame with its poster until playback starts, and shimmers until a frame or poster is in", () => {
+		const { rerender } = render(<VideoPlayer autoPlay={false} label="clips/demo.mp4" placeholder src="http://127.0.0.1:3001/demo.mp4" />);
+		const video = screen.getByLabelText("clips/demo.mp4") as HTMLVideoElement;
+		// No poster yet: the loading shimmer, not a black frame.
+		expect(document.querySelector("[data-media-loading]")).toBeInTheDocument();
+		rerender(<VideoPlayer autoPlay={false} label="clips/demo.mp4" placeholder poster="blob:first-frame" src="http://127.0.0.1:3001/demo.mp4" />);
+		expect(document.querySelector("[data-video-poster]")).toHaveAttribute("src", "blob:first-frame");
+		expect(document.querySelector("[data-media-loading]")).not.toBeInTheDocument();
+		// Pressing play keeps it up until frames are moving.
+		fireEvent.play(video);
+		expect(document.querySelector("[data-video-poster]")).toBeInTheDocument();
+		fireEvent.playing(video);
+		expect(document.querySelector("[data-video-poster]")).not.toBeInTheDocument();
+	});
+
+	it("drops the poster when the person seeks", () => {
+		const video = renderPlayer({ autoPlay: false, poster: "blob:first-frame" });
+		loadMetadata(video, 30);
+		fireEvent.change(screen.getByRole("slider", { name: "Seek" }), { target: { value: "12" } });
+		expect(document.querySelector("[data-video-poster]")).not.toBeInTheDocument();
+	});
+
+	it("shows its first frame once loaded when there is no poster", () => {
+		const video = renderPlayer({ autoPlay: false, placeholder: true });
+		fireEvent.loadedData(video);
+		expect(document.querySelector("[data-media-loading]")).not.toBeInTheDocument();
 	});
 
 	it("shows no paused mark on a video about to autoplay", () => {

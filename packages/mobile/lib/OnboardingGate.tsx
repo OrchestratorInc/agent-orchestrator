@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useAccountState } from "./account";
 import { accountSignedIn, shouldOnboard } from "./onboarding";
 import { loadOnboardingSkipped } from "./onboardingStore";
-import { useApp } from "./store";
+import { useAppSelector } from "./store";
 
 // Headless. Mounted beside PushManager in `app/_layout.tsx`; sends a first-run
 // user to the welcome screen once both the saved config and the skip flag have
@@ -12,7 +12,7 @@ export function OnboardingGate() {
 	const router = useRouter();
 	const pathname = usePathname();
 	const navState = useRootNavigationState();
-	const { config } = useApp();
+	const config = useAppSelector((state) => state.config);
 	const signedIn = accountSignedIn(useAccountState());
 	const [skipped, setSkipped] = useState<boolean | null>(null);
 	// The gate redirects once per app launch. Without this, skipping would write

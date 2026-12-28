@@ -77,6 +77,52 @@ describe("useCloudSession", () => {
     vi.doUnmock("./bridge");
   });
 
+  it("keeps the account shown when main answers that Sign out kept another sign-in", async () => {
+    vi.resetModules();
+    const account = { authProvider: "workos", user: { id: "user-1" } };
+    const signOut = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    vi.doMock("./bridge", () => ({
+      aoBridge: { cloud: { getSession: () => Promise.resolve({ ...account }), onSessionChanged: () => () => undefined, signIn: () => undefined, signOut } },
+    }));
+    const { useCloudSession } = await import("./cloud-session");
+    const card = renderHook(() => useCloudSession());
+    await waitFor(() => expect(card.result.current.status).toBe("authenticated"));
+    await act(() => card.result.current.signOut());
+    expect(card.result.current.status).toBe("authenticated");
+    await act(() => card.result.current.signOut());
+    expect(card.result.current.status).toBe("unauthenticated");
+    card.unmount();
+    vi.doUnmock("./bridge");
+  });
+
+  it.each(["signOut", "signOutAccount"] as const)("keeps a newer sign-in when %s finishes late", async (action) => {
+    vi.resetModules();
+    const account = { authProvider: "workos", user: { id: "first" } };
+    const next = { ...account, user: { id: "second" } };
+    const done = Promise.withResolvers<boolean>();
+    let changed!: (s: unknown) => void;
+    vi.doMock("./bridge", () => ({
+      aoBridge: { cloud: {
+        getSession: async () => account,
+        onSessionChanged: (listener: typeof changed) => { changed = listener; return () => undefined; },
+        signOut: () => done.promise,
+      } },
+    }));
+    const { useCloudSession } = await import("./cloud-session");
+    const view = renderHook(() => useCloudSession());
+    await waitFor(() => expect(view.result.current.session).toEqual(account));
+    const signingOut = view.result.current[action]("first");
+    await act(async () => {
+      changed(null);
+      changed(next);
+      done.resolve(true);
+      await signingOut;
+    });
+    expect(view.result.current.session).toEqual(next);
+    view.unmount();
+    vi.doUnmock("./bridge");
+  });
+
   it("drops a read that finishes after a newer session change", async () => {
     vi.resetModules();
     const account = { authProvider: "workos", user: { id: "user-1" } };

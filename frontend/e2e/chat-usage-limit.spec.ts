@@ -17,7 +17,7 @@ for (const { harness, providerLabel } of [
 			await expect(recoveryNotice).toBeVisible();
 			await expect(page.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
 			await page.getByRole("button", { name: "Auto-resume at reset" }).click();
-			await expect(page.getByText(/Auto-resume is scheduled/)).toBeVisible();
+			await expect(page.getByText(/Auto-resume (is scheduled|at \d)/)).toBeVisible();
 			await expect(page.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
 			await page.getByRole("button", { name: "Cancel auto-resume" }).click();
 			await expect(page.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
@@ -49,7 +49,7 @@ for (const { harness, providerLabel } of [
 			await expect(cancel).toBeEnabled();
 			await expect(cancel).toBeInViewport({ ratio: 1 });
 			await expect(page.getByRole("button", { name: "Auto-resume at reset" })).toHaveCount(0);
-			await expect(page.getByText(/Auto-resume is scheduled/)).toHaveCount(0);
+			await expect(page.getByText(/Auto-resume (is scheduled|at \d)/)).toHaveCount(0);
 			await expect(page.getByText("Auto-resume is waiting to retry.", { exact: true })).toBeVisible();
 			await expect(page.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
 			expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -68,7 +68,8 @@ for (const { harness, providerLabel } of [
 			await expect(page.getByRole("note")).toHaveText("UI-only simulation. No daemon runs here; auto-resume does not execute.");
 			const prompt = page.getByText("Continue improving the session experience.", { exact: true });
 			await expect(prompt).toHaveCount(0);
-			await expect(page.getByRole("button", { name: "Load earlier messages" })).toBeDisabled();
+			// Still loading: after a moment the button reads "Loading".
+			await expect(page.getByRole("button", { name: /^(Load earlier messages|Loading)$/ })).toBeDisabled();
 			const cancel = page.getByRole("button", { name: "Cancel auto-resume" });
 			await expect(cancel).toBeEnabled();
 			await cancel.click();

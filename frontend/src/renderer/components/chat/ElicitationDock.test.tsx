@@ -1,10 +1,17 @@
-import { render, screen } from "@testing-library/react";
+import { render as rtlRender, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import type { ConversationActivity } from "../../types/conversation";
+import { TooltipProvider } from "../ui/tooltip";
 import { ElicitationDock } from "./ElicitationDock";
 import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
+
+function render(ui: ReactElement) {
+	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
+	return { ...result, rerender: (next: ReactElement) => result.rerender(<TooltipProvider>{next}</TooltipProvider>) };
+}
 
 function activity(detail: ConversationActivity["detail"]): ConversationActivity {
 	return {
@@ -320,6 +327,15 @@ describe("ElicitationDock", () => {
 		expect(onResolve).toHaveBeenCalledExactlyOnceWith("request-1", "decline", undefined);
 	});
 
+	it("opens a new question fresh though an earlier one with its request id left answers", async () => {
+		const earlier = { ...activity({ inputMode: "form", schema: claudeQuestions }), id: "earlier-question" };
+		const { unmount } = render(<ElicitationDock activity={earlier} onResolve={vi.fn()} />);
+		await userEvent.click(screen.getByRole("radio", { name: /Bridge/ }));
+		unmount();
+		render(<ElicitationDock activity={activity({ inputMode: "form", schema: claudeQuestions })} onResolve={vi.fn()} />);
+		expect(screen.getByRole("radio", { name: /Bridge/ })).not.toBeChecked();
+	});
+
 	it("offers no Skip on a required Claude question", () => {
 		render(<ElicitationDock activity={activity({ inputMode: "form", schema: claudeQuestions })} onResolve={vi.fn()} />);
 		expect(screen.queryByRole("button", { name: "Skip" })).not.toBeInTheDocument();
@@ -521,7 +537,7 @@ describe("ElicitationDock", () => {
 
 		// The hidden label keeps the accessible name; the placeholder is what shows.
 		const other = screen.getByLabelText("Other approach");
-		expect(other).toHaveAttribute("placeholder", "Other approach…");
+		expect(other).toHaveAttribute("placeholder", "Or type your own answer");
 	});
 
 	it("picks a choice with its number key and jumps to Other with 0", async () => {

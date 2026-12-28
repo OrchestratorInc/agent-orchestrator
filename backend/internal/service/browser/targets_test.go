@@ -35,6 +35,16 @@ func (d *destroyRecorder) DestroySession(_ context.Context, sessionID domain.Ses
 	return d.err
 }
 
+type forceDestroyRecorder struct {
+	destroyRecorder
+	forced []domain.SessionID
+}
+
+func (d *forceDestroyRecorder) ForceDestroySession(_ context.Context, sessionID domain.SessionID) error {
+	d.forced = append(d.forced, sessionID)
+	return d.err
+}
+
 func chromeService(t *testing.T) (*Service, *namedRuntime, *namedRuntime, *TargetStore, string) {
 	t.Helper()
 	authority := NewAuthority()
@@ -161,12 +171,39 @@ func TestLifecycleDestroysBothRuntimesAndForgetsTarget(t *testing.T) {
 	}
 	panel := &destroyRecorder{}
 	chrome := &destroyRecorder{err: errors.New("chrome gone")}
-	err = Lifecycle{Panel: panel, Chrome: chrome, Targets: store}.DestroySession(context.Background(), "s1")
-	if err == nil || len(panel.destroyed) != 1 || len(chrome.destroyed) != 1 {
-		t.Fatalf("err=%v panel=%v chrome=%v", err, panel.destroyed, chrome.destroyed)
+	lender := &destroyRecorder{}
+	err = Lifecycle{Panel: panel, Chrome: chrome, Lender: lender, Targets: store}.DestroySession(context.Background(), "s1")
+	if err == nil || len(panel.destroyed) != 1 || len(chrome.destroyed) != 1 || len(lender.destroyed) != 1 {
+		t.Fatalf("err=%v panel=%v chrome=%v lender=%v", err, panel.destroyed, chrome.destroyed, lender.destroyed)
 	}
 	if store.Get("s1") != TargetPanel {
 		t.Fatal("destroyed session kept its target")
+	}
+}
+
+func TestLifecycleForceDestroyForwardsAndCleansUp(t *testing.T) {
+	store, err := OpenTargetStore(filepath.Join(t.TempDir(), "browser-targets.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Set("s1", TargetChrome); err != nil {
+		t.Fatal(err)
+	}
+	panel := &forceDestroyRecorder{}
+	chrome := &destroyRecorder{err: errors.New("chrome gone")}
+	lender := &destroyRecorder{}
+	lifecycle := Lifecycle{Panel: panel, Chrome: chrome, Lender: lender, Targets: store}
+
+	err = lifecycle.ForceDestroySession(context.Background(), "s1")
+	if err == nil || len(panel.forced) != 1 || panel.forced[0] != "s1" || len(panel.destroyed) != 0 || len(chrome.destroyed) != 1 || len(lender.destroyed) != 1 {
+		t.Fatalf("err=%v panel.forced=%v panel.destroyed=%v chrome=%v lender=%v", err, panel.forced, panel.destroyed, chrome.destroyed, lender.destroyed)
+	}
+	if store.Get("s1") != TargetPanel {
+		t.Fatal("force-destroyed session kept its target")
+	}
+
+	if err := lifecycle.DestroySession(context.Background(), "s2"); err == nil || len(panel.destroyed) != 1 || panel.destroyed[0] != "s2" || len(panel.forced) != 1 {
+		t.Fatalf("ordinary destroy err=%v panel.destroyed=%v panel.forced=%v", err, panel.destroyed, panel.forced)
 	}
 }
 

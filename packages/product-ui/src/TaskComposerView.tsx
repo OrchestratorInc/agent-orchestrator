@@ -130,7 +130,7 @@ export type TaskComposerLabels = {
 	removeFile: (name: string) => string;
 	runsWith: string;
 	start: string;
-	starting: string;
+	starting?: string;
 	task: string;
 	taskPlaceholder: string;
 };
@@ -149,6 +149,7 @@ export type TaskComposerViewProps = {
 	renderAgentControl: (control: TaskComposerAgentControl) => ReactNode;
 	renderEffortControl: (control: TaskComposerEffortControl) => ReactNode;
 	renderModelControl: (control: TaskComposerModelControl) => ReactNode;
+	renderSubmitControl?: (control: { disabled: boolean; loading: boolean; label: string }) => ReactNode;
 	showEffort: boolean;
 	submission: TaskComposerSubmission;
 };
@@ -228,6 +229,7 @@ export function TaskComposerView({
 	renderAgentControl,
 	renderEffortControl,
 	renderModelControl,
+	renderSubmitControl,
 	showEffort,
 	submission,
 }: TaskComposerViewProps) {
@@ -398,7 +400,7 @@ export function TaskComposerView({
 										onChange={(event) => submission.errorAction?.input?.onChange(event.target.value)}
 										className="min-w-0 max-w-40 rounded border border-current bg-background px-2 py-1 text-foreground"
 									/> : null}
-									<button type="button" onClick={submission.errorAction.onClick} disabled={Boolean(submission.errorAction.input && !submission.errorAction.input.value.trim())} className="shrink-0 text-xs underline underline-offset-2">
+									<button type="button" onClick={submission.errorAction.onClick} disabled={Boolean(submission.errorAction.input && !submission.errorAction.input.value.trim())} className="shrink-0 text-xs underline decoration-destructive/50 underline-offset-2 enabled:hover:decoration-destructive">
 										{submission.errorAction.label}
 									</button>
 								</div>
@@ -455,15 +457,18 @@ export function TaskComposerView({
 					<Paperclip className="size-icon-md" aria-hidden="true" />
 				</button>
 
-				<button
-					type="submit"
-					data-telemetry-id="task.start"
-					disabled={submission.isSubmitting || !canSubmit}
-					className="inline-flex h-(--size-composer-toolbar-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:pointer-events-none disabled:opacity-50"
-				>
-					{submission.isSubmitting ? <Loader2 className="size-icon-md animate-spin" aria-hidden="true" /> : null}
-					{submission.isSubmitting ? labels.starting : labels.start}
-				</button>
+				{renderSubmitControl ? renderSubmitControl({ disabled: !canSubmit, loading: submission.isSubmitting, label: labels.start }) : (
+					<button
+						type="submit"
+						data-telemetry-id="task.start"
+						disabled={submission.isSubmitting || !canSubmit}
+						aria-busy={submission.isSubmitting || undefined}
+						className="inline-flex h-(--size-composer-toolbar-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:pointer-events-none disabled:opacity-50 aria-busy:disabled:opacity-100"
+					>
+						{submission.isSubmitting ? <Loader2 className="size-icon-sm animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
+						{submission.isSubmitting && labels.starting ? labels.starting.replace(/(?:…|\.{3})\s*$/u, "") : labels.start}
+					</button>
+				)}
 			</div>
 		</form>
 	);
