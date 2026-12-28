@@ -553,7 +553,11 @@ func cursorWorkspaceTrustStatePath(cfg ports.WorkspaceHookConfig) string {
 	if strings.TrimSpace(cfg.DataDir) == "" || strings.TrimSpace(cfg.SessionID) == "" {
 		return ""
 	}
-	return filepath.Join(cfg.DataDir, cursorTrustStateDir, cfg.SessionID+".json")
+	name := cfg.SessionID + ".json"
+	if !filepath.IsLocal(name) {
+		return ""
+	}
+	return filepath.Join(cfg.DataDir, cursorTrustStateDir, name)
 }
 
 func isCursorAOTrustMarker(trustPath, absWorkspace string) bool {
