@@ -283,6 +283,21 @@ function buttonColors(t: Theme, variant: ButtonVariant): { fill: string; ink: st
 	}
 }
 
+// Keep custom labels (including existing progress copy) as supplied.
+const progressTitles = new Map([
+	["Try again", "Trying again…"],
+	["Retry", "Retrying…"],
+	["Retry start", "Retrying start…"],
+	["Connect", "Connecting…"],
+	["Connect GitHub", "Connecting GitHub…"],
+	["Connect more repos", "Connecting more repos…"],
+	["Authorize GitHub", "Authorizing GitHub…"],
+	["Save", "Saving…"],
+	["Save objective", "Saving objective…"],
+	["Create", "Creating…"],
+	["Create project", "Creating project…"],
+]);
+
 /**
  * The app's text button: a capsule, as both platforms draw theirs. iOS dims it
  * while pressed; Android ripples inside the capsule and never scales.
@@ -296,7 +311,7 @@ export function Button({
 	title,
 	onPress,
 	variant: namedVariant,
-	loading = false,
+	loading: pending,
 	disabled = false,
 	icon,
 	style,
@@ -317,12 +332,14 @@ export function Button({
 	const variant = namedVariant ?? fallbackVariant;
 	const { fill, ink, ripple } = buttonColors(t, variant);
 	const feedback = usePressFeedback("button", { tone: ripple });
+	const loading = pending ?? false;
+	const progress = pending === undefined ? undefined : progressTitles.get(title);
+	const label = loading && progress ? progress : title;
 	const inactive = disabled || loading;
 	const button = (
 		<Pressable
 			accessibilityRole="button"
-			// Keep the accessible name stable throughout the request.
-			accessibilityLabel={title}
+			accessibilityLabel={label}
 			accessibilityState={{ disabled: disabled || loading, busy: loading }}
 			android_ripple={feedback.android_ripple}
 			onPress={() => {
@@ -341,10 +358,14 @@ export function Button({
 				Platform.OS === "android" ? undefined : style,
 			]}
 		>
-			<View style={[s.btnInner, loading && !icon && s.btnBusy]}>
+			{/* Measure the longer label at the current text scale without adding a second announcement. */}
+			{progress && !loading ? (
+				<Text accessible={false} importantForAccessibility="no" maxFontSizeMultiplier={fontScaleCap.body} style={[s.btnText, s.btnReserve]}>{progress}</Text>
+			) : null}
+			<View style={[s.btnInner, loading && !icon && !progress && s.btnBusy]}>
 				{loading ? <Spinner size={iconSize.md} color={ink} /> : icon ? <ChromeGlyph icon={icon} size={iconSize.md} color={ink} /> : null}
 				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[s.btnText, { color: ink }]}>
-					{title}
+					{label}
 				</Text>
 			</View>
 		</Pressable>
@@ -609,7 +630,8 @@ const makeStyles = (t: Theme) =>
 		// Text only: just enough inset for the press state to frame the title.
 		btnGhost: { paddingHorizontal: space.md },
 		btnInactive: { opacity: stateOpacity.disabled },
-		// A text-only button borrows the spinner's width from its two insets.
+		btnReserve: { height: 0, opacity: 0, marginHorizontal: (iconSize.md + space.xs) / 2 },
+		// A text-only button without a longer progress label borrows the spinner's width from its insets.
 		btnBusy: { marginHorizontal: -(iconSize.md + space.xs) / 2 },
 		btnClip: { borderRadius: radius.pill, borderCurve: "continuous", overflow: "hidden" },
 		btnInner: { flexDirection: "row", alignItems: "center", gap: space.xs },

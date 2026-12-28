@@ -42,6 +42,7 @@ export function InlineBanner({ tone, inComposer, icon, title: heading, body, act
 	const action = progress ? undefined : primary;
 	const detail = progress ? undefined : retryDetail(title, body, action);
 	const busy = icon === "busy" || !!progress;
+	const centered = busy && !detail && !action && !secondary;
 	const color = busy ? t.textSecondary : tone === "danger" ? t.red : tone === "warning" ? t.amber : t.textSecondary;
 	const stack = Boolean((action && secondary) || ((action || secondary) && (detail || onDismiss)));
 	const fullTitle = inComposer || (tone === "danger" && !detail && !action && !secondary && !onDismiss);
@@ -50,20 +51,20 @@ export function InlineBanner({ tone, inComposer, icon, title: heading, body, act
 		{action ? <BannerAction label={action} accessibilityLabel={actionLabel} onPress={onPress} /> : null}
 	</>;
 	return (
-		<View style={[styles.banner, !inComposer && styles.inset]}>
-			<View style={[styles.row, onDismiss && styles.withClose]}>
-				<View style={[styles.message, stack && styles.withActions]}>
+		<View style={[styles.banner, !inComposer && styles.inset, centered && styles.symmetric]}>
+			<View style={[styles.row, onDismiss && (centered ? styles.progressInset : styles.withClose)]}>
+				<View style={[styles.message, stack && styles.withActions, centered && styles.centered]}>
 					<View style={styles.glyph}>
 						{busy
 							? <Spinner size={iconSize.sm} color={color} />
 							: <AppSymbol name={icon} size={iconSize.sm} color={color} />}
 					</View>
-					<View style={styles.copy}>
+					<View style={centered ? styles.progressCopy : styles.copy}>
 						<Text
 							accessibilityRole={accessibilityRole ?? (inComposer ? "alert" : undefined)}
 							accessibilityLabel={progress ?? accessibilityLabel ?? (detail ? `${title}. ${detail}` : undefined)}
 							accessibilityLiveRegion={busy ? "polite" : undefined}
-							style={styles.title} numberOfLines={fullTitle ? undefined : 3} maxFontSizeMultiplier={fontScaleCap.body}
+							style={[styles.title, centered && styles.centerText]} numberOfLines={fullTitle || centered ? undefined : 3} maxFontSizeMultiplier={fontScaleCap.body}
 						>{title}</Text>
 						{detail ? <Text accessible={false} importantForAccessibility="no" style={styles.body} numberOfLines={4} maxFontSizeMultiplier={fontScaleCap.body}>{detail}</Text> : null}
 					</View>
@@ -116,6 +117,11 @@ function BannerClose({ title, onPress }: { title: string; onPress(): void }) {
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	banner: { minHeight: touchTarget, justifyContent: "center", backgroundColor: t.bgElevated, borderRadius: radius.lg, borderCurve: "continuous", paddingLeft: space.md, paddingRight: space.xs },
+	symmetric: { paddingLeft: space.md, paddingRight: space.md },
+	progressInset: { paddingHorizontal: touchTarget - space.md },
+	centered: { justifyContent: "center", alignItems: "center", paddingRight: 0 },
+	progressCopy: { flexShrink: 1, minWidth: 0 },
+	centerText: { textAlign: "center" },
 	inset: { marginHorizontal: space.sm, marginVertical: space.xxs },
 	row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: space.xs },
 	message: { flexGrow: 1, flexShrink: 1, flexBasis: "55%", flexDirection: "row", gap: space.sm, paddingVertical: space.md, paddingRight: space.xs },
