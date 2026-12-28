@@ -44,7 +44,7 @@ Local workers run on your computer without a Cloud account. If you want workers 
 Start one local worker and review its first diff. You’ll need Git 2.25 or newer. Choose a local clone where the worker’s base branch (usually the remote’s default branch) already contains `README.md`.
 
 1. **[Download the desktop app](https://orchestrator.inc/download/)** for macOS, Windows, or Linux, then install and open Orchestrator. The app starts the local daemon, so you don’t need the `ao` CLI.
-2. **Connect a coding agent.** Install and sign in to a [supported agent](#supported-agents) such as Claude Code or Codex under **Harnesses** during setup or in **Settings → Agents**. For GitHub projects, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`.
+2. **Connect a coding agent.** Install and sign in to a [supported agent](#supported-agents) such as Claude Code or Codex under **Harnesses** during setup or in **Settings → Agents**.
 3. **Add your repository.** Use the dialog that opens after setup or click **+** beside **Projects** or **Orchestrators**. Choose **On this computer** when offered.
 
    - **New project** — Choose **Open a local folder** and select your clone. Click **Create and start** if prompted.
@@ -57,6 +57,8 @@ Start one local worker and review its first diff. You’ll need Git 2.25 or newe
    > If REPOS.md lists a repository folder, work inside it. Add one sentence near the top of README.md explaining what this project does. Change only that file. Do not commit, push, or open a pull request.
 
 5. **Check the diff.** In the worker’s session, open **Files → Changes → Uncommitted** and select your repository’s `README.md`. The diff should show one new sentence. Your original checkout should be unchanged.
+
+**Optional GitHub access.** To let your agent read issues or open pull requests on GitHub, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`.
 
 See [Install](#install) for direct downloads or follow the [full quickstart](https://docs.orchestrator.inc/quickstart/) to take a task through pull request review.
 
