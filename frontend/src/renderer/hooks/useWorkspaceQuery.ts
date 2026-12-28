@@ -1117,6 +1117,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 export function workspaceShareOf(items: CloudCpSharedProject[]): WorkspaceShare {
 	const source = (item: CloudCpSharedProject): WorkspaceShareSource => ({
 		byName: item.sharedByName || undefined,
+		byAvatarUrl: item.sharedByAvatarUrl || undefined,
 		viaTeamName: item.viaTeamName || undefined,
 		grantId: item.grant.id,
 		...(item.source ? { source: item.source } : {}),
@@ -1129,6 +1130,7 @@ export function workspaceShareOf(items: CloudCpSharedProject[]): WorkspaceShare 
 	const first = whole ?? items[0]!;
 	return {
 		byName: first.sharedByName || undefined,
+		byAvatarUrl: first.sharedByAvatarUrl || undefined,
 		viaTeamName: first.viaTeamName || undefined,
 		...(whole ? { wholeProject: source(whole) } : {}),
 		sessions,

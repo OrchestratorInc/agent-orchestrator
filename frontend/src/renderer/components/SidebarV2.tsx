@@ -3608,7 +3608,7 @@ function SessionListView({
 }
 
 /** Who shared sessions with this person: a person by name, a teammate by id, a team, or someone unnamed. */
-type Sharer = { key: string; name?: string; userId?: string; team?: string };
+type Sharer = { key: string; name?: string; avatarUrl?: string; userId?: string; team?: string };
 type SharedGroup = { sharer: Sharer; group: string; entries: SidebarListEntry[] };
 type SharedSection = SharedGroup & { label: string; named: boolean };
 
@@ -3623,7 +3623,7 @@ function sessionSharer(session: WorkspaceSession, workspace: WorkspaceSummary, c
 	if (workspace.shared || cloud.shared) {
 		const share = workspace.shared;
 		const source = share?.sessions?.[session.id] ?? share?.wholeProject ?? share;
-		if (source?.byName) return { key: `name:${source.byName}`, name: source.byName };
+		if (source?.byName) return { key: `name:${source.byName}`, name: source.byName, avatarUrl: source.byAvatarUrl };
 		const team = source?.viaTeamName ?? cloud.sharedVia;
 		return team ? { key: `team:${team}`, team } : { key: "someone" };
 	}
@@ -3631,12 +3631,13 @@ function sessionSharer(session: WorkspaceSession, workspace: WorkspaceSummary, c
 	return creator && cloudUserId && creator !== cloudUserId ? { key: `user:${creator}`, userId: creator } : undefined;
 }
 
-/** Each sharer's name, and the groups in the Standalone sessions sort: by name, or the latest activity first. */
+/** Each sharer's name and photo, and the groups in the Standalone sessions sort: by name, or the latest activity first. */
 function labelSharedGroups(groups: readonly SharedGroup[], members: readonly CloudCpOrgMember[] | undefined, sort: SidebarSessionSort, someone: string): SharedSection[] {
-	const names = new Map((members ?? []).map((member) => [member.userId, member.displayName || member.email]));
+	const teammates = new Map((members ?? []).map((member) => [member.userId, member]));
 	const sections = groups.map(({ sharer, ...group }): SharedSection => {
-		const name = sharer.name ?? sharer.team ?? (sharer.userId ? names.get(sharer.userId) : undefined);
-		return { ...group, sharer, label: name || someone, named: Boolean(name) };
+		const teammate = sharer.userId ? teammates.get(sharer.userId) : undefined;
+		const name = sharer.name ?? sharer.team ?? (teammate?.displayName || teammate?.email);
+		return { ...group, sharer: teammate?.avatarUrl ? { ...sharer, avatarUrl: teammate.avatarUrl } : sharer, label: name || someone, named: Boolean(name) };
 	});
 	if (sort === "name") return sections.sort((a, b) => a.label.localeCompare(b.label));
 	const latest = (section: SharedSection) => Math.max(...section.entries.map((entry) => sessionLastMessageTimestamp(entry.session)));
@@ -3664,7 +3665,7 @@ function SharedSessionsList({ sections, activeKey, onOpenEntry, onKilled, onReor
 							<PlaceLabelToggle
 								collapsed={collapsed}
 								label={label}
-								leading={!named ? null : sharer.team ? <TeamTile name={label} size="xs" /> : <PersonAvatar name={label} size="xs" />}
+								leading={!named ? null : sharer.team ? <TeamTile name={label} size="xs" /> : <PersonAvatar avatarUrl={sharer.avatarUrl} name={label} size="xs" />}
 								onClick={() => setSharerCollapsed(sharer.key, !collapsed)}
 							/>
 						</div>
