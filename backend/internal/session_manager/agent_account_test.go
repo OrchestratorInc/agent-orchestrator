@@ -943,7 +943,8 @@ func TestAccountTransitionKeepsTheStepLimitForTerminalStarts(t *testing.T) {
 
 type fakeHistoryAccounts struct {
 	*transitionAccounts
-	prepared map[domain.SessionID]string
+	prepared   map[domain.SessionID]string
+	historyErr error
 }
 
 func (a *fakeHistoryAccounts) IsSavedClaudeAccount(_ context.Context, id domain.SessionID) (bool, error) {
@@ -958,6 +959,9 @@ func (a *fakeHistoryAccounts) PrepareClaudeHistory(_ context.Context, id domain.
 }
 
 func (a *fakeHistoryAccounts) SessionLaunchEnvForHistory(ctx context.Context, id domain.SessionID, h domain.AgentHarness, _ string) (map[string]string, error) {
+	if a.historyErr != nil {
+		return map[string]string{}, a.historyErr
+	}
 	return a.SessionLaunchEnv(ctx, id, h)
 }
 
@@ -1024,5 +1028,10 @@ func TestAssignClaudeHistoryDirAndRefuseDeviceMove(t *testing.T) {
 	err = manager.preflightAccountTarget(ctx, created, domain.SessionInterfaceTransition{TargetAccountID: "device-claude"})
 	if !errors.Is(err, ErrNativeConversationMissing) {
 		t.Fatalf("move isolated session to device account with project CLAUDE_CONFIG_DIR err = %v, want ErrNativeConversationMissing", err)
+	}
+
+	accounts.historyErr = ports.ErrAgentAccountUnshared
+	if env, envErr := manager.runtimeEnvForHarness(created.ID, created.ProjectID, "", nil, domain.HarnessClaudeCode); env != nil || !errors.Is(envErr, ports.ErrAgentAccountUnshared) {
+		t.Fatalf("isolated session with ErrAgentAccountUnshared = (%v, %v), want (nil, ErrAgentAccountUnshared)", env, envErr)
 	}
 }

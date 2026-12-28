@@ -1882,25 +1882,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			}
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
 		}
-		var forkSource domain.SessionID
-		if cfg.Fork != nil {
-			forkSource = cfg.Fork.SourceSessionID
-		}
-		historyRec := rec
-		if cfg.Harness != "" {
-			historyRec.Harness = cfg.Harness
-		}
-		if err := m.assignClaudeHistoryDir(ctx, &historyRec, forkSource); err != nil {
-			if prep != nil {
-				cleanupCtx, cancel := spawnRollbackContext(ctx)
-				m.discardClaimedTaskPreparation(cleanupCtx, prep)
-				cancel()
-			} else {
-				m.rollbackSpawnSeedRow(ctx, id)
-			}
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
-		}
-		rec.Metadata.ClaudeHistoryDir = historyRec.Metadata.ClaudeHistoryDir
 	}
 	// The system prompt embeds the artifact directory path, so the directory
 	// must exist and be known before buildSpawnTexts runs. For a prep-derived
@@ -1968,6 +1949,32 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			systemPromptFile = prep.systemPromptFile
 			prep.agentMu.Unlock()
 		}
+	}
+	if m.agentAccounts != nil && !earlyAgent {
+		var forkSource domain.SessionID
+		if cfg.Fork != nil {
+			forkSource = cfg.Fork.SourceSessionID
+		}
+		historyRec := rec
+		if cfg.Harness != "" {
+			historyRec.Harness = cfg.Harness
+		}
+		if prep != nil {
+			historyRec.Metadata.ClaudeHistoryDir = ""
+		}
+		if err := m.assignClaudeHistoryDir(ctx, &historyRec, forkSource); err != nil {
+			m.cleanupArtifactDir(id)
+			if prep != nil {
+				cleanupCtx, cancel := spawnRollbackContext(ctx)
+				m.discardClaimedTaskPreparation(cleanupCtx, prep)
+				m.cleanupAttachments(cleanupCtx, id)
+				cancel()
+			} else {
+				m.rollbackSpawnSeedRow(ctx, id)
+			}
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
+		}
+		rec.Metadata.ClaudeHistoryDir = historyRec.Metadata.ClaudeHistoryDir
 	}
 	if !earlyAgent || systemPromptFile == "" {
 		systemPromptFile, err = m.prepareSystemPromptFile(id, cfg.Harness, systemPrompt)
@@ -9286,6 +9293,9 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 	}
 	historyDir, accountErr := m.applyAgentAccountEnv(id, harness, accountID, env, caseInsensitive, projectSets("CODEX_SQLITE_HOME"))
 	if historyDir != "" && (harness == "" || harness == domain.HarnessClaudeCode) {
+		if errors.Is(accountErr, ports.ErrAgentAccountUnshared) {
+			return nil, accountErr
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		m.applyClaudeAutoMemoryEnv(ctx, id, project, "", historyDir, env)
 		cancel()

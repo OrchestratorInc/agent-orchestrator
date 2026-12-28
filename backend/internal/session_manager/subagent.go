@@ -313,6 +313,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 	if err != nil {
 		return wrapSpawnStage(id, ErrChatController, err)
 	}
+	m.refreshClaudeAutoMemoryForWorkspace(ctx, in.record, ws.Path, env)
 	systemPromptFile, err := m.prepareSystemPromptFile(id, in.cfg.Harness, in.systemPrompt)
 	if err != nil {
 		return wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
@@ -351,6 +352,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 			if prepareErr != nil {
 				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
 			}
+			m.refreshClaudeAutoMemoryForWorkspace(launchCtx, prepared, ws.Path, launchEnv)
 			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}

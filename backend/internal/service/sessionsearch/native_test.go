@@ -502,3 +502,36 @@ func TestNativeClaudeTranscriptIndexedFromExtraProjectsRoot(t *testing.T) {
 		t.Fatalf("results = %+v, want transcript from extra Claude root", got.Results)
 	}
 }
+
+func TestNativeClaudeTranscriptLiteralBracketRoot(t *testing.T) {
+	extraRoot := filepath.Join(t.TempDir(), "ao[one]", "claude-history", "projects")
+	f := newFixture(t, sessionsearch.TranscriptRoots{
+		ClaudeProjects:      t.TempDir(),
+		ExtraClaudeProjects: []string{extraRoot},
+	})
+	ctx := context.Background()
+	seedTUIProject(t, f.store, "proj_wt")
+	session, err := f.store.CreateSession(ctx, domain.SessionRecord{
+		ID:        "sess-bracket",
+		ProjectID: "proj_wt",
+		Kind:      domain.KindWorker,
+		Harness:   domain.HarnessClaudeCode,
+		Mode:      domain.SessionModeTUI,
+		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: testNow},
+		Metadata:  domain.SessionMetadata{Branch: "feat/bracket", WorkspacePath: "/tmp/proj_wt"},
+		CreatedAt: testNow,
+		UpdatedAt: testNow,
+	})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	writeTranscript(t, extraRoot, filepath.Join("-tmp-proj-wt", string(session.ID)+".jsonl"),
+		claudeLine(t, "user", "user", "bracket root needle", "2026-08-09T12:00:00Z"),
+	)
+	if _, err := f.svc.IndexAll(ctx); err != nil {
+		t.Fatalf("IndexAll: %v", err)
+	}
+	if got := search(t, f.svc, "bracket root needle"); len(got.Results) != 1 {
+		t.Fatalf("results = %+v, want transcript from root containing [one]", got.Results)
+	}
+}

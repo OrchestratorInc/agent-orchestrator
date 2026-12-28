@@ -596,12 +596,18 @@ func (s *Service) locateClaudeTranscript(nativeID, workspacePath string) (string
 				return path, nil
 			}
 		}
-		matches, err := filepath.Glob(filepath.Join(root, "*", nativeID+".jsonl"))
+		entries, err := os.ReadDir(root)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			return "", err
 		}
-		for _, candidate := range matches {
-			if path, ok := claudeTranscriptAt(root, candidate); ok {
+		for _, entry := range entries {
+			if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+			if path, ok := claudeTranscriptAt(root, filepath.Join(root, entry.Name(), nativeID+".jsonl")); ok {
 				return path, nil
 			}
 		}

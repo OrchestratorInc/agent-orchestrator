@@ -2130,10 +2130,11 @@ func (s *Service) ReviewerLaunchEnvForHistory(ctx context.Context, id domain.Ses
 	if p == domain.AgentAccountProviderClaude {
 		history = historyDir
 	}
-	if err := s.prepareForHistory(provider, account.Home, history); err != nil {
-		return nil, err
+	accountEnv, err := s.accountLaunchEnvForHistory(provider, account, history)
+	if prepErr := s.prepareForHistory(provider, account.Home, history); prepErr != nil {
+		return nil, prepErr
 	}
-	return s.accountLaunchEnvForHistory(provider, account, history)
+	return accountEnv, err
 }
 
 // SessionLaunchEnv is the environment that runs each provider's CLI under the
@@ -2259,11 +2260,11 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness do
 		if p == domain.AgentAccountProviderClaude {
 			history = historyDir
 		}
-		if err := s.prepareForHistory(provider, account.Home, history); err != nil {
-			errs = append(errs, err)
-		}
 		accountEnv, err := s.accountLaunchEnvForHistory(provider, account, history)
 		if err != nil {
+			errs = append(errs, err)
+		}
+		if err := s.prepareForHistory(provider, account.Home, history); err != nil {
 			errs = append(errs, err)
 		}
 		for key, value := range accountEnv {

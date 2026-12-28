@@ -2031,11 +2031,25 @@ func TestResolveAutoMemoryDirRespectsUserSettings(t *testing.T) {
 		t.Fatalf("null autoMemoryDirectory suppressed default: got %q, want %q", got, want)
 	}
 
+	if err := os.MkdirAll(filepath.Join(proj, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sourceOnlyLocal := filepath.Join(proj, ".claude", "settings.local.json")
+	if err := os.WriteFile(sourceOnlyLocal, []byte(`{"autoMemoryDirectory":"/custom/mem"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveAutoMemoryDir(device, cfg, proj, ws); got != want {
+		t.Fatalf("source-only settings.local.json suppressed worktree override: got %q, want %q", got, want)
+	}
+	if err := os.Remove(sourceOnlyLocal); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, settingPath := range []string{
 		filepath.Join(device, "settings.json"),
 		filepath.Join(cfg, "settings.json"),
-		filepath.Join(proj, ".claude", "settings.local.json"),
 		filepath.Join(ws, ".claude", "settings.json"),
+		filepath.Join(ws, ".claude", "settings.local.json"),
 	} {
 		if err := os.MkdirAll(filepath.Dir(settingPath), 0o700); err != nil {
 			t.Fatal(err)

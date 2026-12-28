@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	agentagy "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
@@ -96,17 +97,9 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	envVars := env.TUIEnvironment()
 	envVars["AO_DATA_DIR"] = env.DataDir
 	accountHome := strings.TrimSpace(inv.AccountEnv[agentagy.GeminiHomeEnv])
-	geminiDir := filepath.Join(env.ConfigRoot, ".gemini")
-	if accountHome != "" {
-		geminiDir = accountHome
+	if accountHome == "" {
+		r.seedHostAuth(env.ConfigRoot)
 	}
-	if err := seedOnboardingComplete(geminiDir); err != nil {
-		return ports.ReviewCommandSpec{}, errors.Errorf("agy reviewer: seed first-run state: %w", err)
-	}
-	if err := seedTrustedWorkspaceDir(geminiDir, inv.WorkspacePath); err != nil {
-		return ports.ReviewCommandSpec{}, errors.Errorf("agy reviewer: seed workspace trust: %w", err)
-	}
-	r.seedHostAuth(env.ConfigRoot)
 	if err := r.verifyCompatibility(ctx, binary, envVars); err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
@@ -115,6 +108,19 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	probeEnv := agentlaunch.MergeEnv(agentlaunch.MergeEnv(inv.ProjectEnv, envVars), inv.AccountEnv)
 	if err := r.verifySignedIn(ctx, binary, env.ConfigRoot, accountHome, probeEnv); err != nil {
 		return ports.ReviewCommandSpec{}, err
+	}
+	geminiDir := filepath.Join(env.ConfigRoot, ".gemini")
+	if accountHome != "" {
+		geminiDir, err = prepareReviewerAccountGeminiDir(env.ConfigRoot, accountHome)
+		if err != nil {
+			return ports.ReviewCommandSpec{}, errors.Errorf("agy reviewer: prepare saved account profile: %w", err)
+		}
+	}
+	if err := seedOnboardingComplete(geminiDir); err != nil {
+		return ports.ReviewCommandSpec{}, errors.Errorf("agy reviewer: seed first-run state: %w", err)
+	}
+	if err := seedTrustedWorkspaceDir(geminiDir, inv.WorkspacePath); err != nil {
+		return ports.ReviewCommandSpec{}, errors.Errorf("agy reviewer: seed workspace trust: %w", err)
 	}
 	settingsJSON, err := reviewerSettingsJSON(inv.WorkerSessionID)
 	if err != nil {
@@ -126,7 +132,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	argv := interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config.Model, settingsJSON, prompt)
 	if accountHome != "" {
-		argv = slices.Insert(argv, 1, agentagy.GeminiDirFlag(accountHome))
+		argv = slices.Insert(argv, 1, agentagy.GeminiDirFlag(geminiDir))
 	}
 	return ports.ReviewCommandSpec{
 		Argv:             argv,
@@ -274,12 +280,102 @@ func seedOnboardingComplete(geminiDir string) error {
 // directory, which nobody can answer in the reviewer pane (#8862).
 const trustedWorkspacesKey = "trustedWorkspaces"
 
+var agySettingsMu sync.Mutex
+
 // seedTrustedWorkspace adds the reviewer's working directory to Agy's trusted
 // folders inside the isolated reviewer home only. It trusts exactly that
 // workspace (as given and, if different, with symlinks resolved, since Agy may
 // see either form), never an ancestor or the home directory. The --add-dir
 // prompt root needs no trust entry. Other settings and existing entries are
 // kept; missing, unreadable, or corrupt settings are replaced.
+func prepareReviewerAccountGeminiDir(configRoot, accountHome string) (string, error) {
+	dst := filepath.Join(configRoot, ".gemini-account")
+	dstCLI := filepath.Join(dst, agentagy.CLIStorageDir)
+	if err := os.MkdirAll(dstCLI, 0o700); err != nil {
+		return "", err
+	}
+	topEntries, err := os.ReadDir(accountHome)
+	if err != nil {
+		return "", err
+	}
+	keepTop := map[string]bool{agentagy.CLIStorageDir: true}
+	for _, entry := range topEntries {
+		name := entry.Name()
+		if name == agentagy.CLIStorageDir {
+			continue
+		}
+		if err := syncSymlink(filepath.Join(accountHome, name), filepath.Join(dst, name)); err != nil {
+			return "", err
+		}
+		keepTop[name] = true
+	}
+	pruneStaleSymlinks(dst, keepTop)
+
+	srcCLI := filepath.Join(accountHome, agentagy.CLIStorageDir)
+	cliEntries, err := os.ReadDir(srcCLI)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	keepCLI := map[string]bool{"settings.json": true, "cache": true}
+	for _, entry := range cliEntries {
+		name := entry.Name()
+		if name == "settings.json" || name == "cache" {
+			continue
+		}
+		if err := syncSymlink(filepath.Join(srcCLI, name), filepath.Join(dstCLI, name)); err != nil {
+			return "", err
+		}
+		keepCLI[name] = true
+	}
+	pruneStaleSymlinks(dstCLI, keepCLI)
+
+	dstCache := filepath.Join(dstCLI, "cache")
+	removeSymlinkIfPresent(dstCache)
+	if err := os.MkdirAll(dstCache, 0o700); err != nil {
+		return "", err
+	}
+	base := map[string]json.RawMessage{}
+	if raw, readErr := os.ReadFile(filepath.Join(srcCLI, "settings.json")); readErr == nil {
+		if json.Unmarshal(raw, &base) != nil || base == nil {
+			base = map[string]json.RawMessage{}
+		}
+	}
+	if err := writePrivateJSON(filepath.Join(dstCLI, "settings.json"), base); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+func syncSymlink(src, dst string) error {
+	info, err := os.Lstat(dst)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink == 0 {
+			return errors.Errorf("reviewer account path %s exists and is not a symlink", dst)
+		}
+		if target, readErr := os.Readlink(dst); readErr == nil && target == src {
+			return nil
+		}
+		if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return rmErr
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Symlink(src, dst)
+}
+
+func pruneStaleSymlinks(dir string, keep map[string]bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink != 0 && !keep[entry.Name()] {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
+}
+
 func seedTrustedWorkspace(configRoot, workspacePath string) error {
 	return seedTrustedWorkspaceDir(filepath.Join(configRoot, ".gemini"), workspacePath)
 }
@@ -297,16 +393,9 @@ func seedTrustedWorkspaceDir(geminiDir, workspacePath string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	agySettingsMu.Lock()
+	defer agySettingsMu.Unlock()
 	path := filepath.Join(dir, "settings.json")
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return err
-		}
-		path = resolved
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
 	settings := map[string]json.RawMessage{}
 	if raw, err := os.ReadFile(path); err == nil {
 		if json.Unmarshal(raw, &settings) != nil || settings == nil {

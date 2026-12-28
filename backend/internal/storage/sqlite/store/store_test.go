@@ -487,8 +487,12 @@ func TestClearTaskPreparationChatOnlyTouchesAnUnclaimedRow(t *testing.T) {
 		}
 		_, _, err = s.ConversationFindSource(ctx, conversationID)
 		kept := err == nil
-		if cleared := got.Metadata.ControllerGeneration == "" && got.Metadata.ProviderConversationID == "" && got.Metadata.ClaudeHistoryDir == ""; cleared != hidden || kept == hidden {
-			t.Fatalf("hidden=%v: cleared=%v historyDir=%q conversation kept=%v", hidden, cleared, got.Metadata.ClaudeHistoryDir, kept)
+		wantHistoryDir := "/ao/claude-history"
+		if hidden {
+			wantHistoryDir = ""
+		}
+		if cleared := got.Metadata.ControllerGeneration == "" && got.Metadata.ProviderConversationID == ""; cleared != hidden || kept == hidden || got.Metadata.ClaudeHistoryDir != wantHistoryDir {
+			t.Fatalf("hidden=%v: cleared=%v historyDir=%q (want %q) conversation kept=%v", hidden, cleared, got.Metadata.ClaudeHistoryDir, wantHistoryDir, kept)
 		}
 	}
 }

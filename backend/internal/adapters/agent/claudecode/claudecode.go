@@ -252,16 +252,14 @@ func ResolveAutoMemoryDir(deviceHome, configDir, projectPath, workspacePath stri
 	if cfg := strings.TrimSpace(configDir); cfg != "" && filepath.Clean(cfg) != filepath.Clean(deviceHome) {
 		candidates = append(candidates, filepath.Join(cfg, "settings.json"))
 	}
-	if p := strings.TrimSpace(projectPath); p != "" {
-		candidates = append(candidates,
-			filepath.Join(p, ".claude", "settings.json"),
-			filepath.Join(p, ".claude", "settings.local.json"),
-		)
+	effectiveWorkspace := strings.TrimSpace(workspacePath)
+	if effectiveWorkspace == "" {
+		effectiveWorkspace = strings.TrimSpace(projectPath)
 	}
-	if w := strings.TrimSpace(workspacePath); w != "" && filepath.Clean(w) != filepath.Clean(projectPath) {
+	if effectiveWorkspace != "" {
 		candidates = append(candidates,
-			filepath.Join(w, ".claude", "settings.json"),
-			filepath.Join(w, ".claude", "settings.local.json"),
+			filepath.Join(effectiveWorkspace, ".claude", "settings.json"),
+			filepath.Join(effectiveWorkspace, ".claude", "settings.local.json"),
 		)
 	}
 	for _, path := range candidates {
