@@ -116,3 +116,61 @@ test("renderer: New Chat offers base files without a workspace and keeps the bri
 	await expect(page.getByText("Local worker limit reached (1).")).toBeVisible();
 	await expect(prompt).toHaveText("Review README.md");
 });
+
+for (const detached of [false, true]) {
+	test(`renderer: a ${detached ? "detached" : "foreground"} capacity retry leaves the follow-up unsent in the created chat @T0`, async ({ page }) => {
+		await setup(page);
+		const endpoint = "**/api/v1/orchestrators/delegate";
+		const { promise: gate, resolve: refuse } = Promise.withResolvers<void>();
+		await page.route(endpoint, async (route) => {
+			await gate;
+			await route.fulfill({ status: 409, json: { error: "conflict", code: "WORKER_LIMIT_REACHED", message: "Local worker limit reached (1)." } });
+		}, { times: 1 });
+		await page.goto(`/#/new?project=${projectId}`);
+		const prompt = page.getByRole("combobox", { name: "Message the agent" });
+		await prompt.click();
+		await page.keyboard.type("Hand this over");
+		const first = page.waitForRequest(endpoint);
+		await page.keyboard.press("Enter");
+		await first;
+		await prompt.click();
+		await page.keyboard.type("Also add tests");
+		await expect(prompt).toHaveText("Also add tests");
+		if (detached) {
+			await page.keyboard.press("Enter");
+			await page.evaluate(async () => {
+				const url = "/src/renderer/stores/ui-store.ts";
+				const { useUiStore } = await import(url);
+				useUiStore.getState().requestNewTask("handoff");
+			});
+			await expect(page.getByText(/in the background…/)).toBeVisible();
+			await expect(prompt).toHaveText("");
+		}
+		refuse();
+		await expect(page.getByText("Local worker limit reached (1).")).toBeVisible();
+		if (detached) await page.getByRole("alert").getByRole("button", { name: "Restore message" }).click();
+		await expect(prompt).toHaveText("Hand this over");
+		if (detached) {
+			await page.reload();
+			await expect(prompt).toHaveText("Hand this over");
+		}
+		await prompt.click();
+		const retry = page.waitForRequest(endpoint);
+		await page.keyboard.press("Enter");
+		expect((await retry).postDataJSON().brief).toBe("Hand this over");
+		await expect(page).toHaveURL(/sessions\/handoff-w1/);
+		await expect(prompt).toHaveText("Also add tests");
+		expect(await page.evaluate(async () => {
+			const url = "/src/renderer/lib/chat-drafts.ts";
+			const { newChatDraftScope, readChatSessionDraft, getChatComposerMutation } = await import(url);
+			const scope = newChatDraftScope();
+			const { composer } = readChatSessionDraft(scope);
+			return {
+				text: composer.text,
+				delivery: Boolean(composer.delivery),
+				pending: getChatComposerMutation(scope).pending,
+				followUp: Boolean(composer.newChatFollowUp),
+			};
+		})).toEqual({ text: "", delivery: false, pending: false, followUp: false });
+	});
+}

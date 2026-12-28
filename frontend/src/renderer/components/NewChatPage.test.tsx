@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
+import { beginChatComposerMutation, cancelChatComposerMutation, prepareChatComposerDelivery, readChatSessionDraft, saveNewChatRecovery, writeChatComposerText } from "../lib/chat-drafts";
 import { takeComposerHandoff, watchComposerHandoff } from "../lib/chat-context-bus";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
@@ -895,41 +895,17 @@ describe("NewChatPage", () => {
 		expect(useUiStore.getState().newTaskRequest?.nonce).not.toBe(nonce);
 	});
 
-	it("keeps a detached follow-up unsent when retrying a brief refused at the worker limit", async () => {
-		useUiStore.setState({ newChatBackgroundStarts: [], globalToasts: [], globalToast: null });
-		let refuse!: (error: unknown) => void;
-		h.launch.mockReturnValueOnce(new Promise<string>((_, fail) => { refuse = fail; })).mockResolvedValue("sess-1");
+	it("keeps the refused follow-up out of another project sharing the same New Chat draft", async () => {
 		const page = renderPage();
-		let sent!: Promise<unknown>;
-		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")); });
-		await waitFor(() => expect(h.launch).toHaveBeenCalled());
-		h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => false, setDraft: vi.fn(), takeDraft: () => ({ text: "Also add tests", send: true }) };
-		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
-		await act(async () => { await sent; });
-		act(() => page.remount());
-		await act(async () => {
-			refuse(createError("Worker limit reached", 409, "WORKER_LIMIT_REACHED"));
-			await new Promise((done) => setTimeout(done, 0));
-		});
-
-		const { globalToasts } = useUiStore.getState();
-		const brief = globalToasts.find((toast) => toast.body === "Worker limit reached");
-		act(() => brief?.action?.run());
-		const restored = readChatSessionDraft(draftScope).composer.text;
-		expect(restored).toBe("Fix the build");
-		const followUp = globalToasts.find((toast) => toast !== brief);
-		expect(followUp).toMatchObject({ durationMs: 0, body: "Also add tests" });
-		act(() => followUp?.action?.run());
-		expect(readChatSessionDraft(draftScope).composer.text).toBe(restored);
-		const again = useUiStore.getState().globalToast;
-		expect(again?.body).toBe("Send or clear the message box, then restore this one.");
-
-		writeChatComposerText(draftScope, "");
-		await act(async () => { await h.workspace?.onSend?.(restored, undefined, "cid-2"); });
-		expect(h.launch).toHaveBeenLastCalledWith("Fix the build", expect.objectContaining({ clientRequestId: "cid-2" }));
-		act(() => again?.action?.run());
-		expect(readChatSessionDraft(draftScope).composer.text).toBe("Also add tests");
-		expect(h.launch).toHaveBeenCalledTimes(2);
+		h.launch.mockResolvedValue("sess-2");
+		expect(saveNewChatRecovery(undefined, {
+			brief: "Fix the build",
+			followUp: { id: "cid-1", projectId: "proj-1", text: "Also add tests" },
+		})).toBe("saved");
+		act(() => page.showProject("proj-2"));
+		await act(async () => { await h.workspace?.onSend?.("Fix the build", undefined, "cid-2"); });
+		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "proj-2", sessionId: "sess-2" } })));
+		expect(takeComposerHandoff("sess-2")).toBeUndefined();
 	});
 
 	it("says a background start whose answer was lost may have started anyway", async () => {
