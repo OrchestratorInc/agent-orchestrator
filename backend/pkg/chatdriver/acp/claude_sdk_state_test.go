@@ -221,14 +221,14 @@ func TestHostedSDKWorkFactsLeaveDesktopHibernationUnchanged(t *testing.T) {
 		}
 		notify(`{"type":"system","subtype":"task_started","task_id":"shell","run_id":"run","task_type":"local_bash"}`)
 		notify(`{"type":"system","subtype":"task_started","task_id":"ambient","ambient":true}`)
-		notify(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"shell","run_id":"run","task_type":"local_bash","description":"check"},{"task_id":"ambient"}]}`)
+		notify(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"shell","run_id":"run","task_type":"local_bash","description":"check [redacted] API_TOKEN=\"abc def\"ghi"},{"task_id":"ambient"}]}`)
 		if !hosted {
 			if len(conv.WorkState().Tasks) != 0 {
 				t.Fatal("desktop gained hosted work tracking")
 			}
 			continue
 		}
-		if state := conv.WorkState(); len(state.Tasks) != 1 || state.Tasks[0].Kind != "shell" || state.Tasks[0].StartedAt == nil {
+		if state := conv.WorkState(); len(state.Tasks) != 1 || state.Tasks[0].Kind != "shell" || state.Tasks[0].StartedAt == nil || state.Tasks[0].Description != "check [redacted]" {
 			t.Fatalf("tasks=%+v", state.Tasks)
 		}
 		notify(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"shell","run_id":"run","task_type":"local_bash"},{"task_id":"later-ambient"}]}`)

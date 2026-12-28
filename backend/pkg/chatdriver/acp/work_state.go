@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/tasktext"
 )
 
 type WorkState struct {
@@ -69,7 +70,7 @@ func (c *conversation) nativeWorkTaskLocked(id, runID, kind, description string)
 		task.task.Kind = backgroundSDKKind(kind)
 	}
 	if description != "" {
-		task.task.Description = description
+		task.task.Description = tasktext.SanitizeDescriptionStrict(description)
 	}
 	for key := range c.workNativeTasks {
 		if len(c.workNativeTasks) <= 512 {

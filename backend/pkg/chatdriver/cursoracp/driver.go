@@ -168,7 +168,7 @@ func cursorModelParams(id string) (string, map[string]string, bool) {
 		if id == "auto" {
 			id = "default"
 		}
-		return id, params, explicitFast
+		return cursorChatModelName(id), params, explicitFast
 	}
 	// A command-line id that leaves a setting out means it is off.
 	for _, flag := range []string{"thinking", "fast"} {

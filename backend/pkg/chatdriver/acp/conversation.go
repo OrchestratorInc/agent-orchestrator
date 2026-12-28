@@ -1148,6 +1148,11 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 					}
 				}
 			}
+			if !ok && c.host != nil && c.host.SelectOption != nil {
+				if _, err := c.host.SelectOption(SessionOption{ID: "model", Value: model, Optional: modelOptional}, configOptions); err != nil {
+					return err
+				}
+			}
 			if !ok && !modelOptional {
 				return errors.Errorf("%w: ACP session model does not offer %q", ports.ErrChatConfigOptionInvalid, model)
 			}
@@ -1184,11 +1189,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		if (option.ID == "model" && legacyModel) || (option.ID == "mode" && legacyMode) {
 			return nil
 		}
-		if offered, known := c.configOptionOffers(option.ID, option.Value); known && !offered && option.Name != "" {
-			if value := c.configOptionValueNamed(option.ID, option.Name); value != "" {
-				option.Value = value
-			}
-		}
+
 		if option.ID == "model" && c.host != nil {
 			for _, catalog := range configOptions {
 				if catalog.ID == "model" {
@@ -1197,6 +1198,24 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 					}
 					break
 				}
+			}
+		}
+		if c.host != nil && c.host.SelectOption != nil {
+			catalog, err := c.ListConfigOptions(ctx)
+			if err != nil {
+				return err
+			}
+			option, err = c.host.SelectOption(option, catalog)
+			if err != nil {
+				return err
+			}
+			if option.Value == "" {
+				return nil
+			}
+		}
+		if offered, known := c.configOptionOffers(option.ID, option.Value); known && !offered && option.Name != "" {
+			if value := c.configOptionValueNamed(option.ID, option.Name); value != "" {
+				option.Value = value
 			}
 		}
 		if !catalogStale && c.configOptionCurrent(option.ID) == option.Value {
@@ -1581,6 +1600,9 @@ func (c *conversation) finishPrompt(
 		}
 	} else {
 		state = turnState(resp.StopReason)
+		if c.host != nil && slices.Contains(c.host.CompletedStopReasons, resp.StopReason) {
+			state = domain.TurnStateCompleted
+		}
 		if c.promptResponseFailure != nil && state != domain.TurnStateInterrupted && !interruptedLocally {
 			if failure := c.promptResponseFailure(resp, turnModel); failure != nil {
 				state = domain.TurnStateFailed

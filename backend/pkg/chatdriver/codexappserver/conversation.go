@@ -370,6 +370,9 @@ func (c *conversation) pump() {
 			if threadID == "" {
 				threadID = c.threadID
 			}
+			if c.host != nil {
+				ev.ProviderConversationID = threadID
+			}
 			var threadStatus *ports.ChatEvent
 			ev, threadStatus = usageLimits.threadStatus(ev, threadID)
 			var visible bool

@@ -14,28 +14,30 @@ import (
 )
 
 type HostOptions struct {
-	AwaitTurn         func(context.Context) bool
-	ModelAlias        func(string, []chatdriver.ConfigOptionChoice) (string, bool)
-	Refused           func(string)
-	SessionOpened     func(chatdriver.Conversation)
-	SessionMode       func(chatdriver.PermissionMode) string
-	SelectMode        func(string, []chatdriver.ConfigOption) (string, error)
-	PermissionPolicy  PermissionPolicy
-	Launch            func(context.Context, LaunchConfig) (Launch, error)
-	StartProcess      func(context.Context, Launch, string) (chatdriver.Transport, error)
-	FilterFrame       func(json.RawMessage) json.RawMessage
-	MaxFrameBytes     int
-	HandshakeTimeout  time.Duration
-	ResumeTimeout     time.Duration
-	ReadOnly          *ReadOnlySession
-	Decide            func(context.Context, ClientApprovalRequest) (string, error)
-	Ask               func(context.Context, chatdriver.InputRequest) (chatdriver.InputResponse, error)
-	Policy            *RequestPolicy
-	BeforeSession     func(context.Context) error
-	SessionMeta       func(LaunchConfig, map[string]any) map[string]any
-	WorkChanged       func(WorkState)
-	SteerInterrupt    func(SteeringState) bool
-	PermissionOptions func(acpsdk.RequestPermissionRequest) []acpsdk.PermissionOption
+	SelectOption         func(SessionOption, []chatdriver.ConfigOption) (SessionOption, error)
+	CompletedStopReasons []acpsdk.StopReason
+	AwaitTurn            func(context.Context) bool
+	ModelAlias           func(string, []chatdriver.ConfigOptionChoice) (string, bool)
+	Refused              func(string)
+	SessionOpened        func(chatdriver.Conversation)
+	SessionMode          func(chatdriver.PermissionMode) string
+	SelectMode           func(string, []chatdriver.ConfigOption) (string, error)
+	PermissionPolicy     PermissionPolicy
+	Launch               func(context.Context, LaunchConfig) (Launch, error)
+	StartProcess         func(context.Context, Launch, string) (chatdriver.Transport, error)
+	FilterFrame          func(json.RawMessage) json.RawMessage
+	MaxFrameBytes        int
+	HandshakeTimeout     time.Duration
+	ResumeTimeout        time.Duration
+	ReadOnly             *ReadOnlySession
+	Decide               func(context.Context, ClientApprovalRequest) (string, error)
+	Ask                  func(context.Context, chatdriver.InputRequest) (chatdriver.InputResponse, error)
+	Policy               *RequestPolicy
+	BeforeSession        func(context.Context) error
+	SessionMeta          func(LaunchConfig, map[string]any) map[string]any
+	WorkChanged          func(WorkState)
+	SteerInterrupt       func(SteeringState) bool
+	PermissionOptions    func(acpsdk.RequestPermissionRequest) []acpsdk.PermissionOption
 }
 
 type RequestPolicy struct {

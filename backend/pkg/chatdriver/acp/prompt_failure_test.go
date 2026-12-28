@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"runtime"
@@ -694,5 +695,31 @@ func TestFailingStopReasonWithoutErrorIsRecorded(t *testing.T) {
 	if len(sink.events) != 1 || sink.events[0].Name != failuretelemetry.ACPFailed ||
 		sink.events[0].Payload["error_code"] != "stop_refusal" || sink.events[0].Payload["stage"] != "session_prompt" {
 		t.Fatalf("events = %#v, want one session_prompt failure for the refusal", sink.events)
+	}
+}
+
+func TestHostedStopReasonsPreserveDesktopTurnClassification(t *testing.T) {
+	for _, reason := range []acpsdk.StopReason{acpsdk.StopReasonMaxTokens, acpsdk.StopReasonRefusal, acpsdk.StopReasonMaxTurnRequests} {
+		for _, hosted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/hosted=%v", reason, hosted), func(t *testing.T) {
+				conv := &conversation{harness: domain.HarnessCursor, sessionID: "session", activeTurn: "turn", events: make(chan ports.ChatEvent, 16), log: slog.New(slog.DiscardHandler)}
+				want := domain.TurnStateFailed
+				if hosted {
+					conv.host = &HostOptions{CompletedStopReasons: []acpsdk.StopReason{reason}}
+					want = domain.TurnStateCompleted
+				}
+				conv.finishPrompt("turn", acpsdk.PromptResponse{StopReason: reason}, nil)
+				for len(conv.events) > 0 {
+					event := <-conv.events
+					if event.Kind == ports.ChatEventTurnCompleted {
+						if event.TurnState != want {
+							t.Fatalf("state = %s, want %s", event.TurnState, want)
+						}
+						return
+					}
+				}
+				t.Fatal("missing turn completion")
+			})
+		}
 	}
 }

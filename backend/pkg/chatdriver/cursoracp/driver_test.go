@@ -257,6 +257,8 @@ func TestSessionOptionsSplitAModelIDIntoCursorSettings(t *testing.T) {
 	}{
 		{"plain id keeps Cursor's saved settings", ports.ChatTurnSettings{Model: "claude-opus-4-8"},
 			[]acpdriver.SessionOption{opt("model", "claude-opus-4-8")}},
+		{"a bare older Claude id", ports.ChatTurnSettings{Model: "claude-4-sonnet"},
+			[]acpdriver.SessionOption{opt("model", "claude-sonnet-4")}},
 		{"auto is Cursor's default", ports.ChatTurnSettings{Model: "auto"},
 			[]acpdriver.SessionOption{opt("model", "default")}},
 		{"command-line id with every setting", ports.ChatTurnSettings{Model: "claude-opus-4-8-thinking-high-fast"},

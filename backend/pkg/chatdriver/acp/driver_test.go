@@ -10108,3 +10108,44 @@ func TestHostedIdlePromptAbandonKeepsOwnershipUntilCancelIsWritten(t *testing.T)
 		})
 	}
 }
+
+func TestHostedOptionPolicyPreservesDesktopSelection(t *testing.T) {
+	for _, optionID := range []string{"model", "effort"} {
+		for _, hosted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/hosted=%v", optionID, hosted), func(t *testing.T) {
+				agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{selectOption("model", "Model", "offered")}, rejectOptionID: "effort"}
+				cfg := Config{Harness: domain.HarnessClaudeCode, Probe: func(context.Context) error { return nil }, Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil }, SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+					if optionID == "model" {
+						return []SessionOption{{ID: "model", Value: settings.Model, Optional: true}}
+					}
+					return []SessionOption{{ID: "effort", Value: settings.Effort}}
+				}}
+				driver := New(cfg, slog.New(slog.DiscardHandler))
+				if hosted {
+					driver.host = &HostOptions{SelectOption: func(option SessionOption, _ []ports.ChatConfigOption) (SessionOption, error) {
+						if option.ID == "model" {
+							return option, errors.New("model is unavailable")
+						}
+						option.Value = ""
+						return option, nil
+					}}
+				}
+				driver.useTestProcess(func(launch Launch, dir string) (*process, error) {
+					proc, err := fakeSpawn(agent)(launch, dir)
+					if proc != nil {
+						proc.host = driver.host
+					}
+					return proc, err
+				})
+				conv, err := driver.Start(t.Context(), ports.ChatStartConfig{SessionID: "policy", WorkspacePath: t.TempDir(), Model: "unoffered", Effort: "default"})
+				wantFailure := (optionID == "model" && hosted) || (optionID == "effort" && !hosted)
+				if conv != nil {
+					defer conv.Close()
+				}
+				if (err != nil) != wantFailure {
+					t.Fatalf("start error = %v, want failure %v", err, wantFailure)
+				}
+			})
+		}
+	}
+}
