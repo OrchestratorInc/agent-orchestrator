@@ -475,9 +475,15 @@ export function NotificationRuntime() {
 		() => createNotificationsTransport(queryClient, isSessionOpen, shouldAlertLocal, onArrived, onRemoved).connect(),
 		[isSessionOpen, onArrived, onRemoved, queryClient, shouldAlertLocal],
 	);
-	const remoteRemovals = useRef(new Map<HostId, number>());
+	const remoteClears = useRef(new Map<HostId, number>());
+	const remoteDeleted = useRef(new Set<string>());
 	useEffect(() => connectRemoteNotificationStreams(queryClient, (hostId, removed) => {
-		remoteRemovals.current.set(hostId, (remoteRemovals.current.get(hostId) ?? 0) + 1);
+		if (removed.kind === "deleted") {
+			remoteDeleted.current.add(notificationKey(hostId, removed.id));
+			if (remoteDeleted.current.size > 512) remoteDeleted.current.delete(remoteDeleted.current.values().next().value!);
+		} else {
+			remoteClears.current.set(hostId, (remoteClears.current.get(hostId) ?? 0) + 1);
+		}
 		if (removed.kind === "deleted") {
 			dismissNotificationToasts([remoteNotificationToastKey(hostId, removed.id)]);
 			return;
@@ -526,9 +532,10 @@ export function NotificationRuntime() {
 					document.visibilityState === "visible" && document.hasFocus();
 				const remoteHostId = host.hostId;
 				const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId, { hostId: remoteHostId });
-				const removals = remoteRemovals.current.get(remoteHostId) ?? 0;
+				const clears = remoteClears.current.get(remoteHostId) ?? 0;
 				const showPopup = () => {
-					if ((remoteRemovals.current.get(remoteHostId) ?? 0) !== removals || !shouldAlert(notification.type, remoteNotificationSource(remoteHostId))) return;
+					if ((remoteClears.current.get(remoteHostId) ?? 0) !== clears || remoteDeleted.current.has(notificationKey(remoteHostId, notification.id)) ||
+						!shouldAlert(notification.type, remoteNotificationSource(remoteHostId))) return;
 					showNotificationToast({ ...notification, id, hostLabel: host.label, provider }, () => openFromToastRef.current(notification, remoteHostId),
 						() => void markRemoteNotificationsRead(remoteHostId, [notification.id], queryClient).catch(() => undefined));
 				};
@@ -598,7 +605,8 @@ export function NotificationRuntime() {
 			const provider = sessionProvider(queryClient, cloudSessionId, { cloud: true });
 			const identity = cloudIdentityRef.current;
 			const showPopup = () => {
-				if (cloudIdentityRef.current !== identity || !shouldAlert(notification.type, "cloud")) return;
+				if (cloudIdentityRef.current !== identity || !shouldAlert(notification.type, "cloud") ||
+					!cloudItemsRef.current.some((item) => item.id === cloudNotificationId)) return;
 				showNotificationToast({ ...notification, id, provider }, cloudSessionId && cloudProjectId ? () => {
 					recordManualWorkerOpen(cloudSessionId);
 					void captureRendererEvent("ao.notifications.opened", { target: "session" });
