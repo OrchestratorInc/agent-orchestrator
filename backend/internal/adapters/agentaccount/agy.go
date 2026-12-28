@@ -93,7 +93,17 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 		return ports.AgentAccountProbe{Identity: identity, IdentityErr: err}
 	}
 	usage := a.readUsage(ctx, home)
-	probe := ports.AgentAccountProbe{Identity: identity, Limits: usage.Limits, LimitsErr: usage.LimitsErr}
+	current, found, err := readAgySignIn(home)
+	if err != nil {
+		return ports.AgentAccountProbe{IdentityErr: err}
+	}
+	if !found || !current.SignedIn || !strings.EqualFold(current.Email, identity.Email) {
+		return ports.AgentAccountProbe{Identity: current, LimitsErr: ports.ErrAgentAccountChanged}
+	}
+	if current.Email != "" && usage.Identity.Email != "" && !strings.EqualFold(usage.Identity.Email, current.Email) {
+		return ports.AgentAccountProbe{Identity: current, LimitsErr: ports.ErrAgentAccountLimitsUnverified}
+	}
+	probe := ports.AgentAccountProbe{Identity: current, Limits: usage.Limits, LimitsErr: usage.LimitsErr}
 	switch {
 	case usage.IdentityErr != nil:
 		probe.LimitsErr = usage.IdentityErr
@@ -530,9 +540,10 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 	out := domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{}, FetchedAt: now}
 	multiGroup := len(d.Groups) > 1
 	for _, group := range d.Groups {
+		scope := agyGroupPrefix(group.Name)
 		prefix := ""
 		if multiGroup {
-			prefix = agyGroupPrefix(group.Name)
+			prefix = scope
 		}
 		groupWindows := make([]domain.AgentAccountLimitWindow, 0, len(group.Buckets))
 		for _, bucket := range group.Buckets {
@@ -578,7 +589,7 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 				Label:           label,
 				UsedPercent:     used,
 				DurationMinutes: durationMinutes,
-				Scope:           prefix,
+				Scope:           scope,
 			}
 			if rawReset := strings.TrimSpace(bucket.ResetTime); rawReset != "" {
 				if at, err := time.Parse(time.RFC3339Nano, rawReset); err == nil && at.Unix() > 0 {
@@ -605,6 +616,7 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 		})
 		out.Windows = append(out.Windows, groupWindows...)
 	}
+	out.AutoResumeResetsAt = out.AutoResumeResetFor(domain.AgentAccountProviderAgy, "", now)
 	return out
 }
 

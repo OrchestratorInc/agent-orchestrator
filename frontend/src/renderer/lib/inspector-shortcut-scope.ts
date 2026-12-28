@@ -1,6 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { useUiStore } from "../stores/ui-store";
-import { modularSidebarEnabled } from "./modular-sidebar";
 
 /**
  * Which tab strip the tab shortcuts (previous/next tab, close tab, reopen
@@ -43,17 +41,14 @@ function track(): void {
 /** Whether the tab shortcuts should act on the right sidebar's tabs now. */
 export function tabShortcutsTargetInspector(): boolean {
 	track();
-	return inInspector && modularSidebarEnabled(useUiStore.getState()) && document.querySelector(OPEN_INSPECTOR_SELECTOR) !== null;
+	return inInspector && document.querySelector(OPEN_INSPECTOR_SELECTOR) !== null;
 }
 
 function subscribe(listener: () => void): () => void {
 	track();
 	listeners.add(listener);
-	// Modular sidebar switching on or off changes the answer too.
-	const unsubscribeStore = useUiStore.subscribe(listener);
 	return () => {
 		listeners.delete(listener);
-		unsubscribeStore();
 	};
 }
 

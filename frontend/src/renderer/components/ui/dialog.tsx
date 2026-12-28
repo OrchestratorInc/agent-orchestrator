@@ -54,6 +54,13 @@ const DIALOG_SURFACE = {
 
 export type DialogSurface = keyof typeof DIALOG_SURFACE;
 
+const DIALOG_SIZE = {
+	default: "",
+	artifact: "h-[min(52rem,calc(100svh_-_var(--size-toolbar)_-_var(--size-toolbar)_-_var(--space-8)))] max-h-none w-[min(72rem,calc(100vw-var(--space-8)))] max-w-none gap-0 overflow-hidden p-0",
+} as const;
+
+export type DialogSize = keyof typeof DIALOG_SIZE;
+
 const DIALOG_MOTION = "outline-none data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none";
 const DIALOG_CENTERED = `fixed left-[50%] top-[50%] z-overlay flex w-full max-w-lg translate-x-[-50%] translate-y-[-50%] flex-col gap-4 p-4 ${DIALOG_MOTION}`;
 const DIALOG_FULL_WINDOW = `fixed inset-0 z-overlay ${DIALOG_MOTION}`;
@@ -64,12 +71,14 @@ function DialogContent({
 	overlay,
 	portalContainer,
 	showCloseButton = true,
+	size = "default",
 	surface = "frame",
 	...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
 	overlay?: React.ReactNode | false;
 	portalContainer?: HTMLElement | null;
 	showCloseButton?: boolean;
+	size?: DialogSize;
 	surface?: DialogSurface;
 }) {
 	const { t } = useTranslation();
@@ -80,7 +89,7 @@ function DialogContent({
 				data-slot="dialog-content"
 				data-dialog-surface={surface}
 				data-has-dialog-x={showCloseButton ? "" : undefined}
-				className={cn(surface === "bare" ? DIALOG_FULL_WINDOW : DIALOG_CENTERED, className, DIALOG_SURFACE[surface])}
+				className={cn(surface === "bare" ? DIALOG_FULL_WINDOW : DIALOG_CENTERED, DIALOG_SIZE[size], className, DIALOG_SURFACE[surface])}
 				{...props}
 			>
 				{children}

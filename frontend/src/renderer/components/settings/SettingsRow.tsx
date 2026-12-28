@@ -1,8 +1,64 @@
 import { Pencil, type AppIcon } from "@/components/app-icons";
-import { useEffect, useRef, useState, type ComponentPropsWithoutRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentPropsWithoutRef, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { Pressable } from "../ui/pressable";
+
+const ROW_CONTROL_SELECTOR = [
+	"button",
+	"a[href]",
+	"input:not([type=hidden])",
+	"select",
+	"textarea",
+	"[contenteditable]:not([contenteditable=false])",
+	"[role=button]",
+	"[role=link]",
+	"[role=switch]",
+	"[role=checkbox]",
+	"[role=radio]",
+	"[role=combobox]",
+	"[role=slider]",
+].join(",");
+const TEXT_ENTRY_SELECTOR = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=range],[type=color],[type=file]), textarea, select, [contenteditable]:not([contenteditable=false])";
+const POPUP_TRIGGER_SELECTOR = "[aria-haspopup]:not([aria-haspopup=false]), [role=combobox]";
+const NOT_PRESSABLE_SELECTOR = ":disabled, [aria-disabled=true], [data-disabled], a[href], [data-variant=destructive], [data-variant=destructive-ghost]";
+
+function hiddenInRow(control: HTMLElement, row: HTMLElement): boolean {
+	const hidden = control.closest("[aria-hidden=true], [hidden], [inert]");
+	return (hidden !== null && row.contains(hidden)) || control.checkVisibility?.() === false;
+}
+
+function rowControl(row: HTMLElement, slot: HTMLElement): HTMLElement | null {
+	const controls = [...row.querySelectorAll<HTMLElement>(ROW_CONTROL_SELECTOR)].filter(
+		(control) => !hiddenInRow(control, row) && !(control.matches("a[href]") && !slot.contains(control)),
+	);
+	const outermost = controls.filter((control) => !controls.some((other) => other !== control && other.contains(control)));
+	const control = outermost.length === 1 ? outermost[0] : null;
+	if (!control || !slot.contains(control) || control.matches(NOT_PRESSABLE_SELECTOR)) return null;
+	return control;
+}
+
+function activateRowControl(control: HTMLElement) {
+	if (control.matches(TEXT_ENTRY_SELECTOR)) {
+		control.focus();
+		return;
+	}
+	// Radix menus and selects open on a mouse press, not on click().
+	if (control.matches(POPUP_TRIGGER_SELECTOR)) {
+		const rect = control.getBoundingClientRect();
+		const press: PointerEventInit = {
+			bubbles: true,
+			cancelable: true,
+			button: 0,
+			pointerType: "mouse",
+			isPrimary: true,
+			clientX: rect.left + rect.width / 2,
+			clientY: rect.top + rect.height / 2,
+		};
+		control.dispatchEvent(typeof PointerEvent === "function" ? new PointerEvent("pointerdown", press) : new MouseEvent("pointerdown", press));
+	}
+	control.click();
+}
 
 function SettingsRowLabel({
 	icon: Icon,
@@ -67,6 +123,9 @@ export function SettingsRow({
 	description,
 	children,
 	className,
+	activatesControl = true,
+	onClick,
+	onPointerEnter,
 	...rowProps
 }: Omit<ComponentPropsWithoutRef<"div">, "children"> & {
 	icon?: AppIcon;
@@ -75,11 +134,37 @@ export function SettingsRow({
 	description?: ReactNode;
 	children?: ReactNode;
 	className?: string;
+	/** False when the row's one button is destructive in a way its variant does not show (sign out, leave). */
+	activatesControl?: boolean;
 }) {
+	const slotRef = useRef<HTMLDivElement>(null);
+	const controlFor = (row: HTMLElement) => (activatesControl && slotRef.current ? rowControl(row, slotRef.current) : null);
+	const onRowPointerEnter = (event: ReactPointerEvent<HTMLDivElement>) => {
+		onPointerEnter?.(event);
+		event.currentTarget.toggleAttribute("data-pointer-control", controlFor(event.currentTarget) !== null);
+	};
+	const onRowClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+		onClick?.(event);
+		if (event.defaultPrevented || event.button !== 0 || event.detail > 1) return;
+		if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		const row = event.currentTarget;
+		const target = event.target;
+		// React bubbles clicks out of portals (an open menu), so check the DOM.
+		if (!(target instanceof Element) || !row.contains(target)) return;
+		const pressed = target.closest(`${ROW_CONTROL_SELECTOR}, label, summary`);
+		if (pressed && row.contains(pressed)) return;
+		if (window.getSelection()?.isCollapsed === false) return;
+		const control = controlFor(row);
+		if (!control) return;
+		event.preventDefault();
+		activateRowControl(control);
+	};
 	return (
 		<div
 			data-telemetry-zone="settings.row"
 			{...rowProps}
+			onClick={onRowClick}
+			onPointerEnter={onRowPointerEnter}
 			className={cn(
 				"settings-row-bar",
 				className,
@@ -90,6 +175,7 @@ export function SettingsRow({
 			    width (capped at 60% of the row) so it never spills over the text.
 			    Value/input caps resolve against the slot, so they are 100% here. */}
 			<div
+				ref={slotRef}
 				className={cn(
 					"flex max-w-[60%] shrink-0 items-center justify-end [--size-settings-inline-input-max-percent:100%] [--size-settings-row-value-max-percent:100%]",
 					description !== undefined && "self-center",
@@ -179,39 +265,5 @@ export function SettingsInlineInput({
 			onKeyDown={onKeyDown}
 			placeholder={placeholder}
 		/>
-	);
-}
-
-export function SettingsInputRow({
-	icon,
-	label,
-	id,
-	value,
-	onChange,
-	onCommit,
-	onCancel,
-	placeholder,
-}: {
-	icon?: AppIcon;
-	label: string;
-	id: string;
-	value: string;
-	onChange: (value: string) => void;
-	onCommit?: (value: string) => void;
-	onCancel?: () => void;
-	placeholder?: string;
-}) {
-	return (
-		<SettingsRow icon={icon} label={label}>
-			<SettingsInlineInput
-				id={id}
-				label={label}
-				value={value}
-				onChange={onChange}
-				onCommit={onCommit}
-				onCancel={onCancel}
-				placeholder={placeholder}
-			/>
-		</SettingsRow>
 	);
 }

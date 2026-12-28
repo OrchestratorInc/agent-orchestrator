@@ -12,7 +12,7 @@ import (
 var ErrBackgroundTasksPartial = errors.New("background task reporting is event-derived")
 
 // ErrBackgroundTasksUnsupported distinguishes missing reporting from a known
-// empty native task registry.
+// empty native task registry. It holds for the life of the conversation.
 var ErrBackgroundTasksUnsupported = errors.New("provider cannot report background tasks")
 
 // ErrBackgroundTaskNotStoppable means the provider cannot stop this task now:
@@ -46,6 +46,12 @@ type ChatBackgroundTask struct {
 // set and any recently settled tasks. Reading must not start or wake a provider.
 type ChatBackgroundTaskInspector interface {
 	BackgroundTasks(context.Context) ([]ChatBackgroundTask, error)
+}
+
+// ChatBackgroundTaskWatcher reports whether the last inventory read enabled change notifications.
+type ChatBackgroundTaskWatcher interface {
+	SetBackgroundTasksChanged(func())
+	WatchesBackgroundTasks() bool
 }
 
 // ChatBackgroundTaskStopper stops one provider-owned background task. It

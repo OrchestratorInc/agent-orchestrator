@@ -34,6 +34,7 @@ vi.mock("@expo/ui/community/menu", async () => {
 	};
 });
 vi.mock("./store", () => ({ useApp: () => fixture.app }));
+vi.mock("./orchestrator/useOrchestratorPresentation", () => { const nameOf = (project: { name: string }) => project.name; return { useOrchestratorNames: () => nameOf }; });
 vi.mock("./haptics", () => ({ haptics: { select: fixture.select } }));
 vi.mock("./ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_, key) => `#${String(key)}` });

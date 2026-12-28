@@ -44,11 +44,11 @@ export function ReviewSummaryBar({ elsewhere, files, listOpen, onListOpenChange,
 					className="flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground hover:text-foreground"
 					onClick={() => onListOpenChange(!listOpen)}
 				>
-					<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform duration-150 motion-reduce:transition-none", listOpen && "rotate-90")} />
+					<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform duration-normal motion-reduce:transition-none", listOpen && "rotate-90")} />
 					<span className="truncate tabular-nums">{t("files.reviewProgress", { viewed: done, total: files.length })}</span>
 				</Pressable>
 				<span aria-hidden="true" className="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-muted">
-					<span className="block h-full rounded-full bg-success transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${files.length > 0 ? (done / files.length) * 100 : 0}%` }} />
+					<span className="block h-full rounded-full bg-success transition-[width] duration-moderate motion-reduce:transition-none" style={{ width: `${files.length > 0 ? (done / files.length) * 100 : 0}%` }} />
 				</span>
 				<span className="flex-1" />
 				{threads.length > 0 ? (

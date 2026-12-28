@@ -76,12 +76,6 @@ function store(key: string, svg: string): void {
 	cachedChars += svg.length;
 }
 
-/** Test-only reset; production code never needs to drop rendered diagrams. */
-export function clearDiagramCache(): void {
-	cache.clear();
-	cachedChars = 0;
-}
-
 /* -------------------------------------------------------------------------- */
 /* render                                                                     */
 /* -------------------------------------------------------------------------- */

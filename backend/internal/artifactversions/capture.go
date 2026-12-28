@@ -41,15 +41,19 @@ const (
 // ErrUnsettled reports a file that changed while it was being captured.
 var ErrUnsettled = errors.New("artifact file changed during capture")
 
+// ErrScanFailed reports that the scan before a save could not finish, so
+// nothing was saved.
+var ErrScanFailed = errors.New("scan artifacts")
+
 type versionStore interface {
 	ListLatestSessionArtifactVersions(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactVersion, error)
 	AppendSessionArtifactVersion(ctx context.Context, v domain.SessionArtifactVersion, keep int) (domain.SessionArtifactVersion, []string, error)
 	ListSessionArtifactVersions(ctx context.Context, id domain.SessionID, path string) ([]domain.SessionArtifactVersion, error)
 	CountSessionArtifactVersionsBySHA(ctx context.Context, id domain.SessionID, sha string) (int64, error)
-	DeleteSessionArtifactVersions(ctx context.Context, id domain.SessionID) error
-	DeleteSessionArtifactPathVersions(ctx context.Context, id domain.SessionID, path string) ([]string, error)
+	ClearSessionArtifacts(ctx context.Context, id domain.SessionID) error
+	DeleteSessionArtifactWithVersions(ctx context.Context, id domain.SessionID, path string) ([]string, error)
 	ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error)
-	ApplySessionArtifactChanges(ctx context.Context, id domain.SessionID, changes domain.SessionArtifactChanges) ([]string, error)
+	ApplySessionArtifactChanges(ctx context.Context, id domain.SessionID, changes domain.SessionArtifactChanges) error
 }
 
 // writer says who a captured version is attributed to.
@@ -87,11 +91,6 @@ type Capturer struct {
 	// moves every version recorded at the old path. It is separate from mu, so
 	// a read waits for a version row, never for a file being copied.
 	trackMu sync.Mutex
-	// freed holds, per session, the blobs of versions Track deleted. A blob is
-	// removed only under mu, which a capture holds from committing a blob to
-	// recording its version, so a capture of the same content never loses its
-	// blob. Guarded by trackMu.
-	freed map[domain.SessionID][]string
 	// observed holds, per session and path, the last observation of each file
 	// that is not yet known to equal its latest version.
 	observed map[domain.SessionID]map[string]observation
@@ -109,7 +108,6 @@ func New(store versionStore, dataDir string, logger *slog.Logger) *Capturer {
 		now:      time.Now,
 		observed: make(map[domain.SessionID]map[string]observation),
 		swept:    make(map[domain.SessionID]bool),
-		freed:    make(map[domain.SessionID][]string),
 	}
 }
 
@@ -120,20 +118,10 @@ func (c *Capturer) CaptureSession(ctx context.Context, sess domain.SessionRecord
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
-	// Track first, so a renamed file's history is at its new path before its
-	// content is compared with its latest version.
-	rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
+	files, err := c.scan(ctx, sess)
 	if err != nil {
 		return err
 	}
-	files, err := c.track(ctx, sess, rows)
-	if err != nil {
-		c.logger.Debug("artifact versions: track failed", "session", sess.ID, "err", err)
-		if files, err = sessionartifacts.List(ctx, dir); err != nil {
-			return err
-		}
-	}
-	c.removeFreed(ctx, sess)
 	if len(files) == 0 {
 		delete(c.observed, sess.ID)
 		return nil
@@ -209,38 +197,42 @@ func (c *Capturer) CaptureSession(ctx context.Context, sess domain.SessionRecord
 // next call, and the files are listed from rows as they were.
 func (c *Capturer) Track(ctx context.Context, sess domain.SessionRecord, rows []domain.SessionArtifactRecord) ([]domain.SessionArtifactFile, error) {
 	files, err := c.track(ctx, sess, rows)
-	// A read does not wait for a capture: what it freed is removed now if no
-	// capture is running, else by the session's next capture.
-	if c.mu.TryLock() {
-		c.removeFreed(ctx, sess)
-		c.mu.Unlock()
+	if errors.Is(err, domain.ErrSessionArtifactsChanged) {
+		err = nil
 	}
 	return files, err
 }
 
-// removeFreed removes the blobs Track freed for sess that no version refers
-// to any more. The caller holds mu.
-func (c *Capturer) removeFreed(ctx context.Context, sess domain.SessionRecord) {
-	c.trackMu.Lock()
-	sums := c.freed[sess.ID]
-	delete(c.freed, sess.ID)
-	c.trackMu.Unlock()
-	if len(sums) == 0 {
-		return
-	}
-	root, err := os.OpenRoot(cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID)))
-	if err != nil {
-		return
-	}
-	defer func() { _ = root.Close() }()
-	blobs := blobStore{root: root}
-	removed := make(map[string]bool, len(sums))
-	for _, sum := range sums {
-		if !removed[sum] {
-			removed[sum] = true
-			c.removeUnreferenced(ctx, sess.ID, blobs, sum)
+// maxScans bounds how often scan reads the rows again after another writer
+// changed them.
+const maxScans = 3
+
+// scan lists the session's artifact files as Track does, before a version is
+// saved: saving a renamed file at its new path first would start a new artifact
+// there, and the file would lose its ID, registration and history. So a scan
+// that cannot finish is ErrScanFailed here. The caller holds mu.
+func (c *Capturer) scan(ctx context.Context, sess domain.SessionRecord) ([]domain.SessionArtifactFile, error) {
+	for attempt := 1; ; attempt++ {
+		rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
+		if err != nil {
+			return nil, errors.Errorf("%w for %s: %w", ErrScanFailed, sess.ID, err)
 		}
+		files, err := c.track(ctx, sess, rows)
+		if errors.Is(err, domain.ErrSessionArtifactsChanged) && attempt < maxScans {
+			continue
+		}
+		if err != nil {
+			return nil, errors.Errorf("%w for %s: %w", ErrScanFailed, sess.ID, err)
+		}
+		return files, nil
 	}
+}
+
+// scanAll is scan for a caller that then saves each file on its own.
+func (c *Capturer) scanAll(ctx context.Context, sess domain.SessionRecord) ([]domain.SessionArtifactFile, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.scan(ctx, sess)
 }
 
 func (c *Capturer) track(ctx context.Context, sess domain.SessionRecord, rows []domain.SessionArtifactRecord) ([]domain.SessionArtifactFile, error) {
@@ -255,18 +247,11 @@ func (c *Capturer) track(ctx context.Context, sess domain.SessionRecord, rows []
 	if changes.Empty() {
 		return observation.Apply(rows), nil
 	}
-	freed, err := c.store.ApplySessionArtifactChanges(ctx, sess.ID, changes)
-	if err != nil {
-		if errors.Is(err, domain.ErrSessionArtifactsChanged) {
-			err = nil
-		}
+	if err := c.store.ApplySessionArtifactChanges(ctx, sess.ID, changes); err != nil {
 		return observation.Apply(rows), err
 	}
 	if updated, err := c.store.ListSessionArtifacts(ctx, sess.ID); err == nil {
 		rows = updated
-	}
-	if len(freed) > 0 {
-		c.freed[sess.ID] = append(c.freed[sess.ID], freed...)
 	}
 	return observation.Apply(rows), nil
 }
@@ -384,31 +369,45 @@ func (c *Capturer) Snapshot(ctx context.Context, sess domain.SessionRecord, relP
 	return c.recordNow(ctx, sess, relPath, writer{source: domain.ArtifactVersionSourceAgent, harness: sess.Harness}, 0)
 }
 
+// snapshotScanned is Snapshot for a path scanAll just returned.
+func (c *Capturer) snapshotScanned(ctx context.Context, sess domain.SessionRecord, relPath string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.recordScanned(ctx, sess, relPath, writer{source: domain.ArtifactVersionSourceAgent, harness: sess.Harness}, 0)
+}
+
 // SnapshotSession keeps every artifact file of sess as it is now, with no
 // settle window. A Chat turn calls it as it starts, so a fork of an earlier
 // turn can copy the artifacts as that turn left them. A file too large to
 // version, or one changing while it is read, is skipped.
 func (c *Capturer) SnapshotSession(ctx context.Context, sess domain.SessionRecord) error {
-	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
-	files, err := sessionartifacts.List(ctx, dir)
+	files, err := c.scanAll(ctx, sess)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, f := range files {
-		if _, err := c.Snapshot(ctx, sess, f.Path); err != nil && !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrUnsettled) {
+		if _, err := c.snapshotScanned(ctx, sess, f.Path); err != nil && !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrUnsettled) {
 			errs = append(errs, errors.Errorf("%s: %w", f.Path, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// recordNow snapshots one file under the capture lock and returns the sha256
-// of the content now kept as its latest version. A file modified within settle
-// is left for a later call, which returns no sum.
+// recordNow scans for renames and then snapshots one file, under the capture
+// lock, and returns the sha256 of the content now kept as its latest version.
+// A file modified within settle is left for a later call, which returns no sum.
 func (c *Capturer) recordNow(ctx context.Context, sess domain.SessionRecord, relPath string, w writer, settle time.Duration) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if _, err := c.scan(ctx, sess); err != nil {
+		return "", err
+	}
+	return c.recordScanned(ctx, sess, relPath, w, settle)
+}
+
+// recordScanned is recordNow once a scan has run. The caller holds mu.
+func (c *Capturer) recordScanned(ctx context.Context, sess domain.SessionRecord, relPath string, w writer, settle time.Duration) (string, error) {
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
 	root, err := os.OpenRoot(dir)
 	if err != nil {

@@ -4,14 +4,13 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { cloudAgentAccountName, isCloudSubscriptionAccount } from "../../hooks/useCloudAgentAccounts";
 import { agentLabel } from "../../lib/agent-options";
-import { agentTone } from "../../lib/agent-tone";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimitWindow, CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
-import { formatResetTime, usedPercent } from "../../lib/usage-limits";
+import { formatResetTime, limitWindowPace, usedPercent } from "../../lib/usage-limits";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { formatPlanName } from "../settings/AgentAccountsSection";
-import { usedTone } from "./UsageLimits";
+import { LimitWindowBar, LimitWindowPace } from "./UsageLimits";
 
 /**
  * The agents whose plan usage AO Cloud reads, in the local Limits view's order.
@@ -109,6 +108,7 @@ function CloudAccountLimitRows({ account, reading, first, now }: {
 		checked,
 		stale ? t("usage.cloudLimits.stale") : null,
 	].filter(Boolean).join(" · ");
+	const paceAt = !stale && !issue ? reading?.observedAt : undefined;
 	return (
 		<>
 			<div className={cn("col-span-full flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5", !first && "mt-4")} data-usage-cloud-account={account.id}>
@@ -116,7 +116,7 @@ function CloudAccountLimitRows({ account, reading, first, now }: {
 				{meta ? <span className={cn("text-xs", stale ? "text-warning" : "text-muted-foreground")}>{meta}</span> : null}
 				{issue ? <CloudReadingIssue issue={issue} /> : null}
 			</div>
-			{windows.map((window) => <CloudLimitWindowRow key={window.id} window={window} harness={account.agent} now={now} />)}
+			{windows.map((window) => <CloudLimitWindowRow key={window.id} window={window} observedAt={paceAt} harness={account.agent} now={now} />)}
 			{!reading && !signedOut ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.cloudLimits.noReading")}</p> : null}
 			{reading && windows.length === 0 && !issue ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.limits.noWindows")}</p> : null}
 		</>
@@ -164,13 +164,14 @@ export function CloudReadingStatusLine({ reading, now, className }: { reading: C
 	);
 }
 
-export function CloudLimitWindowRow({ window, harness, now }: { window: CloudCpAgentAccountLimitWindow; harness: string; now: Date }) {
+export function CloudLimitWindowRow({ window, observedAt, harness, now }: { window: CloudCpAgentAccountLimitWindow; observedAt?: string; harness: string; now: Date }) {
 	const { t, i18n } = useTranslation();
 	const resetAt = window.resetsAt ? new Date(window.resetsAt) : null;
 	// A window that has reset since the reading starts again from nothing.
 	const hasReset = resetAt !== null && resetAt.getTime() <= now.getTime();
 	const used = hasReset ? 0 : Math.round(usedPercent(window.usedPercent));
-	const tone = usedTone(used);
+	const pace = !hasReset && observedAt ? limitWindowPace(window, observedAt) : null;
+	const usedAtReset = pace ? Math.min(100, pace.atReset) : null;
 	const label = cloudWindowLabel(window, harness, t);
 	const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(used / 100);
 	const resets = formatResetTime(window.resetsAt, now, i18n.language);
@@ -184,19 +185,11 @@ export function CloudLimitWindowRow({ window, harness, now }: { window: CloudCpA
 				<span className="text-heading-sm tabular-nums text-foreground">{percent}</span>
 				<span className="ms-1 text-xs text-muted-foreground">{t("usage.limits.used")}</span>
 			</span>
-			<div
-				role="progressbar"
-				aria-label={t("usage.limits.barLabel", { window: label, value: percent })}
-				aria-valuemin={0}
-				aria-valuemax={100}
-				aria-valuenow={used}
-				className="relative h-2.5 min-w-0 overflow-hidden rounded-full bg-muted"
-			>
-				<div className={cn("h-full rounded-full", tone)} style={{ width: `${used}%`, backgroundColor: tone ? undefined : agentTone(harness) }} />
-			</div>
+			<LimitWindowBar label={label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
 			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground" title={resetTitle}>
 				{hasReset ? t("usage.cloudLimits.resetSince") : resets ? t("usage.cloudLimits.resets", { value: resets }) : ""}
 			</span>
+			{pace ? <LimitWindowPace pace={pace} usedAtReset={usedAtReset} now={now} /> : null}
 		</>
 	);
 }

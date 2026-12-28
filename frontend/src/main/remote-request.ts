@@ -100,7 +100,7 @@ export async function probeRemote(
 	}
 }
 
-function remoteUrl(entry: Pick<RemoteEntry, "url">, path: string): URL {
+export function remoteUrl(entry: Pick<RemoteEntry, "url">, path: string): URL {
 	const base = (entry.url.includes("://") ? entry.url : `http://${entry.url}`).replace(/\/+$/, "");
 	const url = new URL(`${base}${path}`);
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)

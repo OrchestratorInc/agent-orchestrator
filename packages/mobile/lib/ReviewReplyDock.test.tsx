@@ -3,11 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RECONNECTING_ACTION_COPY } from "./connectionError";
 import type { ReviewReplyTarget } from "./ReviewCommentsSection";
 
+const platform = vi.hoisted(() => ({ OS: "android" }));
+
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, style, ...props }: { children?: unknown; style?: unknown }) =>
 		React.createElement(name, { ...props, style: typeof style === "function" ? style({ pressed: false }) : style }, children as React.ReactNode);
-	return { Pressable: host("Pressable"), Text: host("Text"), TextInput: host("TextInput"), View: host("View"), StyleSheet: { create: (styles: object) => styles } };
+	return { Platform: platform, Pressable: host("Pressable"), Text: host("Text"), TextInput: host("TextInput"), View: host("View"), StyleSheet: { create: (styles: object) => styles } };
 });
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardStickyView: ({ children }: { children: unknown }) => children }));
 vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
@@ -28,7 +30,7 @@ const target = {
 } as unknown as ReviewReplyTarget;
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); platform.OS = "android"; });
 afterEach(() => {
 	act(() => renderer?.unmount());
 	renderer = undefined;
@@ -61,4 +63,16 @@ it("shows a failed post through the app's error copy", async () => {
 	await typeAndSend();
 	expect(alerts()).toHaveLength(1);
 	expect(alerts()[0]).not.toBe("Network request failed");
+});
+
+it("posts what was typed, not the iOS inline prediction the field drops as it blurs", async () => {
+	platform.OS = "ios";
+	const onSend = vi.fn(async () => {});
+	const field = () => renderer!.root.find((node) => (node.type as unknown) === "TextInput").props;
+	const native = { isFocused: () => true, blur: () => setTimeout(() => act(() => { field().onChangeText("Is there a way for it "); field().onBlur(); }), 0) };
+	await act(async () => { renderer = create(<ReviewReplyDock target={target} bottomInset={0} connected onSend={onSend} onClose={vi.fn()} />, { createNodeMock: (element) => element.type === "TextInput" ? native : null }); });
+	act(() => field().onChangeText("Is there a way for it to"));
+	await act(async () => renderer!.root.find((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === "Post reply").props.onPress());
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+	expect(onSend).toHaveBeenCalledExactlyOnceWith("Is there a way for it");
 });

@@ -5,6 +5,7 @@ import { workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { agentLabel } from "../lib/agent-options";
 import { cn } from "../lib/utils";
 import { countBy, importableProject, projectChats, sessionImportPreviewQuery, useImportOfferShown } from "../lib/session-import";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { AgentAvatar } from "./AgentAvatar";
 import { useImportRun } from "./SessionImportDialog";
@@ -20,7 +21,7 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 	const dismissProject = useSessionImportStore((state) => state.dismissProject);
 	const openProjectImport = useSessionImportStore((state) => state.openProjectImport);
 	const recordImport = useSessionImportStore((state) => state.recordImport);
-	const enabled = Boolean(project && importableProject(project)) && !dismissed;
+	const enabled = Boolean(project && importableProject(project)) && !dismissed && !skipIntroScreens;
 	const preview = useQuery({ ...sessionImportPreviewQuery, enabled, staleTime: 60_000 });
 	const chats = projectChats(preview.data?.candidates, projectId);
 	const { importing, error, run } = useImportRun("project_offer", (results) => {
@@ -69,8 +70,8 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 				<Button size="sm" variant="quiet" disabled={importing} onClick={() => openProjectImport(projectId)}>
 					{t("sessionImport.review")}
 				</Button>
-				<Button size="sm" variant="primary" disabled={importing} onClick={() => void run(chats.map((chat) => chat.id))}>
-					{importing ? t("sessionImport.importing") : t("sessionImport.importShort")}
+				<Button size="sm" variant="primary" loading={importing} loadingLabel={t("sessionImport.importing")} onClick={() => void run(chats.map((chat) => chat.id))}>
+					{t("sessionImport.importShort")}
 				</Button>
 				{dismiss}
 			</div>

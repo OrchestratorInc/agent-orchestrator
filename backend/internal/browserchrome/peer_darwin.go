@@ -5,8 +5,9 @@ package browserchrome
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"net"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/unix"
 )

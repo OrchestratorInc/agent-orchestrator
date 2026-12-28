@@ -214,7 +214,7 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 	};
 	const assetLoader: ArtifactAssetLoader = {
 		text: (path) => fetchFile(path, readText).catch(() => undefined),
-		dataUri: async (path, maxBytes) => {
+		asset: async (path, maxBytes) => {
 			try {
 				const read = await fetchFile(path, async (response) => {
 					const declared = Number(response.headers.get("content-length"));

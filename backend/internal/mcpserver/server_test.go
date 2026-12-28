@@ -142,7 +142,7 @@ func TestMCPListsBothTools(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	all := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
 	tools := withoutCatalog(all)
-	if len(all) != 3+len(catalog)+len(canvasTools) || len(tools) != 3 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" || tools[2].Name != "media_post" {
+	if len(all) != 4+len(catalog)+len(canvasTools) || len(tools) != 4 || tools[0].Name != "ask_user" || tools[1].Name != "html_preview" || tools[2].Name != "html_render" || tools[3].Name != "media_post" {
 		t.Fatalf("tools = %+v", all)
 	}
 	canvasNames := []string{}
@@ -160,6 +160,10 @@ func TestMCPListsBothTools(t *testing.T) {
 			t.Errorf("%s description is %d chars, want 1..2048", tool.Name, len(tool.Description))
 		}
 	}
+	if ask := tools[0]; ask.Annotations["readOnlyHint"] != true || !slices.Equal(ask.InputSchema.Required, []string{"questions"}) {
+		t.Errorf("ask_user = %+v", ask)
+	}
+	tools = tools[1:]
 	for _, tool := range tools[:2] {
 		// html_render can write an artifact file, so only html_preview is read-only.
 		preview := tool.Name == "html_preview"
@@ -349,6 +353,24 @@ func TestMCPMalformedFrameEndsTheSession(t *testing.T) {
 		in := strings.NewReader(mcpInitialize + "\n" + frame + "\n")
 		if err := Serve(context.Background(), in, io.Discard, NewDaemonClient(), "test"); err == nil {
 			t.Errorf("Serve(%s) = nil, want an error", frame)
+		}
+	}
+}
+
+func TestMCPBrowserNeedsSessionCapability(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-1")
+	t.Setenv("AO_COMPUTER_USE", "")
+	for _, capability := range []string{"", "test-capability"} {
+		t.Setenv("AO_BROWSER_CAPABILITY", capability)
+		tools := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
+		if slices.ContainsFunc(tools, func(tool mcpListedTool) bool { return tool.Name == "browser" }) != (capability != "") {
+			t.Fatalf("browser visibility with capability = %t", capability != "")
+		}
+	}
+	for _, action := range []string{"--help", "chrome", "target", "batch"} {
+		reply := runMCP(t, mcpCall("browser", map[string]any{"action": action}))[0]
+		if !reply.Result.IsError {
+			t.Fatalf("accepted non-page action %q", action)
 		}
 	}
 }

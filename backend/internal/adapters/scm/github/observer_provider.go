@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -945,9 +946,177 @@ func mergeabilityObservation(providerMergeable, providerMergeState, ci, review s
 	return out
 }
 
+const (
+	reviewCacheEntries  = 64
+	reviewCacheMinBytes = 4 << 10
+	reviewCacheMaxBytes = 256 << 10
+	reviewCacheTTL      = 15 * time.Minute
+)
+
+type cachedReviewBodies struct {
+	key, fingerprint [sha256.Size]byte
+	expires          time.Time
+	bodies           []string
+}
+
+type reviewBodyCache struct {
+	mu      sync.Mutex
+	entries []cachedReviewBodies
+}
+
+func (c *reviewBodyCache) take(key [sha256.Size]byte, now time.Time) cachedReviewBodies {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var hit cachedReviewBodies
+	c.entries = slices.DeleteFunc(c.entries, func(entry cachedReviewBodies) bool {
+		if !now.Before(entry.expires) {
+			return true
+		}
+		if entry.key == key {
+			hit = entry
+			return true
+		}
+		return false
+	})
+	return hit
+}
+
+func (c *reviewBodyCache) put(entry cachedReviewBodies) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.entries {
+		if c.entries[i].key == entry.key {
+			return
+		}
+	}
+	if len(c.entries) == reviewCacheEntries {
+		c.entries = slices.Delete(c.entries, 0, 1)
+	}
+	c.entries = append(c.entries, entry)
+}
+
+func reviewConnectionNodes(connection any, limit int) ([]map[string]any, bool) {
+	conn, _ := connection.(map[string]any)
+	raw, ok := conn["nodes"].([]any)
+	if !ok || len(raw) > limit {
+		return nil, false
+	}
+	items := nodes(raw)
+	return items, len(items) == len(raw)
+}
+
+func reviewBodyNodes(data map[string]any, now time.Time) []map[string]any {
+	viewer, _ := data["viewer"].(map[string]any)
+	repo, _ := data["repo"].(map[string]any)
+	pr, _ := repo["pullRequest"].(map[string]any)
+	threads, _ := pr["reviewThreads"].(map[string]any)
+	page, _ := threads["pageInfo"].(map[string]any)
+	if str(viewer["id"]) == "" || str(repo["viewerPermission"]) == "" || str(pr["id"]) == "" || page["hasPreviousPage"] != false {
+		return nil
+	}
+	items, reviewsOK := reviewConnectionNodes(pr["reviewSummaries"], githubReviewSummaryLimit)
+	threadNodes, threadsOK := reviewConnectionNodes(threads, githubReviewThreadPageSize)
+	if _, present := pr["reviewDecision"]; !present || !reviewsOK || !threadsOK {
+		return nil
+	}
+	for _, thread := range threadNodes {
+		comments, ok := reviewConnectionNodes(thread["comments"], githubReviewCommentLimitPerThread)
+		if !ok || str(thread["id"]) == "" {
+			return nil
+		}
+		items = append(items, comments...)
+	}
+	// GitHub timestamps have second precision. An edit can share the previous version's timestamp.
+	cutoff := now.Add(-time.Minute)
+	for _, item := range items {
+		updated := parseGitHubTime(str(item["updatedAt"]))
+		edited, present := item["lastEditedAt"]
+		if str(item["id"]) == "" || item["isMinimized"] != false || updated.IsZero() || !updated.Before(cutoff) || !present {
+			return nil
+		}
+		if edited != nil {
+			when := parseGitHubTime(str(edited))
+			if when.IsZero() || !when.Before(cutoff) {
+				return nil
+			}
+		}
+	}
+	return items
+}
+
+func reviewFingerprint(data map[string]any) [sha256.Size]byte {
+	b, _ := json.Marshal(data)
+	return sha256.Sum256(b)
+}
+
+func (p *Provider) readReviewPage(ctx context.Context, ref ports.SCMPRRef, before string, includeReviews bool) (map[string]any, error) {
+	query := buildReviewThreadsQuery(ref, before, includeReviews)
+	if !includeReviews || p.client.tokens == nil {
+		return p.client.doGraphQL(ctx, query, nil)
+	}
+	token, err := p.client.tokens.Token(ctx)
+	if err != nil {
+		return nil, errors.Errorf("%w: %w", ErrAuthFailed, err)
+	}
+	client := &Client{http: p.client.http, graphqlURL: p.client.graphqlURL, userAgent: p.client.userAgent, tokens: StaticTokenSource(token)}
+	read := func(q string) (map[string]any, error) {
+		data, err := client.doGraphQL(ctx, q, nil)
+		if errors.Is(err, ErrAuthFailed) {
+			p.client.invalidateToken()
+		}
+		return data, err
+	}
+	now := time.Now()
+	if p.now != nil {
+		now = p.now()
+	}
+	key := sha256.Sum256([]byte(token + "\x00" + ref.Repo.Host + "\x00" + query))
+	cached := p.reviewBodies.take(key, now)
+	if cached.bodies != nil {
+		data, err := read(reviewThreadsQuery(ref, before, includeReviews, false))
+		if err != nil {
+			return nil, err
+		}
+		items := reviewBodyNodes(data, now)
+		if len(items) == len(cached.bodies) && reviewFingerprint(data) == cached.fingerprint {
+			for i, item := range items {
+				item["body"] = cached.bodies[i]
+			}
+			p.reviewBodies.put(cached)
+			return data, nil
+		}
+	}
+	data, err := read(query)
+	if err != nil {
+		return nil, err
+	}
+	items := reviewBodyNodes(data, now)
+	bodies := make([]string, len(items))
+	size := 0
+	for i, item := range items {
+		body, ok := item["body"].(string)
+		if !ok {
+			return data, nil
+		}
+		bodies[i] = body
+		size += len(body)
+	}
+	if size < reviewCacheMinBytes || size > reviewCacheMaxBytes {
+		return data, nil
+	}
+	for _, item := range items {
+		delete(item, "body")
+	}
+	fingerprint := reviewFingerprint(data)
+	for i, item := range items {
+		item["body"] = bodies[i]
+	}
+	p.reviewBodies.put(cachedReviewBodies{key: key, fingerprint: fingerprint, bodies: bodies, expires: now.Add(reviewCacheTTL)})
+	return data, nil
+}
+
 func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef, beforeCursor string, includeReviews bool) ([]ports.SCMReviewThreadObservation, []ports.SCMReviewSummaryObservation, string, map[string]any, error) {
-	query := buildReviewThreadsQuery(ref, beforeCursor, includeReviews)
-	data, err := p.client.doGraphQL(ctx, query, nil)
+	data, err := p.readReviewPage(ctx, ref, beforeCursor, includeReviews)
 	if err != nil {
 		return nil, nil, "", nil, err
 	}
@@ -976,20 +1145,29 @@ func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef
 }
 
 func buildReviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeReviews bool) string {
+	return reviewThreadsQuery(ref, beforeCursor, includeReviews, true)
+}
+
+func reviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeReviews, includeBodies bool) string {
 	before := "null"
 	if beforeCursor != "" {
 		before = graphQLString(beforeCursor)
 	}
+	body := ""
+	if includeBodies {
+		body = " body"
+	}
 	reviewSelection := ""
 	if includeReviews {
-		reviewSelection = fmt.Sprintf(" reviewSummaries: reviews(last:%d, states:[APPROVED,CHANGES_REQUESTED,COMMENTED]){ nodes{ id state url submittedAt body commit{ oid } author{ login __typename } } }", githubReviewSummaryLimit)
+		reviewSelection = fmt.Sprintf(" reviewSummaries: reviews(last:%d, states:[APPROVED,CHANGES_REQUESTED,COMMENTED]){ nodes{ id state url submittedAt%s commit{ oid } author{ login __typename } updatedAt lastEditedAt isMinimized } }", githubReviewSummaryLimit, body)
 	}
 	return fmt.Sprintf(`query{
-repo: repository(owner:%s,name:%s){ pullRequest(number:%d){ reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
+viewer{ id }
+repo: repository(owner:%s,name:%s){ viewerPermission pullRequest(number:%d){ id reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
   id isResolved path line diffSide
-  comments(first:%d){ nodes{ id body url createdAt pullRequestReview{ databaseId } author{ login __typename } } }
+  comments(first:%d){ nodes{ id%s url createdAt pullRequestReview{ databaseId } author{ login __typename } updatedAt lastEditedAt isMinimized } }
 } pageInfo{ hasPreviousPage startCursor } } } }
-}`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, githubReviewCommentLimitPerThread)
+}`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, githubReviewCommentLimitPerThread, body)
 }
 
 func scmReviewSummaryFromGraphQL(review map[string]any) ports.SCMReviewSummaryObservation {

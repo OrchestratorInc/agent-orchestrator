@@ -243,10 +243,8 @@ export function CloudLocalSignInDialog() {
 							{t("cloudLocalAuth.cancel")}
 						</Button>
 					</DialogClose>
-					<Button type="button" variant="primary" disabled={!canSubmit} onClick={() => void submit()}>
-						{phase === "submitting"
-							? t("cloudLocalAuth.working")
-							: mode === "signIn"
+					<Button loading={phase === "submitting"} loadingLabel={t("cloudLocalAuth.working")} type="button" variant="primary" disabled={!canSubmit} onClick={() => void submit()}>
+						{mode === "signIn"
 								? t("cloudLocalAuth.submitSignIn")
 								: t("cloudLocalAuth.submitRegister")}
 					</Button>

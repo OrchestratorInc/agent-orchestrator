@@ -998,7 +998,7 @@ func TestResolveGooseBinaryFallback(t *testing.T) {
 
 	// When the binary is not on PATH or any well-known location, the resolver
 	// MUST surface ports.ErrAgentBinaryNotFound rather than a silent string
-	// fallback that lets a missing CLI launch into an empty tmux pane.
+	// fallback that lets a missing CLI launch into an empty pane.
 	bin, err := ResolveGooseBinary(context.Background())
 	if !errors.Is(err, ports.ErrAgentBinaryNotFound) {
 		t.Fatalf("err = %v, want ports.ErrAgentBinaryNotFound", err)

@@ -3,10 +3,11 @@
 package process
 
 import (
-	"errors"
 	"os/exec"
 	"syscall"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func configureProcessGroup(cmd *exec.Cmd) {
@@ -22,6 +23,13 @@ func killProcessTree(cmd *exec.Cmd) error {
 		return nil
 	}
 	return err
+}
+
+// cleanupProcessTree kills what is left in the command's process group after
+// the command itself exited. Helpers that inherited the group live on after
+// their parent; the group id stays valid while any of them is alive.
+func cleanupProcessTree(cmd *exec.Cmd) error {
+	return killProcessTree(cmd)
 }
 
 // TerminateGroup asks process group pgid to exit with SIGTERM and kills what
