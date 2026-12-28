@@ -493,6 +493,12 @@ func TestGetAgentHooksGitignoresManagedCrushFiles(t *testing.T) {
 	if rules, err := os.ReadFile(filepath.Join(chat, crushConfigDirName, ".gitignore")); err != nil || strings.Contains(string(rules), "/init") {
 		t.Fatalf("Chat hides an init path it never writes: %q, %v", rules, err)
 	}
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace, ChatMode: true, SystemPrompt: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := os.ReadFile(filepath.Join(workspace, crushConfigDirName, ".gitignore")); err != nil || !strings.Contains(string(rules), "/init") {
+		t.Fatalf("switching to Chat shows the marker to git: %q, %v", rules, err)
+	}
 	usersOwn := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(usersOwn, crushConfigDirName, "init", "notes"), 0o700); err != nil {
 		t.Fatal(err)

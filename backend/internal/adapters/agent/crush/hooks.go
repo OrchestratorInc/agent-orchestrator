@@ -58,7 +58,11 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return errors.Errorf("crush.GetAgentHooks: %w", err)
 	}
 	if strings.TrimSpace(prompt) == "" {
-		if cfg.ChatMode || !skipCrushInitQuestion(cfg.WorkspacePath) {
+		if cfg.ChatMode {
+			return nil
+		}
+		skipCrushInitQuestion(cfg.WorkspacePath)
+		if !hasCrushInitMarker(cfg.WorkspacePath) {
 			return nil
 		}
 		return ignoreCrushFiles(cfg.WorkspacePath, "init")
@@ -88,7 +92,10 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return errors.Errorf("crush.GetAgentHooks: merge config: %w", err)
 	}
 	ignored := []string{crushSystemPromptName}
-	if !cfg.ChatMode && skipCrushInitQuestion(cfg.WorkspacePath) {
+	if !cfg.ChatMode {
+		skipCrushInitQuestion(cfg.WorkspacePath)
+	}
+	if hasCrushInitMarker(cfg.WorkspacePath) {
 		ignored = append(ignored, "init")
 	}
 	return ignoreCrushFiles(cfg.WorkspacePath, ignored...)
@@ -342,21 +349,27 @@ func crushStringSlice(v any) []string {
 }
 
 // skipCrushInitQuestion leaves the marker that stops Crush's "initialize this
-// project?" question from taking the first task as its answer, and reports
-// whether that file is there. Failing only brings the question back.
-func skipCrushInitQuestion(workspacePath string) bool {
+// project?" question from taking the first task as its answer. Failing only
+// brings the question back.
+func skipCrushInitQuestion(workspacePath string) {
 	marker := filepath.Join(workspacePath, crushConfigDirName, "init")
-	if err := os.MkdirAll(filepath.Dir(marker), 0o750); err == nil {
-		if file, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
-			_ = file.Close()
+	err := os.MkdirAll(filepath.Dir(marker), 0o750)
+	if err == nil {
+		var file *os.File
+		if file, err = os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			err = file.Close()
 		}
 	}
-	info, err := os.Lstat(marker)
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrExist) {
 		slog.Default().Warn("crush: could not skip the project initialization question", "error", err)
-		return false
 	}
-	return info.Mode().IsRegular()
+}
+
+// hasCrushInitMarker reports whether .crush/init is the empty marker file, not
+// something of the user's that must stay visible to git.
+func hasCrushInitMarker(workspacePath string) bool {
+	info, err := os.Lstat(filepath.Join(workspacePath, crushConfigDirName, "init"))
+	return err == nil && info.Mode().IsRegular() && info.Size() == 0
 }
 
 func markCrushImportedProjectInitialized(workspace string) error {
