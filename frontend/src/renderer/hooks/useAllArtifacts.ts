@@ -69,5 +69,5 @@ export function useAllArtifacts({ enabled = true }: {
 	}, [workspaces, remoteWorkspaces]);
 	// A source still on its first read: its artifacts are not in the groups yet.
 	const pending = enabled && (workspaceQuery.isLoading || keptQuery.isLoading || sharedQuery.isLoading || remote.pendingHostIds.length > 0);
-	return { groups, pending, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, sharedQuery, cloudArtifacts, sessionFiles };
+	return { groups, pending, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, keptQuery, sharedQuery, cloudArtifacts, sessionFiles };
 }

@@ -65,6 +65,9 @@ const mocks = vi.hoisted(() => ({
 	shareAccess: new Map<string, "restricted" | "anyone">(),
 	/** Set to say whether publishing is available, in place of asking the control plane. */
 	shareAvailable: undefined as boolean | undefined,
+	localError: null as Error | null,
+	cloudError: null as Error | null,
+	refetchLocal: vi.fn(),
 	kept: [] as KeptArtifactSet[],
 	/** Links other people published that open for this person. */
 	shared: [] as CloudCpSharedArtifact[],
@@ -136,9 +139,11 @@ vi.mock("./chat/MermaidBlock", () => ({
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKey: ["workspaces"],
+	cloudProjectsQueryKey: ["cloud-projects"],
 	cloudSessionsQueryKey: ["cloud-sessions"],
+	sharedCloudWorkspacesQueryKey: ["cloud-shared-workspaces"],
 	workspaceQueryKeyForHost: () => ["workspaces"],
-	useWorkspaceQuery: () => ({ data: mocks.workspaces, isLoading: false, error: null }),
+	useWorkspaceQuery: () => ({ data: mocks.workspaces, isLoading: false, error: mocks.localError, cloudError: mocks.cloudError, refetch: mocks.refetchLocal }),
 	useRemoteWorkspaces: () => ({ data: mocks.remoteWorkspaces ?? [], failedHostIds: mocks.remoteFailedHostIds, pendingHostIds: [], refetch: mocks.remoteRefetch }),
 }));
 vi.mock("../hooks/useCloudCp", () => ({
@@ -294,6 +299,9 @@ describe("ArtifactsView", () => {
 	afterEach(() => vi.unstubAllGlobals());
 	beforeEach(() => {
 		mocks.shareAccess = new Map();
+		mocks.localError = null;
+		mocks.cloudError = null;
+		mocks.refetchLocal.mockReset();
 		mocks.kept = [];
 		mocks.shared = [];
 		mocks.sharedFailed = false;
@@ -952,6 +960,27 @@ describe("ArtifactsView", () => {
 			delete (document as { activeElement?: Element | null }).activeElement;
 			onEscape.mockRestore();
 		}
+	});
+
+	it("keeps the list when this machine's or Cloud's refresh fails, and says so with a retry", async () => {
+		const user = userEvent.setup();
+		mocks.localError = new Error("fetch failed");
+		mocks.cloudError = new Error("cloud down");
+		renderView();
+		const [local, cloud] = screen.getAllByRole("alert");
+		expect(local).toHaveTextContent("Couldn't load artifacts from this machine.");
+		expect(cloud).toHaveTextContent("Couldn't load your Cloud artifacts.");
+		expect(within(artifactList()).getAllByRole("listitem")).toHaveLength(3);
+		await user.click(within(local!).getByRole("button", { name: "Retry" }));
+		expect(mocks.refetchLocal).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not call the page empty when a list failed to load", () => {
+		mocks.workspaces = withoutArtifacts;
+		mocks.cloudError = new Error("cloud down");
+		renderView();
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load your Cloud artifacts.");
+		expect(screen.queryByText("No artifacts yet")).not.toBeInTheDocument();
 	});
 
 	it("says when the links shared with this person did not load, keeping the rest listed", async () => {

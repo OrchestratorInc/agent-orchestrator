@@ -4642,6 +4642,8 @@
 	"artifacts.locationRemote": "远程机器",
 	"artifacts.hostLoadFailed": "无法加载 {{host}} 的产物。",
 	"artifacts.hostLoadRetry": "重试",
+	"artifacts.localLoadFailed": "无法加载本机的产物。",
+	"artifacts.cloudLoadFailed": "无法加载你的云端产物。",
 	"artifacts.sharedLoadFailed": "无法加载与你共享的产物。",
 	"artifacts.empty.title": "还没有产物",
 	"artifacts.empty.description": "智能体编写的页面和文档会显示在这里。",

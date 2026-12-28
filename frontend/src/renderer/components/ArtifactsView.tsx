@@ -12,7 +12,7 @@ import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useTranslation } from "react-i18next";
 import { useCreateArtifactSession } from "../hooks/useCreateArtifactSession";
 import { deleteSessionArtifactFile } from "../hooks/useSessionWorkspaceFiles";
-import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cloudProjectsQueryKey, cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { useStartSessionFromArtifact } from "../hooks/useStartSessionFromArtifact";
 import { useAllArtifacts } from "../hooks/useAllArtifacts";
@@ -143,7 +143,7 @@ export function ArtifactsView() {
 		setScrollElement(node);
 	}, [edgeFadeRef]);
 	const { t } = useTranslation();
-	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, sharedQuery, cloudArtifacts, sessionFiles } = useAllArtifacts();
+	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, keptQuery, sharedQuery, cloudArtifacts, sessionFiles } = useAllArtifacts();
 	// A row's session's files: as its session lists them, or, for one no session lists, its group's rows.
 	const sessionFilesOf = useCallback<SessionFilesOf>((row) => sessionFiles.get(`${row.hostId ?? ""}\u0000${row.sessionId}`)
 		?? groups.flatMap((group) => group.rows).filter((other) => other.sessionId === row.sessionId && (other.hostId ?? "") === (row.hostId ?? "")), [groups, sessionFiles]);
@@ -257,6 +257,8 @@ export function ArtifactsView() {
 	// leaving their artifacts silently missing.
 	const failedHosts = (remoteHosts ?? []).filter((host) => remote.failedHostIds.includes(host.hostId)
 		&& (location === undefined || location === hostArtifactLocation(host.hostId)));
+	const localFailed = Boolean(workspaceQuery.error || keptQuery.isError) && (!hasArtifacts || location === undefined || location === "local");
+	const cloudFailed = Boolean(workspaceQuery.cloudError) && (!hasArtifacts || location === undefined || location === "cloud");
 	const projectName = (group: ArtifactGroup) => withHostLabel(group.isScratchpad ? scratchpadName : group.name, group.hostId && hostLabels.get(group.hostId));
 	const selectedProjects = groups.filter((group) => projectIds.includes(group.id));
 	const filtering = projectIds.length > 0 || types.length > 0 || sharings.length > 0 || owner !== undefined || pinnedOnly;
@@ -266,6 +268,13 @@ export function ArtifactsView() {
 		: values.length <= 2 ? values.join(", ") : t("artifacts.selectedCount", { count: values.length });
 	const ownerLabel = (value: ArtifactOwner) => t(`artifacts.ownerFilter.${value}`);
 	const queryClient = useQueryClient();
+	const retryLocal = () => {
+		if (workspaceQuery.error) void workspaceQuery.refetch();
+		if (keptQuery.isError) void keptQuery.refetch();
+	};
+	const retryCloud = () => {
+		for (const queryKey of [cloudProjectsQueryKey, cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey]) void queryClient.invalidateQueries({ queryKey });
+	};
 	// Another member's cloud session files are view only, so they cannot be selected.
 	// A bundle row stands for one of its files, so deleting it would leave the
 	// rest of the bundle behind; it has no Delete in its menu either.
@@ -519,7 +528,7 @@ export function ArtifactsView() {
 		</Button>
 	) : undefined;
 	const showRecent = recentCards.length > 0;
-	const emptyPage = !workspaceQuery.isLoading && !workspaceQuery.error && !hasArtifacts && !showRecent;
+	const emptyPage = !workspaceQuery.isLoading && !localFailed && !cloudFailed && !hasArtifacts && !showRecent;
 	const listClass = view === "gallery" ? ARTIFACT_GRID_CLASS : "grid grid-cols-[minmax(0,1fr)] gap-1.5";
 	const libraryList = (
 		<ul ref={grid.listRef} aria-label={t("artifacts.title")} className={listClass}>
@@ -738,6 +747,18 @@ export function ArtifactsView() {
 						)}
 					</div>
 				</div>
+				{localFailed ? (
+					<div role="alert" className="mt-2 flex items-center gap-2 text-xs text-destructive">
+						<span className="min-w-0 truncate">{t("artifacts.localLoadFailed")}</span>
+						<Button type="button" size="sm" variant="quiet" onClick={retryLocal}>{t("artifacts.hostLoadRetry")}</Button>
+					</div>
+				) : null}
+				{cloudFailed ? (
+					<div role="alert" className="mt-2 flex items-center gap-2 text-xs text-destructive">
+						<span className="min-w-0 truncate">{t("artifacts.cloudLoadFailed")}</span>
+						<Button type="button" size="sm" variant="quiet" onClick={retryCloud}>{t("artifacts.hostLoadRetry")}</Button>
+					</div>
+				) : null}
 				{failedHosts.map((host) => (
 					<div key={host.hostId} role="alert" className="mt-2 flex items-center gap-2 text-xs text-destructive">
 						<span className="min-w-0 truncate">{t("artifacts.hostLoadFailed", { host: host.label })}</span>
@@ -786,9 +807,7 @@ export function ArtifactsView() {
 						<div className={cn("@container pt-3 pr-4 pb-4 pl-(--space-4_5)", emptyPage && "flex h-full flex-col")}>
 							{workspaceQuery.isLoading ? (
 								<p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">{t("artifacts.loading")}</p>
-							) : workspaceQuery.error ? (
-								<p role="alert" className="px-3 py-8 text-center text-sm text-destructive">{workspaceQuery.error.message}</p>
-							) : !hasArtifacts && !showRecent ? (
+							) : !hasArtifacts && !showRecent && (localFailed || cloudFailed) ? null : !hasArtifacts && !showRecent ? (
 								// A failed source keeps its error above; the drawing is for a truly empty list.
 								<EmptyArtifacts className="flex-1 justify-center pb-empty-offset-y" illustration={failedHosts.length === 0 && !(sharedQuery.isError && (location === undefined || location === "cloud"))} triggerRef={createButtonRef} workspaces={workspaces ?? []} />
 							) : showSections && showRecent ? (
@@ -816,7 +835,7 @@ export function ArtifactsView() {
 										</ArtifactsSection>
 									) : null}
 								</>
-							) : visibleGroups.length === 0 && location !== undefined && failedHosts.length > 0 ? null : visibleGroups.length === 0 ? (
+							) : visibleGroups.length === 0 && location !== undefined && (localFailed || cloudFailed || failedHosts.length > 0) ? null : visibleGroups.length === 0 ? (
 								<div className="flex flex-col items-center gap-1 py-16 text-center">
 									<p className="text-control font-medium text-foreground">{t("artifacts.noMatches")}</p>
 									<Button variant="quiet" size="sm" onClick={clearFilters}>

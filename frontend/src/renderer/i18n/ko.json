@@ -4660,6 +4660,8 @@
 	"artifacts.locationRemote": "원격 컴퓨터",
 	"artifacts.hostLoadFailed": "{{host}}의 아티팩트를 불러오지 못했습니다.",
 	"artifacts.hostLoadRetry": "다시 시도",
+	"artifacts.localLoadFailed": "이 기기의 아티팩트를 불러오지 못했습니다.",
+	"artifacts.cloudLoadFailed": "클라우드 아티팩트를 불러오지 못했습니다.",
 	"artifacts.sharedLoadFailed": "나와 공유된 아티팩트를 불러오지 못했습니다.",
 	"artifacts.empty.title": "아직 결과물이 없습니다",
 	"artifacts.empty.description": "에이전트가 작성한 페이지와 문서가 여기에 표시됩니다.",

@@ -4798,6 +4798,8 @@
 	"artifacts.locationRemote": "Equipo remoto",
 	"artifacts.hostLoadFailed": "No se pudieron cargar los artefactos de {{host}}.",
 	"artifacts.hostLoadRetry": "Reintentar",
+	"artifacts.localLoadFailed": "No se pudieron cargar los artefactos de este equipo.",
+	"artifacts.cloudLoadFailed": "No se pudieron cargar tus artefactos de la nube.",
 	"artifacts.sharedLoadFailed": "No se pudieron cargar los artefactos compartidos contigo.",
 	"artifacts.empty.title": "Aún no hay artefactos",
 	"artifacts.empty.description": "Las páginas y documentos que escriben tus agentes aparecen aquí.",

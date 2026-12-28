@@ -4798,6 +4798,8 @@
 	"artifacts.locationRemote": "Machine distante",
 	"artifacts.hostLoadFailed": "Impossible de charger les artefacts de {{host}}.",
 	"artifacts.hostLoadRetry": "Réessayer",
+	"artifacts.localLoadFailed": "Impossible de charger les artefacts de cet appareil.",
+	"artifacts.cloudLoadFailed": "Impossible de charger vos artefacts Cloud.",
 	"artifacts.sharedLoadFailed": "Impossible de charger les artefacts partagés avec vous.",
 	"artifacts.empty.title": "Aucun livrable pour le moment",
 	"artifacts.empty.description": "Les pages et documents rédigés par vos agents apparaissent ici.",
