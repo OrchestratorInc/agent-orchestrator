@@ -9,6 +9,7 @@ import { canMoveToCloud } from "../../lib/cloud-suggestions/hooks";
 import { useCloudSuggestionsStore, type BatchMoveRequest } from "../../lib/cloud-suggestions/store";
 import { moveErrorText } from "../../lib/cloud-move-state";
 import { cancelText } from "../../lib/move-finish";
+import { midTurn } from "../../lib/move-runner";
 import { MoveError } from "../../lib/move-session";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -266,7 +267,7 @@ function BatchMoveRow({ session, cancelled, onState }: { session: WorkspaceSessi
 	});
 	// Said in place of what the session would push, until it moves again.
 	const note = status === "checking" || status === "ready" ? cancelled : undefined;
-	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
+	const working = midTurn(session);
 	const step = !move.step || move.step === "clone"
 		? t("move.moving")
 		: move.step === "project"

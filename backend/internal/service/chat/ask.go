@@ -124,15 +124,12 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 		question.answered <- result
 	}
 	c.mu.Unlock()
-	switch {
-	case waiting:
+	asMessage := !waiting && result.Status == askuser.StatusAnswered
+	if !asMessage || c.busy() {
 		c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
-	case result.Status == askuser.StatusAnswered:
+	}
+	if asMessage {
 		return true, &ports.ChatInputAnswerMessage{Text: askuser.MessageText(result.Answers)}
-	case !c.busy():
-		if pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID); err == nil && !pending {
-			c.reportActivity(ctx, domain.ActivityIdle, "chat.input.resolved", c.now())
-		}
 	}
 	return true, nil
 }
@@ -169,6 +166,10 @@ func (c *Controller) closeAskQuestions(ctx context.Context, msg ports.ChatUserMe
 		if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
 			c.log.Debug("close unanswered question failed", "session", c.sessionID, "request", requestID, "error", err)
 		}
+	}
+	// Outside a running turn, the message's own turn reports the activity.
+	if len(closed) > 0 && c.busy() {
+		c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
 	}
 }
 
