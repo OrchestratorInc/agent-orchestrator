@@ -119,23 +119,30 @@ const NOTHING_HERE = {
  * Adds sessions from other machines to this computer's year. Dates, pull
  * requests and artifacts then cover every machine; hours, commands, tokens and
  * models stay this computer's, as the lists do not carry them. A session named
- * in `moved` is counted where it started, so only its pull requests are added.
+ * in `moved` is counted where it started, so only its pull requests and the
+ * artifacts beyond those it moved with are added.
  */
-export function withElsewhere(local: WrappedStats | null, listed: readonly ElsewhereSession[], year: number, unreached = false, moved: ReadonlySet<string> = new Set()): WrappedStats | null {
+export function withElsewhere(local: WrappedStats | null, listed: readonly ElsewhereSession[], year: number, unreached = false, moved: ReadonlyMap<string, number> = new Map()): WrappedStats | null {
 	const dated = listed
 		.map((session) => ({ ...session, at: new Date(session.createdAt) }))
 		.filter((session) => session.at.getFullYear() === year);
-	const sessions = dated.filter((session) => !moved.has(`${session.box}/${session.id}`));
+	const movedWith = (session: ElsewhereSession) => moved.get(`${session.box}/${session.id}`);
+	const sessions = dated.filter((session) => movedWith(session) === undefined);
+	const artifacts = dated.reduce((total, session) => total + Math.max(0, session.artifacts - (movedWith(session) ?? 0)), 0);
 
 	// Two sessions, or two machines, can work on one pull request. Only this computer knows whose it is.
 	const here = new Map(local?.links?.prs);
 	const prs = new Map<string, boolean>();
 	const isMerged = (pr: ElsewhereSession["prs"][number]) => pr.state === "merged" && !after(year, pr.updatedAt);
-	for (const session of dated) for (const pr of session.prs) if (here.get(pr.url) !== "") prs.set(pr.url, prs.get(pr.url) || isMerged(pr));
-	const added = [...prs.keys()].filter((url) => !here.has(url));
+	for (const session of dated) for (const pr of session.prs) {
+		const known = here.get(pr.url);
+		if (known === "" || (known === "old" && !isMerged(pr))) continue;
+		prs.set(pr.url, prs.get(pr.url) || isMerged(pr));
+	}
+	const added = [...prs.keys()].filter((url) => !here.has(url) || here.get(url) === "old");
 	const newlyMerged = [...prs].filter(([url, merged]) => merged && here.get(url) !== "m");
 
-	if (sessions.length === 0 && (!local || (added.length === 0 && newlyMerged.length === 0))) return local && (unreached ? { ...local, unreached } : local);
+	if (sessions.length === 0 && (!local || (artifacts === 0 && added.length === 0 && newlyMerged.length === 0))) return local && (unreached ? { ...local, unreached } : local);
 
 	const base = local ?? NOTHING_HERE;
 	const localFirst = local ? Date.parse(local.first_day) / DAY : 0;
@@ -187,7 +194,7 @@ export function withElsewhere(local: WrappedStats | null, listed: readonly Elsew
 		prs_merged: base.prs_merged + newlyMerged.length,
 		prs_mine: Boolean(local?.prs_mine) && added.length === 0,
 		prs_local: base.prs,
-		artifacts: base.artifacts + sessions.reduce((total, session) => total + session.artifacts, 0),
+		artifacts: base.artifacts + artifacts,
 		per_session: records,
 		remote_sessions: sessions.length,
 		machines: [...boxes.values()],

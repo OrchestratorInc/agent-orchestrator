@@ -53,8 +53,10 @@ export function useWrapped() {
 			if (stats.status === "rejected") throw stats.reason;
 			const answered = hosts.flatMap((host) => (host.status === "fulfilled" ? [host.value] : []));
 			// A moved session is still listed where it started; it counts once, there.
-			const moved = new Set(stats.value?.links?.moved);
-			for (const { sessions } of answered) for (const { movedTo } of sessions) if (movedTo) moved.add(`${movedTo.orgId}/${movedTo.sessionId}`);
+			const moved = new Map(stats.value?.links?.moved);
+			for (const { hostId, sessions } of answered) for (const session of sessions) {
+				if (session.movedTo) moved.set(`${session.movedTo.orgId}/${session.movedTo.sessionId}`, fromHost(hostId, session, YEAR).artifacts);
+			}
 			const inCloud = cloudRead.status === "fulfilled" ? cloudRead.value : { sessions: [], unreached: true };
 			const elsewhere = [...answered.flatMap(({ hostId, sessions }) => sessions.map((session) => fromHost(hostId, session, YEAR))), ...inCloud.sessions];
 			const offline = saved?.some((host) => !answered.some(({ hostId }) => hostId === host.hostId)) ?? false;

@@ -178,7 +178,7 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 	// A merge made from the app stores only state_changed_at, as the provider is not read again.
 	const viewers = columns("scm_viewer_logins").has("login");
 	const linked = all(
-		`select url, session_id sid, merged, in_year(created_at_provider) or merged active, created_at_provider is not null dated, additions, ${viewers ? `p.author <> '' and exists (select 1 from scm_viewer_logins v where v.scope = p.scope) known,
+		`select url, session_id sid, is_merged, merged, in_year(created_at_provider) or merged active, created_at_provider is not null dated, additions, ${viewers ? `p.author <> '' and exists (select 1 from scm_viewer_logins v where v.scope = p.scope) known,
 			exists (select 1 from scm_viewer_logins v where v.scope = p.scope and v.login = p.author)` : "0 known, 0"} mine
 		from (
 			select *, is_merged and in_year(coalesce(merged_at_provider, state_changed_at)) merged,
@@ -187,23 +187,6 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 		) p`,
 	);
 	const prs = linked.filter((row) => row.active && (row.mine || !row.known) && eligible.has(String(row.sid)));
-	const leftOut = linked.filter((row) => (row.known && !row.mine) || (row.dated && !row.active));
-	const transfers = columns("session_transfers").has("dest_session_id")
-		? all("select session_id sid, dest_host_id host, dest_session_id id from session_transfers where dest_session_id <> ''").filter((row) => known.has(String(row.sid)))
-		: [];
-	const links: WrappedLinks = {
-		prs: [
-			...prs.map((row): WrappedLinks["prs"][number] => [String(row.url), row.merged ? "m" : "o"]),
-			...leftOut.map((row): WrappedLinks["prs"][number] => [String(row.url), ""]),
-		],
-		moved: [
-			...transfers.map((row) => `${row.host}/${row.id}`),
-			...listed.filter((row) => row.moved_to && known.has(String(row.id))).map((row) => {
-				const move = JSON.parse(String(row.moved_to)) as { orgId: string; sessionId: string };
-				return `${move.orgId}/${move.sessionId}`;
-			}),
-		],
-	};
 	const prState = new Map<string, "m" | "o">();
 	for (const pr of prs) if (pr.merged || !prState.has(String(pr.sid))) prState.set(String(pr.sid), pr.merged ? "m" : "o");
 
@@ -214,6 +197,25 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 			).filter((row) => eligible.has(String(row.sid)))
 		: all("select session_id sid, count(*) n from session_artifacts group by 1").filter((row) => known.has(String(row.sid)));
 	const artifacts = new Map(artifactRows.map((row) => [String(row.sid), num(row.n)]));
+	const transfers = columns("session_transfers").has("dest_session_id")
+		? all("select session_id sid, dest_host_id host, dest_session_id id from session_transfers where dest_session_id <> ''").filter((row) => known.has(String(row.sid)))
+		: [];
+	const links: WrappedLinks = {
+		prs: linked.flatMap((row): WrappedLinks["prs"] => {
+			const url = String(row.url);
+			if (row.known && !row.mine) return [[url, ""]];
+			if (row.active) return eligible.has(String(row.sid)) ? [[url, row.merged ? "m" : "o"]] : [];
+			return row.dated ? [[url, row.is_merged ? "" : "old"]] : [];
+		}),
+		moved: [
+			// Artifact files stay behind in a move to another computer, and are copied in a move to Cloud.
+			...transfers.map((row): WrappedLinks["moved"][number] => [`${row.host}/${row.id}`, 0]),
+			...listed.filter((row) => row.moved_to && known.has(String(row.id))).map((row): WrappedLinks["moved"][number] => {
+				const move = JSON.parse(String(row.moved_to)) as { orgId: string; sessionId: string };
+				return [`${move.orgId}/${move.sessionId}`, artifacts.get(String(row.id)) ?? 0];
+			}),
+		],
+	};
 	const asked = new Map(all("select session_id sid, waiting_input_count n from session_telemetry").filter((row) => known.has(String(row.sid))).map((row) => [String(row.sid), num(row.n)]));
 
 	const usage = all(

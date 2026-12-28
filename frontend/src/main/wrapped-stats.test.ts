@@ -56,7 +56,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 it("counts the person's own pull requests, including ones merged in the app", () => {
 	expect(readWrappedSnapshot(file, 2026).stats).toMatchObject({ prs: 2, prs_merged: 2, prs_mine: true, additions: 15 });
-	expect(readWrappedSnapshot(file, 2026).stats?.links).toEqual({ prs: [["polled", "m"], ["merged-in-app", "m"], ["teammate", ""]], moved: ["studio/s-9"] });
+	expect(readWrappedSnapshot(file, 2026).stats?.links).toEqual({ prs: [["polled", "m"], ["merged-in-app", "m"], ["teammate", ""]], moved: [["studio/s-9", 0]] });
 });
 
 it("counts every linked pull request while the person's login is unknown", () => {

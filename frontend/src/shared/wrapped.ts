@@ -19,10 +19,10 @@ export type WrappedSession = {
 };
 
 export type WrappedLinks = {
-	/** By URL: merged, opened, or "" for one left out of the counts. */
-	prs: [url: string, state: "" | "m" | "o"][];
-	/** Sessions counted here that continue elsewhere, as "machine or organization/session". */
-	moved: string[];
+	/** By URL: merged, opened, "old" when opened in another year and not seen merged, or "" for one that never counts. */
+	prs: [url: string, state: "" | "m" | "o" | "old"][];
+	/** Sessions counted here that continue elsewhere, as "machine or organization/session", and how many artifacts went with them. */
+	moved: [session: string, artifacts: number][];
 };
 
 export type WrappedStats = {

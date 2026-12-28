@@ -30,15 +30,17 @@ it("adds other machines and Cloud to this computer's days, pull requests and art
 
 it("counts a pull request linked on two machines once, and leaves out a teammate's", () => {
 	const pr = (n: number, state: string, updatedAt = "2026-03-05T20:00:00") => ({ url: `https://github.com/a/b/pull/${n}`, state, updatedAt });
-	const here = { ...local, prs_mine: true, links: { prs: [[pr(1, "").url, "m"], [pr(2, "").url, ""]], moved: [] } } as WrappedStats;
+	const here = { ...local, prs_mine: true, links: { prs: [[pr(1, "").url, "m"], [pr(2, "").url, ""], [pr(4, "").url, "old"]], moved: [] } } as WrappedStats;
 	expect(withElsewhere(here, [session({ prs: [pr(1, "merged"), pr(2, "merged")] })], 2026)).toMatchObject({ prs: 1, prs_merged: 1, prs_mine: true });
+	expect(withElsewhere(here, [session({ prs: [pr(4, "open")] })], 2026)).toMatchObject({ prs: 1, prs_merged: 1 });
+	expect(withElsewhere(here, [session({ prs: [pr(4, "merged")] })], 2026)).toMatchObject({ prs: 2, prs_merged: 2 });
 	expect(withElsewhere(here, [session({ prs: [pr(1, "merged"), pr(3, "merged", "2027-01-05T12:00:00")] })], 2026)).toMatchObject({ prs: 2, prs_merged: 1, prs_mine: false });
 });
 
-it("counts a moved session where it started, with the pull requests it opened after moving", () => {
+it("counts a moved session where it started, with the pull requests and artifacts it made after moving", () => {
 	const pr = { url: "https://github.com/a/b/pull/9", state: "merged", updatedAt: "2026-03-05T20:00:00" };
-	expect(withElsewhere(local, [session({ id: "c", box: "org", where: 2, prs: [pr], artifacts: 4 })], 2026, false, new Set(["org/c"])))
-		.toMatchObject({ sessions: 3, prs: 2, prs_merged: 2, artifacts: 1, remote_sessions: 0, days: local.days });
+	expect(withElsewhere(local, [session({ id: "c", box: "org", where: 2, prs: [pr], artifacts: 4 })], 2026, false, new Map([["org/c", 1]])))
+		.toMatchObject({ sessions: 3, prs: 2, prs_merged: 2, artifacts: 4, remote_sessions: 0, days: local.days });
 });
 
 it("makes a year from Cloud alone, and none from nothing", () => {
