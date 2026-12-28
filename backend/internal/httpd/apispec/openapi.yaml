@@ -25607,6 +25607,10 @@ components:
           - cli_missing
           - other_login
           - other_org
+          - sign_in_expired
+          - no_access
+          - cli_outdated
+          - renewal_pending
           type: string
         provider:
           enum:
@@ -25614,6 +25618,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         refreshing:
           type: boolean
@@ -41454,6 +41459,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         secret:
           type: string
@@ -41474,6 +41480,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         shellTerminal:
           $ref: '#/components/schemas/CodexAccountLoginTerminalResponse'
@@ -42770,6 +42777,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         windows:
           items:
