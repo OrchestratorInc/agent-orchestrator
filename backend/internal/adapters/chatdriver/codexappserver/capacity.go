@@ -123,12 +123,12 @@ func normalizeResetCredits(summary *codexproto.RateLimitResetCreditsSummary) *do
 	}
 	result := &domain.CodexResetCreditsSummary{AvailableCount: summary.AvailableCount}
 	for _, credit := range summary.Credits {
-		if credit.Status != codexproto.RateLimitResetCreditStatusAvailable || credit.ExpiresAt == nil || *credit.ExpiresAt <= 0 {
+		if credit.Status != codexproto.RateLimitResetCreditStatusAvailable {
 			continue
 		}
-		expiresAt := time.Unix(*credit.ExpiresAt, 0).UTC()
-		if result.NearestExpiresAt == nil || expiresAt.Before(*result.NearestExpiresAt) {
-			result.NearestExpiresAt = &expiresAt
+		expiresAt := capacityTime(credit.ExpiresAt)
+		if expiresAt != nil && (result.NearestExpiresAt == nil || expiresAt.Before(*result.NearestExpiresAt)) {
+			result.NearestExpiresAt = expiresAt
 		}
 	}
 	return result
@@ -167,11 +167,19 @@ func normalizeCapacityWindow(wire *capacityWireWindow) *domain.CodexCapacityWind
 		value := *wire.WindowDurationMins
 		window.WindowDurationMinutes = &value
 	}
-	if wire.ResetsAt != nil && *wire.ResetsAt > 0 {
-		value := time.Unix(*wire.ResetsAt, 0).UTC()
-		window.ResetsAt = &value
-	}
+	window.ResetsAt = capacityTime(wire.ResetsAt)
 	return window
+}
+
+func capacityTime(seconds *int64) *time.Time {
+	if seconds == nil || *seconds <= 0 {
+		return nil
+	}
+	at := time.Unix(*seconds, 0).UTC()
+	if at.Year() > 9999 {
+		return nil
+	}
+	return &at
 }
 
 func safeOptionalCapacityText(value *string, maxRunes int) *string {

@@ -233,6 +233,13 @@ func TestCommitSelectionReplayIgnoresDiffConfig(t *testing.T) {
 	if got := strings.TrimSpace(runGit(t, repo, "rev-parse", selection.after+":sub")); got != newLink {
 		t.Fatalf("combined sub = %s, want the bumped gitlink %s", got, newLink)
 	}
+	// Neither submodule commit exists here, so both sides come from the trees.
+	for side, link := range map[WorkspaceFileBlobSide]string{WorkspaceBlobBefore: oldLink, WorkspaceBlobAfter: newLink} {
+		sub, err := svc.GetWorkspaceSelectionFileRevision(ctx, "ao-1", WorkspaceSelectionRevisionInput{Path: "sub", Side: side, Scope: WorkspaceDiffCommitted, CommitSHAs: []string{first, last}})
+		if err != nil || !sub.Exists || sub.Content != "Subproject commit "+link+"\n" {
+			t.Fatalf("sub %s = %#v, %v; want the gitlink %s", side, sub, err, link)
+		}
+	}
 }
 
 func TestCommitSelectionMergedSideBranchIsOneRange(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/githubci/githubcitest"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
 func TestWatchedPRCurrentChecks(t *testing.T) {
@@ -158,5 +159,32 @@ func TestFetchWatchedPRsReadsChecksPastTheFirstPage(t *testing.T) {
 				t.Fatalf("spend saw %d responses, want every one of %d", len(spent), answered)
 			}
 		})
+	}
+}
+
+func TestWatchedPRReadsWhatStillNeedsAPerson(t *testing.T) {
+	pr := map[string]any{"headRefOid": "new", "reviewDecision": "CHANGES_REQUESTED", "latestOpinionatedReviews": map[string]any{"nodes": []any{
+		map[string]any{"state": "CHANGES_REQUESTED", "commit": map[string]any{"oid": "old"}, "author": map[string]any{"login": "ann"}},
+	}}}
+	if needs := watchedPR(pr).Needs; !needs.Rereview || !needs.CommentsUnread {
+		t.Fatalf("needs = %+v, want another review and unread comments", needs)
+	}
+	pr["latestOpinionatedReviews"].(map[string]any)["pageInfo"] = map[string]any{"hasNextPage": true}
+	if watchedPR(pr).Needs.Rereview {
+		t.Fatal("ready for another review although some reviews were not read")
+	}
+	if needs := watchedPR(map[string]any{"mergeable": "MERGEABLE", "mergeStateStatus": "BEHIND"}).Needs; needs.Merge != prwatch.MergeBehind {
+		t.Fatalf("merge = %q, want behind", needs.Merge)
+	}
+	human := map[string]any{"login": "ann", "__typename": "User"}
+	bot := map[string]any{"login": "lint", "__typename": "Bot"}
+	thread := func(resolved bool, line any, author map[string]any) any {
+		return map[string]any{"isResolved": resolved, "path": "a.go", "line": line, "comments": map[string]any{"nodes": []any{map[string]any{"author": author}}}}
+	}
+	got := watchedThreads(map[string]any{"totalCount": float64(5), "nodes": []any{
+		thread(false, float64(3), human), thread(false, nil, human), thread(false, float64(3), bot), thread(false, nil, bot), thread(true, float64(3), human),
+	}})
+	if got.Actionable != 3 {
+		t.Fatalf("actionable = %d, want 3", got.Actionable)
 	}
 }

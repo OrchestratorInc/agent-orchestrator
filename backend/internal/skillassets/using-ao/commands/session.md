@@ -439,6 +439,25 @@ ao session switch --from <agent> [agent] [flags]
 | `-m, --message string` | Message to send to the agent after the switch, as `ao send` does | - |
 | `--model string` | Model to run | current one, or the new agent's default |
 | `--permission string` | `default` (the agent's own config), `accept-edits`, `auto`, or `bypass-permissions` | the session's current mode |
+| `--json` | Print the switch result or, with `--from`, the results in session list order | Off |
+
+After a switch attempt, check `outcome` separately from `messageSent`.
+When `messageSent` is true, the daemon accepted the follow-up.
+`messageDelivery` reports the same receipt as `ao send` (`seen_active`,
+`dispatched`, `queued`, or `accepted`). Older daemons without a receipt
+count as `accepted`. Only `seen_active` confirms the agent took up the message.
+Do not resend a queued or accepted message. When `messageSent` is false,
+`messageDelivery` distinguishes `not_sent` from `unconfirmed`. The CLI
+omits it if it skipped the send.
+If the switch reply is lost, `unknown` means you should check
+`ao session get <id>` before retrying. A confirmed switch keeps its outcome
+even when the follow-up message fails. If delivery is uncertain, inspect
+the live chat or terminal on the selected host before sending again.
+A message missing from `ao session history <id>` may still be queued or
+running. For `SESSION_DELIVERY_UNCONFIRMED`, the prompt may already be in
+the terminal. Keep the same `--host` on recovery reads. A switch with an uncertain
+outcome exits `1`. This command has no wait timeout and is unavailable with
+`--host cloud`.
 
 **Examples:**
 

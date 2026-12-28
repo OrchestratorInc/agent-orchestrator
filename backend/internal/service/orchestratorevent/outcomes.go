@@ -53,6 +53,8 @@ type OutcomeStore interface {
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 	WakeTurnReply(ctx context.Context, turnID string) (domain.TurnState, string, error)
 	WakeTurnUser(ctx context.Context, turnID string) (endedIn string, joined bool, said []string, err error)
+	TurnFromSubagent(ctx context.Context, turnID string) (bool, error)
+	OpenQuestionText(ctx context.Context, turnID string) (string, error)
 	PutOrchestratorOpenWake(ctx context.Context, key string, session domain.SessionID, data string, openedAt time.Time) error
 	DeleteOrchestratorOpenWake(ctx context.Context, key string) error
 	ListOrchestratorOpenWakes(ctx context.Context) ([]string, error)
@@ -134,6 +136,8 @@ type openWake struct {
 	userJoined bool
 	// answeredUser marks one that then wrote the user a reply.
 	answeredUser bool
+	// openQuestion is what the question card it left unanswered says.
+	openQuestion string
 }
 
 type heldTell struct {
@@ -209,16 +213,11 @@ func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (rep
 		return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 	}
 	b.WriteString("\n\nStatus:\n" + o.status(ctx, in.ProjectID))
-	b.WriteString("\n\n" + orchestratorv2.WakeEnding)
-	return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
-}
-
-// SubagentNote keeps the orchestrator quiet about partial results and has it give finished ones as answers.
-func (o *Outcomes) SubagentNote(ctx context.Context) string {
-	if !o.v2(ctx) {
-		return ""
+	if in.Trigger.Kind == domain.WakeTriggerSubagent {
+		b.WriteString("\n\n" + orchestratorv2.SubagentNote)
 	}
-	return orchestratorv2.SubagentNote
+	b.WriteString("\n\n" + orchestratorv2.TaggedWakeEnding)
+	return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 }
 
 func (o *Outcomes) why(in reportsvc.WakeInput) string {
@@ -394,7 +393,7 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 		if r.FilterReason != "" && !slices.Contains(wake.Reasons, r.FilterReason) {
 			wake.Reasons = append(wake.Reasons, r.FilterReason)
 		}
-		if r.FilterDecision == domain.ReportFilterRideAlong {
+		if r.FilterDecision == domain.ReportFilterRideAlong || r.FromSubagent {
 			continue
 		}
 		note := cmp.Or(strings.TrimSpace(r.Note), strings.TrimSpace(r.Message))
@@ -549,6 +548,10 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, res 
 	if err != nil {
 		return err
 	}
+	if wake.TriggerKind == domain.WakeTriggerSubagent {
+		// The orchestrator started that work itself, usually to answer the user, and a pause does not stop it.
+		return o.sendTell(ctx, wake, message)
+	}
 	now := o.d.Now().UTC()
 	paused := project.Config.Paused
 	switch {
@@ -590,11 +593,7 @@ func (o *Outcomes) userActive(_ context.Context, wake openWake, now time.Time) b
 // sendTell shows the tell in the chat on the wake's turn, then notifies the user if they want it. Both are keyed by
 // the wake, so retrying after an error repeats neither.
 func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) error {
-	text, detail := domain.SplitTell(message)
-	if len(wake.RoutineResults) > 0 {
-		detail = strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n")
-		detail = strings.TrimSpace(detail)
-	}
+	text, detail := tellParts(wake, message)
 	if o.d.Record != nil {
 		if err := o.d.Record(ctx, wake.SessionID, domain.OrchestratorMessage{
 			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key, TurnID: wake.TurnID,
@@ -602,10 +601,20 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 			return errors.Errorf("show tell in chat: %w", err)
 		}
 	}
+	return o.notifyTell(ctx, wake, message)
+}
+
+// tellParts splits a tell into its headline and the rest, with the routine results the wake passes on.
+func tellParts(wake openWake, message string) (text, detail string) {
+	text, detail = domain.SplitTell(message)
+	return text, strings.TrimSpace(strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n"))
+}
+
+func (o *Outcomes) notifyTell(ctx context.Context, wake openWake, message string) error {
 	if o.d.Notify == nil {
 		return nil
 	}
-	intent, notify, err := o.tellNotification(ctx, wake, message, text, detail)
+	intent, notify, err := o.tellNotification(ctx, wake, message)
 	if err != nil || !notify {
 		return err
 	}
@@ -615,7 +624,7 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 // tellNotification is the notification a tell sends, if the user wants one: when a worker needs them and the
 // orchestrator gave no answer, or when it passes on a routine's result. Any other tell, questions included, only
 // shows in the chat; a question that blocks work is a question card, which raises needs input.
-func (o *Outcomes) tellNotification(ctx context.Context, wake openWake, message, text, detail string) (ports.NotificationIntent, bool, error) {
+func (o *Outcomes) tellNotification(ctx context.Context, wake openWake, message string) (ports.NotificationIntent, bool, error) {
 	wants := domain.DefaultOrchestratorNotifications()
 	if o.d.Notifications != nil {
 		wants = o.d.Notifications(ctx)
@@ -636,6 +645,7 @@ func (o *Outcomes) tellNotification(ctx context.Context, wake openWake, message,
 	if wake.NeedsUser {
 		return ports.OrchestratorQuestion(wake.SessionID, wake.ProjectID, name, message, key), true, nil
 	}
+	text, detail := tellParts(wake, message)
 	return ports.NotificationIntent{
 		Type: domain.NotificationOrchestratorMessage, SessionID: wake.SessionID, ProjectID: wake.ProjectID, SourceKey: key,
 		Title: name + " · " + cmp.Or(strings.Join(wake.Routines, ", "), "Routine"),
@@ -1079,6 +1089,12 @@ func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, tu
 		line:   line,
 		byUser: byUser,
 	}
+	// Its wake may not be registered yet, and what a subagent found is never held.
+	if sub, err := o.d.Store.TurnFromSubagent(ctx, turnID); err != nil {
+		o.d.Logger.Warn("orchestrator digest reply: read what started its turn", "turnID", turnID, "error", err)
+	} else if sub {
+		r.wake.TriggerKind = domain.WakeTriggerSubagent
+	}
 	if err := o.endReply(ctx, r); err != nil {
 		o.d.Logger.Warn("orchestrator digest reply outside a wake", "sessionID", rec.ID, "turnID", turnID, "error", err)
 	}
@@ -1176,16 +1192,20 @@ func (o *Outcomes) endUnclaimed(ctx context.Context, now time.Time) error {
 }
 
 func (o *Outcomes) endUnclaimedReply(ctx context.Context, r unclaimedReply) error {
-	outcome := "dropped"
+	on, err := o.digestOn(ctx, r.wake.ProjectID)
+	if err != nil {
+		return err
+	}
+	outcome, tells := "dropped", !on || domain.MentionsQuestion(r.line)
 	switch {
 	case r.line == "":
 		outcome = "silent"
-	case domain.MentionsQuestion(r.line) && r.byUser:
+	case tells && r.byUser:
 		outcome = "told"
 		if err := o.sendTell(ctx, r.wake, r.line); err != nil {
 			return err
 		}
-	case domain.MentionsQuestion(r.line):
+	case tells:
 		res := wakeResult{Outcome: domain.WakeOutcomeTell}
 		if err := o.tell(ctx, r.wake, r.line, &res); err != nil {
 			return err
@@ -1285,10 +1305,11 @@ func (o *Outcomes) readUser(ctx context.Context, w *openWake) error {
 	o.mu.Unlock()
 	w.userJoined = joined
 	w.answeredUser = slices.ContainsFunc(said, func(text string) bool {
-		_, digest := digestLine(text)
-		return !digest
+		tag, _ := splitTag(text)
+		return tag != DigestMarker && tag != orchestratorv2.SilentTag
 	})
-	return nil
+	w.openQuestion, err = o.d.Store.OpenQuestionText(ctx, endedIn)
+	return err
 }
 
 // wakeEnded reports whether a wake's turn is over, whether the orchestrator answered it, and what it ended the
@@ -1311,16 +1332,47 @@ func (o *Outcomes) wakeEnded(ctx context.Context, w openWake, sessions map[domai
 const DigestMarker = orchestratorv2.DigestMarker
 
 // endWake applies how a wake ended: the orchestrator's final reply is told to the user, a reply starting with
-// DigestMarker becomes a digest line (dropped while the user's digest is off), and no reply keeps the wake silent.
-// A tell's guardrails still apply: it is held while the user is writing, and digested, or held with the digest
-// off, while paused. reason is logged with a tell.
+// DigestMarker becomes a digest line (told now while the user's digest is off), and no reply keeps the wake silent.
+// Another tag that opens it is applied and removed; text that only repeats a question card left unanswered is not
+// told, and a silent one is when the user's message joined the wake and got no other answer. A tell's guardrails
+// still apply: it is held while the user is writing, and digested, or held with the digest off, while paused.
+// reason is logged with a tell.
 func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string) (wakeResult, error) {
 	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
+	tag, text := splitTag(reply)
+	switch {
+	case tag == orchestratorv2.SilentTag && w.userJoined && !w.answeredUser && text != "":
+		return o.endUserWake(ctx, w, text, true)
+	case tag == orchestratorv2.SilentTag:
+		res.Reason = strings.TrimSpace(tag + " " + text)
+		o.log(w, res)
+		return res, nil
+	case !w.userJoined && (tag == "" || tag == orchestratorv2.AskTag) && repeatsCard(text, w.openQuestion):
+		res.Reason = "its question card is still open"
+		o.log(w, res)
+		return res, nil
+	case tag == orchestratorv2.NowTag, tag == orchestratorv2.AskTag:
+		reply, reason = text, tag
+		w.NeedsUser = tag == orchestratorv2.AskTag
+	}
 	line, digest := digestLine(reply)
 	if digest && o.leaveToTurnReplied(w.TurnID) {
 		res.Reason = "digest reply already ended with its turn"
 		o.log(w, res)
 		return res, nil
+	}
+	if digest && line != "" && !domain.MentionsQuestion(line) {
+		on, err := o.digestOn(ctx, w.ProjectID)
+		if err != nil {
+			return res, err
+		}
+		if !on {
+			// With no digest to keep it for later, the text would be lost.
+			if w.userJoined {
+				return o.endUserWake(ctx, w, line, true)
+			}
+			reply, reason, digest = line, "digest is off", false
+		}
 	}
 	hidden := digest
 	if digest && domain.MentionsQuestion(line) {
@@ -1356,21 +1408,64 @@ func (o *Outcomes) endUserWake(ctx context.Context, w openWake, reply string, hi
 		if err := o.sendTell(ctx, w, reply); err != nil {
 			return res, err
 		}
+	} else if w.NeedsUser {
+		if err := o.notifyTell(ctx, w, reply); err != nil {
+			return res, err
+		}
 	}
 	o.log(w, res)
 	return res, nil
 }
 
-// digestLead is DigestMarker opening a reply, in any case, with any Markdown marks around it.
-var digestLead = regexp.MustCompile("(?i)^[\\s\\v\\x{FEFF}\\p{Z}*_>#~`-]*" + regexp.QuoteMeta(DigestMarker) + "[*_~`]*")
+// replyTag is a tag opening a reply, in any case, with any Markdown marks around it.
+var replyTag = regexp.MustCompile("(?i)^[\\s\\v\\x{FEFF}\\p{Z}*_>#~`-]*(\\[(?:now|ask|digest|silent)\\])[*_~`]*")
+
+// splitTag separates the tag a reply opens with, or "", from its text.
+func splitTag(reply string) (tag, text string) {
+	at := replyTag.FindStringSubmatchIndex(reply)
+	if at == nil {
+		return "", strings.TrimSpace(reply)
+	}
+	if link := strings.HasPrefix(reply[at[3]:], "("); link {
+		return "", strings.TrimSpace(reply)
+	}
+	return strings.ToLower(reply[at[2]:at[3]]), strings.TrimSpace(reply[at[1]:])
+}
+
+var (
+	sentence = regexp.MustCompile(`[^.?!\n]+[.?!]*`)
+	// Emphasis is Markdown marks at the edge of a word; one inside a word, as in user_id, belongs to it.
+	emphasisOpen  = regexp.MustCompile("(^|[^\\p{L}\\p{N}*_`])[*_`]+")
+	emphasisClose = regexp.MustCompile("[*_`]+([^\\p{L}\\p{N}]|$)")
+)
+
+func sentences(text string) []string {
+	var out []string
+	text = emphasisClose.ReplaceAllString(emphasisOpen.ReplaceAllString(strings.ToLower(text), "$1"), "$1")
+	for _, s := range sentence.FindAllString(text, -1) {
+		if s = strings.Join(strings.Fields(s), " "); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// repeatsCard reports whether every sentence of text is on an open question card as written.
+func repeatsCard(text, card string) bool {
+	if text == "" || card == "" {
+		return false
+	}
+	known := sentences(card)
+	return !slices.ContainsFunc(sentences(text), func(s string) bool { return !slices.Contains(known, s) })
+}
 
 // digestLine reports a reply that starts with DigestMarker and the text after it.
 func digestLine(reply string) (string, bool) {
-	at := digestLead.FindStringIndex(reply)
-	if at == nil {
+	tag, text := splitTag(reply)
+	if tag != DigestMarker {
 		return "", false
 	}
-	return strings.TrimSpace(reply[at[1]:]), true
+	return text, true
 }
 
 func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {

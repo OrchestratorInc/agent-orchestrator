@@ -8,6 +8,8 @@ export type ConnectedHostView = {
 	label: string;
 	url: string;
 	base: string;
+	/** The last check went unanswered, though the live connection still carried traffic. */
+	missedCheck?: true;
 };
 
 type StartProxy = (entry: RemoteEntry, onHeard: () => void) => Promise<ActiveProxy>;

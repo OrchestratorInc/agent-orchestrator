@@ -3923,10 +3923,14 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		: undefined;
 	const setOption = useLatestCallback(async (optionId: string, value: ChatConfigOptionValue) =>
 		(await mutation.mutateAsync({ optionId, value })).options);
+	const clearError = useLatestCallback(() => {
+		if (mutation.isError) mutation.reset();
+	});
 	return {
 		options: query.data ?? NO_CONFIG_OPTIONS,
 		loaded: query.data !== undefined,
 		setOption,
+		clearError,
 		pending: mutation.isPending,
 		error: mutation.error || readError ? apiErrorMessage(mutation.error ?? readError) : undefined,
 	};
@@ -4250,6 +4254,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		capabilities: wire.capabilities?.length ? wire.capabilities : undefined,
 		activeBranchId: wire.activeBranchId || undefined,
 		branchedFromEarlierMessage: wire.branchedFromEarlierMessage ?? undefined,
+		openQuestions: wire.openQuestions?.length ? wire.openQuestions.map(toActivity) : undefined,
 		batchedDeliveries: wire.batchedDeliveries?.length
 			? wire.batchedDeliveries.map((delivery) => ({
 					turnId: delivery.turnId,

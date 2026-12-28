@@ -984,7 +984,7 @@ export function useMobileConversation(
 	pendingSendsRef.current = pendingSends;
 	const resolvingSendId = useSyncExternalStore(subscribeToResolutions, () => resolvingFailedSends.get(pendingKey));
 	const withFailedSendClaim = useCallback(async <T,>(action: () => Promise<T>, id?: string): Promise<T> => {
-		if (resolvingFailedSends.has(pendingKey)) throw new Error("Wait for the previous message to finish sending.");
+		if (resolvingFailedSends.has(pendingKey)) throw new AoError("CHAT_PENDING_SEND_IN_PROGRESS", "Wait for the previous message to finish sending.");
 		const failed = pendingSendsRef.current.find((item) => item.state === "failed" && (!id || item.id === id));
 		if (!failed) return action();
 		markResolving(pendingKey, failed.id);
@@ -1051,7 +1051,7 @@ export function useMobileConversation(
 	const settleFailedSend = useCallback(async (route: ServerConfig, stillHere: () => void, candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments" | "attachmentsKey">): Promise<{ delivered?: string; replace?: string; retryId?: string }> => {
 		stillHere();
 		const failures = pendingSendsRef.current.filter((item) => item.state === "failed");
-		if (failures.length > 1) throw new Error("Resolve the previous messages before sending another one.");
+		if (failures.length > 1) throw new AoError("CHAT_PENDING_SENDS_UNRESOLVED", "Resolve the previous messages before sending another one.");
 		const [failed] = failures;
 		if (!failed || !pendingKey || options?.reviewId) return {};
 		const conflict = pendingSendConflict(failed, candidate);
@@ -1156,7 +1156,7 @@ export function useMobileConversation(
 		(id: string) => withFailedSendClaim(async () => {
 			const pending = pendingSendsRef.current.find((item) => item.id === id && item.state === "failed");
 			if (pending) {
-				if (awaitingDraft.current) throw new Error("Finish saving the previous draft first.");
+				if (awaitingDraft.current) throw new AoError("CHAT_DRAFT_SAVE_IN_PROGRESS", "Finish saving the previous draft first.");
 				const key = pendingKey;
 				const stillHere = sameVisit();
 				let pastedIds = pending.pastedIds;

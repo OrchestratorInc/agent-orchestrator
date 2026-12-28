@@ -109,3 +109,13 @@ describe("new chat attachment paths", () => {
 		expect(stagedAttachmentParts(text)).toEqual({ body: `compare ${a} ${b}`, attachments: [a, b, ".ao/attachments/attachment-1.png"] });
 	});
 });
+
+it("separates a quoted basename from the file path and rejects names that could be paths", () => {
+	const name = 'report "五" (name 1).txt';
+	const path = ".ao/attachments/attachment-2.txt";
+	const brief = (label: string) => `Attached files (read these files in the workspace for context):\n- ${path} (name ${JSON.stringify(label)})`;
+	expect(stagedAttachmentParts(brief(name))).toEqual({ body: "", attachments: [path], names: { [path]: name } });
+	for (const bad of ["../other", "x\\z", ".", "..", "line\nbreak"]) {
+		expect(stagedAttachmentParts(brief(bad))).toEqual({ body: brief(bad), attachments: [] });
+	}
+});

@@ -3,7 +3,9 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -233,5 +235,187 @@ func TestUsageLimitEarlyResetStaysConservativeForClaudeDefaultAlias(t *testing.T
 	stored, err := h.st.TurnByID(ctx, source.ID)
 	if err != nil || stored.UsageLimit == nil || !stored.UsageLimit.AutoResume || !stored.UsageLimit.ResetsAt.Equal(reset) {
 		t.Fatalf("stored usageLimit = %+v, want unchanged deadline %s", stored.UsageLimit, reset)
+	}
+}
+
+func TestUsageLimitUnverifiedBackfillWithoutHandoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		h := newHandoffHarness(t, domain.HarnessAgy)
+		h.enabled.Store(false)
+		reset := h.now().Add(time.Hour)
+		wrong := reset.Add(time.Hour)
+		var reads atomic.Int32
+		h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+			switch reads.Add(1) {
+			case 1:
+				return handoffSource, domain.AgentAccountLimits{AutoResumeResetsAt: &wrong}, ports.ErrAgentAccountLimitsUnverified
+			case 2:
+				return handoffSource, domain.AgentAccountLimits{}, context.DeadlineExceeded
+			}
+			return handoffSource, domain.AgentAccountLimits{AutoResumeResetsAt: &reset}, nil
+		}))
+		source := failUsageLimitedTurn(t, h.harness, "You have exhausted your quota on this model.")
+		synctest.Wait()
+		check := func(wantReads int32, wantReset bool) {
+			t.Helper()
+			got, err := h.st.TurnByID(ctx, source.ID)
+			if err != nil || reads.Load() != wantReads || got.UsageLimit == nil || got.UsageLimit.AutoResume ||
+				(got.UsageLimit.ResetsAt != nil) != wantReset || wantReset && !got.UsageLimit.ResetsAt.Equal(reset) || len(h.conv.sentMessages()) != 1 {
+				t.Fatalf("reads=%d limit=%+v err=%v", reads.Load(), got.UsageLimit, err)
+			}
+		}
+		check(1, false)
+		time.Sleep(29 * time.Second)
+		synctest.Wait()
+		check(1, false)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		check(2, false)
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		check(3, true)
+		if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestUsageLimitUnverifiedPreservesConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+		rebind  bool
+	}{
+		{"early", 0, false},
+		{"due", 2 * time.Minute, false},
+		{"rebound while waiting", 2 * time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			h := newHandoffHarness(t, domain.HarnessAgy)
+			h.enabled.Store(false)
+			reset := h.now().Add(2 * time.Minute)
+			source := failUsageLimitedTurnAt(t, h.harness, "You have exhausted your quota on this model.", reset)
+			if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			h.advance(tc.elapsed)
+			reads := 0
+			h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+				reads++
+				limits := domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{{Scope: "Gemini", UsedPercent: 0}}}
+				if reads == 1 {
+					return handoffSource, limits, ports.ErrAgentAccountLimitsUnverified
+				}
+				if reads == 2 {
+					return handoffSource, limits, context.DeadlineExceeded
+				}
+				return handoffSource, limits, nil
+			}))
+			probeErr := h.svc.ResumeUsageLimitedTurns(ctx)
+			got, err := h.st.TurnByID(ctx, source.ID)
+			if !errors.Is(probeErr, ports.ErrAgentAccountLimitsUnverified) || err != nil || got.UsageLimit == nil || !got.UsageLimit.AutoResume ||
+				got.UsageLimit.ResetsAt == nil || !got.UsageLimit.ResetsAt.Equal(reset) || len(h.conv.sentMessages()) != 1 {
+				t.Fatalf("unverified probe=%v limit=%+v err=%v", probeErr, got.UsageLimit, err)
+			}
+			h.advance(29 * time.Second)
+			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil || reads != 1 || len(h.conv.sentMessages()) != 1 {
+				t.Fatalf("inside backoff: reads=%d err=%v", reads, err)
+			}
+			h.advance(time.Second)
+			if err := h.svc.ResumeUsageLimitedTurns(ctx); !errors.Is(err, context.DeadlineExceeded) || reads != 2 || len(h.conv.sentMessages()) != 1 {
+				t.Fatalf("timeout after conflict: reads=%d err=%v", reads, err)
+			}
+			if tc.rebind {
+				if err := h.st.BindSessionAgentAccount(ctx, testSession, h.provider, handoffTarget, h.now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.advance(30 * time.Second)
+			for range 2 {
+				if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err = h.st.TurnByID(ctx, source.ID)
+			if err != nil || got.UsageLimit == nil || got.UsageLimit.AutoResume {
+				t.Fatalf("consent still armed: %+v err=%v", got.UsageLimit, err)
+			}
+			if tc.rebind {
+				if reads != 2 || len(h.conv.sentMessages()) != 1 {
+					t.Fatalf("resumed after rebind: reads=%d sent=%d", reads, len(h.conv.sentMessages()))
+				}
+			} else if reads != 3 || len(h.conv.sentMessages()) != 2 {
+				t.Fatalf("after recovery: reads=%d sent=%d", reads, len(h.conv.sentMessages()))
+			}
+		})
+	}
+}
+
+func TestUsageLimitLateProbeAfterConsentChange(t *testing.T) {
+	for _, result := range []string{"cancel", "unverified", "changed", "available", "postpone"} {
+		t.Run(result, func(t *testing.T) {
+			ctx := t.Context()
+			h := newHandoffHarness(t, domain.HarnessAgy)
+			h.enabled.Store(false)
+			reset := h.now().Add(time.Minute)
+			source := failUsageLimitedTurnAt(t, h.harness, "You have exhausted your quota on this model.", reset)
+			arm := func(enabled bool) {
+				t.Helper()
+				if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, enabled); err != nil {
+					t.Error(err)
+				}
+			}
+			arm(true)
+			if result != "available" {
+				h.advance(time.Minute)
+			}
+			calls := 0
+			h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+				calls++
+				if calls > 2 {
+					return handoffSource, domain.AgentAccountLimits{}, nil
+				}
+				if calls == 2 {
+					return handoffSource, domain.AgentAccountLimits{}, context.DeadlineExceeded
+				}
+				arm(false)
+				if result != "cancel" {
+					arm(true)
+				}
+				switch result {
+				case "changed":
+					return handoffSource, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
+				case "available":
+					return handoffSource, domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{{Scope: "Gemini", UsedPercent: 0}}}, nil
+				case "postpone":
+					future := reset.Add(time.Hour)
+					return handoffSource, domain.AgentAccountLimits{AutoResumeResetsAt: &future}, nil
+				default:
+					return handoffSource, domain.AgentAccountLimits{}, ports.ErrAgentAccountLimitsUnverified
+				}
+			}))
+			_ = h.svc.ResumeUsageLimitedTurns(ctx)
+			got, err := h.st.TurnByID(ctx, source.ID)
+			if err != nil || got.UsageLimit == nil || got.UsageLimit.AutoResume != (result != "cancel") || !got.UsageLimit.RequiresVerification || !got.UsageLimit.ResetsAt.Equal(reset) || got.UsageLimit.ResumeError != "" || len(h.conv.sentMessages()) != 1 {
+				t.Fatalf("late probe changed consent: %+v, %v", got.UsageLimit, err)
+			}
+			h.advance(time.Minute)
+			err = h.svc.ResumeUsageLimitedTurns(ctx)
+			if result == "cancel" {
+				if err != nil || calls != 1 || len(h.conv.sentMessages()) != 1 {
+					t.Fatalf("cancelled retry: calls=%d err=%v", calls, err)
+				}
+				return
+			}
+			if !errors.Is(err, context.DeadlineExceeded) || len(h.conv.sentMessages()) != 1 {
+				t.Fatalf("rearm used an old reading: sends=%d err=%v", len(h.conv.sentMessages()), err)
+			}
+			h.advance(30 * time.Second)
+			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil || calls != 3 || len(h.conv.sentMessages()) != 2 {
+				t.Fatalf("verified rearm: calls=%d sends=%d err=%v", calls, len(h.conv.sentMessages()), err)
+			}
+		})
 	}
 }
