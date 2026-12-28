@@ -3086,7 +3086,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Send the session's agent a message. While it works, the message waits; waiting messages run in the order they show in the chat, each with its sender's access. In a session with shared composers (SessionLiveState.collaboration) someone it was shared with may have 5 waiting; another answers 409 `WAITING_MESSAGE_LIMIT`. */
+        /** @description Send the session's agent a message. While it works, the message waits; waiting messages run in the order they show in the chat, each with its sender's access. In a session with shared composers (SessionLiveState.collaboration) someone it was shared with may have 5 waiting; another answers 409 `WAITING_MESSAGE_LIMIT`.
+         *     In an idle Antigravity (`agy`) chat, the text `/rollback N` discards the last N turns from the agent's conversation instead of prompting it. Files and commits stay as they are. Send it alone, without files, mentions or quoted content. Only the person who created the session may, not an API key. The answer is 202 with the command's event. Then each discarded turn and the command itself get chat.turn_interrupted of attempt 0 and reason deleted, the discarded turns leave the history, and a session.notice of code `chat_rollback_completed` follows. A rollback that fails ends with chat.turn_aborted for the command. Any other agent, and agy in the terminal, refuses `/rollback`, alone or with a number; `/rollback` with other text is an ordinary message there. Steering with the command, or editing a message into it, is refused with the same codes. */
         post: operations["sendMessage"];
         delete?: never;
         options?: never;
@@ -11646,7 +11647,7 @@ export interface components {
                 /** @description 0 for a turn stopped while still queued, before the agent started on it. */
                 attempt: number;
                 /**
-                 * @description Why the turn ended, for any end other than a person's Stop of the running turn: deleted, interface_switch and steered end a queued turn before it started, and session_ended ends a running or queued one. plan_limit: the usage enforcer paused the session while the turn ran, because the organization reached its plan's limit (limit says which, resetsAt when it resets); the work is kept, and when the session resumes (on its own or by hand) the same turn starts again with a new chat.turn_started, so a client shows it running again then. deleted: the person took the queued message back (cancelTurn), so a client drops it from the transcript. interface_switch: a stop-now switch to the terminal ended the queued message, which a client keeps, shown interrupted. steered: the message was steered into the running turn instead (chat.turn_steered with this turn as its queuedTurnId), so a client shows it there, as the steer, and drops it from the queue. session_ended: the turn, running or queued, ended because its session ended (deleted, killed by its orchestrator, or cleaned up), not because anyone stopped it; endedBy says who ended the session when that is known. A client keeps the message, shown interrupted. Absent for a running turn a person stopped (stoppedBy says who) and for events written before reasons existed; a client reads a missing or unknown reason as a plain interruption and keeps the message.
+                 * @description Why the turn ended, for any end other than a person's Stop of the running turn: deleted (unless a rollback), interface_switch and steered end a queued turn before it started, and session_ended ends a running or queued one. plan_limit: the usage enforcer paused the session while the turn ran, because the organization reached its plan's limit (limit says which, resetsAt when it resets); the work is kept, and when the session resumes (on its own or by hand) the same turn starts again with a new chat.turn_started, so a client shows it running again then. deleted: the person took the queued message back (cancelTurn), or a `/rollback` discarded the turn, finished or not (sendMessage), so a client drops it from the transcript. interface_switch: a stop-now switch to the terminal ended the queued message, which a client keeps, shown interrupted. steered: the message was steered into the running turn instead (chat.turn_steered with this turn as its queuedTurnId), so a client shows it there, as the steer, and drops it from the queue. session_ended: the turn, running or queued, ended because its session ended (deleted, killed by its orchestrator, or cleaned up), not because anyone stopped it; endedBy says who ended the session when that is known. A client keeps the message, shown interrupted. Absent for a running turn a person stopped (stoppedBy says who) and for events written before reasons existed; a client reads a missing or unknown reason as a plain interruption and keeps the message.
                  * @enum {string}
                  */
                 reason?: "deleted" | "interface_switch" | "session_ended" | "steered" | "plan_limit";
@@ -19044,7 +19045,16 @@ export interface operations {
                     };
                 };
             };
-            /** @description SESSION_MOVING: the session's work is moving to another machine. While a move's export is in flight, and after it answered, AO Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart): the session takes no messages, its worker claims no queued turn, its terminal agent is not started again and its interface does not switch. CONTINUATION_UNAVAILABLE: continuation was asked for but the session has no stopped turn to continue; send a new instruction instead. */
+            /** @description forbidden: the caller only watches the session. CHAT_ROLLBACK_NOT_SESSION_CREATOR: `/rollback` came from someone other than the session's creator, or from an API key. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description SESSION_MOVING: the session's work is moving to another machine. While a move's export is in flight, and after it answered, AO Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart): the session takes no messages, its worker claims no queued turn, its terminal agent is not started again and its interface does not switch. CONTINUATION_UNAVAILABLE: continuation was asked for but the session has no stopped turn to continue; send a new instruction instead. CHAT_ROLLBACK_PENDING: a rollback has not finished, so no message is taken. Wait, send the same `/rollback` again, or start a fresh agent conversation with compactChat or an agent switch. CHAT_ROLLBACK_UNAVAILABLE: the chat is not idle, or its worker cannot roll back. CHAT_ROLLBACK_UNSUPPORTED: the session's agent has no `/rollback`. After each of these nothing is appended and the agent receives nothing. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19053,7 +19063,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description `validation_error`: a field is invalid. For a mention, details.field is `mentions` and details.reason says why: `unknown` (no such person or team in the workspace), `no_access` (the person can't open the session), `outside_session` (a guest named someone who isn't in the session, or a team), `too_many` (more than 20), or `team_too_large` (the teams named, with the people named, reach more than 100 people, counted before access is checked). Nothing is appended. */
+            /** @description CHAT_ROLLBACK_TARGET: `/rollback` has no usable number of turns, reaches past the start of the agent's current conversation, or came with files, mentions or quoted content. `validation_error`: a field is invalid. For a mention, details.field is `mentions` and details.reason says why: `unknown` (no such person or team in the workspace), `no_access` (the person can't open the session), `outside_session` (a guest named someone who isn't in the session, or a team), `too_many` (more than 20), or `team_too_large` (the teams named, with the people named, reach more than 100 people, counted before access is checked). Nothing is appended. */
             422: components["responses"]["ValidationError"];
             /** @description `rate_limited`: the request carries mentions and the caller sent 20 messages, steers and comments with mentions in this session within 10 minutes. Retry-After says when to try again. Nothing is stored. Requests without mentions are not limited. */
             429: {
@@ -20667,7 +20677,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description SESSION_BUSY: a turn is queued or running. NOTHING_TO_COMPACT: no turn has finished yet. NOT_CHAT_SESSION: the session runs in the terminal. SESSION_TERMINATED: the session ended. */
+            /** @description SESSION_BUSY: a turn is queued or running. CHAT_ROLLBACK_PENDING: a `/rollback` is still running. NOTHING_TO_COMPACT: no turn has finished yet. NOT_CHAT_SESSION: the session runs in the terminal. SESSION_TERMINATED: the session ended. */
             409: {
                 headers: {
                     [name: string]: unknown;

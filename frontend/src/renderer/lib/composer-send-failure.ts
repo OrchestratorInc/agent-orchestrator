@@ -40,6 +40,13 @@ export const SEND_REJECTION_CODES = [
 	// the draft goes back with the way out: roll back again.
 	"CHAT_ROLLBACK_UNCONFIRMED",
 	"CHAT_ROLLBACK_DIVERGED",
+	// AO Cloud refuses `/rollback`, or a send behind an unfinished one, before
+	// recording anything.
+	"CHAT_ROLLBACK_PENDING",
+	"CHAT_ROLLBACK_UNAVAILABLE",
+	"CHAT_ROLLBACK_UNSUPPORTED",
+	"CHAT_ROLLBACK_TARGET",
+	"CHAT_ROLLBACK_NOT_SESSION_CREATOR",
 	// Excerpts are verified before AppendUserMessage, so retrying the same
 	// references can only fail again; return them to the draft for removal.
 	"CHAT_EXCERPT_INVALID",
