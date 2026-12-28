@@ -31516,6 +31516,8 @@ components:
           type: string
         staleBinary:
           $ref: '#/components/schemas/SessionStaleBinary'
+        startedByUser:
+          type: boolean
         status:
           enum:
           - working

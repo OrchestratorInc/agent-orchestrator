@@ -59,6 +59,13 @@ func (m *Manager) stageAttachments(
 	// The canonical copy is already the durable half of every attachment;
 	// completeAsyncChatSpawn materializes it as soon as the worktree exists.
 	provisioning := rec.ProvisionState.IsProvisioning()
+	if rec.BorrowsWorkspace() {
+		ws, err := m.sessionWorkspace(ctx, rec)
+		if err != nil {
+			return nil, err
+		}
+		rec.Metadata.WorkspacePath, rec.Metadata.WorkspaceRepoPath, rec.Metadata.Branch = ws.Path, ws.RepoPath, ws.Branch
+	}
 	if rec.Metadata.WorkspacePath == "" && !provisioning {
 		return nil, errors.Errorf("session %s has no workspace", id)
 	}

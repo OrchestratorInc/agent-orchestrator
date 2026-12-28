@@ -8649,7 +8649,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		if err != nil {
 			return "", err
 		}
-		return m.subagentSystemPrompt(ctx, project, projectID, sessionID, !rec.BorrowsWorkspace())
+		return m.subagentSystemPrompt(ctx, project, projectID, sessionID, subagentRole(rec.IsTabChat(), !rec.BorrowsWorkspace()))
 	}
 	cfg := systemPromptConfig{
 		Role:       promptRoleForKind(kind),

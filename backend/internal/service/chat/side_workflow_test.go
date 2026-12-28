@@ -1155,9 +1155,9 @@ func TestSideChatDeferredStaleEndpointRefresh(t *testing.T) {
 			// Background terminal exits: CanHibernate now returns true.
 			staleConv.bgRunning.Store(false)
 			if tc.triggerBySweep {
-				replacement.RefreshStaleEndpoints(ctx)
 				deadline = time.Now().Add(5 * time.Second)
 				for time.Now().Before(deadline) {
+					replacement.RefreshStaleEndpoints(ctx)
 					resumedMu.Lock()
 					count := len(resumedCfgs)
 					resumedMu.Unlock()
