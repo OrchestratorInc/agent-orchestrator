@@ -173,7 +173,7 @@ describe("cloud control-plane binary requests", () => {
 	});
 
 	it("answers 401 without a request when signed out", async () => {
-		tokenMock.mockResolvedValue(null);
+		credentialMock.mockResolvedValue(null);
 		const fetchImpl = vi.fn();
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
 		const response = await proxy.requestBinary(base);
@@ -197,6 +197,7 @@ describe("cloud control-plane URL pinning", () => {
 			await expect(proxy.openStream(sender, { ...base, baseUrl, method: "GET" })).rejects.toThrow(/configured Orchestrator Cloud control plane/);
 		}
 		expect(fetchImpl).not.toHaveBeenCalled();
+		expect(credentialMock).not.toHaveBeenCalled();
 		expect(tokenMock).not.toHaveBeenCalled();
 	});
 
@@ -319,7 +320,7 @@ describe("public control-plane reads", () => {
 	const answer = () => new Response(JSON.stringify({ enabled: true, minutesTotal: 60 }), { status: 200, headers: { "content-type": "application/json" } });
 
 	it("reads the public free hour signed out, without a token", async () => {
-		tokenMock.mockResolvedValue(null);
+		credentialMock.mockResolvedValue(null);
 		const fetchImpl = vi.fn(async () => answer());
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
 		const response = await proxy.request(publicRead);
@@ -327,16 +328,16 @@ describe("public control-plane reads", () => {
 		expect(JSON.parse(response.body)).toEqual({ enabled: true, minutesTotal: 60 });
 		expect(fetchImpl).toHaveBeenCalledWith("https://cp.example.com/api/cloud/v1/public/free-cloud", expect.anything());
 		expect(new Headers((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("authorization")).toBeNull();
-		expect(tokenMock).not.toHaveBeenCalled();
+		expect(credentialMock).not.toHaveBeenCalled();
 	});
 
 	it("reads the public plans signed out, without a token", async () => {
-		tokenMock.mockResolvedValue(null);
+		credentialMock.mockResolvedValue(null);
 		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ enabled: true, plans: [] }), { status: 200, headers: { "content-type": "application/json" } }));
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
 		expect((await proxy.request({ ...publicRead, path: "/api/cloud/v1/public/plans" })).status).toBe(200);
 		expect(new Headers((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("authorization")).toBeNull();
-		expect(tokenMock).not.toHaveBeenCalled();
+		expect(credentialMock).not.toHaveBeenCalled();
 	});
 
 	it("does not send the token to it while signed in, nor a forged one", async () => {
@@ -347,7 +348,7 @@ describe("public control-plane reads", () => {
 	});
 
 	it("still needs a sign-in for anything but a GET of a public route", async () => {
-		tokenMock.mockResolvedValue(null);
+		credentialMock.mockResolvedValue(null);
 		const fetchImpl = vi.fn();
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
 		expect((await proxy.request({ ...publicRead, method: "POST" })).status).toBe(401);
@@ -476,17 +477,17 @@ describe("requests on the connection that may send one twice", () => {
 
 	it.each(["text", "binary"])("does not send a cancelled %s write after a credential refresh", async (channel) => {
 		const { ExpectedIpcError } = await import("./main-error-capture");
-		let finish!: (token: string) => void;
-		tokenMock.mockReturnValueOnce(new Promise<string>((resolve) => { finish = resolve; }));
+		let finish!: () => void;
+		credentialMock.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ token: "token-1", userId: "user-1" }); }));
 		const { proxy, fetchImpl } = transports();
 		const sender = { id: 1, once: () => undefined };
 		const init = { ...base, requestId: "refresh" };
 		const pending = channel === "text" ? proxy.request(init, undefined, sender) : proxy.requestBinary(init, sender);
-		await vi.waitFor(() => expect(tokenMock).toHaveBeenCalled());
+		await vi.waitFor(() => expect(credentialMock).toHaveBeenCalled());
 		if (channel === "text") proxy.cancelRequest(sender, "refresh");
 		else proxy.cancelBinary(sender, "refresh");
-		finish("token-1");
 		await expect(pending).rejects.toBeInstanceOf(ExpectedIpcError);
+		finish();
 		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 
@@ -518,16 +519,48 @@ describe("requests on the connection that may send one twice", () => {
 		}
 	});
 
-	it("refuses a fallback write after a change of account", async () => {
+	it.each(["user-1", undefined])("refuses a fallback write after a change of account (account: %s)", async (account) => {
 		const fetchImpl = vi.fn();
 		const repeatableFetchImpl = async () => {
 			credentialMock.mockResolvedValue({ token: "other-token", userId: "other" });
 			throw new Error("net::ERR_INSUFFICIENT_RESOURCES");
 		};
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
-		const response = await proxy.request({ ...base, path: `${org}/sessions`, headers: keyed, body: "once", account: "user-1" });
+		const response = await proxy.request({ ...base, path: `${org}/sessions`, headers: keyed, body: "once", account });
 		expect(response.status).toBe(409);
 		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	it("uses a rotated token for the same account on fallback", async () => {
+		const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => new Response(new Headers(init?.headers).get("authorization")));
+		const repeatableFetchImpl = async () => {
+			credentialMock.mockResolvedValue({ token: "rotated", userId: "user-1" });
+			throw new Error("net::ERR_INSUFFICIENT_RESOURCES");
+		};
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+		const response = await proxy.request({ ...base, method: "GET", path: "/api/cloud/v1/me/hosts" }, { hostTokens: true });
+		expect(response.body).toBe("Bearer rotated");
+		expect(fetchImpl).toHaveBeenCalledOnce();
+	});
+
+	it("releases the fallback body budget on cancellation without waiting for shared refresh", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const fetchImpl = vi.fn(async () => new Response("ok"));
+		const repeatableFetchImpl = async () => { throw new Error("net::ERR_INSUFFICIENT_RESOURCES"); };
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+		const sender = { id: 1, once: () => undefined };
+		const send = (requestId: string, body: string) => proxy.request({ ...base, path: `${org}/sessions`, headers: keyed, body, requestId }, undefined, sender);
+		let finish!: () => void;
+		credentialMock.mockResolvedValueOnce({ token: "token-1", userId: "user-1" })
+			.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve(null); }));
+		const pending = send("large", "é".repeat(16 * 1024 * 1024));
+		await vi.waitFor(() => expect(credentialMock).toHaveBeenCalledTimes(2));
+		await expect(send("overflow", "x")).rejects.toBeInstanceOf(ExpectedIpcError);
+		proxy.cancelRequest(sender, "large");
+		await expect(pending).rejects.toBeInstanceOf(ExpectedIpcError);
+		expect((await send("next", "x")).status).toBe(200);
+		finish();
+		expect(fetchImpl).toHaveBeenCalledOnce();
 	});
 
 	it("limits fallback through body consumption and removes cancelled waiters", async () => {

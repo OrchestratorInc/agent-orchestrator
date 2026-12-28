@@ -7,7 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const token = { value: "token-1" as string | null };
 vi.mock("electron", () => ({ app: { getVersion: () => "0.16.2" }, ipcMain: {} }));
-vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn(async () => token.value) }));
+vi.mock("./cloud-auth", () => ({
+	getCloudAccessToken: vi.fn(async () => token.value),
+	getCloudCredential: async () => token.value ? { token: token.value, userId: "user-1" } : null,
+}));
 
 import { createCloudCpProxy } from "./cloud-cp-proxy";
 import {

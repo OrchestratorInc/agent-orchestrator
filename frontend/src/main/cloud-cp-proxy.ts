@@ -401,6 +401,16 @@ export async function pinnedTargetUrl(
 	return resolveTargetUrl({ baseUrl: configured, path: init.path, method: init.method });
 }
 
+function waitForSetup<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return pending;
+	return new Promise<T>((resolve, reject) => {
+		const stop = () => reject(new ExpectedIpcError("fetch failed", { cause: signal.reason }));
+		pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+		if (signal.aborted) return stop();
+		signal.addEventListener("abort", stop, { once: true });
+	});
+}
+
 export function createCloudCpProxy(getDataDir: () => string, options: CloudCpProxyOptions): CloudCpProxy {
 	// Wrap the default so the global fetch is never invoked detached from its
 	// realm (Chromium/Node throw "Illegal invocation" for a bare reference).
@@ -427,12 +437,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			return;
 		}
 		if (code === "account_deleted") void signOutDeletedCloudAccount(getDataDir(), token);
-	}
-
-	// Work started for one account is never sent with another's token: the
-	// token and the account it belongs to are read together.
-	async function credentialFor(account: string | undefined): Promise<{ token: string | null; userId?: string } | null> {
-		return account === undefined ? { token: await getCloudAccessToken(getDataDir()) } : getCloudCredential(getDataDir());
 	}
 
 	const streams = new Map<string, ActiveStream>();
@@ -501,6 +505,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 
 	let openRequests = 0;
 	let rendererFallbacks = 0;
+	let fallbackBodyBytes = 0;
 	const activeFallbacks = new Map<number | undefined, number>();
 	const waitingFallbacks = new Map<() => void, number | undefined>();
 
@@ -592,12 +597,12 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	}
 
 	async function sendRequest(valid: CloudCpProxyRequestInit, hostTokens: boolean, signal?: AbortSignal, untrack?: () => void, senderId?: number): Promise<CloudCpProxyResponse> {
-		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
+		const url = await waitForSetup(pinnedTargetUrl(valid, options.controlPlaneUrl), signal);
 		signal?.throwIfAborted();
 		const redact = !hostTokens && isAccountHostsUrl(url);
 		// A public route is read signed out too, and never carries the token.
 		const publicRead = isPublicRead(url, valid.method);
-		const credential = publicRead ? null : await credentialFor(valid.account);
+		const credential = publicRead ? null : await waitForSetup(getCloudCredential(getDataDir()), signal);
 		signal?.throwIfAborted();
 		let token = credential?.token;
 		// 401-shaped without touching the network, so the renderer client's
@@ -618,6 +623,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			signal: timeout && signal ? AbortSignal.any([signal, timeout]) : timeout ?? signal,
 		};
 		let fallback = false;
+		let reservedBytes = 0;
 		openRequests++;
 		try {
 			let response: Response;
@@ -633,14 +639,19 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 					route: cloudCpRouteTemplate(method, path()),
 					openRequests,
 				});
+				const bytes = Buffer.byteLength(valid.body ?? "");
+				if (bytes > MAX_FALLBACK_BODY_BYTES - fallbackBodyBytes) throw new ExpectedIpcError("fetch failed");
+				fallbackBodyBytes += bytes;
+				reservedBytes = bytes;
 				await acquireFallback(senderId, reqInit.signal);
 				fallback = true;
 				if (reqInit.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: reqInit.signal.reason });
-				await pinnedTargetUrl(valid, options.controlPlaneUrl);
+				await waitForSetup(pinnedTargetUrl(valid, options.controlPlaneUrl), reqInit.signal);
 				if (!publicRead && !reqInit.signal.aborted) {
-					const current = await credentialFor(valid.account);
+					const current = await waitForSetup(getCloudCredential(getDataDir()), reqInit.signal);
+					if (reqInit.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: reqInit.signal.reason });
 					if (!current?.token) return unauthorizedResponse();
-					if (valid.account === undefined ? current.token !== token : current.userId !== valid.account) return accountChangedResponse();
+					if (current.userId !== credential?.userId) return accountChangedResponse();
 					token = current.token;
 					requestHeaders.set("Authorization", `Bearer ${token}`);
 				}
@@ -666,6 +677,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			if (response.status === 401 && token) signOutIfDeleted(token, body);
 			return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
 		} finally {
+			fallbackBodyBytes -= reservedBytes;
 			if (fallback) releaseFallback(senderId);
 			openRequests--;
 		}
@@ -683,7 +695,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		let timeout: AbortSignal | undefined;
 		const untrack = trackRequest(binaryRequests, sender, valid.requestId, cancelled);
 		try {
-			const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
+			const url = await waitForSetup(pinnedTargetUrl(valid, options.controlPlaneUrl), cancelled.signal);
 			cancelled.signal.throwIfAborted();
 			if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
 			// Over the channel's limit is a refusal with a message the person can
@@ -692,7 +704,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 				return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
 					`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app sends to Orchestrator Cloud at once.`);
 			}
-			const credential = await credentialFor(valid.account);
+			const credential = await waitForSetup(getCloudCredential(getDataDir()), cancelled.signal);
 			cancelled.signal.throwIfAborted();
 			const token = credential?.token ?? null;
 			if (token === null || token === "") {
@@ -802,6 +814,7 @@ const RENDERER_FALLBACK_SLOTS = 28;
 const FALLBACK_SLOTS_PER_WINDOW = 16;
 const MAX_WAITING_FALLBACKS = 128;
 const MAX_WAITING_PER_SENDER = 64;
+const MAX_FALLBACK_BODY_BYTES = 32 * MiB;
 
 // Chromium keeps one HTTP/2 connection open for these; Node's fetch drops an idle
 // one after 4 s, so most requests paid for a new one. Chromium may resend a request
