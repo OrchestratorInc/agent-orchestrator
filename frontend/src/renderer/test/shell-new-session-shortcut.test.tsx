@@ -2311,7 +2311,7 @@ describe("shell session deep links", () => {
 		});
 	});
 
-	it.each(["allowed", "denied"])("rechecks a deferred external link when the new organization is %s access", async (access) => {
+	it.each(["allowed", "denied", "local collision"])("rechecks a deferred external session after an organization change (%s)", async (access) => {
 		const url = "ao://sessions/proj-cloud/chat";
 		let finishChat: () => void;
 		const getSession = vi.fn(async (orgId: string, id: string) => {
@@ -2327,11 +2327,17 @@ describe("shell session deep links", () => {
 		});
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
 
+		// A paired computer now lists the same id. It cannot answer for Cloud.
+		shellMocks.state.remoteWorkspaces = [{ id: "proj-cloud", hostId: "box", sessions: [{ id: "external" }] }] as WorkspaceSummary[];
+		if (access === "local collision") setWorkspaces([{ id: "proj-cloud", sessions: [{ id: "external" }] }] as WorkspaceSummary[]);
 		shellMocks.state.cloudOrg = { org: { id: "org-2" }, isLoading: false };
 		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
 		await act(async () => { finishChat(); });
 		expect(getSession.mock.calls).toEqual([["org-1", "external"], ["org-1", "chat"], ["org-2", "external"]]);
-		if (access === "denied") {
+		if (access === "local collision") {
+			expect(shellMocks.navigate).not.toHaveBeenCalled();
+			expect(useUiStore.getState().globalToast).toBeTruthy();
+		} else if (access === "denied") {
 			expect(shellMocks.navigate).not.toHaveBeenCalled();
 			expect(await screen.findByRole("dialog", { name: "You don't have access to this session" })).toBeInTheDocument();
 		} else {
@@ -2374,7 +2380,7 @@ describe("shell session deep links", () => {
 		else expect(shellMocks.navigate).not.toHaveBeenCalled();
 	});
 
-	it.each(["allowed", "denied"])("rechecks a deferred external project when access changes to %s", async (access) => {
+	it.each(["allowed", "denied", "local collision"])("rechecks a deferred external project after an organization change (%s)", async (access) => {
 		const url = "ao://sessions/proj-cloud/chat";
 		const getProject = vi.fn(async (orgId: string, id: string) => {
 			if (orgId === "org-2" && access === "denied") throw new CloudCpError("forbidden", { status: 403 });
@@ -2387,10 +2393,16 @@ describe("shell session deep links", () => {
 			fireEvent.click(screen.getByRole("link", { name: url }));
 		});
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
+		// A paired computer now lists the same id. It cannot answer for Cloud.
+		shellMocks.state.remoteWorkspaces = [{ id: "proj-new", hostId: "box", sessions: [] }] as WorkspaceSummary[];
+		if (access === "local collision") setWorkspaces([{ id: "proj-new", sessions: [] }] as WorkspaceSummary[]);
 		shellMocks.state.cloudOrg = { org: { id: "org-2" }, isLoading: false };
 		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
 		expect(getProject.mock.calls).toEqual([["org-1", "proj-new"], ["org-2", "proj-new"]]);
-		if (access === "denied") {
+		if (access === "local collision") {
+			expect(shellMocks.navigate).not.toHaveBeenCalled();
+			expect(useUiStore.getState().globalToast).toBeTruthy();
+		} else if (access === "denied") {
 			expect(shellMocks.navigate).not.toHaveBeenCalled();
 			expect(await screen.findByRole("dialog", { name: "You don't have access to this project" })).toBeInTheDocument();
 		} else {

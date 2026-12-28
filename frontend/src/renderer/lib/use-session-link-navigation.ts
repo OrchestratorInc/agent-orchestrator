@@ -3,6 +3,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { createContext, useCallback, useContext, useMemo, useRef, useSyncExternalStore } from "react";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { cloudProjectsQueryKey, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useUiStore } from "../stores/ui-store";
 import { LOCAL_HOST } from "./hosts";
@@ -154,7 +155,7 @@ type KnownProjects = { find: (id: string) => AppLinkProject | undefined; complet
  * projects. `complete` is true only when every list a project could be in has
  * loaded: only then is an unlisted project gone.
  */
-function knownProjects(queryClient: QueryClient, remoteHostId: string | undefined): KnownProjects {
+function knownProjects(queryClient: QueryClient, remoteHostId: string | undefined, baseUrl: string, userId: string): KnownProjects {
 	if (remoteHostId) {
 		const state = queryClient.getQueryState<WorkspaceSummary[]>(remoteWorkspaceQueryKey(remoteHostId));
 		const workspaces = state?.data ?? [];
@@ -163,7 +164,7 @@ function knownProjects(queryClient: QueryClient, remoteHostId: string | undefine
 	const cache = queryClient.getQueryCache();
 	const local = queryClient.getQueryState<WorkspaceSummary[]>(workspaceQueryOptions.queryKey);
 	const cloud = cache.findAll({ queryKey: cloudProjectsQueryKey });
-	const shared = cache.findAll({ queryKey: sharedCloudWorkspacesQueryKey });
+	const shared = cache.findAll({ queryKey: [...sharedCloudWorkspacesQueryKey, baseUrl, userId], exact: true });
 	// A Cloud list that never ran (signed out, Cloud off) is no list; one still
 	// loading or failed leaves the answer open, so the link is trusted.
 	const cloudSettled = [...cloud, ...shared].every((query) => query.state.status === "success" || (query.state.status === "pending" && query.state.fetchStatus === "idle"));
@@ -194,6 +195,7 @@ function activeSettingsBody(): HTMLElement | null {
 function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLinkTarget) => boolean {
 	const navigate = useNavigate();
 	const router = useRouter();
+	const { baseUrl, userId } = useCloudCp(false);
 	const queryClient = useQueryClient();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
@@ -204,7 +206,7 @@ function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLin
 	return useCallback((target: AppLinkTarget) => {
 		const request = ++latest.current;
 		const notify = (title: string) => showGlobalToast(title, undefined, { tone: "info", placement: "top-center", dismissible: true, dedupeKey: "app-link:notice" });
-		const projects = knownProjects(queryClient, remoteHostId);
+		const projects = knownProjects(queryClient, remoteHostId, baseUrl, userId);
 		const listed = "projectId" in target && projects.find(target.projectId) !== undefined;
 		const plan = planAppLink(target, projects.complete || listed ? projects.find : undefined, Boolean(remoteHostId));
 		if ("notice" in plan && plan.notice) notify(plan.notice);
@@ -252,7 +254,7 @@ function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLin
 			void navigate(to).then(() => reveal(destination));
 		}
 		return true;
-	}, [navigate, openGlobalSettings, openProjectSettings, queryClient, remoteHostId, router, showGlobalToast]);
+	}, [baseUrl, navigate, openGlobalSettings, openProjectSettings, queryClient, remoteHostId, router, showGlobalToast, userId]);
 }
 
 /**
