@@ -151,7 +151,14 @@ func TestSessionFolders(t *testing.T) {
 	}
 	d.mustAO(lead, shop, "folder", "create", "Other repositories", abroad)
 	expect("an orchestrator files its worker in another project", shop, map[string][]string{"Checkout redesign": {a, b}, "Bug fixes": {c}, "Other repositories": {abroad}})
+	placed := spawn(t, d, map[string]any{"projectId": docs, "kind": "worker", "harness": "opencode", "mode": "chat", "prompt": "Wait.", "parentSessionId": lead, "folder": "other REPOSITORIES"}).Session.ID
+	spike := spawn(t, d, map[string]any{"projectId": shop, "kind": "worker", "harness": "opencode", "mode": "chat", "prompt": "Wait.", "folder": "Spikes"}).Session.ID
+	expect("a spawn files its worker, making a new folder", shop, map[string][]string{"Checkout redesign": {a, b}, "Bug fixes": {c}, "Other repositories": {abroad, placed}, "Spikes": {spike}})
+	if status, err := d.call("POST", "/sessions", map[string]any{"projectId": shop, "kind": "orchestrator", "harness": "opencode", "mode": "chat", "folder": "Spikes"}, nil); err != nil || status != http.StatusBadRequest {
+		t.Fatalf("an orchestrator spawn took a folder: HTTP %d, %v", status, err)
+	}
 	d.mustAO(lead, shop, "folder", "delete", "Other repositories")
+	d.mustAO(lead, shop, "folder", "delete", "Spikes")
 
 	d.mustAO(a, shop, "folder", "add", "Bug fixes", a, b)
 	d.mustAO(a, shop, "folder", "remove", a)
@@ -163,6 +170,8 @@ func TestSessionFolders(t *testing.T) {
 	d.mustAO("", "", "folder", "create", "RESEARCH", "--project", standalone)
 	d.mustAO(solo2, "", "folder", "add", "Research", solo2)
 	expect("standalone sessions have folders of their own", standalone, map[string][]string{"Research": {solo, solo2}})
+	solo3 := spawn(t, d, map[string]any{"kind": "worker", "harness": "opencode", "mode": "chat", "prompt": "Wait.", "folder": "research"}).Session.ID
+	expect("a standalone spawn files in a standalone folder", standalone, map[string][]string{"Research": {solo, solo2, solo3}})
 	if out, err := d.ao(a, shop, "folder", "create", "Mine now", "--project", standalone); err == nil || !strings.Contains(out, "own project") {
 		t.Fatalf("a project's agent changed the standalone folders: %v\n%s", err, out)
 	}
@@ -181,7 +190,7 @@ func TestSessionFolders(t *testing.T) {
 	d.stop()
 	d = startDaemon(t, dataDir)
 	expect("restart", shop, map[string][]string{"Checkout redesign": {}, "Bug fixes": {c}})
-	expect("restart", standalone, map[string][]string{"Research": {solo, solo2}})
+	expect("restart", standalone, map[string][]string{"Research": {solo, solo2, solo3}})
 	d.mustAO(a, shop, "folder", "delete", "Bug fixes")
 	expect("delete", shop, map[string][]string{"Checkout redesign": {}})
 	d.mustCall("GET", "/sessions/"+c, http.StatusOK, nil, nil)

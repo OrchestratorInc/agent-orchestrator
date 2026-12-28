@@ -433,6 +433,8 @@ export type UiState = {
 	newChatPageKey: number;
 	// Sends left to start their sessions in the background, shown on the new chat page of their host.
 	newChatBackgroundStarts: { id: string; hostKey: string; name: string }[];
+	// The session last shown (its sessionUiKey); the new chat page suggests its folder.
+	lastOpenSessionKey: string | null;
 	// The archive modal, open over whatever page is showing (the shell hosts
 	// it). Null while closed. Every entry point (the board's Archive button,
 	// a sidebar project's menu, Cmd+K) opens it here; none navigates.
@@ -916,6 +918,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newChatResetNonce: 0,
 	newChatPageKey: 0,
 	newChatBackgroundStarts: [],
+	lastOpenSessionKey: null,
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,
