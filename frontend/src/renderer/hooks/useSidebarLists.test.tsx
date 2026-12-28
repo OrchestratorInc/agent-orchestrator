@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "../lib/query-client";
 import { publishSavedRows, showsSavedProject, useSavedRowState } from "../lib/sidebar-snapshot";
-import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { RemoteHost } from "./useRemoteHosts";
 import { sessionFoldersQueryKey } from "./useSessionFolders";
 import { SIDEBAR_WAIT_MS, useSidebarLists } from "./useSidebarLists";
@@ -255,12 +255,12 @@ describe("useSidebarLists", () => {
 
 	it("saves a Scratchpad's archived sessions only when it lists no others", () => {
 		const archived = session("old", { isTerminated: true, latestMessage: "long text" } as Partial<WorkspaceSession>);
-		savedBy({ ...everything, workspaces: [project(STANDALONE_WORKSPACE_ID, [archived])] });
+		savedBy({ ...everything, workspaces: [project("agent", [{ ...archived, id: "old-agent" }], { kind: "cloud", standaloneAgent: true }), project(STANDALONE_WORKSPACE_ID, [archived], { kind: STANDALONE_PROJECT_KIND })] });
 		const { result, unmount } = open(nothing);
-		expect(result.current.workspaces[0].sessions.map((entry) => entry.id)).toEqual(["old"]);
+		expect(result.current.workspaces.flatMap((workspace) => workspace.sessions.map((entry) => entry.id))).toEqual(["old-agent", "old"]);
 		expect(stored()).not.toContain("long text");
 		unmount();
-		savedBy({ ...everything, workspaces: [project(STANDALONE_WORKSPACE_ID, [archived, session("solo")])] });
+		savedBy({ ...everything, workspaces: [project(STANDALONE_WORKSPACE_ID, [archived, session("solo")], { kind: STANDALONE_PROJECT_KIND })] });
 		expect(open(nothing).result.current.workspaces[0].sessions.map((entry) => entry.id)).toEqual(["solo"]);
 	});
 

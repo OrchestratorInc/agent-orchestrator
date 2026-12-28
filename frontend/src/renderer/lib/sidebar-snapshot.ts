@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import type { SavedFolders } from "../hooks/useSessionFolders";
-import { CLOUD_PROJECT_KIND, isOrchestratorSession, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, isOrchestratorSession, ownScratchpadWorkspaces, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { sessionUiKey } from "./hosts";
 import { isArchivedSession } from "./standalone-archive";
 
@@ -49,10 +49,11 @@ export function readSidebarSnapshot(scope: string): SidebarSnapshot | undefined 
 }
 
 function trimmed(workspaces: readonly WorkspaceSummary[]): WorkspaceSummary[] {
+	const scratchpad = new Set(ownScratchpadWorkspaces(workspaces));
 	return workspaces.map((workspace) => {
 		const listed = workspace.sessions.filter((session) => !isArchivedSession(session) || isOrchestratorSession(session));
 		// A Scratchpad with only archived sessions shows a row that counts them.
-		const kept = workspace.id === STANDALONE_WORKSPACE_ID && listed.length === 0
+		const kept = scratchpad.has(workspace) && listed.length === 0
 			? workspace.sessions.map((session) => ({ ...session, prs: [], latestMessage: undefined }))
 			: listed;
 		return { ...workspace, sessions: kept.map(({ artifactFiles: _artifacts, provisionSteps: _steps, ...session }) => session) };
