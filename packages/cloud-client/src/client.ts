@@ -394,10 +394,16 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/sign-ins`), { signal: options.signal });
   }
 
-  /** Deletes one saved sign-in, or all of the caller's in the project without an id, and takes them off their running sessions. */
-  deleteSavedSignIns(orgId: string, projectId: string, savedSignInId?: string, options: RequestOptions = {}): Promise<SavedSignInList> {
-    const one = savedSignInId === undefined ? "" : `/${encodeURIComponent(savedSignInId)}`;
-    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/sign-ins${one}`), {
+  /** Deletes one of the caller's saved sign-ins and takes it off their running sessions. */
+  deleteSavedSignIn(orgId: string, projectId: string, savedSignInId: string, options: RequestOptions = {}): Promise<SavedSignInList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/sign-ins/${encodeURIComponent(savedSignInId)}`), {
+      method: "DELETE", signal: options.signal,
+    });
+  }
+
+  /** Deletes all the sign-ins the caller saved in the project and takes them off their running sessions. */
+  deleteSavedSignIns(orgId: string, projectId: string, options: RequestOptions = {}): Promise<SavedSignInList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/sign-ins`), {
       method: "DELETE", signal: options.signal,
     });
   }

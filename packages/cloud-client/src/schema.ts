@@ -3701,7 +3701,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Close the private window and keep nothing from it, in state checking too: the agent does not get the sign-in. The request goes back to state asked, so the person can still sign in later. */
+        /** @description Close the private window and keep nothing from it, in state checking too: the agent does not get the sign-in. The request goes back to state asked, so the person can still sign in later. Once the state is loading it is too late: the sign-in is returned unchanged. */
         post: operations["closeSessionSignIn"];
         delete?: never;
         options?: never;
@@ -11211,7 +11211,7 @@ export interface components {
             mergeRequestsVersion?: string;
             /** @description Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none. */
             repositoryRequestsVersion?: string;
-            /** @description Changes whenever one of the session's sign-ins does (listSessionSignIns), so a client re-reads them at once. Sent only to the person who started the session. Absent while it has none. */
+            /** @description Changes whenever one of the session's sign-ins does (listSessionSignIns), so a client re-reads them at once. Sent only to the person who started the session. Absent while it has none, and when saved-sign-ins is not offered. */
             signInsVersion?: string;
             /**
              * Format: uuid

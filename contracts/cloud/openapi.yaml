@@ -7617,7 +7617,8 @@ paths:
       description: >-
         Close the private window and keep nothing from it, in state checking
         too: the agent does not get the sign-in. The request goes back to state
-        asked, so the person can still sign in later.
+        asked, so the person can still sign in later. Once the state is
+        loading it is too late: the sign-in is returned unchanged.
       responses:
         "200":
           description: The sign-in.
@@ -23748,7 +23749,7 @@ components:
           description: Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none.
         signInsVersion:
           type: string
-          description: Changes whenever one of the session's sign-ins does (listSessionSignIns), so a client re-reads them at once. Sent only to the person who started the session. Absent while it has none.
+          description: Changes whenever one of the session's sign-ins does (listSessionSignIns), so a client re-reads them at once. Sent only to the person who started the session. Absent while it has none, and when saved-sign-ins is not offered.
         you:
           type: string
           format: uuid
