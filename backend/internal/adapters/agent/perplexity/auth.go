@@ -18,12 +18,16 @@ var accountStatusArgs = []string{"account", "status", "--json"}
 
 // AuthStatus asks Perplexity's service whether this device is signed in.
 func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) {
-	status, _, _, err := p.AuthStatusWithDiagnostics(ctx)
+	status, _, _, err := p.authStatus(ctx, false)
 	return status, err
 }
 
 // AuthStatusWithDiagnostics reports the account and the check that produced the verdict.
 func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuthStatus, domain.AgentAccountIdentity, []domain.AgentAuthDiagnostic, error) {
+	return p.authStatus(ctx, true)
+}
+
+func (p *Plugin) authStatus(ctx context.Context, readUsage bool) (ports.AgentAuthStatus, domain.AgentAccountIdentity, []domain.AgentAuthDiagnostic, error) {
 	binary, err := p.ResolveBinary(ctx)
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, domain.AgentAccountIdentity{}, nil, err
@@ -31,7 +35,11 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 	usageCtx, cancelUsage := context.WithTimeout(ctx, 8*time.Second)
 	defer cancelUsage()
 	usage := make(chan string, 1)
-	go func() { usage <- accountUsage(usageCtx, binary) }()
+	if readUsage {
+		go func() { usage <- accountUsage(usageCtx, binary) }()
+	} else {
+		usage <- ""
+	}
 	var identity domain.AgentAccountIdentity
 	status, steps, err := authprobe.CLIStatusWithDiagnostics(ctx, binary, [][]string{accountStatusArgs}, 15*time.Second, func(output []byte) (ports.AgentAuthStatus, bool) {
 		status, account := parseAccountStatus(output)

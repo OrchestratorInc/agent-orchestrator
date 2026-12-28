@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -241,6 +242,24 @@ func TestAuthStatus(t *testing.T) {
 	}
 	if status, identity, _, err := p.AuthStatusWithDiagnostics(context.Background()); err != nil || status != ports.AgentAuthStatusAuthorized || identity.Usage != "" {
 		t.Fatalf("a failed usage read changed the sign-in: %v %+v %v", status, identity, err)
+	}
+	if err := os.Rename(filepath.Join(dir, "usage-fails"), filepath.Join(dir, "usage-hangs")); err != nil {
+		t.Fatal(err)
+	}
+	hangCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if status, identity, _, err := p.AuthStatusWithDiagnostics(hangCtx); err != nil || status != ports.AgentAuthStatusAuthorized || identity.Usage != "" {
+		t.Fatalf("a hung usage read changed the sign-in: %v %+v %v", status, identity, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "usage-hangs")); err != nil {
+		t.Fatal(err)
+	}
+	usageReads := strings.Count(calls(t, dir), "computer usage")
+	if status, err := p.AuthStatus(context.Background()); err != nil || status != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("status only: %v %v", status, err)
+	}
+	if got := strings.Count(calls(t, dir), "computer usage"); got != usageReads {
+		t.Fatalf("AuthStatus read usage %d times, want 0", got-usageReads)
 	}
 	for state, want := range map[string]string{`{"state":"offline"}`: "perplexity_not_connected", `{"state":"connected"}`: "perplexity_connected", `{"state":"connecting"}`: "", "broken": ""} {
 		if err := os.WriteFile(filepath.Join(dir, "device-state"), []byte(state), 0o600); err != nil {
