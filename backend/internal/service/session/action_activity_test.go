@@ -440,6 +440,42 @@ func TestActionJoinsTheCallersRunningTurn(t *testing.T) {
 	}
 }
 
+// A PR the agent's command opened belongs to that command's turn, although the
+// claim runs in the background with no caller, and whether or not the SCM
+// observer attached the PR first. The agent claiming its own PR adds no row.
+func TestCreatedPRJoinsTheTurnThatOpenedIt(t *testing.T) {
+	const prURL = "https://github.com/acme/repo/pull/7"
+	for _, attached := range []bool{false, true} {
+		_, st, _ := actionFixture(t)
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer", RepoOriginURL: "https://github.com/acme/repo"}
+		rec := st.sessions["mer-1"]
+		rec.Kind, rec.Metadata.WorkspacePath = domain.KindWorker, "/ws/mer-1"
+		st.sessions["mer-1"] = rec
+		st.runningTurns = map[string][]string{"conv-mer": {"turn-1"}}
+		if attached {
+			st.pr["mer-1"] = domain.PRFacts{URL: prURL, Number: 7}
+		}
+		obs := ports.SCMObservation{Fetched: true, Provider: "github", Host: "github.com", Repo: "acme/repo", PR: ports.SCMPRObservation{URL: prURL, Number: 7}}
+		svc := NewWithDeps(Deps{Store: st, PRClaimer: &fakePRClaimer{}, SCM: fakeSCM{obs: obs}})
+		svc.runBackground = func(work func()) {
+			// The turn can end before the claim does.
+			st.runningTurns = nil
+			work()
+		}
+		svc.ClaimCreatedPRs("mer-1", []string{prURL})
+		if _, err := svc.ClaimPR(caller.With(context.Background(), "mer-1"), "mer-1", prURL, ClaimPROptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(st.activities) != 1 {
+			t.Fatalf("attached %v: activities = %+v, want one", attached, st.activities)
+		}
+		detail := decodeAction(t, st.activities[0])
+		if st.activities[0].TurnID != "turn-1" || detail.Action != actionPullRequestCreated || detail.Href != prURL || detail.PRNumber != 7 {
+			t.Fatalf("attached %v: turn = %q, detail = %+v", attached, st.activities[0].TurnID, detail)
+		}
+	}
+}
+
 // A routine's hidden worker is marked on its spawn, so the chat hides it by that flag, never by its name.
 func TestSpawnMarksARoutineWorker(t *testing.T) {
 	for _, tc := range []struct {

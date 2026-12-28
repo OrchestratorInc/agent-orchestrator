@@ -1,6 +1,7 @@
 import { appI18n } from "../../i18n/instance";
 import { isSessionLink } from "../../lib/session-links";
 import { isWebLink } from "../../lib/external-link-policy";
+import { canonicalPRUrl } from "../../lib/pr-display";
 import type { ActivityStatus, ConversationActivity, ConversationItem } from "../../types/conversation";
 import { aoKillShownBy, runsAOSpawn } from "./activity-step";
 
@@ -46,6 +47,32 @@ export function isAOActionName(value: string): value is AOActionName {
 export function aoActionName(activity: ConversationActivity): string {
 	const action = activity.detail?.action;
 	return typeof action === "string" ? action : "";
+}
+
+/** A pull request a turn opened or claimed, as the daemon recorded it. */
+export interface TurnPullRequest {
+	url: string;
+	number: number;
+	title: string;
+	action: "created" | "claimed";
+}
+
+/** The pull requests these items opened or claimed, each once. One both opened and claimed counts as opened. */
+export function turnPullRequests(items: readonly ConversationItem[]): TurnPullRequest[] {
+	const found = new Map<string, TurnPullRequest>();
+	for (const item of items) {
+		if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.status !== "completed") continue;
+		const name = aoActionName(item);
+		if (name !== "pull_request.created" && name !== "pull_request.claimed") continue;
+		const url = safeActionHref(item.detail?.href);
+		const number = item.detail?.prNumber;
+		if (!url || isSessionLink(url) || !number) continue;
+		const key = canonicalPRUrl(url) ?? url;
+		const action = name === "pull_request.created" ? "created" : "claimed";
+		if (found.has(key) && action === "claimed") continue;
+		found.set(key, { url, number, title: text(item.detail?.prTitle), action });
+	}
+	return [...found.values()];
 }
 
 export function summarizeAOActions(activities: ConversationActivity[]): string {

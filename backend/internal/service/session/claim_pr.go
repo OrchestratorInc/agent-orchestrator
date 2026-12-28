@@ -149,7 +149,11 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 		s.recordClaimed(ctx, id, pr, actionStatusForError(err), err)
 		return ClaimPRResult{}, err
 	}
-	s.recordClaimed(ctx, id, pr, domain.ActivityStatusCompleted, nil)
+	if opts.OpenedBySession {
+		s.recordCreated(ctx, id, pr)
+	} else {
+		s.recordClaimed(ctx, id, pr, domain.ActivityStatusCompleted, nil)
+	}
 	// The PR has changed hands: tell the previous owner now, so a later read
 	// failing doesn't leave it acting on a PR it no longer owns.
 	tookOver := outcome.PreviousOwner != "" && outcome.PreviousOwner != id
@@ -204,9 +208,15 @@ func (s *Service) ClaimCreatedPRs(id domain.SessionID, urls []string) {
 		return
 	}
 	urls = slices.Clone(urls)
+	parent := s.backgroundContext
+	if parent == nil {
+		parent = context.Background()
+	}
+	// Read now, while the command's turn still runs: the claim can outlast it.
+	parent = withActionTurn(parent, s.sessionRunningTurn(parent, id))
 	work := func() {
 		for _, prURL := range urls {
-			s.claimCreatedPR(id, prURL)
+			s.claimCreatedPR(parent, id, prURL)
 		}
 	}
 	if s.runBackground != nil {
@@ -234,23 +244,23 @@ func (s *Service) couldHaveOpened(ctx context.Context, rec domain.SessionRecord,
 	return err != nil || !identity.Human || strings.TrimSpace(identity.Login) == "" || identity.Authored(pr.Author)
 }
 
-func (s *Service) claimCreatedPR(id domain.SessionID, prURL string) {
+func (s *Service) claimCreatedPR(parent context.Context, id domain.SessionID, prURL string) {
 	// A chat command and an agent hook can report the same PR at once.
 	inFlight := string(id) + "\n" + prURL
 	if _, running := s.createdPRClaims.LoadOrStore(inFlight, struct{}{}); running {
 		return
 	}
 	defer s.createdPRClaims.Delete(inFlight)
-	parent := s.backgroundContext
-	if parent == nil {
-		parent = context.Background()
-	}
 	ctx, cancel := context.WithTimeout(parent, createdPRClaimTimeout)
 	defer cancel()
 	// Already on the session: the SCM observer found it by branch, or the
-	// agent claimed it itself. Claiming again would only rewrite its facts.
-	if owned, err := s.store.ListPRsBySession(ctx, id); err == nil && slices.ContainsFunc(owned, func(pr domain.PullRequest) bool { return pr.URL == prURL }) {
-		return
+	// agent claimed it itself. Claiming again would only rewrite its facts, but
+	// the chat still shows that this turn opened it.
+	if owned, err := s.store.ListPRsBySession(ctx, id); err == nil {
+		if at := slices.IndexFunc(owned, func(pr domain.PullRequest) bool { return pr.URL == prURL }); at >= 0 {
+			s.recordCreated(ctx, id, owned[at])
+			return
+		}
 	}
 	_, err := s.ClaimPR(ctx, id, prURL, ClaimPROptions{AllowTakeover: false, OpenedBySession: true})
 	for _, wait := range createdPRClaimRetryDelays {

@@ -730,6 +730,8 @@ type MarkdownLinkProps = {
 	/** Where a session link's hover card opens, and an extra line it shows. */
 	preview?: SessionLinkPreview;
 	sessionRoute?: string;
+	/** The children draw their own icon, so a web link adds no site icon. */
+	noFavicon?: boolean;
 };
 
 function MarkdownLink(props: MarkdownLinkProps) {
@@ -821,7 +823,7 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 	);
 }
 
-function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview, sessionRoute }: MarkdownLinkProps) {
+function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview, sessionRoute, noFavicon }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
 	const linkPreviews = useContext(LinkPreviews);
 	const userMessage = useContext(UserMessageChips);
@@ -949,7 +951,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				</FileChip>
 			) : (
 				<>
-					{href && linkPreviews && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
+					{href && linkPreviews && !noFavicon && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
 					<ChatImageLinkScope>
 						<InsideMarkdownLink.Provider value>
 							<InsideArtifactLink.Provider value={sessionLink && !placeLink && !isSessionLink(href!)}>{children}</InsideArtifactLink.Provider>
@@ -964,6 +966,11 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 /** Render one safe in-app session or artifact link using the surrounding ChatLinkProvider. */
 export function SessionLabelLink({ href, children, className, preview }: { href: string; children: ReactNode; className?: string; preview?: SessionLinkPreview }) {
 	return <MarkdownLink href={href} className={className} preview={preview}>{children}</MarkdownLink>;
+}
+
+/** A pull request link drawn as a card: it opens, previews and copies as one in the reply does. */
+export function PullRequestCardLink({ href, children, className }: { href: string; children: ReactNode; className: string }) {
+	return <MarkdownLink href={href} className={className} noFavicon>{children}</MarkdownLink>;
 }
 
 function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
