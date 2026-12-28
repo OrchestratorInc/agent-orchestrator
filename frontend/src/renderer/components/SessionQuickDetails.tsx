@@ -82,6 +82,7 @@ import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { QuickSessionControls } from "./SessionInspector";
 import { QuickAccountRow } from "./SessionQuickAccount";
+import { QuickRowSkeleton } from "./SessionQuickRowSkeleton";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
@@ -525,9 +526,14 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</Pressable>
 			) : null}
 
-			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves;
-			    a bot's card holds none, so its name sits right above its rows. */}
-			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} data-quick-details-connectors-slot="" /> : null}
+			{/* The chat fills the inner div once it has its connectors; until then the skeleton stands in for the row
+			    (styles.css hides it once the row is there). A bot's card holds no room: its chat may never fill the row. */}
+			{connectorsRef ? (
+				<div data-quick-details-connectors-slot="">
+					<div ref={connectorsRef} />
+					{heading ? null : <QuickRowSkeleton />}
+				</div>
+			) : null}
 
 			{/* Where it runs, and the moves to the other places */}
 			{!orchestrator ? <QuickMoveMenu session={!hostId || hostId === LOCAL_HOST || session.hostId === hostId ? session : { ...session, hostId }} /> : null}

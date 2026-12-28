@@ -101,7 +101,7 @@ function AuthorRow({ children, comment, viewer }: { children?: ReactNode; commen
 			<Avatar author={comment.author} name={name} self={comment.author?.id === viewer.userId} />
 			<span className="min-w-0 truncate font-semibold text-foreground">{name}</span>
 			<span className="shrink-0 text-muted-foreground tabular-nums">· {formatTimeTerse(comment.createdAt)}</span>
-			<span className="flex-1" />
+			<span className="-ml-1.5 flex-1" />
 			{children}
 		</div>
 	);

@@ -17089,6 +17089,9 @@ components:
           type: string
         sharedByName:
           type: string
+        sharedByAvatarUrl:
+          type: string
+          description: Profile photo from the sign-in provider. Omitted when unavailable.
         viaTeamId:
           type: string
           format: uuid
