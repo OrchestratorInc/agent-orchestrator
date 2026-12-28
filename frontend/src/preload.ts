@@ -334,6 +334,7 @@ const sideBySide = (() => {
 const api = {
 	wrapped: {
 		stats: () => ipcRenderer.invoke("wrapped:stats") as Promise<WrappedStats | null>,
+		prefetch: () => ipcRenderer.send("wrapped:prefetch"),
 	},
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,

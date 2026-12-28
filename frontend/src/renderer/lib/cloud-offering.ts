@@ -64,6 +64,7 @@ export const SERVICE_KEYS_FEATURE = "service-keys";
 export const SECRETS_FEATURE = "secrets";
 /** Offering feature of a control plane whose sessions ask their person to sign in on the Cloud Desktop, and can save that. */
 export const SAVED_SIGN_INS_FEATURE = "saved-sign-ins";
+export const COMMAND_RUNS_FEATURE = "session.commandRuns";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
  * and titles such a session from its prompt once it starts. Only then may a
