@@ -81,6 +81,8 @@ export function fromSessionChatSettings(shared: CloudSessionChatSettings | undef
 	};
 }
 
+const settingsText = (settings: CloudSessionChatSettings | undefined) => JSON.stringify(fromSessionChatSettings(settings));
+
 /** The composer's turn settings, as the session's owner-set settings. */
 export function toSessionChatSettings(settings: CloudTurnSettings): CloudSessionChatSettings {
 	return {
@@ -343,10 +345,11 @@ export function useCloudConversation(input: {
 	// History that loads just after a pick is older than it.
 	if (pickedHere.current && pickedJustNow()) pickedHere.current.sent = sentApproval;
 	// Settings held from before an agent switch may still be the old agent's, so they are read again.
-	const agentRef = useRef<{ key: string; harness?: string; before?: CloudSessionLive }>({ key: "" });
+	const agentRef = useRef<{ key: string; harness?: string; before?: CloudSessionLive; beforeSettings?: string }>({ key: "" });
 	if (agentRef.current.key !== `${orgId}/${sessionId}`) agentRef.current = { key: `${orgId}/${sessionId}`, harness };
 	else if (harness && agentRef.current.harness !== harness) {
-		agentRef.current = { ...agentRef.current, harness, before: agentRef.current.harness && canConfigure && Object.keys(live?.chatSettings ?? {}).length ? live : undefined };
+		const before = agentRef.current.harness && canConfigure && Object.keys(live?.chatSettings ?? {}).length ? live : undefined;
+		agentRef.current = { ...agentRef.current, harness, before, beforeSettings: before && settingsText(cloudSettings) };
 	}
 	const oldAgentLive = live !== undefined && agentRef.current.before === live;
 	useEffect(() => {
@@ -1108,7 +1111,9 @@ export function useCloudConversation(input: {
 			const now = liveRef.current;
 			if (cancelled || !now.live) return undefined;
 			const { kept, settings: { approvalMode } } = latest.current;
-			const saved = pending.approvalOnly && now.settings && Object.keys(now.settings).length ? now.settings : undefined;
+			// A late live state can hold the settings of the agent before a switch: never the ones to keep.
+			const oldAgents = agentRef.current.beforeSettings !== undefined && settingsText(now.settings) === agentRef.current.beforeSettings;
+			const saved = pending.approvalOnly && !oldAgents && now.settings && Object.keys(now.settings).length ? now.settings : undefined;
 			// Cloud's mode won over the pick, so nothing is left to save.
 			if (saved && !kept.unsavedApproval && saved.approvalMode === approvalMode) return { live: now.live, settings: saved };
 			const shared = saved ? { ...saved, ...(approvalMode ? { approvalMode } : {}) } : shareableRef.current({ ...pending.settings, approvalMode });

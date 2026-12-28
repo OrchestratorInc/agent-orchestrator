@@ -1709,7 +1709,9 @@ export function CloudSessionChatSurface({
 				const held = shown ? liveStateRef.current : undefined;
 				// The save before it got no answer: what Cloud holds is read again first.
 				if (!held?.live && unanswered(failed)) throw failed;
-				const saved = approvalOnly && !modelUnsavedRef.current.has(settingsKey) && held?.settings && Object.keys(held.settings).length > 0 ? held.settings : undefined;
+				// A late live state can hold the settings of the agent before a switch: never the ones to keep.
+				const oldAgents = shown && lastSettingsRef.current?.before.includes(sharedSettingsKey(held?.settings));
+				const saved = approvalOnly && !oldAgents && !modelUnsavedRef.current.has(settingsKey) && held?.settings && Object.keys(held.settings).length > 0 ? held.settings : undefined;
 				const { models: listed, pendingModel: pending } = shown ? listedModelsRef.current : listedAtPick;
 				const model = cloudCatalogModel(listed, next.model ?? pending) ?? listed.find((item) => item.default);
 				const leftOut = !saved && next.fastMode && !model?.supportsFast;
@@ -1993,6 +1995,7 @@ export function CloudSessionChatSurface({
 	const sentApproval = useMemo(() => lastSentApproval(eventsQuery.data, me), [eventsQuery.data, me]);
 	const approvalReadyRef = useRef<string>(undefined);
 	const { approvalMode: ownApproval, unsavedApproval } = ownSettings;
+	const unsavedApprovalText = JSON.stringify(unsavedApproval);
 	const savingMode = saving?.key === settingsKey ? saving.mode : undefined;
 	// The owner's mode follows them between devices: Cloud's, unless this
 	// window's pick is still on its way there.
@@ -2015,7 +2018,7 @@ export function CloudSessionChatSurface({
 		const { mode, unsaved } = settleCloudApproval(session.provider, pick, cloudMode, newest ? undefined : allowed(sentApproval), savingMode);
 		if (!mode || (mode === current.approvalMode && unsaved === current.unsavedApproval && mode === kept.approvalMode)) return;
 		keepApproval(mode, unsaved);
-	}, [baseUrl, cloudApproval, cloudOrgId, historyRead, live, keepApproval, liveCanConfigure, oldAgentLive, ownApproval, pickedJustNow, savingMode, sentApproval, session.id, session.provider, sessionApprovalModes, settingsKey, settingsLocked, unsavedApproval]);
+	}, [baseUrl, cloudApproval, cloudOrgId, historyRead, live, keepApproval, liveCanConfigure, oldAgentLive, ownApproval, pickedJustNow, savingMode, sentApproval, session.id, session.provider, sessionApprovalModes, settingsKey, settingsLocked, unsavedApprovalText]);
 	// The owner opening a session whose settings were never set makes their
 	// current choice the session's, once. A mode Cloud does not hold (its save
 	// failed, or an older app dropped it) is saved again until it does. The
@@ -2384,7 +2387,7 @@ export function CloudSessionChatSurface({
 			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel };
 			const turnModel = cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
-			const planned = (plan && (!lock.settingsLocked || lock.unrecognised)) || isPlan(selectedSettings);
+			const planned = (plan && (!shown || !lock.settingsLocked || lock.unrecognised)) || isPlan(selectedSettings);
 			const mode = planned ? "read-only" : !shown || lock.settingsLocked ? undefined : cloud.permissionMode;
 			const composerEpoch = !shown ? undefined : settingsRef.current.key === settingsKey ? leaseRef.current.epoch : ownEpoch;
 			const request = {

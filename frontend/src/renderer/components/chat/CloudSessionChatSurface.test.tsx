@@ -4340,6 +4340,27 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.chatProps.mock.lastCall?.[0].resumingAgent).toBe(false);
 	});
 
+	it.each([
+		["the person's own", {}],
+		["someone else's, locked for them", { createdByUserId: "user-other", shared: true }],
+	])("keeps Plan on a message held by a restore after another session opened: %s", async (_, access) => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:${session.provider}`, JSON.stringify({ executionMode: "plan" }));
+		onTestFinished(() => localStorage.removeItem(`cloud-chat-settings:org-1:${session.id}:${session.provider}`));
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		let finishRestore: (result: { status: "success" }) => void = () => {};
+		restoreSession.mockReset().mockReturnValueOnce(new Promise((resolve) => { finishRestore = resolve; }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const show = (shown: WorkspaceSession) => <QueryClientProvider client={queryClient}><CloudSessionChatSurface session={shown} /></QueryClientProvider>;
+		const view = render(show({ ...session, cloud: { orgId: "org-1" }, isTerminated: true, runtimeConnected: false }));
+		await waitFor(() => expect(cloudMocks.chatProps).toHaveBeenCalled());
+		const sent = cloudMocks.chatProps.mock.lastCall?.[0].onSend("only look", [], "message-1");
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].resumingAgent).toBe(true));
+		view.rerender(show({ ...session, id: "cloud-other", cloud: { orgId: "org-2", ...access } }));
+		await act(async () => { finishRestore({ status: "success" }); await sent; });
+		expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id, expect.objectContaining({ text: "only look", mode: "read-only" }), { idempotencyKey: "message-1" });
+	});
+
 	it("leaves restoring a session shared from another organization to its owner", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });

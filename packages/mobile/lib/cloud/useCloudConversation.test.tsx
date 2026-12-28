@@ -1757,6 +1757,20 @@ describe("the owner's permission mode across devices", () => {
 		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
+	it("saves a mode picked after a switch without the old agent's model a late live state still holds", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		await show(live({ model: "opus" }));
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "codex" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		await show(live({ model: "opus" }));
+		await act(async () => { await chat.chooseSettings({ approvalMode: "default" }); });
+		await settle();
+		expect(client.setSessionChatSettings.mock.calls).toEqual([["org", "s1", { approvalMode: "default" }]]);
+	});
+
 	it("reads Cloud's settings again after an agent switch, when the ones it holds are the old agent's", async () => {
 		const stored = keep();
 		const client = owner();

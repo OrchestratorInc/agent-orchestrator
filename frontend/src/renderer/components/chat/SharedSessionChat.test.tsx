@@ -705,6 +705,27 @@ describe("shared session chat", () => {
 		expect(mocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, saved);
 	});
 
+	it.each(["picked now", "saved again after a failed save"])("saves a permission mode %s without the old agent's model a late live state still holds", async (how) => {
+		const old = { model: "gemini-4-neon-high" };
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", ...(how === "picked now" ? {} : { approvalMode: "default", approvalModeChosen: true, unsavedApproval: { replaces: [] } }) }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.live = liveState({}, [me], true, "user-me", old, true);
+		const { queryClient, rerender } = renderSurface({ ...session, provider: "agy", cloud: { ...session.cloud, permissionMode: "trusted" } });
+		await waitFor(() => expect(mocks.listChatEvents).toHaveBeenCalled());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		act(() => { queryClient.setQueryData(["cloud-chat-events", "org-1", session.id], [
+			{ sessionId: session.id, sequence: 1, type: "chat.agent_switched", payload: { sourceHarness: "agy", targetHarness: "claude-code" }, createdAt: "2026-12-24T00:00:00Z" },
+		]); });
+		for (const late of [old, { ...old }]) {
+			mocks.live = liveState({}, [me], true, "user-me", late, true);
+			rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, provider: "claude-code", cloud: { ...session.cloud, permissionMode: "trusted" } }} /></QueryClientProvider>);
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		}
+		if (how === "picked now") act(() => (mocks.chatProps.mock.lastCall?.[0] as { onChooseSettings: (next: object, picked?: string) => void }).onChooseSettings({ model: "opus", approvalMode: "default" }, "approvalMode"));
+		await waitFor(() => expect(mocks.setSessionChatSettings).toHaveBeenCalled());
+		expect(mocks.setSessionChatSettings.mock.calls).toEqual([["org-1", session.id, { model: "opus", approvalMode: "default" }]]);
+	});
+
 	it("shares Fast mode only on a model the session lists with it, keeping the saved choice", async () => {
 		const key = `cloud-chat-settings:org-1:${session.id}:codex`;
 		localStorage.setItem(key, JSON.stringify({ model: "sonnet", fastMode: true }));
