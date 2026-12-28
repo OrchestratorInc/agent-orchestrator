@@ -4063,7 +4063,7 @@
 	"settings.codexPlugins.install": "설치",
 	"settings.codexPlugins.installing": "설치 중…",
 	"settings.codexPlugins.noMatches": "일치하는 플러그인 없음",
-	"settings.codexPlugins.more": "{{total}}개 중 {{shown}}개 표시. 검색해서 좁혀 보세요.",
+	"settings.codexPlugins.showMore": "더 보기",
 	"settings.codexPlugins.marketplaces": "마켓플레이스",
 	"settings.codexPlugins.marketplaceCounts": "플러그인 {{plugins}}개 · {{installed}}개 설치됨",
 	"settings.codexPlugins.updateAll": "모두 업데이트",

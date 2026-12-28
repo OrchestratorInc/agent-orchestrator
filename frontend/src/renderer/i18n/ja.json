@@ -4063,7 +4063,7 @@
 	"settings.codexPlugins.install": "インストール",
 	"settings.codexPlugins.installing": "インストール中…",
 	"settings.codexPlugins.noMatches": "一致するプラグインはありません",
-	"settings.codexPlugins.more": "{{total}} 件中 {{shown}} 件を表示。検索して絞り込めます。",
+	"settings.codexPlugins.showMore": "さらに表示",
 	"settings.codexPlugins.marketplaces": "マーケットプレイス",
 	"settings.codexPlugins.marketplaceCounts": "プラグイン {{plugins}} 件 · インストール済み {{installed}} 件",
 	"settings.codexPlugins.updateAll": "すべて更新",

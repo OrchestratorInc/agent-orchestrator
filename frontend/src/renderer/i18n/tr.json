@@ -2769,7 +2769,7 @@
 	"settings.codexPlugins.install": "Yükle",
 	"settings.codexPlugins.installing": "Yükleniyor…",
 	"settings.codexPlugins.noMatches": "Eşleşen eklenti yok",
-	"settings.codexPlugins.more": "{{total}} içinden {{shown}} gösteriliyor. Listeyi daraltmak için arayın.",
+	"settings.codexPlugins.showMore": "Daha fazla göster",
 	"settings.codexPlugins.marketplaces": "Pazar yerleri",
 	"settings.codexPlugins.marketplaceCounts": "{{plugins}} eklenti · {{installed}} yüklü",
 	"settings.codexPlugins.updateAll": "Tümünü güncelle",

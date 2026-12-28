@@ -2853,7 +2853,7 @@
 	"settings.codexPlugins.install": "Установить",
 	"settings.codexPlugins.installing": "Установка…",
 	"settings.codexPlugins.noMatches": "Подходящих плагинов нет",
-	"settings.codexPlugins.more": "Показано {{shown}} из {{total}}. Уточните поиск.",
+	"settings.codexPlugins.showMore": "Показать ещё",
 	"settings.codexPlugins.marketplaces": "Маркетплейсы",
 	"settings.codexPlugins.marketplaceCounts": "Плагинов: {{plugins}} · установлено: {{installed}}",
 	"settings.codexPlugins.updateAll": "Обновить все",

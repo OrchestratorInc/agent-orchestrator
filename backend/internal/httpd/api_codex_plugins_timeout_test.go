@@ -29,27 +29,27 @@ func (p *timeoutProbePlugins) record(ctx context.Context) {
 	p.budget <- time.Until(deadline)
 }
 
-func (p *timeoutProbePlugins) Overview(ctx context.Context, _ bool) (codexplugins.Overview, error) {
+func (p *timeoutProbePlugins) Overview(ctx context.Context) (codexplugins.Overview, error) {
 	p.record(ctx)
 	return codexplugins.Overview{}, nil
 }
 
-func (p *timeoutProbePlugins) Search(ctx context.Context, _, _ string, _ int) (codexplugins.SearchResult, error) {
+func (p *timeoutProbePlugins) Search(ctx context.Context, _, _ string, _ int) (ports.CodexPluginPage, error) {
 	p.record(ctx)
-	return codexplugins.SearchResult{}, nil
+	return ports.CodexPluginPage{}, nil
 }
 
-func (p *timeoutProbePlugins) Detail(ctx context.Context, _ string) (ports.CodexPluginDetail, error) {
+func (p *timeoutProbePlugins) Detail(ctx context.Context, _ codexplugins.PluginRef) (ports.CodexPluginDetail, error) {
 	p.record(ctx)
 	return ports.CodexPluginDetail{}, nil
 }
 
-func (p *timeoutProbePlugins) Install(ctx context.Context, _ string) ([]ports.CodexPluginApp, error) {
+func (p *timeoutProbePlugins) Install(ctx context.Context, _ codexplugins.PluginRef) ([]ports.CodexPluginApp, error) {
 	p.record(ctx)
 	return nil, nil
 }
 
-func (p *timeoutProbePlugins) Uninstall(ctx context.Context, _ string) error {
+func (p *timeoutProbePlugins) Uninstall(ctx context.Context, _ codexplugins.PluginRef) error {
 	p.record(ctx)
 	return nil
 }
@@ -69,9 +69,9 @@ func (p *timeoutProbePlugins) UpgradeMarketplaces(ctx context.Context, _ string)
 	return ports.CodexMarketplacesUpgraded{}, nil
 }
 
-// Codex reads OpenAI's whole catalog before an install and clones a Git
-// repository to add a marketplace. The ordinary REST deadline would cancel
-// both halfway, so the plugin routes get the service's own budget.
+// Codex downloads a plugin to install it and clones a Git repository to add a
+// marketplace. The ordinary REST deadline would cancel both halfway, so the
+// plugin routes get the service's own budget.
 func TestCodexPluginRoutesOutlastTheRESTBudget(t *testing.T) {
 	const restBudget = 250 * time.Millisecond
 	svc := &timeoutProbePlugins{budget: make(chan time.Duration, 1)}

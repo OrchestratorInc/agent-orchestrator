@@ -63,6 +63,8 @@ func (f *PluginFactory) OpenPlugins(ctx context.Context) (ports.CodexPluginClien
 	return client, nil
 }
 
+const methodPluginSearch = "plugin/search"
+
 type pluginClient struct {
 	conn  *conn
 	proc  *process
@@ -71,16 +73,51 @@ type pluginClient struct {
 
 var _ ports.CodexPluginClient = (*pluginClient)(nil)
 
-func (c *pluginClient) List(ctx context.Context, refetch bool) (ports.CodexPluginCatalog, error) {
-	params := map[string]any{}
-	if refetch {
-		params["forceRefetch"] = true
+func (c *pluginClient) Installed(ctx context.Context) (ports.CodexPluginCatalog, error) {
+	var resp codexproto.PluginInstalledResponse
+	if err := c.conn.request(ctx, codexproto.MethodPluginInstalled, map[string]any{}, &resp); err != nil {
+		return ports.CodexPluginCatalog{}, pluginError("plugin/installed", err)
 	}
+	return pluginCatalog(resp.Marketplaces, resp.MarketplaceLoadErrors), nil
+}
+
+func (c *pluginClient) LocalMarketplaces(ctx context.Context) (ports.CodexPluginCatalog, error) {
 	var resp codexproto.PluginListResponse
-	if err := c.conn.request(ctx, codexproto.MethodPluginList, params, &resp); err != nil {
+	if err := c.conn.request(ctx, codexproto.MethodPluginList, map[string]any{"marketplaceKinds": []string{"local"}}, &resp); err != nil {
 		return ports.CodexPluginCatalog{}, pluginError("plugin/list", err)
 	}
-	return pluginCatalog(resp.Marketplaces, resp.MarketplaceLoadErrors, resp.FeaturedPluginIds), nil
+	return pluginCatalog(resp.Marketplaces, resp.MarketplaceLoadErrors), nil
+}
+
+// pluginSearchResponse is hand-written: plugin/search arrived in Codex 0.147,
+// after the version codexproto is generated from.
+type pluginSearchResponse struct {
+	Data []struct {
+		Plugin          codexproto.PluginSummary `json:"plugin"`
+		MarketplaceName string                   `json:"marketplaceName"`
+		MarketplacePath *string                  `json:"marketplacePath"`
+	} `json:"data"`
+	NextCursor *string `json:"nextCursor"`
+}
+
+func (c *pluginClient) Search(ctx context.Context, query, cursor string, limit int) (ports.CodexPluginPage, error) {
+	params := map[string]any{"searchTerm": query, "limit": limit}
+	if cursor != "" {
+		params["cursor"] = cursor
+	}
+	var resp pluginSearchResponse
+	if err := c.conn.request(ctx, methodPluginSearch, params, &resp); err != nil {
+		var rpcErr *rpcError
+		if errors.As(err, &rpcErr) && strings.Contains(rpcErr.Message, "unknown variant `"+methodPluginSearch+"`") {
+			return ports.CodexPluginPage{}, &ports.CodexPluginRefusal{Message: "Searching plugins needs Codex 0.147 or newer. Update Codex, then try again."}
+		}
+		return ports.CodexPluginPage{}, pluginError(methodPluginSearch, err)
+	}
+	page := ports.CodexPluginPage{NextCursor: deref(resp.NextCursor), Plugins: make([]ports.CodexPlugin, 0, len(resp.Data))}
+	for _, found := range resp.Data {
+		page.Plugins = append(page.Plugins, pluginFromSummary(found.Plugin, found.MarketplaceName, deref(found.MarketplacePath)))
+	}
+	return page, nil
 }
 
 func (c *pluginClient) Read(ctx context.Context, ref ports.CodexPluginRef) (ports.CodexPluginDetail, error) {
@@ -195,8 +232,8 @@ func pluginRefParams(ref ports.CodexPluginRef) map[string]any {
 	return params
 }
 
-func pluginCatalog(marketplaces []codexproto.PluginMarketplaceEntry, loadErrors []codexproto.MarketplaceLoadErrorInfo, featured []string) ports.CodexPluginCatalog {
-	catalog := ports.CodexPluginCatalog{Featured: append([]string{}, featured...)}
+func pluginCatalog(marketplaces []codexproto.PluginMarketplaceEntry, loadErrors []codexproto.MarketplaceLoadErrorInfo) ports.CodexPluginCatalog {
+	var catalog ports.CodexPluginCatalog
 	for _, entry := range marketplaces {
 		path := ""
 		if entry.Path != nil {
@@ -224,7 +261,6 @@ func pluginFromSummary(summary codexproto.PluginSummary, marketplace, marketplac
 		RemoteID:        deref(summary.RemotePluginID),
 		Name:            summary.Name,
 		DisplayName:     summary.Name,
-		Keywords:        append([]string{}, summary.Keywords...),
 		Marketplace:     marketplace,
 		MarketplacePath: marketplacePath,
 		Installed:       summary.Installed,

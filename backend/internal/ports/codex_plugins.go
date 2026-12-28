@@ -36,7 +36,6 @@ type CodexPlugin struct {
 	ShortDescription string
 	Developer        string
 	Category         string
-	Keywords         []string
 	WebsiteURL       string
 	Marketplace      string
 	MarketplacePath  string
@@ -64,10 +63,15 @@ type CodexMarketplace struct {
 // CodexPluginCatalog is what Codex lists across its marketplaces.
 type CodexPluginCatalog struct {
 	Marketplaces []CodexMarketplace
-	// Featured are plugin IDs OpenAI features, in its order.
-	Featured []string
 	// LoadErrors are marketplaces Codex could not read, one message each.
 	LoadErrors []string
+}
+
+// CodexPluginPage is one page of plugins matching a search. NextCursor asks for
+// the page after it and is empty on the last one.
+type CodexPluginPage struct {
+	Plugins    []CodexPlugin
+	NextCursor string
 }
 
 // CodexPluginDetail is one plugin with what it brings into Codex.
@@ -102,8 +106,13 @@ type CodexMarketplacesUpgraded struct {
 // CodexPluginClient manages Codex's plugins and marketplaces through Codex
 // itself, so AO installs exactly what the Codex CLI would.
 type CodexPluginClient interface {
-	// List reads every marketplace, OpenAI's remote catalog included.
-	List(ctx context.Context, refetch bool) (CodexPluginCatalog, error)
+	// Installed reads the installed plugins, grouped by marketplace.
+	Installed(ctx context.Context) (CodexPluginCatalog, error)
+	// LocalMarketplaces reads the marketplaces on this computer, without
+	// OpenAI's remote catalog.
+	LocalMarketplaces(ctx context.Context) (CodexPluginCatalog, error)
+	// Search finds plugins in every marketplace, OpenAI's remote catalog included.
+	Search(ctx context.Context, query, cursor string, limit int) (CodexPluginPage, error)
 	Read(ctx context.Context, ref CodexPluginRef) (CodexPluginDetail, error)
 	// Install installs a plugin and names the apps that still need a sign-in.
 	Install(ctx context.Context, ref CodexPluginRef) ([]CodexPluginApp, error)

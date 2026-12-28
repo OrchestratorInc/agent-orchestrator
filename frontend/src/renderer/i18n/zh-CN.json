@@ -4113,7 +4113,7 @@
 	"settings.codexPlugins.install": "安装",
 	"settings.codexPlugins.installing": "正在安装…",
 	"settings.codexPlugins.noMatches": "没有匹配的插件",
-	"settings.codexPlugins.more": "显示 {{total}} 个中的 {{shown}} 个。搜索以缩小范围。",
+	"settings.codexPlugins.showMore": "显示更多",
 	"settings.codexPlugins.marketplaces": "插件市场",
 	"settings.codexPlugins.marketplaceCounts": "{{plugins}} 个插件 · 已安装 {{installed}} 个",
 	"settings.codexPlugins.updateAll": "全部更新",
