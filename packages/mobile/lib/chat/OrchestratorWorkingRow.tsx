@@ -15,10 +15,11 @@ const FACE = 28;
  * what it is doing in a few plain words. One line for the whole turn, so new
  * words replace the old ones without moving the chat.
  */
-export function OrchestratorWorkingRow({ text, resting = false }: { text: string; resting?: boolean }) {
+export function OrchestratorWorkingRow({ text, resting: atRest = false }: { text: string; resting?: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const { face } = useOrchestratorChat();
+	const { face, resting: machineAway = false } = useOrchestratorChat();
+	const resting = atRest || machineAway;
 	const seen = useScreenActive();
 	const foreground = useForeground();
 	return (

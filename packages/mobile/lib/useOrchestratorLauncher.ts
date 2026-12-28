@@ -30,7 +30,7 @@ function rowHostId(row: OrchestratorProjectRow, fallback?: string): string {
  */
 export function useOrchestratorLauncher() {
 	const router = useRouter();
-	const { currentHostId, configForHost, refreshHost, launchConductor, waitForConnection } = useApp();
+	const { currentHostId, configForHost, refreshHost, launchConductor, actionConfig } = useApp();
 	const issues = useMachineIssues();
 	const [busyProjects, setBusyProjects] = useState<ReadonlySet<string>>(() => new Set());
 	// A ref as well as state: state is a render behind, and a fast double tap must
@@ -119,7 +119,7 @@ export function useOrchestratorLauncher() {
 		let fallBack = false;
 		try {
 			// A machine that is reconnecting is waited for.
-			const backend = isCloudHost(hostId) ? cloudBackend! : machineOrchestrators(target ??= await waitForConnection(hostId));
+			const backend = isCloudHost(hostId) ? cloudBackend! : machineOrchestrators(target = await actionConfig(hostId));
 			const giveUpAt = Date.now() + ENSURE_CHAT_GIVE_UP_MS;
 			for (;;) {
 				const step = ensureChatStep(await backend.ensureChat(row.project.id));
@@ -158,7 +158,7 @@ export function useOrchestratorLauncher() {
 			// Its agent cannot chat: it opens as the project's orchestrator always has.
 			if (fallBack) void runLaunch(row);
 		}
-	}, [cloudBackend, configForHost, openSession, refreshHost, router, runLaunch, setBusy, waitForConnection]);
+	}, [cloudBackend, configForHost, openSession, refreshHost, router, runLaunch, setBusy, actionConfig]);
 
 	/** Opens a running orchestrator, or starts or resumes one that is not. */
 	const openOrchestrator = useCallback((row: OrchestratorProjectRow) => {

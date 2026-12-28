@@ -1,5 +1,5 @@
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import type { DashboardSession } from "../../lib/api";
@@ -8,7 +8,7 @@ import { isCloudHost } from "../../lib/cloud/mapping";
 import { userFacingError } from "../../lib/connectionError";
 import { useExperiment } from "../../lib/experiments/store";
 import { useOrchestratorModes } from "../../lib/orchestratorMode";
-import { canManageCloudOrchestrator, machineOrchestrators, useCloudOrchestrators } from "../../lib/orchestrator/backend";
+import { canManageCloudOrchestrator, useCloudOrchestrators, waitingOrchestrators } from "../../lib/orchestrator/backend";
 import { waitForOrchestratorChat } from "../../lib/orchestrator/ensureChat";
 import { orchestratorPresentation } from "../../lib/orchestrator/identity";
 import { alertOpenFailure } from "../../lib/orchestrator/openFailure";
@@ -16,6 +16,7 @@ import { OrchestratorDetails } from "../../lib/orchestrator/OrchestratorDetails"
 import { ORCHESTRATOR_V2_EXPERIMENT } from "../../lib/orchestrator/useOrchestratorPresentation";
 import { useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
+import { useMachineIssues } from "../../lib/useMachineFreshness";
 import { EmptyState } from "../../lib/ui";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
@@ -26,7 +27,8 @@ export default function OrchestratorDetailsScreen() {
 	const router = useRouter();
 	const navigation = useNavigation();
 	const { projectId, hostId } = useLocalSearchParams<{ projectId: string; hostId?: string }>();
-	const { hostStates, cloud, launchConductor, refreshHost } = useApp();
+	const { hostStates, cloud, launchConductor, refreshHost, actionConfig } = useApp();
+	const issue = useMachineIssues().get(hostId ?? "");
 	const { org, projects: cloudProjects, refreshProjects } = useCloud();
 	const cloudBackend = useCloudOrchestrators();
 	const inCloud = isCloudHost(hostId);
@@ -34,8 +36,13 @@ export default function OrchestratorDetailsScreen() {
 	const on = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
 	const machine = inCloud ? undefined : hostStates.find((item) => item.hostId === hostId);
 	const host = inCloud ? cloud ?? undefined : machine;
-	const config = machine?.config ?? undefined;
-	const backend = useMemo(() => (inCloud ? cloudBackend : config ? machineOrchestrators(config) : undefined), [cloudBackend, config, inCloud]);
+	// A machine that drops has no route, but its page stays, with what was typed in it.
+	const lastConfig = useRef(machine?.config);
+	lastConfig.current = machine?.config ?? lastConfig.current;
+	const latestActionConfig = useRef(actionConfig);
+	latestActionConfig.current = actionConfig;
+	const connect = useMemo(() => (inCloud || !hostId ? undefined : () => latestActionConfig.current(hostId)), [hostId, inCloud]);
+	const backend = useMemo(() => (connect ? waitingOrchestrators(connect) : cloudBackend), [cloudBackend, connect]);
 	const project = host?.projects.find((item) => item.id === projectId);
 	const presentation = project && host ? orchestratorPresentation(on ? modeOf(host.hostId) : "v1", project.name, project.identity) : undefined;
 	const link = host?.orchestrators.find((item) => item.projectId === projectId && !item.isTerminal);
@@ -77,7 +84,12 @@ export default function OrchestratorDetailsScreen() {
 				<OrchestratorDetails
 					key={`${host.hostId}/${projectId}`}
 					backend={backend}
-					config={config}
+					config={lastConfig.current ?? undefined}
+					connect={connect}
+					hostId={host.hostId}
+					issue={issue}
+					chatOpens={link?.mode === "chat"}
+					opening={opening}
 					projectId={projectId}
 					presentation={presentation}
 					machineName={inCloud ? "Cloud" : host.name}
@@ -85,6 +97,7 @@ export default function OrchestratorDetailsScreen() {
 					workers={workers}
 					readOnly={inCloud && !canManageCloudOrchestrator(cloudProjects.find((item) => item.id === projectId), org?.role)}
 					onSaved={() => void (inCloud ? refreshProjects() : refreshHost(host.hostId))}
+					onRetry={() => refreshHost(host.hostId)}
 					onOpenChat={() => void openChat()}
 					onOpenWorker={openWorker}
 				/>

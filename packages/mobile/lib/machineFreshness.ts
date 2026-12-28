@@ -176,7 +176,7 @@ export type MachineIssue = {
 };
 
 /** Whether actions that need the machine can't run now. While it reconnects they wait for it instead. */
-export function machineBlocks(issue: MachineIssue | null | undefined): boolean {
+export function machineBlocks(issue: Pick<MachineIssue, "kind"> | null | undefined): boolean {
 	return issue ? issue.kind !== "reconnecting" : false;
 }
 

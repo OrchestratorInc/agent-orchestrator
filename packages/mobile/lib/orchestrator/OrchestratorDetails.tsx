@@ -1,7 +1,7 @@
 // A V2 orchestrator's details, as desktop's orchestrator panel: its face and
 // look, its name, its objective, its routines, the workers it started and the
 // repos they work in. Each change saves to the machine at once.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { botLookToken, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
@@ -9,6 +9,8 @@ import type { DashboardSession, ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
+import { ListAge } from "../ListAge";
+import { machineBlocks, type MachineIssue } from "../machineFreshness";
 import { statusVisual, type Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
@@ -24,10 +26,15 @@ import { OrchestratorRoutines } from "./OrchestratorRoutines";
 
 type Shown = Extract<OrchestratorPresentation, { kind: "orchestrator" }>;
 
-export function OrchestratorDetails({ backend, config, projectId, presentation, machineName, projects, workers, readOnly = false, onSaved, onOpenChat, onOpenWorker }: {
+export function OrchestratorDetails({ backend, config, connect, hostId, issue, projectId, presentation, machineName, projects, workers, readOnly = false, chatOpens = true, opening = false, onSaved, onRetry, onOpenChat, onOpenWorker }: {
 	backend: OrchestratorBackend;
 	/** Its machine, whose folders can be added; none for Cloud. */
 	config?: ServerConfig;
+	/** Its machine's route for a change, waiting for one that dropped a moment ago; none for Cloud. */
+	connect?(): Promise<ServerConfig>;
+	hostId: string;
+	/** What stops its machine: nothing here can be changed until it answers. */
+	issue?: MachineIssue;
 	projectId: string;
 	presentation: Shown;
 	machineName: string;
@@ -37,8 +44,12 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 	workers: readonly DashboardSession[];
 	/** Someone else's: it can be talked to, with nothing here to change. */
 	readOnly?: boolean;
+	/** Its chat is there to open; otherwise its machine has to start it. */
+	chatOpens?: boolean;
+	opening?: boolean;
 	/** Saved: read the machine again so every face and name follows. */
 	onSaved(): void;
+	onRetry(): Promise<unknown>;
 	onOpenChat(): void;
 	onOpenWorker(session: DashboardSession): void;
 }) {
@@ -57,6 +68,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 	const [error, setError] = useState<string>();
 	const [saving, setSaving] = useState(false);
 	const [routinesRevision, setRoutinesRevision] = useState(0);
+	const blocked = machineBlocks(issue);
 
 	// The identity the machine stored, or null for a save it did not take; undefined when its answer names none.
 	const save = async (body: Parameters<OrchestratorBackend["saveIdentity"]>[1], undo: () => void): Promise<OrchestratorIdentity | undefined | null> => {
@@ -81,6 +93,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 		void save({ color: botLookToken(next.color, next.character) }, () => setLook(before));
 	};
 	const commitName = async () => {
+		if (blocked) return;
 		const trimmed = name.trim();
 		if (!trimmed || trimmed === savedName) {
 			setName(savedName);
@@ -88,6 +101,8 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 		}
 		if ((await save({ name: trimmed }, () => setName(savedName))) !== null) setSavedName(trimmed);
 	};
+	// A name typed as the machine dropped is saved once it is back.
+	useEffect(() => { if (!blocked) void commitName(); }, [blocked]);
 	const objectiveText = objective.trim();
 	const objectiveChanged = objectiveText !== savedObjective.trim();
 	const rulesChanged = objectiveText !== "" && rules.trim() !== savedRules.trim();
@@ -130,7 +145,8 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 				<Pressable
 					testID="details-face"
 					accessibilityRole={readOnly ? "image" : "button"}
-					disabled={readOnly}
+					accessibilityState={{ disabled: !readOnly && blocked }}
+					disabled={readOnly || blocked}
 					accessibilityLabel={`Look: ${CHARACTER_NAMES[look.character]}, ${COLOR_NAMES[look.color]}`}
 					accessibilityHint={readOnly ? undefined : picking ? "Hides the looks" : "Shows the looks"}
 					onPress={() => setPicking((open) => !open)}
@@ -146,15 +162,18 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 					onBlur={() => void commitName()}
 					returnKeyType="done"
 					maxLength={64}
-					editable={!saving && !readOnly}
+					editable={!saving && !readOnly && !blocked}
 					{...textSelectionColors(t)}
 					style={styles.name}
 				/>
-				<Text style={styles.machine}>{machineName}</Text>
+				<View style={styles.machineLine}>
+					<Text style={styles.machine} numberOfLines={1}>{machineName}</Text>
+					{issue ? <ListAge hostId={hostId} onRetry={onRetry} /> : null}
+				</View>
 			</View>
-			{picking ? <LookPicker color={look.color} character={look.character} onChange={changeLook} disabled={saving} /> : null}
+			{picking ? <LookPicker color={look.color} character={look.character} onChange={changeLook} disabled={saving || blocked} /> : null}
 			{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-			<Button title="Open chat" onPress={onOpenChat} />
+			<Button title="Open chat" loading={opening} disabled={blocked && !chatOpens} onPress={onOpenChat} />
 
 			<Text style={styles.section}>Objective</Text>
 			<TextInput
@@ -187,17 +206,17 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 				{objectiveChanged && !rulesChanged && savedObjective ? <Text style={styles.empty}>A new objective clears these rules, and it writes new ones.</Text> : null}
 				{rulesTooLong ? <Text accessibilityRole="alert" style={styles.error}>These rules are too long. Keep them under 8 KB to save.</Text> : null}
 			</> : null}
-			{objectiveDirty ? <Button title="Save objective" variant="secondary" loading={saving} disabled={tooLong || rulesTooLong} onPress={() => void saveObjective()} /> : null}
-			{savedObjective && !objectiveDirty && !readOnly ? <Button title="Clear objective" variant="danger" disabled={saving} onPress={clearObjective} /> : null}
+			{objectiveDirty ? <Button title="Save objective" variant="secondary" loading={saving} disabled={tooLong || rulesTooLong || blocked} onPress={() => void saveObjective()} /> : null}
+			{savedObjective && !objectiveDirty && !readOnly ? <Button title="Clear objective" variant="danger" disabled={saving || blocked} onPress={clearObjective} /> : null}
 
-			<OrchestratorRoutines backend={backend} projectId={projectId} revision={routinesRevision} readOnly={readOnly} />
+			<OrchestratorRoutines backend={backend} projectId={projectId} revision={routinesRevision} issue={issue} readOnly={readOnly} />
 
 			<Text style={styles.section}>{workers.length ? `Workers · ${workers.length}` : "Workers"}</Text>
 			{workers.length === 0 ? <Text style={styles.empty}>None yet</Text> : null}
 			{workers.map((worker) => {
 				const visual = statusVisual(t, worker.status);
 				return (
-					<Pressable key={worker.id} testID={`details-worker-${worker.id}`} accessibilityRole="button" accessibilityLabel={`${worker.displayName || worker.id}. ${visual.label}`} onPress={() => onOpenWorker(worker)} style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
+					<Pressable key={worker.id} testID={`details-worker-${worker.id}`} accessibilityRole="button" accessibilityLabel={`${worker.displayName || worker.id}. ${visual.label}`} onPress={() => onOpenWorker(worker)} style={({ pressed }) => [styles.row, blocked && styles.lastKnown, pressed && styles.rowPressed]}>
 						<View style={[styles.dot, { backgroundColor: visual.color }]} />
 						<Text style={styles.rowTitle} numberOfLines={1}>{worker.displayName || worker.issueTitle || worker.id}</Text>
 						<Text style={styles.rowMeta} numberOfLines={1}>{visual.label}</Text>
@@ -205,7 +224,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 				);
 			})}
 
-			<OrchestratorRepos backend={backend} config={config} projectId={projectId} projects={projects} readOnly={readOnly} />
+			<OrchestratorRepos backend={backend} config={config} connect={connect} issue={issue} projectId={projectId} projects={projects} readOnly={readOnly} />
 		</KeyboardAwareScrollView>
 	);
 }
@@ -215,10 +234,12 @@ const makeStyles = (t: Theme) =>
 		page: { paddingHorizontal: gutter, paddingTop: space.md, paddingBottom: space.xxl, gap: space.md },
 		header: { alignItems: "center", gap: space.xs },
 		name: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.title2.fontSize, lineHeight: type.title2.lineHeight, textAlign: "center", minWidth: 160, paddingVertical: space.xs },
-		machine: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+		machineLine: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, minHeight: 26, maxWidth: "100%" },
+		machine: { flexShrink: 1, fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
 		section: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
 		objective: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, minHeight: 80, maxHeight: 220, padding: space.md, borderRadius: radius.md, backgroundColor: t.bgSurface, textAlignVertical: "top" },
 		row: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44, paddingHorizontal: space.md, borderRadius: radius.md, backgroundColor: t.bgSurface },
+		lastKnown: { opacity: 0.55 },
 		rowPressed: { backgroundColor: t.bgElevated },
 		dot: { width: 8, height: 8, borderRadius: 4 },
 		rowTitle: { flex: 1, fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },

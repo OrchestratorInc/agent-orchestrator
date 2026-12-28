@@ -241,6 +241,8 @@ type AppState = {
 	 * when that attempt settles without a route. See machineConnection.
 	 */
 	waitForConnection: (hostId?: string) => Promise<ServerConfig>;
+	/** The machine an action runs on: one that dropped a moment ago is waited for, one that is down fails at once. */
+	actionConfig: (hostId?: string) => Promise<ServerConfig>;
 	switchHost: (id: string) => Promise<void>;
 	refresh: () => Promise<void>;
 	refreshHost: (hostId: string) => Promise<void>;
@@ -397,6 +399,7 @@ export function HostScope({ hostId, children }: { hostId: string; children: Reac
 			getLastSyncAt: () => host?.lastSyncAt ?? 0,
 			refresh: () => app.refreshHost(hostId),
 			waitForConnection: () => app.waitForConnection(hostId),
+			actionConfig: (id) => app.actionConfig(id ?? hostId),
 			spawn: (opts) => app.spawn({ ...opts, hostId }),
 			launchConductor: (projectId, clean, mode) => app.launchConductor(projectId, clean, mode, hostId),
 			merge: (pr) => app.merge(pr, hostId),
@@ -445,6 +448,7 @@ function cloudScope(app: AppState): AppState {
 		getLastSyncAt: () => Date.now(),
 		refresh: () => app.refreshHost(CLOUD_HOST_ID),
 		waitForConnection: () => Promise.reject(new AoError("MACHINE_RECONNECTING", RECONNECTING_ACTION_COPY)),
+		actionConfig: (id) => id ? app.actionConfig(id) : Promise.reject(new AoError("MACHINE_RECONNECTING", RECONNECTING_ACTION_COPY)),
 		spawn: (opts) => app.spawn({ ...opts, hostId: CLOUD_HOST_ID }),
 		launchConductor: (projectId, clean, mode) => app.launchConductor(projectId, clean, mode, CLOUD_HOST_ID),
 		merge: (pr) => app.merge(pr, CLOUD_HOST_ID),
@@ -1691,10 +1695,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			if (answered) answerWaiters.resolve(host.hostId, answered);
 		}
 	}, [answerWaiters, configForHost, hostStates]);
-	/**
-	 * The machine an action runs on. One that dropped a moment ago is waited for
-	 * (HELD_WAIT_MS), so the action runs when it answers instead of failing.
-	 */
+	// Waits HELD_WAIT_MS at most.
 	const actionConfig = useCallback(async (hostId?: string): Promise<ServerConfig> => {
 		const id = hostId ?? selectedHostId;
 		const host = hostStatesRef.current.find((item) => item.hostId === id);
@@ -1905,6 +1906,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			getLastSyncAt,
 			getPrimaryLastSyncAt,
 			waitForConnection,
+			actionConfig,
 			reloadConfig,
 			switchHost,
 			refresh,
@@ -1957,6 +1959,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			phoneNetwork,
 			getLastSyncAt,
 			waitForConnection,
+			actionConfig,
 			reloadConfig,
 			switchHost,
 			refresh,

@@ -64,6 +64,25 @@ export function machineOrchestrators(config: ServerConfig): OrchestratorBackend 
 	};
 }
 
+/** A machine's, on the route `connect` finds for each call, so a machine that dropped a moment ago is waited for. */
+export function waitingOrchestrators(connect: () => Promise<ServerConfig>): OrchestratorBackend {
+	const on = async <T>(call: (backend: OrchestratorBackend) => Promise<T>) => call(machineOrchestrators(await connect()));
+	return {
+		cloud: false,
+		objectiveRules: true,
+		create: (input) => on((machine) => machine.create(input)),
+		refused: (cause) => cause instanceof ApiError && cause.status !== undefined && wasRefused(cause.status),
+		listProjects: () => on((machine) => machine.listProjects()),
+		saveIdentity: (projectId, body) => on((machine) => machine.saveIdentity(projectId, body)),
+		ensureChat: (projectId) => on((machine) => machine.ensureChat(projectId)),
+		listRepos: (projectId) => on((machine) => machine.listRepos(projectId)),
+		addRepo: (projectId, source) => on((machine) => machine.addRepo(projectId, source)),
+		removeRepo: (projectId, name) => on((machine) => machine.removeRepo(projectId, name)),
+		listRoutines: (projectId) => on((machine) => machine.listRoutines(projectId)),
+		setRoutinePaused: (projectId, routineId, paused) => on((machine) => machine.setRoutinePaused(projectId, routineId, paused)),
+	};
+}
+
 export type CloudOrchestratorDeps = {
 	client: CloudClient;
 	orgId: string;

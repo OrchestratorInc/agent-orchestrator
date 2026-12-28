@@ -61,7 +61,7 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 			<View style={[styles.body, machineBlocks(issue) && styles.lastKnown]}>
 				<View style={styles.line}>
 					<Text style={[styles.name, entry.unread && styles.strong]} numberOfLines={1}>{entry.name}</Text>
-					{machine ? <View style={styles.machineLine}><FreshnessDot tone={freshnessTone(freshness)} testID="orchestrator-row-freshness" /><Text style={styles.machine} numberOfLines={1}>{machine}</Text></View> : null}
+					{machine ? <View style={styles.machineLine}><Text style={styles.machine} numberOfLines={1}>{machine}</Text><FreshnessDot tone={freshnessTone(freshness)} testID="orchestrator-row-freshness" /></View> : null}
 					<View style={styles.trailing}>
 						{busy ? <Spinner size={iconSize.sm} testID="orchestrator-row-busy" />
 							: working ? <Text style={[styles.time, styles.working]}>Working</Text>
@@ -90,7 +90,8 @@ const makeStyles = (t: Theme) =>
 		line: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
 		name: { fontFamily: "DMSans_500Medium", flexShrink: 1, color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
 		strong: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
-		machineLine: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 2, minWidth: 0 },
+		// Reversed: the line sits on the first child's baseline, which must be the name's and not the dot's.
+		machineLine: { flexDirection: "row-reverse", alignItems: "center", gap: space.xs, flexShrink: 2, minWidth: 0 },
 		machine: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		trailing: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
 		time: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
