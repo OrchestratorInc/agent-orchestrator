@@ -564,3 +564,32 @@ func TestSweepRechecksActivityBeforeMoving(t *testing.T) {
 		})
 	}
 }
+
+func TestSweepProtectsRelativePackageProcess(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires process working directory lookup")
+	}
+	lab := newStorageLab(t)
+	script := filepath.Join("node_modules", "probe.sh")
+	mkfile(t, filepath.Join(lab.worktree, script), "read -r line\n")
+	svc := lab.service()
+	cmd := exec.CommandContext(t.Context(), "sh", script)
+	cmd.Dir = lab.worktree
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	swept := svc.sweepStorage(t.Context())
+	_ = input.Close()
+	_ = cmd.Wait()
+	if len(swept.Removed) != 0 || !exists(filepath.Join(lab.worktree, script)) {
+		t.Fatalf("removed packages in use: %v", swept.Removed)
+	}
+	running(t, "123 node "+lab.worktree+"0/node_modules/vite", nil)
+	if next := svc.sweepStorage(t.Context()); len(next.Removed) == 0 {
+		t.Fatal("a process in a sibling worktree blocked cleanup after the local process exited")
+	}
+}

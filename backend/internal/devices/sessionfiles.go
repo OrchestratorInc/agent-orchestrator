@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,8 +88,59 @@ var runningCommands = func(ctx context.Context) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, psTimeout)
 	defer cancel()
-	out, err := process.CommandContext(ctx, "ps", "-axww", "-o", "args=").Output()
+	out, err := process.CommandContext(ctx, "ps", "-axww", "-o", "pid=,args=").Output()
 	return string(out), err
+}
+
+func sweepCommands(ctx context.Context) (string, error) {
+	commands, err := runningCommands(ctx)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, psTimeout)
+	defer cancel()
+	var paths strings.Builder
+	paths.WriteString(commands)
+	for line := range strings.SplitSeq(commands, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		var cwd string
+		for _, arg := range fields[1:] {
+			output := strings.Contains(arg, "node_modules/") || strings.Contains(arg, "Pods/") ||
+				strings.Contains(arg, "build/") || strings.Contains(arg, ".cxx/")
+			if !output || filepath.IsAbs(arg) {
+				continue
+			}
+			if cwd == "" {
+				pid, err := strconv.Atoi(fields[0])
+				if err != nil {
+					return "", err
+				}
+				cwd, err = process.WorkingDir(ctx, pid)
+				if err != nil {
+					return "", err
+				}
+				paths.WriteString("\n" + cwd)
+			}
+			paths.WriteString("\n" + filepath.Join(cwd, arg))
+		}
+	}
+	return paths.String(), nil
+}
+
+func mentionsWorkspace(commands, path string) bool {
+	for {
+		_, rest, found := strings.Cut(commands, path)
+		if !found {
+			return false
+		}
+		if rest == "" || strings.IndexByte("/ \t\n\r'\"", rest[0]) >= 0 {
+			return true
+		}
+		commands = rest
+	}
 }
 
 // sessionFiles lists the session folders with something to delete, and whether
@@ -135,7 +187,7 @@ func (s *Service) sessionFolders(ctx context.Context, state *sweepState) ([]sess
 	var folders []sessionFolder
 	var commands string
 	if state != nil {
-		commands, err = runningCommands(ctx)
+		commands, err = sweepCommands(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -172,7 +224,7 @@ func (s *Service) sessionFolders(ctx context.Context, state *sweepState) ([]sess
 				}
 			}
 			ws.Busy = ws.Busy || (s.cfg.Mutating != nil && s.cfg.Mutating(ws.Session)) ||
-				slices.ContainsFunc(ids, func(path string) bool { return strings.Contains(commands, path) })
+				slices.ContainsFunc(ids, func(path string) bool { return mentionsWorkspace(commands, path) })
 		}
 		if ws.Busy {
 			busy = append(busy, ids...)
