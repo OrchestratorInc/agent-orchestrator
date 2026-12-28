@@ -24,6 +24,7 @@ type process struct {
 	// quickStop: the provider answered session/close or never exits on stdin
 	// closing, so a persistent host signals it without the stdin grace.
 	quickStop         atomic.Bool
+	initialLaunch     *Launch
 	shared            bool
 	reconnected       bool
 	browserCapability string

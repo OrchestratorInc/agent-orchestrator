@@ -11,7 +11,7 @@ import {
 } from "../../../shared/artifact-comments";
 
 
-export type CommentBridgeHandlers = {
+type CommentBridgeHandlers = {
 	onPick?: (anchor: BridgePickedAnchor) => void;
 	onMarker?: (path: string) => void;
 	/** Where the selected element is in the frame's viewport; path null when nothing is. */
@@ -20,7 +20,7 @@ export type CommentBridgeHandlers = {
 };
 
 /** A CSS colour resolved to rgb(), since the frame is another origin and can't read our variables. */
-function resolveColor(value: string): string {
+export function resolveColor(value: string): string {
 	const probe = document.createElement("span");
 	probe.style.color = value;
 	probe.style.display = "none";
@@ -44,6 +44,14 @@ export function noteBridgeTheme(): { accent: string; tint: string } {
 	return {
 		accent: resolveColor("var(--primary)"),
 		tint: resolveColor("color-mix(in srgb, var(--primary) 14%, transparent)"),
+	};
+}
+
+/** The colours of `LocalArtifactCommentMarks`' pins: primary at rest, accent while open. */
+export function notePinColors() {
+	return {
+		rest: { background: resolveColor("var(--primary)"), color: resolveColor("var(--primary-foreground)") },
+		open: { background: resolveColor("var(--color-brand-logo)"), color: resolveColor("var(--color-brand-logo-foreground)") },
 	};
 }
 

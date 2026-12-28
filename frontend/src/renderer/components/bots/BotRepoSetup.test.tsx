@@ -76,6 +76,28 @@ it("saves nothing when an add is cancelled during the folder's check", async () 
 	expect(save).not.toHaveBeenCalled();
 });
 
+it("saves the folders that are ready beside the repos there now, and reports the one that can't join", async () => {
+	checkRepo.mockReset().mockImplementation(async (path: string) => {
+		if (path === "/srv/nested") throw { code: "REPO_FOLDER_NESTED_REPOS", message: "It holds other repos." };
+		return { path, name: path, ready: true };
+	});
+	const save = vi.fn().mockResolvedValue(undefined);
+	const { result } = renderHook(() => useBotRepoAdd({ repos: [{ path: "/srv/api" }] } as unknown as BotView, save));
+	let failure: unknown;
+	await act(async () => {
+		await result.current.addFolders(["/srv/api", "/srv/web", "/srv/nested", "/srv/docs", "/srv/web"]).catch((error: unknown) => { failure = error; });
+	});
+	expect(save.mock.calls).toEqual([[["/srv/api", "/srv/web", "/srv/docs"]]]);
+	expect((failure as Error).message).toBe("/srv/nested: It holds other repos.");
+
+	// The only one left to save fails too: both lines still name their folder.
+	save.mockRejectedValue(new Error("Same origin as another repo."));
+	await act(async () => {
+		await result.current.addFolders(["/srv/web", "/srv/nested"]).catch((error: unknown) => { failure = error; });
+	});
+	expect((failure as Error).message).toBe("/srv/web: Same origin as another repo.\n/srv/nested: It holds other repos.");
+});
+
 describe("BotRepoSetupQueue", () => {
 	beforeEach(() => {
 		plans.mockReset();

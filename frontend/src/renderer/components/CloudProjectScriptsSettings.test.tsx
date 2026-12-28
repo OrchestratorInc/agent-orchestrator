@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { CloudProjectScriptsSettings } from "./ProjectScriptsSettings";
+import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
@@ -44,7 +45,7 @@ beforeEach(() => {
 
 function renderScripts(onSaveState?: (state: { phase: string; dirty?: boolean }) => void) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	return render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>);
+	return render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>, { wrapper: TooltipProvider });
 }
 
 it("edits a Cloud project's Setup and Cleanup and saves only the two lists", async () => {
@@ -112,7 +113,7 @@ it("reports unsaved edits as dirty without the autosave Saving state, and lists 
 	expect(screen.queryByText("Unsaved changes")).toBeNull();
 	await userEvent.click(screen.getByText("Variables you can use"));
 	expect(screen.getByText("$AO_SESSION_ID")).toBeInTheDocument();
-	expect(screen.getByText(/a unique ID for the session/)).toBeInTheDocument();
+	expect(screen.getByText(/a unique ID for the worker/)).toBeInTheDocument();
 	expect(screen.queryByText(/AO_SOURCE_TREE_PATH/)).toBeNull();
 	// The app is unselectable by default; the names are meant to be copied.
 	expect(screen.getByText("$AO_SESSION_ID").closest("dl")).toHaveClass("select-text");
@@ -336,7 +337,9 @@ it("edits a Freestyle project's setup snapshot where the control plane offers it
 it("keeps a stored rebuild interval that is not one of the offered ones until it is changed", async () => {
 	const { coder: _coder, ...withoutCoder } = stored;
 	mocks.features = ["setup-snapshots"];
-	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refreshIntervalMinutes: 45 } }) });
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { refreshIntervalMinutes: 45 } };
+	mocks.get.mockResolvedValue({ project: project(config) });
+	mocks.patch.mockImplementation((_org, _id, body) => Promise.resolve({ project: project({ ...config, ...body.config }) }));
 	renderScripts();
 	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "pnpm install" } });
 	fireEvent.submit(document.getElementById("project-settings-form")!);
@@ -358,7 +361,7 @@ it("adds the Snapshot tab once the offering includes setup snapshots, keeping un
 	const states: { phase: string; dirty?: boolean }[] = [];
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	const ui = () => <QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={(state) => states.push(state)} /></QueryClientProvider>;
-	const { rerender } = render(ui());
+	const { rerender } = render(ui(), { wrapper: TooltipProvider });
 	expect(await screen.findByLabelText("Step 1")).toHaveValue("npm ci");
 	expect(screen.queryByRole("tab", { name: "Snapshot" })).toBeNull();
 	fireEvent.change(screen.getByLabelText("Step 1"), { target: { value: "pnpm install" } });
@@ -397,7 +400,7 @@ it("stays saved when the offering adds snapshots while a save is on its way", as
 	const states: { phase: string; dirty?: boolean }[] = [];
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	const ui = () => <QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={(state) => states.push(state)} /></QueryClientProvider>;
-	const { rerender } = render(ui());
+	const { rerender } = render(ui(), { wrapper: TooltipProvider });
 	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "pnpm install" } });
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
@@ -412,7 +415,9 @@ it("stays saved when the offering adds snapshots while a save is on its way", as
 it("leaves snapshot settings out of a save that did not change them", async () => {
 	const { coder: _coder, ...withoutCoder } = stored;
 	mocks.features = ["setup-snapshots"];
-	mocks.get.mockResolvedValue({ project: project({ ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { enabled: true, services: [{ name: "db", command: "docker compose up db" }] } }) });
+	const config = { ...withoutCoder, sandboxProvider: "freestyle", setupSnapshot: { enabled: true, services: [{ name: "db", command: "docker compose up db" }] } };
+	mocks.get.mockResolvedValue({ project: project(config) });
+	mocks.patch.mockImplementation((_org, _id, body) => Promise.resolve({ project: project({ ...config, ...body.config }) }));
 	renderScripts();
 	fireEvent.change(await screen.findByLabelText("Step 1"), { target: { value: "pnpm install" } });
 	fireEvent.submit(document.getElementById("project-settings-form")!);
@@ -459,12 +464,12 @@ it("does not show a member the setup snapshot state an admin left in the cache",
 	mocks.status.mockResolvedValue({ state: "failed", failure: { failedAt: new Date().toISOString(), reason: "npm ERR! missing script: build", retryAfter: new Date(Date.now() + 3_600_000).toISOString() } });
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	const ui = () => <QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>;
-	const { unmount } = render(ui());
+	const { unmount } = render(ui(), { wrapper: TooltipProvider });
 	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
 	expect(await screen.findByText(/missing script: build/)).toBeInTheDocument();
 	unmount();
 	mocks.org = { id: "org-1", role: "member" };
-	render(ui());
+	render(ui(), { wrapper: TooltipProvider });
 	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
 	expect(screen.queryByText(/missing script: build/)).toBeNull();
 	expect(screen.queryByText(/The last build failed/)).toBeNull();
@@ -476,7 +481,7 @@ it("does not write back snapshot settings it did not change when the project was
 	const config = { ...withoutCoder, sandboxProvider: "freestyle", repos: [{ url: "https://github.com/acme/api" }] };
 	mocks.get.mockResolvedValue({ project: project({ ...config, setupSnapshot: { enabled: true, backgroundRepositories: true, refreshIntervalMinutes: 30 } }) });
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>);
+	render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>, { wrapper: TooltipProvider });
 	await userEvent.click(await screen.findByRole("tab", { name: "Snapshot" }));
 	expect(screen.getByRole("switch", { name: "Prepare other repositories in the background" })).toBeChecked();
 	// Another admin turned both off since the form opened.

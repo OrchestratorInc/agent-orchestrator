@@ -3,6 +3,8 @@ package github
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,7 +15,7 @@ import (
 
 const (
 	watchedPRFields      = `state headRefOid updatedAt viewerLatestReviewRequest{ id } commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:100){ ` + watchedContextFields + ` } } } } }`
-	watchedContextFields = `nodes{ __typename ... on CheckRun { ` + checkRunFields + ` } ... on StatusContext { context state } } pageInfo{ hasNextPage endCursor }`
+	watchedContextFields = `nodes{ __typename ... on CheckRun { ` + checkRunFields + ` } ... on StatusContext { id context state } } pageInfo{ hasNextPage endCursor }`
 	// A thread's last comment says who answered last, and its replyTo is the comment that started the thread. Reading
 	// only that keeps the cost at one point per PR.
 	watchedThreadFields = `reviewThreads(last:100){ totalCount pageInfo{ hasPreviousPage startCursor } nodes{ isResolved isOutdated comments(last:1){ nodes{ viewerDidAuthor replyTo{ viewerDidAuthor } } } } }`
@@ -166,26 +168,42 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 	if request, ok := pr["viewerLatestReviewRequest"].(map[string]any); ok {
 		out.ReviewRequestID, _ = request["id"].(string)
 	}
-	if statusRollup(pr) == nil {
+	roll := statusRollup(pr)
+	if roll == nil {
 		// GitHub has no rollup for a head commit without any status or check.
 		if commits, _ := pr["commits"].(map[string]any); len(nodes(commits["nodes"])) > 0 {
 			out.CI = ports.WatchedCINone
 		}
 		return out
 	}
-	// A check list with pages left unread cannot say CI finished, even with a failure among what was read.
-	if contexts := statusContexts(pr); contexts != nil && pageInfoHasMore(contexts) {
-		return out
-	}
-	switch ciSummaryFromGraphQL(pr) {
+	switch ciSummaryFromRollup(roll, true) {
 	case domain.CIPassing:
 		out.CI = ports.WatchedCIPassed
 	case domain.CIFailing:
-		out.CI = ports.WatchedCIFailed
+		out.CI, out.CIRun = ports.WatchedCIFailed, watchedCIRun(statusContexts(pr))
 	case domain.CIPending:
 		out.CI = ports.WatchedCIPending
 	}
 	return out
+}
+
+// watchedCIRun names the current failed checks. A rerun gives every check of its workflow a new ID.
+func watchedCIRun(contexts map[string]any) string {
+	var failed []string
+	for _, n := range latestCheckRuns(nodes(contexts["nodes"])) {
+		switch checkStatusFromGraphQL(n) {
+		case domain.PRCheckQueued, domain.PRCheckInProgress:
+			return ""
+		case domain.PRCheckFailed, domain.PRCheckCancelled:
+			id := str(n["id"])
+			if id == "" {
+				id = strconv.FormatInt(int64(num(n["databaseId"])), 10)
+			}
+			failed = append(failed, id)
+		}
+	}
+	slices.Sort(failed)
+	return strings.Join(failed, ",")
 }
 
 func watchedThreads(threads map[string]any) ports.WatchedThreads {

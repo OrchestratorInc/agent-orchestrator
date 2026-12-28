@@ -65,5 +65,3 @@ export function createResumeTimer(deps: { now: () => number; capture: (props: Re
 		},
 	};
 }
-
-export type ResumeTimer = ReturnType<typeof createResumeTimer>;

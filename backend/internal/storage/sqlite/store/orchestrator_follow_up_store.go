@@ -61,11 +61,22 @@ func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.Orchest
 		CreatedBySessionID: string(f.CreatedBySessionID), CreatedAt: f.CreatedAt.UTC(),
 		TargetKind: string(f.TargetKind), MatchEvent: string(f.MatchEvent), FireMode: string(f.FireMode),
 		PRSeen: f.PRSeen, RelatedRef: f.RelatedRef, MaxAttempts: int64(f.MaxAttempts),
+		RequestedBy: string(f.RequestedBy),
 	})
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, errors.Errorf("create follow-up %s: %w", f.ID, err)
 	}
 	return followUpFromGen(row), nil
+}
+
+// SetOrchestratorFollowUpFiredTurn records the orchestrator chat turn a follow-up's firing was delivered into.
+func (s *Store) SetOrchestratorFollowUpFiredTurn(ctx context.Context, id, turnID string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetOrchestratorFollowUpFiredTurn(ctx, gen.SetOrchestratorFollowUpFiredTurnParams{FiredTurnID: turnID, ID: id}); err != nil {
+		return errors.Errorf("record fired turn of follow-up %s: %w", id, err)
+	}
+	return nil
 }
 
 // GetOrchestratorFollowUp returns one follow-up.
@@ -86,7 +97,12 @@ func (s *Store) ListOrchestratorFollowUps(ctx context.Context, projectID domain.
 	if err != nil {
 		return nil, errors.Errorf("list follow-ups of %s: %w", projectID, err)
 	}
-	return followUpsFromGen(rows), nil
+	out := make([]domain.OrchestratorFollowUp, len(rows))
+	for i, row := range rows {
+		out[i] = followUpFromGen(row.OrchestratorFollowUp)
+		out[i].FiredTurnID = row.ReplyTurnID
+	}
+	return out, nil
 }
 
 // ListOpenOrchestratorWatches returns open event watches on a worker.
@@ -188,6 +204,7 @@ func followUpFromGen(r gen.OrchestratorFollowUp) domain.OrchestratorFollowUp {
 		TargetKind: domain.FollowUpTargetKind(r.TargetKind), MatchEvent: domain.FollowUpEvent(r.MatchEvent),
 		FireMode: domain.FollowUpFireMode(r.FireMode), RelatedRef: r.RelatedRef,
 		Attempts: int(r.Attempts), MaxAttempts: int(r.MaxAttempts), PRSeen: r.PRSeen, Outcome: r.Outcome,
+		CreatedTurnID: r.CreatedTurnID, FiredTurnID: r.FiredTurnID, RequestedBy: domain.FollowUpRequester(r.RequestedBy),
 	}
 }
 
@@ -260,11 +277,11 @@ func (s *Store) SetPRWatchSeen(ctx context.Context, id, seen string) error {
 	return nil
 }
 
-// MatchPRWatch makes an open PR watch due with what happened; the health loop then delivers it like any due follow-up.
-func (s *Store) MatchPRWatch(ctx context.Context, id, outcome string, at time.Time) (bool, error) {
+// MatchPRWatch makes an open PR watch due with what happened and what it saw; the health loop then delivers it like any due follow-up.
+func (s *Store) MatchPRWatch(ctx context.Context, id, outcome, seen string, at time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.MatchOrchestratorPRWatch(ctx, gen.MatchOrchestratorPRWatchParams{DueAt: nullTime(at.UTC()), Outcome: outcome, ID: id})
+	n, err := s.qw.MatchOrchestratorPRWatch(ctx, gen.MatchOrchestratorPRWatchParams{DueAt: nullTime(at.UTC()), Outcome: outcome, PRSeen: seen, ID: id})
 	if err != nil {
 		return false, errors.Errorf("match PR watch %s: %w", id, err)
 	}

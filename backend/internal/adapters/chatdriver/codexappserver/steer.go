@@ -116,14 +116,24 @@ func (c *conversation) Steer(
 }
 
 func steerInput(msg ports.ChatUserMessage) ([]codexproto.UserInput, error) {
-	if len(msg.Content) > 0 {
-		return nil, errors.Errorf("%w: %s", ports.ErrChatSteerContentUnsupported, msg.Content[0].Type)
+	input := make([]codexproto.UserInput, 0, 1+len(msg.Content))
+	if strings.TrimSpace(msg.Text) != "" {
+		input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeText, Text: &msg.Text})
 	}
-	if strings.TrimSpace(msg.Text) == "" {
+	for _, item := range msg.Content {
+		if item.Type != "image" {
+			return nil, errors.Errorf("%w: %s", ports.ErrChatSteerContentUnsupported, item.Type)
+		}
+		if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
+			return nil, errors.Errorf("%w: image requires data and image MIME type", ports.ErrChatSteerContentUnsupported)
+		}
+		url := "data:" + item.MIMEType + ";base64," + item.Data
+		input = append(input, codexproto.UserInput{Type: codexproto.UserInputTypeImage, URL: &url})
+	}
+	if len(input) == 0 {
 		return nil, errors.New("steer message has no content")
 	}
-	text := msg.Text
-	return []codexproto.UserInput{{Type: codexproto.UserInputTypeText, Text: &text}}, nil
+	return input, nil
 }
 
 // steerErrorData is the structured half of a steer refusal. app-server answers

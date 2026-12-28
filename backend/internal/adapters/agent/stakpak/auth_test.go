@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -266,8 +267,31 @@ func TestEnvironmentKeysAreNotSignedOut(t *testing.T) {
 		t.Fatalf("no credentials = %q, %v; want unauthorized", got, err)
 	}
 	t.Setenv("STAKPAK_API_KEY", "stakpak-key")
-	if got, err := authCheck(context.Background(), server.Client()); err != nil || got != ports.AgentAuthStatusConfigured {
+	envCtx, envEvidence := ports.WithAuthEvidence(context.Background())
+	if got, err := authCheck(envCtx, server.Client()); err != nil || got != ports.AgentAuthStatusConfigured {
 		t.Fatalf("STAKPAK_API_KEY only = %q, %v; want configured", got, err)
+	}
+	wantEnv := domain.EnvironmentSource("STAKPAK_API_KEY").WithMethod(domain.AgentAccountMethodAPIKey)
+	if got := envEvidence.Identity(); got != wantEnv {
+		t.Fatalf("STAKPAK_API_KEY evidence = %+v, want %+v", got, wantEnv)
+	}
+
+	inconclusiveHome := t.TempDir()
+	t.Setenv("HOME", inconclusiveHome)
+	t.Setenv("USERPROFILE", inconclusiveHome)
+	if err := os.MkdirAll(filepath.Join(inconclusiveHome, ".stakpak"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oauthConfig := "[profiles.default.providers.anthropic]\ntype = \"anthropic\"\nauth = { type = \"oauth\", access = \"tok\" }\n"
+	if err := os.WriteFile(filepath.Join(inconclusiveHome, ".stakpak", "config.toml"), []byte(oauthConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	incCtx, incEvidence := ports.WithAuthEvidence(context.Background())
+	if got, err := authCheck(incCtx, server.Client()); err != nil || got != ports.AgentAuthStatusConfigured {
+		t.Fatalf("inconclusive profile with STAKPAK_API_KEY = %q, %v; want configured", got, err)
+	}
+	if got := incEvidence.Identity(); got.SourceKind == domain.AgentCredentialSourceEnvironment {
+		t.Fatalf("inconclusive profile recorded environment evidence %+v, want none", got)
 	}
 }
 

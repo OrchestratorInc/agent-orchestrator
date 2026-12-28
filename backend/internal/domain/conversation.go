@@ -614,6 +614,10 @@ type ConversationTurn struct {
 	HandledByReviewID string `json:"handledByReviewId,omitempty"`
 	// ProviderTurnID correlates back to the provider's own turn. Opaque.
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	// Model and ReasoningEffort record what the turn was dispatched with so
+	// pending changes during active execution stay distinct from what is running.
+	Model           string `json:"model,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	// ProviderInputText identifies a combined native prompt during history replay.
 	// The public transcript continues to use the individual message rows.
 	ProviderInputText string `json:"-"`
@@ -759,6 +763,7 @@ type QueuedTurn struct {
 	SenderSessionID   string
 	SenderProjectID   string
 	SenderDisplayName string
+	SenderHost        SenderHost
 	// DeliveryContentJSON carries provider-neutral native prompt blocks through
 	// the durable queue. It is not rendered and never contains provider DTOs.
 	DeliveryContentJSON string
@@ -805,6 +810,18 @@ type TurnStart struct {
 // UserSent reports whether the user's own message started the turn.
 func (t TurnStart) UserSent() bool {
 	return UserSentMessage(t.Origin, t.SenderSessionID, t.AuthoredByUser)
+}
+
+// SteerHold is what a running turn does with the messages the user sent into it.
+type SteerHold struct {
+	// Untaken are the turns of the messages the agent has not read yet.
+	Untaken []string
+	// Joined reports a message of the user's that it has read.
+	Joined bool
+	// Tools are the tool calls it is waiting on now.
+	Tools []string
+	// Asking reports an open approval or question.
+	Asking bool
 }
 
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.
@@ -885,11 +902,19 @@ type ConversationMessage struct {
 	ProviderSwitchJSON string `json:"-"`
 	// Sender metadata is presentation data for automation-origin messages. The
 	// display name is intentionally a send-time snapshot; the session id is stable.
-	SenderSessionID   string    `json:"senderSessionId,omitempty"`
-	SenderProjectID   string    `json:"senderProjectId,omitempty"`
-	SenderDisplayName string    `json:"senderDisplayName,omitempty"`
-	CreatedAt         time.Time `json:"createdAt"`
-	UpdatedAt         time.Time `json:"updatedAt"`
+	SenderSessionID   string     `json:"senderSessionId,omitempty"`
+	SenderProjectID   string     `json:"senderProjectId,omitempty"`
+	SenderDisplayName string     `json:"senderDisplayName,omitempty"`
+	SenderHost        SenderHost `json:"senderHost,omitzero"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	UpdatedAt         time.Time  `json:"updatedAt"`
+}
+
+// SenderHost is a sender on another machine (ao send --host): its account host id and its session and project there.
+type SenderHost struct {
+	HostID    string `json:"hostId"`
+	SessionID string `json:"sessionId"`
+	ProjectID string `json:"projectId,omitempty"`
 }
 
 // AssistantDeltaResult holds the committed message metadata from appending an assistant delta.
@@ -974,6 +999,18 @@ var ErrNoConversation = errors.New("session has no conversation")
 // ErrNoQueuedTurn reports that nothing is waiting to be sent. Draining an empty
 // queue is the normal case, not an error.
 var ErrNoQueuedTurn = errors.New("no queued turn")
+
+// ErrQueuedTurnNotAvailable means the selected turn cannot be reserved: it is
+// absent from this conversation, no longer queued, or another promotion already
+// owns it. The caller must not contact the provider after this outcome.
+var ErrQueuedTurnNotAvailable = errors.New("queued turn is not available for promotion")
+
+// ErrInvalidQueuedTurnOrder means the requested queue order does not match the
+// current undispatched queue exactly.
+var ErrInvalidQueuedTurnOrder = errors.New("invalid queued turn order")
+
+// ErrQueuedEditDeliveryConflict refuses reuse of a key for a different mutation.
+var ErrQueuedEditDeliveryConflict = errors.New("queued edit delivery key reused")
 
 // ErrSessionNotProvisioning rejects a pre-controller turn after startup ended.
 var ErrSessionNotProvisioning = errors.New("session is not provisioning")

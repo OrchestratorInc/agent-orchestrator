@@ -3,7 +3,11 @@ package pi
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,6 +116,14 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		return ports.ReviewCommandSpec{}, errors.Errorf("prepare Pi reviewer manifest: %w", err)
 	}
 
+	hostDir, hostOK := agentpi.ConfigDirFor(inv.ProjectEnv["PI_CODING_AGENT_DIR"])
+	if !hostOK {
+		hostDir = ""
+	}
+	if err := seedHostConfig(ctx, reviewEnv.ConfigRoot, hostDir, hookutil.AtomicWriteFile); err != nil {
+		return ports.ReviewCommandSpec{}, errors.Errorf("seed Pi reviewer config: %w", err)
+	}
+
 	argv := []string{
 		binary,
 		"--no-builtin-tools",
@@ -133,10 +145,13 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		argv = append(argv, inv.Prompt)
 	}
 	envVars := reviewEnv.TUIEnvironment()
+	// Pi prefers PI_CODING_AGENT_DIR over HOME.
+	envVars["PI_CODING_AGENT_DIR"] = filepath.Join(reviewEnv.ConfigRoot, ".pi", "agent")
 	envVars["AO_PI_REVIEW_WORKSPACE"] = inv.WorkspacePath
 	envVars["AO_PI_REVIEW_PROMPT_ROOT"] = inv.TaskPromptRoot
 	envVars["AO_PI_REVIEW_SESSION"] = string(inv.WorkerSessionID)
 	envVars["AO_PI_REVIEW_MANIFEST_POINTER"] = manifestPointer
+	envVars["AO_PI_REVIEW_SIGN_INS"] = filepath.Join(reviewEnv.ConfigRoot, ".pi", signInsFilename)
 	return ports.ReviewCommandSpec{Argv: argv, Env: envVars}, nil
 }
 
@@ -193,3 +208,380 @@ func (*Reviewer) ReviewCancel(context.Context) (ports.ReviewCancelSpec, error) {
 const piPolicy = `Pi reviewer security policy
 
 You are running in Pi's interactive TUI with no built-in tools and no project or user resources. Use only the Orchestrator review tools supplied by the loaded Orchestrator extension. Use github_post_review instead of the task file's gh command, and use ao_review_submit instead of its ao CLI command. Those structured tools enforce the current review queue and do not provide arbitrary shell execution. Never ask for or attempt to enable other tools or resources.`
+
+// seedMarkerFilename records what seeding inherited from the host, so cleanup
+// removes only inherited entries and keeps reviewer-local logins and settings.
+const seedMarkerFilename = "ao-seeded.json"
+
+// signInsFilename lists the providers signed into from the reviewer itself. The
+// extension writes it, because Pi stores a refreshed inherited login and a new
+// login in the same form.
+const signInsFilename = "ao-sign-ins.json"
+
+const (
+	authFile     = "auth.json"
+	modelsFile   = "models.json"
+	settingsFile = "settings.json"
+)
+
+var defaultKeys = []string{"defaultProvider", "defaultModel"}
+
+// seedRecord maps inherited files and providers to a content hash and inherited
+// default keys to their value, so cleanup can tell inherited content from a
+// local replacement. OAuth holds the providers inherited as an OAuth login.
+type seedRecord struct {
+	Files     map[string]string `json:"files"`
+	Providers map[string]string `json:"providers"`
+	OAuth     map[string]bool   `json:"oauth,omitempty"`
+	Defaults  map[string]string `json:"defaults"`
+}
+
+// seedMarker is written with Pending before any copy and without it after, so
+// an interrupted seed never leaves a copy without a provenance record.
+type seedMarker struct {
+	seedRecord
+	Pending *pendingSeed `json:"pending,omitempty"`
+}
+
+type pendingSeed struct {
+	Before map[string]string `json:"before"`
+	Next   seedRecord        `json:"next"`
+}
+
+// settled returns the provenance of the files now in dir. A file that still has
+// its hash from before an interrupted seed was never replaced.
+func (m seedMarker) settled(dir string) (seedRecord, error) {
+	if m.Pending == nil {
+		return m.seedRecord, nil
+	}
+	rec := m.Pending.Next
+	for name, before := range m.Pending.Before {
+		cur, err := readOptional(filepath.Join(dir, name))
+		if err != nil {
+			return seedRecord{}, err
+		}
+		if optionalHash(cur) != before {
+			continue
+		}
+		switch name {
+		case authFile:
+			rec.Providers, rec.OAuth = m.Providers, m.OAuth
+		case modelsFile:
+			rec.Files = m.Files
+		case settingsFile:
+			rec.Defaults = m.Defaults
+		}
+	}
+	return rec, nil
+}
+
+func readOptional(path string) ([]byte, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // fixed filenames under the host or reviewer Pi dir
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
+}
+
+func optionalHash(data []byte) string {
+	if data == nil {
+		return ""
+	}
+	return contentHash(data)
+}
+
+func contentHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// seedHostConfig copies the host user's Pi logins (auth.json), custom provider
+// definitions (models.json) and default provider/model selection into the
+// isolated reviewer home, so Pi can authenticate and resolve custom providers
+// (#10825). Files are copied, never linked, so the reviewer cannot modify the
+// user's originals; settings, extensions and other resources are not carried
+// over. Inherited entries the host no longer has are removed again.
+func seedHostConfig(ctx context.Context, configRoot, hostDir string, write func(string, []byte, os.FileMode) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if hostDir == "" {
+		return nil
+	}
+	piDir := filepath.Join(configRoot, ".pi")
+	dstDir := filepath.Join(piDir, "agent")
+	if filepath.Clean(hostDir) == filepath.Clean(dstDir) {
+		return nil
+	}
+	for _, dir := range []string{piDir, dstDir} {
+		if err := ensureRealDir(ctx, dir); err != nil {
+			return err
+		}
+	}
+	markerPath := filepath.Join(piDir, seedMarkerFilename)
+	var marker seedMarker
+	raw, err := readOptional(markerPath)
+	if err != nil {
+		return err
+	}
+	if raw != nil {
+		if err := json.Unmarshal(raw, &marker); err != nil {
+			return errors.Errorf("parse %s: %w", seedMarkerFilename, err)
+		}
+	}
+	prev, err := marker.settled(dstDir)
+	if err != nil {
+		return err
+	}
+	signIns, err := syncSignIns(ctx, filepath.Join(piDir, signInsFilename), filepath.Join(dstDir, authFile), write)
+	if err != nil {
+		return err
+	}
+
+	next := seedRecord{Files: map[string]string{}, Providers: map[string]string{}, OAuth: map[string]bool{}, Defaults: map[string]string{}}
+	before := map[string]string{}
+	planned := map[string][]byte{}
+	for _, file := range []struct {
+		name string
+		plan func(cur []byte) ([]byte, error)
+	}{
+		{authFile, func([]byte) ([]byte, error) { return planAuth(ctx, hostDir, dstDir, signIns, prev, next) }},
+		{modelsFile, func(cur []byte) ([]byte, error) { return planModels(ctx, hostDir, cur, prev, next) }},
+		{settingsFile, func(cur []byte) ([]byte, error) { return planDefaultModel(ctx, hostDir, cur, prev, next) }},
+	} {
+		cur, err := readOptional(filepath.Join(dstDir, file.name))
+		if err != nil {
+			return err
+		}
+		want, err := file.plan(cur)
+		if err != nil {
+			return err
+		}
+		if optionalHash(want) != optionalHash(cur) {
+			before[file.name] = optionalHash(cur)
+			planned[file.name] = want
+		}
+	}
+
+	writeMarker := func(m seedMarker) error {
+		out, err := json.Marshal(m)
+		if err != nil {
+			return err
+		}
+		return write(markerPath, out, 0o600)
+	}
+	if len(planned) > 0 {
+		if err := writeMarker(seedMarker{seedRecord: prev, Pending: &pendingSeed{Before: before, Next: next}}); err != nil {
+			return err
+		}
+	}
+	for name, data := range planned {
+		dst := filepath.Join(dstDir, name)
+		if data == nil {
+			if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			continue
+		}
+		if err := write(dst, data, 0o600); err != nil {
+			return err
+		}
+	}
+	return writeMarker(seedMarker{seedRecord: next})
+}
+
+// syncSignIns returns the providers signed into from the reviewer. One that was
+// signed out again is forgotten, so a later host copy counts as inherited.
+func syncSignIns(ctx context.Context, path, authPath string, write func(string, []byte, os.FileMode) error) (map[string]json.RawMessage, error) {
+	signIns, err := readAuthEntries(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	local, err := readAuthEntries(ctx, authPath)
+	if err != nil {
+		return nil, err
+	}
+	recorded := len(signIns)
+	maps.DeleteFunc(signIns, func(name string, _ json.RawMessage) bool {
+		_, has := local[name]
+		return !has
+	})
+	if len(signIns) == recorded {
+		return signIns, nil
+	}
+	out, err := json.Marshal(signIns)
+	if err != nil {
+		return nil, err
+	}
+	return signIns, write(path, out, 0o600)
+}
+
+// planModels returns the reviewer's models.json: the host's file, or the
+// current one unless it is an inherited copy the host no longer has.
+func planModels(ctx context.Context, hostDir string, cur []byte, prev, next seedRecord) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	data, err := readOptional(filepath.Join(hostDir, modelsFile))
+	if err != nil {
+		return nil, err
+	}
+	if data != nil {
+		next.Files[modelsFile] = contentHash(data)
+		return data, nil
+	}
+	if want, ok := prev.Files[modelsFile]; ok && optionalHash(cur) == want {
+		return nil, nil
+	}
+	return cur, nil
+}
+
+// ensureRealDir creates path and refuses a symlink or non-directory, so a
+// linked .pi or agent component cannot redirect writes to the host profile.
+func ensureRealDir(ctx context.Context, path string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.Errorf("reviewer config path %s is not a real directory", path)
+	}
+	return nil
+}
+
+// planDefaultModel carries only string defaultProvider/defaultModel from the
+// host settings.json. Keys seeded earlier but no longer provided (including
+// when the host file is missing or malformed) are removed; other reviewer
+// settings are kept.
+func planDefaultModel(ctx context.Context, hostDir string, cur []byte, prev, next seedRecord) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	raw, err := readOptional(filepath.Join(hostDir, settingsFile))
+	if err != nil {
+		return nil, err
+	}
+	host := map[string]any{}
+	if raw != nil && json.Unmarshal(raw, &host) != nil {
+		host = map[string]any{}
+	}
+	dst := map[string]any{}
+	if cur != nil {
+		_ = json.Unmarshal(cur, &dst)
+	}
+	if dst == nil {
+		dst = map[string]any{}
+	}
+	changed := false
+	for _, key := range defaultKeys {
+		if v, ok := host[key].(string); ok && v != "" {
+			if have, isStr := dst[key].(string); !isStr || have != v {
+				dst[key] = v
+				changed = true
+			}
+			next.Defaults[key] = v
+		} else if want, inherited := prev.Defaults[key]; inherited {
+			if have, isStr := dst[key].(string); isStr && have == want {
+				delete(dst, key)
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return cur, nil
+	}
+	return json.Marshal(dst)
+}
+
+// planAuth merges the host's auth.json providers into the reviewer's own file.
+// A provider signed into from the reviewer stays the reviewer's; otherwise the
+// host's entry wins, and an inherited one goes when the host no longer has it.
+func planAuth(ctx context.Context, hostDir, dstDir string, signIns map[string]json.RawMessage, prev, next seedRecord) ([]byte, error) {
+	host, err := readAuthEntries(ctx, filepath.Join(hostDir, authFile))
+	if err != nil {
+		return nil, err
+	}
+	local, err := readAuthEntries(ctx, filepath.Join(dstDir, authFile))
+	if err != nil {
+		return nil, err
+	}
+	for name := range signIns {
+		delete(host, name)
+	}
+	for name, want := range prev.Providers {
+		_, still := host[name]
+		_, own := signIns[name]
+		if still || own {
+			continue
+		}
+		// An OAuth entry Pi refreshed in the reviewer copy is still the
+		// inherited login, so it goes when the host logs out.
+		if cur, has := local[name]; has && (entryHash(cur) == want || prev.OAuth[name] && isOAuthEntry(cur)) {
+			delete(local, name)
+		}
+	}
+	for name, raw := range host {
+		hostHash := entryHash(raw)
+		next.Providers[name] = hostHash
+		if isOAuthEntry(raw) {
+			next.OAuth[name] = true
+		}
+		// Keep the reviewer's refreshed OAuth credential while the host entry is
+		// unchanged: the host copy may hold a spent single-use refresh token.
+		if cur, has := local[name]; has && prev.Providers[name] == hostHash && entryHash(cur) != hostHash && isOAuthEntry(cur) {
+			continue
+		}
+		local[name] = raw
+	}
+	if len(local) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(local)
+}
+
+// readAuthEntries returns the provider entries of an auth.json; a missing or
+// unparsable file yields none.
+func readAuthEntries(ctx context.Context, path string) (map[string]json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	raw, err := readOptional(path)
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return map[string]json.RawMessage{}, nil
+	}
+	entries := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
+		// Unparsable credentials count as none; Pi rewrites the file on login.
+		return map[string]json.RawMessage{}, nil //nolint:nilerr // tolerate a corrupt auth.json
+	}
+	return entries, nil
+}
+
+// entryHash hashes an entry in the form json.Marshal stores it (compacted,
+// HTML-escaped), so source and stored copies hash alike.
+func entryHash(raw json.RawMessage) string {
+	if raw == nil {
+		return ""
+	}
+	stored, err := json.Marshal(raw)
+	if err != nil {
+		return contentHash(raw)
+	}
+	return contentHash(stored)
+}
+
+func isOAuthEntry(raw json.RawMessage) bool {
+	var e struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(raw, &e) == nil && strings.EqualFold(strings.TrimSpace(e.Type), "oauth")
+}

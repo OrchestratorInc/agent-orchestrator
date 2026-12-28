@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -26,6 +27,11 @@ type leaseFixture struct {
 
 func newLeaseFixture(t *testing.T) *leaseFixture {
 	t.Helper()
+	return newLeaseFixtureForMode(t, domain.SessionModeChat)
+}
+
+func newLeaseFixtureForMode(t *testing.T, mode domain.SessionMode) *leaseFixture {
+	t.Helper()
 	ctx := context.Background()
 	f := &leaseFixture{dataDir: t.TempDir(), workspace: t.TempDir(), now: time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)}
 	f.store = sqlitetest.MustOpenAt(t, f.dataDir)
@@ -36,7 +42,7 @@ func newLeaseFixture(t *testing.T) *leaseFixture {
 		ProjectID: "lease",
 		Kind:      domain.KindWorker,
 		Harness:   domain.HarnessClaudeCode,
-		Mode:      domain.SessionModeChat,
+		Mode:      mode,
 		Activity:  domain.Activity{State: domain.ActivityActive, LastActivityAt: f.now},
 		Metadata:  domain.SessionMetadata{Branch: "feat/lease", WorkspacePath: f.workspace},
 		CreatedAt: f.now,
@@ -46,6 +52,9 @@ func newLeaseFixture(t *testing.T) *leaseFixture {
 		t.Fatal(err)
 	}
 	f.id = rec.ID
+	if mode == domain.SessionModeTUI {
+		return f
+	}
 	conv, err := f.store.CreateConversation(ctx, "conv-lease", domain.ConversationScopeSession, "lease", rec.ID, f.now)
 	if err != nil {
 		t.Fatal(err)
@@ -213,5 +222,148 @@ func TestRemoveSessionAttachmentsStillRemovesDraftFiles(t *testing.T) {
 	}
 	if err := m.ReclaimChatAttachments(ctx); err != nil {
 		t.Fatalf("reclaim after session data removal: %v", err)
+	}
+}
+
+func TestAgentFileLeaseReclaimsOnlyUnacceptedCopies(t *testing.T) {
+	f := newLeaseFixture(t)
+	ctx := context.Background()
+	files := draftFiles(1)
+	files[0].Fingerprint = "a123"
+	stage := func() []string {
+		t.Helper()
+		paths, err := f.manager().StageAttachments(ctx, f.id, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paths
+	}
+	release := func(paths []string) {
+		t.Helper()
+		if _, err := f.manager().UpdateAttachmentLeases(ctx, f.id, paths, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := stage()
+	release(paths)
+	f.requirePresent(t, paths[0], false)
+	retry := stage()
+	if !reflect.DeepEqual(retry, paths) {
+		t.Fatalf("retry changed paths: %v vs %v", retry, paths)
+	}
+	// Stop a retry after the canonical write, before the lease is reset.
+	release(retry)
+	name := filepath.Base(paths[0])
+	if err := f.manager().attachments.PutCanonicalSource(ctx, f.id, name, attachmentSource(files[0])); err != nil {
+		t.Fatal(err)
+	}
+	if restored := stage(); !reflect.DeepEqual(restored, paths) {
+		t.Fatalf("recreated retry changed paths: %v vs %v", restored, paths)
+	}
+	f.requirePresent(t, paths[0], true)
+	release(paths)
+	f.requirePresent(t, paths[0], false)
+	stage()
+	// Simulate a daemon stopping after release and before reclamation.
+	if err := f.store.ReleaseChatAttachmentLeases(ctx, f.id, []string{filepath.Base(paths[0])}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if restored := stage(); !reflect.DeepEqual(restored, paths) {
+		t.Fatalf("released retry changed paths: %v vs %v", restored, paths)
+	}
+	if err := f.manager().ReclaimChatAttachments(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.requirePresent(t, paths[0], true)
+	f.accept(t, "accepted", "Read "+paths[0])
+	release(paths)
+	f.requirePresent(t, paths[0], true)
+	if err := os.Remove(filepath.Join(f.workspace, filepath.FromSlash(paths[0]))); err != nil {
+		t.Fatal(err)
+	}
+	release(stage())
+	f.requirePresent(t, paths[0], true)
+}
+
+func TestAgentFileTerminalLeaseFollowsPaneAttempt(t *testing.T) {
+	f := newLeaseFixtureForMode(t, domain.SessionModeTUI)
+	ctx := t.Context()
+	for _, outcome := range []string{"refused", "uncertain", "accepted"} {
+		msg := &fakeMessenger{}
+		m := New(Deps{
+			Store: f.store, Workspace: &fakeWorkspace{}, DataDir: f.dataDir,
+			Messenger: msg, Agents: singleAgent{fakeAgent{}}, Clock: func() time.Time { return f.now },
+		})
+		switch outcome {
+		case "refused":
+			m.messenger.SetTerminalMessageEncoder(func(domain.SessionRecord, string) (string, error) {
+				return "", errors.New("no paste")
+			})
+		case "uncertain":
+			msg.err = errors.New("lost result")
+		}
+		files := draftFiles(1)
+		files[0].Fingerprint = outcome
+		refs, err := m.StageAttachments(ctx, f.id, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = m.SendWithDeliveryState(ctx, f.id, "Read "+refs[0], nil, ports.MessageDeliveryOptions{ClientMessageID: outcome})
+		if (err == nil) != (outcome == "accepted") || (len(msg.msgs) == 1) != (outcome != "refused") {
+			t.Fatalf("%s: writes %q, err %v", outcome, msg.msgs, err)
+		}
+		if _, err := m.UpdateAttachmentLeases(ctx, f.id, refs, nil); err != nil {
+			t.Fatal(err)
+		}
+		f.requirePresent(t, refs[0], outcome != "refused")
+	}
+}
+
+type observedTerminalHolds struct {
+	*sqlite.Store
+	beforeHold func()
+}
+
+func (s *observedTerminalHolds) HoldChatAttachmentLeases(ctx context.Context, id domain.SessionID, texts []string) ([]string, error) {
+	s.beforeHold()
+	return s.Store.HoldChatAttachmentLeases(ctx, id, texts)
+}
+
+func TestAgentFileInlineRetryUsesOriginalReceipt(t *testing.T) {
+	f := newLeaseFixtureForMode(t, domain.SessionModeTUI)
+	msg := &fakeMessenger{}
+	holds := 0
+	store := &observedTerminalHolds{Store: f.store, beforeHold: func() {
+		holds++
+		receipts, err := filepath.Glob(filepath.Join(f.dataDir, "attachments", string(f.id), ".delivery-*"))
+		if err != nil || len(receipts) != 0 {
+			t.Fatalf("reservation visible before files were held: %v, %v", receipts, err)
+		}
+	}}
+	send := func(data string) error {
+		m := New(Deps{
+			Store: store, Workspace: &fakeWorkspace{}, DataDir: f.dataDir,
+			Messenger: msg, Agents: singleAgent{fakeAgent{}}, Clock: func() time.Time { return f.now },
+		})
+		_, err := m.SendWithDeliveryState(t.Context(), f.id, "Read", &ports.SpawnAttachment{
+			Ext: ".txt", Data: []byte(data),
+		}, ports.MessageDeliveryOptions{ClientMessageID: "inline"})
+		return err
+	}
+	for range 2 {
+		if err := send("one"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := send("two"); !errors.Is(err, domain.ErrClientMessageConflict) {
+		t.Fatalf("changed file under the same ID: %v", err)
+	}
+	paths, err := filepath.Glob(filepath.Join(f.workspace, attachmentsDir, "*.txt"))
+	if err != nil || len(paths) != 1 || len(msg.msgs) != 1 || holds != 1 {
+		t.Fatalf("files %q, writes %q, holds %d, err %v", paths, msg.msgs, holds, err)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil || string(data) != "one" {
+		t.Fatalf("file %q, err %v", data, err)
 	}
 }

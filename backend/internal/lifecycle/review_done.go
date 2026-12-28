@@ -250,8 +250,10 @@ func (m *Manager) reviewNoticeRetryDue(run domain.ReviewRun) bool {
 	return !m.clock().Before(run.WorkerNoticeAttemptedAt.Add(delay))
 }
 
-// SweepReviewDoneNotices retries every worker's pending notices once.
+// SweepReviewDoneNotices retries every worker's pending notices once, and
+// re-runs the PRs whose comment-only review waited for a review pass.
 func (m *Manager) SweepReviewDoneNotices(ctx context.Context) {
+	defer m.RelayHeldFeedback(ctx)
 	store, ok := m.store.(reviewNoticeStore)
 	if !ok {
 		return

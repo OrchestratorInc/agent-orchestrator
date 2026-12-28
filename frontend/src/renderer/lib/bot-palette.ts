@@ -1,62 +1,20 @@
 import type { MessageKey } from "../i18n";
-import { ACCOUNT_COLORS } from "./account-identity";
+import { type BotCharacter, type BotColor, isBotColor, parseBotLook } from "../../../../packages/shared/orchestrator/bot-look";
 
-/**
- * A bot's colour is a palette token the app owns; the daemon checks only its
- * shape. Bots use the account palette so the two read as one system.
- */
-export const BOT_COLORS = ACCOUNT_COLORS;
-export type BotColor = (typeof BOT_COLORS)[number];
-
-/**
- * The band: one body, each character holding a different instrument that says
- * what it is good at. Conductor (Ruto with the baton) comes first and is the default.
- */
-export const BOT_CHARACTERS = [
-	"conductor",
-	"drummer",
-	"trumpeter",
-	"listener",
-	"arranger",
-	"singer",
-	"pianist",
-	"guitarist",
-	"tuner",
-	"crash",
-] as const;
-export type BotCharacter = (typeof BOT_CHARACTERS)[number];
-export const DEFAULT_BOT_CHARACTER: BotCharacter = "conductor";
-
-/**
- * A bot's look as stored: the colour token, then the character after a dot
- * ("blue.tuner"). The daemon keeps the colour field as an opaque token, so the
- * character rides in it without a backend field. Plain "blue" is the Conductor.
- */
-export interface BotLook {
-	color: string;
-	character: BotCharacter;
-}
-
-export function isBotColor(value: string): value is BotColor {
-	return (BOT_COLORS as readonly string[]).includes(value);
-}
-
-export function isBotCharacter(value: string): value is BotCharacter {
-	return (BOT_CHARACTERS as readonly string[]).includes(value);
-}
-
-/** Splits a stored token into its colour and character. An unknown character is the Conductor. */
-export function parseBotLook(token: string): BotLook {
-	const dot = token.indexOf(".");
-	if (dot < 0) return { color: token, character: DEFAULT_BOT_CHARACTER };
-	const character = token.slice(dot + 1);
-	return { color: token.slice(0, dot), character: isBotCharacter(character) ? character : DEFAULT_BOT_CHARACTER };
-}
-
-/** The token to store for a colour and character; the Conductor stores the colour alone. */
-export function botLookToken(color: string, character: BotCharacter): string {
-	return character === DEFAULT_BOT_CHARACTER ? color : `${color}.${character}`;
-}
+// A bot's look (palette colour and band character) is shared with the phone.
+export {
+	BOT_CHARACTERS,
+	BOT_COLORS,
+	type BotCharacter,
+	type BotColor,
+	type BotLook,
+	botLookToken,
+	DEFAULT_BOT_CHARACTER,
+	isBotCharacter,
+	isBotColor,
+	nextBotColor,
+	parseBotLook,
+} from "../../../../packages/shared/orchestrator/bot-look";
 
 /** The CSS colour for a bot's look token. A colour this app does not know falls back to the foreground. */
 export function botColorVar(token: string): string {
@@ -68,13 +26,6 @@ export function botColorVar(token: string): string {
 export function botBubbleColorVar(token: string): string | undefined {
 	const { color } = parseBotLook(token);
 	return isBotColor(color) ? `var(--account-color-${color})` : undefined;
-}
-
-/** The first palette colour no bot uses, in palette order; once all are used, they repeat in order. */
-export function nextBotColor(used: readonly string[]): BotColor {
-	const colors = used.map((token) => parseBotLook(token).color);
-	const free = BOT_COLORS.find((color) => !colors.includes(color));
-	return free ?? BOT_COLORS[used.length % BOT_COLORS.length];
 }
 
 /** i18n keys for each colour's name (shared with the account colour picker). */

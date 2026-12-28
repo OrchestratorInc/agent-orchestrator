@@ -10,7 +10,6 @@ import { useSettings } from "./useSettings";
 export type SessionCanvas = components["schemas"]["CanvasResponse"];
 export type CanvasFrame = components["schemas"]["CanvasFrame"];
 export type CanvasComment = components["schemas"]["CanvasComment"];
-export type CanvasElementRef = components["schemas"]["CanvasElementRef"];
 
 const EVENTSOURCE_CLOSED = 2;
 
