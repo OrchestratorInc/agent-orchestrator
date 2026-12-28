@@ -2394,8 +2394,9 @@ describe("shell session deep links", () => {
 		});
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
 		// A paired computer now lists the same id. It cannot answer for Cloud.
-		shellMocks.state.remoteWorkspaces = [{ id: "proj-new", hostId: "box", sessions: [] }] as WorkspaceSummary[];
-		if (access === "local collision") setWorkspaces([{ id: "proj-new", sessions: [] }] as WorkspaceSummary[]);
+		const twin: WorkspaceSummary = { id: "proj-new", name: "Twin", path: "/twin", sessions: [] };
+		shellMocks.state.remoteWorkspaces = [{ ...twin, hostId: "box" }];
+		if (access === "local collision") setWorkspaces([twin]);
 		shellMocks.state.cloudOrg = { org: { id: "org-2" }, isLoading: false };
 		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
 		expect(getProject.mock.calls).toEqual([["org-1", "proj-new"], ["org-2", "proj-new"]]);
