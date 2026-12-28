@@ -90,12 +90,13 @@ export function UpdatesManager(): null {
 				lastCheckStarted.current = now;
 				// A new download flips `isUpdatePending` or changes the update, and the
 				// effect above offers it if it is important.
-				void getNetworkStateAsync()
-					.then((network) => network.type === NetworkStateType.CELLULAR, () => false)
-					.then((metered) => checkAndDownload(Updates, (check) => !metered || downloadsOnMeteredLink(check, importantNumber(Constants.expoConfig))))
-					.then((outcome) => {
-						if (outcome.kind === "error") console.warn("[updates] check failed", outcome.error);
-					});
+				void checkAndDownload(Updates, async (check) => {
+					if (downloadsOnMeteredLink(check, importantNumber(Constants.expoConfig))) return true;
+					const network = await getNetworkStateAsync().catch(() => undefined);
+					return network?.type !== NetworkStateType.CELLULAR;
+				}).then((outcome) => {
+					if (outcome.kind === "error") console.warn("[updates] check failed", outcome.error);
+				});
 			}
 		});
 		return () => {

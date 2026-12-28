@@ -42,6 +42,7 @@ vi.mock("./ThemeProvider", () => ({ useTheme: () => ({ bgBase: "#0a0b0d" }) }));
 vi.mock("./updateResumeStore", () => ({ reloadIntoUpdate: env.reload }));
 
 vi.mock("expo-router", () => ({ usePathname: () => env.pathname }));
+vi.mock("expo-network", () => ({ NetworkStateType: { CELLULAR: "CELLULAR" }, getNetworkStateAsync: async () => ({ type: "WIFI" }) }));
 
 vi.mock("expo-updates", () => ({
 	isEnabled: true,

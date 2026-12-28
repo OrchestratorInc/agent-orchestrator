@@ -82,7 +82,7 @@ export function latestTime(a: number | null | undefined, b: number | null | unde
 let inflight: Promise<UpdateOutcome> | null = null;
 
 /** Check and download. Never throws, never reloads; concurrent callers share one request. */
-export function checkAndDownload(api: UpdatesApi, shouldDownload: (check: UpdateCheckResult) => boolean = () => true): Promise<UpdateOutcome> {
+export function checkAndDownload(api: UpdatesApi, shouldDownload: (check: UpdateCheckResult) => boolean | Promise<boolean> = () => true): Promise<UpdateOutcome> {
 	if (!api.isEnabled) return Promise.resolve({ kind: "disabled" });
 	if (inflight) return inflight;
 	inflight = run(api, shouldDownload).finally(() => {
@@ -91,11 +91,11 @@ export function checkAndDownload(api: UpdatesApi, shouldDownload: (check: Update
 	return inflight;
 }
 
-async function run(api: UpdatesApi, shouldDownload: (check: UpdateCheckResult) => boolean): Promise<UpdateOutcome> {
+async function run(api: UpdatesApi, shouldDownload: (check: UpdateCheckResult) => boolean | Promise<boolean>): Promise<UpdateOutcome> {
 	try {
 		const check = await api.checkForUpdateAsync();
 		if (!check.isAvailable && !check.isRollBackToEmbedded) return { kind: "up-to-date" };
-		if (!shouldDownload(check)) return { kind: "deferred" };
+		if (!(await shouldDownload(check))) return { kind: "deferred" };
 		const fetched = await api.fetchUpdateAsync();
 		return fetched.isNew || fetched.isRollBackToEmbedded ? { kind: "downloaded" } : { kind: "up-to-date" };
 	} catch (error) {
