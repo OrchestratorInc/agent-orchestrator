@@ -579,8 +579,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	const changes = (preview.data?.changes ?? []).map((change) => (change.repository ? { ...change, path: `${change.repository}/${change.path}` } : change));
 	const looseFiles = preview.data?.looseFiles;
 	const transcript = ["claude-code", "codex", "opencode", "cursor"].includes(session.provider) ? preview.data?.transcript : undefined;
-	// Cloud has a part in it once it was asked for the session.
-	const canCancel = confirmed.current?.cancellable === true && (!facts.exportAsked || (facts.exportMoveId !== undefined && offering.features.includes(CLOUD_MOVE_CANCEL_FEATURE)));
+	const canCancel = confirmed.current?.cancellable === true && offering.features.includes(CLOUD_MOVE_CANCEL_FEATURE) && (!facts.exportAsked || facts.exportMoveId !== undefined);
 
 	const refresh = () => {
 		void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(LOCAL_HOST) });

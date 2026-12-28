@@ -25,7 +25,7 @@ import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { artifactUploader } from "../lib/move-artifacts";
 import { canManageBilling } from "../lib/cloud-offering";
 import { canonicalGitHubUrl, CLOUD_WORKSPACE_LAYOUT, gitHubFullName, MAX_WORKSPACE_REPOSITORIES, repoDirName, workspaceRepositoriesProblem } from "../lib/cloud-project-repos";
-import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, matchCloudWorkspace, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
+import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_MOVE_CANCEL_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, matchCloudWorkspace, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
 import { repoKey } from "../lib/repo-key";
 import { additionalReposProblemMessage } from "../components/CloudAdditionalReposEditor";
 import type { WorkspaceSession } from "../types/workspace";
@@ -440,6 +440,7 @@ export function useSessionMove(session: WorkspaceSession) {
 				agentWasRunning: cloudRequest.agentWasRunning ?? session.activity?.state !== "exited",
 				agentWorked: facts.turn && cloudRequest.agentWasRunning === true,
 				cloudSessionId: cloudRequest.cloudSessionId,
+				createKey: cloudRequest.key,
 				createdProject: facts.project,
 			};
 		});
@@ -458,8 +459,8 @@ export function useSessionMove(session: WorkspaceSession) {
 		checkAgain: previewError !== undefined && unavailable === previewError ? () => void queryClient.resetQueries({ queryKey: previewKey }) : undefined,
 		access: severalUnavailable ? undefined : access, accessRepos, needsPlan, repo, repoName, repoNames, renamedFolders, project, newProject, branch,
 		target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, progress, carriesTranscript, start, cancel,
-		/** The Orchestrator the session runs on can cancel its move. */
-		canCancel: preview.data?.cancellable === true,
+		/** The Orchestrator the session runs on can cancel its move, and Cloud offers it. */
+		canCancel: preview.data?.cancellable === true && offering.features.includes(CLOUD_MOVE_CANCEL_FEATURE),
 		cancelling: cancelling.state === "cancelling",
 		/** The session runs in Cloud, or is about to be recorded as such. */
 		cancelTooLate: cancelling.state === "too-late" || (moving && step === "complete"),

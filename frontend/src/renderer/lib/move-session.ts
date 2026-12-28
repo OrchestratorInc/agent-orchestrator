@@ -155,6 +155,16 @@ function unlessCancelled<T>(signal: AbortSignal | undefined, cancelled: MoveErro
 	});
 }
 
+/** Asks Cloud. A cancelled move waits a while for an answer that says what it made there, then ends the request. */
+function askCloud<T>(signal: AbortSignal | undefined, cancelled: MoveError, ask: (options?: { signal: AbortSignal }) => Promise<T>): Promise<T> {
+	if (!signal) return ask();
+	const request = new AbortController();
+	return unlessCancelled(signal, cancelled, ask({ signal: request.signal }), CANCEL_GRACE_MS).catch((error: unknown) => {
+		if (error === cancelled) request.abort();
+		throw error;
+	});
+}
+
 function stopIfCancelled(signal: AbortSignal | undefined, step: MoveStep, pushed?: MovePushed) {
 	if (signal?.aborted) throw moveCancelled(step, pushed);
 }
@@ -352,10 +362,9 @@ export async function moveSession(
 		// The agent here has not stopped yet, so a failure leaves the session as it was.
 		deps.onStep?.("project");
 		try {
-			const creating = create.kind === "github"
-				? deps.cloud.createGitHubProject(target.orgId, create.request, { idempotencyKey: `${moveId}-github-project` })
-				: deps.cloud.createProject(target.orgId, create.request, { idempotencyKey: `${moveId}-project` });
-			projectId = (await unlessCancelled(signal, moveCancelled("project"), creating, CANCEL_GRACE_MS)).project.id;
+			projectId = (await askCloud(signal, moveCancelled("project"), (options) => create.kind === "github"
+				? deps.cloud.createGitHubProject(target.orgId, create.request, { idempotencyKey: `${moveId}-github-project`, ...options })
+				: deps.cloud.createProject(target.orgId, create.request, { idempotencyKey: `${moveId}-project`, ...options }))).project.id;
 		} catch (error) {
 			stopIfCancelled(signal, "project");
 			// The organization has a project for the repository already, one this
@@ -435,8 +444,8 @@ export async function moveSession(
 		deps.onCreate?.({ request, key, pushed, artifacts, agentWasRunning: state.agentWasRunning });
 		for (let attempt = 0; attempt < 2 && cloudSessionId === undefined; attempt++) {
 			try {
-				const creating = deps.cloud.createSession(target.orgId, request, { idempotencyKey: key });
-				cloudSessionId = (await unlessCancelled(signal, moveCancelled("import", pushed), creating, CANCEL_GRACE_MS)).session.id;
+				cloudSessionId = (await askCloud(signal, moveCancelled("import", pushed), (options) =>
+					deps.cloud.createSession(target.orgId, request, { idempotencyKey: key, ...options }))).session.id;
 			} catch (error) {
 				failure = error;
 				if (cloudRefused(error)) break;
@@ -843,8 +852,8 @@ export async function moveSessionHere(
 	let exported: CloudCpMoveExportResponse;
 	try {
 		const named = exportMoveId ? { moveId: exportMoveId } : input.newExportId ? { newMoveId: input.newExportId } : undefined;
-		const exporting = deps.cloud.exportSessionMove(orgId, cloudSessionId, named || input.repositories || input.looseFilesId ? { ...named, ...several, ...(input.looseFilesId ? { looseFilesId: input.looseFilesId } : {}) } : undefined);
-		let answer = await unlessCancelled(signal, moveCancelled("export"), exporting, CANCEL_GRACE_MS);
+		let answer = await askCloud(signal, moveCancelled("export"), (options) =>
+			deps.cloud.exportSessionMove(orgId, cloudSessionId, { ...named, ...several, ...(input.looseFilesId ? { looseFilesId: input.looseFilesId } : {}), ...options }));
 		while (exportRunning(answer)) {
 			exportMoveId = answer.moveId;
 			deps.onExportMove?.(exportMoveId);

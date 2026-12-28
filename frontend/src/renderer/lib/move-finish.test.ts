@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { CloudCpError } from "./cloud-cp";
 import {
-	MAX_FINISH_AGE_MS, MAX_FINISH_ATTEMPTS, finishCancel, finishExpired, finishMove, resetFinishLoopForTests, useFinishUnfinishedMoves, useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore, wasCancelled,
+	MAX_FINISH_AGE_MS, MAX_FINISH_ATTEMPTS, cancelText, finishCancel, finishExpired, finishMove, resetFinishLoopForTests, useFinishUnfinishedMoves, useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore, wasCancelled,
 	type CancelledMove, type UnfinishedMove,
 } from "./move-finish";
 
@@ -96,14 +96,14 @@ describe("finishCancel", () => {
 	const toHere: CancelledMove = { kind: "cancel-here", cloudSessionId: "cloud-9", moveId: "m-2", orgId: "org-1", accountId: "user-a", title: "Fix login", branch: "feat/x", exportAsked: true, exportMoveId: "exp-1" };
 	const refuse = (status: number, code?: string) => async () => { throw new CloudCpError(code ?? "refused", { status, code }); };
 	// Both sides record what they were asked, in order.
-	function sides(cloudReplies: Partial<Record<"createSession" | "deleteSession" | "cancelSessionMove", () => Promise<unknown>>> = {}, daemonReplies: Record<string, { error?: unknown; response?: { status: number } }> = {}) {
+	function sides(cloudReplies: Partial<Record<"createSession" | "deleteSession" | "cancelSessionMove" | "getSession", () => Promise<unknown>>> = {}, daemonReplies: Record<string, { error?: unknown; response?: { status: number } }> = {}) {
 		const asked: string[] = [];
 		const POST = vi.fn(async (route: string) => {
 			const name = route.split("/").at(-1)!;
 			asked.push(name);
 			return daemonReplies[name] ?? {};
 		});
-		const call = (name: "createSession" | "deleteSession" | "cancelSessionMove", answer: unknown) =>
+		const call = (name: "createSession" | "deleteSession" | "cancelSessionMove" | "getSession", answer: unknown) =>
 			vi.fn(async (..._args: unknown[]) => {
 				asked.push(name);
 				return (cloudReplies[name] ?? (async () => answer))();
@@ -112,6 +112,7 @@ describe("finishCancel", () => {
 			createSession: call("createSession", { session: { id: "cloud-9" } }),
 			deleteSession: call("deleteSession", {}),
 			cancelSessionMove: call("cancelSessionMove", { branchMayBePushed: true, agentStopped: false }),
+			getSession: call("getSession", { session: { id: "cloud-9", isTerminated: false } }),
 		};
 		return { asked, POST, cloud, deps: { daemon: () => ({ POST }) as never, cloud: cloud as never, accountId: "user-a" } };
 	}
@@ -133,9 +134,9 @@ describe("finishCancel", () => {
 
 	it("starts the agent here again only once the Cloud session the move made is gone", async () => {
 		const made = sides();
-		expect(await finishCancel({ ...toCloud, cloudSessionId: "cloud-9" }, made.deps)).toEqual({ agentStopped: false });
+		expect(await finishCancel({ ...toCloud, cloudSessionId: "cloud-9", createKey: "key-2" }, made.deps)).toEqual({ agentStopped: false });
 		expect(made.asked).toEqual(["cancel", "deleteSession", "resume-agent"]);
-		expect(made.cloud.deleteSession.mock.calls[0].slice(0, 2)).toEqual(["org-1", "cloud-9"]);
+		expect(made.cloud.deleteSession.mock.calls[0]).toMatchObject(["org-1", "cloud-9", { moveId: "key-2" }]);
 		const alreadyGone = sides({ deleteSession: refuse(404) });
 		expect(await finishCancel({ ...toCloud, cloudSessionId: "cloud-9" }, alreadyGone.deps)).toEqual({ agentStopped: false });
 		expect(alreadyGone.asked.at(-1)).toBe("resume-agent");
@@ -151,6 +152,26 @@ describe("finishCancel", () => {
 		expect(side.asked).toEqual(["cancel", "deleteSession"]);
 	});
 
+	it("keeps a Cloud session someone worked in, starts no second agent, and lets the person choose", async () => {
+		const side = sides({ deleteSession: refuse(409, "MOVE_COPY_IN_USE") });
+		const move = { ...toCloud, cloudSessionId: "cloud-9" };
+		const outcome = await finishCancel(move, side.deps);
+		expect(outcome).toBe("in-use");
+		expect(side.asked).toEqual(["cancel", "deleteSession"]);
+		expect(cancelText(move, outcome)).toMatchObject({ body: expect.stringContaining("Archive the copy you don't need"), keep: true });
+	});
+
+	it.each([
+		["the session is gone", refuse(404), { agentStopped: false }],
+		["the session was archived", async () => ({ session: { id: "cloud-9", isTerminated: true } }), { agentStopped: false }],
+		["Cloud does not answer", refuse(0), "retry"],
+		["Cloud cannot cancel", undefined, { failed: "This Orchestrator Cloud can't cancel a move. The session stays in the cloud, but its agent is stopped. Restart it from the session." }],
+	])("takes a 404 to the cancel for what the session says: %s", async (_, getSession, outcome) => {
+		const side = sides({ cancelSessionMove: refuse(404), getSession });
+		expect(await finishCancel(toHere, side.deps)).toEqual(outcome);
+		expect(side.asked).toEqual(["cancel", "cancelSessionMove", "getSession"]);
+	});
+
 	describe("after a create that got no answer", () => {
 		const request = { projectId: "cloud-proj", kind: "worker", harness: "claude-code", displayName: "Fix login" } as never;
 		beforeEach(() => useUnsettledMoveStore.setState({ moves: { ":app-1": { moveId: "m-1", orgId: "org-1", request, key: "key-1" } } }));
@@ -160,6 +181,7 @@ describe("finishCancel", () => {
 			expect(await finishCancel(toCloud, side.deps)).toEqual({ agentStopped: false });
 			expect(side.asked).toEqual(["cancel", "createSession", "deleteSession", "resume-agent"]);
 			expect(side.cloud.createSession.mock.calls[0]).toMatchObject(["org-1", request, { idempotencyKey: "key-1" }]);
+			expect(side.cloud.deleteSession.mock.calls[0]).toMatchObject(["org-1", "cloud-9", { moveId: "key-1" }]);
 		});
 
 		it.each([

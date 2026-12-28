@@ -845,6 +845,9 @@ type startingCommander struct {
 	st         *fakeStore
 	settingUp  func()
 	rolledBack []domain.SessionID
+	// agentRuns is an agent an earlier daemon started; stopErr is why it cannot be stopped.
+	agentRuns domain.SessionID
+	stopErr   error
 }
 
 func (c *startingCommander) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
@@ -863,6 +866,16 @@ func (c *startingCommander) Spawn(ctx context.Context, cfg ports.SpawnConfig) (d
 func (c *startingCommander) RollbackSpawn(_ context.Context, id domain.SessionID) (bool, bool, error) {
 	c.rolledBack = append(c.rolledBack, id)
 	return true, false, nil
+}
+
+func (c *startingCommander) StopUnrecordedAgent(_ context.Context, id domain.SessionID) error {
+	if c.stopErr != nil {
+		return c.stopErr
+	}
+	if c.agentRuns == id {
+		c.agentRuns = ""
+	}
+	return nil
 }
 
 // A move here can be cancelled until its agent starts; from then on the session here is the one that lives.
@@ -932,11 +945,19 @@ func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 			},
 			"after this daemon stopped during it": func(t *testing.T, h here) {
 				h.st.sessions["mer-8"] = domain.SessionRecord{ID: "mer-8", Kind: domain.KindWorker, ClientRequestID: "m-1"}
+				h.fc.agentRuns, h.fc.stopErr = "mer-8", errors.New("the agent's host does not answer")
+				if err := h.svc.CancelMoveHere(ctx, "m-1"); moveRefusal(t, err).Code != "MOVE_AGENT_RUNNING" {
+					t.Fatalf("cancelling while the agent may still run = %v", err)
+				}
+				if cancelled, _ := h.svc.moveCancelled(ctx, "m-1"); cancelled || len(h.fc.rolledBack) > 0 {
+					t.Fatalf("cancelled = %t, removed %v before the agent was gone", cancelled, h.fc.rolledBack)
+				}
+				h.fc.stopErr = nil
 				if err := h.svc.CancelMoveHere(ctx, "m-1"); err != nil {
 					t.Fatal(err)
 				}
-				if !slices.Equal(h.fc.rolledBack, []domain.SessionID{"mer-8"}) {
-					t.Fatalf("removed %v, want the session the import left", h.fc.rolledBack)
+				if h.fc.agentRuns != "" || !slices.Equal(h.fc.rolledBack, []domain.SessionID{"mer-8"}) {
+					t.Fatalf("still running %q, removed %v, want the session the import left", h.fc.agentRuns, h.fc.rolledBack)
 				}
 			},
 		} {

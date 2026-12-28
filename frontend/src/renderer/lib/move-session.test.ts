@@ -876,7 +876,7 @@ describe("moveSessionHere", () => {
 		const local = daemon(ok({ session: { id: "local-9" } }));
 		const back = await moveSessionHere({ ...input, cloudSessionId: moved.sessionId, moveId: "m-back" }, { daemon: local, cloud: cp });
 		expect(back).toMatchObject({ projectId: "proj-1", sessionId: "local-9", conversation: "transcript" });
-		expect(cp.exportSessionMove).toHaveBeenCalledWith("org-1", "cloud-9", undefined);
+		expect(cp.exportSessionMove).toHaveBeenCalledWith("org-1", "cloud-9", {});
 		expect((local.POST as ReturnType<typeof vi.fn>).mock.calls[0][1].body).toMatchObject({ projectId: "proj-1", moveId: "m-back", manifest: { branch: "feat/login", tip } });
 		expect(cp.deleteSession).toHaveBeenCalledWith("org-1", "cloud-9");
 	});
@@ -1157,7 +1157,7 @@ describe("moveSessionHere", () => {
 			again.getSessionMoveExport.mockResolvedValueOnce({ ...cloudExport, moveId: "exp-1" });
 			const result = await moveSessionHere({ ...input, branch: "feat/login" }, { daemon: daemon(ok({ session: { id: "local-9" } })), cloud: again, wait: async () => {} });
 			expect(result).toMatchObject({ sessionId: "local-9", exportMoveId: "exp-1" });
-			expect(again.exportSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", undefined);
+			expect(again.exportSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", {});
 			expect(again.getSessionMoveExport).toHaveBeenCalledWith("org-1", "cloud-1", "exp-1");
 			expect(again.restartSessionAgent).not.toHaveBeenCalled();
 			expect(again.deleteSession).toHaveBeenCalledWith("org-1", "cloud-1", { moveId: "exp-1" });
@@ -1473,6 +1473,35 @@ describe("a cancelled move", () => {
 		const error = await moveSession({ sessionId: "app-1", moveId: "m-1", target }, { source, cloud: cp, signal: abort.signal, cloudRequest: state }).catch((failure: unknown) => failure);
 		expect(error).toMatchObject({ code: MOVE_CANCELLED });
 		expect(state.cloudSessionId).toBe("cloud-late");
+	});
+
+	it.each(["project", "session", "export"])("ends the %s request once Cloud had its time to answer the cancel", async (hangs) => {
+		vi.useFakeTimers();
+		try {
+			const abort = new AbortController();
+			let request: AbortSignal | undefined;
+			const hanging = (...args: unknown[]) => {
+				request = (args.at(-1) as { signal: AbortSignal }).signal;
+				return new Promise<never>(() => undefined);
+			};
+			const cp = { createProject: hanging, createSession: hanging, exportSessionMove: hanging } as unknown as MoveDeps["cloud"] & MoveHereDeps["cloud"];
+			const source = fakeDaemon({ "/api/v1/sessions/{sessionId}/exit-agent": ok(), "/api/v1/sessions/{sessionId}/move/export": ok(exported) }, []);
+			const moving = (hangs === "export"
+				? moveSessionHere({ orgId: "org-1", cloudSessionId: "cloud-1", projectId: "app", moveId: "m-1", newExportId: "exp-1", cloudKeepsArtifacts: true, settings: { autoReview: false, terminateOnPrMerge: false, autoInjectReview: false, autoInjectCI: false } }, { daemon: source as unknown as MoveHereDeps["daemon"], cloud: cp, signal: abort.signal })
+				: moveSession({
+					sessionId: "app-1", moveId: "m-1", target: hangs === "project" ? { ...target, projectId: "" } : target,
+					createProject: { kind: "token", repositoryKey: "github.com/acme/app", request: { displayName: "app", repositoryUrl: "https://github.com/acme/app", defaultBranch: "main" } },
+				}, { source, cloud: cp, signal: abort.signal })).catch((failure: unknown) => failure);
+			await vi.advanceTimersByTimeAsync(0);
+			abort.abort();
+			await vi.advanceTimersByTimeAsync(9_000);
+			expect(request?.aborted).toBe(false);
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(await moving).toMatchObject({ code: MOVE_CANCELLED });
+			expect(request?.aborted).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it.each(["clone", "export", "poll", "artifacts", "import"])("to this computer asks for nothing more after %s, and undoes nothing itself", async (at) => {

@@ -19,6 +19,8 @@ import (
 var (
 	errMoveCancelled = apierr.Conflict("MOVE_CANCELLED", "The move was cancelled.", nil)
 	errMoveTooLate   = apierr.Conflict("MOVE_TOO_LATE", "The session already continues in its new place, so the move can no longer be cancelled.", nil)
+	// The next try can find the agent gone, so this is no final refusal.
+	errMoveAgentRunning = apierr.Unavailable("MOVE_AGENT_RUNNING", "The agent this move started on this computer could not be stopped yet, so the move is not cancelled. Try again in a moment.")
 )
 
 type moveCancelStore interface {
@@ -115,13 +117,16 @@ func (s *Service) CancelMoveHere(ctx context.Context, moveID string) error {
 	if err != nil {
 		return err
 	}
+	if err := s.stopUnrecordedAgent(ctx, moveID); err != nil {
+		return err
+	}
 	leftover, err := s.recordMoveHereCancelled(ctx, store, moveID)
 	if err != nil {
 		return err
 	}
 	s.stopMove(ctx, moveID)
 	if leftover != "" {
-		// This daemon stopped during the import, before the agent started.
+		// This daemon stopped during the import.
 		if _, err := s.RollbackSpawn(ctx, leftover); err != nil {
 			s.moveLog().WarnContext(ctx, "move: remove the cancelled import's session", "session", leftover, "err", err)
 		}
@@ -146,6 +151,36 @@ func (s *Service) moveCancelStore(moveID string) (moveCancelStore, error) {
 	return store, nil
 }
 
+// stopUnrecordedAgent makes sure that an import this daemon stopped during left
+// no agent running. A daemon that stops as the agent starts has not recorded
+// it with the session yet, and nothing else could start one for that session.
+func (s *Service) stopUnrecordedAgent(ctx context.Context, moveID string) error {
+	s.cloudMoves.mu.Lock()
+	working := s.cloudMoves.working(moveID)
+	s.cloudMoves.mu.Unlock()
+	if working {
+		return nil
+	}
+	rec, found, err := s.store.GetSessionByClientRequestID(ctx, moveID)
+	if err != nil || !found || agentRecorded(rec) {
+		return err
+	}
+	if err := s.manager.StopUnrecordedAgent(ctx, rec.ID); err != nil {
+		s.moveLog().WarnContext(ctx, "move: stop the agent of an interrupted import", "move", moveID, "session", rec.ID, "err", err)
+		return errMoveAgentRunning
+	}
+	return nil
+}
+
+func agentRecorded(rec domain.SessionRecord) bool {
+	return rec.ClientRequestCommitted || rec.Metadata.RuntimeHandleID != "" || rec.Metadata.ProviderConversationID != ""
+}
+
+// working reports whether a request of the move runs now; mu is held.
+func (c *cloudMoves) working(moveID string) bool {
+	return slices.ContainsFunc(c.work, func(w *moveWork) bool { return w.moveID == moveID })
+}
+
 func (s *Service) recordMoveHereCancelled(ctx context.Context, store moveCancelStore, moveID string) (leftover domain.SessionID, err error) {
 	s.cloudMoves.mu.Lock()
 	defer s.cloudMoves.mu.Unlock()
@@ -156,13 +191,13 @@ func (s *Service) recordMoveHereCancelled(ctx context.Context, store moveCancelS
 	if err != nil {
 		return "", err
 	}
-	if found && (rec.ClientRequestCommitted || rec.Metadata.RuntimeHandleID != "" || rec.Metadata.ProviderConversationID != "") {
+	if found && agentRecorded(rec) {
 		return "", errMoveTooLate
 	}
 	if err := store.CancelMove(ctx, moveID, s.clock().UTC()); err != nil {
 		return "", err
 	}
-	if found && !rec.IsTerminated && !slices.ContainsFunc(s.cloudMoves.work, func(w *moveWork) bool { return w.moveID == moveID }) {
+	if found && !rec.IsTerminated && !s.cloudMoves.working(moveID) {
 		leftover = rec.ID
 	}
 	return leftover, nil

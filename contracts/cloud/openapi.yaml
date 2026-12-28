@@ -4211,9 +4211,12 @@ paths:
           in: query
           required: false
           description: >-
-            Deletes the session only as the copy a move to an AO daemon left:
-            the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE)
-            when the session was restarted or has activity after that export.
+            Deletes the session only while nobody used it since a move: the
+            copy a move to an AO daemon left, named by its move/export's
+            moveId, or the session a cancelled move to AO Cloud created, named
+            by the createSession Idempotency-Key. Refused (409
+            MOVE_COPY_IN_USE) when that copy was restarted, or when either has
+            activity since, and for any other session.
           schema: { type: string, format: uuid }
       responses:
         "202":
@@ -4224,8 +4227,8 @@ paths:
                 $ref: "#/components/schemas/DeleteSessionResponse"
         "409":
           description: >-
-            MOVE_COPY_IN_USE: the session was used again after the move's
-            export (moveId), so it is kept. Retrying will not delete it.
+            MOVE_COPY_IN_USE: the session was used after the move (moveId), so
+            it is kept. Retrying will not delete it.
           content:
             application/json:
               schema:
@@ -13918,8 +13921,8 @@ components:
             repositories can move both ways
             (CreateSessionInput.repositories, getSessionStart, and
             repositories=true on move/preview and move/export),
-            session.moveCancel when a move off AO Cloud can be cancelled
-            (cancelSessionMove),
+            session.moveCancel when a move to or off AO Cloud can be cancelled
+            (deleteSession with moveId, and cancelSessionMove),
             session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
             from its prompt, turn-continue when a message can continue the

@@ -107,6 +107,9 @@ function renderDialog(target: WorkspaceSession = session) {
 	return { ...rendered, again: () => rendered.rerender(tree()) };
 }
 
+/** Each create Cloud was asked for: the organization, the request and its idempotency key. */
+const createsAsked = () => cloud.createSession.mock.calls.map(([org, request, options]) => [org, request, options.idempotencyKey]);
+
 beforeEach(() => {
 	navigate.mockReset();
 	cloud.createSession.mockReset();
@@ -342,10 +345,10 @@ it("keeps the agent here stopped while Cloud does not answer, and Try again fini
 	expect(daemon.postCalls.map((call) => call.path)).not.toContain("/api/v1/sessions/{sessionId}/resume-agent");
 	await user.click(screen.getByRole("button", { name: "Try again" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
-	const [first, second, third] = cloud.createSession.mock.calls;
+	const [first, second, third] = createsAsked();
 	expect(second).toEqual(first);
 	expect(third).toEqual(first);
-	expect(first[2]).toEqual({ idempotencyKey: expect.any(String) });
+	expect(first[2]).toEqual(expect.any(String));
 });
 
 it.each([
@@ -425,7 +428,7 @@ it("finishes a move whose Cloud create went unanswered after the dialog was clos
 	expect(await screen.findByText("An earlier move may already have started this session in the cloud. Moving finishes that move.")).toBeTruthy();
 	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
-	const [a, , c] = cloud.createSession.mock.calls;
+	const [a, , c] = createsAsked();
 	// The same idempotency key and body, so Cloud returns the session it may have made.
 	expect(c).toEqual(a);
 	expect(daemon.postCalls.map((call) => call.path)).toEqual(["/api/v1/sessions/{sessionId}/move/complete"]);
@@ -448,6 +451,7 @@ describe("cancelling a move to Cloud", () => {
 	};
 
 	beforeEach(() => {
+		cloud.features = ["session.branch", "session.moveCancel"];
 		daemon.preview = { data: { branch: "feat/x", changes: [], cancellable: true } };
 		daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/resume-agent": { data: {} }, [cancelPath]: cancelled() };
 		cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
@@ -494,7 +498,7 @@ describe("cancelling a move to Cloud", () => {
 		}],
 		["while Cloud puts several repositories in place", () => {
 			const repositories = [{ repoKey: "github.com/acme/app", url: "https://github.com/acme/app", directory: "app", main: true }, { repoKey: "github.com/acme/api", url: "https://github.com/acme/api", directory: "api" }];
-			cloud.features = ["session.branch", "session.repositories"];
+			cloud.features = ["session.branch", "session.repositories", "session.moveCancel"];
 			cloud.projects = [{ id: "cloud-proj", displayName: "app", repositoryUrl: "https://github.com/acme/app", config: { layout: "workspace", repos: [{ url: "https://github.com/acme/api" }] } }];
 			daemon.preview = { data: { branch: "feat/x", changes: [], cancellable: true, repositories } };
 			const exported = moveReplies[exportPath].data;
@@ -512,7 +516,7 @@ describe("cancelling a move to Cloud", () => {
 		await user.click(cancelButton());
 		await waitFor(() => expect(useUiStore.getState().moveSessionTarget).toBeNull());
 		expect(navigate).not.toHaveBeenCalled();
-		expect(cloud.deleteSession.mock.calls.map((call) => call.slice(0, 2))).toEqual([["org-1", "cloud-9"]]);
+		expect(cloud.deleteSession.mock.calls).toMatchObject([["org-1", "cloud-9", { moveId: createsAsked()[0][2] }]]);
 		expect(steps().filter((step) => step === "resume-agent")).toHaveLength(1);
 		expect(useUiStore.getState().globalToast?.body).toMatch(/^Fix login stays on this computer, as it was\. The uncommitted files are also on GitHub/);
 		expect(useUnsettledMoveStore.getState().moves).toEqual({});
@@ -548,8 +552,11 @@ describe("cancelling a move to Cloud", () => {
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 	});
 
-	it("hides Cancel while the session moves when its Orchestrator is too old to cancel", async () => {
-		daemon.preview = { data: { branch: "feat/x", changes: [] } };
+	it.each([
+		["its Orchestrator is too old to cancel", () => { daemon.preview = { data: { branch: "feat/x", changes: [] } }; }],
+		["Cloud does not offer it", () => { cloud.features = ["session.branch"]; }],
+	])("hides Cancel while the session moves when %s", async (_, setup) => {
+		setup();
 		const pushing = hanging();
 		daemon.posts[exportPath] = pushing.reply;
 		await startMove();
@@ -567,10 +574,9 @@ describe("cancelling a move to Cloud", () => {
 		await user.click(cancelButton());
 		await waitFor(() => expect(useUiStore.getState().moveSessionTarget).toBeNull());
 		// The same key returns the session the create may have made.
-		const [first, , replay] = cloud.createSession.mock.calls;
-		expect(replay.slice(0, 2)).toEqual(first.slice(0, 2));
-		expect(replay[2]).toMatchObject(first[2]);
-		expect(cloud.deleteSession.mock.calls[0].slice(0, 2)).toEqual(["org-1", "cloud-9"]);
+		const [first, , replay] = createsAsked();
+		expect(replay).toEqual(first);
+		expect(cloud.deleteSession.mock.calls[0]).toMatchObject(["org-1", "cloud-9", { moveId: first[2] }]);
 		expect(steps().at(-1)).toBe("resume-agent");
 	});
 
@@ -703,7 +709,7 @@ it("connects a repository the GitHub App grants to Cloud through the App, with n
 	expect((await screen.findByTestId("move-summary")).textContent).toContain("to a new ");
 	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-app", "cloud-9"));
-	expect(cloud.createGitHubProject).toHaveBeenCalledWith("org-1", { githubRepositoryId: "77", displayName: "app" }, { idempotencyKey: expect.stringMatching(/-github-project$/) });
+	expect(cloud.createGitHubProject).toHaveBeenCalledWith("org-1", { githubRepositoryId: "77", displayName: "app" }, expect.objectContaining({ idempotencyKey: expect.stringMatching(/-github-project$/) }));
 	expect(cloud.createProject).not.toHaveBeenCalled();
 	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-app", branch: "feat/x" });
 });
@@ -863,7 +869,7 @@ it("creates the Cloud project from the repository URL for someone with a GitHub 
 	expect(cloud.createProject).toHaveBeenCalledWith(
 		"org-1",
 		{ displayName: "app", repositoryUrl: "https://github.com/acme/other", defaultBranch: "main" },
-		{ idempotencyKey: expect.stringMatching(/-project$/) },
+		expect.objectContaining({ idempotencyKey: expect.stringMatching(/-project$/) }),
 	);
 	expect(cloud.createGitHubProject).not.toHaveBeenCalled();
 	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-new", branch: "feat/x" });
@@ -1059,9 +1065,9 @@ it("saves the move before Cloud's create, so a relaunch finishes it under the sa
 	expect(await screen.findByText("An earlier move may already have started this session in the cloud. Moving finishes that move.")).toBeTruthy();
 	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
-	const [a, b] = cloud.createSession.mock.calls;
+	const [a, b] = createsAsked();
 	expect(b).toEqual(a);
-	expect(a[2]).toEqual({ idempotencyKey: saved?.moveId });
+	expect(a[2]).toBe(saved?.moveId);
 	expect(daemon.postCalls.map((call) => call.path)).toEqual(["/api/v1/sessions/{sessionId}/move/complete"]);
 });
 
@@ -1287,16 +1293,12 @@ describe("moving a Cloud session to this computer", () => {
 			await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
 		});
 
-		it("is offered while it clones but hidden once an older Cloud has a part in it", async () => {
+		it("is hidden from the first step when Cloud does not offer it", async () => {
 			cloud.features = ["session.branch"];
-			const cloning = hanging();
 			daemon.targets = { data: { targets: [], cancellable: true } };
-			daemon.posts[clonePath] = cloning.reply;
-			cloud.exportSessionMove.mockReturnValue(new Promise(() => undefined));
+			daemon.posts[clonePath] = hanging().reply;
 			await startMove();
-			expect(cancelButton()).toBeTruthy();
-			cloning.end({ data: { projectId: "app-new" } });
-			await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalled());
+			await waitFor(() => expect(daemon.postCalls.map((call) => call.path)).toContain(clonePath));
 			expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
 		});
 	});
@@ -1418,11 +1420,11 @@ describe("moving a Cloud session to this computer", () => {
 		expect(await screen.findByText("The files that would be deleted with the Cloud session changed. Check the list, then try again.")).toBeTruthy();
 		expect(screen.getByText("notes/")).toBeTruthy();
 		expect(screen.getByText("and 100 more")).toBeTruthy();
-		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-1", newMoveId: expect.any(String) });
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", expect.objectContaining({ looseFilesId: "set-1", newMoveId: expect.any(String) }));
 		expect(cloud.deleteSession).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Try again" }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
-		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-2", newMoveId: expect.any(String) });
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", expect.objectContaining({ looseFilesId: "set-2", newMoveId: expect.any(String) }));
 	});
 
 	it("agrees only to the files it showed, when the preview was read again behind a failed attempt", async () => {
@@ -1439,7 +1441,7 @@ describe("moving a Cloud session to this computer", () => {
 		await waitFor(() => expect(cloud.previewSessionMove).toHaveBeenCalledTimes(2));
 		await user.click(await screen.findByRole("button", { name: "Try again" }));
 		await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalledTimes(2));
-		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "seen", newMoveId: expect.any(String) });
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", expect.objectContaining({ looseFilesId: "seen", newMoveId: expect.any(String) }));
 	});
 
 	it("stays closable while it reads the changed files again, and reads them again when that fails", async () => {
@@ -1737,7 +1739,7 @@ describe("moving a Cloud session to this computer", () => {
 		const user = userEvent.setup();
 		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
-		expect(cloud.exportSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", { moveId: "exp-1" });
+		expect(cloud.exportSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", expect.objectContaining({ moveId: "exp-1" }));
 		expect(daemon.postCalls.find((call) => call.path === "/api/v1/sessions/move/import")?.body).toMatchObject({ moveId: "m-earlier" });
 		expect(useUnsettledMoveHereStore.getState().moves).toEqual({});
 	});

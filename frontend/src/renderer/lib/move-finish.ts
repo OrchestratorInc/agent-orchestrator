@@ -52,6 +52,8 @@ export type CancelledMove = (
 			agentWasRunning: boolean;
 			/** The Cloud session the move made. */
 			cloudSessionId?: string;
+			/** The idempotency key it was created under; the move id when absent. */
+			createKey?: string;
 			/** The Cloud project the move made, which stays. */
 			createdProject?: string;
 	  }
@@ -202,12 +204,12 @@ export async function finishMove(
 	}
 }
 
-/** How a cancelled move stands: its session is back, is still to be put back, or already runs in its new place. */
-export type CancelOutcome = { agentStopped: boolean; mayBePushed?: boolean } | "retry" | "other-account" | "too-late" | { failed: string };
+/** How a cancelled move stands: its session is back, is still to be put back, or runs in its new place; "in-use" when someone worked in the Cloud session it made. */
+export type CancelOutcome = { agentStopped: boolean; mayBePushed?: boolean } | "in-use" | "retry" | "other-account" | "too-late" | { failed: string };
 
 type CancelDeps = {
 	daemon: (host?: string) => Pick<ReturnType<typeof clientForSessionHost>, "POST">;
-	cloud: Pick<CloudCpClient, "createSession" | "deleteSession" | "cancelSessionMove"> | null;
+	cloud: Pick<CloudCpClient, "createSession" | "deleteSession" | "cancelSessionMove" | "getSession"> | null;
 	/** The signed-in Orchestrator Cloud account, "" when signed out. */
 	accountId: string;
 };
@@ -278,8 +280,11 @@ async function putBackHere(move: CancelledMove & { kind: "cancel" }, { daemon, c
 		if (!cloud) return "retry";
 		try {
 			const made = move.cloudSessionId ?? (unsettled && (await sessionMade(cloud, unsettled)));
-			if (made) await cloud.deleteSession(move.orgId, made, { signal: AbortSignal.timeout(CANCEL_CALL_MS) }).catch(unlessGone);
+			// Named by its create, Cloud deletes the session only while nobody used it.
+			const moveId = move.createKey ?? unsettled?.key ?? move.moveId;
+			if (made) await cloud.deleteSession(move.orgId, made, { moveId, signal: AbortSignal.timeout(CANCEL_CALL_MS) }).catch(unlessGone);
 		} catch (error) {
+			if (error instanceof CloudCpError && error.code === "MOVE_COPY_IN_USE") return "in-use";
 			return cloudRefusal(error);
 		}
 	}
@@ -316,7 +321,20 @@ async function putBackInCloud(move: CancelledMove & { kind: "cancel-here" }, { c
 		if (!(error instanceof CloudCpError)) return "retry";
 		if (error.code === "MOVE_TOO_LATE") return "too-late";
 		// Deleted in Cloud meanwhile: nothing is left to put back.
-		return error.status === 404 || error.code === "SESSION_TERMINATED" ? { agentStopped: false } : cloudRefusal(error);
+		if (error.code === "SESSION_TERMINATED") return { agentStopped: false };
+		if (error.status !== 404) return cloudRefusal(error);
+		// A Cloud without the route answers 404 as well.
+		const live = await liveInCloud(cloud, move.orgId, move.cloudSessionId);
+		return live ? { failed: appI18n.t("moveHere.cancelUnsupported") } : { agentStopped: false };
+	}
+}
+
+async function liveInCloud(cloud: NonNullable<CancelDeps["cloud"]>, orgId: string, sessionId: string): Promise<boolean> {
+	try {
+		return !(await cloud.getSession(orgId, sessionId, { signal: AbortSignal.timeout(CANCEL_CALL_MS) })).session.isTerminated;
+	} catch (error) {
+		unlessGone(error);
+		return false;
 	}
 }
 
@@ -364,6 +382,7 @@ export function cancelText(move: CancelledMove, outcome: CancelOutcome): { title
 	const here = move.kind === "cancel-here";
 	if (outcome === "too-late") return { title: t(here ? "moveHere.cancelTooLate" : "move.cancelTooLate"), keep: false };
 	if (outcome === "retry" || outcome === "other-account") return { title: t("move.cancelling"), body: t("move.cancelPending", { title }), keep: true };
+	if (outcome === "in-use") return { title: t("move.cancelled"), body: t("move.cancelInUse", { title }), keep: true };
 	if ("failed" in outcome) return { title: t("move.cancelGaveUp", { title }), body: outcome.failed || undefined, keep: true };
 	const stays = here
 		? t("moveHere.cancelledStays", { title })
