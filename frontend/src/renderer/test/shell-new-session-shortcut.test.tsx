@@ -2211,15 +2211,20 @@ describe("shell session deep links", () => {
 		return (name: string) => fireEvent.click(screen.getByRole("link", { name }));
 	}
 
+	function cloudLinkTarget(projectId: string, sessionId: string) {
+		return {
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId, sessionId },
+			state: { linkedCloudSession: { projectId, sessionId } },
+		};
+	}
+
 	it("opens the same unlisted session from Cloud Chat and an external link", async () => {
 		const url = "ao://sessions/proj-cloud/sess-cloud";
 		const session = { id: "sess-cloud", projectId: "proj-cloud", orgId: "org-1" };
 		const getSession = vi.fn(async () => ({ session }));
 		const click = await renderCloudChat(getSession, url);
-		const destination = {
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-cloud", sessionId: "sess-cloud" },
-		};
+		const destination = cloudLinkTarget("proj-cloud", "sess-cloud");
 		click(url);
 		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith(destination));
 		expect(getSession).toHaveBeenCalledWith("org-1", "sess-cloud");
@@ -2236,10 +2241,7 @@ describe("shell session deep links", () => {
 			click(url);
 			emitSessionDeepLink("ao-app://sessions/proj-cloud/other/kill");
 		});
-		expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-cloud", sessionId: "sess-cloud" },
-		});
+		expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith(cloudLinkTarget("proj-cloud", "sess-cloud"));
 	});
 
 	it("keeps Settings open when a Chat lookup finishes after a sidebar click", async () => {
@@ -2265,6 +2267,18 @@ describe("shell session deep links", () => {
 		if (state === "listed" || state === "active share") expect(shellMocks.navigate).toHaveBeenCalledTimes(1);
 		else expect(shellMocks.navigate).not.toHaveBeenCalled();
 		if (state.endsWith("share")) expect(shellMocks.queryClient.refetchQueries).toHaveBeenCalled();
+	});
+
+	it("keeps the existing IPC listener current across organization changes", async () => {
+		const getSession = vi.fn(async (orgId: string, id: string) => ({ session: { id, projectId: "proj-cloud", orgId } }));
+		setupCloudChat({ getSession });
+		const view = await renderShellWithReadyDaemon();
+		const listener = shellMocks.state.sessionDeepLinkListener;
+		shellMocks.state.cloudOrg = { org: { id: "org-2" }, isLoading: false };
+		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
+		await act(async () => { listener?.("ao-app://sessions/proj-cloud/worker"); });
+		expect(getSession).toHaveBeenCalledExactlyOnceWith("org-2", "worker");
+		expect(shellMocks.navigate).toHaveBeenCalledTimes(1);
 	});
 
 	it("authorizes a queued external session in the new organization before navigating", async () => {
@@ -2344,10 +2358,7 @@ describe("shell session deep links", () => {
 		shellMocks.state.remoteLoadedSessionHostIds = ["box"];
 		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
 		expect(getSession).toHaveBeenCalledExactlyOnceWith("org-1", "worker");
-		if (collision === "paired") expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-cloud", sessionId: "worker" },
-		});
+		if (collision === "paired") expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith(cloudLinkTarget("proj-cloud", "worker"));
 		else expect(shellMocks.navigate).not.toHaveBeenCalled();
 	});
 
@@ -2361,10 +2372,7 @@ describe("shell session deep links", () => {
 			emitSessionDeepLink("ao-app://sessions/proj-cloud/external");
 			click(url);
 		});
-		expect(shellMocks.navigate).toHaveBeenCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-cloud", sessionId: "external" },
-		});
+		expect(shellMocks.navigate).toHaveBeenCalledWith(cloudLinkTarget("proj-cloud", "external"));
 	});
 
 	it.each(["accepted", "denied"])("holds an earlier external result until the newer Chat lookup is %s", async (outcome) => {
@@ -2378,10 +2386,7 @@ describe("shell session deep links", () => {
 			emitSessionDeepLink("ao-app://sessions/proj-cloud/older");
 			click(url);
 		});
-		expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-cloud", sessionId: outcome === "accepted" ? "newer" : "older" },
-		});
+		expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith(cloudLinkTarget("proj-cloud", outcome === "accepted" ? "newer" : "older"));
 	});
 
 	it.each(["allowed", "denied", "local collision"])("rechecks a deferred external session after an organization change (%s)", async (access) => {
@@ -2414,10 +2419,7 @@ describe("shell session deep links", () => {
 			expect(shellMocks.navigate).not.toHaveBeenCalled();
 			expect(await screen.findByRole("dialog", { name: "You don't have access to this session" })).toBeInTheDocument();
 		} else {
-			expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({
-				to: "/projects/$projectId/sessions/$sessionId",
-				params: { projectId: "proj-cloud", sessionId: "external" },
-			});
+			expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith(cloudLinkTarget("proj-cloud", "external"));
 		}
 	});
 
@@ -2448,10 +2450,7 @@ describe("shell session deep links", () => {
 			});
 		}
 		await act(async () => { release(); });
-		if (reset) expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-cloud", sessionId: "external" },
-		});
+		if (reset) expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith(cloudLinkTarget("proj-cloud", "external"));
 		else expect(shellMocks.navigate).not.toHaveBeenCalled();
 	});
 
@@ -2664,10 +2663,7 @@ describe("shell session deep links", () => {
 				</Suspense>,
 			);
 		});
-		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-cloud", sessionId: "sess-cloud" },
-		}));
+		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledWith(cloudLinkTarget("proj-cloud", "sess-cloud")));
 		expect(getSession).toHaveBeenCalledWith("org-1", "sess-cloud");
 
 		emitSessionDeepLink("ao-app://sessions/proj-other/sess-cloud");
@@ -2720,10 +2716,7 @@ describe("shell session deep links", () => {
 		expect(shellMocks.queryClient.refetchQueries).toHaveBeenCalledWith({ queryKey: ["cloud-shared-workspaces", "", "test-user"], exact: true }, { throwOnError: true });
 		expect(shellMocks.queryClient.getQueriesData).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ["cloud-shared-workspaces", "", "test-user"], exact: true }));
 		emitSessionDeepLink("ao-app://sessions/proj-other-org/sess-other-org");
-		await waitFor(() => expect(shellMocks.navigate).toHaveBeenLastCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-other-org", sessionId: "sess-other-org" },
-		}));
+		await waitFor(() => expect(shellMocks.navigate).toHaveBeenLastCalledWith(cloudLinkTarget("proj-other-org", "sess-other-org")));
 		expect(screen.queryByRole("dialog")).toBeNull();
 		// A failed refresh cannot confirm a previously shared session.
 		shellMocks.queryClient.refetchQueries.mockRejectedValueOnce(new Error("offline"));

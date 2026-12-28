@@ -120,6 +120,7 @@ async function chooseSessionAction(name: string) {
 }
 type BlockerLocations = { current: { pathname: string }; next: { pathname: string } };
 const routeBlockerState = vi.hoisted(() => ({
+	linkedCloudSession: undefined as { projectId: string; sessionId: string } | undefined,
 	/** The unsafe chat draft blocker. */
 	options: undefined as
 		| {
@@ -145,7 +146,8 @@ vi.mock("@tanstack/react-router", () => ({
 		else routeBlockerState.options = options as NonNullable<typeof routeBlockerState.options>;
 	},
 	// No router here: the view reads as not routed, so it takes no session panes.
-	useRouterState: ({ select }: { select: (state: { matches: { params: object }[] }) => unknown }) => select({ matches: [] }),
+	useRouterState: ({ select }: { select: (state: { matches: { params: object }[]; location: { state: typeof routeBlockerState } }) => unknown }) =>
+		select({ matches: [], location: { state: routeBlockerState } }),
 }));
 
 vi.mock("../lib/platform", () => ({
@@ -1177,6 +1179,7 @@ describe("SessionView", () => {
 			setChatDraftBoundary(sessionId, "composer", undefined);
 			setChatDraftBoundary(sessionId, "inline-edit", undefined);
 		}
+		routeBlockerState.linkedCloudSession = undefined;
 		routeBlockerState.options = undefined;
 		routeBlockerState.files = undefined;
 		inspectorVisibilityRenders.length = 0;
@@ -1772,6 +1775,14 @@ describe("SessionView", () => {
 		cloudChip.resolution = { state: "unavailable" };
 		fireEvent.click(screen.getByRole("button", { name: "open cloud chip" }));
 		expect(screen.getAllByTestId("cloud-file-workspace").some((view) => view.textContent === "src/gone.ts")).toBe(false);
+	});
+
+	it("does not substitute a local worker that appeared while a verified Cloud link awaited confirmation", () => {
+		routeBlockerState.linkedCloudSession = { projectId: "proj-1", sessionId: "sess-1" };
+		// The only listed holder when the route commits is local.
+		render(<SessionView cloudOrgId="cloud-org" projectId="proj-1" sessionId="sess-1" />);
+		expect(screen.queryByTestId("terminal-center")).not.toBeInTheDocument();
+		expect(workspaceSessionLookup).toHaveBeenLastCalledWith("sess-1", undefined, false);
 	});
 
 	it("uses the project route to distinguish local and Cloud sessions with the same ID", () => {

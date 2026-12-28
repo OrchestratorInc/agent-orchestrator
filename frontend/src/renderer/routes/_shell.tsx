@@ -441,6 +441,7 @@ function shellRouteKind(pathname: string): "home" | "new" | "settings" | "" {
 declare module "@tanstack/history" {
 	interface HistoryState {
 		scopeReset?: boolean;
+		linkedCloudSession?: { projectId: string; sessionId: string };
 	}
 }
 
@@ -1897,7 +1898,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				// Global settings hides the routed page; close it (its manual close path) so the session shows.
 				if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
 				if (artifact) useUiStore.getState().requestWorkspaceFileOpen(sessionId, artifact.path, hostId, "artifact");
-				void navigate(sessionNavigateTarget(projectId, sessionId, hostId));
+				const route = sessionNavigateTarget(projectId, sessionId, hostId);
+				// A draft confirmation can delay the commit beyond this list snapshot.
+				void navigate(delivery.destination === "cloud"
+					? { ...route, state: { linkedCloudSession: { projectId, sessionId } } }
+					: route);
 			});
 			if (delivery.destination && delivery.destination !== "cloud") return open(target.projectId, target.sessionId, delivery.destination.hostId);
 			const listed = local[0]?.entry ?? remote.sort((a, b) => b.lastUsed - a.lastUsed)[0]?.entry;
@@ -1951,7 +1956,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	);
 	const openSessionLinkFallback = useLatestCallback((url: string, cloudProject: boolean) => handleSessionDeepLink(url, "chat", cloudProject ? "cloud" : undefined));
 	const sessionLinkFallback = useMemo(() => ({ open: openSessionLinkFallback, cancel: cancelSessionLink }), [openSessionLinkFallback, cancelSessionLink]);
-	useEffect(() => aoBridge.app.onOpenSessionDeepLink(handleSessionDeepLink), [handleSessionDeepLink]);
+	const deliverSessionDeepLink = useLatestCallback(handleSessionDeepLink);
+	useEffect(() => aoBridge.app.onOpenSessionDeepLink(deliverSessionDeepLink), [deliverSessionDeepLink]);
 	useEffect(() => {
 		if (!sessionDeepLinksReady) return;
 		if (chatLink.current?.pending) handleSessionDeepLink(chatLink.current.rawUrl, "chat", chatLink.current.destination);

@@ -813,8 +813,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		? routedWorkspaces.find((workspace) => listedSession && workspace.sessions.includes(listedSession)) ??
 			(routedWorkspaces.length === 1 ? routedWorkspaces[0] : undefined)
 		: undefined;
-	const ambiguousRoute = listedMatches.length > 1 || Boolean(projectId && routedWorkspaces.length > 1 && !listedSession);
+	// The shell may have verified an off-page worker before a draft
+	// confirmation. The route must never fall back to a newly listed local twin.
+	const linkedCloudSession = useRouterState({ select: (state) => state.location?.state.linkedCloudSession });
+	const cloudLink = !hostId && linkedCloudSession?.sessionId === sessionId && linkedCloudSession.projectId === projectId;
 	const isCloudRoute = routedWorkspace?.kind === "cloud";
+	const ambiguousRoute = listedMatches.length > 1 || Boolean(projectId && routedWorkspaces.length > 1 && !listedSession)
+		|| Boolean(cloudLink && routedWorkspace && !isCloudRoute);
 	// The unscoped /sessions/:id route is local; Cloud sessions have project routes.
 	// Newly-created Cloud sessions can be routed before the list cache refreshes.
 	const cloudLookupEnabled = Boolean(cloudOrgId && projectId && !ambiguousRoute && (isCloudRoute || (!routedWorkspace && !listedSession)));
@@ -829,7 +834,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// The person's own workspace: a missing session in another one was shared
 	// with them, so it is gone because it no longer is.
 	const { org: ownCloudOrg } = useCloudOrg(Boolean(routeCloudOrgId) && !hostId);
-	const localLookupEnabled = !ambiguousRoute && !isCloudRoute && !(listedSession && !listedSession.cloud) && (
+	const localLookupEnabled = !cloudLink && !ambiguousRoute && !isCloudRoute && !(listedSession && !listedSession.cloud) && (
 		!cloudOrgId || !projectId ||
 		Boolean(routedWorkspace) || cloudRouteSession.isError ||
 		Boolean(projectId && cloudRouteSession.data && cloudRouteSession.data.projectId !== projectId)
@@ -849,7 +854,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		: undefined;
 	const fallbackSession = !projectId || workspaceSessionQuery.data?.workspaceId === projectId
 		? workspaceSessionQuery.data : undefined;
-	const scopedFallback = routedWorkspace && fallbackSession && Boolean(fallbackSession.cloud) !== isCloudRoute
+	const scopedFallback = cloudLink || (routedWorkspace && fallbackSession && Boolean(fallbackSession.cloud) !== isCloudRoute)
 		? undefined : fallbackSession;
 	// What a host showed last stays until a read replaces it, also across a failed
 	// read or a reconnect; only a host that refuses this device takes it away.
