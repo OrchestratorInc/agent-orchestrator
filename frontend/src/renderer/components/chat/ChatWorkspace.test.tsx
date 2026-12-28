@@ -5195,7 +5195,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(history.queryByRole("textbox")).not.toBeInTheDocument();
 	});
 
-	it("pairs a late steer with its question and keeps independent and unlinked messages", () => {
+	it("pairs a late steer with its question and keeps independent and unlinked messages", async () => {
 		const snapshot = withUserInput("resolved");
 		const ask = snapshot.items.find((item) => item.id === "input-1");
 		if (!ask || ask.kind !== "activity") throw new AoError("CHAT_QUESTION_FIXTURE_MISSING", "missing question");
@@ -5229,6 +5229,21 @@ describe("ChatWorkspace timeline", () => {
 		expect(target?.querySelector("[data-history-answer]")?.textContent).toBe(text);
 		expect(target?.querySelector("[data-chat-message-author]")).toHaveTextContent("Robin");
 		expect(target?.querySelector('[data-comment-marker="unread"]')).toBeVisible();
+		const source = target?.querySelector('[data-find-message-id="posted"][data-chat-message-id="posted"]');
+		expect(source).toHaveAttribute("data-chat-message-role", "user");
+		expect(source).toHaveAttribute("data-chat-message-revision", "0");
+		shared.rerender(<CommentMarkersContext.Provider value={markers}>
+			<ChatWorkspace snapshot={message} annotationNavigationRequest={{ id: "excerpt", messageId: "posted", text: "at the pond", revision: 0 }} />
+		</CommentMarkersContext.Provider>);
+		await waitFor(() => expect(source?.querySelector("[data-chat-message-body]")).toHaveClass("chat-annotation-target"));
+		const branched = { ...message, branchPoints: [{ turnId: "posted", position: 2, total: 2, previousBranchId: "first" }],
+			items: message.items.map((row) => row === posted ? { ...posted, asideId: "thread" } : row) };
+		shared.rerender(<CommentMarkersContext.Provider value={markers}>
+			<ChatWorkspace snapshot={branched} onActivateBranch={vi.fn()} />
+		</CommentMarkersContext.Provider>);
+		const branch = shared.container.querySelector('[data-chat-message-id="posted"]');
+		expect(branch?.querySelector("[data-chat-message-author]")).toHaveTextContent("Robin");
+		expect(branch).toHaveTextContent("2 / 2");
 		shared.unmount();
 		expect(log.textContent?.split(text)).toHaveLength(2);
 

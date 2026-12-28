@@ -1924,6 +1924,16 @@ export function humanBubbleClass(queued?: boolean): string {
 	);
 }
 
+export function humanMessageSource(message?: ConversationMessage) {
+	if (!message) return undefined;
+	return {
+		"data-chat-message-id": message.id,
+		"data-find-message-id": message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined,
+		"data-chat-message-revision": message.revision,
+		"data-chat-message-role": message.role,
+	};
+}
+
 /** The time a message was sent. `timeOnly` leaves the day out, for a chat whose day stamps already say it; a bubbles chat writes it as its stamps do. */
 export function MessageTimestamp({ createdAt, timeOnly }: { createdAt: string; timeOnly?: boolean }) {
 	const bubble = useContext(BubbleReplies);
@@ -2158,7 +2168,7 @@ export function HumanMessage({
 	// A message that tags people started an aside: it draws as only a dashed box
 	// with its text and chips (no author line, no fill, no tint), the same for
 	// everyone. Its thread's marker is the comment icon in the right margin.
-	const aside = useAsideMarker(message.asideId) && !editing ? message.asideId : undefined;
+	const aside = useAsideMarker(message.asideId) && !editing && !answer ? message.asideId : undefined;
 	// The time and actions keep their own line under the bubble, shown on hover, so
 	// they never sit over the reply's "Worked for" line below. A status leads the
 	// row and keeps it in view.
@@ -2203,11 +2213,8 @@ export function HumanMessage({
 		<div
 			className={cn("group/message relative flex flex-col items-end gap-1", !bubbleChat && compactGapAbove && "-mt-1.5")}
 			data-bubble-user={besideBubble ? "" : undefined}
-			data-chat-message-id={!queued && !editing ? message.id : undefined}
+			{...humanMessageSource(!queued && !editing ? message : undefined)}
 			data-chat-focus-id={message.id}
-			data-find-message-id={!queued && !editing && message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined}
-			data-chat-message-revision={!queued && !editing ? message.revision : undefined}
-			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}

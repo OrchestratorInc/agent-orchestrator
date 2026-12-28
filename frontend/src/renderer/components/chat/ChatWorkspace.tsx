@@ -6589,7 +6589,8 @@ export function Timeline({
 				indexes.push(groups.length - 1);
 				added = true;
 			}
-			const held = heldSourceId ? groups.findIndex((group) => group.items.some((item) => item.id === heldSourceId)) : -1;
+			const heldSource = messageTarget(heldSourceId, locations);
+			const held = heldSourceId ? groups.findIndex((group) => group.items.some(heldSource)) : -1;
 			if (held >= 0 && !indexes.includes(held)) {
 				indexes.push(held);
 				added = true;
@@ -6643,16 +6644,17 @@ export function Timeline({
 			setFindTarget(undefined);
 			return;
 		}
-		const index = groups.findIndex((group) => group.items.some((item) => item.id === findTarget.messageId));
+		const target = messageTarget(findTarget.messageId, locations);
+		const index = groups.findIndex((group) => group.items.some(target));
 		if (index < 0) return;
 		const mounted = Array.from(scrollContent.current?.querySelectorAll<HTMLElement>("[data-find-message-id]") ?? [])
 			.some((element) => element.dataset.findMessageId === findTarget.messageId);
 		// The active highlight persists; mounting completes this one reveal request.
 		if (mounted) { setFindTarget(undefined); return; }
-		const keys = revealKeys(groups[index], (item) => item.id === findTarget.messageId);
+		const keys = revealKeys(groups[index], target);
 		if (keys.some((key) => !activityDisclosureOverrides[key])) setActivityDisclosureOverrides((current) => ({ ...current, ...Object.fromEntries(keys.map((key) => [key, true])) }));
 		if (virtualized) virtualizer.scrollToIndex(index, { align: "center" });
-	}, [find.open, find.engaged, find.active, findTarget, groups, virtualRows, virtualized, virtualizer, activityDisclosureOverrides]);
+	}, [find.open, find.engaged, find.active, findTarget, groups, locations, virtualRows, virtualized, virtualizer, activityDisclosureOverrides]);
 	renderedVirtualHeight.current = virtualHeight;
 	// Fork is offered on finished turns; the latest is marked because every
 	// agent can fork it, while older turns need one that cuts its copy.
@@ -6802,7 +6804,8 @@ export function Timeline({
 			});
 			return () => cancelAnimationFrame(frame);
 		}
-		const index = groups.findIndex((group) => group.items.some((item) => item.id === annotationTarget.messageId));
+		const target = messageTarget(annotationTarget.messageId, locations);
+		const index = groups.findIndex((group) => group.items.some(target));
 		if (index < 0) {
 			if (loadingOlder) return;
 			if (hasOlder && onLoadOlder && annotationOlderRequestCursor.current !== sourceSnapshot.oldestSequence) {
@@ -6817,7 +6820,7 @@ export function Timeline({
 		const source = Array.from(scrollContent.current?.querySelectorAll<HTMLElement>("[data-chat-message-id], [data-chat-activity-id]") ?? [])
 			.find((element) => (element.dataset.chatMessageId ?? element.dataset.chatActivityId) === annotationTarget.messageId);
 		if (!source) {
-			const keys = revealKeys(groups[index], (item) => item.id === annotationTarget.messageId);
+			const keys = revealKeys(groups[index], target);
 			if (keys.some((key) => !activityDisclosureOverrides[key])) {
 				setActivityDisclosureOverrides((current) => ({ ...current, ...Object.fromEntries(keys.map((key) => [key, true])) }));
 			}
@@ -6905,7 +6908,7 @@ export function Timeline({
 			setAnnotationTarget(undefined);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [annotationTarget, groups, hasOlder, loadingOlder, onLoadOlder, sourceSnapshot.oldestSequence, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, showFindWindowAt, openSubagent, openSubagentId, subagentPanel?.container]);
+	}, [annotationTarget, groups, hasOlder, loadingOlder, locations, onLoadOlder, sourceSnapshot.oldestSequence, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, showFindWindowAt, openSubagent, openSubagentId, subagentPanel?.container]);
 	const showTimelineStart = Boolean(timelineStart) && (!hasOlder || Boolean(timelineStartWithOlder));
 	// The prefix (timelineStart) sits above the virtual content: its coming or
 	// going, and any change in its height (a bot's setup answers settling), move
@@ -7597,7 +7600,7 @@ export function Timeline({
 			request.landed = true;
 			onFocusMessageDone?.(focusMessage.key);
 		};
-		const target = (item: ConversationItem) => item.id === focusMessage.messageId || deliveredAnswer(item, locations)?.id === focusMessage.messageId;
+		const target = messageTarget(focusMessage.messageId, locations);
 		const index = groups.findIndex((group) => group.items.some(target));
 		if (index < 0) {
 			if (timelineHistoryPending) return undefined;
@@ -11602,6 +11605,11 @@ function deliveredAnswer(item: ConversationItem, locations?: ReadonlyMap<string,
 	const location = locations?.get(item.requestId);
 	return location?.kind === "delivered" ? location.item : undefined;
 }
+
+function messageTarget(id: string | undefined, locations?: ReadonlyMap<string, AnswerLocation>) {
+	return (item: ConversationItem) => id !== undefined && (item.id === id || deliveredAnswer(item, locations)?.id === id);
+}
+
 function turnShowsApproval(group: TimelineGroup): boolean {
 	return group.items.some((item) => item.kind === "activity" && item.activityKind === "approval");
 }

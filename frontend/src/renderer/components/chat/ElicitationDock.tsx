@@ -15,7 +15,7 @@ import { askedQuestion, type AskedQuestion } from "../../../../../packages/share
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CommentTarget } from "./AsideMarker";
 import { AnsweredQuestions, cardQuestions, PickBox } from "./BotQuestionCard";
-import { BubbleReplies, humanBubbleClass, HumanMessage, MessageTimestamp, SteerMessage } from "./ChatTimelineItems";
+import { BubbleReplies, humanBubbleClass, HumanMessage, humanMessageSource, MessageTimestamp, ShowMessageAuthors, SteerMessage } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
@@ -160,6 +160,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 }) {
 	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
+	const showAuthors = useContext(ShowMessageAuthors);
 	const location = useContext(AnswerLocations)?.get(activity.requestId ?? "");
 	const delivered = location?.kind === "delivered" ? location.item : undefined;
 	const queued = useContext(QueuedAnswers).has(activity.requestId ?? "");
@@ -208,6 +209,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 			<section aria-label="Agent question history" className="flex min-w-0 flex-col gap-2.5">
 				{asked.map((question, index) => {
 					const answers = showsAnswers ? givenAnswers(question.fields, content) : [];
+					const target = question.key === firstAnswer?.key ? delivered : undefined;
 					return (
 						<Fragment key={question.key}>
 							{/* Each reads as a message, so each carries Copy on hover, as a reply's bubble does. */}
@@ -225,14 +227,14 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 								</div>
 							</div>
 							{answers.length > 0 ? (
-								<div className="group/part flex items-center justify-end gap-1" data-history-answer="" data-chat-focus-id={question.key === firstAnswer?.key ? delivered?.id : undefined}>
+								<div className="group/part flex items-center justify-end gap-1" data-history-answer="" data-chat-focus-id={target?.id} {...humanMessageSource(target?.kind === "message" ? target : undefined)}>
 									{/* The answer's own time is not recorded, so it shows Copy alone. */}
 									<div className={HISTORY_ACTIONS_CLASS} data-bubble-actions="">
 										<div className="size-7 shrink-0">
 											<CopyButton text={answers.map(([name, property]) => `${question.labelled ? `${propertyLabel([name, property])}: ` : ""}${answerText(property, content?.[name])}`).join("\n")} label="Copy user message" compact />
 										</div>
 									</div>
-									<div className={cn(humanBubbleClass(), "whitespace-pre-wrap")}>
+									<div className={cn(humanBubbleClass(), "whitespace-pre-wrap")} data-chat-message-body={target?.kind === "message" ? "" : undefined}>
 										{answers.map(([name, property]) => (
 											<p key={name}>{question.labelled ? `${propertyLabel([name, property])}: ` : ""}{answerText(property, content?.[name])}</p>
 										))}
@@ -290,8 +292,8 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 						) : null}
 						{showReplies && answers.length > 0 ? interactive ?? (
 							<AnswerTarget item={target}>
-								{authorName ? <div data-chat-message-author="" className="text-right text-caption text-muted-foreground">{authorName}</div> : null}
-								{bubble(target?.id)}
+								{showAuthors && authorName ? <div data-chat-message-author="" className="text-right text-caption text-muted-foreground">{authorName}</div> : null}
+								{target?.kind === "message" ? <div {...humanMessageSource(target)}>{bubble(target.id)}</div> : bubble(target?.id)}
 							</AnswerTarget>
 						) : showReplies ? ending : null}
 					</div>
