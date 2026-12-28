@@ -6,6 +6,7 @@ import type { OrchestratorFollowUp, OrchestratorFollowUps } from "../../hooks/us
 import type { MessageKey } from "../../i18n";
 import { useUiStore } from "../../stores/ui-store";
 import { apiErrorMessage } from "../../lib/api-client";
+import { skipIntroScreens } from "../../lib/skip-intro-screens";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from "../ui/popover";
@@ -142,7 +143,7 @@ function FollowUpQuietLine({ followUp, value, hinted }: { followUp: Orchestrator
 	const reminder = isReminder(followUp);
 	const removing = value.ops.canceling.includes(followUp.id);
 	const Icon = reminder ? Clock : Eye;
-	const teaching = hinted && !seen;
+	const teaching = hinted && !seen && !skipIntroScreens;
 	const line = (
 		<div className={cn("flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground", teaching && "relative")} data-follow-up-line={followUp.id}>
 			{/* 50px: the narrowest anchor whose middle the hint's arrow reaches without moving the panel. */}

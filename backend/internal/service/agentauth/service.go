@@ -377,9 +377,20 @@ func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), err
 		if op.snapshot.AgentID != agentID {
 			continue
 		}
+		if op.cleanupFailed && op.abandonedStart {
+			s.retryCleanupLocked(ctx, op)
+			if s.closed {
+				s.mu.Unlock()
+				return nil, apierr.Unavailable("AGENT_AUTH_UNAVAILABLE", "Authentication service is stopping.")
+			}
+		}
 		if op.cleanupFailed {
+			var details map[string]any
+			if !op.account {
+				details = map[string]any{"operationId": op.snapshot.ID}
+			}
 			s.mu.Unlock()
-			return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous native login terminal could not be stopped. Restart AO before retrying.", nil)
+			return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous native login terminal could not be stopped. Retry cancellation before starting another login.", details)
 		}
 		select {
 		case <-op.done:
@@ -435,6 +446,15 @@ func (s *Service) start(ctx context.Context, plan Plan) (StartResult, error) {
 	return s.startReserved(ctx, plan)
 }
 
+func loginEnvironment(agentID string) map[string]string {
+	env := providerkeys.WithheldForSignIn(agentID)
+	if agentID == "cursor" {
+		// Without this, a Cursor CLI switched to Grok opens Grok's sign-in.
+		env["CURSOR_AGENT_SELF_RELAUNCH"] = "1"
+	}
+	return env
+}
+
 // startReserved launches only after reserveLogin excludes other login flows.
 func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, error) {
 	plan = s.resolve(ctx, plan)
@@ -474,7 +494,7 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 	// The terminal starts from the daemon's environment, which holds every
 	// AO-saved provider key. A key that would override this harness's own
 	// sign-in is held back, so the CLI never asks about it mid-login.
-	env := providerkeys.WithheldForSignIn(plan.AgentID)
+	env := loginEnvironment(plan.AgentID)
 	if plan.AgentID == "claude-code" && s.dataDir != "" {
 		// The launcher runs in a private auth workspace. Preserve the daemon's
 		// resolved data root instead of re-resolving a relative inherited value.
@@ -500,10 +520,6 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 	if plan.AgentID == "prime-agent" && s.dataDir != "" {
 		// Sign in to the profile sessions run with, not ~/.prime/agent.
 		primeagent.New().AugmentRuntimeEnv(env, s.dataDir)
-	}
-	if plan.AgentID == "cursor" {
-		// Without this, a Cursor CLI switched to Grok opens Grok's sign-in.
-		env["CURSOR_AGENT_SELF_RELAUNCH"] = "1"
 	}
 	if plan.AgentID == "omp" {
 		// `omp setup` opens OMP's provider picker. Its Antigravity CLI sign-in

@@ -1994,7 +1994,7 @@ export function HumanMessage({
 	const excerptReferences = (message.content ?? []).filter(
 		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
 	);
-	const { body, attachments } = stagedAttachmentParts(withoutAnnotationPlaceholder(visibleMessageText, excerptReferences.length));
+	const { body, attachments, names: stagedNames } = stagedAttachmentParts(withoutAnnotationPlaceholder(visibleMessageText, excerptReferences.length));
 	const annotations = excerptReferences.map((excerpt): ChatAnnotationSummaryItem => ({
 		fileReference: excerpt.fileReference, id: excerpt.annotationId ?? excerpt.fileReference?.id, order: excerpt.annotationOrder ?? excerpt.fileReference?.order,
 		text: excerpt.text ?? "",
@@ -2106,6 +2106,7 @@ export function HumanMessage({
 						<AttachmentStrip>
 							<StagedAttachmentItems
 								paths={attachments}
+								names={stagedNames}
 								sessionId={sessionId}
 								apiBaseUrl={apiBaseUrl}
 								ariaLabel="Attached files"
@@ -5374,7 +5375,7 @@ export function SteerMessage({
 		? `ao://sessions/${encodeURIComponent(senderProjectId)}/${encodeURIComponent(senderSessionId)}`
 		: undefined;
 	const visibleText = senderSessionId ? stripSteerSenderPrefix(text, senderSessionId) : humanVisibleText(text);
-	const { body, attachments } = stagedAttachmentParts(visibleText);
+	const { body, attachments, names: stagedNames } = stagedAttachmentParts(visibleText);
 	const cloudAttachments = activity.detail?.cloudAttachments ?? [];
 	// Only the person's own steer is marked; a steer from another session is not theirs.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, activity.detail?.mentions);
@@ -5399,6 +5400,7 @@ export function SteerMessage({
 				{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn("max-w-full items-start", body && "mt-2")} /> : null}
 				<StagedAttachmentItems
 					paths={attachments}
+					names={stagedNames}
 					sessionId={sessionId}
 					apiBaseUrl={apiBaseUrl}
 					ariaLabel="Steered attachments"
@@ -5454,6 +5456,7 @@ export function SteerMessage({
 						<AttachmentStrip>
 							<StagedAttachmentItems
 								paths={attachments}
+								names={stagedNames}
 								sessionId={sessionId}
 								apiBaseUrl={apiBaseUrl}
 								ariaLabel="Steered attachments"
@@ -6070,6 +6073,7 @@ export function TurnArtifacts({
 	 */
 	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 }) {
+	const hostId = useContext(ChatHostId);
 	return (
 		<section aria-label={artifacts.length === 1 ? "Artifact" : `${artifacts.length} Artifacts`} className="flex min-w-0 flex-col gap-2">
 			<span className="text-xs text-muted-foreground">
@@ -6077,12 +6081,12 @@ export function TurnArtifacts({
 			</span>
 			<ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2.5">
 				{artifacts.map(({ artifact, status }) => {
-					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "", cloud };
+					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "", cloud, hostId };
 					const verb = fileChangeVerb(status);
 					const body = (
 						<>
 							<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
-								<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
+								<ArtifactTileThumbnail chat key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 							</span>
 							<span className="flex min-w-0 flex-col">
 								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>

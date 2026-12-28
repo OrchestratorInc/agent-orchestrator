@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
@@ -223,5 +223,25 @@ describe("ProjectInstructionsSettings", () => {
 		});
 		await waitFor(() => expect(orchRules).toHaveValue("Updated via MCP."));
 		expect(workerRules).toHaveValue("Only worker changed.");
+	});
+
+	it("keeps saved instructions when an older refresh finishes after the save", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><ProjectInstructionsSettings projectId="p" /></QueryClientProvider>);
+		const worker = await screen.findByLabelText("Worker instructions");
+		await userEvent.clear(worker);
+		await userEvent.type(worker, "New worker.");
+		let finishRefresh!: (value: unknown) => void;
+		getMock.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+		const refresh = client.invalidateQueries({ queryKey: ["project", "p"] });
+		await waitFor(() => expect(finishRefresh).toBeDefined());
+		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+		await waitFor(() => expect(client.getQueryData(["project", "p"])).toMatchObject({ config: { agentRules: "New worker." } }));
+		await act(async () => {
+			finishRefresh({ data: { status: "ok", project: { id: "p", name: "Example", config: { agentRules: "Stale worker." } } } });
+			await refresh;
+		});
+		expect(worker).toHaveValue("New worker.");
+		expect(client.getQueryData(["project", "p"])).toMatchObject({ config: { agentRules: "New worker." } });
 	});
 });
