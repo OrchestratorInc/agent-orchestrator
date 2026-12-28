@@ -851,6 +851,13 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					queueIdOnlyWorkspaceRefresh(false);
 				}, wait);
 			};
+			const cachedRow = (id: string) => {
+				for (const project of queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? []) {
+					const row = project.sessions.find((session) => session.id === id);
+					if (row) return row;
+				}
+				return undefined;
+			};
 			const refreshRow = async (id: string) => {
 				const running = rowReads.get(id);
 				if (running) {
@@ -867,8 +874,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					if (list?.state.fetchStatus === "fetching") await list.promise;
 					if (!current()) return;
 					read.dirty = false;
+					const previous = cachedRow(id);
 					const { session, readStartedAt } = await readLocalSession(id);
-					if (current() && (session?.id !== id || !patchWorkspaceSession(queryClient, session, readStartedAt))) queueIdOnlyWorkspaceRefresh(true);
+					if (!current() || cachedRow(id) !== previous) return;
+					if (session?.id !== id || !patchWorkspaceSession(queryClient, session, readStartedAt)) queueIdOnlyWorkspaceRefresh(true);
 				} catch {
 					if (current()) queueIdOnlyWorkspaceRefresh(true);
 				} finally {

@@ -3,7 +3,7 @@ import { InfiniteQueryObserver, QueryClient, QueryClientProvider, QueryObserver 
 import { renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "../hooks/optimistic-session-kills";
-import { workspaceQueryKey, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { markSessionArchived, workspaceQueryKey, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import type { WorkspaceSummary } from "../types/workspace";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 
@@ -1434,7 +1434,7 @@ describe("id-only session updates", () => {
 		}
 	});
 
-	it("limits a slow row to one catch-up and discards a response superseded by a list", async () => {
+	it("limits slow rows to one catch-up and respects newer lists and confirmed archives", async () => {
 		vi.useFakeTimers();
 		const client = new QueryClient();
 		const snapshot = (title: string) => [{ id: "p", name: "Project", sessions: [{ id: "a", title }] }];
@@ -1458,6 +1458,14 @@ describe("id-only session updates", () => {
 			await vi.advanceTimersByTimeAsync(500);
 			expect(client.getQueryData(workspaceQueryKey)).toEqual(snapshot("newer"));
 			expect(localGetMock).toHaveBeenCalledTimes(2);
+
+			idOnly("a");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(localGetMock).toHaveBeenCalledTimes(3);
+			await markSessionArchived(client, "a");
+			finish("live before archive");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(client.getQueryData(workspaceQueryKey)).toMatchObject([{ sessions: [{ id: "a", isTerminated: true }] }]);
 		} finally {
 			disconnect();
 			client.clear();

@@ -1208,7 +1208,7 @@ describe("shell route loader", () => {
 
 	it("leaves the cold workspace read to the shell that opens the event stream", async () => {
 		const fetchQuery = vi.fn();
-		await loader({ context: { queryClient: { fetchQuery, getQueryState: () => undefined } } });
+		await loader({ context: { queryClient: { fetchQuery, getQueryData: () => undefined, getQueryState: () => undefined } } });
 		expect(fetchQuery).not.toHaveBeenCalled();
 	});
 
