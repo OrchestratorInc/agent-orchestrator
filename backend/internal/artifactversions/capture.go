@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -251,6 +252,7 @@ func (c *Capturer) track(ctx context.Context, sess domain.SessionRecord, rows []
 		return nil, err
 	}
 	changes := observation.Changes(rows, c.now().UTC(), uuid.NewString)
+	keepUnconfirmedFiles(ctx, dir, &changes)
 	if changes.Empty() {
 		return observation.Apply(rows), nil
 	}
@@ -261,6 +263,20 @@ func (c *Capturer) track(ctx context.Context, sess domain.SessionRecord, rows []
 		rows = updated
 	}
 	return observation.Apply(rows), nil
+}
+
+// keepUnconfirmedFiles leaves gone files' rows as they are while a folder in
+// dir cannot be read: a file moved there must still match its artifact later.
+func keepUnconfirmedFiles(ctx context.Context, dir string, changes *domain.SessionArtifactChanges) {
+	cleared := func(update domain.SessionArtifactFileUpdate) bool { return update.File == domain.FileIdentity{} }
+	if len(changes.Forget) == 0 && !slices.ContainsFunc(changes.SetFile, cleared) {
+		return
+	}
+	if sessionartifacts.CheckReadable(ctx, dir) == nil {
+		return
+	}
+	changes.Forget = nil
+	changes.SetFile = slices.DeleteFunc(changes.SetFile, cleared)
 }
 
 // capture snapshots one file and returns the sha256 of the content it read. It

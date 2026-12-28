@@ -190,10 +190,12 @@ func TestMissingSharedFilesStopsAtAnUnreadableFolder(t *testing.T) {
 		t.Skip("folder permissions do not stop this user")
 	}
 	h := newHarness(t)
+	h.needsFileIdentity()
 	h.write("report.html", "one")
 	h.write("private/notes.md", "x")
 	h.tick()
-	key := sessionartifacts.ArtifactRecordKey("https://cp.test", string(h.sess.ID), h.row("report.html").ID)
+	before := h.register("report.html")
+	key := sessionartifacts.ArtifactRecordKey("https://cp.test", string(h.sess.ID), before.ID)
 	h.rename("report.html", "private/report.html")
 	private := filepath.Join(h.dir, "private")
 	if err := os.Chmod(private, 0); err != nil {
@@ -203,6 +205,21 @@ func TestMissingSharedFilesStopsAtAnUnreadableFolder(t *testing.T) {
 	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.store, DataDir: h.cap.dataDir, ArtifactTracker: h.cap})
 	if missing, err := svc.MissingSharedFiles(h.ctx, h.sess.ID, []string{key}); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("missing = %v, %v; want a permission error", missing, err)
+	}
+	h.write("new.md", "x")
+	h.tick()
+	if h.row("new.md").ID == "" {
+		t.Fatal("an unreadable folder stopped a new file from being tracked")
+	}
+
+	if err := os.Chmod(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if missing, err := svc.MissingSharedFiles(h.ctx, h.sess.ID, []string{key}); err != nil || len(missing) != 0 {
+		t.Fatalf("missing once readable = %v, %v; want none", missing, err)
+	}
+	if after := h.row("private/report.html"); after.ID != before.ID || after.RegisteredAt == nil {
+		t.Fatalf("artifact once readable = %+v, want %+v", after, before)
 	}
 }
 
