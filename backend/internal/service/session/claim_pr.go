@@ -233,8 +233,7 @@ func (s *Service) ClaimCreatedPRs(id domain.SessionID, urls []string) {
 // fact the provider did not report, or an account that cannot be resolved,
 // refuses nothing.
 func (s *Service) couldHaveOpened(ctx context.Context, rec domain.SessionRecord, repo ports.SCMRepo, pr ports.SCMPRObservation) bool {
-	// GitHub reports whole seconds, so the session's creation time is cut to one.
-	if !pr.CreatedAtProvider.IsZero() && pr.CreatedAtProvider.Before(rec.CreatedAt.Truncate(time.Second)) {
+	if predatesSession(rec, pr.CreatedAtProvider) {
 		return false
 	}
 	if s.githubIdentity == nil || strings.TrimSpace(pr.Author) == "" {
@@ -244,18 +243,30 @@ func (s *Service) couldHaveOpened(ctx context.Context, rec domain.SessionRecord,
 	return err != nil || !identity.Human || strings.TrimSpace(identity.Login) == "" || identity.Authored(pr.Author)
 }
 
+func predatesSession(rec domain.SessionRecord, createdAt time.Time) bool {
+	// GitHub reports whole seconds, so the session's creation time is cut to one.
+	return !createdAt.IsZero() && createdAt.Before(rec.CreatedAt.Truncate(time.Second))
+}
+
+// recordOwnedAsCreated is stricter than couldHaveOpened: a session can claim
+// another account's PR, so an author that cannot be confirmed leaves the chat as it is.
 func (s *Service) recordOwnedAsCreated(ctx context.Context, id domain.SessionID, pr domain.PullRequest) {
+	if s.githubIdentity == nil {
+		return
+	}
 	rec, ok, err := s.store.GetSession(ctx, id)
-	if err != nil || !ok {
+	if err != nil || !ok || predatesSession(rec, pr.CreatedAtProvider) {
 		return
 	}
 	repo, err := scmRepoForClaim(pr.URL)
 	if err != nil {
 		return
 	}
-	if s.couldHaveOpened(ctx, rec, repo, ports.SCMPRObservation{CreatedAtProvider: pr.CreatedAtProvider, Author: pr.Author}) {
-		s.recordCreated(ctx, id, pr)
+	identity, err := s.githubIdentity.AuthenticatedIdentityForProvider(ctx, repo.Provider, repo.Host)
+	if err != nil || !identity.Authored(pr.Author) {
+		return
 	}
+	s.recordCreated(ctx, id, pr)
 }
 
 func (s *Service) claimCreatedPR(parent context.Context, id domain.SessionID, prURL string) {
@@ -270,7 +281,7 @@ func (s *Service) claimCreatedPR(parent context.Context, id domain.SessionID, pr
 	// Already on the session: the SCM observer found it by branch, or the
 	// agent claimed it itself. Claiming again would only rewrite its facts, but
 	// the chat still shows that this turn opened it, unless the output only
-	// named an older PR of the session.
+	// named an older PR of the session or another account's.
 	if owned, err := s.store.ListPRsBySession(ctx, id); err == nil {
 		if at := slices.IndexFunc(owned, func(pr domain.PullRequest) bool { return pr.URL == prURL }); at >= 0 {
 			s.recordOwnedAsCreated(ctx, id, owned[at])

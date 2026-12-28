@@ -347,6 +347,8 @@ func (s *Service) recordClaimed(ctx context.Context, id domain.SessionID, pr dom
 	if operationID == "" {
 		return
 	}
+	s.prActionMu.Lock()
+	defer s.prActionMu.Unlock()
 	// The chat already shows this PR as claimed or created: a repeat adds nothing
 	// and must not relabel a created one.
 	if status == domain.ActivityStatusCompleted &&
@@ -381,6 +383,8 @@ func (s *Service) showsAction(ctx context.Context, id domain.SessionID, action, 
 func (s *Service) recordCreated(ctx context.Context, id domain.SessionID, pr domain.PullRequest) {
 	operationID := string(id) + ":" + pr.URL
 	itemID := ""
+	s.prActionMu.Lock()
+	defer s.prActionMu.Unlock()
 	// The agent claimed it before this background claim ran: its row becomes the created one.
 	if s.showsAction(ctx, id, actionPullRequestClaimed, operationID) {
 		itemID = actionItemID(actionPullRequestClaimed, operationID)
