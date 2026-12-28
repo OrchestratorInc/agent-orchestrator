@@ -19644,6 +19644,153 @@ paths:
       summary: Claim an existing pull request for a session
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/pr/subscriptions:
+    get:
+      operationId: listSessionPRSubscriptions
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Include fired and canceled subscriptions.
+        in: query
+        name: all
+        schema:
+          description: Include fired and canceled subscriptions.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPRSubscriptionsResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List pull request event subscriptions for a session
+      tags:
+      - sessions
+    post:
+      operationId: createSessionPRSubscription
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePRSubscriptionRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePRSubscriptionResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Subscribe a session to background pull request watcher events
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/pr/subscriptions/{subscriptionId}:
+    delete:
+      operationId: cancelSessionPRSubscription
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: PR subscription identifier.
+        in: path
+        name: subscriptionId
+        required: true
+        schema:
+          description: PR subscription identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelPRSubscriptionResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel an active pull request event subscription
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/preview:
     delete:
       operationId: clearSessionPreview
@@ -23375,6 +23522,43 @@ paths:
           description: Not Implemented
       summary: Choose whether worker sessions are archived once all their pull requests
         merge
+      tags:
+      - settings
+  /api/v1/settings/background-ci:
+    patch:
+      operationId: updateBackgroundCI
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBackgroundCIRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn Background CI on or off for this machine
       tags:
       - settings
   /api/v1/settings/chat-hibernation:
@@ -27793,6 +27977,13 @@ components:
       - connected
       - transport
       - target
+      type: object
+    CancelPRSubscriptionResponse:
+      properties:
+        subscription:
+          $ref: '#/components/schemas/PRSubscription'
+      required:
+      - subscription
       type: object
     CancelReviewResponse:
       properties:
@@ -33107,6 +33298,35 @@ components:
       required:
       - instruction
       type: object
+    CreatePRSubscriptionRequest:
+      properties:
+        events:
+          items:
+            type: string
+          minItems: 1
+          type: array
+        headSha:
+          type: string
+        note:
+          type: string
+        pr:
+          type: string
+      required:
+      - events
+      type: object
+    CreatePRSubscriptionResponse:
+      properties:
+        currentState:
+          $ref: '#/components/schemas/PRSubscriptionCurrentState'
+        next:
+          type: string
+        subscription:
+          $ref: '#/components/schemas/PRSubscription'
+      required:
+      - subscription
+      - currentState
+      - next
+      type: object
     CreateReportRequest:
       properties:
         followUpId:
@@ -35191,6 +35411,15 @@ components:
       - truncated
       - summary
       type: object
+    ListPRSubscriptionsResponse:
+      properties:
+        subscriptions:
+          items:
+            $ref: '#/components/schemas/PRSubscription'
+          type: array
+      required:
+      - subscriptions
+      type: object
     ListProjectsResponse:
       properties:
         projects:
@@ -36702,6 +36931,67 @@ components:
       - baseBranch
       - open
       - layers
+      type: object
+    PRSubscription:
+      properties:
+        closedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        createdAt:
+          format: date-time
+          type: string
+        events:
+          items:
+            type: string
+          type: array
+        firedEvent:
+          type: string
+        firedSummary:
+          type: string
+        headSha:
+          type: string
+        id:
+          type: string
+        note:
+          type: string
+        prNumber:
+          type: integer
+        prUrl:
+          type: string
+        sessionId:
+          type: string
+        status:
+          enum:
+          - active
+          - pending
+          - fired
+          - canceled
+          type: string
+      required:
+      - id
+      - sessionId
+      - prUrl
+      - prNumber
+      - events
+      - status
+      - createdAt
+      type: object
+    PRSubscriptionCurrentState:
+      properties:
+        ci:
+          type: string
+        headSha:
+          type: string
+        mergeability:
+          type: string
+        review:
+          type: string
+      required:
+      - ci
+      - review
+      - mergeability
       type: object
     PackSkillRequest:
       properties:
@@ -41027,6 +41317,10 @@ components:
             Off keeps sessions open after merge. Applies to open and future worker
             sessions.
           type: boolean
+        backgroundCi:
+          description: Allow PR event subscriptions and mid-turn CI feedback on this
+            machine.
+          type: boolean
         chatHarnesses:
           items:
             type: string
@@ -41119,6 +41413,7 @@ components:
       - claudeInChrome
       - commitAttribution
       - skillSharing
+      - backgroundCi
       - notificationsRevamp
       - orchestratorMode
       - orchestratorNotifications
@@ -42955,6 +43250,15 @@ components:
           type:
           - "null"
           - string
+      type: object
+    UpdateBackgroundCIRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateChatHibernationRequest:
       properties:

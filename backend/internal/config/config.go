@@ -24,6 +24,10 @@ import (
 // the CLI reads it.
 const EnvComputerUse = "AO_COMPUTER_USE"
 
+// EnvBackgroundCI is set to "1" on a chat session's `ao mcp` server when
+// Background CI was on as the session started; the server then offers pr_watch.
+const EnvBackgroundCI = "AO_BACKGROUND_CI"
+
 // EnvConnectorToken carries a session's connector token to an agent CLI and to the ao-mcp it starts.
 const EnvConnectorToken = "AO_CONNECTOR_TOKEN" // #nosec G101 -- the name of an environment variable, not a credential.
 

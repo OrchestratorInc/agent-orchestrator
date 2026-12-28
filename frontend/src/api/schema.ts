@@ -6325,6 +6325,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/pr/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List pull request event subscriptions for a session */
+        get: operations["listSessionPRSubscriptions"];
+        put?: never;
+        /** Subscribe a session to background pull request watcher events */
+        post: operations["createSessionPRSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/pr/subscriptions/{subscriptionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel an active pull request event subscription */
+        delete: operations["cancelSessionPRSubscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/preview": {
         parameters: {
             query?: never;
@@ -7389,6 +7424,23 @@ export interface paths {
         head?: never;
         /** Choose whether worker sessions are archived once all their pull requests merge */
         patch: operations["updateArchiveOnMerge"];
+        trace?: never;
+    };
+    "/api/v1/settings/background-ci": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Turn Background CI on or off for this machine */
+        patch: operations["updateBackgroundCI"];
         trace?: never;
     };
     "/api/v1/settings/chat-hibernation": {
@@ -9231,6 +9283,9 @@ export interface components {
             target: "panel" | "chrome";
             /** @enum {string} */
             transport: "electron-webcontents-debugger" | "chrome-extension";
+        };
+        CancelPRSubscriptionResponse: {
+            subscription: components["schemas"]["PRSubscription"];
         };
         CancelReviewResponse: {
             reviewerHandleId: string;
@@ -11360,6 +11415,17 @@ export interface components {
             /** @description Worker session the follow-up is about; required for a watch. */
             workerId?: string;
         };
+        CreatePRSubscriptionRequest: {
+            events: string[];
+            headSha?: string;
+            note?: string;
+            pr?: string;
+        };
+        CreatePRSubscriptionResponse: {
+            currentState: components["schemas"]["PRSubscriptionCurrentState"];
+            next: string;
+            subscription: components["schemas"]["PRSubscription"];
+        };
         CreateReportRequest: {
             /** @description Id of an open follow-up about this worker; the report closes it, or confirms a watch's condition. */
             followUpId?: string;
@@ -12149,6 +12215,9 @@ export interface components {
             summary: components["schemas"]["WorkspaceSummary"];
             truncated: boolean;
         };
+        ListPRSubscriptionsResponse: {
+            subscriptions: components["schemas"]["PRSubscription"][];
+        };
         ListProjectsResponse: {
             projects: components["schemas"]["ProjectSummary"][];
         };
@@ -12735,6 +12804,29 @@ export interface components {
             number: number;
             open: boolean;
             url: string;
+        };
+        PRSubscription: {
+            /** Format: date-time */
+            closedAt?: null | string;
+            /** Format: date-time */
+            createdAt: string;
+            events: string[];
+            firedEvent?: string;
+            firedSummary?: string;
+            headSha?: string;
+            id: string;
+            note?: string;
+            prNumber: number;
+            prUrl: string;
+            sessionId: string;
+            /** @enum {string} */
+            status: "active" | "pending" | "fired" | "canceled";
+        };
+        PRSubscriptionCurrentState: {
+            ci: string;
+            headSha?: string;
+            mergeability: string;
+            review: string;
         };
         PackSkillRequest: {
             /** @description Absolute path of the skill folder or .zip file. */
@@ -14443,6 +14535,8 @@ export interface components {
             accountHandoff: boolean;
             /** @description A worker session is archived once all its pull requests merge. Off keeps sessions open after merge. Applies to open and future worker sessions. */
             archiveOnMerge: boolean;
+            /** @description Allow PR event subscriptions and mid-turn CI feedback on this machine. */
+            backgroundCi: boolean;
             chatHarnesses: string[];
             chatHibernationEnabled: boolean;
             /**
@@ -15202,6 +15296,9 @@ export interface components {
             timezone?: null | string;
             /** @enum {null|string} */
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown" | null;
+        };
+        UpdateBackgroundCIRequest: {
+            enabled: null | boolean;
         };
         UpdateChatHibernationRequest: {
             enabled: null | boolean;
@@ -40218,6 +40315,183 @@ export interface operations {
             };
         };
     };
+    listSessionPRSubscriptions: {
+        parameters: {
+            query?: {
+                /** @description Include fired and canceled subscriptions. */
+                all?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListPRSubscriptionsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createSessionPRSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePRSubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatePRSubscriptionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    cancelSessionPRSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description PR subscription identifier. */
+                subscriptionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelPRSubscriptionResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getSessionPreview: {
         parameters: {
             query?: never;
@@ -44457,6 +44731,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateArchiveOnMergeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateBackgroundCI: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBackgroundCIRequest"];
             };
         };
         responses: {

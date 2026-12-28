@@ -63,6 +63,40 @@ Scheduled PR owners must confirm passing CI on the latest push before reporting
 done. Start a separate watcher like `gh pr checks --watch` only if the user
 explicitly requests one.
 
+## Watching PR events (Background CI)
+
+`ao pr watch` and the `pr_watch` tool work only while Background CI is on for
+the machine that runs this session (Settings > General > Developer Mode, off by
+default). When it is off they answer `BACKGROUND_CI_DISABLED`: wait in the
+foreground as above. `ls` and `cancel` work either way, and watches made before
+it was turned off still fire. Orchestrator Cloud sessions have no watches.
+
+When it is on and your task needs a PR event, do not poll, sleep between checks
+or run `gh pr checks --watch`. Subscribe and end your turn:
+
+```sh
+ao pr watch --on ci_finished --note "Report CI outcome to the user"
+ao pr watch --on ci_finished --pr 13494 --note "Merge if green"
+ao pr watch --on ready_to_merge
+ao pr watch ls
+ao pr watch cancel <subscription-id>
+```
+
+If you report to an orchestrator with `--waiting`, run
+`ao report --waiting --note "<what you are waiting on>"` before you end the
+turn, so the quiet spell is expected. Report done or blocked after the wake.
+
+Orchestrator wakes this session once, with the current PR state and your
+`note`. Prefer `ci_finished` over `ci_passed` when waiting on CI so you also
+wake on failures (even when auto-fix CI is off) and on repos with no checks
+configured. Subscribe again after a new push if you still need the result.
+
+In Chat sessions, call the `pr_watch` tool (`pr_watch_list` / `pr_watch_cancel`
+to inspect or cancel). Omit `pr` when this session owns one open PR. Supported
+events: `ci_passed`, `ci_failed`, `ci_finished`, `approved`,
+`changes_requested`, `review_comment`, `merge_conflict`, `ready_to_merge`,
+`new_commits`, `merged`, `closed`.
+
 ## Admin merge
 
 Only when the human explicitly requests an admin merge and project rules allow

@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 )
 
 func TestStaticFramePageDropsWhatRuns(t *testing.T) {
@@ -26,5 +28,17 @@ func TestStaticFramePageKeepsACleanPage(t *testing.T) {
 	page := "<!doctype html>\n<p>home</p>"
 	if got := staticFramePage(page); got != page {
 		t.Fatalf("clean page rewritten: %q", got)
+	}
+}
+
+func TestMCPListsPRWatchOnlyWithBackgroundCI(t *testing.T) {
+	t.Setenv(config.EnvBackgroundCI, "")
+	t.Setenv("AO_SESSION_ID", "ao-1")
+	listed := map[string]bool{}
+	for _, tool := range runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools {
+		listed[tool.Name] = true
+	}
+	if listed["pr_watch"] || !listed["pr_watch_list"] || !listed["pr_watch_cancel"] {
+		t.Fatalf("with Background CI off: pr_watch=%v pr_watch_list=%v pr_watch_cancel=%v", listed["pr_watch"], listed["pr_watch_list"], listed["pr_watch_cancel"])
 	}
 }

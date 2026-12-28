@@ -242,6 +242,7 @@ type terminalTitleSource interface {
 // session operations to the internal sessionmanager.Manager and owns read-model
 // assembly, including user-facing display status derivation.
 type Service struct {
+	backgroundCI     func(context.Context) bool
 	orchestratorMode func(context.Context) domain.OrchestratorMode
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness

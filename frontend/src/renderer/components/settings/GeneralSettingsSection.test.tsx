@@ -14,6 +14,8 @@ const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSk
 	updateCommitAttributionMock: vi.fn(),
 }));
 
+vi.mock("../../hooks/useHostConnection", () => ({ useConnectedHosts: () => ["remote-1", "cloud:org"] }));
+const backgroundCI = vi.fn();
 const idle = { update: vi.fn(), saving: false, error: undefined };
 vi.mock("../../hooks/useSettings", () => ({
 	useSettings: () => ({ settings: settingsMock(), isLoading: false, error: null }),
@@ -22,6 +24,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateSessionRetention: () => ({ update: updateRetentionMock, saving: false, error: undefined }),
 	useUpdateSkillSharing: () => ({ update: updateSkillSharingMock, saving: false, error: skillSharingError.current }),
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
+	useUpdateBackgroundCI: (hostId?: string) => ({ ...idle, update: (enabled: boolean) => backgroundCI(hostId, enabled) }),
 	useUpdateArchiveOnMerge: () => ({ update: updateArchiveOnMergeMock, saving: false, error: undefined }),
 }));
 
@@ -100,6 +103,15 @@ describe("archived session retention", () => {
 
 		expect(screen.queryByRole("button", { name: "Delete archived sessions" })).not.toBeInTheDocument();
 	});
+});
+
+it("offers Background CI only for local and connected self-hosted machines in Developer Mode", async () => {
+	settingsMock.mockReturnValue(settings({ backgroundCi: false }));
+	useUiStore.setState({ developerMode: true });
+	renderSection();
+	expect(screen.getAllByRole("switch", { name: /Background CI/ })).toHaveLength(2);
+	await userEvent.click(screen.getByRole("switch", { name: /Background CI.*remote-1/ }));
+	expect(backgroundCI).toHaveBeenCalledWith("remote-1", true);
 });
 
 describe("Orchestrator attribution beta switch", () => {
