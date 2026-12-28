@@ -3752,9 +3752,13 @@ describe("quitAndInstallUpdate", () => {
       await module.quitAndInstallUpdate("2.0.0");
       expect(readFileSync(image, "utf8")).toBe("old");
       expect(module.isUpdateRestartRequested()).toBe(false);
-      appEvents.on("before-quit", module.installPendingAppImageUpdate);
       await module.quitAndInstallUpdate("2.0.0");
-      appEvents.emit("before-quit");
+      updaterEvents.get("error")?.(new Error("background check failed during draft flush"));
+      expect(module.isUpdateRestartRequested()).toBe(true);
+      expect(module.installPendingAppImageUpdate()).toBe(true);
+      updaterEvents.get("error")?.(new Error("background check failed during teardown"));
+      expect(module.isUpdateRestartRequested()).toBe(true);
+      expect(module.installPendingAppImageUpdate()).toBe(true);
       appEvents.emit("quit");
       expect(autoUpdater.quitAndInstall).toHaveBeenCalledOnce();
       expect(autoUpdater.autoInstallOnAppQuit).toBe(false);

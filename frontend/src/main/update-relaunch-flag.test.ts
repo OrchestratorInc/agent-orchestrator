@@ -55,7 +55,7 @@ it("never throws on a marker that is not a JSON object", async () => {
 
 it.skipIf(process.platform !== "linux")("retries the installed image only while its own restart is unacknowledged", async () => {
 	const image = path.join(root, "A new 'build'.AppImage");
-	const marker = await markUpdateRelaunch({ stateDir: root, version: "2.0.0" });
+	const marker = await markUpdateRelaunch({ stateDir: root, version: "2.0.0", appImage: true });
 	const launches = path.join(root, "launches");
 	await writeFile(image, `#!/bin/sh
 echo "$APPIMAGE_SILENT_INSTALL" >> "${launches}"
@@ -65,6 +65,7 @@ rm "${marker.file}"
 	assert(retry?.stdin);
 	await new Promise(resolve => setTimeout(resolve, 400));
 	await expect(readFile(launches)).rejects.toMatchObject({ code: "ENOENT" });
+	expect(await consumeUpdateRelaunchFlag({ stateDir: root, version: "1.0.0" })).toBe(false);
 	retry.stdin.end();
 	await once(retry, "exit");
 	const next = await markUpdateRelaunch({ stateDir: root, version: "3.0.0" });
