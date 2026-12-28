@@ -6129,7 +6129,6 @@ setUpdateRestartFailureHandler(() => {
 	if (!browserQuitRequested && !agentQuitCleanupPromise && !agentQuitCleanupComplete) focusMainWindow();
 });
 
-let updateQuitDeadlineArmed = false;
 app.on("before-quit", (event) => {
 	if (isUpdateRestartRequested()) quitTelemetry.begin("update_restart");
 	const quitTeardownActive = agentQuitCleanupComplete || agentQuitCleanupPromise !== null || browserQuitRequested;
@@ -6232,16 +6231,14 @@ app.on("before-quit", (event) => {
 				browserQuitCleanupPromise = null;
 				app.quit();
 			};
-			browserQuitCleanupPromise = cleanup.then(() => undefined).finally(finishQuit);
-		}
-		if (isUpdateRestartRequested() && !updateQuitDeadlineArmed) {
-			updateQuitDeadlineArmed = true;
-			// Also cover a normal quit already waiting on the same cleanup.
-			void finishUpdateQuit(browserQuitCleanupPromise, {
-				quit: () => undefined, // The existing cleanup continuation owns normal quit.
-				exit: () => { if (isUpdateRestartRequested()) app.exit(0); },
-				log: (error) => console.error("update shutdown:", error),
+			browserQuitCleanupPromise = finishUpdateQuit(cleanup, {
+				quit: finishQuit,
+				exit: () => app.exit(0),
+				log: (error) => console.error("quit cleanup:", error),
 			});
+			// Cleanup just removed the browser IPC handlers. A window left hidden could
+			// be reopened while it runs, with every browser feature failing.
+			mainWindow?.destroy();
 		}
 		return;
 	}
