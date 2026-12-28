@@ -7950,6 +7950,8 @@
 	"projectBots.switchMarker.named": "Trocado para {{name}}",
 	"projectBots.switchMarker.back": "Trocado de volta para Orchestrator",
 	"projectBots.chat.waiting": "Aguardando o orquestrador terminar antes de mudá-lo para o Chat…",
+	"projectBots.chat.terminalBusy": "O terminal do orquestrador ainda está ocupado ou aguardando sua resposta, por isso ele não mudou para o Chat. Ele continua em execução e nada foi alterado. Conclua ou responda no terminal e tente novamente.",
+	"projectBots.chat.openTerminal": "Abrir terminal",
 	"projectBots.chat.failed": "Não foi possível mudar o orquestrador para o Chat.",
 	"projectBots.chat.limitReached": "Não consigo começar: o limite do seu plano foi atingido.",
 	"projectBots.chat.limitComposer": "O limite do seu plano foi atingido. Libere uma sessão ou faça upgrade e depois envie.",

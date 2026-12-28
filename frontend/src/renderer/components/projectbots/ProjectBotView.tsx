@@ -14,6 +14,7 @@ import { PLAN_LIMIT_CODES } from "../../lib/cloud-error-copy";
 import { labelForHost } from "../../lib/host-clients";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
+import { sessionNavigateTarget } from "../../lib/navigate-to-session";
 import { useShellMaybe } from "../../lib/shell-context";
 import { useUiStore } from "../../stores/ui-store";
 import { isOrchestratorSession, isProjectBotWorkspace, newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
@@ -69,6 +70,24 @@ function usePageShown(): boolean {
  * Only the owner does that: a teammate's visit leaves it to them. With no known
  * creator there is nobody to ask, so it is marked set up.
  */
+const STUCK_AFTER_MS = 30_000;
+/** The switch gave up because the terminal never looked idle, or waits for an answer. */
+const TERMINAL_BUSY_CODES = ["DRAIN_QUIESCENCE_UNVERIFIED", "DRAIN_DECISION_PENDING"];
+
+/** Whether `pending` has held for STUCK_AFTER_MS on this orchestrator. */
+function useStuck(pending: boolean, key: string): boolean {
+	const [stuck, setStuck] = useState("");
+	useEffect(() => {
+		if (!pending) return;
+		const timer = window.setTimeout(() => setStuck(key), STUCK_AFTER_MS);
+		return () => {
+			window.clearTimeout(timer);
+			setStuck("");
+		};
+	}, [pending, key]);
+	return pending && stuck === key;
+}
+
 function useFirstOpenSetup(workspace: WorkspaceSummary | undefined, bot: OrchestratorIdentityView | undefined, projectId: string, target: OrchestratorTarget) {
 	const { mutate } = useSetOrchestratorIdentity(projectId, target);
 	const needed = Boolean(workspace && bot && !bot.setUp);
@@ -186,6 +205,11 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		if (gone) void navigate({ to: "/" });
 	}, [gone, navigate]);
 
+	const terminalId = ensure.data?.session?.id;
+	const stuck = useStuck(!homeId && !offline && !target.cloudOrgId && (ensure.data?.state === "waiting" || ensure.data?.state === "switching"), ensureKey);
+	const readinessUnknown = ensure.data?.reasonCode === "AGENT_READINESS_UNKNOWN";
+	const terminalBusy = (stuck && !readinessUnknown) || (ensure.data?.state === "failed" && TERMINAL_BUSY_CODES.includes(ensure.data.reasonCode ?? ""));
+
 	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;
 	if (hostUnsaved) return null;
 	if (!workspace) return offline ? reconnecting : loading ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
@@ -210,14 +234,23 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		<BotLimitNotice bot={bot} reason={planLimit.reason} canUpgrade={Boolean(target.cloudOrgId) && offering.selfServeBilling && offering.canManageBilling} retry={retry} />
 	) : ensure.error ? (
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
-	) : ensure.data?.state === "failed" ? (
-		<BotNotice alert action={retry}>{ensure.data.reason || t("projectBots.chat.failed")}</BotNotice>
+	) : terminalBusy ? (
+		<BotNotice alert action={
+			<div className="flex gap-2">
+				{terminalId ? <Button size="sm" variant="outline" onClick={() => void navigate(sessionNavigateTarget(projectId, terminalId, hostId))}>{t("projectBots.chat.openTerminal")}</Button> : null}
+				{retry}
+			</div>
+		}>
+			{t("projectBots.chat.terminalBusy")}
+		</BotNotice>
+	) : ensure.data?.state === "failed" || (stuck && readinessUnknown) ? (
+		<BotNotice alert action={retry}>{ensure.data?.reason || t("projectBots.chat.failed")}</BotNotice>
 	) : ensure.data?.state === "waiting" ? (
 		<BotNotice>{t("projectBots.chat.waiting")}</BotNotice>
 	) : (
 		<BotSettingUp bot={bot} />
 	);
-	const noHomeFailed = offline || guest || Boolean(ensure.error) || ensure.data?.state === "failed";
+	const noHomeFailed = offline || guest || Boolean(ensure.error) || terminalBusy || ensure.data?.state === "failed";
 	return (
 		<>
 			<ProjectOrchestrator

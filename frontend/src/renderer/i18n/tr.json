@@ -7659,6 +7659,8 @@
 	"projectBots.switchMarker.named": "{{name}} öğesine geçildi",
 	"projectBots.switchMarker.back": "Orchestrator öğesine geri dönüldü",
 	"projectBots.chat.waiting": "Orkestratörün işini bitirmesi bekleniyor, ardından Sohbet'e geçirilecek…",
+	"projectBots.chat.terminalBusy": "Orkestratörün terminali hâlâ meşgul veya yanıtını bekliyor, bu yüzden Sohbet'e geçmedi. Hâlâ çalışıyor ve hiçbir şey değiştirilmedi. Terminalde işi bitir veya yanıtla, ardından yeniden dene.",
+	"projectBots.chat.openTerminal": "Terminali aç",
 	"projectBots.chat.failed": "Orkestratör Sohbet'e geçirilemedi.",
 	"projectBots.chat.limitReached": "Başlayamıyorum: planınızın sınırına ulaşıldı.",
 	"projectBots.chat.limitComposer": "Planınızın sınırına ulaşıldı. Bir oturumu boşaltın veya yükseltin, sonra gönderin.",

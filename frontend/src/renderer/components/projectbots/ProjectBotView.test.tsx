@@ -1,4 +1,4 @@
-import { render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -128,6 +128,27 @@ describe("ProjectBotView", () => {
 			expect(screen.getByRole("status")).toHaveTextContent("Setting up Ops");
 			unmount();
 		}
+	});
+
+	it("says a terminal that never goes idle is holding the move up, and offers it and a retry", async () => {
+		vi.useFakeTimers();
+		try {
+			state.ensure.data = { state: "waiting", reasonCode: "SESSION_TURN_ACTIVE", session: { id: "ao-1" } };
+			const { rerender } = show();
+			act(() => void vi.advanceTimersByTime(29_000));
+			expect(screen.queryByRole("alert")).toBeNull();
+			// Polls that swing between waiting and switching are the same wait.
+			state.ensure.data = { state: "switching", session: { id: "ao-1" } };
+			rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
+			act(() => void vi.advanceTimersByTime(2_000));
+			expect(screen.getByRole("alert")).toHaveTextContent("still running and nothing was changed");
+		} finally {
+			vi.useRealTimers();
+		}
+		await userEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+		expect(navigate).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "ao", sessionId: "ao-1" } });
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(refetch).toHaveBeenCalled();
 	});
 
 	it("shows why the switch failed with a retry, never a terminal", async () => {

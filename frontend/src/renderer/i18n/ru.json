@@ -8213,6 +8213,8 @@
 	"projectBots.switchMarker.named": "Переключено на {{name}}",
 	"projectBots.switchMarker.back": "Переключено обратно на Orchestrator",
 	"projectBots.chat.waiting": "Ожидание завершения работы оркестратора перед переключением в чат…",
+	"projectBots.chat.terminalBusy": "Терминал оркестратора ещё занят или ждёт вашего ответа, поэтому он не переключён в чат. Он продолжает работать, ничего не изменено. Завершите работу или ответьте в терминале, затем повторите.",
+	"projectBots.chat.openTerminal": "Открыть терминал",
 	"projectBots.chat.failed": "Не удалось переключить оркестратор в чат.",
 	"projectBots.chat.limitReached": "Не могу начать: достигнут лимит вашего тарифа.",
 	"projectBots.chat.limitComposer": "Достигнут лимит вашего тарифа. Освободите сессию или повысьте тариф, затем отправьте.",

@@ -7799,6 +7799,8 @@
 	"projectBots.switchMarker.named": "Switched to {{name}}",
 	"projectBots.switchMarker.back": "Switched back to Orchestrator",
 	"projectBots.chat.waiting": "Waiting for the orchestrator to finish before switching it to Chat…",
+	"projectBots.chat.terminalBusy": "The orchestrator's terminal is still busy or waiting for your answer, so it hasn't moved to Chat. It is still running and nothing was changed. Finish or answer it in the terminal, then retry.",
+	"projectBots.chat.openTerminal": "Open terminal",
 	"projectBots.chat.failed": "The orchestrator couldn't switch to Chat.",
 	"projectBots.chat.limitReached": "I can't start: your plan's limit is reached.",
 	"projectBots.chat.limitComposer": "Your plan's limit is reached. Free up a session or upgrade, then send.",

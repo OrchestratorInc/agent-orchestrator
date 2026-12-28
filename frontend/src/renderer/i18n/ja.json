@@ -7679,6 +7679,8 @@
 	"projectBots.switchMarker.named": "{{name}} に切り替え済み",
 	"projectBots.switchMarker.back": "Orchestrator に戻しました",
 	"projectBots.chat.waiting": "オーケストレーターの処理が終わるのを待ってからチャットに切り替えます…",
+	"projectBots.chat.terminalBusy": "オーケストレーターのターミナルが処理中か、回答を待っているため、チャットに切り替わっていません。引き続き実行中で、何も変更されていません。ターミナルで処理を終えるか回答してから、再試行してください。",
+	"projectBots.chat.openTerminal": "ターミナルを開く",
 	"projectBots.chat.failed": "オーケストレーターをチャットに切り替えられませんでした。",
 	"projectBots.chat.limitReached": "開始できません：プランの上限に達しました。",
 	"projectBots.chat.limitComposer": "プランの上限に達しました。セッションを空けるかアップグレードしてから送信してください。",

@@ -86,6 +86,10 @@ var busyReasonCodes = map[string]bool{
 	"NATIVE_SESSION_UNVERIFIED":     true,
 }
 
+// failedSwitchShown is how long a failed switch is the answer to an ask, so a client polling every few seconds
+// hears of it before a later ask, its Retry, starts another.
+const failedSwitchShown = 5 * time.Second
+
 // orchestratorIDEnsurer gives a project its permanent orchestrator id.
 type orchestratorIDEnsurer interface {
 	EnsureProjectOrchestratorID(ctx context.Context, id string) (string, error)
@@ -298,6 +302,11 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 	result := EnsureChatResult{Session: &home, Transition: status.Transition}
 	if status.Transition != nil && status.Transition.Active() {
 		result.State = EnsureChatSwitching
+		return result, nil
+	}
+	if last := status.Transition; last != nil && last.TargetMode == domain.SessionModeChat && last.Phase == domain.SessionInterfaceTransitionFailed &&
+		s.now().Sub(last.UpdatedAt) < failedSwitchShown {
+		result.State, result.ReasonCode, result.Reason = EnsureChatFailed, last.ErrorCode, last.ErrorDetail
 		return result, nil
 	}
 	if !status.Supported {

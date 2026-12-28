@@ -7661,6 +7661,8 @@
 	"projectBots.switchMarker.named": "已切换为 {{name}}",
 	"projectBots.switchMarker.back": "已切换回 Orchestrator",
 	"projectBots.chat.waiting": "正在等待编排器完成后再切换到聊天…",
+	"projectBots.chat.terminalBusy": "编排器的终端仍在忙碌或等待你的回答，因此尚未切换到聊天。它仍在运行，未作任何更改。请在终端中完成或回答，然后重试。",
+	"projectBots.chat.openTerminal": "打开终端",
 	"projectBots.chat.failed": "编排器无法切换到聊天。",
 	"projectBots.chat.limitReached": "无法开始：已达到你的套餐上限。",
 	"projectBots.chat.limitComposer": "已达到你的套餐上限。请释放一个会话或升级后再发送。",
