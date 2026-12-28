@@ -303,12 +303,14 @@ export function SessionsBoard({ projectId, hostId, cloudScope, includeRemoteHost
 		searchInputRef.current?.select();
 	}, true, canFocusSearch);
 	const boardLabels = sessionsBoardLabels(t, workerLabels);
+	const hasLoadedRemoteWorkspaces = globalBoard && remoteWorkspacesQuery.data.length > 0;
 	const presentation = useBoardPresentation({
 		projectId,
 		isSuccess: localWorkspaceQuery.isSuccess,
 		isError: localWorkspaceQuery.isError,
 		hasProjects: workspaces.length > 0,
 		hasWorkerSessions: liveSessions.length > 0,
+		ignorePendingLocalQuery: hasLoadedRemoteWorkspaces,
 	});
 	const loadedRemoteHostIds = useMemo(
 		() => new Set(remoteWorkspacesQuery.data.map((candidate) => candidate.hostId).filter((id): id is string => Boolean(id))),
@@ -319,7 +321,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope, includeRemoteHost
 		: [];
 	const showGlobalOfflineHostsEmpty = globalBoard && workspaces.length === 0 && offlineHostsWithoutData.length > 0;
 	const localLoadError = !hostId && (presentation.workspaceStartupState === "error" || localWorkspaceQuery.isError);
-	const showLocalErrorOnly = localLoadError && !(globalBoard && remoteWorkspacesQuery.data.length > 0);
+	const showLocalErrorOnly = localLoadError && !hasLoadedRemoteWorkspaces;
 	const showStartup = !hostId && presentation.showStartup;
 	const showWelcome = !hostId && !showGlobalOfflineHostsEmpty && presentation.showWelcome;
 	const showProjectEmpty = hostId

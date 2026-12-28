@@ -18,7 +18,10 @@ const mocks = vi.hoisted(() => ({
 	retryRemoteHosts: vi.fn(),
 	localWorkspaces: [] as Array<Record<string, unknown>>,
 	localError: false,
-	showWelcome: false,
+	localPending: false,
+	daemonStatus: { state: "ready" } as { state: string; code?: string },
+	workspaceStartupState: "ready" as string,
+	requirementsBlocked: false,
 	remoteHosts: [] as Array<{ hostId: string; label: string; url: string; status: string; failureReason?: string }>,
 	connected: ["box-a", "box-b"],
 	workspaces: {} as Record<string, {
@@ -39,7 +42,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
 	useWorkspaceQuery: () => ({
 		data: mocks.localWorkspaces,
-		isError: mocks.localError, isSuccess: !mocks.localError,
+		isError: mocks.localError, isSuccess: !mocks.localError && !mocks.localPending,
 	}),
 	useRemoteProjectQuery: (hostId: string) => ({
 		data: mocks.workspaces[hostId], isError: false, isSuccess: Boolean(mocks.workspaces[hostId]),
@@ -58,8 +61,16 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	}),
 	useCloudProjectsQuery: () => ({ data: undefined }),
 }));
-vi.mock("../hooks/useBoardPresentation", () => ({
-	useBoardPresentation: () => ({ showStartup: false, showWelcome: mocks.showWelcome, showProjectEmpty: false, workspaceStartupState: "ready" }),
+vi.mock("../hooks/useSystemRequirementsGate", () => ({
+	useSystemRequirementsGate: () => ({
+		query: { refetch: vi.fn() },
+		requirements: [],
+		blocked: mocks.requirementsBlocked,
+		requirementsBlocked: mocks.requirementsBlocked,
+		checking: false,
+		ready: !mocks.requirementsBlocked,
+		probeFailed: false,
+	}),
 }));
 vi.mock("../hooks/useProjectOrchestratorAction", () => ({
 	useProjectOrchestratorAction: () => ({
@@ -82,6 +93,8 @@ vi.mock("../lib/host-clients", () => ({
 }));
 vi.mock("../lib/shell-context", () => ({
 	useShellMaybe: () => ({
+		daemonStatus: mocks.daemonStatus,
+		workspaceStartupState: mocks.workspaceStartupState,
 		openRemoteProjectSettings: mocks.openRemoteProjectSettings,
 		remoteHosts: mocks.remoteHosts,
 		retryRemoteHosts: mocks.retryRemoteHosts,
@@ -143,7 +156,10 @@ beforeEach(() => {
 	mocks.connected = ["box-a", "box-b"];
 	mocks.remoteHosts = [];
 	mocks.localError = false;
-	mocks.showWelcome = false;
+	mocks.localPending = false;
+	mocks.daemonStatus = { state: "ready" };
+	mocks.workspaceStartupState = "ready";
+	mocks.requirementsBlocked = false;
 	mocks.localWorkspaces = [{ id: "shared", name: "Local", sessions: [worker("local", "Local worker")] }];
 	useUiStore.setState({ archiveModal: null });
 	mocks.workspaces = {
@@ -293,7 +309,6 @@ it("shows the offline host state instead of welcome when only saved offline remo
 	mocks.connected = [];
 	mocks.localWorkspaces = [];
 	mocks.workspaces = {};
-	mocks.showWelcome = true;
 	mocks.remoteHosts = [{ hostId: "box-a", label: "Azure box", url: "http://box-a", status: "offline" }];
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	clients.push(client);
@@ -305,6 +320,31 @@ it("shows the offline host state instead of welcome when only saved offline remo
 	expect(screen.getByTestId("board-host-offline-empty")).toBeVisible();
 	expect(screen.getByRole("heading", { name: "Azure box" })).toBeVisible();
 	expect(screen.queryByTestId("board-welcome")).toBeNull();
+});
+
+it("keeps loaded remote cards visible while the local query is pending on the global board", () => {
+	mocks.localWorkspaces = [];
+	mocks.localPending = true;
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	clients.push(client);
+	const view = () => (
+		<QueryClientProvider client={client}>
+			<TooltipProvider><SessionsBoard includeRemoteHosts /></TooltipProvider>
+		</QueryClientProvider>
+	);
+	const { rerender } = render(view());
+	expect(screen.queryByTestId("daemon-startup-loader")).toBeNull();
+	expect(screen.getByText("Fix login")).toBeVisible();
+	expect(screen.getByText("Fix billing")).toBeVisible();
+
+	mocks.daemonStatus = { state: "starting" };
+	rerender(view());
+	expect(screen.getByTestId("daemon-startup-loader")).toBeVisible();
+
+	mocks.daemonStatus = { state: "ready" };
+	mocks.requirementsBlocked = true;
+	rerender(view());
+	expect(screen.getByTestId("daemon-startup-loader")).toBeVisible();
 });
 
 it("restores keyboard focus to the matching host card when two hosts share a session id", async () => {
