@@ -283,7 +283,14 @@ let stagedInCurrentProcess = false;
 let macRestartPreparation: Promise<UpdateInstallResult> | undefined;
 let suppressFallbackCheckError: { emitted: boolean } | undefined;
 let updateRestartRequested = false;
-let appImageInstall: { image: string; installer: string; version: string; marker: RelaunchMarker; phase: "confirming" | "installing" | "installed" } | undefined;
+let appImageInstall: {
+  image: string;
+  installer: string;
+  version: string;
+  marker: RelaunchMarker;
+  phase: "confirming" | "installing" | "installed";
+  finish?: (installed: boolean) => void;
+} | undefined;
 let restartFailureHandler: (() => void) | undefined;
 let macRestartProgress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
 let nativeReadyVersion: string | undefined;
@@ -3427,6 +3434,7 @@ export function clearUpdateRestartRequest(): void {
       console.warn("Could not clear the cancelled AppImage restart marker", error);
     }
   }
+  appImageInstall?.finish?.(false);
   appImageInstall = undefined;
   updateRestartRequested = false;
   macRestartPreparation = undefined;
@@ -3455,6 +3463,7 @@ export function installPendingAppImageUpdate(): boolean {
     autoUpdater.autoInstallOnAppQuit = false;
     discardStagedBuild();
     watchAppImageRelaunch(installed, pending.marker);
+    pending.finish?.(true);
     return true;
   } catch (error) {
     clearUpdateRestartRequest();
@@ -3465,12 +3474,16 @@ export function installPendingAppImageUpdate(): boolean {
   }
 }
 
-export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<UpdateInstallResult> {
+export async function quitAndInstallUpdate(confirmedVersion?: string, origin: "local" | "remote" = "local"): Promise<UpdateInstallResult> {
   recordUpdateDiagnostic("install-requested", { confirmedVersion });
   if (confirmedVersion !== undefined && (typeof confirmedVersion !== "string" || !confirmedVersion.trim())) {
     throw new Error("A valid confirmed update version is required.");
   }
-  if (!app.isPackaged || (appImagePath() && updateRestartRequested)) return;
+  if (!app.isPackaged) return;
+  if (appImagePath() && updateRestartRequested) {
+    if (origin === "remote") throw new AoError("REMOTE_APP_UPDATE_BLOCKED", appImageMessage("shell.restarting"));
+    return;
+  }
   const allowConfirmedReplacement = awaitingStagedReplacement && confirmedVersion !== undefined;
   if (awaitingStagedReplacement && !allowConfirmedReplacement) {
     throw new Error("Check for updates and download an update before restarting to install.");
@@ -3509,12 +3522,16 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
         const installer = image && requireAppImageInstaller(image);
         let marker: RelaunchMarker | undefined;
         if (escalationStateDir && stagedVersion) {
+          const write = image ? new AbortController() : undefined;
           marker = await Promise.race([
-            markUpdateRelaunch({ stateDir: escalationStateDir, version: stagedVersion, appImage: !!image }).catch((err) => {
+            markUpdateRelaunch({ stateDir: escalationStateDir, version: stagedVersion, appImage: !!image, signal: write?.signal }).catch((err) => {
               console.warn("failed to write post-update relaunch marker:", err);
               return undefined;
             }),
-            new Promise<undefined>((resolve) => setTimeout(resolve, 750)),
+            new Promise<undefined>((resolve) => setTimeout(() => {
+              write?.abort();
+              resolve(undefined);
+            }, 750)),
           ]);
         }
         if (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) {
@@ -3538,7 +3555,14 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     updateRestartRequested = true;
     try {
       if (image) {
+        const pending = appImageInstall;
+        const handoff = pending && origin === "remote"
+          ? new Promise<boolean>((resolve) => { pending.finish = resolve; })
+          : undefined;
         app.quit();
+        if (handoff && !await handoff) {
+          throw new AoError("REMOTE_APP_UPDATE_FAILED", lastStatus.message || "The update was cancelled on that computer.");
+        }
       } else {
         recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
         autoUpdater.quitAndInstall(false, true);

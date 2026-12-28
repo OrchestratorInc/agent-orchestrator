@@ -90,8 +90,9 @@ function setup(platform: "linux" | "win32" = "linux") {
 	let quitEventHeld = Promise.resolve();
 	const quitTelemetry = { begin: vi.fn(), finish: vi.fn((_result: string) => quitEventHeld) };
 	const shutdownDaemonForDesktopQuit = vi.fn(async () => undefined);
+	const detectPostUpdateRelaunch = vi.fn(async () => true);
 	const context = vm.createContext({
-		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
+		detectPostUpdateRelaunch, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
 		console, Date, AbortSignal, fetch, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
 		openSync, closeSync: vi.fn(),
 		process: { env, platform, resourcesPath: "/owned/lab", kill },
@@ -136,7 +137,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		},
 		setShellEnvReady(promise: Promise<void>) { shellEnvReady = promise; },
 		setMarker(value: string | Error) { marker = value; },
-		quitTelemetry, shutdownDaemonForDesktopQuit,
+		quitTelemetry, shutdownDaemonForDesktopQuit, detectPostUpdateRelaunch,
 		setUpdateRestart(value: boolean) { updateRestart = value; },
 		markPreserveAgentsOnQuit: () => vm.runInContext("preserveAgentsOnQuit = true", context),
 		markSystemSessionEnding: () => vm.runInContext("systemSessionEnding = true", context),
@@ -161,6 +162,7 @@ describe("main.ts quit telemetry wiring", () => {
 		const event = deferred<void>();
 		h.holdQuitEvent(event.promise);
 		h.quit();
+		expect(h.detectPostUpdateRelaunch).toHaveBeenCalledOnce();
 		expect(h.quitTelemetry.begin).toHaveBeenCalledWith("other");
 		expect(h.quitTelemetry.finish).toHaveBeenCalledWith("quit");
 		await vi.advanceTimersByTimeAsync(0);
@@ -175,6 +177,7 @@ describe("main.ts quit telemetry wiring", () => {
 		h.setUpdateRestart(true);
 		h.holdQuitEvent(new Promise<void>(() => {}));
 		h.quit();
+		expect(h.detectPostUpdateRelaunch).not.toHaveBeenCalled();
 		expect(h.quitTelemetry.begin.mock.calls[0]).toEqual(["update_restart"]);
 		expect(h.quitTelemetry.finish).toHaveBeenCalledWith("quit");
 		await vi.advanceTimersByTimeAsync(0);

@@ -26,6 +26,16 @@ it("returns true once for a genuine post-update relaunch of the same version", a
 	expect(second).toBe(false);
 });
 
+it("does not publish an abandoned AppImage marker over a later restart", async () => {
+	const controller = new AbortController();
+	const abandoned = markUpdateRelaunch({ stateDir: root, version: "2.0.0", appImage: true, signal: controller.signal });
+	controller.abort();
+	const refused = expect(abandoned).rejects.toMatchObject({ name: "AbortError" });
+	const active = await markUpdateRelaunch({ stateDir: root, version: "3.0.0", appImage: true });
+	await refused;
+	expect(await readFile(active.file, "utf8")).toBe(active.contents);
+});
+
 it("returns false when the relaunched build reports a different version", async () => {
 	await markUpdateRelaunch({ stateDir: root, version: "1.2.3", pid: 100, now: 1_000 });
 	expect(await consumeUpdateRelaunchFlag({ stateDir: root, version: "1.2.2", pid: 200, now: 2_000 })).toBe(false);

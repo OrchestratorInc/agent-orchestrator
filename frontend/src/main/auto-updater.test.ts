@@ -3755,7 +3755,9 @@ describe("quitAndInstallUpdate", () => {
       await expect(module.quitAndInstallUpdate("2.0.0")).rejects.toThrow(/restart request/);
       expect(module.isUpdateRestartRequested()).toBe(false);
       rmSync(markerDir);
-      await module.quitAndInstallUpdate("2.0.0");
+      const confirming = new Promise<void>((resolve) => appEvents.once("before-quit", resolve));
+      const remote = module.quitAndInstallUpdate("2.0.0", "remote");
+      await confirming;
       autoUpdater.checkForUpdates.mockClear().mockImplementationOnce(async () => {
         rmSync(installer);
         return { isUpdateAvailable: true, updateInfo: { version: "3.0.0" } };
@@ -3767,6 +3769,7 @@ describe("quitAndInstallUpdate", () => {
       expect(existsSync(flag)).toBe(true);
       rmSync(installer);
       expect(module.installPendingAppImageUpdate()).toBe(false);
+      await expect(remote).rejects.toMatchObject({ code: "REMOTE_APP_UPDATE_FAILED" });
       expect(existsSync(flag)).toBe(false);
       expect(module.isUpdateRestartRequested()).toBe(false);
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();

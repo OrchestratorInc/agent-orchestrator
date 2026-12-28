@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { renameSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -33,11 +34,22 @@ function flagDir(stateDir: string): string {
 	return path.join(stateDir, "update-restart");
 }
 
-async function atomicJSON(file: string, value: unknown): Promise<RelaunchMarker> {
+async function atomicJSON(file: string, value: unknown, signal?: AbortSignal): Promise<RelaunchMarker> {
 	const contents = JSON.stringify(value);
 	const temporary = `${file}.${randomUUID()}.tmp`;
-	await writeFile(temporary, contents, { mode: 0o600 });
-	await rename(temporary, file);
+	try {
+		await writeFile(temporary, contents, { mode: 0o600, signal });
+		if (signal) {
+			// A timeout must not run between the last check and publication.
+			signal.throwIfAborted();
+			renameSync(temporary, file);
+		} else {
+			await rename(temporary, file);
+		}
+	} catch (error) {
+		await rm(temporary, { force: true }).catch(() => undefined);
+		throw error;
+	}
 	return { file, contents };
 }
 
@@ -47,6 +59,7 @@ export async function markUpdateRelaunch(options: {
 	version: string;
 	pid?: number;
 	appImage?: boolean;
+	signal?: AbortSignal;
 	now?: number;
 }): Promise<RelaunchMarker> {
 	const dir = flagDir(options.stateDir);
@@ -59,7 +72,7 @@ export async function markUpdateRelaunch(options: {
 		startedAt: options.now ?? Date.now(),
 		...(options.appImage ? { appImage: true } : {}),
 	};
-	return atomicJSON(path.join(dir, RELAUNCH_FLAG_FILE), flag);
+	return atomicJSON(path.join(dir, RELAUNCH_FLAG_FILE), flag, options.signal);
 }
 
 /**
