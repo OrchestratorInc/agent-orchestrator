@@ -1643,6 +1643,17 @@ function pollDelay(signal: AbortSignal | undefined): Promise<void> {
 	});
 }
 
+// iOS's URL cache never stores a response over 5% of its size, such as OpenCode's catalog.
+const HELD_CATALOGS = 32;
+const heldCatalogs = new Map<string, { etag: string; catalog: AgentModelCatalog }>();
+
+function holdCatalog(key: string, etag: string | null, catalog: AgentModelCatalog) {
+	heldCatalogs.delete(key);
+	if (!etag) return;
+	heldCatalogs.set(key, { etag, catalog });
+	if (heldCatalogs.size > HELD_CATALOGS) heldCatalogs.delete(heldCatalogs.keys().next().value!);
+}
+
 /**
  * Loads an agent's model catalog, re-reading while the daemon is still
  * discovering it. There is no attempt cap: the daemon bounds discovery (a
@@ -1653,9 +1664,12 @@ function pollDelay(signal: AbortSignal | undefined): Promise<void> {
 export async function getAgentModels(cfg: ServerConfig, agent: string, projectId?: string, signal?: AbortSignal): Promise<AgentModelCatalog> {
 	const project = projectId ? `&projectId=${encodeURIComponent(projectId)}` : "";
 	const path = `${API}/agents/${encodeURIComponent(agent)}/models?catalogOnly=true${project}`;
+	const key = `${httpBase(cfg)}${path}`;
 	for (;;) {
-		const res = await req(cfg, path, { signal });
-		const catalog = await res.json() as AgentModelCatalog;
+		const held = heldCatalogs.get(key);
+		const res = await req(cfg, path, { signal }, undefined, { ifNoneMatch: held?.etag });
+		const catalog = res.status === 304 && held ? held.catalog : await res.json() as AgentModelCatalog;
+		holdCatalog(key, res.headers.get("etag"), catalog);
 		// Queued is discovery too: answering then hands back an empty list that
 		// a menu would show as "default only", with nothing coming to replace it.
 		const discovering = (catalog?.refreshState === "refreshing" || catalog?.refreshState === "queued") && !catalog.models?.length;
