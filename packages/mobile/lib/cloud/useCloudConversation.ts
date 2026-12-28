@@ -251,6 +251,7 @@ export type CloudConversation = {
 	resolveInput(requestId: string, action: InputResponse["action"], content?: Record<string, unknown>): Promise<void>;
 	chooseSettings(settings: CloudTurnSettings): Promise<void>;
 	refresh(): Promise<void>;
+	retryHistory(): Promise<void>;
 	retryStartup(): Promise<void>;
 	/** An older page of the history is being read. */
 	loadingOlder: boolean;
@@ -1178,6 +1179,11 @@ export function useCloudConversation(input: {
 	const loadOlderPage = useCallback(() => loadOlder(), [loadOlder]);
 
 	const refresh = useCallback(async () => {
+		await Promise.all([loadSession(), loadEvents()]);
+	}, [loadEvents, loadSession]);
+
+	// Only the chat Retry button waits for a running poll or a branch lookup.
+	const retryHistory = useCallback(async () => {
 		await Promise.all([loadSession(), loadingEvents.current ?? loadEvents(), retryBranches()]);
 	}, [loadEvents, loadSession, retryBranches]);
 
@@ -1216,6 +1222,7 @@ export function useCloudConversation(input: {
 		resolveInput,
 		chooseSettings,
 		refresh,
+		retryHistory,
 		retryStartup,
 		loadingOlder,
 		historySettled: !recentPending && !loadingOlder,

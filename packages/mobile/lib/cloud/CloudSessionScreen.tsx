@@ -196,7 +196,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	// The session's live state: who else has it open, who holds its composer,
 	// and the role the control plane gives this person in it right now.
 	const live = conversation.live;
-	const conversationRetry = useRefreshActions(conversation.refresh, { scope: sessionId });
+	const conversationRetry = useRefreshActions(conversation.retryHistory, { scope: sessionId });
 	const me = live?.you || cloud.me?.user.id || "";
 	const liveRole = live?.viewers.find((viewer) => viewer.userId === me)?.role;
 	const sharedRole = liveRole === "viewer" || liveRole === "editor" ? liveRole : where.access?.role;
@@ -991,12 +991,11 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	}, [sessions, sharedProject]);
 
 	if (status === "signed-out") return <CloudSignIn />;
-	if (status === "error" && (!org || (!snapshot && current === "chat" && !startup?.failed))) {
-		return (
-			<View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>
-				<EmptyState icon="warning" iconColor={t.red} title="Can't reach Orchestrator Cloud" message={cloud.error ?? "Try again in a moment."} action={<Button title="Retry" icon="refresh" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />} />
-			</View>
-		);
+	const reconnect = status === "error" ? (
+		<EmptyState icon="warning" iconColor={t.red} title="Can't reach Orchestrator Cloud" message={cloud.error ?? "Try again in a moment."} action={<Button title="Retry" icon="refresh" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />} />
+	) : null;
+	if (reconnect && (!org || !session || !orgId)) {
+		return <View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>{reconnect}</View>;
 	}
 	if (!session || !orgId) {
 		return (
@@ -1156,19 +1155,21 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		);
 	}
 
-	if (orchestratorFace && settingUp && !snapshot && !conversation.error) {
+	if (orchestratorFace && settingUp && !snapshot && !conversation.error && !reconnect) {
 		return <SettingUpPage name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} headerOverlap={headerOverlap}>{headerItems}</SettingUpPage>;
 	}
 
 	if (!snapshot) {
+		// With a cached session, keep Terminal and switch controls around the error.
+		const failure = reconnect ?? (conversation.error ? (
+			<EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error} action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} />
+		) : null);
 		return (
 			<View style={[styles.screen, { paddingTop: headerOverlap }]}>
 				{headerItems}
 				{banners}
-				{conversation.error && !startup?.failed ? (
-					<View accessibilityRole="alert" style={styles.center}>
-						<EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error} action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} />
-					</View>
+				{failure && !startup?.failed ? (
+					<View accessibilityRole="alert" style={styles.center}>{failure}</View>
 				) : startup ? (
 					<View style={styles.startupLoading}><SessionStartupStatus startup={startup} onRetry={retryStart} retrying={busyAction === "retry"} /></View>
 				) : (

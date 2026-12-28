@@ -145,7 +145,7 @@ it("retries the branch read blocking a reopened conversation without waiting for
 	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 	expect(chat.snapshot).toBeNull();
 	expect(chat.error).toBeTruthy();
-	await act(async () => { await chat.refresh(); });
+	await act(async () => { await chat.retryHistory(); });
 	expect(chat.error).toBeNull();
 	expect(chat.snapshot?.turns.map((turn) => turn.id)).toEqual(["t2"]);
 });
@@ -168,8 +168,12 @@ it.each(["history", "branch"])("keeps Retry busy until the automatic %s read set
 	expect(chat.error).toBeTruthy();
 	const read = kind === "branch" ? client.getChatBranches : client.listChatEvents;
 	expect(read).toHaveBeenCalledTimes(2);
+	// An interface switch refreshes the session without waiting for chat recovery.
+	const switched = vi.fn();
+	await act(async () => { void chat.refresh().then(switched); });
+	expect(switched).toHaveBeenCalledOnce();
 	const done = vi.fn();
-	await act(async () => { void chat.refresh().then(done); });
+	await act(async () => { void chat.retryHistory().then(done); });
 	expect(read).toHaveBeenCalledTimes(2);
 	expect(done).not.toHaveBeenCalled();
 	await act(async () => { finish(); });
