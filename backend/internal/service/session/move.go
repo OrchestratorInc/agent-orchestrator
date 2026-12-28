@@ -190,7 +190,9 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 	if err := s.recordMoveStarted(ctx, id, in.MoveID); err != nil {
 		return MoveExport{}, err
 	}
-	if err := sessionmove.PushBranch(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
+	run, hide := s.showMove(in.MoveID, repositoryLabel(project.RepoOriginURL))
+	defer hide()
+	if err := sessionmove.PushBranch(run.following(ctx, 0), wt, c, sessionmove.GitHubFileLimit); err != nil {
 		return MoveExport{}, s.moveAPIError(ctx, err)
 	}
 	return out, nil
@@ -415,14 +417,17 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	notice := moveWIPNotice(m)
 	switch {
 	case len(m.Repositories) > 0:
-		if notice, err = s.placeMovedRepositories(ctx, project, m); err != nil {
+		if notice, err = s.placeMovedRepositories(ctx, project, in.MoveID, m); err != nil {
 			return MoveImportOutcome{}, err
 		}
 	case !s.moveRepoMatcher(ctx, m.RepoKey)(project.RepoOriginURL):
 		return MoveImportOutcome{}, apierr.Conflict("MOVE_REPO_MISMATCH",
 			"This project is a different repository from the moved session's.", map[string]any{"repoKey": domain.RepositoryKey(project.RepoOriginURL), "want": m.RepoKey})
 	default:
-		if err := sessionmove.ImportBranch(ctx, project.Path, m.Branch, m.Tip); err != nil {
+		run, hide := s.showMove(in.MoveID, repositoryLabel(project.RepoOriginURL))
+		err := sessionmove.ImportBranch(run.following(ctx, 0), project.Path, m.Branch, m.Tip)
+		hide()
+		if err != nil {
 			return MoveImportOutcome{}, s.moveAPIError(ctx, err)
 		}
 	}
@@ -710,7 +715,10 @@ func (s *Service) moveAPIError(ctx context.Context, err error) error {
 		}
 		return mapped
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return apierr.Conflict("MOVE_TIMED_OUT", "Moving the code took too long and was stopped. Check your connection, then try again.", nil)
+	}
+	if errors.Is(err, context.Canceled) {
 		return err
 	}
 	return apierr.InternalCause("MOVE_GIT_FAILED", "Git failed while moving the session. The Orchestrator log has the details.", err)
@@ -719,7 +727,7 @@ func (s *Service) moveAPIError(ctx context.Context, err error) error {
 // quietMoveErrors are refusals whose message says what to fix, so git's raw
 // output stays out of the response.
 var quietMoveErrors = []error{
-	sessionmove.ErrRemoteAuth, sessionmove.ErrRemoteRejected, sessionmove.ErrRemoteUnreachable, sessionmove.ErrRemoteAhead,
+	sessionmove.ErrRemoteAuth, sessionmove.ErrRemoteRejected, sessionmove.ErrRemoteUnreachable, sessionmove.ErrRemoteStalled, sessionmove.ErrRemoteAhead,
 }
 
 // moveAPIError turns a move refusal into a 409 the app can explain.
@@ -762,6 +770,7 @@ func moveAPIError(err error) error {
 		{sessionmove.ErrRemoteRejected, "MOVE_PUSH_REJECTED", "Origin refused the push, for example because the branch is protected. Only a session on a branch you can push to can move."},
 		{sessionmove.ErrRemoteAuth, "MOVE_ORIGIN_AUTH", "Origin refused this computer's Git credentials. Check that you can fetch and push the repository here, then try again."},
 		{sessionmove.ErrRemoteUnreachable, "MOVE_ORIGIN_UNREACHABLE", "Could not reach origin. Check the network connection, then try again."},
+		{sessionmove.ErrRemoteStalled, "MOVE_ORIGIN_STALLED", "The Git server stopped answering. Check your connection, and look for a window asking for a password or SSH key, then try again."},
 	} {
 		if errors.Is(err, c.err) {
 			msg := c.msg

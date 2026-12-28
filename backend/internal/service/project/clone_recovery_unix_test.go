@@ -4,15 +4,19 @@ package project_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 )
 
@@ -119,6 +123,101 @@ func TestCloneStopsAfterThreeNetworkFailures(t *testing.T) {
 	}
 }
 
+func TestCloneForMoveRetriesThenFailsWhenTheRemoteGoesQuiet(t *testing.T) {
+	stall, settle := gitrun.StallLimit, gitrun.SettleLimit
+	gitrun.StallLimit, gitrun.SettleLimit = 300*time.Millisecond, time.Second
+	t.Cleanup(func() { gitrun.StallLimit, gitrun.SettleLimit = stall, settle })
+	percent := 10
+	receiving := func(attempt int) projectsvc.CloneProgress {
+		return projectsvc.CloneProgress{Phase: projectsvc.ClonePhaseReceivingObjects, Attempt: attempt, Percent: &percent}
+	}
+	for name, tc := range map[string]struct {
+		git, attempts string
+		want          []projectsvc.CloneProgress
+	}{
+		"midway": {git: "printf 'Receiving objects:  10%% (1/9)\\r' >&2; sleep 60", attempts: "3", want: []projectsvc.CloneProgress{
+			receiving(1), {Phase: projectsvc.ClonePhaseRetrying, Attempt: 2}, receiving(2), {Phase: projectsvc.ClonePhaseRetrying, Attempt: 3}, receiving(3),
+		}},
+		"from the start": {git: "sleep 60", attempts: "1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newManager(t)
+			count := cloneTestGit(t, tc.git)
+			parent := t.TempDir()
+			var got []projectsvc.CloneProgress
+			_, err := m.(*projectsvc.Service).CloneForMove(t.Context(), projectsvc.CloneInput{RemoteURL: "https://example.test/acme/app.git", DestinationParent: parent}, func(_ int, progress projectsvc.CloneProgress) {
+				got = append(got, progress)
+			})
+			wantCode(t, err, "GIT_CLONE_STALLED")
+			if data, _ := os.ReadFile(count); strings.TrimSpace(string(data)) != tc.attempts {
+				t.Fatalf("attempts = %s, want %s", data, tc.attempts)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("progress = %+v, want %+v", got, tc.want)
+			}
+			if entries, _ := os.ReadDir(parent); len(entries) != 0 {
+				t.Fatalf("failed clone left files: %v", entries)
+			}
+		})
+	}
+}
+
+func TestCloneForMoveReturnsTheProjectAnEarlierRequestMade(t *testing.T) {
+	configureCommitter(t)
+	origins := t.TempDir()
+	server := httptest.NewServer(http.FileServer(http.Dir(origins)))
+	t.Cleanup(server.Close)
+	remote := func(path string) string {
+		bare := filepath.Join(origins, path+".git")
+		for _, args := range [][]string{{"clone", "-q", "--bare", gitRepo(t), bare}, {"-C", bare, "update-server-info"}} {
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v (%s)", args, err, out)
+			}
+		}
+		return server.URL + "/" + path + ".git"
+	}
+	m, _ := newManager(t).(*projectsvc.Service)
+	parent, alias := t.TempDir(), filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(parent, alias); err != nil {
+		t.Fatal(err)
+	}
+	for name, in := range map[string]projectsvc.CloneInput{
+		"one repository":       {RemoteURL: remote("acme/app"), DestinationParent: parent},
+		"several repositories": {RemoteURL: remote("acme/api"), WorkspaceRemoteURLs: []string{remote("acme/web")}, DestinationParent: parent, Name: ptr("shop")},
+	} {
+		first, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, spelling := range []string{parent, alias} {
+			in.DestinationParent = spelling
+			again, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
+			if err != nil || again.ID != first.ID {
+				t.Fatalf("%s: asked again in %s = %q, %v; want %q", name, spelling, again.ID, err, first.ID)
+			}
+		}
+	}
+	_, err := m.CloneForMove(t.Context(), projectsvc.CloneInput{RemoteURL: remote("other/app"), DestinationParent: parent}, func(int, projectsvc.CloneProgress) {})
+	wantCode(t, err, "CLONE_DESTINATION_EXISTS")
+	for folder, in := range map[string]projectsvc.CloneInput{
+		"app":      {RemoteURL: server.URL + "/acme/app.git", DestinationParent: parent},
+		"shop/web": {RemoteURL: server.URL + "/acme/api.git", WorkspaceRemoteURLs: []string{server.URL + "/acme/web.git"}, DestinationParent: parent, Name: ptr("shop")},
+	} {
+		for _, lost := range []string{filepath.Join(folder, ".git"), folder} {
+			if err := os.RemoveAll(filepath.Join(parent, lost)); err != nil {
+				t.Fatal(err)
+			}
+			_, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
+			wantCode(t, err, "PROJECT_PATH_MISSING")
+		}
+		if err := os.WriteFile(filepath.Join(parent, folder), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
+		wantCode(t, err, "PROJECT_PATH_MISSING")
+	}
+}
+
 func TestCloneCancellationStopsRetryAndRemovesStaging(t *testing.T) {
 	m := newManager(t)
 	source := gitRepo(t)
@@ -154,40 +253,148 @@ func TestCloneCancellationStopsRetryAndRemovesStaging(t *testing.T) {
 	}
 }
 
-func TestFailedWorkspaceCloneKeepsFoldersAnotherRequestRegistered(t *testing.T) {
-	configureCommitter(t)
-	m := newManager(t)
-	sources, signals, parent := t.TempDir(), t.TempDir(), t.TempDir()
-	remote := func(name string) string {
+func TestCancelledWorkspaceCloneKeepsFoldersInUse(t *testing.T) {
+	register := func(in projectsvc.AddInput) func(*testing.T, projectsvc.Manager, string) error {
+		return func(t *testing.T, m projectsvc.Manager, parent string) error {
+			in.Path = filepath.Join(parent, in.Path)
+			if err := os.Symlink(filepath.Join(parent, "shop", "api"), filepath.Join(parent, "link")); err != nil {
+				return err
+			}
+			if _, err := os.Stat(in.Path); err != nil {
+				gitRepoWithCommit(t, in.Path)
+			}
+			_, err := m.Add(t.Context(), in)
+			return err
+		}
+	}
+	for name, use := range map[string]func(*testing.T, projectsvc.Manager, string) error{
+		"the workspace is registered":     register(projectsvc.AddInput{Path: "shop", AsWorkspace: true}),
+		"it holds a registered project":   register(projectsvc.AddInput{Path: "shop/api/tools"}),
+		"it is registered through a link": register(projectsvc.AddInput{Path: "link"}),
+		"someone changed a file": func(_ *testing.T, _ projectsvc.Manager, parent string) error {
+			return os.WriteFile(filepath.Join(parent, "shop", "api", "notes.txt"), nil, 0o600)
+		},
+		"someone committed": func(_ *testing.T, _ projectsvc.Manager, parent string) error {
+			return exec.Command("git", "-C", filepath.Join(parent, "shop", "api"), "commit", "-q", "--allow-empty", "-m", "mine").Run()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			configureCommitter(t)
+			m := newManager(t)
+			remote, parent, reached := workspaceRemotes(t, "api", "web"), t.TempDir(), filepath.Join(t.TempDir(), "reached")
+			cloneTestGit(t, "case \"$*\" in *\"/web \"*) touch '"+reached+"'; sleep 60;; esac")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cancelled := make(chan error, 1)
+			go func() {
+				_, err := m.Clone(ctx, projectsvc.CloneInput{RemoteURL: remote("api"), WorkspaceRemoteURLs: []string{remote("web")}, DestinationParent: parent, Name: ptr("shop")})
+				cancelled <- err
+			}()
+			waitForFiles(t, reached, filepath.Join(parent, "shop", "api"))
+			useErr := use(t, m, parent)
+			cancel()
+			if err := <-cancelled; useErr != nil || err == nil {
+				t.Fatalf("use = %v, clone = %v; want only the clone refused", useErr, err)
+			}
+			if _, err := os.Stat(filepath.Join(parent, "shop", "api", ".git")); err != nil {
+				t.Fatalf("the cancelled clone removed a folder in use: %v", err)
+			}
+		})
+	}
+}
+
+func workspaceRemotes(t *testing.T, names ...string) func(name string) string {
+	t.Helper()
+	sources := t.TempDir()
+	for _, name := range names {
 		gitRepoWithCommit(t, filepath.Join(sources, name))
+	}
+	return func(name string) string {
 		return (&url.URL{Scheme: "file", Path: filepath.Join(sources, name)}).String()
 	}
-	in := projectsvc.CloneInput{RemoteURL: remote("api"), WorkspaceRemoteURLs: []string{remote("web")}, DestinationParent: parent, Name: ptr("shop")}
-	reached, resume := filepath.Join(signals, "reached"), filepath.Join(signals, "resume")
-	cloneTestGit(t, "if [ \"$n\" = 2 ]; then touch '"+reached+"'; while [ ! -f '"+resume+"' ]; do sleep 0.05; done; fi")
+}
 
-	failed := make(chan error, 1)
-	go func() {
-		_, err := m.Clone(t.Context(), in)
-		failed <- err
-	}()
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if _, err := os.Stat(reached); err == nil {
-			break
+func waitForFiles(t *testing.T, paths ...string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for _, path := range paths {
+		for {
+			if _, err := os.Stat(path); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s never appeared", path)
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the second repository was never cloned")
-		}
 	}
-	root := filepath.Join(parent, "shop")
-	_, addErr := m.Add(t.Context(), projectsvc.AddInput{Path: root, AsWorkspace: true})
-	if err := os.WriteFile(resume, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-failed; addErr != nil || err == nil {
-		t.Fatalf("add = %v, clone = %v; want only the clone refused", addErr, err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "api", ".git")); err != nil {
-		t.Fatalf("the failed clone removed the registered workspace's repository: %v", err)
+}
+
+func TestWorkspaceCloneRetriesOnlyTheRepositoryThatFailed(t *testing.T) {
+	configureCommitter(t)
+	remote := workspaceRemotes(t, "api", "web", "docs", "other")
+	for _, end := range []string{"finishes", "is cancelled", "wants other repositories"} {
+		t.Run(end, func(t *testing.T) {
+			m := newManager(t)
+			parent, signals := t.TempDir(), t.TempDir()
+			// Web fails once api and docs run too; those two finish only after it failed.
+			cloneTestGit(t, `s='`+signals+`'
+await() { i=0; while [ ! -e "$s/$1" ]; do i=$((i+1)); [ $i -lt 400 ] || exit 1; sleep 0.05; done; }
+for name in api web docs other; do case "$*" in *"/$name "*) break;; esac; done
+echo "$name" >> "$s/log"
+touch "$s/$name"
+if [ -e "$s/again" ]; then
+  if [ -e "$s/hang" ]; then touch "$s/hangs"; sleep 60; fi
+elif [ "$name" = web ]; then await api; await docs; touch "$s/failed"; echo 'fatal: Authentication failed' >&2; exit 128
+else await failed; sleep 0.2; fi`)
+			clones := func() []string {
+				data, _ := os.ReadFile(filepath.Join(signals, "log"))
+				_ = os.Remove(filepath.Join(signals, "log"))
+				names := strings.Fields(string(data))
+				slices.Sort(names)
+				return names
+			}
+			in := projectsvc.CloneInput{RemoteURL: remote("api"), WorkspaceRemoteURLs: []string{remote("web"), remote("docs")}, DestinationParent: parent, Name: ptr("shop")}
+			_, err := m.Clone(t.Context(), in)
+			wantCode(t, err, "GIT_CLONE_FAILED")
+			if got := clones(); !strings.Contains(err.Error(), "web: ") || !slices.Equal(got, []string{"api", "docs", "web"}) {
+				t.Fatalf("first try = %v after cloning %v", err, got)
+			}
+			waitForFiles(t, filepath.Join(parent, "shop", "api", ".git"), filepath.Join(parent, "shop", "docs", ".git"))
+			if err := os.WriteFile(filepath.Join(signals, "again"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if end == "is cancelled" {
+				if err := os.WriteFile(filepath.Join(signals, "hang"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				cancelled := make(chan error, 1)
+				go func() {
+					_, err := m.Clone(ctx, in)
+					cancelled <- err
+				}()
+				waitForFiles(t, filepath.Join(signals, "hangs"))
+				cancel()
+				wantCode(t, <-cancelled, "GIT_CLONE_CANCELLED")
+				if entries, _ := os.ReadDir(parent); len(entries) != 0 {
+					t.Fatalf("the cancelled clone left %v", entries)
+				}
+				return
+			}
+			want := []string{"web"}
+			if end == "wants other repositories" {
+				in.WorkspaceRemoteURLs, want = []string{remote("other")}, []string{"other"}
+			}
+			project, err := m.Clone(t.Context(), in)
+			if err != nil || len(project.WorkspaceRepos) != len(in.WorkspaceRemoteURLs)+1 {
+				t.Fatalf("second try = %+v, %v", project, err)
+			}
+			if got := clones(); !slices.Equal(got, want) {
+				t.Fatalf("second try cloned %v, want only %v", got, want)
+			}
+		})
 	}
 }
