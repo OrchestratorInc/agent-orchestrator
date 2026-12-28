@@ -9,9 +9,10 @@ import { artifactFileIcon } from "../artifact-file-icon";
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { useMediaGalleryItem } from "../MediaViewer";
 import { Pressable } from "../ui/pressable";
+import { AttachmentPreviewButton } from "./AttachmentPreviewButton";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { AttachmentReader, readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
-import { attachmentPreviewKind, attachmentTypeLabel, formatAttachmentSize, showsContentsOnTile } from "./messageAttachments";
+import { attachmentPreviewKind, attachmentTypeLabel, formatAttachmentSize, IMAGE_ATTACHMENT_PATH, showsContentsOnTile } from "./messageAttachments";
 
 const PdfPreview = lazy(() => import("../PdfPreview").then((module) => ({ default: module.PdfPreview })));
 
@@ -104,6 +105,7 @@ export function ComposerAttachmentTile({
 	imageSrc,
 	file,
 	mediaUrl,
+	cloudPath,
 	removeLabel,
 	removeDisabled,
 	removeBusy,
@@ -118,6 +120,7 @@ export function ComposerAttachmentTile({
 	file?: File;
 	/** The staged copy's URL (videos, PDFs and text files), used when the picked file is gone. */
 	mediaUrl?: string;
+	cloudPath?: string;
 	removeLabel: string;
 	removeDisabled?: boolean;
 	removeBusy?: boolean;
@@ -138,6 +141,9 @@ export function ComposerAttachmentTile({
 	if (previewKind === "video" && (src || previewsLocally)) return <VideoTile src={src} name={name} details={details}>{remove}</VideoTile>;
 	return (
 		<FileCard name={name} bytes={bytes} onOpen={openAttachedFile({ name, file, url: mediaUrl }, onOpenFile)}>
+			{cloudPath && !file && (previewKind === "text" || IMAGE_ATTACHMENT_PATH.test(name)) ? (
+				<AttachmentPreviewButton path={cloudPath} name={name} variant="overlay" />
+			) : null}
 			{previewKind === "pdf" && src && showsContentsOnTile(name) ? <PdfThumbnail key={src} src={src} name={name} /> : null}
 			{previewKind === "text" && showsContentsOnTile(name) ? <TextThumbnail file={file} url={mediaUrl} /> : null}
 			{remove}

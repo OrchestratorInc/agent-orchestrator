@@ -4840,7 +4840,7 @@ const artifactSnapshotStore = createArtifactSnapshotStore({
 	directory: path.join(desktopDataDir, "artifact-previews"),
 	render: artifactSnapshotRenderer.render,
 });
-registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore });
+registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore, trusted: (id) => trustedShellWebContents.has(id) });
 registerCloudArtifactIpc({
 	ipcMain,
 	viewSharedArtifact: async (linkId) => {

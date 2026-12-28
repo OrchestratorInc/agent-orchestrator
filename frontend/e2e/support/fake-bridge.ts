@@ -209,6 +209,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onProgress: () => () => undefined,
 				},
 				artifactSnapshot: {
+					paint: async () => null,
 					request: async () => false,
 				},
 				cloudMove: {
@@ -1341,6 +1342,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onProgress: () => () => undefined,
 				},
 				artifactSnapshot: {
+					paint: async () => null,
 					request: async () => false,
 				},
 				cloudMove: {

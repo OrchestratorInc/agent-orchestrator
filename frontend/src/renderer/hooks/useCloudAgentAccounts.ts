@@ -8,13 +8,13 @@
 
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { useEffect, useRef } from "react";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
-import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpClient, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
+import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
 import { useCloudCp } from "./useCloudCp";
-import { providerConnectionsKey, providerConnectionsQueryKey } from "./useProviderConnections";
+import { providerConnectionsKey } from "./useProviderConnections";
 
 export const cloudAgentAccountsQueryKey = ["cloud-agent-accounts"] as const;
 export const cloudAgentAccountsListKey = (baseUrl: string, userId: string) =>
@@ -42,8 +42,13 @@ export const cloudAgentAccountLimitsQueryKey = (baseUrl: string, userId: string)
 	[...cloudAgentAccountsQueryKey, "limits", baseUrl, userId] as const;
 
 /** A control plane that keeps accounts but predates their limits answers without the route. */
-function limitsUnsupported(error: unknown): boolean {
-	return error instanceof CloudCpError && (error.status === 404 || error.status === 405 || error.status === 501);
+async function fetchLimits(client: CloudCpClient, signal: AbortSignal, refresh = false): Promise<CloudCpAgentAccountLimits[] | null> {
+	try {
+		return (await client.listAgentAccountLimits(refresh ? { refresh: true } : undefined, { signal })).agentAccountLimits;
+	} catch (error) {
+		if (error instanceof CloudCpError && (error.status === 404 || error.status === 405 || error.status === 501)) return null;
+		throw error;
+	}
 }
 
 /**
@@ -53,20 +58,13 @@ function limitsUnsupported(error: unknown): boolean {
  * useCloudAgentAccountActions().refreshLimits does.
  */
 export function useCloudAgentAccountLimits(enabled = true) {
-	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
 	return useQuery({
 		queryKey: cloudAgentAccountLimitsQueryKey(baseUrl, userId),
 		enabled: ready && enabled,
 		staleTime: 30_000,
 		refetchInterval: 60_000,
-		queryFn: async ({ signal }): Promise<CloudCpAgentAccountLimits[] | null> => {
-			try {
-				return (await client.listAgentAccountLimits(undefined, { signal })).agentAccountLimits;
-			} catch (error) {
-				if (limitsUnsupported(error)) return null;
-				throw error;
-			}
-		},
+		queryFn: ({ signal }) => fetchLimits(client, signal),
 	});
 }
 
@@ -104,71 +102,47 @@ export function isCloudSubscriptionAccount(account: Pick<CloudCpAgentAccount, "c
 /** How long Refresh waits for fresh readings before giving up. */
 const CLOUD_LIMITS_REFRESH_TIMEOUT_MS = 30_000;
 
-export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUrl: string, userId: string) {
+export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUrl: string, userId: string, includeLimits = true) {
+	if (includeLimits) cancelAccountLimitsRefresh(queryClient, cloudAgentAccountLimitsQueryKey(baseUrl, userId));
 	const connections = { queryKey: providerConnectionsKey(baseUrl, userId), exact: true };
-	const belongsToUser = (key: readonly unknown[]) => key[2] === baseUrl && key[3] === userId;
+	const accounts = {
+		queryKey: cloudAgentAccountsQueryKey,
+		predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+			queryKey[2] === baseUrl && queryKey[3] === userId && (includeLimits || queryKey[1] !== "limits"),
+	};
+	if (!includeLimits) {
+		await Promise.all([
+			queryClient.invalidateQueries(accounts),
+			queryClient.invalidateQueries(connections),
+		]);
+		return;
+	}
 	await Promise.all([
 		queryClient.resetQueries(connections),
-		queryClient.cancelQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: ({ queryKey }) => belongsToUser(queryKey) && queryKey[1] !== "limits" })
-			.then(() => queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: ({ queryKey }) => belongsToUser(queryKey) }, { cancelRefetch: false })),
+		queryClient.cancelQueries(accounts).then(() => queryClient.invalidateQueries(accounts, { cancelRefetch: false })),
 	]);
 }
 
 export function useCloudAgentAccountActions() {
 	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
-	const refreshIdentity = useRef<{ baseUrl: string; userId: string } | null>(null);
-	useEffect(() => {
-		refreshIdentity.current = ready ? { baseUrl, userId } : null;
-		return () => { refreshIdentity.current = null; };
-	}, [baseUrl, userId, ready]);
 	const refresh = () => refreshCloudAgentAccounts(queryClient, baseUrl, userId);
-	return {
-		refresh,
-		/**
-		 * Asks for fresh readings where the vendor answers (Codex, agy), then
-		 * reloads the accounts and connections. The reload starts even when the
-		 * readings fail, and the failure is thrown without waiting for it. The
-		 * readings wait is bounded, so a request that never answers cannot leave
-		 * the panel busy.
-		 */
-		refreshLimits: async () => {
-			const identity = refreshIdentity.current;
-			if (!identity || identity.baseUrl !== baseUrl || identity.userId !== userId) {
-				await refresh();
-				return;
-			}
-			const key = cloudAgentAccountLimitsQueryKey(baseUrl, userId);
-			let readings: CloudCpAgentAccountLimits[] | null = null;
-			let failure: unknown = null;
+	const refreshLimits = useAccountLimitsRefresh(
+		ready ? cloudAgentAccountLimitsQueryKey(baseUrl, userId) : null,
+		async (signal) => {
 			const deadline = new AbortController();
 			const timer = setTimeout(() => deadline.abort(new AoError("CLOUD_LIMITS_REFRESH_TIMEOUT", appI18n.t("settings.agentAccounts.problem.refreshSlow", { provider: "AO Cloud" }))), CLOUD_LIMITS_REFRESH_TIMEOUT_MS);
 			try {
-				readings = (await client.listAgentAccountLimits({ refresh: true }, { signal: deadline.signal })).agentAccountLimits;
-			} catch (error) {
-				if (!limitsUnsupported(error)) failure = error;
+				return await fetchLimits(client, AbortSignal.any([signal, deadline.signal]), true);
 			} finally {
 				clearTimeout(timer);
 			}
-			// Sign-out clears these caches; an old request must not recreate them.
-			if (refreshIdentity.current !== identity) return;
-			if (failure === null) {
-				// A poll already in flight must not land after the fresh reading.
-				await queryClient.cancelQueries({ queryKey: key, exact: true });
-				if (refreshIdentity.current !== identity) return;
-				queryClient.setQueryData(key, readings);
-			}
-			// Everything but the limits reading just written, which is not fetched again.
-			const reload = Promise.all([
-				queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: (query) => query.queryKey[1] !== "limits" }),
-				queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
-			]);
-			if (failure !== null) {
-				void reload.catch(() => {});
-				throw failure;
-			}
-			await reload;
 		},
+		() => refreshCloudAgentAccounts(queryClient, baseUrl, userId, false),
+	);
+	return {
+		refresh,
+		refreshLimits: async () => { await refreshLimits(); },
 		makeDefault: async (accountId: string) => {
 			await client.makeAgentAccountDefault(accountId);
 			await refresh();
