@@ -1925,7 +1925,7 @@ export function CloudSessionChatSurface({
 		refetchOnWindowFocus: false,
 	});
 	const accountCatalog = allowFallback && catalogQuery.data?.source !== "release" ? catalogQuery.data : undefined;
-	const canResumeCatalog = !accountCatalog?.models.length && !accountCatalog?.unavailableModels?.length && ready && identityConfirmed && !settingsLocked && !session.isTerminated && !modelsBlocked &&
+	const canResumeCatalog = ready && identityConfirmed && !settingsLocked && !session.isTerminated && !modelsBlocked &&
 		bound?.validationState === "valid" && Boolean(bound.updatedAt) && (!bound.isDefault || allowFallback);
 	const resumeCatalog = useMemo(() => {
 		if (!canResumeCatalog || !modelsQuery.isPending) return;
@@ -1934,12 +1934,17 @@ export function CloudSessionChatSurface({
 			.filter((state) => state.status !== "pending")
 			.sort((a, b) => Math.max(b.dataUpdatedAt, b.errorUpdatedAt) - Math.max(a.dataUpdatedAt, a.errorUpdatedAt))[0];
 		if (previous?.status !== "success" || previous.isInvalidated) return;
+		if ((accountCatalog?.models.length || accountCatalog?.unavailableModels?.length) && catalogQuery.dataUpdatedAt >= previous.dataUpdatedAt) return;
 		const catalog = previous.data as CloudCpChatModelsResponse;
 		if (!catalog.accountListed || !catalog.sessionOnlyMarked) return;
+		const accountModels = new Map(accountCatalog?.models.map((model) => [model.id, model]));
 		const models = catalog.models.filter((model) => !model.sessionOnly)
-			.map(({ id, displayName, description, providerId }) => ({ id, displayName, description, providerId, default: false }));
+			.map(({ id, displayName, description, providerId }) => ({
+				...accountModels.get(id),
+				id, displayName, description, providerId, default: false,
+			}));
 		return models.length ? { models } : undefined;
-	}, [canResumeCatalog, modelsQuery.isPending, queryClient, modelScope]);
+	}, [accountCatalog, canResumeCatalog, catalogQuery.dataUpdatedAt, modelsQuery.isPending, queryClient, modelScope]);
 	const fallbackCatalog: CloudCpChatModelsResponse | undefined = resumeCatalog ?? accountCatalog;
 	// A turn sent without a pick runs the session's own model: the last one its
 	// messages were sent with, else the agent's default (lastChosenChatSettings).
@@ -2024,8 +2029,14 @@ export function CloudSessionChatSurface({
 	const modelScopeKey = useMemo(() => JSON.stringify(modelScope), [modelScope]);
 	const pendingPick = resumePick?.scope === modelScopeKey ? resumePick.model : undefined;
 	const selectedId = pendingPick ?? settings.model;
-	const unavailablePick = modelsQuery.data && !awaitingAgyCatalog && (listedModels.length > 0 || pendingPick) && selectedId &&
-		selectedId !== modelsQuery.data.model && !cloudCatalogOffers(listedModels, selectedId) ? selectedId : undefined;
+	const currentWorker = generation !== null && workspaceReady && modelsQuery.isSuccess && modelsQuery.isFetchedAfterMount &&
+		modelsQuery.fetchStatus === "idle" ? modelsQuery.data : undefined;
+	const availableModels = pendingPick ? currentWorker?.models
+		: !awaitingAgyCatalog && listedModels.length > 0 ? listedModels : undefined;
+	const confirmed = selectedId && modelsQuery.data && availableModels
+		? selectedId === modelsQuery.data.model || cloudCatalogOffers(availableModels, selectedId)
+		: undefined;
+	const unavailablePick = confirmed === false ? selectedId : undefined;
 	const unavailablePickReason = unavailablePick && appI18n.t("newTask.cloudModelUnavailable", { model: unavailablePick, agent: agentLabel(session.provider) });
 	const shownSettings = useMemo<CloudTurnSettings>(() => pendingPick
 		? { ...settings, model: pendingPick, reasoningEffort: undefined, fastMode: undefined }
@@ -2051,10 +2062,10 @@ export function CloudSessionChatSurface({
 		if (!resumePick) return;
 		if (movingAccount || accountSwitch.agentMismatch || settingsLocked || (!modelsBlocked && !pendingPick)) {
 			setResumePick(undefined);
-		} else if (pendingPick && modelsQuery.isSuccess && !awaitingAgyCatalog && !unavailablePick) {
+		} else if (pendingPick && confirmed && !sharing) {
 			confirmResumePick(pendingPick);
 		}
-	}, [resumePick, movingAccount, accountSwitch.agentMismatch, settingsLocked, modelsBlocked, pendingPick, modelsQuery.isSuccess, awaitingAgyCatalog, unavailablePick]);
+	}, [resumePick, movingAccount, accountSwitch.agentMismatch, settingsLocked, modelsBlocked, pendingPick, confirmed, sharing]);
 	const liveOwner = live?.canConfigure && createdSession && !accountSwitch.meUserId && !agentAccounts;
 	const modelBlockedReason = movingAccount || accountSwitch.agentMismatch
 		? appI18n.t("agentSwitch.switching")
@@ -3231,7 +3242,7 @@ export function CloudSessionChatSurface({
 		account,
 	}), [modelsPending, account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
 	const pickerModels = useMemo(() => [
-		...listedModels,
+		...listedModels.filter((model) => model.id !== unavailablePick),
 		...(fallbackCatalog ? unavailableCloudModels(session.provider, fallbackCatalog) : [])
 			.filter((model) => !listedModels.some((listed) => listed.id === model.id))
 			.map(({ id, label, unavailableReason }) => ({ id, displayName: label, default: false, unavailableReason })),
