@@ -593,23 +593,33 @@ queryClient.setQueryDefaults(["remote-workspaces"], {
 	},
 });
 
-export function patchWorkspaceSession(client: QueryClient, session: WorkspaceSession): boolean {
-	const current = client.getQueryData<WorkspaceSummary[]>(workspaceQueryKey);
-	if (!current) return false;
-	const project = current.find((workspace) => workspace.id === session.workspaceId);
-	if (!project && session.workspaceId !== STANDALONE_WORKSPACE_ID) return false;
-	const projects = project ? current : [...current, standaloneWorkspace([])];
+export async function readLocalSession(sessionId: string) {
+	const readStartedAt = renameReadStarted();
+	const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}", {
+		params: { path: { sessionId } },
+	});
+	if (error) throw error;
+	return { session: data?.session, readStartedAt };
+}
+
+export function patchWorkspaceSession(client: QueryClient, session: components["schemas"]["ControllersSessionView"], readStartedAt: number): boolean {
+	const requestedOutput: string | undefined = session.requestedOutput;
+	if (session.kind === "subagent" || requestedOutput === "routine") return true;
+	const state = client.getQueryState<WorkspaceSummary[]>(workspaceQueryKey);
+	if (state?.status !== "success" || state.isInvalidated || !state.data) return false;
+	const workspaceId = session.projectId || STANDALONE_WORKSPACE_ID;
+	const project = state.data.find((workspace) => workspace.id === workspaceId);
+	if (!project && session.projectId) return false;
+	const projects = project ? state.data : [...state.data, standaloneWorkspace([])];
 	const next = projects.map((workspace) => {
-		if (workspace.id !== session.workspaceId) return workspace;
+		if (workspace.id !== workspaceId) return workspace;
+		const row = session.projectId ? toWorkspaceSession(session, workspace) : toLocalWorkspaceSession(session, workspace.id, workspace.name);
 		const sessions = workspace.sessions.slice();
-		const index = sessions.findIndex((row) => row.id === session.id);
-		if (index < 0) sessions.push(session);
-		else sessions[index] = session;
+		const index = sessions.findIndex((item) => item.id === session.id);
+		sessions[index < 0 ? sessions.length : index] = withOptimisticSessionTitle(row, readStartedAt);
 		return { ...workspace, sessions };
 	});
-	client.setQueryData(workspaceQueryKey, applyOptimisticSessionKills(next), {
-		updatedAt: client.getQueryState(workspaceQueryKey)?.dataUpdatedAt,
-	});
+	client.setQueryData(workspaceQueryKey, applyOptimisticSessionKills(next), { updatedAt: state.dataUpdatedAt });
 	return true;
 }
 
@@ -1680,12 +1690,7 @@ export function directSessionQueryOptions(queryClient: QueryClient, sessionId: s
 		retry: (attempt: number, error: Error) => apiErrorCode(error) === "SESSION_NOT_FOUND" && attempt < 4,
 		retryDelay: 250,
 		queryFn: async () => {
-			const readStartedAt = renameReadStarted();
-			const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}", {
-				params: { path: { sessionId } },
-			});
-			if (error) throw error;
-			const session = data?.session;
+			const { session, readStartedAt } = await readLocalSession(sessionId);
 			if (!session) return undefined;
 			const project = session.projectId
 				? (queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.find((workspace) => workspace.id === session.projectId) ??

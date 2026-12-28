@@ -1409,6 +1409,31 @@ describe("id-only session updates", () => {
 		}
 	});
 
+	it("keeps hidden detail rows out of the board and preserves list errors until a full retry", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const initial = [{ id: "p", name: "Project", sessions: [{ id: "a" }] }];
+		client.setQueryData(workspaceQueryKey, initial);
+		localGetMock.mockImplementation(async (_path, { params: { path: { sessionId: id } } }) => ({
+			data: { session: { id, projectId: "p", kind: id === "child" ? "subagent" : "worker", requestedOutput: id === "task" ? "routine" : undefined } },
+		}));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			idOnly("child");
+			idOnly("task");
+			await vi.advanceTimersByTimeAsync(200);
+			expect(client.getQueryData(workspaceQueryKey)).toEqual(initial);
+			const error = new Error("session list unavailable");
+			await client.prefetchQuery({ queryKey: workspaceQueryKey, queryFn: () => Promise.reject(error), retry: false });
+			idOnly("a");
+			await vi.advanceTimersByTimeAsync(5_200);
+			expect(client.getQueryState(workspaceQueryKey)).toMatchObject({ status: "error", error, isInvalidated: true, data: initial });
+		} finally {
+			disconnect();
+			client.clear();
+		}
+	});
+
 	it("limits a slow row to one catch-up and discards a response superseded by a list", async () => {
 		vi.useFakeTimers();
 		const client = new QueryClient();

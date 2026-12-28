@@ -4,7 +4,7 @@ import { eventStreamBaseUrl, getApiBaseUrl, getApiDaemonStatus, hasTrustedApiBas
 import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { agentAccountsQueryKeyFor, refreshAccountQueries } from "./account-queries";
-import { directSessionQueryOptions, patchWorkspaceSession, workspaceQueryKey, workspaceReadWaitingForStream } from "../hooks/useWorkspaceQuery";
+import { patchWorkspaceSession, readLocalSession, workspaceQueryKey, workspaceReadWaitingForStream } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionFoldersQueryKey } from "../hooks/useSessionFolders";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -867,8 +867,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					if (list?.state.fetchStatus === "fetching") await list.promise;
 					if (!current()) return;
 					read.dirty = false;
-					const row = await directSessionQueryOptions(queryClient, id).queryFn();
-					if (current() && (row?.id !== id || !patchWorkspaceSession(queryClient, row))) queueIdOnlyWorkspaceRefresh(true);
+					const { session, readStartedAt } = await readLocalSession(id);
+					if (current() && (session?.id !== id || !patchWorkspaceSession(queryClient, session, readStartedAt))) queueIdOnlyWorkspaceRefresh(true);
 				} catch {
 					if (current()) queueIdOnlyWorkspaceRefresh(true);
 				} finally {
