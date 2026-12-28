@@ -22,12 +22,13 @@ The Android swap carries JavaScript only: for a new image or font, build each si
 Native code must match on both sides. If the change touches it, js says no build exists for one side.
 Then build "before" from a checkout of the merge base, with dependencies installed there:
 
-  git worktree add /tmp/before "$(git merge-base HEAD <upstream>/main)"
-  (cd /tmp/before/packages/mobile && npm ci)
-  AO_MOBILE_CHECKOUT=/tmp/before swap-build.sh native ios
-  AO_MOBILE_CHECKOUT=/tmp/before swap-build.sh js ios . before.app
+  before=$(mktemp -d)/before
+  git worktree add "$before" "$(git merge-base HEAD <upstream>/main)"
+  (cd "$before/packages/mobile" && npm ci)
+  AO_MOBILE_CHECKOUT=$before swap-build.sh native ios
+  AO_MOBILE_CHECKOUT=$before swap-build.sh js ios . before.app
   swap-build.sh native ios && swap-build.sh js ios . after.app
-  git worktree remove --force /tmp/before
+  git worktree remove "$before"
 
 native regenerates the ios or android folder, so hand edits there are lost and never reach the saved build.
 U
