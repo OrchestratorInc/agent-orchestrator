@@ -36,7 +36,7 @@ export function SubagentComposer({ sessionId, hostId, snapshot }: {
 				onSend={(text, _attachments, clientMessageId) => commands.send({ text, clientMessageId })}
 				busy={commands.busy}
 				willQueue={Boolean(turn)}
-				onInterrupt={turn ? commands.interrupt : undefined}
+				onInterrupt={turn?.state === "running" && !turn.unclaimed ? commands.interrupt : undefined}
 				stopping={commands.stoppingTurn}
 				commandError={commands.error}
 				emptyPlaceholder={t("chat.subagent.messagePlaceholder")}
