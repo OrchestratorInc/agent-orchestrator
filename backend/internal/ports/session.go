@@ -143,8 +143,6 @@ type SpawnConfig struct {
 	AwaitSubagent bool
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
-	// Walled runs the session inside the sandbox in its own worktree.
-	Walled bool
 	// CloudOrigin is the Cloud session that asked for this one.
 	CloudOrigin *domain.CloudOrigin
 	// BrowserTemporary opens the session's browser signed out, with its own data.
@@ -157,8 +155,9 @@ type SpawnConfig struct {
 	// instead of starting a new conversation.
 	Transfer *SpawnTransfer
 	// BeforeStart, when set, runs once the session has its worktree and artifact
-	// directory, before its agent starts. An Async spawn does not call it.
-	BeforeStart func(ctx context.Context, rec domain.SessionRecord)
+	// directory, before its agent starts; an error ends the spawn. An Async
+	// spawn does not call it.
+	BeforeStart func(ctx context.Context, rec domain.SessionRecord) error
 	// FastMode and AutoCompactWindow are a Chat session's starting Fast mode
 	// and auto-compaction ("200k", "500k", "1m" or "off"), saved with its new
 	// conversation. They are chat settings, not launch options: a spawn that

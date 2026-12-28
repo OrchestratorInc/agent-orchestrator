@@ -1,4 +1,5 @@
 import { useChatViewLease } from "../hooks/useChatViewLease";
+import { ChatPROwners, useChatPROwners } from "../hooks/usePullRequestPreview";
 import type { Theme } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { ComposerTakesFocusContext } from "./chat/ChatComposer";
@@ -19,11 +20,14 @@ const WORKER_TARGET = { kind: "worker" } as const;
  */
 export function SessionPane({
 	session,
+	projectSessions,
 	daemonReady,
 	theme,
 	focusRequested,
 }: {
 	session: WorkspaceSession;
+	/** The sessions of its project, for the sessions a PR's hover card lists. */
+	projectSessions?: readonly WorkspaceSession[];
 	daemonReady: boolean;
 	theme: Theme;
 	/** The pane was focused: a terminal takes the keyboard. */
@@ -31,11 +35,14 @@ export function SessionPane({
 }) {
 	// A pane off screen sits in a hidden Activity, which lets the lease go.
 	useChatViewLease(session.id, session.hostId, session.mode === "chat" && !session.cloud && daemonReady);
+	const prOwners = useChatPROwners(session, projectSessions);
 	if (session.mode === "chat") {
 		return (
 			<SessionTopbarOmit>
 				<ComposerTakesFocusContext.Provider value={false}>
-					<SessionChatSurface key={session.id} daemonReady={daemonReady} hideHeader openDocked session={session} sideChatsHosted={false} theme={theme} welcomePrompts={false} />
+					<ChatPROwners.Provider value={prOwners}>
+						<SessionChatSurface key={session.id} daemonReady={daemonReady} hideHeader openDocked session={session} sideChatsHosted={false} theme={theme} welcomePrompts={false} />
+					</ChatPROwners.Provider>
 				</ComposerTakesFocusContext.Provider>
 			</SessionTopbarOmit>
 		);
