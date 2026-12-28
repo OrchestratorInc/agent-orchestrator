@@ -244,6 +244,20 @@ func (s *Service) couldHaveOpened(ctx context.Context, rec domain.SessionRecord,
 	return err != nil || !identity.Human || strings.TrimSpace(identity.Login) == "" || identity.Authored(pr.Author)
 }
 
+func (s *Service) recordOwnedAsCreated(ctx context.Context, id domain.SessionID, pr domain.PullRequest) {
+	rec, ok, err := s.store.GetSession(ctx, id)
+	if err != nil || !ok {
+		return
+	}
+	repo, err := scmRepoForClaim(pr.URL)
+	if err != nil {
+		return
+	}
+	if s.couldHaveOpened(ctx, rec, repo, ports.SCMPRObservation{CreatedAtProvider: pr.CreatedAtProvider, Author: pr.Author}) {
+		s.recordCreated(ctx, id, pr)
+	}
+}
+
 func (s *Service) claimCreatedPR(parent context.Context, id domain.SessionID, prURL string) {
 	// A chat command and an agent hook can report the same PR at once.
 	inFlight := string(id) + "\n" + prURL
@@ -255,10 +269,11 @@ func (s *Service) claimCreatedPR(parent context.Context, id domain.SessionID, pr
 	defer cancel()
 	// Already on the session: the SCM observer found it by branch, or the
 	// agent claimed it itself. Claiming again would only rewrite its facts, but
-	// the chat still shows that this turn opened it.
+	// the chat still shows that this turn opened it, unless the output only
+	// named an older PR of the session.
 	if owned, err := s.store.ListPRsBySession(ctx, id); err == nil {
 		if at := slices.IndexFunc(owned, func(pr domain.PullRequest) bool { return pr.URL == prURL }); at >= 0 {
-			s.recordCreated(ctx, id, owned[at])
+			s.recordOwnedAsCreated(ctx, id, owned[at])
 			return
 		}
 	}

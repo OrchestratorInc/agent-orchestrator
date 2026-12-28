@@ -59,6 +59,9 @@ type actionDetail struct {
 	PRNumber        int    `json:"prNumber,omitempty"`
 	PRTitle         string `json:"prTitle,omitempty"`
 	Error           string `json:"error,omitempty"`
+
+	// itemID is the row to write when it is not the action's own.
+	itemID string
 }
 
 func actionItemID(action, operationID string) string {
@@ -93,7 +96,10 @@ func (s *Service) recordAction(ctx context.Context, audience domain.SessionID, d
 	if err != nil {
 		return
 	}
-	providerItemID := actionItemID(detail.Action, detail.OperationID)
+	providerItemID := detail.itemID
+	if providerItemID == "" {
+		providerItemID = actionItemID(detail.Action, detail.OperationID)
+	}
 	activity := domain.ConversationActivity{
 		ID:             providerItemID,
 		Kind:           domain.ActivityKindAOAction,
@@ -341,19 +347,21 @@ func (s *Service) recordClaimed(ctx context.Context, id domain.SessionID, pr dom
 	if operationID == "" {
 		return
 	}
-	if status == domain.ActivityStatusCompleted && s.showsCreated(ctx, id, operationID) {
+	// The chat already shows this PR as claimed or created: a repeat adds nothing
+	// and must not relabel a created one.
+	if status == domain.ActivityStatusCompleted &&
+		(s.showsAction(ctx, id, actionPullRequestCreated, operationID) || s.showsAction(ctx, id, actionPullRequestClaimed, operationID)) {
 		return
 	}
-	s.recordPullRequest(ctx, id, actionPullRequestClaimed, operationID, pr, status, err)
+	s.recordPullRequest(ctx, id, actionPullRequestClaimed, operationID, "", pr, status, err)
 }
 
 type actionStatusReader interface {
 	ActivityStatusByProviderItem(ctx context.Context, conversationID, providerItemID string) (domain.ActivityStatus, bool, error)
 }
 
-// showsCreated reports whether the session's chat already shows it opened this
-// PR, so claiming its own PR afterwards adds no second row.
-func (s *Service) showsCreated(ctx context.Context, id domain.SessionID, operationID string) bool {
+// showsAction reports whether the session's chat already has this action's row.
+func (s *Service) showsAction(ctx context.Context, id domain.SessionID, action, operationID string) bool {
 	conversations, ok := s.store.(conversationActionWriter)
 	if !ok {
 		return false
@@ -366,15 +374,21 @@ func (s *Service) showsCreated(ctx context.Context, id domain.SessionID, operati
 	if err != nil {
 		return false
 	}
-	_, found, err := statuses.ActivityStatusByProviderItem(ctx, conversation.ID, actionItemID(actionPullRequestCreated, operationID))
+	_, found, err := statuses.ActivityStatusByProviderItem(ctx, conversation.ID, actionItemID(action, operationID))
 	return err == nil && found
 }
 
 func (s *Service) recordCreated(ctx context.Context, id domain.SessionID, pr domain.PullRequest) {
-	s.recordPullRequest(ctx, id, actionPullRequestCreated, string(id)+":"+pr.URL, pr, domain.ActivityStatusCompleted, nil)
+	operationID := string(id) + ":" + pr.URL
+	itemID := ""
+	// The agent claimed it before this background claim ran: its row becomes the created one.
+	if s.showsAction(ctx, id, actionPullRequestClaimed, operationID) {
+		itemID = actionItemID(actionPullRequestClaimed, operationID)
+	}
+	s.recordPullRequest(ctx, id, actionPullRequestCreated, operationID, itemID, pr, domain.ActivityStatusCompleted, nil)
 }
 
-func (s *Service) recordPullRequest(ctx context.Context, id domain.SessionID, action, operationID string, pr domain.PullRequest, status domain.ActivityStatus, err error) {
+func (s *Service) recordPullRequest(ctx context.Context, id domain.SessionID, action, operationID, itemID string, pr domain.PullRequest, status domain.ActivityStatus, err error) {
 	rec := s.lookupActionSession(ctx, id)
 	s.recordAction(ctx, id, actionDetail{
 		Action:          action,
@@ -385,6 +399,7 @@ func (s *Service) recordPullRequest(ctx context.Context, id domain.SessionID, ac
 		PRNumber:        pr.Number,
 		PRTitle:         pr.Title,
 		Error:           actionErrorText(err),
+		itemID:          itemID,
 	}, status)
 }
 

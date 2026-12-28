@@ -8776,7 +8776,7 @@ const TurnGroup = memo(function TurnGroup({
 			<TurnResults
 				diff={showResults ? group.diff : undefined}
 				reportedArtifacts={showResults ? group.artifacts : undefined}
-				pullRequests={showResults ? group.pullRequests : undefined}
+				pullRequests={group.outcome?.state === "completed" ? group.pullRequests : undefined}
 				items={group.items}
 				onReview={onOpenFiles}
 				onOpenFile={onOpenFile}
