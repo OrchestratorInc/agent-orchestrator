@@ -4,6 +4,7 @@ import type { MuxConnectionState, TerminalMux } from "./terminal-mux";
 import {
 	LOCAL_ECHO_PREDICTION_TIMEOUT_MS,
 	TerminalLocalEchoController,
+	holdsUnsentTerminalText,
 	withLineBufferedLocalInput,
 } from "./terminal-local-echo";
 
@@ -255,7 +256,7 @@ describe("withLineBufferedLocalInput", () => {
 
 	function createWrapped() {
 		const inner = createFakeInnerMux();
-		const wrapped = withLineBufferedLocalInput(inner.mux, {});
+		const wrapped = withLineBufferedLocalInput(inner.mux, { sessionId: "s" });
 		const writes: string[] = [];
 		wrapped.onData("h", (bytes) => writes.push(new TextDecoder().decode(bytes)));
 		return { inner, wrapped, writes };
@@ -275,6 +276,19 @@ describe("withLineBufferedLocalInput", () => {
 		// The matching echo is stripped — nothing renders twice.
 		inner.emitData("ab");
 		expect(writes).toEqual(["\x1b[Ka", "b"]);
+	});
+
+	it("reports text only this window holds until it is sent or the terminal is gone", () => {
+		const { inner, wrapped } = createWrapped();
+		inner.emitConnection("open");
+		expect(holdsUnsentTerminalText("s")).toBe(false);
+		wrapped.sendInput("h", "a");
+		expect(holdsUnsentTerminalText("s")).toBe(true);
+		wrapped.sendInput("h", "\r");
+		expect(holdsUnsentTerminalText("s")).toBe(false);
+		wrapped.sendInput("h", "b");
+		wrapped.dispose();
+		expect(holdsUnsentTerminalText("s")).toBe(false);
 	});
 
 	it("passes hover reports through without flushing the unsent draft", () => {

@@ -372,6 +372,10 @@ export class TerminalLocalEchoController {
 		return { write: this.rollback() };
 	}
 
+	hasDraft(): boolean {
+		return this.draft.length > 0;
+	}
+
 	/** Milliseconds until the oldest prediction expires, or null when none are pending. */
 	msUntilTimeout(): number | null {
 		const oldest = this.pending[0] ?? this.slashPending[0];
@@ -408,7 +412,16 @@ export class TerminalLocalEchoController {
 	}
 }
 
+const heldDrafts = new Map<string, () => boolean>();
+
+/** Whether this window's terminal of a cloud session holds typed text it has not sent, which the server cannot know of. */
+export function holdsUnsentTerminalText(sessionId: string): boolean {
+	return heldDrafts.get(sessionId)?.() ?? false;
+}
+
 export interface LineBufferedLocalInputMuxOptions {
+	/** The session whose unsent text holdsUnsentTerminalText reports. */
+	sessionId?: string;
 	/** Clock override for tests. */
 	now?: () => number;
 }
@@ -438,6 +451,8 @@ export function withLineBufferedLocalInput(
 	let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 	let connectionOpen = false;
 	let disposed = false;
+	const holdsDraft = () => controller.hasDraft();
+	if (options.sessionId) heldDrafts.set(options.sessionId, holdsDraft);
 
 	const emitLocal = (text: string): void => {
 		if (text.length === 0 || disposed) return;
@@ -541,6 +556,7 @@ export function withLineBufferedLocalInput(
 		dispose: () => {
 			if (disposed) return;
 			disposed = true;
+			if (options.sessionId && heldDrafts.get(options.sessionId) === holdsDraft) heldDrafts.delete(options.sessionId);
 			clearExpiryTimer();
 			synchronizedOutput.clear();
 			connectionUnsubscribe();

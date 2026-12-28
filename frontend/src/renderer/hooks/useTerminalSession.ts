@@ -495,7 +495,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		const localEchoSafeHarness = sessionRef.current?.provider !== "opencode";
 		const mux =
 			LOCAL_ECHO_ENABLED && sessionRef.current?.cloud && localEchoSafeHarness
-				? withLineBufferedLocalInput(baseMux, {})
+				? withLineBufferedLocalInput(baseMux, { sessionId: sessionRef.current.id })
 				: baseMux;
 		r.mux = mux;
 

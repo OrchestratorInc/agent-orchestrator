@@ -208,11 +208,11 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	}, [gone, navigate]);
 
 	const terminalId = ensure.data?.session?.id;
+	const terminalDraft = ensure.data?.reasonCode === "TERMINAL_DRAFT";
 	// A switch that drains waits for the terminal's turn to end, as "waiting" does.
-	const working = (!target.cloudOrgId && ensure.data?.state === "waiting") || (ensure.data?.state === "switching" && ensure.data.transition?.phase === "draining");
+	const working = ((terminalDraft || !target.cloudOrgId) && ensure.data?.state === "waiting") || (ensure.data?.state === "switching" && ensure.data.transition?.phase === "draining");
 	const stuck = useStuck(!homeId && !offline && working, ensureKey);
 	const readinessUnknown = ensure.data?.reasonCode === "AGENT_READINESS_UNKNOWN";
-	const terminalDraft = ensure.data?.reasonCode === "TERMINAL_DRAFT";
 	const terminalBusy = ensure.data?.state === "failed" && TERMINAL_BUSY_CODES.includes(ensure.data.reasonCode ?? "");
 
 	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;

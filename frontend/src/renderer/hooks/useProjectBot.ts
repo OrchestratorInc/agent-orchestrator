@@ -10,6 +10,7 @@ import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sendOrchestratorMode } from "../lib/orchestrator-mode-hosts";
+import { holdsUnsentTerminalText } from "../lib/terminal-local-echo";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib/repo-add";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
@@ -205,6 +206,10 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 					switched.current = opened;
 					await switchProject(target.cloudOrgId, projectId);
 				}
+				const drafted = queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })
+					.flatMap(([, sessions]) => sessions ?? [])
+					.find((session) => session.projectId === projectId && session.kind === "orchestrator" && holdsUnsentTerminalText(session.id));
+				if (drafted) return { state: "waiting", reasonCode: "TERMINAL_DRAFT", session: { id: drafted.id } as EnsureChatResult["session"] };
 				// Only a fallback: the control plane starts the agent the project names
 				// (config.orchestrator) when it names one.
 				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);
