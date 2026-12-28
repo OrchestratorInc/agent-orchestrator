@@ -704,6 +704,8 @@ describe("Sessions and orchestrators", () => {
 		deleteMock.mockReturnValue(new Promise(() => {}));
 		drop("held", "a");
 		await waitFor(() => expect(deleteMock).toHaveBeenCalled());
+		await waitFor(() => expect(client.getQueryData(["session-folders", "local"])).toEqual({ [STANDALONE_WORKSPACE_ID]: [folder("one", ["a", "b", "e", "held"]), folder("new", ["d"])] }));
+		expect(postMock).toHaveBeenCalledTimes(2);
 		expect(Object.values(useSidebarViewStore.getState().sessionOrders)[0].rest.filter((key) => "b e held a".split(" ").includes(key))).toEqual(["b", "e", "held", "a"]);
 	});
 

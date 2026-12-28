@@ -137,7 +137,7 @@ import { useWorkspaceMembers } from "../hooks/useTeams";
 import type { CloudCpOrgMember } from "../lib/cloud-cp";
 import { PersonAvatar, TeamTile } from "./teams/TeamVisuals";
 import { isUrgentMarker } from "../hooks/useSidebarGroup";
-import { applyOrder, arrangeProjectSessions, coverGroupOrder, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, pinnedFolderId, placeInGroupOrder, placeOfSession, type GroupOrder, type SessionPlace } from "../lib/sidebar-order";
+import { applyOrder, arrangeProjectSessions, coverGroupOrder, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, pinnedFolderId, placeInGroupOrder, type GroupOrder, type PlaceSession, type SessionPlace } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useSettings } from "../hooks/useSettings";
@@ -2451,7 +2451,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	/** Saves a dragged order of the workers under the orchestrator with this key. */
 	onReorderWorkers: (projectKey: string, next: string[]) => void;
 	/** Saves one worker's dragged place where the orchestrator's list has folders. */
-	onPlaceWorker: (projectKey: string, place: SessionPlace) => () => void;
+	onPlaceWorker: (projectKey: string, place: SessionPlace) => ReturnType<PlaceSession>;
 	onRemoveProject: (project: BotWorkspace) => void;
 	pinned: boolean;
 	onPinnedChange: (projectKey: string, pinned: boolean) => void;
@@ -2806,7 +2806,7 @@ const NO_FOLDERS: readonly ListedFolder[] = [];
 function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId, hiddenHostId, onKilled, onOpenEntry, onPlace, onReorder, onRootOver, projectRef }: {
 	folderScope: FolderScope | null;
 	dndId: string;
-	onPlace: (place: SessionPlace) => () => void;
+	onPlace: PlaceSession;
 	onReorder: (next: string[]) => void;
 	workers: readonly SidebarListEntry[];
 	activeKey?: string;
@@ -3057,15 +3057,15 @@ function entryGroupOrder(keys: readonly string[], entries: readonly SidebarListE
 	return { pinned: keys.filter((key) => pinned.has(key)), rest: keys.filter((key) => !pinned.has(key)) };
 }
 
-/** Moves one session in its group's saved order, and returns how to put it back. */
-function placeSession(group: string, entries: readonly SidebarListEntry[], place: SessionPlace): () => void {
-	const shown = entryGroupOrder(entries.map((entry) => entry.key), entries);
-	const orderNow = () => coverGroupOrder(useSidebarViewStore.getState().sessionOrders[group] ?? EMPTY_GROUP_ORDER, shown);
-	const save = (to: SessionPlace) => useSidebarViewStore.getState().setSessionOrders({ [group]: placeInGroupOrder(orderNow(), to) });
-	const from = placeOfSession(orderNow(), place.key, place.pinned);
-	save(place);
-	return () => {
-		if (from) save(from);
+/** Moves one session in its group's saved order. */
+function placeSession(group: string, entries: readonly SidebarListEntry[], place: SessionPlace): ReturnType<PlaceSession> {
+	const saved = () => useSidebarViewStore.getState().sessionOrders[group] ?? EMPTY_GROUP_ORDER;
+	const save = (order: GroupOrder) => useSidebarViewStore.getState().setSessionOrders({ [group]: order });
+	save(placeInGroupOrder(coverGroupOrder(saved(), entryGroupOrder(entries.map((entry) => entry.key), entries)), place));
+	return (slot) => {
+		const order = saved();
+		const part = place.pinned ? "pinned" : "rest";
+		save(slot ? placeInGroupOrder(order, { ...place, ...slot }) : { ...order, [part]: order[part].filter((key) => key !== place.key) });
 	};
 }
 
@@ -3487,7 +3487,7 @@ function SessionListView({
 	onKilled: (session: WorkspaceSession) => void;
 	onRootOver: (over: boolean) => void;
 	headerRef: RefObject<HTMLDivElement | null>;
-	onPlace: (place: SessionPlace) => () => void;
+	onPlace: PlaceSession;
 	onReorder: (next: string[]) => void;
 }) {
 	const { t } = useTranslation();

@@ -177,11 +177,13 @@ export function folderOfSession(queryClient: QueryClient, scope: FolderScope, se
 	return (hosted && foldersOf(hosted, scope.key)?.find((folder) => folder.sessionKeys.includes(sessionKey))?.id) ?? null;
 }
 
-/** A null folder returns the session to the project's own list. */
-export function moveSessionToFolder(queryClient: QueryClient, scope: FolderScope, sessionKey: string, folderId: string | null) {
-	return change(queryClient, scope, (folders) => filed(folders, [sessionKey], folderId), () =>
-		clientForSessionHost(scope.hostId).POST("/api/v1/projects/{id}/session-folders/assign", {
+/** A null folder returns the session to the project's own list. Shown at once, but saved only once `after` succeeds. */
+export function moveSessionToFolder(queryClient: QueryClient, scope: FolderScope, sessionKey: string, folderId: string | null, after?: Promise<unknown>) {
+	return change(queryClient, scope, (folders) => filed(folders, [sessionKey], folderId), async () => {
+		await after;
+		return clientForSessionHost(scope.hostId).POST("/api/v1/projects/{id}/session-folders/assign", {
 			params: { path: { id: scope.projectId } },
 			body: { ...(folderId ? { folderId } : {}), sessionIds: sessionIds(scope, [sessionKey]) },
-		}));
+		});
+	});
 }

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
-import { buildSidebarSessionOrder, coverGroupOrder, dropZoneAt, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, folderDropZones, orderGroupSessions, pinnedFirst, placeInGroupOrder, pruneGroupOrder, sessionDropZones, splitGroupOrder } from "./sidebar-order";
+import { buildSidebarSessionOrder, coverGroupOrder, dropZoneAt, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, folderDropZones, orderGroupSessions, pinnedFirst, placeInGroupOrder, pruneGroupOrder, sessionDropZones, slotAmong, splitGroupOrder } from "./sidebar-order";
 
 function row(id: string, pinnedAt?: string, kind: WorkspaceSession["kind"] = "worker"): WorkspaceSession {
 	return {
@@ -90,6 +90,11 @@ it("places a row beside one whose pin is still saving, and keeps that one's old 
 	const saved = { pinned: ["old-pin"], rest: ["a", "saving", "b"] };
 	const covered = coverGroupOrder(saved, { pinned: ["saving", "old-pin"], rest: ["a", "b"] });
 	expect(placeInGroupOrder(covered, { key: "old-pin", pinned: true, id: "saving", edge: "before" })).toEqual({ pinned: ["old-pin", "saving"], rest: ["a", "saving", "b"] });
+});
+
+it("puts a refused session back beside a neighbour that is still in its folder", () => {
+	expect(slotAmong(["a", "x", "b"], "x", () => true)).toEqual({ id: "a", edge: "after" });
+	expect(slotAmong(["a", "x", "b"], "x", (key) => key !== "a")).toEqual({ id: "b", edge: "before" });
 });
 
 describe("drop zones", () => {

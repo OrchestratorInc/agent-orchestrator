@@ -14,7 +14,7 @@ import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { apiErrorMessage } from "../lib/api-client";
 import { sessionUiKey } from "../lib/hosts";
 import type { SessionRowIndicator } from "../lib/session-presentation";
-import { dropZoneAt, folderDropZones, groupEndDropId, isPinnedWorker, sessionDropZones, type DropGroup, type SessionPlace } from "../lib/sidebar-order";
+import { dropZoneAt, folderDropZones, groupEndDropId, isPinnedWorker, sessionDropZones, slotAmong, type DropGroup, type PlaceSession, type SessionSlot } from "../lib/sidebar-order";
 import { cn } from "../lib/utils";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useUiStore } from "../stores/ui-store";
@@ -392,7 +392,8 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal, bui
 
 const fileable = () => true;
 
-type PendingDrop = { home: string; done: Promise<unknown> };
+/** `placed`: the session was dragged to another spot in `home` while this drop was still being saved. */
+type PendingDrop = { home: string; done: Promise<unknown>; placed?: boolean };
 // Outside the list, so a drop still being saved survives the list folding away and remounting.
 const pendingDrops = new Map<string, PendingDrop>();
 
@@ -400,7 +401,7 @@ const pendingDrops = new Map<string, PendingDrop>();
 function queueDrop(sessionKey: string, home: string, run: () => Promise<unknown>, skipAfterFailure: boolean): Promise<unknown> {
 	const before = pendingDrops.get(sessionKey)?.done;
 	const done = !before ? run() : skipAfterFailure ? before.then(run, () => undefined) : before.catch(() => undefined).then(run);
-	const drop = { home, done };
+	const drop: PendingDrop = { home, done };
 	pendingDrops.set(sessionKey, drop);
 	void done.catch(() => undefined).then(() => {
 		if (pendingDrops.get(sessionKey) === drop) pendingDrops.delete(sessionKey);
@@ -417,12 +418,11 @@ const DRAG_AUTO_SCROLL = { canScroll: (element: Element) => element.matches("[da
 const noDisplacement = () => null;
 const noLayoutAnimation = () => false;
 
-type DropSlot = Pick<SessionPlace, "id" | "edge">;
 /** Where a dragged session goes: a folder, Pinned or the root, and the row it lands beside there, if any. */
-type SessionDrop = { home: string; slot: DropSlot | null };
+type SessionDrop = { home: string; slot: SessionSlot | null };
 
 /** A dragged session's landing slot as the order change SortableDropLine draws its line from. */
-function slotOrder(key: string, slot: DropSlot | null) {
+function slotOrder(key: string, slot: SessionSlot | null) {
 	if (!slot) return { ids: [], next: null };
 	return slot.edge === "before" ? { ids: [slot.id, key], next: [key, slot.id] } : { ids: [key, slot.id], next: [slot.id, key] };
 }
@@ -450,8 +450,7 @@ export function ProjectFolderDrag({ scope, folders, arranged, pinnedFolderId, se
 	sessionOf: (sessionKey: string) => WorkspaceSession | undefined;
 	canFile?: (sessionKey: string) => boolean;
 	projectRef: RefObject<HTMLElement | null>;
-	/** Saves a session's dragged place in the list's order, and returns how to put it back. */
-	onPlace: (place: SessionPlace) => () => void;
+	onPlace: PlaceSession;
 	onRootOver: (over: boolean) => void;
 	children: (dragging: boolean, dropId: string | null, consumeDragClick: (id: string) => boolean) => ReactNode;
 }) {
@@ -508,20 +507,27 @@ export function ProjectFolderDrag({ scope, folders, arranged, pinnedFolderId, se
 		const drop = sessionDrop(activeId, overId);
 		return drop !== null && (drop.slot !== null || drop.home !== homeOf(activeId));
 	};
-	const file = async (sessionKey: string, home: string) => {
+	const file = async (sessionKey: string, home: string, after?: Promise<unknown>) => {
 		const folderId = home === PROJECT_ROOT_DROP_ID ? null : home;
 		if (!canFile(sessionKey) || folderOfSession(queryClient, scope, sessionKey) === folderId) return true;
-		return moveSessionToFolder(queryClient, scope, sessionKey, folderId);
+		return moveSessionToFolder(queryClient, scope, sessionKey, folderId, after);
 	};
 	const land = (sessionKey: string, { home, slot }: SessionDrop) => {
 		const session = sessionOf(sessionKey);
 		if (!session) return;
 		const pinned = home === pinnedFolderId;
-		const place = () => (slot ? onPlace({ key: sessionKey, pinned, ...slot }) : undefined);
 		if (home === homeOf(sessionKey)) {
-			place();
+			if (!slot) return;
+			onPlace({ key: sessionKey, pinned, ...slot });
+			const pending = pendingDrops.get(sessionKey);
+			if (pending) pending.placed = true;
 			return;
 		}
+		const placedSince = (group: string) => {
+			const latest = pendingDrops.get(sessionKey);
+			return latest?.placed === true && latest.home === group;
+		};
+		const place = () => (slot && !placedSince(home) ? onPlace({ key: sessionKey, pinned, ...slot }) : undefined);
 		// The place is saved once the pin change is under way: until then the list would drop it as the wrong part's.
 		if (pinned) {
 			void queueDrop(sessionKey, home, () => {
@@ -533,24 +539,24 @@ export function ProjectFolderDrag({ scope, folders, arranged, pinnedFolderId, se
 		}
 		if (homeOf(sessionKey) === pinnedFolderId) {
 			void queueDrop(sessionKey, home, async () => {
-				// Filed at once, so the row never shows in its old folder while the unpin saves.
 				const before = folderOfSession(queryClient, scope, sessionKey) ?? PROJECT_ROOT_DROP_ID;
 				const saved = unpinSession(session);
-				place();
-				const filed = file(sessionKey, home);
-				try {
-					await saved;
-				} catch (error) {
-					if (await filed) await file(sessionKey, before);
-					throw error;
-				}
-				await filed;
+				const move = place();
+				// Not filed: it takes the top of its old place, as any unpinned session does.
+				if (!(await file(sessionKey, home, saved)) && !placedSince(before)) move?.(null);
+				await saved;
 			}, false).catch(failed);
 			return;
 		}
+		const neighbours = groups.find((group) => group.keys.includes(sessionKey))?.keys ?? [];
 		void queueDrop(sessionKey, home, async () => {
-			const putBack = place();
-			if (!(await file(sessionKey, home))) putBack?.();
+			const before = folderOfSession(queryClient, scope, sessionKey);
+			const move = place();
+			if (await file(sessionKey, home) || placedSince(before ?? PROJECT_ROOT_DROP_ID)) return;
+			move?.(slotAmong(neighbours, sessionKey, (key) => {
+				const other = sessionOf(key);
+				return other !== undefined && !isPinnedWorker(other) && folderOfSession(queryClient, scope, key) === before;
+			}));
 		}, true).catch(failed);
 	};
 	const zonesFor = (activeId: string, rects: ReadonlyMap<UniqueIdentifier, ClientRect>) => folderIds.includes(activeId)

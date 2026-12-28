@@ -119,7 +119,10 @@ export function arrangeProjectSessions<T extends { key: string; session: Workspa
 }
 
 /** A session's slot in one part of its group's saved order: next to the session `id`. */
-export type SessionPlace = { key: string; pinned: boolean; id: string; edge: "before" | "after" };
+export type SessionSlot = { id: string; edge: "before" | "after" };
+export type SessionPlace = SessionSlot & { key: string; pinned: boolean };
+/** Saves a dragged place, and returns how to move the session elsewhere in that part, or take it out with null. */
+export type PlaceSession = (place: SessionPlace) => (slot: SessionSlot | null) => void;
 
 /** Moves a session within one part of its group. The other part keeps it until its pin settles. */
 export function placeInGroupOrder(order: GroupOrder, { key, pinned, id, edge }: SessionPlace): GroupOrder {
@@ -137,13 +140,14 @@ export function coverGroupOrder(order: GroupOrder, shown: GroupOrder): GroupOrde
 	return { pinned: cover(order.pinned, shown.pinned), rest: cover(order.rest, shown.rest) };
 }
 
-/** Where a session is now in one part of its group, to put it back there. */
-export function placeOfSession(order: GroupOrder, key: string, pinned: boolean): SessionPlace | null {
-	const part = pinned ? order.pinned : order.rest;
-	const at = part.indexOf(key);
+/** A session's own slot in its group: next to the nearest neighbour that still `stays` there. Null when none does. */
+export function slotAmong(keys: readonly string[], key: string, stays: (key: string) => boolean): SessionSlot | null {
+	const at = keys.indexOf(key);
 	if (at < 0) return null;
-	if (at > 0) return { key, pinned, id: part[at - 1], edge: "after" };
-	return part.length > 1 ? { key, pinned, id: part[1], edge: "before" } : null;
+	const above = keys.slice(0, at).reverse().find(stays);
+	if (above !== undefined) return { id: above, edge: "after" };
+	const below = keys.slice(at + 1).find(stays);
+	return below === undefined ? null : { id: below, edge: "before" };
 }
 
 /** One place in a list with folders that keeps its own order: a folder's sessions, or the loose ones. */
