@@ -32,9 +32,9 @@ describe("ModelMenuChoices", () => {
 		expect(items[99]).toHaveTextContent("Model 99");
 	});
 
-	it("ensures a selected model beyond the default threshold is included in initial visible items", () => {
+	it("keeps a deep selection visible without mounting its entire prefix or duplicating it on scroll", () => {
 		const models = generateModels(300);
-		render(
+		const { container } = render(
 			<ModelMenuChoices models={models} selectedId="provider/model-120">
 				{(matches) => (
 					<div data-testid="results">
@@ -49,8 +49,14 @@ describe("ModelMenuChoices", () => {
 		);
 
 		const items = screen.getAllByRole("menuitemradio");
-		expect(items.length).toBeGreaterThanOrEqual(130);
-		expect(screen.getByText("Model 120")).toBeInTheDocument();
+		expect(items).toHaveLength(100);
+		expect(items[0]).toHaveTextContent("Model 120");
+		const scroller = container.querySelector(".model-menu-scroll")!;
+		scrollToBottom(scroller);
+		fireEvent.scroll(scroller);
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(150);
+		expect(screen.getByText("Model 120")).toBe(items[0]);
+		expect(screen.getByText("Model 99")).toBeInTheDocument();
 	});
 
 	it("loads more items progressively on scroll", () => {
@@ -242,6 +248,129 @@ describe("ModelMenuChoices", () => {
 		expect(pane().style.getPropertyValue("--model-list-rows")).toBe("calc((var(--line-height-row) + var(--space-1_5) * 2) * 5 + 1px * 5)");
 	});
 
+	it("lets Tab leave an empty search without a footer", async () => {
+		const user = userEvent.setup();
+		render(<>
+			<ModelMenuChoices models={[]} searchable>{() => null}</ModelMenuChoices>
+			<button type="button">Next</button>
+		</>);
+		await user.type(screen.getByRole("searchbox"), "missing");
+		await user.tab();
+		expect(screen.getByRole("button", { name: "Next" })).toHaveFocus();
+	});
+
+	it.each(["before", "after"])("keeps a focused result when a refresh adds an exact ID %s the visible rows", async (order) => {
+		const user = userEvent.setup();
+		const picked = vi.fn();
+		const rows = generateModels(50);
+		const exact = { id: "Model", label: "Exact" };
+		const menu = (models: typeof rows) => (
+			<ModelMenuChoices models={models} searchable>
+				{(matches, _active, optionID) => matches.map((model) => (
+					<button key={model.id} id={optionID?.(model.id)} type="button" role="menuitemradio"
+						onClick={() => picked(model.id)}>{model.label}</button>
+				))}
+			</ModelMenuChoices>
+		);
+		const { rerender } = render(menu(rows));
+		await user.type(screen.getByRole("searchbox"), "Model");
+		await user.keyboard("{ArrowUp}");
+		const last = screen.getByText("Model 49");
+		expect(last).toHaveFocus();
+		rerender(menu(order === "before" ? [exact, ...rows] : [...rows, exact]));
+		expect(screen.getByText("Exact")).toBeInTheDocument();
+		expect(last).toHaveFocus();
+		await user.keyboard("{Enter}");
+		expect(picked).toHaveBeenCalledExactlyOnceWith("provider/model-49");
+	});
+
+	it("keeps the first enabled match reachable after a full window of disabled rows", async () => {
+		const user = userEvent.setup();
+		const picked = vi.fn();
+		const models = [
+			{ id: "model", label: "Exact", unavailableReason: "Unavailable" },
+			...generateModels(49).map((model) => ({ ...model, unavailableReason: "Unavailable" })),
+			{ id: "ready", label: "Model available", unavailableReason: undefined },
+		];
+		render(
+			<ModelMenuChoices models={models} searchable>
+				{(matches, _active, optionID) => matches.map((model) => (
+					<button key={model.id} id={optionID?.(model.id)} role="menuitemradio" type="button"
+						aria-disabled={Boolean(model.unavailableReason)} onClick={() => picked(model.id)}>{model.label}</button>
+				))}
+			</ModelMenuChoices>,
+		);
+		const input = screen.getByRole("searchbox");
+		await user.type(input, "model");
+		const available = screen.getByText("Model available");
+		expect(input).toHaveAttribute("aria-activedescendant", available.id);
+		await user.keyboard("{Enter}");
+		expect(picked).toHaveBeenCalledExactlyOnceWith("ready");
+		await user.keyboard("{ArrowDown}");
+		expect(available).toHaveFocus();
+	});
+
+	it("loads the next page on a downward wheel at the auto-revealed exact match", async () => {
+		const user = userEvent.setup();
+		const models = [...generateModels(100), { id: "Model", label: "Exact" }];
+		const reveal = vi.fn(() => { list.scrollTop = 800; });
+		const { container } = render(
+			<ModelMenuChoices models={models} searchable>
+				{(matches, _active, optionID) => matches.map((model) => (
+					<button key={model.id} id={optionID?.(model.id)} role="menuitemradio" type="button"
+						ref={(item) => { if (item) item.scrollIntoView = reveal; }}>{model.label}</button>
+				))}
+			</ModelMenuChoices>,
+		);
+		const list = container.querySelector(".model-menu-scroll")!;
+		scrollToBottom(list);
+		const input = screen.getByRole("searchbox");
+		await user.click(input);
+		await user.paste("Model");
+		const exact = screen.getByText("Exact");
+		expect(input).toHaveAttribute("aria-activedescendant", exact.id);
+		expect(list.scrollTop).toBe(800);
+		fireEvent.scroll(list);
+		fireEvent.wheel(list, { deltaY: -10 });
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(50);
+		fireEvent.wheel(list, { deltaY: 10 });
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(100);
+		expect(screen.getByText("Model 49")).toBeInTheDocument();
+		expect(reveal).toHaveBeenCalledOnce();
+	});
+
+	it("keeps an exact ID beyond the search cap reachable and ignores disabled matches", async () => {
+		const user = userEvent.setup();
+		const picked = vi.fn();
+		const id = "synthetic/cafe\u0301";
+		const models = [
+			...generateModels(60).map((model) => ({ ...model, label: "synthetic/café", unavailableReason: "Unavailable" })),
+			{ id, label: "synthetic/café", unavailableReason: undefined },
+		];
+		const menu = (rows: typeof models) => (
+			<ModelMenuChoices models={rows} searchable>
+				{(matches, _active, optionID) => matches.map((model) => (
+					<button key={model.id} id={optionID?.(model.id)} role="menuitemradio" type="button"
+						aria-disabled={Boolean(model.unavailableReason)} onClick={() => picked(model.id)}>
+						{model.id}
+					</button>
+				))}
+			</ModelMenuChoices>
+		);
+		const { rerender } = render(menu(models));
+		const input = screen.getByRole("searchbox");
+		await user.click(input);
+		await user.paste(id);
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(50);
+		expect(input).toHaveAttribute("aria-activedescendant", screen.getByRole("menuitemradio", { name: id }).id);
+		await user.keyboard("{Enter}");
+		expect(picked).toHaveBeenCalledExactlyOnceWith(id);
+		rerender(menu(models.slice(0, -1)));
+		expect(input).not.toHaveAttribute("aria-activedescendant");
+		await user.keyboard("{Enter}");
+		expect(picked).toHaveBeenCalledTimes(1);
+	});
+
 	it("passes over matches that cannot be picked when Enter picks from the search", async () => {
 		const user = userEvent.setup();
 		const picked = vi.fn();
@@ -268,6 +397,43 @@ describe("ModelMenuChoices", () => {
 		expect(screen.getByRole("menuitemradio", { name: "Model 10" })).toHaveAttribute("data-search-active");
 		await user.keyboard("{Enter}");
 		expect(picked).toHaveBeenCalledExactlyOnceWith("provider/model-10");
+	});
+
+	it("keeps Enter and keyboard focus on the enabled match when similar IDs collide and availability changes", async () => {
+		const user = userEvent.setup();
+		const picked = vi.fn();
+		const list = (locked: boolean) => (
+			<ModelMenuChoices searchable models={[
+				{ id: "a/b", label: "Model A", unavailableReason: "Unavailable" },
+				{ id: "a-b", label: "Model B", unavailableReason: locked ? "Unavailable" : undefined },
+				{ id: "other", label: "Other" },
+			]}>
+				{(matches, _, optionID) => matches.map((model) => (
+					<button key={model.id} type="button" id={optionID?.(model.id)} role="menuitemradio"
+						data-disabled={model.unavailableReason ? "" : undefined} onClick={() => picked(model.id)}>
+						{model.label}
+					</button>
+				))}
+			</ModelMenuChoices>
+		);
+		const { rerender } = render(list(false));
+		const search = screen.getByRole("searchbox");
+		await user.type(search, "Model");
+		const enabled = screen.getByText("Model B");
+		expect(document.getElementById(search.getAttribute("aria-activedescendant")!)).toBe(enabled);
+		expect(screen.getByText("Showing 2 of 2 matching models")).toBeInTheDocument();
+		await user.keyboard("{Enter}");
+		expect(picked).toHaveBeenCalledExactlyOnceWith("a-b");
+		await user.tab();
+		expect(enabled).toHaveFocus();
+		await user.keyboard("{ArrowUp}");
+		expect(search).toHaveFocus();
+		await user.keyboard("{ArrowDown}");
+		rerender(list(true));
+		expect(search).toHaveFocus();
+		expect(search).not.toHaveAttribute("aria-activedescendant");
+		await user.keyboard("{Enter}");
+		expect(picked).toHaveBeenCalledTimes(1);
 	});
 
 	it("hides the footer while searching a list that grows with its results", async () => {

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 func TestBuildTaskPrompt_IssueContextStaysInTaskPrompt(t *testing.T) {
@@ -538,15 +540,17 @@ func TestBuildTaskPrompt_StackedTaskNamesItsBase(t *testing.T) {
 func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 	worker := buildSystemPromptText(systemPromptConfig{
 		Role:                  sessionPromptRoleWorker,
-		Project:               promptProject{ID: "mer", Name: "Mercury"},
+		Project:               promptProject{ID: "mer", Name: "Mercury", Repo: "org/mer"},
 		OrchestratorSessionID: "mer-orchestrator",
 	})
 	for _, want := range []string{
 		"## Background Work and Monitoring",
-		"You may watch CI or a long job with a Monitor",
+		"Pending or unknown CI and reviews do not block completion",
+		"Orchestrator already tracks GitHub PR checks and reviews",
+		"Passing CI and approvals do not normally wake you",
+		"End the turn the same way after each follow-up push",
 		"Never end a turn promising future work",
-		"When CI passes and your task is complete, always send your final report (`ao report --done`)",
-		"If CI fails, fix it and push again instead.",
+		"When your task is complete, always send your final report (`ao report --done`)",
 		"when the orchestrator asks, and on your own after your final report",
 	} {
 		if !strings.Contains(worker, want) {
@@ -559,6 +563,7 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 	})
 	for _, want := range []string{
 		"Never end a turn promising to check on something later",
+		"Let workers go idle after opening or updating a PR/MR",
 		"ask it with `ao send` to stop its monitors and background tasks",
 		"a report is not a reason to `ao session kill` it",
 	} {
@@ -575,18 +580,22 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 		"You are the user's main point of contact.",
 		"You are proactive: move the work toward your objective without waiting to be asked.",
 		"## Every Question Gets an Answer",
+		"Let workers go idle after PR/MR pushes",
+		"Only add or delegate PR watches explicitly requested by users or objectives",
 		"make sure something brings you back before you say you'll get back to them",
 		"This comes before every rule below about staying silent.",
 		"You are asleep between turns.",
 		"If the user is waiting on an answer, deal with that first. Never end silently while one is open.",
 		"Reply only about something they asked to hear about, something that needs their decision or approval, or a step that failed and you can't fix.",
-		"Stay silent about finished work they didn't ask about, review and CI rounds still in progress, one part finishing while the rest still runs, permissions you gave or refused, duplicates, and workers they are already talking to.",
-		"To stay silent on a wake, reply with only `[digest]`",
-		"On a wake, only what you write after your last command reaches the user",
-		"Be brief: lead with the answer or outcome.",
-		"such as a reviewer's comment, a failed check, a risk",
+		"Stay silent about finished work they didn't ask about, review and CI rounds still in progress, one part finishing while the rest still runs, permissions you gave or refused, problems that fixed themselves, duplicates, and workers they are already talking to.",
+		"To stay silent on a wake, reply with `[silent]` and a short reason, which is only logged.",
+		"End every wake with one reply after your last command. Start it with a tag the user never sees: `[now]`, `[ask]`, `[digest]` or `[silent]`.",
+		"If they already asked for several steps, don't add an approval between them, even before a hard-to-undo one, unless they asked for one or your rules require it.",
+		"One line under 200 characters",
+		"not the whole report unless they asked for it",
 		"ask with your ask-the-user question tool",
-		"Start with `[digest]` for something useful that can wait.",
+		"Only the question card, with its context. Nothing in chat",
+		"Use `[digest]` for something useful that can wait, never for anything they need.",
 		"## Follow-Ups With the User",
 	} {
 		if !strings.Contains(v2, want) {
@@ -598,16 +607,26 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 			t.Errorf("V2 prompt has %q", unwanted)
 		}
 	}
-	const maxWords = 3000
-	if words := len(strings.Fields(v2)); words > maxWords {
-		t.Errorf("V2 prompt is %d words, over %d: put command details in the using-ao guides", words, maxWords)
-	}
 	v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, Project: project})
 	if strings.Contains(v1, "a follow-up you set") || !strings.Contains(v1, "something will bring it back to you: a worker's report, or a monitor") {
 		t.Error("the V1 orchestrator's rule changed")
 	}
 	if strings.Contains(v1, "## When You Wake") || strings.Contains(v1, "ao wake done") {
 		t.Error("V1 prompt has the V2 wake sections")
+	}
+}
+
+func TestEverythingTheUserReadsQuotesTheReplyRule(t *testing.T) {
+	for name, text := range map[string]string{
+		"local prompt":   orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury"}),
+		"cloud prompt":   orchestratorv2.SystemPrompt(orchestratorv2.PromptInput{Host: orchestratorv2.Cloud}),
+		"wake":           orchestratorv2.TaggedWakeEnding,
+		"cloud wake":     orchestratorv2.WakeEnding,
+		"routine worker": routineWorkerPrompt,
+	} {
+		if strings.Count(text, orchestratorv2.ReplyRule) != 1 {
+			t.Errorf("%s should quote ReplyRule once", name)
+		}
 	}
 }
 

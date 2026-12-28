@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -36,7 +37,7 @@ var (
 // ErrAgentBinaryNotFound is returned by agent adapters when neither PATH nor
 // any well-known install location holds the agent's binary. The session
 // manager surfaces this BEFORE creating the runtime so a missing CLI doesn't
-// silently launch into an empty tmux pane that the reaper later mistakes
+// silently launch into an empty pane that the reaper later mistakes
 // for a live session.
 var ErrAgentBinaryNotFound = errors.New("agent: binary not found on PATH")
 
@@ -45,6 +46,18 @@ var ErrAgentBinaryNotFound = errors.New("agent: binary not found on PATH")
 // not confirmed it. It is deliberately distinct from ErrAgentBinaryNotFound:
 // callers must not present an unverified name-only match as installed.
 var ErrAgentBinaryIdentityUnknown = errors.New("agent: binary identity unknown")
+
+// AgentVersionUnsupportedError reports an installed agent CLI older than the
+// first release its adapter supports. It is a completed check, not a failed one.
+type AgentVersionUnsupportedError struct {
+	Harness   domain.AgentHarness
+	Installed string
+	Minimum   string
+}
+
+func (e *AgentVersionUnsupportedError) Error() string {
+	return fmt.Sprintf("%s: CLI %s or newer is required, found %s", e.Harness, e.Minimum, e.Installed)
+}
 
 // ErrAgentModelDiscoverySignInRequired is returned by model discovery when the
 // agent's model-list command would start an interactive sign-in because the
@@ -397,6 +410,18 @@ type AgentReadinessProvider interface {
 	InvalidateAgentInstallation(agentID string)
 	InvalidateAgentAuthentication(agentID string)
 	RecheckAgent(agentID string)
+}
+
+// SavedOpenCode is the agent a saved choice starts: OpenCode 2 for a saved OpenCode 1 once OpenCode 2 is known to be installed.
+func SavedOpenCode(ctx context.Context, readiness AgentReadinessProvider, saved domain.AgentHarness) domain.AgentHarness {
+	if readiness == nil || saved != domain.HarnessOpenCode {
+		return saved
+	}
+	v2, err := readiness.EnsureAgentReadiness(ctx, string(domain.HarnessOpenCodeV2), domain.AgentReadinessPurposeLaunch)
+	if err != nil || v2.Installation.State != domain.AgentInstallationInstalled {
+		return saved
+	}
+	return domain.AgentHarness(v2.ID)
 }
 
 // AgentNativeSessionTerminator is an optional adapter capability used before

@@ -26,6 +26,7 @@ import { useNavigateToSession } from "../lib/navigate-to-session";
 import { useStartSessionFromArtifact } from "../hooks/useStartSessionFromArtifact";
 import type { PublishedFile } from "../lib/published-revision";
 import { cn } from "../lib/utils";
+import { quotesComment } from "../lib/worker-message";
 import { useUiStore } from "../stores/ui-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
@@ -227,10 +228,8 @@ function ArtifactPreviewBody({ artifact, live, onSent, publishedFile, publishedS
 	}), [artifact.id, artifact.updatedAt, previousPaths, published, renamed.pathShared]);
 	// The preview has no file menu: Add feedback is not offered here.
 	const menuActions = useRef<ArtifactMenuAction[]>([]);
-	// A file the agent rewrites while it is open shows the new content. The
-	// change stream is this computer's daemon's, so a remote host's file is
-	// not followed.
-	useArtifactFileChanges({ id: artifact.sessionId, cloud: artifact.cloud }, !artifact.hostId);
+	// A file the agent rewrites while it is open shows the new content.
+	useArtifactFileChanges({ id: artifact.sessionId, cloud: artifact.cloud, hostId: artifact.hostId }, true);
 	// A page with its comments, on its elements or the whole of it, as in its session's viewer.
 	const withPageComments = (frame: ReactNode, sendMessage?: (message: string) => Promise<void>) => (
 		<ArtifactPageFeedback artifact={identity} canSend={live} hostId={notesHost} menuActions={menuActions} name={artifact.name} noFeedback={!takesNotes} onSent={openSent} path={artifact.path} publishedSlug={publishedSlug} sendMessage={sendMessage} sessionId={artifact.sessionId}>
@@ -245,7 +244,7 @@ function ArtifactPreviewBody({ artifact, live, onSent, publishedFile, publishedS
 			pinned.repin();
 			void access.refetch();
 		};
-		const sendMessage = async (message: string) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }); };
+		const sendMessage = async (message: string) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }, { quotesOthers: quotesComment(message) }); };
 		if (artifact.kind === "html") return withPageComments(<CloudArtifactFrame cacheGroup={`cloud:${artifact.sessionId}:${artifact.path}`} cacheKey={`cloud:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={accessRefused} owner={{ sessionId: artifact.sessionId, path: artifact.path, cloud: true }} title={artifact.name} url={pinned.url} />, sendMessage);
 		return <ArtifactFileView artifact={identity} artifactName={artifact.name} artifactRoot={pinned.root} canSend={live} cloud noFeedback={!takesNotes} onAccessRefused={accessRefused} onSent={openSent} path={artifact.path} publishedSlug={publishedSlug} rawUrl={pinned.url} readOnly sendMessage={sendMessage} sessionId={artifact.sessionId} />;
 	}

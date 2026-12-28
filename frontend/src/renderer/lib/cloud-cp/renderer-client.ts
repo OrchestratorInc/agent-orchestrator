@@ -56,40 +56,45 @@ function requestBridge(): RequestBridge | undefined {
 	return w.aoBridge?.cloudCp?.request ? w.aoBridge.cloudCp : w.ao?.cloudCp;
 }
 
-export const cloudCpFetch: typeof fetch = async (input, init) => {
+/** With `account`, the main process sends the request only while that account is signed in. */
+export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit, account?: string): Promise<Response> => {
 	const bridge = requestBridge();
 	if (!bridge?.request) return window.fetch(input, init);
-	const url = new URL(input instanceof Request ? input.url : String(input));
+	const source = input instanceof Request ? input : undefined;
+	const signal = init?.signal ?? source?.signal;
+	const url = new URL(source ? source.url : String(input));
 	const prefixIndex = url.pathname.indexOf(API_PREFIX);
 	const mount = prefixIndex > 0 ? url.pathname.slice(0, prefixIndex) : "";
+	const body = typeof init?.body === "string" ? init.body : source?.body ? await source.text() : undefined;
 	// An aborted caller sends nothing, as with fetch.
-	if (init?.signal?.aborted) throw init.signal.reason;
+	if (signal?.aborted) throw signal.reason;
 	const pending = bridge.request({
 		baseUrl: url.origin + mount,
 		path: url.pathname.slice(mount.length) + url.search,
-		method: init?.method ?? "GET",
-		headers: Object.fromEntries(new Headers(init?.headers).entries()),
-		body: typeof init?.body === "string" ? init.body : undefined,
+		method: init?.method ?? source?.method ?? "GET",
+		headers: Object.fromEntries(new Headers(init?.headers ?? source?.headers).entries()),
+		body,
+		...(account === undefined ? {} : { account }),
 	});
 	// The main process finishes the request regardless; the caller stops
 	// waiting when its signal fires, as with fetch.
-	const result = init?.signal ? await raceAbort(pending, init.signal).catch((error) => {
-		if (init.signal?.aborted) void pending.then((reply) => {
+	const result = signal ? await raceAbort(pending, signal).catch((error) => {
+		if (signal?.aborted) void pending.then((reply) => {
 			if (reply.streamId) bridge.closeStream(reply.streamId);
 		}, () => {});
 		throw error;
 	}) : await pending;
-	const body = result.streamId ? exportStream(bridge, result.streamId, init?.signal) : NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
-	return new Response(body, { status: result.status, headers: result.headers });
+	const answer = result.streamId ? exportStream(bridge, result.streamId, signal) : NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
+	return new Response(answer, { status: result.status, headers: result.headers });
 };
 
-export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
+export function createRendererCloudCpClient(baseUrl: string, account?: string): CloudCpClient {
 	// Funnel telemetry (cloud-telemetry.ts) wraps the client; it passes results
 	// and errors through unchanged.
 	const client = createCloudCpClient({
 		baseUrl,
 		getToken: async () => MAIN_PROCESS_TOKEN,
-		fetchImpl: cloudCpFetch,
+		fetchImpl: (input, init) => cloudCpFetch(input, init, account),
 		onForbidden: () => {
 			void queryClient.invalidateQueries({ queryKey: ["cloud-org"] });
 			void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });

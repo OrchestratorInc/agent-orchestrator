@@ -621,7 +621,7 @@ function DevicePicker({
 				return (
 					<li className="flex min-h-9 items-center gap-2 px-3 py-1.5" key={device.id}>
 						<div className="min-w-0 flex-1">
-							<p className="truncate text-sm text-foreground">{device.name}</p>
+							<p className="w-fit max-w-full truncate text-sm text-foreground" dir="auto">{device.name}</p>
 							<p aria-live="polite" className="truncate text-xs text-muted-foreground" title={problem ? t(problem) : undefined}>
 								{[device.version, device.wireless ? t("device.wifi") : undefined, takenByOther ? <SessionTitle key="owner" sessionId={owner} /> : problem ? t(problem) : device.booted ? t(device.physical ? "device.statusReady" : "device.running") : undefined]
 									.filter(Boolean)
@@ -643,10 +643,11 @@ function DevicePicker({
 			})}
 		</ul>
 	);
+	const drawsEmpty = devices.length === 0 && !phonesOnly && !status.error;
 	// The same page header as the guide one step away: Back, the platform, a hint.
 	return (
 		<DevicePage back={{ label: t("device.back"), onClick: onBack }} description={t("device.pickHint")} fill title={t(name)}>
-			<div className={cn("flex flex-col gap-3", devices.length === 0 && platform === "ios" && !phonesOnly && !status.error ? "flex-1" : null)}>
+			<div className={cn("flex flex-col gap-3", drawsEmpty ? "flex-1" : null)}>
 				{error ? <p className="text-xs text-destructive">{error}</p> : null}
 				{/* Devices that could not be listed are not an empty machine: say why. */}
 				{status.error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]">{shortHomePaths(status.error)}</p> : null}
@@ -655,7 +656,16 @@ function DevicePicker({
 						<PanelMessage compact>{t("device.noPhones")}</PanelMessage>
 					) : platform === "ios" ? (
 						<EmptyState className="flex-1 justify-center py-6" scene="iosSimulators" size="panel" title={t("device.noIosDevices")} description={t("device.noIosDevicesHint")} />
-					) : <PanelMessage compact>{t("device.noAndroidDevices")}</PanelMessage>
+					) : (
+						<EmptyState
+							className="flex-1 justify-center py-6"
+							scene="androidDevices"
+							size="panel"
+							title={t("device.noAndroidDevices")}
+							description={t("device.noAndroidDevicesHint")}
+							actions={<Button onClick={onPair} size="sm" type="button" variant="secondary">{t("device.pairWifi")}</Button>}
+						/>
+					)
 				) : phones.length === 0 ? (
 					rows(devices)
 				) : (
@@ -664,7 +674,7 @@ function DevicePicker({
 						{virtual.length > 0 ? <DeviceGroup label={t("device.emulators")}>{rows(virtual)}</DeviceGroup> : null}
 					</>
 				)}
-				{platform === "android" ? (
+				{platform === "android" && !drawsEmpty ? (
 					<div>
 						<Button onClick={onPair} size="sm" type="button" variant="ghost">
 							{t("device.pairWifi")}
@@ -777,7 +787,7 @@ function DeviceLive({
 			    It stays mounted across a switch, so the focused tab keeps focus. */}
 			<div className={cn("grid h-10 shrink-0 items-center gap-2 border-b border-border px-3", leases.length > 1 ? "grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_auto]")}>
 				<p className="flex min-w-0 items-baseline gap-1.5 text-control leading-5" title={device.version ? `${device.name} · ${device.version}` : device.name}>
-					<span className="truncate font-medium text-foreground">{device.name}</span>
+					<span className="truncate font-medium text-foreground" dir="auto">{device.name}</span>
 					{device.version && leases.length < 2 ? <span className="shrink-0 text-muted-foreground">{device.version}</span> : null}
 				</p>
 				{leases.length > 1 ? (

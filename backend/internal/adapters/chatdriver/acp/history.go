@@ -201,6 +201,7 @@ func (c *conversation) beginHistoryReplay(sessionID string) {
 	c.sessionID = sessionID
 	c.activeTurn = ""
 	c.resetTurnItemsLocked()
+	c.replayedAsyncTasks = nil
 	c.mu.Unlock()
 
 	c.historyMu.Lock()

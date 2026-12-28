@@ -10,6 +10,7 @@ const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: getMock },
+	apiErrorCode: (error: unknown) => (error as { code?: string } | undefined)?.code,
 	apiErrorMessage: (error: unknown, fallback = "Request failed") => {
 		if (error instanceof Error) return error.message;
 		return fallback;
@@ -156,7 +157,7 @@ describe("FileTree", () => {
 		expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/search", { params: { path: { sessionId: "sess-1" }, query: { query: "target", limit: 100 } }, signal: expect.any(AbortSignal) });
 	});
 
-	it("calls onSelectPath when a file row is activated", async () => {
+	it("calls onSelectPath on each click of a file row", async () => {
 		getMock.mockResolvedValue(treeResponse("", [{ name: "README.md", path: "README.md", type: "file", status: "modified" }]));
 		const onSelectPath = vi.fn();
 
@@ -164,8 +165,12 @@ describe("FileTree", () => {
 			<FileTree changedOnly={false} changedOnlyData={[]} onSelectPath={onSelectPath} selectedPath={null} sessionId="sess-1" filterText="" />,
 		);
 
-		await userEvent.click(await findTreeRow("workspace-file-tree", "README.md"));
-		expect(onSelectPath).toHaveBeenCalledWith(expect.objectContaining({ path: "README.md", type: "file" }));
+		const row = await findTreeRow("workspace-file-tree", "README.md");
+		await userEvent.click(row);
+		expect(onSelectPath).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: "README.md", type: "file" }));
+		await userEvent.click(row);
+		expect(onSelectPath).toHaveBeenCalledTimes(2);
+		expect(onSelectPath).toHaveBeenLastCalledWith(expect.objectContaining({ path: "README.md", type: "file" }));
 	});
 
 	it("uses the bounded path-search endpoint instead of recursively loading directories", async () => {
@@ -210,6 +215,28 @@ describe("FileTree", () => {
 		const tree = await screen.findByTestId("changed-file-tree");
 		await waitFor(() => expect(tree.shadowRoot?.querySelector('[data-item-path="notes.txt"]')).not.toBeNull());
 		expect(getMock).not.toHaveBeenCalled();
+	});
+
+	it("lists a sibling repository's files in a folder of its own, beside the main repository's", () => {
+		const tree = buildWorkspaceFileTree(["src/b.ts", "../lib/src/a.ts", "../lib/readme.md"].map((path) => ({ path, status: "modified", binary: false })));
+		expect(tree.map(({ name, path }) => [name, path])).toEqual([["../lib", "../lib"], ["src", "src"]]);
+		expect(tree[0]!.children!.map(({ path }) => path)).toEqual(["../lib/src", "../lib/readme.md"]);
+	});
+
+	it("draws a sibling repository as one folder and opens its files by their real path", async () => {
+		getMock.mockImplementation((_url, { params }) => Promise.resolve(params.query.path === "../lib"
+			? treeResponse("../lib", [{ name: "a.ts", path: "../lib/a.ts", type: "file", status: "modified" }])
+			: treeResponse("", [{ name: "../lib", path: "../lib", type: "dir" }, { name: "lib", path: "lib", type: "dir" }])));
+		const onSelectPath = vi.fn();
+		const user = userEvent.setup();
+		renderWithQuery(<FileTree changedOnly={false} changedOnlyData={[]} onSelectPath={onSelectPath} selectedPath={null} sessionId="sess-1" filterText="" />);
+
+		const repository = await findTreeRow("workspace-file-tree", "..\u2215lib/");
+		expect(repository).toHaveAccessibleName("..\u2215lib");
+		await user.click(repository);
+		await user.click(await findTreeRow("workspace-file-tree", "..\u2215lib/a.ts"));
+
+		expect(onSelectPath).toHaveBeenCalledWith(expect.objectContaining({ path: "../lib/a.ts" }));
 	});
 
 	it("opens every folder of the changed tree when asked, including ones that appear later", async () => {

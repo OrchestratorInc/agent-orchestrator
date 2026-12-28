@@ -24,9 +24,6 @@ func (t startupTerminal) Output(ctx context.Context) (string, error) {
 
 // currentStyledScreen returns the read native startup checks use.
 func currentStyledScreen(runtime any) (func(context.Context, ports.RuntimeHandle, int) (string, error), bool) {
-	if reader, ok := runtime.(ports.StyledTerminalViewportReader); ok {
-		return reader.GetStyledViewport, true
-	}
 	if reader, ok := runtime.(ports.StyledTerminalOutputReader); ok {
 		return reader.GetStyledOutput, true
 	}

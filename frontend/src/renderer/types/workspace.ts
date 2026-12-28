@@ -3,6 +3,7 @@ import { attentionZone as presentationAttentionZone } from "../lib/session-prese
 import {
 	AGENT_OPTIONS,
 	agentLabel,
+	otherOpenCode,
 	toKanbanColumn,
 	toSessionActivity,
 	toSessionStatus,
@@ -260,7 +261,7 @@ export type WorkspaceSession = {
 	/** The outside bot that drives this session through its Cloud key. */
 	ownerName?: string;
 	/** The Cloud session that started this one on this computer. */
-	cloudOrigin?: { sessionId: string; name: string; projectName: string; walled: boolean };
+	cloudOrigin?: { sessionId: string; name: string; projectName: string };
 	/** The session that started this one, if any. */
 	parentSessionId?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
@@ -272,6 +273,8 @@ export type WorkspaceSession = {
 	/** ISO timestamp of human direction or deliberate same-project orchestrator direction. */
 	lastInteractionAt?: string;
 	replyAt?: string;
+	/** The reply position any of the person's devices last read up to. */
+	readAt?: string;
 	unread?: boolean;
 	/** One plain line of the newest transcript text: the agent's latest reply, or the prompt before one. */
 	latestMessage?: string;
@@ -525,6 +528,11 @@ export function isOrchestratorSession(session: Pick<WorkspaceSession, "id" | "ki
 	return session.kind === "orchestrator" || session.id.endsWith("-orchestrator");
 }
 
+/** An orchestrator in Orchestrator V2 works out of sight: nothing says it is working, only that it is typing in its chat. */
+export function worksOutOfSight(session: Pick<WorkspaceSession, "id" | "kind" | "cloud">, v2: boolean): boolean {
+	return isOrchestratorSession(session) && (session.cloud ? session.cloud.orchestratorV2 === true : v2);
+}
+
 /**
  * The project's LIVE orchestrator, if any. Terminated orchestrator rows stay in
  * the session list (the daemon returns all sessions, ordered by spawn number),
@@ -738,7 +746,7 @@ export function isScratchpadWorkspace(workspace: Pick<WorkspaceSummary, "kind" |
  * UI, a standalone agent and a project shared from another organization stay
  * as they are.
  */
-export function isProjectBotWorkspace(workspace: WorkspaceSummary): boolean {
+export function isProjectBotWorkspace(workspace: Pick<WorkspaceSummary, "identity" | "kind" | "standaloneAgent" | "shared" | "cloudOrchestratorMode">): boolean {
 	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
 		&& (!workspace.shared || isGuestOrchestrator(workspace));
 }
@@ -794,7 +802,7 @@ export function orchestratorAgentSettingChanged(
 ): boolean {
 	const configured = workspace.orchestratorAgent;
 	if (!orchestrator?.roleAgent || !configured) return false;
-	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured;
+	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured && otherOpenCode(orchestrator.provider) !== configured;
 }
 
 export type OrchestratorHealth =
