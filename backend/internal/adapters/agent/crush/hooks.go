@@ -45,10 +45,8 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if strings.TrimSpace(cfg.WorkspacePath) == "" {
 		return errors.New("crush.GetAgentHooks: WorkspacePath is required")
 	}
-	// Crush's "initialize this project?" question would take the first task as
-	// its answer. Chat in its own workspace never reads the marker.
-	if !cfg.ChatMode || (cfg.NativeSessionID != "" && cfg.ImportConfigDir != "") {
-		if err := markCrushProjectInitialized(cfg.WorkspacePath); err != nil {
+	if cfg.NativeSessionID != "" && cfg.ImportConfigDir != "" {
+		if err := markCrushImportedProjectInitialized(cfg.WorkspacePath); err != nil {
 			return err
 		}
 	}
@@ -60,7 +58,10 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return errors.Errorf("crush.GetAgentHooks: %w", err)
 	}
 	if strings.TrimSpace(prompt) == "" {
-		return nil
+		if cfg.ChatMode || !skipCrushInitQuestion(cfg.WorkspacePath) {
+			return nil
+		}
+		return ignoreCrushFiles(cfg.WorkspacePath, "init")
 	}
 
 	promptPath := crushSystemPromptFile(cfg.WorkspacePath)
@@ -86,9 +87,17 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := mergeCrushContextPath(crushConfigFile(cfg.WorkspacePath), crushSystemPromptPath); err != nil {
 		return errors.Errorf("crush.GetAgentHooks: merge config: %w", err)
 	}
-	// crush.db stays visible to git: an imported session's only current
-	// conversation is in it, and ignoring it would let archiving delete it.
-	if err := hookutil.EnsureWorkspaceGitignore(filepath.Join(cfg.WorkspacePath, crushConfigDirName), crushSystemPromptName, "init"); err != nil {
+	ignored := []string{crushSystemPromptName}
+	if !cfg.ChatMode && skipCrushInitQuestion(cfg.WorkspacePath) {
+		ignored = append(ignored, "init")
+	}
+	return ignoreCrushFiles(cfg.WorkspacePath, ignored...)
+}
+
+// ignoreCrushFiles leaves crush.db visible to git: an imported session's only
+// current conversation is in it, and ignoring it would let archiving delete it.
+func ignoreCrushFiles(workspacePath string, names ...string) error {
+	if err := hookutil.EnsureWorkspaceGitignore(filepath.Join(workspacePath, crushConfigDirName), names...); err != nil {
 		return errors.Errorf("crush.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
@@ -332,8 +341,27 @@ func crushStringSlice(v any) []string {
 	return out
 }
 
-func markCrushProjectInitialized(workspace string) error {
+// skipCrushInitQuestion leaves the marker that stops Crush's "initialize this
+// project?" question from taking the first task as its answer, and reports
+// whether that file is there. Failing only brings the question back.
+func skipCrushInitQuestion(workspacePath string) bool {
+	marker := filepath.Join(workspacePath, crushConfigDirName, "init")
+	if err := os.MkdirAll(filepath.Dir(marker), 0o750); err == nil {
+		if file, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			_ = file.Close()
+		}
+	}
+	info, err := os.Lstat(marker)
+	if err != nil {
+		slog.Default().Warn("crush: could not skip the project initialization question", "error", err)
+		return false
+	}
+	return info.Mode().IsRegular()
+}
+
+func markCrushImportedProjectInitialized(workspace string) error {
 	// v0.99 skips --session loading while project initialization is shown.
+	// This is already an imported conversation, not a new project task.
 	root, err := os.OpenRoot(workspace)
 	if err != nil {
 		return err
@@ -343,19 +371,20 @@ func markCrushProjectInitialized(workspace string) error {
 		return err
 	}
 	marker := filepath.Join(".crush", "init")
-	file, err := root.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err == nil {
-		return file.Close()
-	}
-	if !errors.Is(err, os.ErrExist) {
+	if info, err := root.Lstat(marker); err == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("crush imported initialization marker is not a regular file")
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		file, err := root.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		if err := file.Close(); err != nil {
+			return err
+		}
+	} else {
 		return err
-	}
-	info, err := root.Lstat(marker)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("crush initialization marker is not a regular file")
 	}
 	return nil
 }

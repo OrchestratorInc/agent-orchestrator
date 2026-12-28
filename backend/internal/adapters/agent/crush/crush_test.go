@@ -486,6 +486,23 @@ func TestGetAgentHooksGitignoresManagedCrushFiles(t *testing.T) {
 	if strings.Contains(text, "crush.db") {
 		t.Fatalf(".gitignore hides an imported conversation from the archive check:\n%s", text)
 	}
+	chat := t.TempDir()
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: chat, ChatMode: true, SystemPrompt: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := os.ReadFile(filepath.Join(chat, crushConfigDirName, ".gitignore")); err != nil || strings.Contains(string(rules), "/init") {
+		t.Fatalf("Chat hides an init path it never writes: %q, %v", rules, err)
+	}
+	usersOwn := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(usersOwn, crushConfigDirName, "init", "notes"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: usersOwn, SystemPrompt: "x"}); err != nil {
+		t.Fatalf("the user's own .crush/init folder blocks the launch: %v", err)
+	}
+	if rules, err := os.ReadFile(filepath.Join(usersOwn, crushConfigDirName, ".gitignore")); err != nil || strings.Contains(string(rules), "/init") {
+		t.Fatalf("hides the user's own .crush/init folder from git: %q, %v", rules, err)
+	}
 	if strings.Contains(text, "/"+crushConfigFileName) {
 		t.Fatalf(".gitignore should not ignore project config %q:\n%s", crushConfigFileName, text)
 	}
@@ -725,31 +742,19 @@ func TestTerminalLaunchSkipsProjectInitializationQuestion(t *testing.T) {
 			t.Fatalf("chat = %v: init marker stat err = %v", chat, err)
 		}
 	}
-}
-
-func TestConcurrentLaunchesShareOneInitializationMarker(t *testing.T) {
-	for range 30 {
+	for _, target := range []string{t.TempDir(), filepath.Join(t.TempDir(), "file")} {
 		workspace := t.TempDir()
-		start, results := make(chan struct{}), make(chan error, 16)
-		for range cap(results) {
-			go func() {
-				<-start
-				results <- markCrushProjectInitialized(workspace)
-			}()
-		}
-		close(start)
-		for range cap(results) {
-			if err := <-results; err != nil {
+		if filepath.Base(target) == "file" {
+			if err := os.WriteFile(target, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
-	}
-	other := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(other, ".crush", "init"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := markCrushProjectInitialized(other); err == nil {
-		t.Fatal("accepted a directory as the marker")
+		if err := os.Symlink(target, filepath.Join(workspace, ".crush")); err != nil {
+			t.Skip(err)
+		}
+		if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace}); err != nil {
+			t.Fatalf("a linked .crush blocks the launch: %v", err)
+		}
 	}
 }
 

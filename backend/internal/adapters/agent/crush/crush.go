@@ -173,7 +173,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		}
 		// Pending imports can lack native context in workspace hooks. The
 		// restore metadata identifies the import before its first launch.
-		if err := markCrushProjectInitialized(cfg.Session.WorkspacePath); err != nil {
+		if err := markCrushImportedProjectInitialized(cfg.Session.WorkspacePath); err != nil {
 			return nil, false, err
 		}
 		// CLI dataDir wins over .crushrc/crushrc and JSON config, including
