@@ -3874,7 +3874,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Replace the text and files of a message whose turn is still queued, before the agent starts on it. Only the message's author may edit it (403 NOT_MESSAGE_AUTHOR otherwise). The message keeps its model and settings and, like every queued message, runs within the access its author holds when the agent starts on it; a display it recorded (displayText, content) is dropped. 409 TURN_NOT_QUEUED once the agent took the turn or it was stopped, and 409 SESSION_TERMINATED once the session ended. Offered when offering.features lists queued-edit. */
+        /** @description Replace the text and files of a message whose turn is still queued, before the agent starts on it. Only the message's author may edit it (403 NOT_MESSAGE_AUTHOR otherwise). The message keeps its model and settings and, like every queued message, runs within the access its author holds when the agent starts on it; a display it recorded (displayText, content) is dropped. A message sent with quotesOthers or quotedCommandRunId still counts as one. 409 TURN_NOT_QUEUED once the agent took the turn or it was stopped, and 409 SESSION_TERMINATED once the session ended. Offered when offering.features lists queued-edit. */
         post: operations["editQueuedMessage"];
         delete?: never;
         options?: never;
@@ -3958,7 +3958,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Edit a message the agent already answered and run it again on a new conversation branch, as the desktop's message edit does. The turn and every turn after it stay on their branch, which getChatBranches still lists; the new branch is shown (chat.branch_activated, then the edited message as chat.user_message with payload.editOfTurnId). The edited message keeps the original's files and settings. The agent starts a new conversation for it, given the turns before the edited message as a record, so it remembers what the branch shows and nothing after it. Only the message's author may edit it (403 NOT_MESSAGE_AUTHOR). Refused while a turn is queued or running (409 SESSION_BUSY). Use editQueuedMessage for a message still queued. Offered when offering.features lists message-rerun. */
+        /** @description Edit a message the agent already answered and run it again on a new conversation branch, as the desktop's message edit does. The turn and every turn after it stay on their branch, which getChatBranches still lists; the new branch is shown (chat.branch_activated, then the edited message as chat.user_message with payload.editOfTurnId). The edited message keeps the original's files and settings, and still counts as one sent with quotesOthers or quotedCommandRunId. The agent starts a new conversation for it, given the turns before the edited message as a record, so it remembers what the branch shows and nothing after it. Only the message's author may edit it (403 NOT_MESSAGE_AUTHOR). Refused while a turn is queued or running (409 SESSION_BUSY). Use editQueuedMessage for a message still queued. Offered when offering.features lists message-rerun. */
         post: operations["rerunEditedMessage"];
         delete?: never;
         options?: never;
@@ -4102,6 +4102,48 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/command-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The commands people ran from the session's chat, newest first (at most 50). Everyone who can open the session sees them. Answers 404 not_found unless offering.features lists session.commandRuns. */
+        get: operations["listSessionCommandRuns"];
+        put?: never;
+        /** @description Run one command on the session's computer, as the user the coding agent runs as, recorded as the caller's. It is allowed where the caller may type in the session's workspace terminal: not for a viewer, in a read-only session, or where commands are denied. A command that holds a hidden, direction-changing or control character is refused with 422 COMMAND_NOT_READABLE. One that deletes, force-pushes, deploys, publishes, uses sudo, or downloads and runs code needs confirmDangerous, or the answer is 422 COMMAND_NEEDS_CONFIRMATION with details.reasons. A paused computer wakes only with wake: true, otherwise the answer is 409 SESSION_PAUSED. At most 4 commands run in a session at once. A repeat with the same Idempotency-Key answers the run it started and starts no second one. A refused request starts nothing, so its key may be sent again with confirmDangerous or wake. */
+        post: operations["runSessionCommand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/command-runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                runId: components["parameters"]["CommandRunId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getSessionCommandRun"];
+        put?: never;
+        post?: never;
+        /** @description Stop a running command. Whoever may run commands in the session may stop one. Stopping a command that already ended changes nothing. */
+        delete: operations["stopSessionCommandRun"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6741,7 +6783,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -8805,6 +8847,11 @@ export interface components {
             })[];
             /** @description People and teams the message notifies. Each must be someone who can open the session, or a team, and a guest may name only people in the session; anything else is refused with 422. Recorded, with their names, on the chat.user_message event; the agent receives `text` only, where the composer writes each one as @Name. A message with mentions starts an aside (asideId on its event). */
             mentions?: components["schemas"]["MentionToken"][];
+            /**
+             * Format: uuid
+             * @description The command run of this session (listSessionCommandRuns) whose output `text` quotes. A program wrote that output, so the control plane does not take the message as only the sender's own words. Send it only when offering.features lists session.commandRuns.
+             */
+            quotedCommandRunId?: string;
             /** @description Continue the session's latest turn after a person's Stop, as a new turn in the same conversation, not an exact execution checkpoint. `text` is the prompt the transcript shows ("Continue from where you stopped."). The control plane adds, for the agent only, the interrupted task's original request and the tail of the agent's partial reply, and records the message with continuation true. Refused with 409 CONTINUATION_UNAVAILABLE, appending nothing, unless the session is in Chat and its latest turn that ran was interrupted and nothing came after it. Messages deleted from the queue or steered into another turn, and messages a Stop or a switch ended before any worker took them, do not count; a queued or running message does, so it blocks a Continue. A retry with the same Idempotency-Key returns the message. It carries no attachments or mentions. Send it only when offering.features lists turn-continue. */
             continuation?: boolean;
         };
@@ -8825,7 +8872,7 @@ export interface components {
         ChatApprovalDecisionInput: {
             decisionId: string;
         };
-        /** @description The answer to a chat.input_requested event, whose payload carries requestId, turnId, mode (form or url), message, and for a form the requested JSON schema (schema), for a url the url to open. Only accept carries content (a form's answers; URL consent sends none). Its chat.input_resolved event carries requestId, turnId, action and the accepted content. */
+        /** @description The answer to a chat.input_requested event, whose payload carries requestId, turnId, mode (form or url), message, and for a form the requested JSON schema (schema), for a url the url to open. Only accept carries content (a form's answers; URL consent sends none). Its chat.input_resolved event carries requestId, turnId, action, the accepted content and who answered. */
         ChatInputResolveInput: {
             /** @constant */
             action: "accept";
@@ -11045,6 +11092,54 @@ export interface components {
              */
             role: "member" | "editor" | "viewer";
         };
+        /**
+         * @description exited: the command ended by itself, with exitCode. stopped: someone stopped it, or it ran past its time limit. failed: it could not be started, or its computer went away while it ran.
+         * @enum {string}
+         */
+        SessionCommandRunState: "running" | "stopping" | "exited" | "stopped" | "failed";
+        SessionCommandRun: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            sessionId: string;
+            /** @description What the client said the command came from (RunSessionCommandInput.sourceId). */
+            sourceId?: string;
+            command: string;
+            /** @description The folder it runs in. */
+            directory: string;
+            state: components["schemas"]["SessionCommandRunState"];
+            exitCode?: number;
+            /** @description The last of what it printed (at most 64 KiB), standard output and errors together, without terminal control codes and with the values of secrets AO gave the session hidden. */
+            output: string;
+            /** @description Whether it printed more than output holds. */
+            outputTruncated: boolean;
+            /** @description Why it failed or was stopped, when AO knows. */
+            message?: string;
+            startedBy: {
+                /** Format: uuid */
+                userId?: string;
+                name: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            finishedAt?: string;
+        };
+        SessionCommandRunList: {
+            runs: components["schemas"]["SessionCommandRun"][];
+            /** @description Whether the caller may run and stop commands in this session. */
+            canRun: boolean;
+        };
+        RunSessionCommandInput: {
+            /** @description Shell text, exactly as the person saw and confirmed it. */
+            command: string;
+            /** @description The client's own name for the code block it came from, so it can show the run there again. */
+            sourceId?: string;
+            /** @description The person confirmed the reasons of COMMAND_NEEDS_CONFIRMATION. */
+            confirmDangerous?: boolean;
+            /** @description Wake the session's computer when it is paused. */
+            wake?: boolean;
+        };
         /** @description Ephemeral state of a shared session, sent as session.live frames on a live=1 event stream. Never part of the event log. */
         SessionLiveState: {
             /** @constant */
@@ -12047,6 +12142,11 @@ export interface components {
                 content?: {
                     [key: string]: unknown;
                 };
+                /**
+                 * Format: uuid
+                 * @description The person who answered. Absent when no person did, and on answers given before this was recorded.
+                 */
+                authorUserId?: string;
             };
             /** Format: date-time */
             createdAt: string;
@@ -12609,6 +12709,7 @@ export interface components {
         SecretName: string;
         ProjectId: string;
         SessionId: string;
+        CommandRunId: string;
         /** @description A chat render's id, from its thread row (render.id). */
         RenderId: string;
         /** @description 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap. */
@@ -18913,7 +19014,10 @@ export interface operations {
     };
     sendMessage: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The message forwards text its sender did not write, such as a pull request's comment. The control plane does not take it as only the sender's own words. Not for a continuation (422). A control plane that does not know it ignores it. */
+                quotesOthers?: boolean;
+            };
             header: {
                 /** @description Reusing a key with the same command returns the original result.
                  *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
@@ -20722,6 +20826,113 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionCommandRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's command runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionCommandRunList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    runSessionCommand: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Reusing a key with the same command returns the original result.
+                 *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
+                 *      */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunSessionCommandInput"];
+            };
+        };
+        responses: {
+            /** @description The run, started. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionCommandRun"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionCommandRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                runId: components["parameters"]["CommandRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run and the end of its output so far. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionCommandRun"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    stopSessionCommandRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                runId: components["parameters"]["CommandRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run; its state becomes stopped once the command has ended. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionCommandRun"];
                 };
             };
             default: components["responses"]["Error"];
