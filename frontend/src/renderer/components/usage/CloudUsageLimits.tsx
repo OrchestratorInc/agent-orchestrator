@@ -11,7 +11,6 @@ import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { EmptyState } from "../EmptyState";
 import { formatPlanName } from "../settings/AgentAccountsSection";
-import { CloudCursorLimits } from "./CursorLimits";
 import { LimitWindowBar, LimitWindowPace } from "./UsageLimits";
 
 /**
@@ -56,9 +55,8 @@ export function CloudUsageLimits({ accounts, limits, now, className, illustratio
 			.filter((group) => group.accounts.length > 0),
 		[accounts],
 	);
-	const cursorAccounts = accounts.filter((account) => account.agent === "cursor");
 	// Only subscription logins have plan limits: API keys don't.
-	if (groups.length === 0 && cursorAccounts.length === 0) {
+	if (groups.length === 0) {
 		return (
 			<EmptyState className={cn("flex-1 justify-center pb-empty-offset-y", className)} data-usage-cloud-limits="" scene={illustration ? "usage" : undefined} title={t("usage.cloudLimits.empty.title")} description={t("usage.cloudLimits.empty.body")} />
 		);
@@ -89,8 +87,6 @@ export function CloudUsageLimits({ accounts, limits, now, className, illustratio
 					</section>
 				);
 			})}
-			{cursorAccounts.length > 0 ? <CloudCursorLimits accounts={cursorAccounts} /> : null}
-			{groups.length === 0 && accounts.length > cursorAccounts.length ? <p className="text-xs text-muted-foreground">{t("usage.cloudLimits.empty.body")}</p> : null}
 		</section>
 	);
 }
