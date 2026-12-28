@@ -10887,7 +10887,7 @@ function userClusterAuthor(item: ConversationItem): string | undefined {
 
 function canClubUserPair(upper: ConversationItem, lower: ConversationItem): boolean {
 	if (userClusterAuthor(upper) !== userClusterAuthor(lower)) return false;
-	if (isSteer(upper) && (!isSteer(lower) || Boolean(lower.detail?.pending))) return false;
+	if (isSteer(upper) && (lower.kind !== "activity" || !isSteer(lower) || Boolean(lower.detail?.pending))) return false;
 	return true;
 }
 
