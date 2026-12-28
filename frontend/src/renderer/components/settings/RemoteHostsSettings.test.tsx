@@ -79,7 +79,7 @@ import { ShellProvider, type ShellContextValue } from "../../lib/shell-context";
 import { buildPairingOffer, PAIRING_LINK_BASE, pairingCodeUrl, parsePairingLink } from "../../lib/pairing-payload";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 
-const renderSettings = () => render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><RemoteHostsSettings /></TooltipProvider></QueryClientProvider>);
+const renderSettings = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><RemoteHostsSettings /></TooltipProvider></QueryClientProvider>);
 
 const useAddressForm = () => fireEvent.click(screen.getByRole("button", { name: "Enter address and code instead" }));
 
@@ -524,12 +524,12 @@ const LINUX = { hostId: "box-a", label: "Box A", url: "http://box-a:3001", base:
 const MAC = { hostId: "studio", label: "Studio Mac", url: "http://studio:3011", base: "http://127.0.0.1:4001" };
 
 /** Two connected machines on the account, with AO Cloud and their health checks faked at the network edge. */
-async function withCloudHosts(levels: Record<string, string>, run: (cloud: { puts: string[]; refuse: boolean }) => Promise<void>) {
-	const cloud = { puts: [] as string[], refuse: false };
+async function withCloudHosts(levels: Record<string, string>, run: (cloud: { puts: string[]; refuse: boolean; listDown: boolean }) => Promise<void>) {
+	const cloud = { puts: [] as string[], refuse: false, listDown: false };
 	const bridge = (window as unknown as { ao: { cloudCp: { request: unknown } } }).ao.cloudCp;
 	const originalRequest = bridge.request;
 	bridge.request = async ({ path, method, body }: { path: string; method: string; body?: string }) => {
-		if (method === "GET") return { status: 200, headers: {}, body: JSON.stringify({ hosts: Object.entries(levels).map(([hostId, cloudAccess]) => ({ hostId, label: hostId, url: "", cloudAccess })) }) };
+		if (method === "GET") return cloud.listDown ? { status: 503, headers: {}, body: "" } : { status: 200, headers: {}, body: JSON.stringify({ hosts: Object.entries(levels).map(([hostId, cloudAccess]) => ({ hostId, label: hostId, url: "", cloudAccess })) }) };
 		cloud.puts.push(`${path} ${body}`);
 		if (cloud.refuse) return { status: 503, headers: {}, body: "" };
 		levels[/hosts\/([^/]+)\/cloud-sessions$/.exec(path)![1]!] = (JSON.parse(body!) as { level: string }).level;
@@ -560,9 +560,10 @@ it("sets what Cloud agents may do on the picked host only, and offers Start sess
 		await waitFor(() => expect(start).toHaveAttribute("aria-disabled", "true"));
 		expect(screen.getByText("Works only on a Mac.")).toBeVisible();
 
+		cloud.listDown = true;
 		await userEvent.click(screen.getByRole("menuitemradio", { name: /^Full access/ }));
 
-		expect(await screen.findByRole("button", { name: "Cloud agents: Full access, Box A" })).toBeVisible();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Cloud agents: Full access, Box A" })).toBeEnabled());
 		expect(cloud.puts).toEqual(['/api/cloud/v1/me/hosts/box-a/cloud-sessions {"level":"full"}']);
 		await userEvent.click(await screen.findByRole("button", { name: "Cloud agents: Start sessions, Studio Mac" }));
 		expect(await screen.findByRole("menuitemradio", { name: /^Start sessions/ })).not.toHaveAttribute("aria-disabled");

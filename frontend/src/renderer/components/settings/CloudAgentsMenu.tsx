@@ -16,7 +16,6 @@ export function CloudAgentsMenu({ hostId, label, level, disabled, onChange }: {
 }) {
 	const { t } = useTranslation();
 	const platform = useHostPlatform(hostId);
-	const noSandbox = platform !== undefined && platform !== "darwin";
 	const current = t("remote.hostCloudAgents", { level: t(`remote.cloudAgents.${level}`) });
 	return (
 		<DropdownMenu>
@@ -28,16 +27,18 @@ export function CloudAgentsMenu({ hostId, label, level, disabled, onChange }: {
 			<DropdownMenuContent align="end" className="w-80">
 				<DropdownMenuRadioGroup value={level} onValueChange={(next) => { if (next !== level) onChange(next as CloudAccessLevel); }}>
 					{CLOUD_ACCESS_LEVELS.map((option) => {
-						const unavailable = option === "start" && noSandbox;
+						const needsMac = option === "start" && platform !== "darwin";
+						const unavailable = needsMac && platform !== undefined;
 						return (
 							<Fragment key={option}>
 								<DropdownMenuRadioItem value={option} disabled={unavailable} className="items-start">
 									<span className="min-w-0 flex-1">
 										<span className="flex items-center gap-2 text-foreground">
 											{t(`remote.cloudAgents.${option}`)}
-											{option === "start" && !unavailable ? <Badge variant="outline">{t("remote.cloudAgents.recommended")}</Badge> : null}
+											{option === "start" && !needsMac ? <Badge variant="outline">{t("remote.cloudAgents.recommended")}</Badge> : null}
 										</span>
 										{unavailable ? null : <span className="block text-pretty text-xs text-muted-foreground">{t(`remote.cloudAgents.${option}Description`)}</span>}
+										{needsMac && !unavailable ? <span className="mt-0.5 block text-pretty text-xs text-muted-foreground">{t("remote.cloudAgents.needsMac")}</span> : null}
 										{option === "full" ? <span className="mt-0.5 block text-pretty text-xs text-warning">{t("remote.cloudAgents.fullWarning")}</span> : null}
 									</span>
 								</DropdownMenuRadioItem>
