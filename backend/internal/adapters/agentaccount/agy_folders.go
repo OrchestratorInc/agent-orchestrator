@@ -22,18 +22,13 @@ import (
 // folder agy runs with. agy.FileTokenEnv makes it keep the sign-in in this file
 // of its --gemini_dir instead, the store agy already uses where no keyring
 // exists, so each account folder holds a sign-in of its own.
-const agyTokenFile = "antigravity-oauth-token" //nolint:gosec // a file name, not a credential
+const agyTokenFile = agy.SignInFile
 
-// agyUnifiedTokenFile is where agy 1.5.30 and later keep a file sign-in, with
-// agyUnifiedSessionFile beside it. Older builds use agyTokenFile.
 const (
-	agyUnifiedTokenFile     = agyTokenFile + "-unified"
-	agyUnifiedSessionFile   = agyUnifiedTokenFile + "-session"
+	agyUnifiedTokenFile     = agy.UnifiedSignInFile
+	agyUnifiedSessionFile   = agy.UnifiedSignInSessionFile
 	agyUnifiedSessionMarker = "antigravity-unified-session"
 )
-
-// agySignInFiles are every file a file sign-in leaves in a storage folder.
-var agySignInFiles = []string{agyUnifiedTokenFile, agyUnifiedSessionFile, agyTokenFile}
 
 // agyStorageDirs are where the terminal CLI and the ACP server keep their data.
 // Each is a real folder of the account, because the sign-in file sits inside
@@ -136,7 +131,7 @@ func (*Agy) Logout(_ context.Context, home string) error {
 			errs = append(errs, errors.Errorf("agy storage folder %q is not a real directory", dirPath))
 			continue
 		}
-		for _, name := range agySignInFiles {
+		for _, name := range agy.SignInFiles {
 			if err := os.Remove(filepath.Join(dirPath, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				errs = append(errs, err)
 			}
@@ -303,32 +298,15 @@ func carryOnboarding(device, account string) {
 	}
 }
 
-// shareSignInWithACP links the ACP server's sign-in files to the terminal
-// CLI's within the account, so a Chat session on the account finds the
-// sign-in made in its terminal whichever storage folder agy reads it from.
-// A file the terminal has not written is skipped; a link that cannot be made
-// is returned, so the folder is not reported ready without it.
+// shareSignInWithACP shares the account's terminal sign-in with its Chats. A
+// link that cannot be made is returned, so the folder is not reported ready
+// without it.
 func shareSignInWithACP(home string) error {
-	var errs []error
-	for _, name := range agySignInFiles {
-		cli := filepath.Join(home, agy.CLIStorageDir, name)
-		acp := filepath.Join(home, agy.ACPStorageDir, name)
-		if _, err := os.Stat(cli); err != nil {
-			continue
-		}
-		if _, err := os.Lstat(acp); errors.Is(err, fs.ErrNotExist) {
-			// Another launch preparing the account may have made it first.
-			err := os.Symlink(cli, acp)
-			switch {
-			case err == nil, errors.Is(err, fs.ErrExist):
-			case needsDeveloperMode(err):
-				errs = append(errs, errors.Errorf("link %s: %w: %w", name, ports.ErrAgentAccountNeedsDeveloperMode, err))
-			default:
-				errs = append(errs, errors.Errorf("link %s: %w", name, err))
-			}
-		}
+	err := agy.ShareSignInWithACP(home)
+	if needsDeveloperMode(err) {
+		return errors.Errorf("%w: %w", ports.ErrAgentAccountNeedsDeveloperMode, err)
 	}
-	return errors.Join(errs...)
+	return err
 }
 
 // readAgyUnifiedSignIn reads agy 1.5.30's sign-in file. Its format is not

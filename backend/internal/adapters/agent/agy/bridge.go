@@ -3,9 +3,11 @@ package agy
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
@@ -25,6 +27,78 @@ const GeminiHomeEnv = "GEMINI_HOME"
 // FileTokenEnv makes agy keep its sign-in in a file of its folder instead of
 // the OS keyring, so each folder can hold a sign-in of its own.
 const FileTokenEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" //nolint:gosec // a variable name, not a credential
+
+// SignInFile is agy's sign-in where it has no OS keyring to use. It sits in
+// the storage folder agy runs with. UnifiedSignInFile replaces it in agy
+// 1.5.30 and later, with UnifiedSignInSessionFile beside it.
+const (
+	SignInFile               = "antigravity-oauth-token" //nolint:gosec // a file name, not a credential
+	UnifiedSignInFile        = SignInFile + "-unified"
+	UnifiedSignInSessionFile = UnifiedSignInFile + "-session"
+)
+
+// SignInFiles are every file a file sign-in leaves in a storage folder.
+var SignInFiles = []string{UnifiedSignInFile, UnifiedSignInSessionFile, SignInFile}
+
+// ShareSignInWithACP links the ACP folder's sign-in files to the terminal
+// CLI's, so Chat uses the sign-in made in the terminal.
+//
+// agy renews a sign-in by renaming a new file over the link, which leaves Chat
+// a copy that outlives a sign-out or an account change in the terminal. The
+// session file's link stays, so it tells such a copy from a sign-in made in the
+// ACP folder itself: the copy is linked again, or removed once the terminal is
+// signed out, and the other is left alone. agy before 1.5.30 has no session
+// file, so its copies stay.
+func ShareSignInWithACP(geminiHome string) error {
+	shareSignInMu.Lock()
+	defer shareSignInMu.Unlock()
+	cliDir, acpDir := filepath.Join(geminiHome, CLIStorageDir), filepath.Join(geminiHome, ACPStorageDir)
+	target, err := os.Readlink(filepath.Join(acpDir, UnifiedSignInSessionFile))
+	shared := err == nil && target == filepath.Join(cliDir, UnifiedSignInSessionFile)
+	present := map[string]os.FileInfo{}
+	for _, name := range SignInFiles {
+		if info, err := os.Lstat(filepath.Join(acpDir, name)); err == nil {
+			present[name] = info
+			if info.Mode().IsRegular() && !shared {
+				return nil
+			}
+		}
+	}
+	var errs []error
+	for _, name := range SignInFiles {
+		if info := present[name]; info != nil && !info.Mode().IsRegular() {
+			continue
+		}
+		if err := shareSignInFile(filepath.Join(cliDir, name), filepath.Join(acpDir, name)); err != nil {
+			errs = append(errs, errors.Errorf("link %s: %w", name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+var shareSignInMu sync.Mutex
+
+func shareSignInFile(cli, acp string) error {
+	if _, err := os.Stat(cli); errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(acp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(acp), 0o700); err != nil {
+		return err
+	}
+	link := acp + ".ao-link"
+	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Symlink(cli, link); err != nil {
+		return err
+	}
+	return os.Rename(link, acp)
+}
 
 // GeminiHome resolves Antigravity's storage directory (~/.gemini or $GEMINI_HOME).
 func GeminiHome(env map[string]string) (string, error) {

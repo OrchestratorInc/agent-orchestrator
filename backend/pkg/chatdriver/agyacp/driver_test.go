@@ -391,6 +391,72 @@ func TestLaunchStartsAgyACPWithTheChatDataFolder(t *testing.T) {
 	}
 }
 
+func TestLaunchSharesTheTerminalsFileSignInWithChat(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need Developer Mode")
+	}
+	cli := writeExecutable(t, filepath.Join(t.TempDir(), "agy"))
+	r := testResolver(t, nil)
+	r.agyCLI = func(context.Context) (string, error) { return cli, nil }
+	r.cliVersion = func(context.Context, string) (string, error) { return "1.6.4", nil }
+	home := t.TempDir()
+	launch := func() {
+		t.Helper()
+		if _, err := buildConfig(nil, r, nil).Launch(context.Background(), acpdriver.LaunchConfig{Env: map[string]string{"GEMINI_HOME": home}}); err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+	}
+	const token = "antigravity-oauth-token-unified"
+	terminal, chat := filepath.Join(home, "antigravity-cli"), filepath.Join(home, "antigravity-acp")
+	signIn := func(dir, value string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "new"), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(dir, "new"), filepath.Join(dir, token)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantChat := func(want string) {
+		t.Helper()
+		launch()
+		got, err := os.ReadFile(filepath.Join(chat, token))
+		if (err != nil) != (want == "") || string(got) != want {
+			t.Fatalf("Chat sign-in = %q, %v; want %q", got, err, want)
+		}
+	}
+
+	wantChat("")
+	if _, err := os.Lstat(chat); !os.IsNotExist(err) {
+		t.Fatalf("a signed-out launch touched the Chat folder: %v", err)
+	}
+
+	signIn(chat, "Chat's own")
+	signIn(terminal, "first account")
+	if err := os.WriteFile(filepath.Join(terminal, token+"-session"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantChat("Chat's own")
+	wantChat("Chat's own")
+	if err := os.RemoveAll(chat); err != nil {
+		t.Fatal(err)
+	}
+	wantChat("first account")
+
+	signIn(chat, "first account, renewed by Chat")
+	signIn(terminal, "second account")
+	wantChat("second account")
+
+	signIn(chat, "second account, renewed by Chat")
+	if err := os.Remove(filepath.Join(terminal, token)); err != nil {
+		t.Fatal(err)
+	}
+	wantChat("")
+}
+
 func TestProbeReportsAMissingServerAsUnavailable(t *testing.T) {
 	r := testResolver(t, nil)
 	r.resolveSpec = func(context.Context, binaryutil.BinarySpec) (string, error) { return "", ports.ErrAgentBinaryNotFound }
