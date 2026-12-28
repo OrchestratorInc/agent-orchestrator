@@ -187,7 +187,7 @@ func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, _ ports.LaunchCo
 // PromptReadinessHints waits for Goose's composer: until it opens, the Enter
 // after a typed task becomes a new line and the task is never sent. A first run
 // asks about usage data before that, and a typed task would answer the question;
-// Goose draws it with ◆ only until it is answered.
+// Goose draws it with ◆, or * without a UTF-8 locale, only until it is answered.
 func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig) (ports.PromptReadinessHints, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.PromptReadinessHints{}, err
@@ -198,7 +198,7 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 		Timeout:          20 * time.Second,
 		Lines:            80,
 		RenderedScreen:   true,
-		BlockingPatterns: []string{"◆ Share anonymous usage data"},
+		BlockingPatterns: []string{"◆ Share anonymous usage data", "* Share anonymous usage data"},
 	}, nil
 }
 

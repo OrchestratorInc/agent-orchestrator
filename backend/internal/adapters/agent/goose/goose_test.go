@@ -99,7 +99,7 @@ func TestFirstTaskWaitsForGooseComposer(t *testing.T) {
 	if hints.Timeout <= 0 || len(hints.Patterns) != 1 || !strings.Contains(composer, hints.Patterns[0]) {
 		t.Fatalf("hints = %+v do not wait for %q", hints, composer)
 	}
-	if !hints.RenderedScreen || !reflect.DeepEqual(hints.BlockingPatterns, []string{"◆ Share anonymous usage data"}) {
+	if !hints.RenderedScreen || !reflect.DeepEqual(hints.BlockingPatterns, []string{"◆ Share anonymous usage data", "* Share anonymous usage data"}) {
 		t.Fatalf("hints = %+v would type the task into Goose's open usage-data question", hints)
 	}
 }
