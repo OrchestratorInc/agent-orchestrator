@@ -5921,6 +5921,7 @@
 	"usage.cloudLimits.noReading": "Henüz kullanım bildirilmedi.",
 	"settings.agentAccounts.missingEmail": "E-posta bilinmiyor. Varsa e-postayı almak için bu hesapla tekrar oturum açın veya adı düzenleyin.",
 	"usage.limits.newReading": "Yeni kullanım verileri alındı.",
+	"usage.limits.unknownReset": "Sıfırlama zamanı bilinmiyor",
 	"usage.limits.unchanged": "Daha yeni kullanım verisi yok.",
 	"usage.cloudLimits.limitReached": "Limite ulaşıldı",
 	"usage.cloudLimits.limitReachedUntil": "Limite ulaşıldı · yeniden kullanılabilir: {{value}}",

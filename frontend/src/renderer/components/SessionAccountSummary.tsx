@@ -21,7 +21,9 @@ import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { AccountLimits, LimitMeters } from "./settings/AgentAccountsSection";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
-import { cloudWindowLabel } from "./usage/CloudUsageLimits";
+import { useNow } from "../hooks/useNow";
+import { staleReading } from "../lib/usage-limits";
+import { cloudReadingFor, cloudWindowLabel, CloudReadingStatusLine } from "./usage/CloudUsageLimits";
 
 /** The account a session's agent runs under, and the move to another account.
  * A move is the session's durable controller handoff: the agent restarts in the
@@ -349,20 +351,30 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const loading = shown && (accounts.isLoading || current.isLoading);
 	const bound = savedId && current.fetchStatus === "idle" && accounts.isSuccess && accounts.fetchStatus === "idle"
 		? providerAccounts.find((account) => account.id === savedId) : undefined;
-	return { shown, loading, ownerLoading, bindingPending, bindingId, bound, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError };
+	return { shown, loading, ownerLoading, bindingPending, bindingId, bound, agentAccounts, ownLogin, meUserId, providerAccounts, choice, label, moving, status, dialog, error, clearError };
+}
+
+/** Both session pickers must match readings to the account list, even
+ * while it and the usage cache are reloading independently. */
+export function useCloudSessionLimits({ shown, providerAccounts }: ReturnType<typeof useCloudSessionAccountSwitch>) {
+	const { t } = useTranslation();
+	const limits = useCloudAgentAccountLimits(shown);
+	const readingFor = (id?: string) => {
+		const account = providerAccounts.find((row) => row.id === id);
+		if (!account || account.validationState !== "valid") return;
+		const reading = cloudReadingFor(account, limits.data?.find((item) => item.accountId === id));
+		if (!reading) return;
+		return { ...reading, windows: reading.windows.map((window) => ({ ...window, label: cloudWindowLabel(window, account.agent, t) })) };
+	};
+	return { isLoading: limits.isLoading, readingFor };
 }
 
 function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {
 	const { t } = useTranslation();
-	const { shown, choice, moving, status, dialog, error } = useCloudSessionAccountSwitch(session);
-	const limits = useCloudAgentAccountLimits(shown);
-	const reading = limits.data?.find((r) => r.accountId === choice?.value);
-	// A window that has reset since the reading starts again from nothing, as in Usage → Cloud.
-	const windows = (reading?.windows ?? []).map((w) => ({
-		...w,
-		label: cloudWindowLabel(w, session.provider, t),
-		usedPercent: w.resetsAt && Date.parse(w.resetsAt) <= Date.now() ? 0 : w.usedPercent,
-	}));
+	const accountSwitch = useCloudSessionAccountSwitch(session);
+	const { shown, choice, moving, status, dialog, error } = accountSwitch;
+	const reading = useCloudSessionLimits(accountSwitch).readingFor(choice?.value);
+	const now = useNow(30_000);
 	if (!shown || !choice) return null;
 	const current = choice.options.find((option) => option.id === choice.value);
 	const line = status || error;
@@ -391,7 +403,8 @@ function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) 
 			</div>
 		</div>
 		{line ? <p className="mt-2 text-xs text-muted-foreground" role="status">{line}</p> : null}
-		{windows.length ? <LimitMeters windows={windows} /> : null}
+		{reading && staleReading(reading.observedAt, now) ? <CloudReadingStatusLine reading={reading} now={now} className="mt-2" /> : null}
+		{reading ? <LimitMeters windows={reading.windows} now={now} /> : null}
 		{dialog}
 	</section>;
 }

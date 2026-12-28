@@ -29,17 +29,31 @@ export function cloudReadingFor(account: CloudCpAgentAccount, reading?: CloudCpA
 	if (!Number.isFinite(observed)) return;
 	// A setup token is replaced on sign-in. Renewable providers can advance
 	// validatedAt without changing logins, so their readings remain applicable.
-	if (account.agent === "claude-code" && account.credentialType === "oauth_token" && account.validatedAt && observed < Date.parse(account.validatedAt)) return;
+	if (account.agent === "claude-code" && account.credentialType === "oauth_token" && account.validatedAt != null) {
+		const validated = Date.parse(account.validatedAt);
+		if (!Number.isFinite(validated) || observed < validated) return;
+	}
 	return { ...reading, windows: reportedWindows(reading.windows, account.agent) };
+}
+
+/** Keep a missing observation in the snapshot so another login cannot stand in for it. */
+export function cloudReadingTimes(accounts: readonly CloudCpAgentAccount[], limits: readonly CloudCpAgentAccountLimits[] | null | undefined) {
+	const readings = new Map(limits?.map((reading) => [reading.accountId, reading]));
+	const times = new Map<string, string | undefined>();
+	for (const account of accounts) {
+		if (account.validationState === "invalid" || !isCloudLimitAgent(account.agent) || !hasCloudPlanLimits(account)) continue;
+		times.set(account.id, cloudReadingFor(account, readings.get(account.id))?.observedAt);
+	}
+	return times;
 }
 
 export function cloudRefreshMessage(accounts: readonly CloudCpAgentAccount[], before: readonly CloudCpAgentAccountLimits[] | null | undefined, after: readonly CloudCpAgentAccountLimits[] | null | undefined, t: TFunction) {
 	if (after === undefined) return;
 	if (after === null) return t("usage.cloudLimits.unavailable.title");
-	const newer = accounts.some((account) => {
-		const next = cloudReadingFor(account, after.find((item) => item.accountId === account.id));
-		const previous = cloudReadingFor(account, before?.find((item) => item.accountId === account.id));
-		return next && (!previous || Date.parse(next.observedAt) > Date.parse(previous.observedAt));
+	const prior = cloudReadingTimes(accounts, before);
+	const newer = Array.from(cloudReadingTimes(accounts, after)).some(([id, observed]) => {
+		const previous = prior.get(id);
+		return observed && (!previous || Date.parse(observed) > Date.parse(previous));
 	});
 	return t(newer ? "usage.limits.newReading" : "usage.limits.unchanged");
 }

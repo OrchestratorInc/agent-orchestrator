@@ -6452,6 +6452,7 @@
 	"usage.cloudLimits.noReading": "Данных об использовании пока нет.",
 	"settings.agentAccounts.missingEmail": "Адрес почты недоступен. Войдите в эту учётную запись снова, чтобы получить адрес, если он доступен, или измените имя.",
 	"usage.limits.newReading": "Получены новые данные об использовании.",
+	"usage.limits.unknownReset": "Время сброса неизвестно",
 	"usage.limits.unchanged": "Более свежих данных об использовании нет.",
 	"usage.cloudLimits.limitReached": "Лимит исчерпан",
 	"usage.cloudLimits.limitReachedUntil": "Лимит исчерпан · снова доступно {{value}}",

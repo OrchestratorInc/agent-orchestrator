@@ -83,8 +83,12 @@ export function staleReading(at: string, now: Date) {
 type WindowReading = Pick<AgentAccountLimitWindow, "id" | "label" | "usedPercent" | "resetsAt" | "durationMinutes">;
 
 export function limitWindowState(window: WindowReading, now: Date) {
-	if (window.resetsAt && Date.parse(window.resetsAt) <= now.getTime()) return "reset";
-	if (!Number.isFinite(window.usedPercent) || (window.resetsAt && !Number.isFinite(Date.parse(window.resetsAt)))) return "unknown";
+	if (window.resetsAt != null) {
+		const reset = Date.parse(window.resetsAt);
+		if (!Number.isFinite(reset)) return "unknown";
+		if (reset <= now.getTime()) return "reset";
+	}
+	if (!Number.isFinite(window.usedPercent)) return "unknown";
 	return "reported";
 }
 

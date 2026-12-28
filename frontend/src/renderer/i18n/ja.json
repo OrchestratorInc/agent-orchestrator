@@ -5981,6 +5981,7 @@
 	"usage.cloudLimits.noReading": "使用量はまだ報告されていません。",
 	"settings.agentAccounts.missingEmail": "メールアドレスが不明です。このアカウントで再ログインして取得するか、名前を編集してください。",
 	"usage.limits.newReading": "新しい使用量のデータを取得しました。",
+	"usage.limits.unknownReset": "リセット時刻は不明です",
 	"usage.limits.unchanged": "新しい使用量のデータはありません。",
 	"usage.cloudLimits.limitReached": "上限に達しました",
 	"usage.cloudLimits.limitReachedUntil": "上限に達しました · {{value}} に再び利用可能",

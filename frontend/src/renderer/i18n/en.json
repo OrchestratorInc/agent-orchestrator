@@ -6042,6 +6042,7 @@
 	"usage.cloudLimits.noReading": "No usage reported yet.",
 	"settings.agentAccounts.missingEmail": "Email unavailable. Sign in again with this account to share its email if provided, or edit the name.",
 	"usage.limits.newReading": "New usage readings received.",
+	"usage.limits.unknownReset": "Reset time unknown",
 	"usage.limits.unchanged": "No newer usage readings.",
 	"usage.cloudLimits.limitReached": "Limit reached",
 	"usage.cloudLimits.limitReachedUntil": "Limit reached · available again {{value}}",

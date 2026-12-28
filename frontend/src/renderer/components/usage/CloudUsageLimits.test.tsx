@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
 import { formatResetTime } from "../../lib/usage-limits";
-import { CloudUsageLimits } from "./CloudUsageLimits";
+import { cloudReadingTimes, CloudUsageLimits } from "./CloudUsageLimits";
 
 const now = new Date("2026-11-30T12:00:00Z");
 
@@ -35,6 +35,20 @@ function reading(overrides: Partial<CloudCpAgentAccountLimits>): CloudCpAgentAcc
 const resets = (iso: string) => `Resets ${formatResetTime(iso, now, "en")}`;
 
 describe("CloudUsageLimits", () => {
+	it("excludes a replaced Claude login from the displayed age and refresh snapshot but keeps renewed Codex observations", () => {
+		const validatedAt = "2026-11-30T11:58:00Z";
+		const claude = account({ validatedAt });
+		const codex = account({ id: "codex", agent: "codex", credentialType: "auth_json", validatedAt });
+		const old = reading({ windows: [{ id: "week", label: "Weekly", usedPercent: 89 }] });
+		const renewed = reading({ agent: "codex", accountId: codex.id, windows: [{ id: "week", label: "Weekly", usedPercent: 0 }] });
+		expect(cloudReadingTimes([claude, codex], [old, renewed])).toEqual(new Map([[claude.id, undefined], [codex.id, renewed.observedAt]]));
+		expect(cloudReadingTimes([claude], [{ ...old, observedAt: validatedAt }]).get(claude.id)).toBe(validatedAt);
+		render(<CloudUsageLimits now={now} accounts={[claude]} limits={[old]} />);
+		expect(screen.getByText("No usage reported yet.")).toBeInTheDocument();
+		expect(screen.queryByText(/5 minutes ago/)).toBeNull();
+		expect(screen.queryByRole("progressbar")).toBeNull();
+	});
+
 	it("shows each Claude and Codex account's windows with how much is used and when they reset", () => {
 		const codexId = "22222222-2222-4222-8222-222222222222";
 		render(<CloudUsageLimits

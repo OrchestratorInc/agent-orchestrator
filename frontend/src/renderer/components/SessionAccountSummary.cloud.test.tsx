@@ -1,5 +1,5 @@
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { Suspense, startTransition, useState, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -89,6 +89,65 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		expect(bar).toHaveAttribute("aria-valuenow", "40");
 		expect(bar).toHaveAccessibleName(/40%/);
 		expect(screen.getByRole("progressbar", { name: /weekly/i })).toHaveAttribute("aria-valuenow", "15");
+	});
+
+	it.each(["claude-code", "codex"] as const)("checks the %s login before showing quota in the summary, quick label and menu", async (agent) => {
+		const user = userEvent.setup();
+		const claude = agent === "claude-code";
+		const observedAt = new Date(Date.now() - 120_000).toISOString();
+		const validatedAt = new Date(Date.now() - 60_000).toISOString();
+		const current = { ...account("a-1", "current@example.test"), agent, credentialType: claude ? "oauth_token" : "auth_json", validatedAt };
+		const other = { ...current, id: "a-2", email: "other@example.test", isDefault: false };
+		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [current, other] });
+		cloud.getSessionAgentAccount.mockResolvedValue({ agent, accountId: current.id });
+		const weekly = { id: "weekly", label: "Weekly", usedPercent: claude ? 89 : 0 };
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [
+			{ agent, accountId: current.id, observedAt, windows: [weekly] },
+			{ agent, accountId: other.id, observedAt: validatedAt, windows: [{ ...weekly, usedPercent: 23 }] },
+		] });
+		const value = session({ provider: agent });
+		render(<QueryClientProvider client={new QueryClient()}>
+			<QuickAccountRow session={value} />
+			<SessionAccountSummary session={value} />
+		</QueryClientProvider>);
+		const trigger = await screen.findByTestId("quick-details-account-row");
+		const summary = await screen.findByTestId("session-account-summary");
+		await waitFor(() => expect(trigger).toHaveTextContent(current.email));
+		if (claude) {
+			expect(trigger).not.toHaveTextContent("89%");
+			expect(trigger.title).not.toContain("89%");
+			expect(trigger).not.toHaveAttribute("aria-description");
+			expect(within(summary).queryByRole("progressbar")).toBeNull();
+		} else {
+			expect(trigger).toHaveTextContent("Weekly 0%");
+			expect(trigger.title).toContain("Reset time unknown");
+			expect(trigger).toHaveAccessibleDescription(/Weekly: 0% used/);
+			expect(within(summary).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
+		}
+		await user.click(trigger);
+		const menu = within(screen.getByRole("menu"));
+		expect(menu.getAllByRole("progressbar").map((bar) => bar.getAttribute("aria-valuenow"))).toEqual(claude ? ["23"] : ["0", "23"]);
+	});
+
+	it("omits expired and malformed windows from the quick percentage and exposes their status in the menu", async () => {
+		const user = userEvent.setup();
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
+			agent: "codex", accountId: "a-1", observedAt: new Date().toISOString(), windows: [
+				{ id: "week", label: "Weekly", usedPercent: 89, resetsAt: "2000-01-01T00:00:00Z" },
+				{ id: "session", label: "Session", usedPercent: 99, resetsAt: "invalid" },
+				{ id: "codex:Limit", label: "Limit", usedPercent: 0 },
+			],
+		}] });
+		render(<QueryClientProvider client={new QueryClient()}><QuickAccountRow session={session()} /></QueryClientProvider>);
+		const trigger = await screen.findByTestId("quick-details-account-row");
+		expect(trigger).not.toHaveTextContent("%");
+		expect(trigger.title).not.toContain("%");
+		expect(trigger.title).toContain("Reset since this reading");
+		await user.click(trigger);
+		const menu = within(screen.getByRole("menu"));
+		expect(menu.getByText("Reset since this reading")).toBeInTheDocument();
+		expect(menu.getByText("Unknown")).toBeInTheDocument();
+		expect(menu.queryByRole("progressbar")).toBeNull();
 	});
 
 	it("shows a single account as text, not a picker", async () => {

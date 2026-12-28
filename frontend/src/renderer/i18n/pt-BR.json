@@ -6151,6 +6151,7 @@
 	"usage.cloudLimits.noReading": "Nenhum uso informado ainda.",
 	"settings.agentAccounts.missingEmail": "E-mail indisponível. Entre novamente com esta conta para obter o e-mail se disponível ou edite o nome.",
 	"usage.limits.newReading": "Novas leituras de uso recebidas.",
+	"usage.limits.unknownReset": "Horário de redefinição desconhecido",
 	"usage.limits.unchanged": "Não há leituras de uso mais recentes.",
 	"usage.cloudLimits.limitReached": "Limite atingido",
 	"usage.cloudLimits.limitReachedUntil": "Limite atingido · disponível novamente {{value}}",

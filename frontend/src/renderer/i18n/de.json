@@ -5981,6 +5981,7 @@
 	"usage.cloudLimits.noReading": "Noch keine Nutzung gemeldet.",
 	"settings.agentAccounts.missingEmail": "E-Mail unbekannt. Melde dich erneut mit diesem Konto an, um die E-Mail zu übernehmen, falls verfügbar, oder ändere den Namen.",
 	"usage.limits.newReading": "Neue Nutzungsdaten erhalten.",
+	"usage.limits.unknownReset": "Zeitpunkt der Zurücksetzung unbekannt",
 	"usage.limits.unchanged": "Keine neueren Nutzungsdaten.",
 	"usage.cloudLimits.limitReached": "Limit erreicht",
 	"usage.cloudLimits.limitReachedUntil": "Limit erreicht · wieder verfügbar {{value}}",
