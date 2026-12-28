@@ -248,6 +248,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: shellMocks.state.workspaces.filter((entry) => entry.kind === "cloud" && !entry.shared), isSuccess: true }),
 	toCloudWorkspace: (project: WorkspaceSummary) => project,
 	useCloudSessionsQuery: () => ({ data: [], isSuccess: true }),
+	linkedCloudSessionQueryKey: (base: string, org: string, session: string, user: string) => ["cloud-session", base, org, session, user],
 	retainLinkedCloudProject: shellMocks.seedProject,
 	useSharedCloudWorkspacesQuery: () => {
 		useShellMockState();
@@ -1317,7 +1318,7 @@ describe("shell new-shell-terminal shortcut subscription", () => {
 		);
 	});
 
-	it.each(["verified", "missing", "local collision", "other organization", "wrong project"])("keeps a linked off-page worker's terminal off the local daemon (%s)", async (result) => {
+	it.each(["verified", "missing", "late create", "local collision", "other organization", "wrong project"])("keeps a linked off-page worker's terminal off the local daemon (%s)", async (result) => {
 		const route = { projectId: "proj-cloud", sessionId: "worker" };
 		shellMocks.state.routeParams = route;
 		shellMocks.state.linkedSession = { ...route, scope: "cloud" };
@@ -1330,7 +1331,7 @@ describe("shell new-shell-terminal shortcut subscription", () => {
 			orgId: result === "other organization" ? "other" : "org-1",
 		};
 		shellMocks.queryClient.getQueryState.mockImplementation((key: string[]) =>
-			key[0] === "cloud-session" && result !== "missing" ? { status: "success", data: worker } : undefined);
+			key[0] === "cloud-session" && result !== "missing" && (result !== "late create" || key.length === 4) ? { status: "success", data: worker } : undefined);
 		await renderShell();
 		pressNewShellTerminal();
 		if (result === "verified") expect(shellMocks.openShellTerminal).toHaveBeenCalledExactlyOnceWith({ ...route, cloud: { orgId: "org-1" } });
@@ -2542,6 +2543,29 @@ describe("shell session deep links", () => {
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
 		expect(read).toHaveBeenCalledTimes(1);
 		expect(screen.getByRole("dialog", { name: `You don't have access to this ${kind}` })).toBeInTheDocument();
+	});
+
+	it.each(["recovers", "still down", "denied"])("retries a transient failure while rechecking a held session once (%s)", async (outcome) => {
+		const url = "ao://sessions/proj-cloud/chat";
+		let refuse!: () => void;
+		const worker = { session: { id: "worker", projectId: "target", orgId: "org-1" } };
+		const read = vi.fn().mockResolvedValueOnce(worker).mockRejectedValueOnce(new CloudCpError("unavailable", { status: 503 }));
+		if (outcome === "recovers") read.mockResolvedValue(worker);
+		else read.mockRejectedValue(new CloudCpError("unavailable", { status: outcome === "denied" ? 403 : 503 }));
+		const getSession = (_orgId: string, id: string) => id === "chat"
+			? new Promise((_resolve, reject) => { refuse = () => reject(new CloudCpError("offline", { status: 503 })); })
+			: read();
+		setupCloudChat({ getSession }, url);
+		await renderShellWithReadyDaemon();
+		await act(async () => {
+			emitSessionDeepLink("ao-app://sessions/target/worker");
+			fireEvent.click(screen.getByRole("link", { name: url }));
+		});
+		expect(read).toHaveBeenCalledTimes(1);
+		await act(async () => { refuse(); });
+		expect(read).toHaveBeenCalledTimes(3);
+		if (outcome === "recovers") expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith(cloudLinkTarget("target", "worker"));
+		else expect(shellMocks.navigate).not.toHaveBeenCalled();
 	});
 
 	it.each(["project", "session"])("rechecks a direct Cloud %s removed while Chat held it", async (kind) => {

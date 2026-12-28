@@ -711,6 +711,8 @@ export function useWorkspacePolling(enabled = true) {
 // items. Invalidated by the cloud create flow (CreateProjectFlow).
 export const cloudProjectsQueryKey = ["cloud-projects"] as const;
 export const cloudSessionsQueryKey = ["cloud-sessions"] as const;
+export const linkedCloudSessionQueryKey = (baseUrl: string, orgId: string, sessionId: string, userId: string) =>
+	["cloud-session", baseUrl, orgId, sessionId, userId] as const;
 export const sharedCloudWorkspacesQueryKey = ["cloud-shared-workspaces"] as const;
 
 /**
@@ -1480,12 +1482,15 @@ export function useCloudSessionQuery(
 	// rather than the list's row (a session opened before the list has it):
 	// otherwise its lifecycle stays where it was when the view opened.
 	poll = false,
+	linked = false,
 ) {
-	const { client, ready, baseUrl } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: linked });
 	const queryClient = useQueryClient();
 	const projects = useCloudProjectsQuery({ enabled });
 	const lookup = useQuery({
-		queryKey: ["cloud-session", baseUrl, orgId ?? "", sessionId],
+		// Creates and mention prefetches can seed the ordinary key. Linked
+		// sessions require a read under the account that followed the link.
+		queryKey: linked ? linkedCloudSessionQueryKey(baseUrl, orgId ?? "", sessionId, userId) : ["cloud-session", baseUrl, orgId ?? "", sessionId],
 		enabled: enabled && ready && orgId !== undefined && sessionId !== "",
 		// A session the control plane does not have (deleted) is not asked for
 		// again.

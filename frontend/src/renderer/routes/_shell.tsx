@@ -76,7 +76,7 @@ import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useIsMobile } from "../hooks/use-mobile";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { linkedCloudSessionQueryKey, retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOrg } from "../hooks/useCloudOrg";
@@ -1648,16 +1648,17 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (linkedScope === "cloud") {
 			const project = workspacesRef.current.find((entry) => entry.id === scopedProjectId && entry.kind === CLOUD_PROJECT_KIND);
 			const orgId = project?.cloudOrgId ?? cloudOrg?.id;
-			if (!cloud && orgId) {
-				const lookup = queryClient.getQueryState<CloudCpSession>(["cloud-session", cloudBaseUrl, orgId, routeParams.sessionId]);
-				const worker = lookup?.status === "success" ? lookup.data : undefined;
-				if (worker?.orgId === orgId && worker.projectId === scopedProjectId && worker.id === routeParams.sessionId) cloud = { orgId };
-			}
-			if (!cloudReady || !cloud || cloud.orgId !== orgId || !scopedProjectId || cloudSessionRouteAmbiguous(workspacesRef.current, scopedProjectId, routeParams.sessionId)) {
+			const lookup = orgId && cloudUserId
+				? queryClient.getQueryState<CloudCpSession>(linkedCloudSessionQueryKey(cloudBaseUrl, orgId, routeParams.sessionId, cloudUserId))
+				: undefined;
+			const worker = lookup?.status === "success" ? lookup.data : undefined;
+			if (!cloudReady || !orgId || !worker || worker.orgId !== orgId || worker.projectId !== scopedProjectId || worker.id !== routeParams.sessionId
+				|| !scopedProjectId || cloudSessionRouteAmbiguous(workspacesRef.current, scopedProjectId, routeParams.sessionId)) {
 				cancelUnboundTerminalTypeAhead();
 				useUiStore.getState().showGlobalToast(t("deepLink.sessionNotFound"));
 				return;
 			}
+			cloud = { orgId };
 		}
 		const shell = openShellTerminal.open({
 			projectId: routeParams.hostId ? routeParams.projectId : scopedProjectId,
@@ -1672,6 +1673,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		openShellTerminal,
 		linkedScope,
 		queryClient,
+		cloudUserId,
 		cloudBaseUrl,
 		cloudOrg?.id,
 		cloudReady,
@@ -1752,19 +1754,25 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const readForLink = useCallback(<T,>(delivery: LinkDelivery, request: () => Promise<T>, answer: (value: T) => void, failed?: (error: unknown) => void) => {
 		const current = () => externalLink.current === delivery || chatLink.current === delivery;
 		const held = () => externalLink.current === delivery && chatLink.current !== null;
-		const read = () => {
+		const read = (rechecking = false) => {
 			const started = chatSequence.current;
 			void request().then((value) => {
 				if (!current()) return;
-				if (held()) delivery.deferred = read;
+				if (held()) delivery.deferred = () => read(true);
 				// Chat may have both started and finished during this read.
-				else if (started !== chatSequence.current) read();
+				else if (started !== chatSequence.current) read(true);
 				else answer(value);
 			}, (error: unknown) => {
-				if (current()) failed?.(error);
+				if (!current()) return;
+				// Retry a lost connection or temporary server failure once on
+				// release. Never fall back to the earlier authorization.
+				if (rechecking && error instanceof CloudCpError && !error.retryAfterMs && [0, 408, 500, 502, 503, 504].includes(error.status)) {
+					if (held()) delivery.deferred = read;
+					else read();
+				} else failed?.(error);
 			});
 		};
-		if (held()) delivery.deferred = read;
+		if (held()) delivery.deferred = () => read(true);
 		else read();
 	}, []);
 	// A plain project link: it opens a project this person owns or was given, and says so to anyone else.

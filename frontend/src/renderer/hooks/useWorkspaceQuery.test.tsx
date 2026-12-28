@@ -1172,6 +1172,21 @@ describe("cloud projects made elsewhere", () => {
 		forgetLinkedCloudProjects();
 	});
 
+	it("isolates a linked session from a previous user's late create in the same organization", async () => {
+		const { queryClient, Wrapper } = clientWrapper();
+		listProjectsMock.mockResolvedValue({ items: [cloudProject("cp-1", "known")], page: { hasMore: false } });
+		const worker = { ...cloudSession("s-new", "cp-1"), sandboxProvider: "boat" } as unknown as CloudCpSession;
+		getSessionMock.mockResolvedValueOnce({ session: worker }).mockImplementationOnce(() => new Promise(() => {}));
+		const { result, rerender } = renderHook(() => useCloudSessionQuery("org-1", "s-new", true, false, true), { wrapper: Wrapper });
+		await waitFor(() => expect(result.current.data?.id).toBe("s-new"));
+		cloudState.userId = "another-user";
+		rerender();
+		seedCreatedFreestyleSession(queryClient, "https://cp.example.com", "org-1", worker);
+		expect(queryClient.getQueryData(["cloud-session", "https://cp.example.com", "org-1", "s-new"])).toBeDefined();
+		expect(result.current.data).toBeUndefined();
+		expect(result.current.isPending).toBe(true);
+	});
+
 	it("refetches the project list when a session lookup finds a session of an unknown project", async () => {
 		// A session opened straight from a link or right after the API made it.
 		listProjectsMock.mockResolvedValue({ items: [cloudProject("cp-1", "known")], page: { hasMore: false } });

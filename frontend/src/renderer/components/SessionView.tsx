@@ -829,6 +829,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		sessionId,
 		cloudLookupEnabled,
 		!listedSession,
+		linkScope === "cloud",
 	);
 	// The person's own workspace: a missing session in another one was shared
 	// with them, so it is gone because it no longer is.
