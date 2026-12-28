@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CloudCpChatEventsResponse, CloudCpClientEvent } from "./cloud-cp";
 import {
@@ -117,6 +117,23 @@ describe("loadCloudChatHistory", () => {
 		expect(sequences(events)).toEqual([40]);
 		expect(took).toBe(takes);
 		expect(cp.listChatEvents).toHaveBeenCalledTimes(asks);
+	});
+
+	it("asks again for a hung read only while the chat is open", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const cp = client();
+		cp.listChatEvents.mockReturnValue(new Promise(() => undefined));
+		const queryClient = new QueryClient();
+		const observer = new QueryObserver(queryClient, { queryKey: cloudChatEventsKey(ORG, SESSION), queryFn: () => loadCloudChatHistory(queryClient, cp, ORG, SESSION) });
+		observer.subscribe(() => undefined)();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(1);
+		cp.listChatEvents.mockResolvedValue(back([event(40)], true));
+		onTestFinished(observer.subscribe(() => undefined));
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(2);
+		expect(sequences(observer.getCurrentResult().data)).toEqual([40]);
 	});
 
 	it("reports a refused read as it came, and one that never answers", async () => {
