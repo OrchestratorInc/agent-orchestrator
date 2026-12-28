@@ -19,18 +19,17 @@ type SendStore interface {
 	AppendReviewUserMessage(context.Context, string, SessionID, string, string, StoredMessage, string, time.Time) (bool, error)
 }
 
-// SendState contains the controller gates that affect intake.
-type SendState struct{ Handoff, PauseDrain bool }
+// Readiness contains the live controller gates checked during delivery.
+type Readiness struct{ Handoff, PauseDrain, Busy, Refreshing bool }
 
 // SendOperations supplies readiness facts and delivery effects.
 type SendOperations struct {
-	State               func() SendState
+	State               func() Readiness
 	WaitingForResume    func(context.Context) bool
 	Blocked             func(context.Context) error
 	PrepareContinuation func(context.Context, Message) (Message, error)
 	Now                 func() time.Time
 	NewID               func() string
-	Busy                func() bool
 	QueueHeld           func(context.Context) (bool, error)
 	NeedsRefresh        func() bool
 	SetSending          func(string)
@@ -97,7 +96,7 @@ func (s Sender) Send(
 	now := s.Operations.Now()
 	turnID := s.Operations.NewID()
 	queuedAhead := false
-	if queueWhenBusy && !s.Operations.Busy() {
+	if queueWhenBusy && !s.Operations.State().Busy {
 		if _, err := s.Store.NextQueuedTurn(ctx, s.Scope.ConversationID); err == nil {
 			queuedAhead = true
 		} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
@@ -113,7 +112,7 @@ func (s Sender) Send(
 	// drain runs its switch first.
 	waitsForSwitch := queueWhenBusy && msg.QueuedProviderSwitch != "" && s.Scope.ReviewID == ""
 	needsRefresh := queueWhenBusy && s.Operations.NeedsRefresh()
-	shouldQueue := queueWhenBusy && (s.Operations.Busy() || queuedAhead || waitsForSwitch || msg.Parked || pauseDrain || needsRefresh)
+	shouldQueue := queueWhenBusy && (s.Operations.State().Busy || queuedAhead || waitsForSwitch || msg.Parked || pauseDrain || needsRefresh)
 	markedSending := false
 	if !shouldQueue {
 		s.Operations.SetSending(turnID)
@@ -194,7 +193,7 @@ func (s Sender) Send(
 			State:              domain.TurnStateQueued,
 			RequestedAt:        now,
 		}
-		if (queuedAhead || waitsForSwitch || needsRefresh) && !s.Operations.Busy() && !msg.Parked {
+		if (queuedAhead || waitsForSwitch || needsRefresh) && !s.Operations.State().Busy && !msg.Parked {
 			if err := s.Operations.Drain(ctx, true); err != nil {
 				return queuedTurn, err
 			}

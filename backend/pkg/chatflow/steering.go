@@ -45,7 +45,7 @@ func (p SteerPlan) Release(keep bool) {
 // SteeringOperations supplies active-turn facts, content and delivery effects.
 type SteeringOperations struct {
 	Hydrate        func(context.Context, *Message) error
-	Handoff        func() bool
+	State          func() Readiness
 	Supported      func() bool
 	Target         func(context.Context) (string, bool)
 	HoldFiles      func(context.Context, Message) (func(bool), error)
@@ -145,7 +145,7 @@ func (s Steering) Prepare(ctx context.Context, msg Message) (SteerPlan, SteerRes
 	if err := s.Operations.Hydrate(ctx, &msg); err != nil {
 		return SteerPlan{}, SteerResult{}, false, err
 	}
-	if s.Operations.Handoff() {
+	if s.Operations.State().Handoff {
 		return s.rejectPrepared(ctx, msg.ClientMessageID, requestJSON,
 			durableSteerRefusal{
 				kind:           domain.ConversationSteerRejectedInterfaceTransition,

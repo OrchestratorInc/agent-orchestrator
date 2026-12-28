@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // Codex keeps every user input word for word through compaction, so all
@@ -45,7 +46,7 @@ func (c *Controller) fitAgentMessage(ctx context.Context, msg ports.ChatUserMess
 	items := c.fitAgentText(ctx, []batchInputItem{{
 		Text: msg.Text, ContentCount: len(msg.Content), ClientID: msg.ClientMessageID,
 		SenderSessionID: msg.SenderSessionID, SenderDisplayName: msg.SenderDisplayName,
-		UserSent: domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser),
+		UserSent: domain.UserSentMessage(chatflow.NormalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser),
 	}})
 	msg.Text = items[0].Text
 	return msg

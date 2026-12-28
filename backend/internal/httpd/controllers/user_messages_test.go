@@ -13,7 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 type userMessageCall struct {
@@ -47,19 +47,19 @@ func TestUserMessageRecordedOnlyForHumanSends(t *testing.T) {
 	cases := []struct {
 		name   string
 		path   string
-		result chatsvc.SteerOrSendResult
+		result chatflow.SteerOrSendResult
 		body   map[string]any
 		want   []userMessageCall
 	}{
-		{"steer", "steer", chatsvc.SteerOrSendResult{}, map[string]any{"text": "focus", "clientMessageId": "a"},
+		{"steer", "steer", chatflow.SteerOrSendResult{}, map[string]any{"text": "focus", "clientMessageId": "a"},
 			[]userMessageCall{{id: "p1-1", isSteer: true}}},
-		{"agent steer", "steer", chatsvc.SteerOrSendResult{}, map[string]any{"text": "focus", "clientMessageId": "a", "senderSessionId": "orch-1"}, nil},
-		{"steer-or-send that steered", "steer-or-send", chatsvc.SteerOrSendResult{Steered: true}, map[string]any{"text": "x", "clientMessageId": "b"},
+		{"agent steer", "steer", chatflow.SteerOrSendResult{}, map[string]any{"text": "focus", "clientMessageId": "a", "senderSessionId": "orch-1"}, nil},
+		{"steer-or-send that steered", "steer-or-send", chatflow.SteerOrSendResult{Steered: true}, map[string]any{"text": "x", "clientMessageId": "b"},
 			[]userMessageCall{{id: "p1-1", isSteer: true}}},
 		// A fallback send is a Chat message, counted where it is inserted.
-		{"steer-or-send that sent", "steer-or-send", chatsvc.SteerOrSendResult{}, map[string]any{"text": "x", "clientMessageId": "c"}, nil},
-		{"replayed steer-or-send", "steer-or-send", chatsvc.SteerOrSendResult{Duplicate: true}, map[string]any{"text": "x", "clientMessageId": "d"}, nil},
-		{"recover only", "steer-or-send", chatsvc.SteerOrSendResult{}, map[string]any{"clientMessageId": "e", "recoverOnly": true}, nil},
+		{"steer-or-send that sent", "steer-or-send", chatflow.SteerOrSendResult{}, map[string]any{"text": "x", "clientMessageId": "c"}, nil},
+		{"replayed steer-or-send", "steer-or-send", chatflow.SteerOrSendResult{Duplicate: true}, map[string]any{"text": "x", "clientMessageId": "d"}, nil},
+		{"recover only", "steer-or-send", chatflow.SteerOrSendResult{}, map[string]any{"clientMessageId": "e", "recoverOnly": true}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,12 +87,12 @@ type replayingSteerStub struct {
 	accepted map[string]bool
 }
 
-func (s *replayingSteerStub) Steer(_ context.Context, _ domain.SessionID, msg ports.ChatUserMessage) (chatsvc.SteerResult, error) {
+func (s *replayingSteerStub) Steer(_ context.Context, _ domain.SessionID, msg ports.ChatUserMessage) (chatflow.SteerResult, error) {
 	if s.accepted[msg.ClientMessageID] {
-		return chatsvc.SteerResult{ProviderTurnID: "turn-1", ActivityID: "act-1", Replayed: true}, nil
+		return chatflow.SteerResult{ProviderTurnID: "turn-1", ActivityID: "act-1", Replayed: true}, nil
 	}
 	s.accepted[msg.ClientMessageID] = true
-	return chatsvc.SteerResult{ProviderTurnID: "turn-1", ActivityID: "act-1"}, nil
+	return chatflow.SteerResult{ProviderTurnID: "turn-1", ActivityID: "act-1"}, nil
 }
 
 // A retried steer (same handle, e.g. after a daemon restart) is one steer.

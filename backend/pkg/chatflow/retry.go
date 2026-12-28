@@ -60,9 +60,7 @@ type RetryStore interface {
 
 // RetryOperations supplies current settings, content and dispatch effects.
 type RetryOperations struct {
-	Handoff         func() bool
-	RefreshActive   func() bool
-	Busy            func() bool
+	State           func() Readiness
 	Blocked         func(context.Context) error
 	Continuation    func(context.Context, Turn) (RetryPrompt, error)
 	Content         func(string) ([]Content, error)
@@ -83,7 +81,7 @@ type Retrier struct {
 
 // Retry validates and records one retry before dispatch.
 func (r Retrier) Retry(ctx context.Context, turnID string, armVersion *int64, resolution string) (domain.ConversationTurn, error) {
-	if r.Operations.Handoff() || r.Operations.RefreshActive() {
+	if r.Operations.State().Handoff || r.Operations.State().Refreshing {
 		return domain.ConversationTurn{}, ErrControllerHandoff
 	}
 
@@ -137,7 +135,7 @@ func (r Retrier) Retry(ctx context.Context, turnID string, armVersion *int64, re
 		return existing, nil
 	}
 
-	if r.Operations.Busy() {
+	if r.Operations.State().Busy {
 		return domain.ConversationTurn{}, ErrTurnRunning
 	}
 	// A new attempt is refused before it is recorded while the provider cannot

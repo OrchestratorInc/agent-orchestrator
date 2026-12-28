@@ -6,10 +6,10 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 func isFlowchartOnlySnapshot(s *domain.ChatExcerptSnapshot) bool {
@@ -44,7 +44,7 @@ func validateSnapshotRetry(msg ports.ChatUserMessage, existing domain.Conversati
 	if !hasExcerptSnapshots(msg.Excerpts) && !durableExcerptSnapshots(existing.DeliveryContentJSON) {
 		return nil
 	}
-	hash, err := clientPayloadHash(msg)
+	hash, err := chatflow.ClientPayloadHash(msg)
 	if err != nil {
 		return err
 	}

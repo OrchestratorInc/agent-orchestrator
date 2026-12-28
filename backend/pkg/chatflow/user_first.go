@@ -22,6 +22,7 @@ type UserPriorityStore interface {
 	UndoTurnStop(ctx context.Context, conversationID, turnID string, now time.Time) (bool, error)
 	TurnByID(ctx context.Context, turnID string) (domain.ConversationTurn, error)
 	TurnStart(ctx context.Context, conversationID, providerTurnID string) (domain.TurnStart, bool, error)
+	// UserSteeredTurn reports whether the user's own message joined the turn while it ran, or one it was sent again from.
 	UserSteeredTurn(ctx context.Context, turnID string) (bool, error)
 	ListQueuedBatch(ctx context.Context, conversationID string, limit int) ([]domain.QueuedTurn, error)
 	SteerHold(ctx context.Context, conversationID, turnID string) (domain.SteerHold, error)

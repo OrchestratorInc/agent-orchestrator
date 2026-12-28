@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 const continuationTextBudget = 8 * 1024
@@ -231,7 +232,7 @@ const unansweredRequestNote = "For reference only: your previous turn was interr
 // refuse a send.
 func withUnansweredRequest(ctx context.Context, store Store, reader SnapshotReader, conversationID string, msg ports.ChatUserMessage) ports.ChatUserMessage {
 	latest, ok := store.(promptSuggestionTurnReader)
-	if !ok || reader == nil || msg.ClientMessageID != "" && messageAlreadyRecorded(ctx, store, conversationID, msg.ClientMessageID) {
+	if !ok || reader == nil || msg.ClientMessageID != "" && chatflow.MessageAlreadyRecorded(ctx, store, conversationID, msg.ClientMessageID) {
 		return msg
 	}
 	turn, err := latest.LatestConversationTurn(ctx, conversationID)

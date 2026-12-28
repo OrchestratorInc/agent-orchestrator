@@ -14,6 +14,7 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
@@ -607,11 +608,11 @@ func TestASteerThatMayNotHaveArrivedIsReportedAsUncertain(t *testing.T) {
 	msg := ports.ChatUserMessage{Text: questionText, ClientMessageID: "steer-1", Origin: domain.MessageOriginHuman}
 
 	for range 2 {
-		if _, err := r.svc.Steer(context.Background(), testSession, msg); !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+		if _, err := r.svc.Steer(context.Background(), testSession, msg); !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
 			t.Fatalf("steer = %v, want it reported as uncertain", err)
 		}
 	}
-	if _, err := r.svc.RecoverSteer(context.Background(), testSession, msg.ClientMessageID); !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+	if _, err := r.svc.RecoverSteer(context.Background(), testSession, msg.ClientMessageID); !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
 		t.Fatalf("recover = %v, want it still uncertain", err)
 	}
 	r.end(t, 1, domain.TurnStateCompleted)

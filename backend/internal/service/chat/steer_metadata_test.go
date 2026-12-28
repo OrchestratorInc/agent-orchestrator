@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 type steerSessionReaderStub struct {
@@ -61,7 +62,7 @@ func TestResolveSteerSender(t *testing.T) {
 }
 
 func TestMakeSteerActivitySenderMetadata(t *testing.T) {
-	withSender, err := makeSteerActivity("activity-1", ports.ChatUserMessage{
+	withSender, err := chatflow.MakeSteerActivity("activity-1", ports.ChatUserMessage{
 		Text: "[from worker-1] guidance", Origin: domain.MessageOriginHuman,
 		SenderSessionID: "worker-1", SenderProjectID: "project-1", SenderDisplayName: "Backend worker",
 	}, "")
@@ -80,7 +81,7 @@ func TestMakeSteerActivitySenderMetadata(t *testing.T) {
 		}
 	}
 
-	withoutSender, err := makeSteerActivity("activity-2", ports.ChatUserMessage{Text: "guidance"}, "")
+	withoutSender, err := chatflow.MakeSteerActivity("activity-2", ports.ChatUserMessage{Text: "guidance"}, "")
 	if err != nil {
 		t.Fatalf("makeSteerActivity without sender: %v", err)
 	}
@@ -94,7 +95,7 @@ func TestMakeSteerActivitySenderMetadata(t *testing.T) {
 		}
 	}
 
-	named, err := makeSteerActivity("activity-3", ports.ChatUserMessage{Text: "guidance", SenderDisplayName: "claude-code"}, "")
+	named, err := chatflow.MakeSteerActivity("activity-3", ports.ChatUserMessage{Text: "guidance", SenderDisplayName: "claude-code"}, "")
 	if err != nil {
 		t.Fatalf("makeSteerActivity with a name only: %v", err)
 	}

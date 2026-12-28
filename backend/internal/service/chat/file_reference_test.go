@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 func TestSwitchRejectsFileReferenceBeforeAnyLifecycleWork(t *testing.T) {
@@ -268,7 +269,7 @@ func TestRetryStagedImageKeepsWorkspaceFallback(t *testing.T) {
 		t.Fatalf("native provider got %+v: %v", got, err)
 	}
 	image.StagedImage = false
-	if _, err := retryPromptContent(string(mustFileContentJSON(t, []ports.ChatContent{image})), nil); !errors.Is(err, ErrRetryUnsupported) {
+	if _, err := retryPromptContent(string(mustFileContentJSON(t, []ports.ChatContent{image})), nil); !errors.Is(err, chatflow.ErrRetryUnsupported) {
 		t.Fatalf("inline image error = %v", err)
 	}
 }

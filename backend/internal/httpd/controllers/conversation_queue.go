@@ -9,7 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
-	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 const cancelQueuedTurnPath = "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/cancel"
@@ -57,7 +57,7 @@ func (c *ConversationsController) editQueuedTurn(w http.ResponseWriter, r *http.
 		r.Context(),
 		domain.SessionID(chi.URLParam(r, "sessionId")),
 		chi.URLParam(r, "turnId"),
-		chatsvc.QueuedMessageEdit{Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID,
+		chatflow.QueuedMessageEdit{Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID,
 			RetainedContent: req.RetainedContent, ExpectedRevision: req.ExpectedRevision},
 	)
 	if err != nil {
@@ -95,22 +95,22 @@ func (c *ConversationsController) reorderQueuedTurns(w http.ResponseWriter, r *h
 
 func writeQueuedTurnMutationError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, chatsvc.ErrQueuedContentInvalid):
+	case errors.Is(err, chatflow.ErrQueuedContentInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_QUEUED_CONTENT_INVALID", "queued message attachments are invalid", nil)
 	case errors.Is(err, domain.ErrQueuedEditDeliveryConflict):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_QUEUED_EDIT_IDEMPOTENCY_CONFLICT", "queued edit recovery key belongs to a different request", nil)
-	case errors.Is(err, chatsvc.ErrQueuedEditConflict):
+	case errors.Is(err, chatflow.ErrQueuedEditConflict):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_QUEUED_EDIT_CONFLICT", "that queued message changed; reopen it before editing", nil)
-	case errors.Is(err, chatsvc.ErrQueuedTurnTextRequired):
+	case errors.Is(err, chatflow.ErrQueuedTurnTextRequired):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_QUEUED_TEXT_REQUIRED", "queued message text is required", nil)
 	case errors.Is(err, domain.ErrQueuedTurnNotAvailable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_TURN_NOT_QUEUED", "that message is no longer queued", nil)
-	case errors.Is(err, chatsvc.ErrInvalidQueuedTurnOrder):
+	case errors.Is(err, chatflow.ErrInvalidQueuedTurnOrder):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_QUEUE_REORDER_INVALID", "queued turn order is invalid", nil)
 	default:

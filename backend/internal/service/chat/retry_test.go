@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // Retry scenarios.
@@ -55,7 +56,7 @@ func TestRetryTurnClassifiesPromptReadErrors(t *testing.T) {
 		err  error
 		want error
 	}{
-		{"missing prompt", domain.ErrNoConversationTurn, chatsvc.ErrTurnNotRetryable},
+		{"missing prompt", domain.ErrNoConversationTurn, chatflow.ErrTurnNotRetryable},
 		{"transient read failure", readFailure, readFailure},
 		{"read deadline", context.DeadlineExceeded, context.DeadlineExceeded},
 	} {
@@ -79,7 +80,7 @@ func TestRetryTurnClassifiesPromptReadErrors(t *testing.T) {
 			if !errors.Is(retryErr, tc.want) {
 				t.Fatalf("RetryTurn = %v, want %v", retryErr, tc.want)
 			}
-			if !errors.Is(tc.want, chatsvc.ErrTurnNotRetryable) && errors.Is(retryErr, chatsvc.ErrTurnNotRetryable) {
+			if !errors.Is(tc.want, chatflow.ErrTurnNotRetryable) && errors.Is(retryErr, chatflow.ErrTurnNotRetryable) {
 				t.Fatalf("read failure was classified as a permanent refusal: %v", retryErr)
 			}
 			if sent := h.conv.sentMessages(); len(sent) != 1 {
@@ -263,7 +264,7 @@ func TestRetryTurnRefusesResourceLinkUnsupportedByCurrentProvider(t *testing.T) 
 	// A provider selected in place may not preserve resource-link blocks. Refuse
 	// clearly instead of silently re-sending only the prompt text.
 	h.conv.setCapabilities(productionCaps())
-	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); !errors.Is(err, chatsvc.ErrRetryUnsupported) {
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); !errors.Is(err, chatflow.ErrRetryUnsupported) {
 		t.Fatalf("RetryTurn unsupported resource link = %v, want ErrRetryUnsupported", err)
 	}
 	if sent := h.conv.sentMessages(); len(sent) != 1 {
@@ -298,7 +299,7 @@ func TestRetryTurnRejectsInvalidDurableContentClearly(t *testing.T) {
 				t.Fatalf("SettleTurnByID: %v", err)
 			}
 
-			if _, err := h.svc.RetryTurn(ctx, testSession, "invalid-content-turn"); !errors.Is(err, chatsvc.ErrRetryContentInvalid) {
+			if _, err := h.svc.RetryTurn(ctx, testSession, "invalid-content-turn"); !errors.Is(err, chatflow.ErrRetryContentInvalid) {
 				t.Fatalf("RetryTurn invalid content = %v, want ErrRetryContentInvalid", err)
 			}
 			if sent := h.conv.sentMessages(); len(sent) != 0 {
@@ -331,7 +332,7 @@ func TestRetryTurnRefusesContentUnsupportedByCurrentProvider(t *testing.T) {
 	// An in-place provider change can leave older prompts visible while the new
 	// provider negotiates fewer structured-content capabilities.
 	h.conv.setCapabilities(productionCaps())
-	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); !errors.Is(err, chatsvc.ErrRetryUnsupported) {
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); !errors.Is(err, chatflow.ErrRetryUnsupported) {
 		t.Fatalf("RetryTurn unsupported content = %v, want ErrRetryUnsupported", err)
 	}
 	if sent := h.conv.sentMessages(); len(sent) != 1 {
@@ -362,7 +363,7 @@ func TestRetryTurnRefusesNonFailedTurn(t *testing.T) {
 		return ok && t.State == domain.TurnStateCompleted
 	})
 
-	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); !errors.Is(err, chatsvc.ErrTurnNotRetryable) {
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); !errors.Is(err, chatflow.ErrTurnNotRetryable) {
 		t.Fatalf("RetryTurn on a completed turn = %v, want ErrTurnNotRetryable", err)
 	}
 	// Nothing was re-dispatched.
@@ -442,7 +443,7 @@ func TestRetryTurnRefusesFailedTurnOutsideActiveBranch(t *testing.T) {
 		return ok && turn.State == domain.TurnStateCompleted
 	})
 
-	if _, err := h.svc.RetryTurn(ctx, testSession, stale.ID); !errors.Is(err, chatsvc.ErrRetryStaleBranch) {
+	if _, err := h.svc.RetryTurn(ctx, testSession, stale.ID); !errors.Is(err, chatflow.ErrRetryStaleBranch) {
 		t.Fatalf("RetryTurn outside active branch = %v, want ErrRetryStaleBranch", err)
 	}
 }
@@ -742,7 +743,7 @@ func TestRetryTurnRefusesUnconfirmedDispatch(t *testing.T) {
 		t.Fatalf("failed turn provider id = %q, want empty (never accepted)", settled.ProviderTurnID)
 	}
 
-	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); !errors.Is(err, chatsvc.ErrRetryDeliveryUncertain) {
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); !errors.Is(err, chatflow.ErrRetryDeliveryUncertain) {
 		t.Fatalf("RetryTurn on unconfirmed dispatch = %v, want ErrRetryDeliveryUncertain", err)
 	}
 	if sent := h.conv.sentTexts(); len(sent) != 0 {

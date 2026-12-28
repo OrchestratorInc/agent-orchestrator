@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // CancelQueuedTurn removes one undispatched queue item without stopping the
@@ -29,9 +30,9 @@ func (s *Service) EditQueuedTurn(
 	ctx context.Context,
 	id domain.SessionID,
 	turnID string,
-	edit QueuedMessageEdit,
+	edit chatflow.QueuedMessageEdit,
 ) error {
-	delivery, err := queuedEditDelivery(turnID, edit)
+	delivery, err := chatflow.QueuedEditDelivery(turnID, edit)
 	if err != nil {
 		return err
 	}

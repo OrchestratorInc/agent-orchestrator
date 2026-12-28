@@ -6,6 +6,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // DeliveredTurnID returns the turn of the message a session was already sent
@@ -19,7 +20,7 @@ func (s *Service) DeliveredTurnID(ctx context.Context, id domain.SessionID, clie
 	if err != nil {
 		return "", false, err
 	}
-	turn, found, err := sentMessageReceipt(ctx, s.store, conversation.ID, ports.ChatUserMessage{ClientMessageID: clientMessageID}, true)
+	turn, found, err := chatflow.SentMessageReceipt(ctx, s.store, conversation.ID, ports.ChatUserMessage{ClientMessageID: clientMessageID}, true)
 	if err != nil || !found || turn.State == domain.TurnStateFailed || turn.State == domain.TurnStateCancelled {
 		return "", false, err
 	}
@@ -34,5 +35,5 @@ func (s *Service) sentMessageRetry(ctx context.Context, id domain.SessionID, msg
 	if err != nil {
 		return domain.ConversationTurn{}, false, errors.Errorf("recover sent conversation: %w", err)
 	}
-	return sentMessageReceipt(ctx, s.store, conversation.ID, msg, false)
+	return chatflow.SentMessageReceipt(ctx, s.store, conversation.ID, msg, false)
 }

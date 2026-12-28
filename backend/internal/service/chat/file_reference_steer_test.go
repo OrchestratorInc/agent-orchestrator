@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 func TestFileOnlyLegacyReceiptRetryKeepsItsQueuedPrompt(t *testing.T) {
@@ -54,7 +55,7 @@ func TestPromoteQueuedFileCaptureFormatsOnceAndRetainsProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider.failWith(ports.ErrChatTurnNotSteerable)
-	if _, err = h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrTurnNotSteerable) {
+	if _, err = h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatflow.ErrTurnNotSteerable) {
 		t.Fatalf("refusal: %v", err)
 	}
 	next, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())

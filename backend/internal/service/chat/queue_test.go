@@ -8,7 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 func TestQueuedEditAttachmentChanges(t *testing.T) {
@@ -38,16 +38,16 @@ func TestQueuedEditAttachmentChanges(t *testing.T) {
 		{name: "replace", text: "updated", retained: &[]int{}, revision: &zero, add: []ports.ChatContent{{Type: "image", MIMEType: "image/png", Data: "bmV3"}}, wantData: []string{"bmV3"}},
 		{name: "append", text: "updated", add: []ports.ChatContent{{Type: "image", MIMEType: "image/png", Data: "bmV3"}}, wantData: []string{"aGVsbG8=", "bmV3"}},
 		{name: "image only", wantData: []string{"aGVsbG8="}},
-		{name: "empty after removal", retained: &[]int{}, revision: &zero, wantErr: chatsvc.ErrQueuedTurnTextRequired},
-		{name: "stale", text: "updated", retained: &[]int{}, revision: &one, wantErr: chatsvc.ErrQueuedEditConflict},
-		{name: "missing revision", text: "updated", retained: &[]int{}, wantErr: chatsvc.ErrQueuedContentInvalid},
-		{name: "invalid index", text: "updated", retained: &[]int{1}, revision: &zero, wantErr: chatsvc.ErrQueuedContentInvalid},
-		{name: "duplicate index", text: "updated", retained: &[]int{0, 0}, revision: &zero, wantErr: chatsvc.ErrQueuedContentInvalid},
-		{name: "negative index", text: "updated", retained: &[]int{-1}, revision: &zero, wantErr: chatsvc.ErrQueuedContentInvalid},
+		{name: "empty after removal", retained: &[]int{}, revision: &zero, wantErr: chatflow.ErrQueuedTurnTextRequired},
+		{name: "stale", text: "updated", retained: &[]int{}, revision: &one, wantErr: chatflow.ErrQueuedEditConflict},
+		{name: "missing revision", text: "updated", retained: &[]int{}, wantErr: chatflow.ErrQueuedContentInvalid},
+		{name: "invalid index", text: "updated", retained: &[]int{1}, revision: &zero, wantErr: chatflow.ErrQueuedContentInvalid},
+		{name: "duplicate index", text: "updated", retained: &[]int{0, 0}, revision: &zero, wantErr: chatflow.ErrQueuedContentInvalid},
+		{name: "negative index", text: "updated", retained: &[]int{-1}, revision: &zero, wantErr: chatflow.ErrQueuedContentInvalid},
 		{name: "preserve at size limit", text: "updated", initial: atLimit, wantData: atLimitData},
 		{name: "append at size limit", text: "updated", initial: atLimit[:2], add: atLimit[2:], wantData: atLimitData},
-		{name: "append over size limit", text: "updated", initial: atLimit[:2], add: []ports.ChatContent{overFiveMiB}, wantErr: chatsvc.ErrQueuedContentInvalid},
-		{name: "append over per-file limit", text: "updated", add: []ports.ChatContent{overTenMiB}, wantErr: chatsvc.ErrQueuedContentInvalid},
+		{name: "append over size limit", text: "updated", initial: atLimit[:2], add: []ports.ChatContent{overFiveMiB}, wantErr: chatflow.ErrQueuedContentInvalid},
+		{name: "append over per-file limit", text: "updated", add: []ports.ChatContent{overTenMiB}, wantErr: chatflow.ErrQueuedContentInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, provider := steerHarness(t)
@@ -62,7 +62,7 @@ func TestQueuedEditAttachmentChanges(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !tc.unedited {
-				err = h.svc.EditQueuedTurn(ctx, testSession, turn.ID, chatsvc.QueuedMessageEdit{
+				err = h.svc.EditQueuedTurn(ctx, testSession, turn.ID, chatflow.QueuedMessageEdit{
 					Text: tc.text, Content: tc.add, RetainedContent: tc.retained, ExpectedRevision: tc.revision,
 				})
 			}
@@ -111,7 +111,7 @@ func TestQueuedEditRetryAfterCommittedResponseIsLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	zero := int64(0)
-	edit := chatsvc.QueuedMessageEdit{
+	edit := chatflow.QueuedMessageEdit{
 		ClientMessageID: "queue-edit-receipt", Text: "updated", ExpectedRevision: &zero,
 		RetainedContent: &[]int{0},
 		Content:         []ports.ChatContent{{Type: "image", MIMEType: "image/png", Data: "bmV3"}},
@@ -156,11 +156,11 @@ func TestQueuedEditRetryAfterCommittedResponseIsLost(t *testing.T) {
 	}
 	for _, change := range []struct {
 		name   string
-		mutate func(*chatsvc.QueuedMessageEdit)
+		mutate func(*chatflow.QueuedMessageEdit)
 	}{
-		{"text", func(e *chatsvc.QueuedMessageEdit) { e.Text = "different" }},
-		{"retained attachments", func(e *chatsvc.QueuedMessageEdit) { e.RetainedContent = &[]int{} }},
-		{"native bytes", func(e *chatsvc.QueuedMessageEdit) {
+		{"text", func(e *chatflow.QueuedMessageEdit) { e.Text = "different" }},
+		{"retained attachments", func(e *chatflow.QueuedMessageEdit) { e.RetainedContent = &[]int{} }},
+		{"native bytes", func(e *chatflow.QueuedMessageEdit) {
 			e.Content = []ports.ChatContent{{Type: "image", MIMEType: "image/png", Data: "eA=="}}
 		}},
 	} {

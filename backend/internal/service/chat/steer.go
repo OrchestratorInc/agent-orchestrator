@@ -7,6 +7,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // Steering: guidance delivered into a turn that is already running.
@@ -51,9 +52,9 @@ func (s *Service) Steer(
 	ctx context.Context,
 	id domain.SessionID,
 	msg ports.ChatUserMessage,
-) (SteerResult, error) {
+) (chatflow.SteerResult, error) {
 	if strings.TrimSpace(msg.Text) == "" {
-		return SteerResult{}, ErrSteerTextRequired
+		return chatflow.SteerResult{}, chatflow.ErrSteerTextRequired
 	}
 	msg = s.resolveSteerSender(ctx, msg)
 	if msg.SenderSessionID != "" {
@@ -61,17 +62,17 @@ func (s *Service) Steer(
 	}
 	record, err := s.requireChatSession(ctx, id)
 	if err != nil {
-		return SteerResult{}, err
+		return chatflow.SteerResult{}, err
 	}
 	if _, writerErr := s.checkOtherWriter(ctx, record); writerErr != nil {
 		if result, found, err := s.steerReceipt(ctx, id, msg); found || err != nil {
 			return result, err
 		}
-		return SteerResult{}, writerErr
+		return chatflow.SteerResult{}, writerErr
 	}
 	controller, release, err := s.workingController(ctx, id)
 	if err != nil {
-		return SteerResult{}, err
+		return chatflow.SteerResult{}, err
 	}
 	defer release()
 	_, heard := s.heardUser(ctx, record, msg)
@@ -82,51 +83,51 @@ func (s *Service) Steer(
 	return result, err
 }
 
-func (s *Service) steerReceipt(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (SteerResult, bool, error) {
+func (s *Service) steerReceipt(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (chatflow.SteerResult, bool, error) {
 	if msg.ClientMessageID == "" {
-		return SteerResult{}, false, nil
+		return chatflow.SteerResult{}, false, nil
 	}
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if err != nil {
-		return SteerResult{}, false, errors.Errorf("%w: load conversation: %w", ErrSteerDeliveryUncertain, err)
+		return chatflow.SteerResult{}, false, errors.Errorf("%w: load conversation: %w", chatflow.ErrSteerDeliveryUncertain, err)
 	}
 	delivery, found, err := s.store.SteerDelivery(ctx, conversation.ID, msg.ClientMessageID)
 	if err != nil || !found {
 		if err != nil {
-			err = errors.Errorf("%w: load prior result: %w", ErrSteerDeliveryUncertain, err)
+			err = errors.Errorf("%w: load prior result: %w", chatflow.ErrSteerDeliveryUncertain, err)
 		}
-		return SteerResult{}, false, err
+		return chatflow.SteerResult{}, false, err
 	}
-	requestJSON, err := encodeSteerDeliveryRequest(msg)
+	requestJSON, err := chatflow.EncodeSteerDeliveryRequest(msg)
 	if err != nil {
-		return SteerResult{}, true, err
+		return chatflow.SteerResult{}, true, err
 	}
-	result, err := replaySteerDelivery(delivery, requestJSON)
+	result, err := chatflow.ReplaySteerDelivery(delivery, requestJSON)
 	return result, true, err
 }
 
 // RecoverSteer reads only the durable receipt. A missing controller or a changed
 // interface cannot turn an earlier accepted/uncertain delivery into a rejection.
-func (s *Service) RecoverSteer(ctx context.Context, id domain.SessionID, clientMessageID string) (SteerResult, error) {
+func (s *Service) RecoverSteer(ctx context.Context, id domain.SessionID, clientMessageID string) (chatflow.SteerResult, error) {
 	if clientMessageID == "" {
-		return SteerResult{}, ErrSteerDeliveryUncertain
+		return chatflow.SteerResult{}, chatflow.ErrSteerDeliveryUncertain
 	}
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if err != nil {
-		return SteerResult{}, errors.Errorf("%w: load conversation: %w", ErrSteerDeliveryUncertain, err)
+		return chatflow.SteerResult{}, errors.Errorf("%w: load conversation: %w", chatflow.ErrSteerDeliveryUncertain, err)
 	}
 	delivery, found, err := s.store.SteerDelivery(ctx, conversation.ID, clientMessageID)
 	if err != nil {
-		return SteerResult{}, errors.Errorf("%w: load receipt: %w", ErrSteerDeliveryUncertain, err)
+		return chatflow.SteerResult{}, errors.Errorf("%w: load receipt: %w", chatflow.ErrSteerDeliveryUncertain, err)
 	}
 	if !found {
-		turn, sent, err := sentMessageReceipt(ctx, s.store, conversation.ID, ports.ChatUserMessage{ClientMessageID: clientMessageID}, true)
+		turn, sent, err := chatflow.SentMessageReceipt(ctx, s.store, conversation.ID, ports.ChatUserMessage{ClientMessageID: clientMessageID}, true)
 		if err != nil || !sent || deliveryUnknown(turn) {
-			return SteerResult{}, ErrSteerDeliveryUncertain
+			return chatflow.SteerResult{}, chatflow.ErrSteerDeliveryUncertain
 		}
 		return replayPromotedSteer(ctx, s.store, turn)
 	}
-	return replaySteerDelivery(delivery, delivery.RequestJSON)
+	return chatflow.ReplaySteerDelivery(delivery, delivery.RequestJSON)
 }
 
 // SteerOrSend routes one idempotent request through the session's live Chat
@@ -136,12 +137,12 @@ func (s *Service) SteerOrSend(
 	id domain.SessionID,
 	msg ports.ChatUserMessage,
 	recoverOnly bool,
-) (SteerOrSendResult, error) {
+) (chatflow.SteerOrSendResult, error) {
 	if strings.TrimSpace(msg.Text) == "" && !recoverOnly {
-		return SteerOrSendResult{}, ErrSteerTextRequired
+		return chatflow.SteerOrSendResult{}, chatflow.ErrSteerTextRequired
 	}
 	if msg.ClientMessageID == "" {
-		return SteerOrSendResult{}, ErrSteerDeliveryUncertain
+		return chatflow.SteerOrSendResult{}, chatflow.ErrSteerDeliveryUncertain
 	}
 	msg = s.resolveSteerSender(ctx, msg)
 	// A cross-session steer that finds no active turn falls through to the normal
@@ -154,23 +155,23 @@ func (s *Service) SteerOrSend(
 	if !recoverOnly {
 		record, err := s.requireChatSession(ctx, id)
 		if err != nil {
-			return SteerOrSendResult{}, err
+			return chatflow.SteerOrSendResult{}, err
 		}
 		_, heard = s.heardUser(ctx, record, msg)
 		if _, writerErr := s.checkOtherWriter(ctx, record); writerErr != nil {
 			conversation, err := s.store.ConversationForSession(ctx, id)
 			if err != nil {
-				return SteerOrSendResult{}, errors.Errorf("%w: load conversation: %w", ErrSteerDeliveryUncertain, err)
+				return chatflow.SteerOrSendResult{}, errors.Errorf("%w: load conversation: %w", chatflow.ErrSteerDeliveryUncertain, err)
 			}
-			if result, done, err := steerOrSendReceipt(ctx, s.store, conversation.ID, msg, false); done {
+			if result, done, err := chatflow.SteerOrSendReceipt(ctx, s.store, conversation.ID, msg, false); done {
 				return result, err
 			}
-			return SteerOrSendResult{}, writerErr
+			return chatflow.SteerOrSendResult{}, writerErr
 		}
 	}
 	controller, release, err := s.workingController(ctx, id)
 	if err != nil {
-		return SteerOrSendResult{}, err
+		return chatflow.SteerOrSendResult{}, err
 	}
 	defer release()
 	result, err := controller.SteerOrSend(ctx, msg, recoverOnly)
@@ -186,13 +187,13 @@ func (s *Service) PromoteQueuedTurn(
 	ctx context.Context,
 	id domain.SessionID,
 	turnID string,
-) (PromoteQueuedTurnResult, error) {
+) (chatflow.PromoteQueuedTurnResult, error) {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
-		return PromoteQueuedTurnResult{}, err
+		return chatflow.PromoteQueuedTurnResult{}, err
 	}
 	controller, err := s.Controller(id)
 	if err != nil {
-		return PromoteQueuedTurnResult{}, err
+		return chatflow.PromoteQueuedTurnResult{}, err
 	}
 	return controller.PromoteQueuedTurn(ctx, turnID)
 }
@@ -212,10 +213,10 @@ func (c *Controller) steerer() (ports.ChatSteerer, bool) {
 func (c *Controller) PromoteQueuedTurn(
 	ctx context.Context,
 	turnID string,
-) (PromoteQueuedTurnResult, error) {
+) (chatflow.PromoteQueuedTurnResult, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	return c.promoteQueuedTurnLocked(ctx, turnID, "")
+	return c.promoter().Promote(ctx, turnID, "")
 }
 
 // Steer hands guidance to the provider for the turn currently in flight, then
@@ -233,7 +234,7 @@ func (c *Controller) PromoteQueuedTurn(
 // activity and accepted result atomically, and any gap between those facts remains
 // uncertain forever. That fail-closed state is what makes a retry unable to deliver
 // the same guidance twice even when the provider ignores the client handle.
-func (c *Controller) Steer(ctx context.Context, msg ports.ChatUserMessage) (SteerResult, error) {
+func (c *Controller) Steer(ctx context.Context, msg ports.ChatUserMessage) (chatflow.SteerResult, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	if c.goesFirst(ctx, msg) {
@@ -242,26 +243,26 @@ func (c *Controller) Steer(ctx context.Context, msg ports.ChatUserMessage) (Stee
 			return result.Steer, err
 		}
 		if err == nil && deliveryUnknown(result.Turn) {
-			return SteerResult{}, ErrSteerDeliveryUncertain
+			return chatflow.SteerResult{}, chatflow.ErrSteerDeliveryUncertain
 		}
 		if err == nil && result.Duplicate {
 			return replayPromotedSteer(ctx, c.store, result.Turn)
 		}
-		return SteerResult{ProviderTurnID: result.Turn.ProviderTurnID}, err
+		return chatflow.SteerResult{ProviderTurnID: result.Turn.ProviderTurnID}, err
 	}
-	return c.steerLocked(ctx, msg)
+	return c.steering().Steer(ctx, msg)
 }
 
 // replayPromotedSteer answers a repeated steer whose message was first queued: the turn that took it, or its own.
-func replayPromotedSteer(ctx context.Context, st Store, turn domain.ConversationTurn) (SteerResult, error) {
+func replayPromotedSteer(ctx context.Context, st Store, turn domain.ConversationTurn) (chatflow.SteerResult, error) {
 	providerTurnID, activityID, found, err := st.PromotedTurnSteer(ctx, turn.ConversationID, turn.ID)
 	if err != nil {
-		return SteerResult{}, errors.Errorf("%w: %w", ErrSteerDeliveryUncertain, err)
+		return chatflow.SteerResult{}, errors.Errorf("%w: %w", chatflow.ErrSteerDeliveryUncertain, err)
 	}
 	if !found {
 		providerTurnID = turn.ProviderTurnID
 	}
-	return SteerResult{ProviderTurnID: providerTurnID, ActivityID: activityID, Replayed: true}, nil
+	return chatflow.SteerResult{ProviderTurnID: providerTurnID, ActivityID: activityID, Replayed: true}, nil
 }
 
 // deliveryUnknown reports a message that failed because the agent may or may not have received it.
@@ -269,16 +270,16 @@ func deliveryUnknown(turn domain.ConversationTurn) bool {
 	return turn.State == domain.TurnStateFailed && turn.ErrorMessage == undeliveredReason
 }
 
-func (c *Controller) steerUserFirstLocked(ctx context.Context, msg ports.ChatUserMessage) (SteerOrSendResult, error) {
+func (c *Controller) steerUserFirstLocked(ctx context.Context, msg ports.ChatUserMessage) (chatflow.SteerOrSendResult, error) {
 	if msg.ClientMessageID != "" {
-		if result, done, err := steerOrSendReceipt(ctx, c.store, c.conversation.ID, msg, false); done {
+		if result, done, err := chatflow.SteerOrSendReceipt(ctx, c.store, c.conversation.ID, msg, false); done {
 			return result, err
 		}
 	}
-	turn, promoted, err := c.sendUserFirstLocked(ctx, msg)
-	return SteerOrSendResult{
+	turn, promoted, err := c.userPriority().Send(ctx, msg)
+	return chatflow.SteerOrSendResult{
 		Steered: promoted.ActivityID != "", Turn: turn,
-		Steer: SteerResult{ProviderTurnID: promoted.ProviderTurnID, ActivityID: promoted.ActivityID},
+		Steer: chatflow.SteerResult{ProviderTurnID: promoted.ProviderTurnID, ActivityID: promoted.ActivityID},
 	}, err
 }
 

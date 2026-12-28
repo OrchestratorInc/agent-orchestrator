@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 type deliveredBatchItem struct {
@@ -360,10 +361,10 @@ func TestUncertainSteeredBatchDoesNotReplay(t *testing.T) {
 	}
 	provider.failWith(errors.New("transport outcome unknown"))
 	msg := ports.ChatUserMessage{Text: "steer now", ClientMessageID: "uncertain-batch-steer", Origin: domain.MessageOriginHuman}
-	if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+	if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
 		t.Fatalf("steer error = %v", err)
 	}
-	if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+	if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatflow.ErrSteerDeliveryUncertain) {
 		t.Fatalf("duplicate error = %v", err)
 	}
 	if len(provider.steers()) != 1 {

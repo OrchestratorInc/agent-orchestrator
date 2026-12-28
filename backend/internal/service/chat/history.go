@@ -142,7 +142,7 @@ func (s *Service) ForkConversation(ctx context.Context, id domain.SessionID) (st
 	}
 	forked, err := forker.Fork(ctx, nil)
 	if err != nil {
-		return "", classify(errors.Errorf("fork conversation for %s: %w", id, err))
+		return "", chatflow.Classify(errors.Errorf("fork conversation for %s: %w", id, err))
 	}
 	return forked, nil
 }
@@ -367,7 +367,7 @@ func (s *Service) EditMessage(
 		}
 	}
 	if err != nil {
-		prepareErr := classify(errors.Errorf("prepare edited conversation: %w", err))
+		prepareErr := chatflow.Classify(errors.Errorf("prepare edited conversation: %w", err))
 		if sourceStopInitiated {
 			if restoreErr := s.restoreClosedSourceController(
 				ctx, id, source, sourceBranch, cfg, driver); restoreErr != nil {
@@ -666,20 +666,20 @@ func (s *Service) sendEditedMessage(
 			}
 		}
 		return s.rejectEditDelivery(
-			ctx, controller.conversation.ID, msg.ClientMessageID, result, classify(sendErr))
+			ctx, controller.conversation.ID, msg.ClientMessageID, result, chatflow.Classify(sendErr))
 	}
 	if sendErr != nil {
 		if err := s.store.UpdateConversationBranchReplacement(ctx, activeBranchID, turn.ID); err != nil {
 			sendErr = errors.Join(sendErr, errors.Errorf("record failed edited turn: %w", err))
 		}
-		var refusal providerRefusal
+		var refusal chatflow.ProviderRefusal
 		if restoreConclusiveFailure && errors.As(sendErr, &refusal) && refusal.ChatRefusal() {
 			if _, err := s.activateBranchLocked(ctx, controller.sessionID, sourceBranchID); err != nil {
 				sendErr = errors.Join(sendErr, errors.Errorf("restore source after refused edit: %w", err))
 			}
 		}
 		return s.rejectEditDelivery(
-			ctx, controller.conversation.ID, msg.ClientMessageID, result, classify(sendErr))
+			ctx, controller.conversation.ID, msg.ClientMessageID, result, chatflow.Classify(sendErr))
 	}
 	if msg.ClientMessageID != "" {
 		if err := s.store.CompleteEditDelivery(
@@ -711,7 +711,7 @@ type editDeliveryRequest struct {
 func encodeEditDeliveryRequest(turnID string, msg ports.ChatUserMessage) (string, error) {
 	encoded, err := json.Marshal(editDeliveryRequest{
 		SourceTurnID: turnID, Text: msg.Text, Content: msg.Content,
-		Origin: normalizeOrigin(msg.Origin),
+		Origin: chatflow.NormalizeOrigin(msg.Origin),
 		Settings: deliveryRequestSettings{
 			Model: msg.Settings.Model, Effort: msg.Settings.Effort, Approval: msg.Settings.Approval,
 		},
@@ -784,7 +784,7 @@ func replayEditRejection(delivery domain.ConversationEditDelivery) error {
 func classifyEditRejection(
 	err error,
 ) (domain.ConversationEditRejectionKind, bool, error) {
-	err = classify(err)
+	err = chatflow.Classify(err)
 	switch {
 	case errors.Is(err, domain.ErrNoConversationTurn):
 		return domain.ConversationEditRejectedMissingTurn, true, err
@@ -836,7 +836,7 @@ func (s *Service) rejectUndispatchedEditDelivery(
 	kind, definitive, classified := classifyEditRejection(cause)
 	if !definitive {
 		kind = domain.ConversationEditRejectedProviderFailure
-		diagnostic := classify(cause)
+		diagnostic := chatflow.Classify(cause)
 		classified = storedEditRejection{
 			message: diagnostic.Error(),
 			cause:   ErrEditDeliveryRejected,
@@ -1225,7 +1225,7 @@ func (s *Service) SetTitle(ctx context.Context, id domain.SessionID, title strin
 		return "", ErrRenameUnsupported
 	}
 	if err := renamer.SetTitle(ctx, normalized); err != nil {
-		return "", classify(errors.Errorf("set title for %s: %w", id, err))
+		return "", chatflow.Classify(errors.Errorf("set title for %s: %w", id, err))
 	}
 	if err := controller.applyThreadTitle(ctx, normalized, s.now()); err != nil {
 		return "", err

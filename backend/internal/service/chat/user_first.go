@@ -44,5 +44,5 @@ func (c *Controller) putsUserFirst(ctx context.Context) bool {
 }
 
 func (c *Controller) goesFirst(ctx context.Context, msg ports.ChatUserMessage) bool {
-	return domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) && c.putsUserFirst(ctx)
+	return domain.UserSentMessage(chatflow.NormalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) && c.putsUserFirst(ctx)
 }

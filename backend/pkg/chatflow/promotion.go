@@ -54,9 +54,8 @@ type PromotionPlan struct {
 
 // PromotionOperations supplies active-turn facts and promotion effects.
 type PromotionOperations struct {
-	Handoff          func() bool
+	State            func() Readiness
 	ResetsContext    func(string) bool
-	Busy             func() bool
 	Supported        func() bool
 	Target           func(context.Context) (string, bool)
 	UserFirst        func(context.Context) bool
@@ -100,7 +99,7 @@ func (p Promoter) Prepare(ctx context.Context, turnID, note string) (PromotionPl
 		p.Logger = slog.Default()
 	}
 
-	if p.Operations.Handoff() {
+	if p.Operations.State().Handoff {
 		return PromotionPlan{}, PromoteQueuedTurnResult{}, false, ErrControllerHandoff
 	}
 
@@ -119,7 +118,7 @@ func (p Promoter) Prepare(ctx context.Context, turnID, note string) (PromotionPl
 		return PromotionPlan{}, PromoteQueuedTurnResult{}, false, errors.Errorf("%w: this message must wait for a fresh session", ErrSteerUnsupported)
 	}
 
-	if !p.Operations.Busy() {
+	if !p.Operations.State().Busy {
 		result, err := p.StartQueue(ctx, turnID)
 		return PromotionPlan{}, result, false, err
 	}

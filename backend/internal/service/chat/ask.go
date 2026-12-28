@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 const askRequestPrefix = "ao-ask-"
@@ -150,7 +151,7 @@ func anyAnswerGiven(answers []askuser.Answer) bool {
 // message of their own instead of answering. A call still waiting is told the
 // user skipped.
 func (c *Controller) closeAskQuestions(ctx context.Context, msg ports.ChatUserMessage) {
-	if !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) ||
+	if !domain.UserSentMessage(chatflow.NormalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) ||
 		strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
 		return
 	}

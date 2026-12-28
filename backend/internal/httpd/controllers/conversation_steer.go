@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
@@ -22,7 +23,7 @@ const steerOrSendPath = "/api/v1/sessions/{sessionId}/conversation/steer-or-send
 const queuedTurnSteerPath = "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/steer"
 
 type steerOrSendService interface {
-	SteerOrSend(context.Context, domain.SessionID, ports.ChatUserMessage, bool) (chatsvc.SteerOrSendResult, error)
+	SteerOrSend(context.Context, domain.SessionID, ports.ChatUserMessage, bool) (chatflow.SteerOrSendResult, error)
 }
 
 // PromoteQueuedTurnResponse reports where one durable queued turn landed.
@@ -191,13 +192,13 @@ func (c *ConversationsController) promoteQueuedTurn(w http.ResponseWriter, r *ht
 
 func writeQueuedTurnSteerError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, chatsvc.ErrTurnNotQueued):
+	case errors.Is(err, chatflow.ErrTurnNotQueued):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_TURN_NOT_QUEUED", "that message is no longer queued", nil)
-	case errors.Is(err, chatsvc.ErrTurnNotNextQueued):
+	case errors.Is(err, chatflow.ErrTurnNotNextQueued):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_TURN_NOT_NEXT", "an earlier queued message is sent first", nil)
-	case errors.Is(err, chatsvc.ErrPromotionUncertain):
+	case errors.Is(err, chatflow.ErrPromotionUncertain):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_PROMOTION_UNCERTAIN",
 			"the provider may have received this guidance; it will not be queued again automatically", nil)
@@ -217,11 +218,11 @@ func writeQueuedTurnSteerError(w http.ResponseWriter, r *http.Request, err error
 // the same condition means to an interrupt.
 func writeSteerError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, chatsvc.ErrSteerTextRequired):
+	case errors.Is(err, chatflow.ErrSteerTextRequired):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_STEER_TEXT_REQUIRED", "steer text is required", nil)
 
-	case errors.Is(err, chatsvc.ErrSteerUnsupported):
+	case errors.Is(err, chatflow.ErrSteerUnsupported):
 		// Permanent for this harness and a conflict rather than a 500: nothing failed,
 		// the provider simply has no way to take guidance mid-turn. A client should
 		// hide the control instead of retrying.
@@ -229,31 +230,31 @@ func writeSteerError(w http.ResponseWriter, r *http.Request, err error) {
 			"CHAT_STEER_UNSUPPORTED",
 			"this agent cannot take guidance while it is working", nil)
 
-	case errors.Is(err, chatsvc.ErrTurnNotSteerable):
+	case errors.Is(err, chatflow.ErrTurnNotSteerable):
 		// Retryable: a compaction or review turn is running, and the same request
 		// works once it ends. The provider's own explanation is carried through
 		// because it names which kind of turn is in the way.
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_TURN_NOT_STEERABLE", err.Error(), nil)
 
-	case errors.Is(err, chatsvc.ErrSteerContentUnsupported):
+	case errors.Is(err, chatflow.ErrSteerContentUnsupported):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_UNSUPPORTED_STEER_CONTENT",
 			"this agent cannot steer every attachment in that message", nil)
 
-	case errors.Is(err, chatsvc.ErrMessageNotReceived):
+	case errors.Is(err, chatflow.ErrMessageNotReceived):
 		// Definite, unlike CHAT_STEER_UNCERTAIN: the machine never received this
 		// message, so a client may send it again under the same handle.
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found",
 			"CHAT_MESSAGE_NOT_RECEIVED",
 			"this message never reached the machine; it is safe to send again", nil)
 
-	case errors.Is(err, chatsvc.ErrSteerDeliveryUncertain):
+	case errors.Is(err, chatflow.ErrSteerDeliveryUncertain):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_STEER_UNCERTAIN",
 			"the provider may have received this guidance; retry only with the same recovery action", nil)
 
-	case errors.Is(err, chatsvc.ErrSteerIdempotencyConflict):
+	case errors.Is(err, chatflow.ErrSteerIdempotencyConflict):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_STEER_IDEMPOTENCY_CONFLICT",
 			"this delivery handle belongs to different guidance", nil)

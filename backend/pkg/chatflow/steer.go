@@ -296,13 +296,13 @@ func SteerSummary(text string) string {
 	return strings.TrimRight(string(runes[:maxSteerSummaryRunes]), " ") + "…"
 }
 
-// providerRefusal is satisfied by driver errors that mean "the provider said no"
+// ProviderRefusal is satisfied by driver errors that mean "the provider said no"
 // rather than "the call did not get through".
 //
 // Declared here and satisfied structurally, so this package needs no import of any
 // adapter and no adapter needs to know this package's vocabulary. Without the
 // distinction every ordinary refusal would surface as a 500.
-type providerRefusal interface {
+type ProviderRefusal interface {
 	ChatRefusal() bool
 }
 
@@ -313,7 +313,7 @@ func Classify(err error) error {
 	if err == nil {
 		return nil
 	}
-	var refusal providerRefusal
+	var refusal ProviderRefusal
 	if errors.As(err, &refusal) && refusal.ChatRefusal() {
 		return errors.Errorf("%w: %w", ErrProviderRefused, err)
 	}
@@ -339,6 +339,3 @@ var ErrNoActiveTurn = errors.New("no active turn")
 
 // ErrProviderRefused retains the desktop refusal identity.
 var ErrProviderRefused = errors.New("the agent refused the request")
-
-// ProviderRefusal is the existing desktop chat type.
-type ProviderRefusal = providerRefusal
