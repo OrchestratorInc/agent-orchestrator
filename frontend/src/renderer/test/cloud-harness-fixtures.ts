@@ -28,5 +28,5 @@ export function cloudHarnessEntry(agentId: CloudCpManagedHarness, options: {
 
 /** What useCloudHarnessVersions returns. */
 export function cloudHarnessVersions(data: CloudCpHarnessVersionsResponse | null | undefined): CloudHarnessVersions {
-	return { data, isPending: data === undefined };
+	return { data, isPending: data === undefined, updatedAt: 0 };
 }

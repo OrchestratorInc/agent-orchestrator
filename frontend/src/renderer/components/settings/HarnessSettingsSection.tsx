@@ -137,7 +137,8 @@ function CloudAutoUpdateFailure({ save: { failure } }: { save: CloudAutoUpdate }
 	const { t } = useTranslation();
 	const names = useAgentNames();
 	const versions = useCloudHarnessVersions();
-	const failed = failure?.agentIds.filter((agentId) => versions.data?.agents.find((entry) => entry.agentId === agentId)?.autoUpdate !== failure.enabled) ?? [];
+	const readSince = versions.updatedAt !== failure?.versionsUpdatedAt;
+	const failed = failure?.agentIds.filter((agentId) => !readSince || versions.data?.agents.find((entry) => entry.agentId === agentId)?.autoUpdate !== failure.enabled) ?? [];
 	if (failed.length === 0) return null;
 	return <p className="text-xs text-error" role="alert">
 		{[t("settings.harness.cloud.autoUpdateFailed", { agents: names(failed) }), failure?.reason].filter(Boolean).join(" ")}

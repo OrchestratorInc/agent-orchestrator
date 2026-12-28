@@ -173,6 +173,23 @@ describe("useCloudHarnessVersions", () => {
 			expect(await toggle()).toBeChecked();
 		});
 
+		it("keeps naming an agent it could not turn off, though the page shows it off, until a read confirms it", async () => {
+			on = { "claude-code": true, codex: false, cursor: false };
+			const { page, queryClient, listOrgHarnessVersions } = open(async (agentId) => {
+				if (agentId === "codex") throw new CloudCpError("Try again later.", { status: 503 });
+			});
+			page();
+			await toggle();
+			listOrgHarnessVersions.mockRejectedValueOnce(new CloudCpError("Try again later.", { status: 503 }));
+			fireEvent.click(await toggle());
+			expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't change auto-update for Codex. Try again later.");
+			expect(await toggle()).not.toBeChecked();
+
+			await act(() => queryClient.refetchQueries({ queryKey: ["cloud-harness-versions"] }));
+			await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+			expect(await toggle()).not.toBeChecked();
+		});
+
 		it("becomes read-only when the person is no longer an admin", async () => {
 			const { page } = open(async () => {
 				editable = false;

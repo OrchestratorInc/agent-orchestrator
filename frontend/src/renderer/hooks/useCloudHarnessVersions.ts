@@ -48,6 +48,8 @@ export interface CloudHarnessVersions {
 	/** The versions; null from a control plane without them, undefined while loading or failed. */
 	data: CloudCpHarnessVersionsResponse | null | undefined;
 	isPending: boolean;
+	/** When data was last read or saved. */
+	updatedAt: number;
 }
 
 export function useCloudHarnessVersions(): CloudHarnessVersions {
@@ -57,7 +59,7 @@ export function useCloudHarnessVersions(): CloudHarnessVersions {
 	const orgId = org?.id ?? "";
 	const enabled = cloudEnabled && ready && orgId !== "";
 	const query = useQuery(cloudHarnessVersionsQueryOptions({ client, baseUrl, userId, orgId, enabled }));
-	return { data: query.data, isPending: enabled && query.isPending };
+	return { data: query.data, isPending: enabled && query.isPending, updatedAt: query.dataUpdatedAt };
 }
 
 export type CloudAutoUpdateChange = { agentIds: AgentId[]; enabled: boolean };
@@ -66,7 +68,7 @@ export interface CloudAutoUpdate {
 	/** The change being saved, also when it started before this page opened. */
 	pending?: CloudAutoUpdateChange;
 	/** The agents the last change did not reach or that were changed back meanwhile, and the control plane's reason, also when it started before this page opened. */
-	failure?: CloudAutoUpdateChange & { reason?: string };
+	failure?: CloudAutoUpdateChange & { reason?: string; versionsUpdatedAt?: number };
 	change: (change: CloudAutoUpdateChange) => void;
 }
 
@@ -99,7 +101,7 @@ export function useCloudAutoUpdate(): CloudAutoUpdate {
 			});
 			if (failed.length === 0) return null;
 			const error = failed.find((result) => result.error !== undefined)?.error;
-			return { agentIds: failed.map(({ agentId }) => agentId), enabled, reason: error instanceof CloudCpError ? error.message : undefined };
+			return { agentIds: failed.map(({ agentId }) => agentId), enabled, reason: error instanceof CloudCpError ? error.message : undefined, versionsUpdatedAt: queryClient.getQueryState(queryKey)?.dataUpdatedAt };
 		},
 	});
 	const latest = useMutationState({
