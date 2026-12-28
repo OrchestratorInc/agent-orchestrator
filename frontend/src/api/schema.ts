@@ -7443,23 +7443,6 @@ export interface paths {
         patch: operations["updateBackgroundCI"];
         trace?: never;
     };
-    "/api/v1/settings/canvas": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Turn the design canvas (Developer mode) on or off for new chat sessions */
-        patch: operations["updateCanvas"];
-        trace?: never;
-    };
     "/api/v1/settings/chat-hibernation": {
         parameters: {
             query?: never;
@@ -13980,6 +13963,13 @@ export interface components {
             status: "unknown" | "queued" | "in_progress" | "passed" | "failed" | "skipped" | "cancelled";
             url?: string;
         };
+        SessionPRCheckCounts: {
+            cancelled: number;
+            failed: number;
+            passed: number;
+            running: number;
+            skipped: number;
+        };
         SessionPRComment: {
             author: string;
             body: string;
@@ -14001,8 +13991,12 @@ export interface components {
             url?: string;
         };
         SessionPRFacts: {
+            additions?: number;
+            changedFiles?: number;
+            checks?: components["schemas"]["SessionPRCheckCounts"];
             /** @enum {string} */
             ci: "unknown" | "pending" | "passing" | "failing";
+            deletions?: number;
             /** @enum {string} */
             mergeability: "unknown" | "mergeable" | "conflicting" | "blocked" | "unstable";
             number: number;
@@ -14012,6 +14006,7 @@ export interface components {
             stackParent?: number;
             /** @enum {string} */
             state: "draft" | "open" | "merged" | "closed";
+            title?: string;
             /** Format: date-time */
             updatedAt: string;
             url: string;
@@ -14529,8 +14524,6 @@ export interface components {
             archiveOnMerge: boolean;
             /** @description Allow PR event subscriptions and mid-turn CI feedback on this machine. */
             backgroundCi: boolean;
-            /** @description Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab. */
-            canvas: boolean;
             chatHarnesses: string[];
             chatHibernationEnabled: boolean;
             /**
@@ -14603,6 +14596,8 @@ export interface components {
         };
         ShareLinksResponse: {
             generation: number;
+            /** @description When listing one session, the keys whose file is confirmed gone from its artifact folder. */
+            missingFiles?: string[];
             /** @description Keyed by the JSON array [control plane URL, session, path] or [control plane URL, session, "", artifact ID]. */
             records: {
                 [key: string]: components["schemas"]["ShareLinkRecord"];
@@ -14789,6 +14784,7 @@ export interface components {
             turns: components["schemas"]["SideTurn"][];
         };
         SideTurn: {
+            artifacts?: components["schemas"]["SideTurnArtifact"][];
             clientMessageId: string;
             /** Format: date-time */
             completedAt?: null | string;
@@ -14805,6 +14801,10 @@ export interface components {
             startedAt?: null | string;
             state: string;
             text: string;
+        };
+        SideTurnArtifact: {
+            path: string;
+            status: string;
         };
         SpawnOrchestratorRequest: {
             /** @enum {string} */
@@ -15285,9 +15285,6 @@ export interface components {
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown" | null;
         };
         UpdateBackgroundCIRequest: {
-            enabled: null | boolean;
-        };
-        UpdateCanvasRequest: {
             enabled: null | boolean;
         };
         UpdateChatHibernationRequest: {
@@ -44772,57 +44769,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateBackgroundCIRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    updateCanvas: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateCanvasRequest"];
             };
         };
         responses: {

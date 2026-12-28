@@ -1896,6 +1896,24 @@ type SessionPRFacts struct {
 	// Absent when the PR's base branch has no open PR in a live session, e.g.
 	// the default branch.
 	StackParent int `json:"stackParent,omitempty"`
+	// Title, the diff totals and the check counts let a client draw a PR's row
+	// from the session list alone. Each is absent until the provider reported it.
+	Title        string `json:"title,omitempty"`
+	Additions    int    `json:"additions,omitempty"`
+	Deletions    int    `json:"deletions,omitempty"`
+	ChangedFiles int    `json:"changedFiles,omitempty"`
+	// Checks counts an open PR's head-commit checks by where they stand.
+	Checks *SessionPRCheckCounts `json:"checks,omitempty"`
+}
+
+// SessionPRCheckCounts is how many of a PR's checks stand where; running
+// includes queued ones.
+type SessionPRCheckCounts struct {
+	Passed    int `json:"passed"`
+	Failed    int `json:"failed"`
+	Running   int `json:"running"`
+	Skipped   int `json:"skipped"`
+	Cancelled int `json:"cancelled"`
 }
 
 // SessionPRSummary is the concise desktop SCM read model returned by GET
@@ -5463,8 +5481,6 @@ type SettingsResponse struct {
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool `json:"skillSharing" description:"Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume."`
 	BackgroundCI bool `json:"backgroundCi" description:"Allow PR event subscriptions and mid-turn CI feedback on this machine."`
-	// Canvas is the design canvas (Developer mode).
-	Canvas bool `json:"canvas" description:"Developer mode: new chat sessions get the design canvas tools and the app shows the Canvas tab."`
 	// NotificationsRevamp mirrors the app's Notifications revamp preview.
 	NotificationsRevamp bool `json:"notificationsRevamp" description:"Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user."`
 	// OrchestratorMode is which interface the app shows over the same projects.
@@ -5652,11 +5668,6 @@ type ClaudeInChromeOverrideDTO struct {
 
 // UpdateBackgroundCIRequest switches Background CI.
 type UpdateBackgroundCIRequest struct {
-	Enabled *bool `json:"enabled"`
-}
-
-// UpdateCanvasRequest switches the design canvas.
-type UpdateCanvasRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 

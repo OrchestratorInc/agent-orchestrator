@@ -23561,43 +23561,6 @@ paths:
       summary: Turn Background CI on or off for this machine
       tags:
       - settings
-  /api/v1/settings/canvas:
-    patch:
-      operationId: updateCanvas
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateCanvasRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SettingsResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Turn the design canvas (Developer mode) on or off for new chat sessions
-      tags:
-      - settings
   /api/v1/settings/chat-hibernation:
     patch:
       operationId: updateChatHibernation
@@ -39920,6 +39883,25 @@ components:
       - name
       - status
       type: object
+    SessionPRCheckCounts:
+      properties:
+        cancelled:
+          type: integer
+        failed:
+          type: integer
+        passed:
+          type: integer
+        running:
+          type: integer
+        skipped:
+          type: integer
+      required:
+      - passed
+      - failed
+      - running
+      - skipped
+      - cancelled
+      type: object
     SessionPRComment:
       properties:
         author:
@@ -39971,6 +39953,12 @@ components:
       type: object
     SessionPRFacts:
       properties:
+        additions:
+          type: integer
+        changedFiles:
+          type: integer
+        checks:
+          $ref: '#/components/schemas/SessionPRCheckCounts'
         ci:
           enum:
           - unknown
@@ -39978,6 +39966,8 @@ components:
           - passing
           - failing
           type: string
+        deletions:
+          type: integer
         mergeability:
           enum:
           - unknown
@@ -40005,6 +39995,8 @@ components:
           - open
           - merged
           - closed
+          type: string
+        title:
           type: string
         updatedAt:
           format: date-time
@@ -41289,10 +41281,6 @@ components:
           description: Allow PR event subscriptions and mid-turn CI feedback on this
             machine.
           type: boolean
-        canvas:
-          description: 'Developer mode: new chat sessions get the design canvas tools
-            and the app shows the Canvas tab.'
-          type: boolean
         chatHarnesses:
           items:
             type: string
@@ -41386,7 +41374,6 @@ components:
       - commitAttribution
       - skillSharing
       - backgroundCi
-      - canvas
       - notificationsRevamp
       - orchestratorMode
       - orchestratorNotifications
@@ -41462,6 +41449,12 @@ components:
         generation:
           minimum: 0
           type: integer
+        missingFiles:
+          description: When listing one session, the keys whose file is confirmed
+            gone from its artifact folder.
+          items:
+            type: string
+          type: array
         records:
           additionalProperties:
             $ref: '#/components/schemas/ShareLinkRecord'
@@ -41909,6 +41902,10 @@ components:
       type: object
     SideTurn:
       properties:
+        artifacts:
+          items:
+            $ref: '#/components/schemas/SideTurnArtifact'
+          type: array
         clientMessageId:
           type: string
         completedAt:
@@ -41951,6 +41948,16 @@ components:
       - text
       - state
       - createdAt
+      type: object
+    SideTurnArtifact:
+      properties:
+        path:
+          type: string
+        status:
+          type: string
+      required:
+      - path
+      - status
       type: object
     SpawnOrchestratorRequest:
       properties:
@@ -43205,15 +43212,6 @@ components:
           - string
       type: object
     UpdateBackgroundCIRequest:
-      properties:
-        enabled:
-          type:
-          - "null"
-          - boolean
-      required:
-      - enabled
-      type: object
-    UpdateCanvasRequest:
       properties:
         enabled:
           type:

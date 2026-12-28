@@ -148,7 +148,7 @@ function cloudNotificationsResult(items: CloudCpNotification[]) {
 
 const emptyCloudResult = cloudNotificationsResult([]);
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock, useParams: () => paramsMock() }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock, useParams: () => paramsMock(), useSearch: () => ({}) }));
 
 vi.mock("../hooks/useNotificationsQuery", () => ({
 	useClearAllNotificationsMutation: () => ({ isPending: false, mutateAsync: clearAllMock }),
@@ -289,61 +289,58 @@ beforeEach(() => {
 	vi.spyOn(window, "open").mockImplementation(() => null);
 });
 
-// The runtime tells the transport which session the user is actually watching.
-// Being on the session route is not enough: the pane shows one terminal at a
-// time, so a shell or reviewer tab hides the agent while the URL is unchanged.
+// The runtime tells the transport which session is open, so only that one stays quiet while AO has focus.
 describe("NotificationRuntime", () => {
-	function renderRuntime() {
+	function renderRuntime(seed?: (queryClient: QueryClient) => void) {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		seed?.(queryClient);
 		render(
 			<QueryClientProvider client={queryClient}>
 				<NotificationRuntime />
 			</QueryClientProvider>,
 		);
-		return connectMock.mock.calls[0][1] as () => string | undefined;
+		return connectMock.mock.calls[0][1] as (sessionId: string) => boolean;
 	}
 
-	it("reports the session while its agent terminal is the one on screen", () => {
+	it("counts the session whose page is open, whichever tab shows, and no other", () => {
 		paramsMock.mockReturnValue({ sessionId: "sess-1" });
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-
-		expect(renderRuntime()()).toBe("sess-1");
-	});
-
-	it.each(["shell", "reviewer"] as const)("reports nothing while a %s terminal covers the agent", (kind) => {
-		paramsMock.mockReturnValue({ sessionId: "sess-1" });
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": kind } });
-
-		expect(renderRuntime()()).toBeUndefined();
-	});
-
-	it("reports nothing while Settings covers the session", () => {
-		paramsMock.mockReturnValue({ sessionId: "sess-1" });
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" }, settingsModal: { scope: "global" } as never });
-
-		expect(renderRuntime()()).toBeUndefined();
-		useUiStore.setState({ settingsModal: null });
-	});
-
-	it("reports nothing off a session route", () => {
-		paramsMock.mockReturnValue({});
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-
-		expect(renderRuntime()()).toBeUndefined();
-	});
-
-	// The transport connects once and outlives navigation, so the getter has to
-	// read live state rather than close over the value it was created with.
-	it("tracks tab switches without reconnecting the stream", () => {
-		paramsMock.mockReturnValue({ sessionId: "sess-1" });
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-		const getVisibleAgentSessionId = renderRuntime();
-
 		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "shell" } });
-		expect(getVisibleAgentSessionId()).toBeUndefined();
+		const isSessionOpen = renderRuntime();
 
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-		expect(getVisibleAgentSessionId()).toBe("sess-1");
+		expect(isSessionOpen("sess-1")).toBe(true);
+		expect(isSessionOpen("sess-2")).toBe(false);
+	});
+
+	it("counts nothing while Settings covers the session, or off a session route", () => {
+		paramsMock.mockReturnValue({ sessionId: "sess-1" });
+		useUiStore.setState({ settingsModal: { scope: "global" } as never });
+		expect(renderRuntime()("sess-1")).toBe(false);
+		useUiStore.setState({ settingsModal: null });
+
+		connectMock.mockReset();
+		paramsMock.mockReturnValue({});
+		expect(renderRuntime()("sess-1")).toBe(false);
+	});
+
+	it("counts an orchestrator's own sessions on its page, not its workers", () => {
+		paramsMock.mockReturnValue({ orchestratorId: "proj-1" });
+		const isSessionOpen = renderRuntime((queryClient) => queryClient.setQueryData(["workspaces"], [{
+			id: "proj-1",
+			sessions: [{ id: "orch-1", kind: "orchestrator" }, { id: "sess-1", kind: "worker" }],
+		}]));
+
+		expect(isSessionOpen("orch-1")).toBe(true);
+		expect(isSessionOpen("sess-1")).toBe(false);
+	});
+
+	it("reads the current route without reconnecting the stream", () => {
+		paramsMock.mockReturnValue({ sessionId: "sess-1" });
+		const isSessionOpen = renderRuntime();
+
+		useUiStore.setState({ settingsModal: { scope: "global" } as never });
+		expect(isSessionOpen("sess-1")).toBe(false);
+		useUiStore.setState({ settingsModal: null });
+		expect(isSessionOpen("sess-1")).toBe(true);
 		expect(connectMock).toHaveBeenCalledTimes(1);
 	});
 });

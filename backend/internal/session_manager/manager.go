@@ -465,7 +465,8 @@ type Manager struct {
 	// ownedRoots rebuilds a missing Orchestrator-owned project root at spawn.
 	ownedRoots OwnedRootRepairer
 	// forkSeeds copies a fork source's files into the fork's worktree.
-	forkSeeds forkSeedApplier
+	forkSeeds       forkSeedApplier
+	artifactScanner ArtifactScanner
 	// claudeSessionFork copies a Claude session into a fork's worktree. It is
 	// late-bound by SetClaudeSessionForker.
 	claudeSessionFork    ClaudeSessionForker
@@ -673,9 +674,6 @@ type Manager struct {
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
 	commitAttributionMu sync.Mutex
 	commitAttribution   func(context.Context) bool
-	// canvas reports the design canvas setting; nil is off.
-	canvasMu sync.Mutex
-	canvas   func(context.Context) bool
 	// backgroundCI reports the Background CI setting; nil is off.
 	backgroundCIMu sync.Mutex
 	backgroundCI   func(context.Context) bool

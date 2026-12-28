@@ -25,7 +25,6 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateSkillSharing: () => ({ update: updateSkillSharingMock, saving: false, error: skillSharingError.current }),
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
 	useUpdateBackgroundCI: (hostId?: string) => ({ ...idle, update: (enabled: boolean) => backgroundCI(hostId, enabled) }),
-	useUpdateCanvas: () => ({ update: vi.fn(), saving: false, error: undefined }),
 	useUpdateArchiveOnMerge: () => ({ update: updateArchiveOnMergeMock, saving: false, error: undefined }),
 }));
 

@@ -188,7 +188,6 @@ export function buildSampleApiFixtures(now = new Date(), { sample = "v1" } = {})
 			accountHandoff: false,
 			archiveOnMerge: true,
 			backgroundCi: false,
-			canvas: false,
 			chatHarnesses: ["claude-code", "codex", "cursor"],
 			chatHibernationEnabled: false,
 			claudeInChrome: "follow",

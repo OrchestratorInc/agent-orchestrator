@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useArtifactCommentQueue, useQueuedArtifactAnnotation, type ArtifactIdentity } from "../hooks/useArtifactCommentQueue";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import type { ArtifactMenuActions } from "../lib/artifact-menu";
-import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
 import { LocalArtifactPageComments } from "./artifact-comments/LocalArtifactPageComments";
@@ -51,7 +51,7 @@ export function ArtifactPageFeedback({
 	sessionId: string;
 }) {
 	const { t } = useTranslation();
-	const boxes = useFileAnnotation(sessionId, { hostId, source: name, sendMessage });
+	const boxes = useFileAnnotation(sessionId, { draftsKey: artifactCommentsKey(sessionId, path, hostId), hostId, source: name, sendMessage });
 	// The page's comments, on its elements or the whole file, are threads on it (on its link once published).
 	const queue = useArtifactCommentQueue({ artifact, canSend, hostId, name, noFeedback, onSent, path, publishedSlug, sendMessage, sessionId });
 	const annotation = useQueuedArtifactAnnotation(boxes, queue);

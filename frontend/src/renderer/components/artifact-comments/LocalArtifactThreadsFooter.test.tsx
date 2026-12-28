@@ -55,9 +55,21 @@ describe("LocalArtifactThreadsFooter", () => {
 		expect(queue.setResolved).toHaveBeenCalledExactlyOnceWith("k2", false);
 	});
 
+	it("marks the threads on a published file whose link takes no comments as only on this computer", async () => {
+		function PdfFooter() {
+			const queue = useArtifactCommentQueue({ name: "plan.md", path: "plan.md", publishedWithoutComments: true, sessionId: "sess-1" });
+			return <TooltipProvider><LocalArtifactThreadsFooter queue={queue} /></TooltipProvider>;
+		}
+		useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "file" }, body: "Tighten it" });
+		render(<PdfFooter />);
+		await userEvent.click(screen.getByRole("button", { name: "Review" }));
+		expect(screen.getByText("Tighten it").closest("button")).toHaveTextContent("Only on this computer");
+	});
+
 	it("offers to move threads only kept here onto the published page, and says which did not go", async () => {
 		const moveHere = vi.fn().mockResolvedValue({ failed: 1, partial: 0 });
 		const queue: ArtifactCommentQueue = {
+			publishedWithoutComments: false,
 			key, owner: { ...owner, hostId: undefined, artifactId: undefined }, comments: [], threads: kept, add: vi.fn(), addAt: vi.fn(), canSend: true, checkedLines: new Set(), noFeedback: false, send: vi.fn(), setResolved: vi.fn(), version: undefined,
 			published: { thread: () => undefined, actions: {} as never, viewer: { userId: "u-1", isOwner: true }, onlyHere, keptHere: 2, moveHere },
 		};

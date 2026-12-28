@@ -31,19 +31,6 @@ func TestStaticFramePageKeepsACleanPage(t *testing.T) {
 	}
 }
 
-func TestMCPHasNoCanvasToolsWithoutIt(t *testing.T) {
-	t.Setenv(config.EnvCanvas, "")
-	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, mcpCall("canvas_read", map[string]any{}))
-	for _, tool := range replies[0].Result.Tools {
-		if strings.HasPrefix(tool.Name, "canvas_") {
-			t.Fatalf("listed %s with the canvas off", tool.Name)
-		}
-	}
-	if replies[1].Error == nil || !strings.Contains(replies[1].Error.Message, `unknown tool "canvas_read"`) {
-		t.Fatalf("canvas_read reply = %+v", replies[1])
-	}
-}
-
 func TestMCPListsPRWatchOnlyWithBackgroundCI(t *testing.T) {
 	t.Setenv(config.EnvBackgroundCI, "")
 	t.Setenv("AO_SESSION_ID", "ao-1")

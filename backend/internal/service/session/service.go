@@ -1766,6 +1766,7 @@ type artifactDeleter interface {
 // implementation is *artifactversions.Capturer.
 type artifactTracker interface {
 	Track(ctx context.Context, sess domain.SessionRecord, rows []domain.SessionArtifactRecord) ([]domain.SessionArtifactFile, error)
+	Scan(ctx context.Context, sess domain.SessionRecord) error
 }
 
 // listArtifacts lists rec's artifact files, with each one's identity when a

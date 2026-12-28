@@ -454,6 +454,7 @@ func (s *Service) EditMessage(
 	conversation.ActiveBranchID = branchID
 	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
 	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
+	replacement.artifactTurns = source.artifactTurns
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.queuedDeliveryCheck = source.queuedDeliveryCheck
@@ -989,6 +990,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	conversation.ActiveBranchID = branch.ID
 	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
 	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
+	replacement.artifactTurns = source.artifactTurns
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.queuedDeliveryCheck = source.queuedDeliveryCheck
@@ -1122,6 +1124,7 @@ func (s *Service) restoreClosedSourceController(
 	replacement := newController(
 		id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
 	replacement.artifactDir, replacement.dataDir = source.artifactDir, source.dataDir
+	replacement.artifactTurns = source.artifactTurns
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
 	replacement.queuedDeliveryCheck = source.queuedDeliveryCheck

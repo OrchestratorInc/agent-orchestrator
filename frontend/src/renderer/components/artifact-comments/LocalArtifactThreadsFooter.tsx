@@ -22,7 +22,7 @@ const PANEL = "rounded-lg border border-(--color-border-overlay) bg-overlay text
 /** Send N in chat sends pending open threads on this file to the session's agent now. */
 export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQueue }) {
 	const { t } = useTranslation();
-	const { canSend, key, published, send, setResolved, threads } = queue;
+	const { canSend, key, published, publishedWithoutComments, send, setResolved, threads } = queue;
 	const placeLabel = useCommentPlaceLabel();
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
@@ -137,7 +137,7 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 		const where = thread.place.kind === "selection" ? `“${thread.place.quote}”` : placeLabel(thread.place);
 		const replies = thread.comments.length - 1;
 		const stale = number !== null && outdated.includes(thread.id);
-		const onlyHere = Boolean(published?.onlyHere.has(thread.id));
+		const onlyHere = publishedWithoutComments || Boolean(published?.onlyHere.has(thread.id));
 		const body = (
 			<>
 				<span className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-none text-caption font-medium tabular-nums", thread.id === shownId ? "bg-logo-accent text-logo-accent-foreground" : "bg-primary text-primary-foreground", (number === null || stale) && "bg-interactive-active text-muted-foreground")}>

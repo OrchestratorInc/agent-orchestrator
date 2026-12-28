@@ -413,7 +413,7 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [], pinnedOpen: true, sessionSort: "recent", sessionOrders: {} });
+	useSidebarViewStore.setState({ sessionsOpen: true, expandedBots: new Map<string, boolean>(), density: "compact", orchestratorDensity: "detailed", orchestratorProjectIds: [], orchestratorOrder: [], orchestratorSort: "recent", orchestratorActivityAt: {}, pinnedOrchestratorIds: [], pinnedOpen: true, sessionSort: "recent", sessionOrders: {}, folderOrders: {}, collapsedFolders: new Set() });
 	for (const key of Object.keys(botLastMessages)) delete botLastMessages[key];
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
@@ -660,6 +660,53 @@ describe("Sessions and orchestrators", () => {
 
 		act(() => dragEnds.get(`sidebar-folders:${STANDALONE_WORKSPACE_ID}`)?.({ active: { id: "solo-a" }, over: { id: FOLDER_HOME_DROP_ID } }));
 		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { params: { path: { id: STANDALONE_WORKSPACE_ID } }, body: { sessionIds: ["solo-a"] } }));
+	});
+
+	it("keeps dragged folder and session places through filing, a refused save and unpinning", async () => {
+		const solo = (id: string, day: number, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ ...adhoc.sessions[0], id, title: id, lastInteractionAt: `2026-06-0${day}T00:00:00Z`, ...extra });
+		const workspaces = [{ ...adhoc, sessions: [solo("held", 8, { isPinned: true }), solo("a", 7), solo("b", 6), solo("c", 5), solo("d", 4), solo("e", 3)] }];
+		const folder = (id: string, sessionKeys: string[]) => ({ id, name: id, sessionKeys });
+		let client!: QueryClient;
+		renderSidebar({ workspaces, seed: (seeded) => {
+			client = seeded;
+			seeded.setQueryData(["session-folders", "local"], { [STANDALONE_WORKSPACE_ID]: [folder("one", ["a", "b"]), folder("two", ["c"])] });
+		} });
+		const order = () => buildSidebarSessionOrder({ workspaces, sessionOrders: useSidebarOrderStore.getState().sessionOrders }).map((entry) => entry.sessionId).join(" ");
+		const drop = (id: string, over: string) => act(() => dragEnds.get(`sidebar-folders:${STANDALONE_WORKSPACE_ID}`)?.({ active: { id }, over: { id: over } }));
+		expect(order()).toBe("held a b c d e");
+
+		drop("two", "one");
+		expect(order()).toBe("held c a b d e");
+		expect(useSidebarViewStore.getState().sessionSort).toBe("recent");
+		drop("one", pinnedFolderId(STANDALONE_WORKSPACE_ID));
+		expect(order()).toBe("held c a b d e");
+
+		drop("b", "a");
+		expect(order()).toBe("held c b a d e");
+		expect(useSidebarViewStore.getState().sessionSort).toBe("manual");
+		expect(postMock).not.toHaveBeenCalled();
+
+		postMock.mockResolvedValue({});
+		drop("e", "a");
+		await waitFor(() => expect(order()).toBe("held c b e a d"));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { params: { path: { id: STANDALONE_WORKSPACE_ID } }, body: { folderId: "one", sessionIds: ["e"] } });
+
+		postMock.mockResolvedValue({ error: { message: "no" } });
+		const placed = useSidebarViewStore.getState().sessionOrders;
+		drop("e", "end:two");
+		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(useSidebarViewStore.getState().sessionOrders).toEqual(placed));
+
+		// A new folder has no saved place, and one deleted elsewhere leaves the rest in order.
+		act(() => { client.setQueryData(["session-folders", "local"], { [STANDALONE_WORKSPACE_ID]: [folder("one", ["a", "b", "e"]), folder("new", ["d"])] }); });
+		await waitFor(() => expect(order()).toBe("held b e a d c"));
+
+		deleteMock.mockReturnValue(new Promise(() => {}));
+		drop("held", "a");
+		await waitFor(() => expect(deleteMock).toHaveBeenCalled());
+		await waitFor(() => expect(client.getQueryData(["session-folders", "local"])).toEqual({ [STANDALONE_WORKSPACE_ID]: [folder("one", ["a", "b", "e", "held"]), folder("new", ["d"])] }));
+		expect(postMock).toHaveBeenCalledTimes(2);
+		expect(Object.values(useSidebarViewStore.getState().sessionOrders)[0].rest.filter((key) => "b e held a".split(" ").includes(key))).toEqual(["b", "e", "held", "a"]);
 	});
 
 	it("keeps a new empty thread below pins and above streaming workers in the flat list", () => {

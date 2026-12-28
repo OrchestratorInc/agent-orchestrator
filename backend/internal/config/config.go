@@ -24,11 +24,6 @@ import (
 // the CLI reads it.
 const EnvComputerUse = "AO_COMPUTER_USE"
 
-// EnvCanvas is set to "1" on a chat session's `ao mcp` server when the design
-// canvas (Developer mode) was on as the session started; the server then
-// offers the canvas tools.
-const EnvCanvas = "AO_CANVAS"
-
 // EnvBackgroundCI is set to "1" on a chat session's `ao mcp` server when
 // Background CI was on as the session started; the server then offers pr_watch.
 const EnvBackgroundCI = "AO_BACKGROUND_CI"

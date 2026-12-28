@@ -531,9 +531,6 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		serverEnv[envComputerUse] = "1"
 		serverEnv[envComputerUseTarget] = target
 	}
-	if m.canvasEnabled(ctx) {
-		serverEnv[envCanvas] = "1"
-	}
 	if m.backgroundCIEnabled(ctx) {
 		serverEnv[envBackgroundCI] = "1"
 	}
