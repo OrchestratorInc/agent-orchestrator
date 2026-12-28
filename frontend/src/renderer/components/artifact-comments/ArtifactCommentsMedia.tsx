@@ -121,7 +121,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onSta
 	);
 }
 
-export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, kind, onError, onPick, onSelect, onSelection, onStale, picked, positionKey, selected, src, threads, title, tone: toneName = "thread", pinText }: {
+export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, kind, onError, onPick, onSelect, onSelection, onStale, picked, positionKey, selected, selectedId, src, threads, title, tone: toneName = "thread", pinText }: {
 	kind: "image" | "video";
 	src: string;
 	title: string;
@@ -130,6 +130,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	picked: ArtifactCommentAnchor | null;
 	/** The open popover's group key. */
 	selected: string | null;
+	/** The open note's id, so stepping between notes at the same moment re-seeks. */
+	selectedId?: string | null;
 	/** Absent: a plain player (a click on the frame plays or pauses). */
 	onPick?: (anchor: ArtifactCommentAnchor) => void;
 	/** A pin or badge was clicked: its group, and for a badge every group at it. */
@@ -331,7 +333,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		setMayAutoplay(false);
 		videoRef.current?.pause();
 		seekRef.current(selectedTime);
-	}, [selectedTime]);
+	}, [selectedId, selectedTime]);
 	// A new URL reloads the video from 00:00: it comes back where it was (or at the selected moment).
 	const firstSrc = useRef(src);
 	const selectedTimeRef = useRef(selectedTime);
@@ -579,11 +581,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					data-selection-target={isSelected ? "" : undefined}
 					data-testid="artifact-comments-timeline-point"
 					key={first.path}
-					onClick={() => {
-						videoRef.current?.pause();
-						seekRef.current(point.time);
-						onSelect(first.path, point.groups.map((group) => group.path));
-					}}
+					onClick={() => onSelect(first.path, point.groups.map((group) => group.path))}
 					style={{ left: percent(Math.min(1, point.time / duration)) }}
 					title={formatArtifactCommentTime(point.time)}
 					type="button"
