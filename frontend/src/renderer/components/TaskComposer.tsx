@@ -406,6 +406,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The prepared worktree's session id. It becomes the task's session id on send,
 	// so files uploaded into it before then are already where the agent reads them.
 	const [preparedSessionId, setPreparedSessionId] = useState("");
+	const [baseFiles, setBaseFiles] = useState<{ paths: string[]; truncated: boolean }>();
 	const requestRef = useRef<{ payload: string; id: string } | undefined>(undefined);
 	const {
 		attachments,
@@ -744,7 +745,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}).then(
 				({ data }) => {
 					const token = data?.taskPreparation ?? "";
-					if (!token) return;
+					if (!token) {
+						if (!disposed && data?.filePaths) {
+							setBaseFiles({ paths: data.filePaths, truncated: Boolean(data.filePathsTruncated) });
+						}
+						return;
+					}
 					// A page that has gone keeps it for the next visit to this project.
 					if (disposed) {
 						keepPreparation(key, { token, aliveAt: requestedAt }, hostId);
@@ -760,6 +766,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			const token = taskPreparationRef.current;
 			taskPreparationRef.current = "";
 			setPreparedSessionId("");
+			setBaseFiles(undefined);
 			// A send in flight claims its preparation; any other is kept for the
 			// next visit to this project rather than thrown away.
 			if (token && token !== launchingPreparationRef.current) {
@@ -2098,6 +2105,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		effectiveInterface: (submitMode ?? settings?.defaultSessionMode ?? "tui") as "chat" | "tui",
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
+		baseFiles,
 		notePreparationUsed,
 		briefTyped,
 		noteBriefTyped,

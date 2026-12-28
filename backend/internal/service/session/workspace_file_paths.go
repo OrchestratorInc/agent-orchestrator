@@ -29,6 +29,50 @@ type workspacePathSource struct {
 	resolve func(context.Context) workspaceCompareTarget
 }
 
+func (s *Service) taskBaseFiles(ctx context.Context, project domain.ProjectRecord) (WorkspaceFilePaths, error) {
+	var files WorkspaceFilePaths
+	if project.Kind.WithDefault() == domain.ProjectKindScratch {
+		return files, nil
+	}
+	repos := []domain.WorkspaceRepoRecord{{DefaultBranch: project.Config.DefaultBranch}}
+	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		children, err := s.store.ListWorkspaceRepos(ctx, project.ID)
+		if err != nil {
+			return files, err
+		}
+		repos = append(repos, children...)
+	}
+	for _, repo := range repos {
+		root := repo.SourcePathUnder(project.Path)
+		if !filepath.IsAbs(root) || repo.GitStatus.WithDefault() != domain.GitStatusReady {
+			continue
+		}
+		project.Config.DefaultBranch = repo.DefaultBranch
+		_, _, sha := viewDefaultBranch(ctx, root, project, true)
+		if sha == "" {
+			continue
+		}
+		raw, truncated, err := gitWorkspaceOutputCapped(ctx, root, 4<<20, "ls-tree", "-r", "--name-only", "-z", sha, "--")
+		if err != nil {
+			return WorkspaceFilePaths{}, err
+		}
+		for {
+			path, rest, ok := strings.Cut(raw, "\x00")
+			if !ok {
+				break
+			}
+			if len(files.Paths) == maxWorkspaceFilePaths {
+				files.Truncated = true
+				return files, nil
+			}
+			files.Paths = append(files.Paths, joinWorkspaceRelative(repo.RelativePath, path))
+			raw = rest
+		}
+		files.Truncated = files.Truncated || truncated
+	}
+	return files, ctx.Err()
+}
+
 // ListWorkspaceFilePaths lists the session workspace's file paths.
 func (s *Service) ListWorkspaceFilePaths(ctx context.Context, id domain.SessionID) (WorkspaceFilePaths, error) {
 	rec, sources, scratch, err := s.workspacePathSources(ctx, id)

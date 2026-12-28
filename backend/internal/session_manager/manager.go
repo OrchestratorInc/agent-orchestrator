@@ -533,7 +533,6 @@ type Manager struct {
 	// taskAgentTail closes when the last queued early-agent change finishes;
 	// each change waits for the one before it. Guarded by taskPreparationsMu.
 	taskAgentTail          chan struct{}
-	skipTaskPreparation    bool
 	taskPreparations       map[domain.TaskPreparationToken]*taskPreparation
 	taskNamingSlots        chan struct{}
 	taskNamingDelay        time.Duration
@@ -1377,8 +1376,7 @@ type Deps struct {
 	Logger *slog.Logger
 	// TerminateOnPRMerge is the daemon-wide default for whether worker sessions auto-terminate
 	// when their PR is merged. Nil falls back to env var / hardcoded true.
-	TerminateOnPRMerge  *bool
-	SkipTaskPreparation bool
+	TerminateOnPRMerge *bool
 }
 
 func (m *Manager) beginAgentSwitchAttempt() error {
@@ -1423,7 +1421,6 @@ func New(d Deps) *Manager {
 		clock:                          d.Clock,
 		reconcileWorkers:               d.ReconcileWorkers,
 		defaultBranchRefreshTimeout:    defaultBranchRefreshTimeout,
-		skipTaskPreparation:            d.SkipTaskPreparation,
 		taskPreparations:               make(map[domain.TaskPreparationToken]*taskPreparation),
 		taskNamingSlots:                make(chan struct{}, 4),
 		taskNamingDelay:                defaultTaskNamingDelay,

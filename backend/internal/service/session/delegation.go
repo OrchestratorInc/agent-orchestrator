@@ -58,15 +58,19 @@ type DelegateTaskOutcome struct {
 	Session        *domain.Session
 }
 
-// PrepareTask starts the reversible worktree-only half of task creation.
-func (s *Service) PrepareTask(ctx context.Context, projectID domain.ProjectID) (string, error) {
+// PrepareTask prepares a workspace or lists the base files when creation waits for admission.
+func (s *Service) PrepareTask(ctx context.Context, projectID domain.ProjectID) (string, WorkspaceFilePaths, error) {
 	s.noteTaskSpawnActivity()
 	project, err := s.requireProject(ctx, projectID)
 	if err != nil {
-		return "", err
+		return "", WorkspaceFilePaths{}, err
+	}
+	if s.deferTaskWorkspace {
+		files, err := s.taskBaseFiles(ctx, project)
+		return "", files, err
 	}
 	token, err := s.manager.PrepareTaskWorkspace(ctx, project)
-	return string(token), err
+	return string(token), WorkspaceFilePaths{}, err
 }
 
 // CancelTaskPreparation releases an unclaimed speculative worktree. Unknown or

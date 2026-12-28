@@ -128,7 +128,7 @@ type SessionService interface {
 	SetAutoReview(ctx context.Context, id domain.SessionID, enabled bool) (domain.Session, error)
 	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
 	DelegateTask(ctx context.Context, in sessionsvc.DelegateTaskInput) (sessionsvc.DelegateTaskOutcome, error)
-	PrepareTask(ctx context.Context, projectID domain.ProjectID) (string, error)
+	PrepareTask(ctx context.Context, projectID domain.ProjectID) (string, sessionsvc.WorkspaceFilePaths, error)
 	CancelTaskPreparation(ctx context.Context, token string) error
 	SetTaskAgent(ctx context.Context, token string, in *sessionsvc.DelegateTaskInput)
 	ListPRListing(ctx context.Context, id domain.SessionID) (sessionsvc.PRListing, error)
@@ -3158,12 +3158,12 @@ func (c *SessionsController) prepareTask(w http.ResponseWriter, r *http.Request)
 		apispec.NotImplemented(w, r, "POST", "/api/v1/projects/{id}/tasks/prepare")
 		return
 	}
-	token, err := c.Svc.PrepareTask(r.Context(), projectID(r))
+	token, files, err := c.Svc.PrepareTask(r.Context(), projectID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusAccepted, PrepareTaskResponse{OK: true, TaskPreparation: token})
+	envelope.WriteJSON(w, http.StatusAccepted, PrepareTaskResponse{OK: true, TaskPreparation: token, FilePaths: files.Paths, FilePathsTruncated: files.Truncated})
 }
 
 // setTaskAgent answers before the agent has started: the send does not depend on it.

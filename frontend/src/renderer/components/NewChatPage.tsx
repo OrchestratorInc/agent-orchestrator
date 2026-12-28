@@ -196,9 +196,6 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	}, []);
 	// Bumped when a saved launch is resolved, so the page re-reads it.
 	const [, setLaunchRevision] = useState(0);
-	// "@" files and attachments go through the prepared worktree's session, which
-	// becomes the task's session on send. Until it is ready, and in Scratchpad, which
-	// has none, attachments stay in the composer and are uploaded with the task.
 	const preparedId = task.preparedSessionId || undefined;
 	const workspaceFiles = useQuery({
 		queryKey: ["new-chat-files", hostKey, preparedId ?? ""],
@@ -241,6 +238,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			? t("newTask.cloudAttachmentsUnsupported", { defaultValue: "File attachments are not supported for cloud tasks yet." })
 			: t("newTask.cloudProjectNoFiles", { defaultValue: "Files can't start a task in this Cloud project yet. Remove them to continue." })
 		: undefined;
+	const fileSuggestions = preparedId ? workspaceFiles.data : task.baseFiles;
 	const workspaceReady = Boolean(preparedId && workspaceFiles.data);
 	// Files staged into one project's worktree do not exist in another's.
 	const attachmentsProject = useRef(projectId);
@@ -755,9 +753,9 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				attachmentsRefusal={pendingLaunch ? undefined : attachmentsRefusal}
 				onHeldAttachmentsChange={onHeldAttachmentsChange}
 				onStageAttachments={workspaceReady ? stagePrepared : undefined}
-				filePaths={workspaceFiles.data?.paths}
+				filePaths={fileSuggestions?.paths}
 				filePathsCaseInsensitive={caseInsensitiveFilePaths}
-				filePathsTruncated={workspaceFiles.data?.truncated}
+				filePathsTruncated={fileSuggestions?.truncated}
 				filePathsLoading={workspaceFiles.isLoading}
 				skills={skills}
 				emptyComposerPlaceholder={task.isCloudProject ? t("chat.welcome.cloudPlaceholder") : undefined}
