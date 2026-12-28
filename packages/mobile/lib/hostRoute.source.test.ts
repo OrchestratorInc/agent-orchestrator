@@ -101,7 +101,7 @@ describe("retained-stack host routes", () => {
 	// not yet swiped to) checks when it first loads, not when it mounted.
 	it("checks a picture, a strip tile, a player and a document peek when they first load", () => {
 		const poster = source("./ArtifactPoster.tsx");
-		expectBefore(poster, "const wanted = reached && thumbnail && failedUri !== thumbnail.uri ? thumbnail : undefined;", "const picture = useVerifiedFor(backend, sourceKey(wanted)) ? wanted : undefined;");
+		expectBefore(poster, "JSON.stringify([attempt?.id, sourceKey(thumbnail)])", "const picture = useVerifiedFor(backend, request) ? thumbnail : undefined;");
 		const artifact = source("../app/artifact/[sessionId].tsx");
 		const strip = between(artifact, "function StripPreview(", "function PagerTitle(");
 		expectBefore(strip, "backend.imageSource(sessionId, artifact.path, artifact.updatedAt)", "const picture = useVerifiedFor(backend, sourceKey(wanted)) ? wanted : undefined;");
