@@ -853,7 +853,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		: undefined;
 	const fallbackSession = !projectId || workspaceSessionQuery.data?.workspaceId === projectId
 		? workspaceSessionQuery.data : undefined;
-	const scopedFallback = linkScope === "cloud" || (routedWorkspace && fallbackSession && Boolean(fallbackSession.cloud) !== isCloudRoute)
+	// useWorkspaceSession can return a Cloud result even without a listed project.
+	const scopedFallback = linkScope === "cloud"
+		|| (linkScope === "local" && fallbackSession?.cloud)
+		|| (routedWorkspace && fallbackSession && Boolean(fallbackSession.cloud) !== isCloudRoute)
 		? undefined : fallbackSession;
 	// What a host showed last stays until a read replaces it, also across a failed
 	// read or a reconnect; only a host that refuses this device takes it away.
