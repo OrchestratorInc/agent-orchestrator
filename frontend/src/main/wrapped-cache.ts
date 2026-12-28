@@ -6,7 +6,7 @@ import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import type { WrappedStats } from "../shared/wrapped";
 import type { WrappedSnapshot, WrappedTally } from "./wrapped-stats";
 
-type Saved = { version: 2; db: string; year: number; at: number; stats: WrappedStats | null; tally: WrappedTally | null };
+type Saved = { version: 3; db: string; year: number; at: number; stats: WrappedStats | null; tally: WrappedTally | null };
 
 export function wrappedDatabasePath(env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): string {
 	return env.AO_WRAPPED_DB?.trim() || path.join(home, ".ao", "data", "ao.db");
@@ -35,7 +35,7 @@ export function createWrappedStatsCache(options: {
 	const load = () => loading ??= readFile(file, "utf8").then((text) => {
 		const parsed = JSON.parse(text) as Partial<Saved> | null;
 		const record = (value: unknown) => value === null || (typeof value === "object" && !Array.isArray(value));
-		if (!saved && parsed?.version === 2 && parsed.db === db && parsed.year === year && Number.isFinite(parsed.at) && record(parsed.stats) && record(parsed.tally)) saved = parsed as Saved;
+		if (!saved && parsed?.version === 3 && parsed.db === db && parsed.year === year && Number.isFinite(parsed.at) && record(parsed.stats) && record(parsed.tally)) saved = parsed as Saved;
 	}).catch(() => undefined);
 
 	const read = (tally: WrappedTally | null) => new Promise<WrappedSnapshot>((resolve, reject) => {
@@ -60,7 +60,7 @@ export function createWrappedStatsCache(options: {
 		await load();
 		const startedAt = now();
 		const snapshot = await read(saved?.tally ?? null);
-		const next: Saved = { version: 2, db, year, at: startedAt, ...snapshot };
+		const next: Saved = { version: 3, db, year, at: startedAt, ...snapshot };
 		saved = next;
 		await persist(next).catch((error: unknown) => console.warn("[wrapped] could not save stats", error));
 		return next;

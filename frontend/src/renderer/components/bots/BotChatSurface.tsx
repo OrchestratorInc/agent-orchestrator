@@ -133,8 +133,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	// still out or failed says nothing, so a restarting bot still shows its start.
 	// One made in the New orchestrator pop-up writes its own hello, so nothing stands
 	// in for the row: it shows the start until that hello arrives. In Orchestrator Cloud
-	// only one in Orchestrator V2 does.
-	const greetsItself = Boolean(setupRecord?.done && setupRecord.page && (!home?.cloud || home.cloud.orchestratorV2));
+	// only one in Orchestrator V2 does, and none on a host whose daemon predates that hello.
+	const greetsItself = Boolean(setupRecord?.done && setupRecord.page && !setupRecord.quiet && (!home?.cloud || home.cloud.orchestratorV2));
 	const timelineStart = useMemo(() => {
 		if (setupActive && setupRecord) return <BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />;
 		if (greetsItself || !setupRecord?.done) return undefined;
@@ -150,9 +150,12 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	const startFailed = noHomeFailed || homeMissing || home?.provisionState === "failed" || home?.isTerminated === true ||
 		Boolean(home?.cloud && ((home.cloud.desiredState ?? "running") !== "running" || ["failed", "unavailable"].includes(cloudStartupProblem(home)?.phase ?? "")));
 	const settingUp = Boolean(setupRecord?.starting) && greetsItself && !readOnly && !startFailed;
-	const finishSettingUp = useCallback(() => {
-		if (setupRecord?.starting) setSetupRecord({ ...setupRecord, starting: false });
+	const finishSettingUp = useCallback((quiet = Boolean(setupRecord?.quiet)) => {
+		if (!setupRecord || (!setupRecord.starting && Boolean(setupRecord.quiet) === quiet)) return;
+		setSetupRecord({ ...setupRecord, starting: false, quiet });
 	}, [setupRecord, setSetupRecord]);
+	// Until someone writes, a hello that comes late takes the stand-in's place.
+	const awaitsHello = settingUp || Boolean(setupRecord?.page && !readOnly && !writtenTo);
 	// The chat is not drawn while its history is read, and that read may never answer.
 	const [historyWaitedOut, setHistoryWaitedOut] = useState<string>();
 	const awaitingHistory = settingUp && historyHold !== "none";
@@ -219,7 +222,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 										home={home}
 										assistantMessageTimes={lastMessage.data?.assistantMessageTimes}
 										hideStartup={covered ? "all" : hideStartup}
-										onSetUp={settingUp ? finishSettingUp : undefined}
+										onSetUp={awaitsHello ? finishSettingUp : undefined}
 										setupActive={setupActive}
 										{...(inspector.enabled ? inspector.chat : {})}
 										timelineStart={timelineStart}

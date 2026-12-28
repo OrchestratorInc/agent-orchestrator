@@ -318,6 +318,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PR_OPERATION_FAILED":                 {},
 	"PROJECT_MOVE_UNAVAILABLE":            {},
 	"PR_PREVIEW_FETCH_FAILED":             {},
+	"PR_SUBSCRIPTIONS_UNAVAILABLE":        {},
 	"PUSH_REGISTER":                       {},
 	"PUSH_UNREGISTER":                     {},
 	"REMOTE_HOST_ACCOUNT_TOKEN":           {},

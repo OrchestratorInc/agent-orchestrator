@@ -203,6 +203,7 @@ type AppSetting struct {
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
+	BackgroundCI                      bool
 }
 
 type Automation struct {
@@ -825,6 +826,25 @@ type PRReviewThread struct {
 	SemanticHash string
 	UpdatedAt    time.Time
 	Side         string
+}
+
+type PRSubscription struct {
+	ID           string
+	SessionID    string
+	PRURL        string
+	PRNumber     int64
+	EventsJson   string
+	Note         string
+	HeadSha      string
+	BaselineJson string
+	Status       string
+	DeliveryID   string
+	DeliveryHead string
+	DeliveryCI   string
+	FiredEvent   string
+	FiredSummary string
+	CreatedAt    time.Time
+	ClosedAt     sql.NullTime
 }
 
 type PRURLAlias struct {

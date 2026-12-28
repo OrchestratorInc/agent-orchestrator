@@ -1,3 +1,6 @@
+/** Wrapped 2026 leaves the sidebar when February starts. */
+export const wrappedInSeason = (now = new Date()) => now < new Date(2027, 1, 1);
+
 export type WrappedSession = {
 	d: number;
 	h: number;
@@ -9,9 +12,17 @@ export type WrappedSession = {
 	ask: number;
 	pk: 0 | 1;
 	art: number;
-	w: 0;
+	/** Where it ran: 0 this computer, 1 another of the person's machines, 2 Orchestrator Cloud. */
+	w: 0 | 1 | 2;
 	/** The person started it themselves, rather than an orchestrator or a schedule. */
 	u?: 0 | 1;
+};
+
+export type WrappedLinks = {
+	/** By URL: merged, opened, "old" when opened in another year and not seen merged, or "" for one that never counts. */
+	prs: [url: string, state: "" | "m" | "o" | "old"][];
+	/** Sessions counted here that continue elsewhere, as "machine or organization/session", and how many artifacts went with them. */
+	moved: [session: string, artifacts: number][];
 };
 
 export type WrappedStats = {
@@ -44,4 +55,13 @@ export type WrappedStats = {
 	/** The day question counting began, when that is after the first session. */
 	asked_since?: string | null;
 	per_session: WrappedSession[];
+	/** What tells this computer's pull requests and sessions apart from the same ones listed elsewhere. Never put in the page. */
+	links?: WrappedLinks;
+	/** Pull requests from this computer's sessions; the counts above then cover every machine. */
+	prs_local?: number;
+	/** Sessions that ran somewhere other than this computer. */
+	remote_sessions?: number;
+	machines?: { kind: "machine" | "cloud"; sessions: number }[];
+	/** Another machine or Orchestrator Cloud could not be read, so its sessions may be missing. */
+	unreached?: boolean;
 };

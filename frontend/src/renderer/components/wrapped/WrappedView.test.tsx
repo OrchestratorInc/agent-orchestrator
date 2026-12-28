@@ -5,6 +5,7 @@ import type { WrappedStats } from "../../../shared/wrapped";
 import { aoBridge } from "../../lib/bridge";
 import WrappedView from "./WrappedView";
 
+vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: false, loading: false, baseUrl: "", userId: "" }) }));
 vi.mock("../PageTopbar", () => ({ PageTopbar: () => null, PageTopbarTitle: () => null }));
 
 const stats = vi.fn<() => Promise<WrappedStats | null>>();
@@ -36,10 +37,11 @@ it("offers a retry when the database can't be read", async () => {
 });
 
 it("fills the page without letting a model name break out of the script", async () => {
-	stats.mockResolvedValue({ year: 2026, models: [{ id: "</script><b>" }] } as unknown as WrappedStats);
+	stats.mockResolvedValue({ year: 2026, models: [{ id: "</script><b>" }], links: { prs: [["https://github.com/a/b/pull/1", "m"]], moved: [] } } as unknown as WrappedStats);
 	show();
 	const page = (await screen.findByTitle("Wrapped 2026")).getAttribute("srcdoc") ?? "";
 	expect(page).toContain('"year":2026');
 	expect(page).not.toContain("</script><b>");
+	expect(page).not.toContain("github.com/a/b");
 	expect(page).not.toContain("/*DATA*/null");
 });
