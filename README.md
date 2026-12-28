@@ -41,7 +41,7 @@ Local workers run on your computer without a Cloud account. If you want workers 
 
 ## Quickstart
 
-Start one local worker and review its first diff. You’ll need Git 2.25 or newer and a local clone with `README.md` on the default branch.
+Start one local worker and review its first diff. You’ll need Git 2.25 or newer. Choose a local clone where the worker’s base branch (usually the remote’s default branch) already contains `README.md`.
 
 1. **[Download the desktop app](https://orchestrator.inc/download/)** for macOS, Windows, or Linux, then install and open Orchestrator. The app starts the local daemon, so you don’t need the `ao` CLI.
 2. **Connect a coding agent.** Install and sign in to a [supported agent](#supported-agents) such as Claude Code or Codex under **Harnesses** during setup or in **Settings → Agents**. For GitHub projects, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`.
