@@ -122,34 +122,36 @@ function PullRequestClaimants({ url, claimantsOf }: { url: string; claimantsOf: 
 	return (
 		<div className="mt-1 flex min-w-0 flex-col border-t border-border pt-2" data-pr-preview-sessions="">
 			<span className="pb-1 text-caption leading-4 text-passive">{t("shell.sessions")}</span>
-			{sessions.map((session) => {
-				const cloud = Boolean(session.cloud);
-				const hostLabel = session.hostId && !cloud ? (labelForHost(session.hostId) ?? session.hostId) : undefined;
-				return (
-					<Pressable
-						aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
-						className={cn("-mx-1.5 flex h-7 min-w-0 items-center rounded-lg pr-1.5 text-sm text-foreground", NAV_ROW_HIGHLIGHT_HOST_CLASS)}
-						data-pr-preview-session={sessionUiKey(session.id, session.hostId)}
-						key={sessionUiKey(session.id, session.hostId)}
-						onClick={() => {
-							if (!focusShownSessionPane(session)) navigateToSession(session.workspaceId, session.id, session.hostId);
-						}}
-					>
-						<NavRowHighlight />
-						<SessionStatusDot indicator={getSessionRowIndicator(session)} session={session} />
-						<span className="relative z-1 flex min-w-0 flex-1 items-center gap-1.5">
-							<span className="min-w-0 flex-1 truncate">{session.title}</span>
-							{hostLabel ? (
-								<Badge className="min-w-0 max-w-1/2 shrink justify-start" size="sm" variant="outline">
-									<span className="truncate">{hostLabel}</span>
-								</Badge>
-							) : null}
-							{cloud ? <CloudMark /> : null}
-							<AgentAvatar className="size-icon-sm! shrink-0" decorative provider={session.provider} />
-						</span>
-					</Pressable>
-				);
-			})}
+			<div className="-mx-1.5 flex max-h-52 min-w-0 flex-col overflow-y-auto overscroll-contain px-1.5">
+				{sessions.map((session) => {
+					const cloud = Boolean(session.cloud);
+					const hostLabel = session.hostId && !cloud ? (labelForHost(session.hostId) ?? session.hostId) : undefined;
+					return (
+						<Pressable
+							aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
+							className={cn("-mx-1.5 flex h-7 min-w-0 shrink-0 items-center rounded-lg pr-1.5 text-sm text-foreground", NAV_ROW_HIGHLIGHT_HOST_CLASS)}
+							data-pr-preview-session={sessionUiKey(session.id, session.hostId)}
+							key={sessionUiKey(session.id, session.hostId)}
+							onClick={() => {
+								if (!focusShownSessionPane(session)) navigateToSession(session.workspaceId, session.id, session.hostId);
+							}}
+						>
+							<NavRowHighlight />
+							<SessionStatusDot indicator={getSessionRowIndicator(session)} session={session} />
+							<span className="relative z-1 flex min-w-0 flex-1 items-center gap-1.5">
+								<span className="min-w-0 flex-1 truncate">{session.title}</span>
+								{hostLabel ? (
+									<Badge className="min-w-0 max-w-1/2 shrink justify-start" size="sm" variant="outline">
+										<span className="truncate">{hostLabel}</span>
+									</Badge>
+								) : null}
+								{cloud ? <CloudMark /> : null}
+								<AgentAvatar className="size-icon-sm! shrink-0" decorative provider={session.provider} />
+							</span>
+						</Pressable>
+					);
+				})}
+			</div>
 		</div>
 	);
 }

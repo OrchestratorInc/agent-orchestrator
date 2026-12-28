@@ -5,11 +5,16 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { linkPreviewQueryKey } from "../../hooks/useLinkPreview";
 import { ChatPROwners, useChatPROwners, preloadPullRequestPreview, pullRequestPreviewQueryKey, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
+import { remoteProjectsQueryKey, remoteSessionsQueryKey } from "../../hooks/useWorkspaceQuery";
 import { queryClient } from "../../lib/query-client";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { pullRequestChipLabel } from "./PullRequestLink";
 
-const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
+const { getMock, connected } = vi.hoisted(() => ({ getMock: vi.fn(), connected: { hosts: [] as string[] } }));
+vi.mock("../../hooks/useHostConnection", async (importOriginal) => ({
+	...await importOriginal<typeof import("../../hooks/useHostConnection")>(),
+	useConnectedHosts: () => connected.hosts,
+}));
 vi.mock("../../lib/api-client", async (importOriginal) => ({
 	...await importOriginal<typeof import("../../lib/api-client")>(),
 	apiClient: { GET: getMock },
@@ -20,6 +25,7 @@ const PR = "https://github.com/acme/api/pull/12";
 afterEach(() => {
 	queryClient.clear();
 	getMock.mockReset();
+	connected.hosts = [];
 });
 
 function seed(url: string, preview: Partial<PullRequestPreview>) {
@@ -244,10 +250,12 @@ describe("pull request links in chat", () => {
 			{ id: "project", name: "api", path: "/api", sessions: [worker, { ...worker, id: "archived", title: "Archived task", isTerminated: true, status: "terminated" }] },
 			{ id: "elsewhere", name: "web", path: "/web", sessions: [
 				{ ...worker, id: "cloud-worker", workspaceId: "elsewhere", title: "Cloud task", cloud: { orgId: "org" } },
-				{ ...worker, id: "worker", workspaceId: "elsewhere", hostId: "studio", title: "Studio task" },
 				{ ...worker, id: "unrelated", title: "Unrelated task", prs: [{ ...fact, url: "https://github.com/acme/api/pull/13", number: 13 }] },
 			] },
 		]);
+		connected.hosts = ["studio"];
+		queryClient.setQueryData(remoteProjectsQueryKey("studio"), [{ id: "remote-project", name: "api", path: "/api" }]);
+		queryClient.setQueryData(remoteSessionsQueryKey("studio"), [{ id: "worker", projectId: "remote-project", displayName: "Studio task", harness: "codex", status: "working", updatedAt, prs: [fact] }]);
 		getMock.mockResolvedValue({ data: { prs: [summary] } });
 		render(<Chat sessions={[worker]} />, { wrapper: Wrapper });
 		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, open" }));
