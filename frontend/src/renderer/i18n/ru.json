@@ -4729,6 +4729,8 @@
 	"artifacts.locationRemote": "Удалённая машина",
 	"artifacts.hostLoadFailed": "Не удалось загрузить артефакты с {{host}}.",
 	"artifacts.hostLoadRetry": "Повторить",
+	"artifacts.localLoadFailed": "Не удалось загрузить артефакты с этого компьютера.",
+	"artifacts.cloudLoadFailed": "Не удалось загрузить ваши артефакты из облака.",
 	"artifacts.sharedLoadFailed": "Не удалось загрузить артефакты, которыми с вами поделились.",
 	"artifacts.empty.title": "Артефактов пока нет",
 	"artifacts.empty.description": "Страницы и документы, которые пишут ваши агенты, появятся здесь.",

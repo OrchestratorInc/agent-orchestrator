@@ -4667,6 +4667,8 @@
 	"artifacts.locationRemote": "リモートマシン",
 	"artifacts.hostLoadFailed": "{{host}} のアーティファクトを読み込めませんでした。",
 	"artifacts.hostLoadRetry": "再試行",
+	"artifacts.localLoadFailed": "このマシンのアーティファクトを読み込めませんでした。",
+	"artifacts.cloudLoadFailed": "クラウドのアーティファクトを読み込めませんでした。",
 	"artifacts.sharedLoadFailed": "共有されたアーティファクトを読み込めませんでした。",
 	"artifacts.empty.title": "成果物はまだありません",
 	"artifacts.empty.description": "エージェントが書いたページやドキュメントがここに表示されます。",

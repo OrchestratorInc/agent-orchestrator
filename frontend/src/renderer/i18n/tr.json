@@ -4532,6 +4532,8 @@
 	"artifacts.locationRemote": "Uzak makine",
 	"artifacts.hostLoadFailed": "{{host}} üzerindeki çıktılar yüklenemedi.",
 	"artifacts.hostLoadRetry": "Yeniden dene",
+	"artifacts.localLoadFailed": "Bu makinedeki çıktılar yüklenemedi.",
+	"artifacts.cloudLoadFailed": "Cloud çıktılarınız yüklenemedi.",
 	"artifacts.sharedLoadFailed": "Sizinle paylaşılan çıktılar yüklenemedi.",
 	"artifacts.empty.title": "Henüz çıktı yok",
 	"artifacts.empty.description": "Aracılarınızın yazdığı sayfalar ve belgeler burada görünür.",

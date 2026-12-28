@@ -26,7 +26,7 @@ import { fileMediaKind } from "../lib/file-media";
 import { officeKind } from "../lib/office-files";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink, MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
+import { artifactChangeError, savedArtifactKey, canChangeSessionArtifacts, findHostShareLink, MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { useHasChatSurface } from "../lib/chat-context-bus";
@@ -1065,9 +1065,16 @@ export function SessionArtifactsView({
 		setSelectedPath(artifact.path);
 	};
 	// Each file shown counts as an open, for the composer's and palette's Recently opened.
+	const openedKey = selected ? savedArtifactKey({ id: selected.id, sessionId: session.id, path: selected.path, hostId: hostId && hostId !== LOCAL_HOST ? hostId : undefined }) : undefined;
+	// One that drops out of a failed list and comes back was not opened again.
+	const recordedOpen = useRef<string | undefined>(undefined);
 	useEffect(() => {
-		if (selectedPath) recordArtifactOpened(artifactKey({ sessionId: session.id, path: selectedPath, hostId: hostId && hostId !== LOCAL_HOST ? hostId : undefined }));
-	}, [selectedPath, session.id, hostId]);
+		if (selectedPath === null) recordedOpen.current = undefined;
+		else if (openedKey && openedKey !== recordedOpen.current) {
+			recordedOpen.current = openedKey;
+			recordArtifactOpened(openedKey);
+		}
+	}, [openedKey, selectedPath]);
 	// Follow a requested file before it appears in the list too: the stream's
 	// ready event rereads files written before the view opened, and later file
 	// changes refresh the list so the pending path can resolve.

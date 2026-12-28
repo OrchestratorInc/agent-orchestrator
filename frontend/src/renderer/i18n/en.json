@@ -4622,6 +4622,8 @@
 	"artifacts.locationRemote": "Remote machine",
 	"artifacts.hostLoadFailed": "Couldn't load artifacts from {{host}}.",
 	"artifacts.hostLoadRetry": "Retry",
+	"artifacts.localLoadFailed": "Couldn't load artifacts from this machine.",
+	"artifacts.cloudLoadFailed": "Couldn't load your Cloud artifacts.",
 	"artifacts.sharedLoadFailed": "Couldn't load artifacts shared with you.",
 	"artifacts.empty.title": "No artifacts yet",
 	"artifacts.empty.description": "Pages and documents your agents write show up here.",

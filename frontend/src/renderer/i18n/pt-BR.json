@@ -4806,6 +4806,8 @@
 	"artifacts.locationRemote": "Máquina remota",
 	"artifacts.hostLoadFailed": "Não foi possível carregar os artefatos de {{host}}.",
 	"artifacts.hostLoadRetry": "Tentar novamente",
+	"artifacts.localLoadFailed": "Não foi possível carregar os artefatos deste computador.",
+	"artifacts.cloudLoadFailed": "Não foi possível carregar seus artefatos da nuvem.",
 	"artifacts.sharedLoadFailed": "Não foi possível carregar os artefatos compartilhados com você.",
 	"artifacts.empty.title": "Nenhum artefato ainda",
 	"artifacts.empty.description": "As páginas e os documentos que seus agentes escrevem aparecem aqui.",
