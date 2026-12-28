@@ -388,13 +388,13 @@ type CardPicks = { picked: readonly string[]; written: readonly string[] };
 
 function cardPicks(question: CardQuestion, content: Record<string, unknown> | undefined): CardPicks {
 	const value = content?.[question.name];
-	const values = Array.isArray(value) ? value : blank(value) ? [] : [value];
+	const values = Array.isArray(value) ? value : value === undefined ? [] : [value];
 	const property = { type: question.multi ? "array" : "string", oneOf: question.options.map((option) => ({ const: option.value, title: option.label })) };
 	const picked: string[] = [];
 	const written: string[] = [];
 	for (const item of values) {
 		if (typeof item === "string" && question.options.some((option) => option.value === item)) picked.push(item);
-		else written.push(answerText(property, item));
+		else if (!blank(item)) written.push(answerText(property, item));
 	}
 	const other = question.other ? content?.[question.other] : undefined;
 	if (typeof other === "string" && other.trim()) written.push(other.trim());
