@@ -214,6 +214,50 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 			t.Fatalf("TurnFromSubagent(%s) = %v, %v; want %v", id, got, err, want)
 		}
 	}
+	at = at.Add(time.Minute)
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", domain.ConversationMessage{
+		ID: "worker-msg", Text: "Here are the DB findings.", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1",
+	}, "turn-worker-msg", at); err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(time.Minute)
+	if _, err := s.AppendRetryUserMessage(ctx, conversation.ID, session.ID, "gen-1", domain.ConversationMessage{
+		ID: "worker-msg-retry", Text: "Here are the DB findings.", Origin: domain.MessageOriginAutomation,
+	}, "turn-worker-retry", "turn-worker-msg", at); err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(time.Minute)
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", domain.ConversationMessage{
+		ID: "remote-msg", Text: "Build done.", Origin: domain.MessageOriginAutomation, SenderHost: domain.SenderHost{HostID: "remote-1", SessionID: "worker-2"},
+	}, "turn-remote-msg", at); err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(time.Minute)
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", domain.ConversationMessage{
+		ID: "authored-worker", Text: "Run tests.", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1", AuthoredByUser: true,
+	}, "turn-authored-worker", at); err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(time.Minute)
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", domain.ConversationMessage{
+		ID: "cont-worker", Text: "Continue.", Origin: domain.MessageOriginAutomation, SenderSessionID: "worker-1", Continuation: true,
+	}, "turn-cont-worker", at); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{
+		"turn-worker-msg":      true,
+		"turn-worker-retry":    true,
+		"turn-remote-msg":      true,
+		"turn-sub":             false,
+		"turn-wake-6":          false,
+		"turn-wake-7":          false,
+		"turn-authored-worker": false,
+		"turn-cont-worker":     false,
+	} {
+		if got, err := s.TurnFromSessionMessage(ctx, id); err != nil || got != want {
+			t.Fatalf("TurnFromSessionMessage(%s) = %v, %v; want %v", id, got, err, want)
+		}
+	}
 	turn("8", domain.MessageOriginHuman, "[silent](https://x.dev) is documented.")
 	expect("a link that reads like a tag", "[silent](https://x.dev) is documented.")
 }

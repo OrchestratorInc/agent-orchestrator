@@ -209,6 +209,48 @@ func (s *Store) TurnFromSubagent(ctx context.Context, turnID string) (bool, erro
 	return from, nil
 }
 
+// TurnFromSessionMessage reports whether a turn was opened by another session's direct message.
+func (s *Store) TurnFromSessionMessage(ctx context.Context, turnID string) (bool, error) {
+	originID := turnID
+	for hops := 0; hops < maxRetryLineageHops; hops++ {
+		turn, err := s.TurnByID(ctx, originID)
+		if errors.Is(err, domain.ErrNoConversationTurn) {
+			if hops > 0 {
+				return false, nil
+			}
+			break
+		}
+		if err != nil {
+			return false, errors.Errorf("read turn %s: %w", originID, err)
+		}
+		if turn.RetryOfTurnID == "" {
+			break
+		}
+		if hops == maxRetryLineageHops-1 {
+			return false, nil
+		}
+		originID = turn.RetryOfTurnID
+	}
+	var origin string
+	var authoredByUser, continuation int
+	var senderSessionID, senderHostID string
+	err := s.readDB.QueryRowContext(ctx, `SELECT origin, authored_by_user, continuation, sender_session_id, sender_host_id
+		FROM conversation_messages
+		WHERE turn_id = ? AND role = 'user'
+		ORDER BY sequence ASC
+		LIMIT 1`, originID).Scan(&origin, &authoredByUser, &continuation, &senderSessionID, &senderHostID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("read lead message of turn %s: %w", originID, err)
+	}
+	return origin == string(domain.MessageOriginAutomation) &&
+		authoredByUser == 0 &&
+		continuation == 0 &&
+		(senderSessionID != "" || senderHostID != ""), nil
+}
+
 // OpenQuestionText is everything a turn's question cards the user has not answered say: questions, context and options.
 func (s *Store) OpenQuestionText(ctx context.Context, turnID string) (string, error) {
 	var text string
