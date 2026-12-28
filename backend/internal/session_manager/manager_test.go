@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/amp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
@@ -4518,6 +4519,39 @@ func TestSpawn_RuntimeFailureCleansAgentWorkspaceAfterDestroy(t *testing.T) {
 	}
 	if rec, present := st.sessions["mer-1"]; present {
 		t.Fatalf("seed row must be deleted after cleanup, got %+v", rec)
+	}
+}
+
+func TestWorkspaceCleanupRemovesCursorTrustAfterSwitchingAway(t *testing.T) {
+	data, workspace := t.TempDir(), t.TempDir()
+	plugin := cursor.New()
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	m := New(Deps{
+		Runtime: &fakeRuntime{}, Workspace: &fakeWorkspace{path: workspace}, Store: st,
+		Agents:    testAgentRegistry{domain.HarnessCodex: codex.New(), domain.HarnessCursor: plugin},
+		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: data,
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+	if err := plugin.InstallWorkspaceTrust(ctx, ports.WorkspaceHookConfig{SessionID: "mer-1", DataDir: data, WorkspacePath: workspace}); err != nil {
+		t.Fatalf("InstallWorkspaceTrust: %v", err)
+	}
+	markers := func() []string {
+		t.Helper()
+		found, err := filepath.Glob(filepath.Join(data, "cursor", "projects", "*", ".workspace-trusted"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+
+	m.cleanupAgentWorkspace(ctx, domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Harness: domain.HarnessCodex}, workspace)
+	if got := markers(); len(got) != 1 {
+		t.Fatalf("markers after another session's cleanup = %q, want mer-1's kept", got)
+	}
+	m.cleanupAgentWorkspace(ctx, domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessCodex}, workspace)
+	if got := markers(); len(got) != 0 {
+		t.Fatalf("markers after cleanup = %q, want none", got)
 	}
 }
 

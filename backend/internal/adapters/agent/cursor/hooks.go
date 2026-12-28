@@ -359,6 +359,20 @@ func (p *Plugin) CleanupWorkspace(ctx context.Context, cfg ports.WorkspaceHookCo
 	return nil
 }
 
+// CleanupRecordedTrust removes the trust recorded for a session that may have since switched to another agent.
+func (p *Plugin) CleanupRecordedTrust(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	statePath := cursorWorkspaceTrustStatePath(cfg)
+	if statePath == "" {
+		return nil
+	}
+	if _, err := os.Stat(statePath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return errors.Errorf("stat trust state %s: %w", statePath, err)
+	}
+	return p.CleanupWorkspace(ctx, cfg)
+}
+
 // AreHooksInstalled reports whether any AO Cursor hook is present in the
 // workspace-local hooks file. A missing file means none are installed.
 func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (bool, error) {
