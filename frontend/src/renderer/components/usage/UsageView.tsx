@@ -149,6 +149,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const cloudLimitsBody = cloudLimits.data === null ? (
 		// The control plane keeps accounts but doesn't report their limits.
 		<>
+			{staleError(cloudLimitsError)}
 			<div className="flex flex-col items-center gap-1 py-16 text-center">
 				<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
 				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
@@ -157,7 +158,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 		</>
 	) : cloudAccounts.data ? (
 		<>
-			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
+			{staleError(cloudLimitsError)}
 			<CloudUsageLimits accounts={cloudAccounts.data} limits={cloudLimits.data ?? []} now={now} />
 		</>
 	) : cloudAccounts.error ? (
