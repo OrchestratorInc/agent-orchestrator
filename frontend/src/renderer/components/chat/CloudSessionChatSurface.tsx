@@ -1918,7 +1918,14 @@ export function CloudSessionChatSurface({
 		if (recentPending && !olderInFlight) loadOlder(true);
 	}, [loadOlder, olderInFlight, recentPending]);
 	const onLoadOlder = useCallback(() => loadOlder(), [loadOlder]);
-	const canResumeCatalog = ready && identityConfirmed && !settingsLocked && !session.isTerminated && !modelsBlocked &&
+	const catalogQuery = useQuery({
+		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: cloud?.orgId ?? "", agent: session.provider, connection }),
+		enabled: allowFallback && (!modelsQuery.data || session.provider === "agy"),
+		refetchInterval: false,
+		refetchOnWindowFocus: false,
+	});
+	const accountCatalog = allowFallback && catalogQuery.data?.source !== "release" ? catalogQuery.data : undefined;
+	const canResumeCatalog = !accountCatalog?.models.length && !accountCatalog?.unavailableModels?.length && ready && identityConfirmed && !settingsLocked && !session.isTerminated && !modelsBlocked &&
 		bound?.validationState === "valid" && Boolean(bound.updatedAt) && (!bound.isDefault || allowFallback);
 	const resumeCatalog = useMemo(() => {
 		if (!canResumeCatalog || !modelsQuery.isPending) return;
@@ -1933,14 +1940,7 @@ export function CloudSessionChatSurface({
 			.map(({ id, displayName, description, providerId }) => ({ id, displayName, description, providerId, default: false }));
 		return models.length ? { models } : undefined;
 	}, [canResumeCatalog, modelsQuery.isPending, queryClient, modelScope]);
-	const catalogQuery = useQuery({
-		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: cloud?.orgId ?? "", agent: session.provider, connection }),
-		enabled: allowFallback && ((!modelsQuery.data && !resumeCatalog) || session.provider === "agy"),
-		refetchInterval: false,
-		refetchOnWindowFocus: false,
-	});
-	const fallbackCatalog: CloudCpChatModelsResponse | undefined = resumeCatalog ??
-		(allowFallback && catalogQuery.data?.source !== "release" ? catalogQuery.data : undefined);
+	const fallbackCatalog: CloudCpChatModelsResponse | undefined = resumeCatalog ?? accountCatalog;
 	// A turn sent without a pick runs the session's own model: the last one its
 	// messages were sent with, else the agent's default (lastChosenChatSettings).
 	// While the catalog stands in for the worker's list, the composer names that
@@ -2065,6 +2065,24 @@ export function CloudSessionChatSurface({
 		const agent = agentsRef.current.get(session.id);
 		if (agent) agent.modelCheck = { scope: modelScopeKey, model: selectedId, blockedReason: modelBlockedReason };
 	}, [session.id, modelScopeKey, selectedId, modelBlockedReason]);
+	const modelCheckError = () => new Error(appI18n.t("newTask.modelCheckUnavailable", { agent: agentLabel(session.provider) }));
+	const checkModel = (agent: typeof agentBefore) => {
+		const check = agent?.modelCheck;
+		if (check?.blockedReason) throw new Error(check.blockedReason);
+		if (agentsRef.current.get(session.id) !== agent || check?.scope !== modelScopeKey || check.model !== selectedId) {
+			throw modelCheckError();
+		}
+	};
+	const verifySavedModel = async (agent: typeof agentBefore) => {
+		checkModel(agent);
+		if (!cloud || !ownLogin || !agentAccounts) return;
+		const binding = await client.getSessionAgentAccount(cloud.orgId, session.id);
+		if (binding.agent !== session.provider || binding.accountId !== accountSwitch.bindingId || binding.boundAt !== accountSwitch.boundAt) {
+			void queryClient.invalidateQueries({ queryKey: cloudSessionAccountKey(baseUrl, userId, cloud.orgId, session.id, session.provider) });
+			throw modelCheckError();
+		}
+		checkModel(agent);
+	};
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
 		? (cloudCatalogModel(listedModels, settings.model ?? pendingModel) ?? listedModels.find((model) => model.default))
 		: undefined;
@@ -2360,6 +2378,7 @@ export function CloudSessionChatSurface({
 			// starts on the model and effort the switch named: the old agent's
 			// picks are not its.
 			const ownEpoch = leaseRef.current.epoch;
+			const agent = agentsRef.current.get(session.id);
 			const sent: CloudTurnSettings = shown && !afterSwitch && (!settingsLocked || unrecognised) ? await settingsToSend() : {};
 			// The lock may have lifted while the message waited.
 			const lock = settingsLockRef.current.key === settingsKey ? settingsLockRef.current : { settingsLocked, unrecognised };
@@ -2371,8 +2390,12 @@ export function CloudSessionChatSurface({
 			const picked = selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
 				? selectedSettings.approvalMode : undefined;
 			// The list may have been read again while the message waited.
-			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel, blockedReason: modelBlockedReason };
-			if (shown && !afterSwitch && listed.blockedReason) throw new Error(listed.blockedReason);
+			const stillShown = shown && settingsRef.current.key === settingsKey;
+			const listed = stillShown ? listedModelsRef.current : { models: listedModels, pendingModel };
+			if (shown && !afterSwitch) {
+				if (!stillShown) await verifySavedModel(agent);
+				else if (listedModelsRef.current.blockedReason) throw new Error(listedModelsRef.current.blockedReason);
+			}
 			const turnModel = cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
 			const mode = !shown ? undefined : selectedSettings.executionMode === "plan"
@@ -2887,21 +2910,14 @@ export function CloudSessionChatSurface({
 		mutationFn: async ({ turnId, pick, settings }: { turnId: string; pick?: PendingAgentSwitch; settings?: CloudTurnSettings; on?: string }) => {
 			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
 			const agent = agentsRef.current.get(session.id);
-			const checkModel = () => {
-				const check = agent?.modelCheck;
-				if (check?.blockedReason) throw new Error(check.blockedReason);
-				if (agentsRef.current.get(session.id) !== agent || check?.scope !== modelScopeKey || check.model !== selectedId) {
-					throw new Error(appI18n.t("newTask.modelCheckUnavailable", { agent: agentLabel(session.provider) }));
-				}
-			};
-			if (!pick) checkModel();
+			if (!pick) checkModel(agent);
 			if (pick) {
 				await startPickedSwitch(pick);
 				await cloudSwitch.finished(pick.harness);
 			} else if (settings) {
 				// The control plane runs the turn on the model it has for the session, which an earlier save may not have reached.
 				await shareSettings.mutateAsync(settings);
-				checkModel();
+				await verifySavedModel(agent);
 			}
 			return client.resumeSessionAgentUsageLimit(cloud.orgId, session.id, turnId);
 		},
@@ -3312,7 +3328,7 @@ export function CloudSessionChatSurface({
 		configOptions,
 	}), [cloud?.orgId, configOptions, filesQuery.data?.paths, session.provider, session.workspaceId]);
 	const sideChats = useIndependentSideChats(
-		session.id, models, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
+		session.id, resumeCatalog ? [] : models, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
 		(annotation) => {
 			onSelectChat?.();
 			navigateToMessage({ ...annotation, id: crypto.randomUUID() });

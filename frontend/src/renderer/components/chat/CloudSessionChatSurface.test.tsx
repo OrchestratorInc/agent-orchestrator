@@ -22,6 +22,7 @@ import type { WorkspaceSession } from "../../types/workspace";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { withCloudSends } from "../../lib/cloud-sent-messages";
 import { sessionUiKey } from "../../lib/hosts";
+import * as sideChats from "./IndependentSideChats";
 import { SENT_OUTSIDE_TRANSCRIPT } from "./ChatWorkspace";
 import { orchestratorTellText } from "../../types/conversation";
 import { orchestratorModeMarker } from "../../types/conversation";
@@ -398,6 +399,8 @@ describe("CloudSessionChatSurface", () => {
 			});
 
 			it.each([true, false])("keeps only the same login's verified worker choices through resume (default %s)", async (isDefault) => {
+				const side = vi.spyOn(sideChats, "useIndependentSideChats");
+				onTestFinished(() => { side.mockRestore(); });
 				const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 				const account = { id: "a-1", agent: "codex", validationState: "valid", updatedAt: session.updatedAt, isDefault };
 				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [account] });
@@ -419,15 +422,41 @@ describe("CloudSessionChatSurface", () => {
 				rerender(view("2", false));
 				expect(chat().models.map((m: ChatModel) => m.id)).toEqual(["verified"]);
 				expect(chat().models[0].default).toBe(false);
+				expect(side.mock.lastCall?.[1]).toEqual([]);
 				expect(cloudMocks.listChatModels).toHaveBeenCalledOnce();
 				rerender(view("2", true));
 				expect(chat().models[0]?.id).toBe("verified");
 				await act(async () => next.resolve({ models: [{ id: "fresh", displayName: "Fresh" }] }));
 				await waitFor(() => expect(chat().models[0]?.id).toBe("fresh"));
 				expect(cloudMocks.listChatModels).toHaveBeenCalledTimes(2);
+				expect(side.mock.lastCall?.[1]?.[0]?.id).toBe("fresh");
 				rerender(view("3", false));
 				expect(chat().models).toEqual([]);
 				expect(chat().agentSwitch.modelsPending).toBe(true);
+			});
+
+			it("keeps the capabilities of a matching default catalog when the worker restarts", async () => {
+				const account = { id: "a-1", agent: "codex", validationState: "valid", updatedAt: session.updatedAt, isDefault: true };
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [account] });
+				cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [{ ...account, provider: "codex", label: "default" }] });
+				const model = { id: "chosen", displayName: "Chosen", supportsFast: true, approvalModes: ["accept-edits"] };
+				localStorage.setItem("cloud-chat-settings:org-1:session-1:codex", JSON.stringify({ model: model.id, fastMode: true, approvalMode: "auto", approvalModeChosen: true }));
+				cloudLive.current!.chatSettings = { model: model.id, fastMode: true, approvalMode: "auto" };
+				cloudMocks.listChatModels.mockResolvedValue({ accountListed: true, sessionOnlyMarked: true, models: [model] });
+				cloudMocks.listUserAgentModels.mockResolvedValue({ source: "worker", models: [model] });
+				const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				const view = (connected: boolean) => <QueryClientProvider client={client}>
+					<CloudSessionChatSurface session={{ ...cloudSession, cloud: { ...cloudSession.cloud, permissionMode: "trusted" },
+						terminalGeneration: connected ? "1" : "2", runtimeConnected: connected }} />
+				</QueryClientProvider>;
+				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+				const { rerender } = render(view(true));
+				await waitFor(() => expect(chat()?.models?.[0]?.id).toBe(model.id));
+				await waitFor(() => expect(cloudMocks.listUserProviderConnections).toHaveBeenCalled());
+				act(() => { client.setQueryData(["cloud-agent-models", cloudSetup.baseUrl, "user-1", "org-1", "codex", account.id, account.updatedAt], { source: "worker", models: [model] }); });
+				rerender(view(false));
+				await act(async () => { await chat().onSend("continue", [], "resume"); });
+				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ model: model.id, fastMode: true, approvalMode: "accept-edits" });
 			});
 
 			it("waits for the worker instead of borrowing choices from a shared session or another credential", async () => {
@@ -1075,6 +1104,37 @@ describe("CloudSessionChatSurface", () => {
 				expect(chat().snapshot.settings.model).toBe("claude-opus-5-6");
 			}
 			if (navigate) expect(cloudMocks.resumeSessionAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "turn-1");
+			else expect(cloudMocks.resumeSessionAgentUsageLimit).not.toHaveBeenCalled();
+		});
+
+		it.each(["changed", "rebound", "unchanged", "failed"])("rechecks the offscreen binding after saving before Resume (%s)", async (result) => {
+			cloudSetup.agentAccounts = true;
+			const binding = { agent: "claude-code", accountId: "a-1", boundAt: session.updatedAt };
+			cloudMocks.getSessionAgentAccount.mockReset().mockResolvedValue(binding);
+			cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [{ id: "a-1", agent: binding.agent, validationState: "valid" }] });
+			const model = "claude-fable-5-2";
+			localStorage.setItem("cloud-chat-settings:org-1:session-1:claude-code", JSON.stringify({ model }));
+			cloudLive.current!.chatSettings = { model };
+			const saved = Promise.withResolvers<object>();
+			cloudMocks.setSessionChatSettings.mockReturnValueOnce(saved.promise);
+			const view = await renderHeld();
+			await waitFor(() => expect(chat().models.length).toBeGreaterThan(1));
+			let resumed!: Promise<unknown>;
+			act(() => { resumed = chat().retryControl.retry("turn-1"); });
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledOnce());
+			view.show({ ...held("claude-code"), id: "session-2" });
+			await waitFor(() => expect(chat().models.length).toBeGreaterThan(1));
+			const read = cloudMocks.getSessionAgentAccount.mockClear();
+			if (result === "failed") read.mockRejectedValueOnce(new Error("offline"));
+			if (result === "changed") read.mockResolvedValueOnce({ ...binding, accountId: "a-2" });
+			if (result === "rebound") read.mockResolvedValueOnce({ ...binding, boundAt: "2026-09-23T00:00:00Z" });
+			await act(async () => {
+				saved.resolve({});
+				if (result === "unchanged") await resumed;
+				else await expect(resumed).rejects.toThrow();
+			});
+			expect(read.mock.calls.map(([org, id]) => [org, id])).toEqual([["org-1", session.id]]);
+			if (result === "unchanged") expect(cloudMocks.resumeSessionAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "turn-1");
 			else expect(cloudMocks.resumeSessionAgentUsageLimit).not.toHaveBeenCalled();
 		});
 
@@ -5138,6 +5198,32 @@ describe("CloudSessionChatSurface", () => {
 			await open(live({ approvalMode: "default" }));
 			expect(shown()).toBe("default");
 			expect(cloudMocks.setSessionChatSettings).not.toHaveBeenCalled();
+		});
+
+		it.each([true, false])("retains the original model check after navigation during the permission wait (rejected %s)", async (rejected) => {
+			keep({ model: "chosen", approvalMode: "default" });
+			const list = Promise.withResolvers<unknown>();
+			cloudMocks.listChatModels.mockReturnValueOnce(list.promise);
+			const view = await open();
+			vi.useFakeTimers();
+			onTestFinished(() => { vi.useRealTimers(); });
+			let sent!: Promise<unknown>;
+			await act(async () => {
+				sent = chat().onSend("go", [], "waiting");
+				await vi.advanceTimersByTimeAsync(0);
+				list.resolve({ models: [{ id: rejected ? "other" : "chosen", displayName: "Current" }] });
+				await vi.advanceTimersByTimeAsync(10);
+			});
+			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+			if (rejected) expect(chat().commandError).toContain("chosen");
+			await view.show(undefined, "claude-code", "session-2");
+			await act(async () => {
+				const done = rejected ? expect(sent).rejects.toThrow("chosen") : sent;
+				await vi.advanceTimersByTimeAsync(100);
+				await done;
+			});
+			if (rejected) expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+			else expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ model: "chosen", approvalMode: "default" });
 		});
 
 		it("holds a message sent before the live settings loaded until they have", async () => {
