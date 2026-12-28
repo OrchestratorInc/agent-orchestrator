@@ -1678,6 +1678,18 @@ describe("messages an outside tool relayed", () => {
 		expect(older!.closest("[data-find-message-id]")).toBeNull();
 	});
 
+	it("draws a spawn brief whose orchestrator is not listed as an unlinked orchestrator row, never as its person's", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "## Task\nFix the build"), origin: "human", authorName: "Ada", senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Juniper" },
+			reply("t1", 2, "On it."),
+		], vi.fn(), [], "worker");
+
+		const row = screen.getByTestId("agent-message");
+		expect(row).toHaveTextContent("Orchestrator");
+		expect(row).not.toHaveTextContent("Ada");
+		expect(within(row).queryByRole("link")).toBeNull();
+	});
+
 	it("leaves a named AO Cloud automation to its own row", () => {
 		renderOrchestrator([{ ...automation("t1", 1, ask), senderLabel: "Orchestrator", senderDisplayName: "Orchestrator" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
 

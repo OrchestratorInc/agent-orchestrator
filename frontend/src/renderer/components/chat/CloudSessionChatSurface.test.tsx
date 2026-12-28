@@ -2137,6 +2137,20 @@ describe("CloudSessionChatSurface", () => {
 		expect(item?.kind === "message" ? item.editAvailable : undefined).toBeUndefined();
 	});
 
+	it("lets nobody edit a queued spawn brief, and credits an edit of one to its person", () => {
+		const brief = {
+			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",
+			payload: { text: "## Task\nFix the build", turnId: "turn-b", authorUserId: "user-1", senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Juniper" },
+		} as CloudCpClientEvent;
+		expect(ownMessageTurns([brief], "user-1").has("turn-b")).toBe(false);
+		const edited = toSnapshot(session, [brief, {
+			sessionId: session.id, sequence: 2, type: "chat.user_message_edited", createdAt: "2026-11-13T09:01:00Z",
+			payload: { turnId: "turn-b", messageSequence: 1, text: "my own words" },
+		} as CloudCpClientEvent]).items.find((entry) => entry.kind === "message");
+		expect(edited).toMatchObject({ text: "my own words", origin: "human" });
+		expect(edited?.kind === "message" && isOpeningBrief(edited)).toBe(false);
+	});
+
 	it("names the automation behind an AO Cloud run's opening prompt", () => {
 		const item = toSnapshot(session, [{
 			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",

@@ -620,14 +620,16 @@ function eventTurnID(event: CloudCpClientEvent): string | undefined {
 /**
  * The turns of the messages this viewer sent: the ones a queued edit
  * (editQueuedMessage) may change, which the control plane allows only their
- * author. A message an orchestrator or automation sent has no author.
+ * author. A message an orchestrator or automation sent has no author, and
+ * an orchestrator's spawn brief (which names its sender) is not theirs.
  */
 export function ownMessageTurns(events: readonly CloudCpClientEvent[] | undefined, viewerUserId: string | undefined): Set<string> {
 	const turns = new Set<string>();
 	if (!viewerUserId) return turns;
 	for (const event of events ?? []) {
 		const turnID = eventTurnID(event);
-		if (event.type === "chat.user_message" && turnID && eventPayload(event).authorUserId === viewerUserId) turns.add(turnID);
+		const payload = eventPayload(event);
+		if (event.type === "chat.user_message" && turnID && payload.authorUserId === viewerUserId && !payload.senderSessionId) turns.add(turnID);
 	}
 	return turns;
 }
@@ -1615,6 +1617,9 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				// not the thread its card showed.
 				delete edited.fromAside;
 				delete edited.continuation;
+				delete edited.senderSessionId;
+				delete edited.senderProjectId;
+				delete edited.senderDisplayName;
 				if (attachments.length > 0) edited.cloudAttachments = attachments;
 				else delete edited.cloudAttachments;
 				edited.revision += 1;
