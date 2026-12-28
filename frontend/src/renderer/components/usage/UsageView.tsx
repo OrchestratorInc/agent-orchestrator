@@ -58,6 +58,7 @@ const PERIODS = [
 type ReadingTimes = Map<string, string | undefined>;
 type LimitSnapshot = {
 	owner: string;
+	orgId?: string;
 	viewId: string;
 	generation: number;
 	accountsKnown: boolean;
@@ -84,6 +85,7 @@ function useLimitRefresh(
 	refresh: () => Promise<unknown>,
 	accountsKnown: boolean,
 	readingTimes: () => ReadingTimes,
+	orgId?: string,
 ) {
 	const client = useQueryClient();
 	const viewId = useId();
@@ -108,11 +110,11 @@ function useLimitRefresh(
 			}
 		},
 	});
-	// Only a confirmed result replaces an earlier failure. Pending and
-	// abandoned retries leave the last outcome intact across a remount.
+	// The vendor request is shared across organizations for a given user.
+	// Only a confirmed outcome in this org replaces its earlier warning.
 	const settled = useMutationState<MutationState<boolean, Error, LimitSnapshot>>({
 		filters: { mutationKey, exact: true },
-	}).findLast((state) => state.error || state.data === true);
+	}).findLast((state) => state.variables?.orgId === orgId && (state.error || state.data === true));
 	const snapshot = settled?.variables;
 	// Respect the observer reset on a sign-in change within the same view.
 	const active = snapshot?.owner === owner && (snapshot.viewId !== viewId || mutation.variables?.owner === owner);
@@ -123,12 +125,13 @@ function useLimitRefresh(
 		// Once recovered, adding another unread account must not revive this
 		// error. Retire only this page's attempts through the recovered one.
 		const cache = client.getMutationCache();
-		const attempts = cache.findAll({ mutationKey, exact: true });
+		const attempts = cache.findAll({ mutationKey, exact: true })
+			.filter((attempt) => (attempt.state.variables as LimitSnapshot | undefined)?.orgId === orgId);
 		const index = attempts.findIndex((attempt) => attempt.state.variables === snapshot);
 		for (const attempt of attempts.slice(0, index + 1)) cache.remove(attempt);
-	}, [client, mutationKey, recovered, snapshot]);
+	}, [client, mutationKey, orgId, recovered, snapshot]);
 	return {
-		start: () => mutation.mutate({ owner, viewId, generation: generation.current, accountsKnown, times: readingTimes() }),
+		start: () => mutation.mutate({ owner, orgId, viewId, generation: generation.current, accountsKnown, times: readingTimes() }),
 		pending: mutation.variables?.owner === owner && mutation.isPending,
 		error: failure && !recovered ? failure : null,
 	};
@@ -197,8 +200,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 		}
 		return times;
 	});
-	// Keep the page's warning and pending state with the requesting org.
-	const cloudRefreshKey = [...cloudAgentAccountLimitsQueryKey(baseUrl, userId), org?.id];
+	const cloudRefreshKey = cloudAgentAccountLimitsQueryKey(baseUrl, userId);
 	const cloudRefresh = useLimitRefresh(cloudRefreshKey, cloudActions.refreshLimits, cloudAccounts.data !== undefined, () => {
 		const readings = new Map(cloudLimits.data?.map((reading) => [reading.accountId, reading.observedAt]));
 		// Accounts may reload independently after a failed refresh. Keep cached
@@ -212,7 +214,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 			}
 		}
 		return times;
-	});
+	}, org?.id);
 	const billingFetching = useIsFetching({ queryKey: cloudBillingQueryKey });
 	const dailyFetching = useIsFetching({ queryKey: cloudDailyUsageQueryKey });
 	const limitRefresh = isCloud ? cloudRefresh : localRefresh;
@@ -334,7 +336,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 							) : null}
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} loading={refreshing} onClick={refresh}>
+									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} disabled={cloudLimitsView && !org?.id} loading={refreshing} onClick={refresh}>
 										<RefreshCw aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</TooltipTrigger>

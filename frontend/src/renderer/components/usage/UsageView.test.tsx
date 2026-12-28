@@ -40,7 +40,7 @@ vi.mock("../../hooks/useUsageReport", () => ({
 		return { data: undefined, isLoading: false, isFetching: false, error: null, isPlaceholderData: false, refetch: mocks.reportRefetch };
 	},
 }));
-vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: mocks.orgId } }) }));
+vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: mocks.orgId ? { id: mocks.orgId } : undefined }) }));
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ baseUrl: mocks.baseUrl, userId: mocks.userId }) }));
 vi.mock("../../hooks/useAgentAccounts", async (original) => ({
 	...await original<typeof import("../../hooks/useAgentAccounts")>(),
@@ -600,7 +600,11 @@ describe("UsageView", () => {
 		expect(useUiStore.getState().globalToasts).toEqual([]);
 	});
 
-	it.each(["local", "cloud"] as const)("keeps an earlier %s warning when a retry is abandoned on unmount", async (initialScope) => {
+	it.each([
+		["local", "completed"],
+		["local", "abandoned"],
+		["cloud", "abandoned"],
+	] as const)("handles a %s retry that was %s after unmount", async (initialScope, outcome) => {
 		const user = userEvent.setup();
 		const client = new QueryClient();
 		mocks.cloudAvailable = true;
@@ -609,7 +613,7 @@ describe("UsageView", () => {
 		mocks.localAccounts = [{ id: "work", provider: "codex", signedIn: true, limits: { fetchedAt: at } }];
 		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json" }];
 		mocks.cloudLimits = [{ accountId: "work", observedAt: at }];
-		const retry = Promise.withResolvers<void>();
+		const retry = Promise.withResolvers<unknown[] | undefined>();
 		const action = initialScope === "local" ? mocks.localRefresh : mocks.cloudRefreshLimits;
 		action.mockRejectedValueOnce(new Error("Vendor unavailable")).mockReturnValueOnce(retry.promise);
 		const first = renderView({ initialScope }, client);
@@ -619,8 +623,9 @@ describe("UsageView", () => {
 		await click("Refresh");
 		expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
 		first.unmount();
-		// The action returns normally after discarding the late response.
-		retry.resolve();
+		// A completed Local write returns the accounts. A discarded response
+		// resolves without a result.
+		retry.resolve(outcome === "completed" ? mocks.localAccounts : undefined);
 		await waitFor(() => expect(client.isMutating()).toBe(0));
 		if (initialScope === "cloud") {
 			mocks.orgId = "other";
@@ -636,6 +641,11 @@ describe("UsageView", () => {
 		if (initialScope === "local") {
 			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 			await click("Local");
+		}
+		if (outcome === "completed") {
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+			expect(action).toHaveBeenCalledTimes(2);
+			return;
 		}
 		expect(screen.getByRole("alert")).toHaveTextContent("Vendor unavailable");
 		await click("Refresh");
@@ -713,7 +723,55 @@ describe("UsageView", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
-	it.each(["userId", "orgId", "baseUrl"] as const)("discards Cloud errors and pending state when %s changes without unmounting", async (field) => {
+	it("waits for the Cloud organization without blocking Local or Spend", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.orgId = "";
+		renderView({ initialScope: "cloud" });
+		const refresh = screen.getByRole("button", { name: "Refresh" });
+		const click = (name: string) => user.click(screen.getByRole("button", { name }));
+		expect(refresh).toBeDisabled();
+		await user.click(refresh);
+		expect(mocks.cloudRefreshLimits).not.toHaveBeenCalled();
+		await click("Spend");
+		expect(refresh).toBeEnabled();
+		await click("Local");
+		await click("Limits");
+		expect(refresh).toBeEnabled();
+		mocks.orgId = "team";
+		await click("Cloud");
+		expect(refresh).toBeEnabled();
+		await user.click(refresh);
+		expect(mocks.cloudRefreshLimits).toHaveBeenCalledTimes(1);
+	});
+
+	it("prevents overlapping Cloud reads across organizations while keeping failures separate", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		const read = Promise.withResolvers<void>();
+		mocks.cloudRefreshLimits.mockReturnValueOnce(read.promise);
+		renderView({ initialScope: "cloud" });
+		const refresh = screen.getByRole("button", { name: "Refresh" });
+		const changeOrg = async (orgId: string) => {
+			await user.click(screen.getByRole("button", { name: "Spend" }));
+			mocks.orgId = orgId;
+			await user.click(screen.getByRole("button", { name: "Limits" }));
+		};
+		await user.click(refresh);
+		await changeOrg("other");
+		expect(refresh).toBeDisabled();
+		await user.click(refresh);
+		expect(mocks.cloudRefreshLimits).toHaveBeenCalledTimes(1);
+		await act(async () => read.reject(new Error("Team refresh failed")));
+		await waitFor(() => expect(refresh).toBeEnabled());
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		await changeOrg("team");
+		expect(screen.getByRole("alert")).toHaveTextContent("Team refresh failed");
+		await user.click(refresh);
+		await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+	});
+
+	it.each(["userId", "baseUrl"] as const)("discards Cloud errors and pending state when %s changes without unmounting", async (field) => {
 		mocks.cloudAvailable = true;
 		const user = userEvent.setup();
 		const previous = Promise.withResolvers<void>();
