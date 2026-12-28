@@ -1,10 +1,10 @@
 import { hashKey, notifyManager, type QueryCacheNotifyEvent, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { aoBridge } from "./bridge";
-import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
+import { eventStreamBaseUrl, getApiBaseUrl, getApiDaemonStatus, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { agentAccountsQueryKeyFor, refreshAccountQueries } from "./account-queries";
-import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { directSessionQueryOptions, patchWorkspaceSession, workspaceQueryKey, workspaceReadWaitingForStream } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionFoldersQueryKey } from "../hooks/useSessionFolders";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -31,11 +31,7 @@ export type EventTransport = {
 };
 
 const INVALIDATE_WINDOW_MS = 150;
-// A session_updated that carries only the session id comes from usage
-// bookkeeping (rarely an agent switch, cleanup fact or reported PR) and cannot
-// say whether the board changed. During long agent runs these arrive faster than
-// the window above and refetched the whole workspace every window for hours
-// (#6763), so they refresh it at most once per this interval.
+const SESSION_ROW_LIMIT = 3;
 const ID_ONLY_WORKSPACE_REFRESH_MS = 5_000;
 // The daemon writes a heartbeat frame every 10 s (backend/internal/httpd/events.go).
 // A stream that goes this long without any frame has stopped delivering, whatever
@@ -173,11 +169,14 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// refreshed by their own events. A fresh stream starts at the newest event,
 			// so a lifecycle refresh must cover whatever changed in the gap.
 			let allEventScopedCachesInvalidationPending = false;
-			// An id-only update waits here until the workspace is a full
-			// ID_ONLY_WORKSPACE_REFRESH_MS old; any workspace refresh covers it.
-			let idOnlyWorkspaceRefreshPending = false;
+			const pendingRows = new Set<string>();
+			const rowReads = new Map<string, { dirty: boolean }>();
+			let rowTimer: ReturnType<typeof setTimeout> | undefined;
+			let workspaceRevision = 0;
+			let listFallbackPending = false;
+			let summariesPending = false;
 			let idOnlyWorkspaceTimer: ReturnType<typeof setTimeout> | undefined;
-			let lastWorkspaceRefreshAt = Number.NEGATIVE_INFINITY;
+			let lastSummaryRefreshAt = Number.NEGATIVE_INFINITY;
 			let retryTimer: ReturnType<typeof setTimeout> | undefined;
 			let source: EventSource | undefined;
 			let sourceBaseUrl: string | undefined;
@@ -498,7 +497,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				refreshOpenRemoteChats(hostId);
 			};
 			// An id-only session update refreshes the host's lists at most once per
-			// ID_ONLY_WORKSPACE_REFRESH_MS, as it does for the local daemon.
+			// ID_ONLY_WORKSPACE_REFRESH_MS.
 			const refreshRemoteForIdOnlyUpdate = (hostId: string, connection: RemoteConnection) => {
 				const wait = connection.lastRefreshAt + ID_ONLY_WORKSPACE_REFRESH_MS - Date.now();
 				if (wait <= 0) {
@@ -750,12 +749,21 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						invalidate(sessionFoldersQueryKey());
 						sessionFoldersInvalidationPending = false;
 					}
-					if (workspaceInvalidationPending) {
-						invalidate(workspaceQueryKey);
+					if (workspaceInvalidationPending || summariesPending) {
+						if (workspaceInvalidationPending) {
+							pendingRows.clear();
+							if (rowTimer !== undefined) clearTimeout(rowTimer);
+							rowTimer = undefined;
+							for (const read of rowReads.values()) read.dirty = false;
+							invalidate(workspaceQueryKey);
+						}
 						invalidate(sessionUsageQueryRoot);
 						workspaceInvalidationPending = false;
-						lastWorkspaceRefreshAt = Date.now();
-						idOnlyWorkspaceRefreshPending = false;
+						summariesPending = false;
+						listFallbackPending = false;
+						if (idOnlyWorkspaceTimer !== undefined) clearTimeout(idOnlyWorkspaceTimer);
+						idOnlyWorkspaceTimer = undefined;
+						lastSummaryRefreshAt = Date.now();
 						if (allPRSummariesInvalidationPending) {
 							invalidate(sessionScmSummaryQueryKey());
 							invalidate(keptArtifactsQueryKey);
@@ -829,29 +837,64 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					flushPending();
 				}, INVALIDATE_WINDOW_MS - sinceLastFlush);
 			};
-			// Marks the workspace for the next flush once it is a full interval
-			// old; until then a single timer waits for that moment.
-			const queueIdOnlyWorkspaceRefresh = () => {
-				idOnlyWorkspaceRefreshPending = true;
-				const wait = lastWorkspaceRefreshAt + ID_ONLY_WORKSPACE_REFRESH_MS - Date.now();
+			const queueIdOnlyWorkspaceRefresh = (needsList: boolean) => {
+				listFallbackPending ||= needsList;
+				const wait = lastSummaryRefreshAt + ID_ONLY_WORKSPACE_REFRESH_MS - Date.now();
 				if (wait <= 0) {
-					workspaceInvalidationPending = true;
+					workspaceInvalidationPending ||= listFallbackPending;
+					summariesPending = true;
+					scheduleFlush();
 					return;
 				}
-				if (idOnlyWorkspaceTimer !== undefined) return;
-				idOnlyWorkspaceTimer = setTimeout(() => {
+				idOnlyWorkspaceTimer ??= setTimeout(() => {
 					idOnlyWorkspaceTimer = undefined;
-					if (!idOnlyWorkspaceRefreshPending) return;
-					queueIdOnlyWorkspaceRefresh();
-					if (workspaceInvalidationPending) scheduleFlush();
+					queueIdOnlyWorkspaceRefresh(false);
 				}, wait);
+			};
+			const refreshRow = async (id: string) => {
+				const running = rowReads.get(id);
+				if (running) {
+					running.dirty = true;
+					return;
+				}
+				const read = { dirty: false };
+				rowReads.set(id, read);
+				const base = getApiBaseUrl();
+				const revision = workspaceRevision;
+				const current = () => !disposed && base === getApiBaseUrl() && revision === workspaceRevision;
+				try {
+					const list = queryClient.getQueryCache().find({ queryKey: workspaceQueryKey });
+					if (list?.state.fetchStatus === "fetching") await list.promise;
+					if (!current()) return;
+					read.dirty = false;
+					const row = await directSessionQueryOptions(queryClient, id).queryFn();
+					if (current() && (row?.id !== id || !patchWorkspaceSession(queryClient, row))) queueIdOnlyWorkspaceRefresh(true);
+				} catch {
+					if (current()) queueIdOnlyWorkspaceRefresh(true);
+				} finally {
+					rowReads.delete(id);
+					if (read.dirty && !disposed) void refreshRow(id);
+				}
+			};
+			const queueRow = (id: string) => {
+				pendingRows.add(id);
+				rowTimer ??= setTimeout(() => {
+					rowTimer = undefined;
+					if (workspaceInvalidationPending) return;
+					const needsList = pendingRows.size > SESSION_ROW_LIMIT || !queryClient.getQueryData(workspaceQueryKey);
+					if (!needsList) {
+						for (const sessionId of pendingRows) void refreshRow(sessionId);
+					}
+					pendingRows.clear();
+					queueIdOnlyWorkspaceRefresh(needsList);
+				}, INVALIDATE_WINDOW_MS);
 			};
 			const refreshWorkspaces = (event?: Event) => {
 				if (disposed) return;
 				let conversationOnly = false;
 				let modelCatalogOnly = false;
 				let reviewSurfaceOnly = false;
-				let idOnlySessionUpdate = false;
+				let rowId: string | undefined;
 				// The sessions whose PR summaries this event can change; none means all.
 				const prSummarySessions: string[] = [];
 				if (event === undefined || event.type === "session_created" || event.type === "session_deleted") backgroundMembershipInvalidationPending = true;
@@ -991,7 +1034,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							typeof payload?.interfaceTransitionId !== "string" &&
 							typeof payload?.shellTerminalHandleId !== "string"
 						) {
-							idOnlySessionUpdate = isIdOnlySessionUpdate(payload);
+							if (isIdOnlySessionUpdate(payload)) rowId = decoded.sessionId;
 							// What lets a starting chat leave "connecting" (sessionUpdateRefreshesChat); a pushed chat learns it from its frames.
 							if (!pushed && sessionUpdateRefreshesChat(payload, conversationControllerState(queryClient, decoded.sessionId))) {
 								pendingConversationSessions.add(decoded.sessionId);
@@ -1011,7 +1054,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				}
 				if (!conversationOnly && !modelCatalogOnly && !reviewSurfaceOnly) {
 					// Older daemons send only the session ID for both PR reports and usage updates.
-					if (idOnlySessionUpdate) queueIdOnlyWorkspaceRefresh();
+					if (rowId) queueRow(rowId);
+					else if (!event && workspaceReadWaitingForStream(queryClient)) summariesPending = true;
 					else workspaceInvalidationPending = true;
 					if (prSummarySessions.length === 0) allPRSummariesInvalidationPending = true;
 					for (const sessionId of prSummarySessions) pendingPRSummarySessions.add(sessionId);
@@ -1051,8 +1095,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					clearLiveChatDeltas(queryClient, cacheEvent.query.queryKey[1]);
 					return;
 				}
-				if (cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;
 				if (cacheEvent.query.queryHash !== workspaceQueryHash) return;
+				if (cacheEvent.type === "removed" || (cacheEvent.type === "updated" && cacheEvent.action.type === "fetch")) workspaceRevision++;
+				if (cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;
 				const previous = listed;
 				listed = listedWorkspaceIds(cacheEvent.query.state.data);
 				if (!previous || !listed) return;
@@ -1287,9 +1332,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// attached to a daemon it did not spawn. Only a real change (state, port or
 			// pid) can mean missed events; refreshing on each echo refetched every open
 			// conversation and the workspace list every 10 seconds.
-			let lastDaemonStatusKey: string | undefined;
+			const statusKey = (status: ReturnType<typeof getApiDaemonStatus>) => `${status?.state}:${status?.port ?? ""}:${status?.pid ?? ""}`;
+			let lastDaemonStatusKey = statusKey(getApiDaemonStatus());
 			const removeDaemonListener = aoBridge.daemon.onStatus((status) => {
-				const key = `${status?.state}:${status?.port ?? ""}:${status?.pid ?? ""}`;
+				const key = statusKey(status);
 				const changed = key !== lastDaemonStatusKey;
 				lastDaemonStatusKey = key;
 				// An echo also reopens a stream the browser closed without an error, which
@@ -1321,6 +1367,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				if (refreshTimer !== undefined) clearTimeout(refreshTimer);
 				if (conversationRefreshTimer !== undefined) clearTimeout(conversationRefreshTimer);
 				if (idOnlyWorkspaceTimer !== undefined) clearTimeout(idOnlyWorkspaceTimer);
+				if (rowTimer !== undefined) clearTimeout(rowTimer);
 				pendingConversationSessions.clear();
 				pendingTurnSettingsSessions.clear();
 				pendingReviewSessions.clear();

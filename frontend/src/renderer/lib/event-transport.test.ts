@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InfiniteQueryObserver, QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
+import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "../hooks/optimistic-session-kills";
+import { workspaceQueryKey, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import type { WorkspaceSummary } from "../types/workspace";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 
 const {
@@ -15,6 +18,7 @@ const {
 	baseUrlForHostMock,
 	subscribeConnectedHostsMock,
 	unsubscribeConnectedHostsMock,
+	localGetMock,
 	remoteGetMock,
 } = vi.hoisted(() => ({
 	onStatusMock: vi.fn(),
@@ -27,6 +31,7 @@ const {
 	baseUrlForHostMock: vi.fn((_hostId: string): string | undefined => undefined),
 	subscribeConnectedHostsMock: vi.fn(),
 	unsubscribeConnectedHostsMock: vi.fn(),
+	localGetMock: vi.fn(),
 	remoteGetMock: vi.fn(),
 }));
 
@@ -37,10 +42,12 @@ vi.mock("./bridge", () => ({
 }));
 
 vi.mock("./api-client", () => ({
+	apiClient: { GET: localGetMock },
 	apiErrorCode: () => undefined,
 	// Streams keep the daemon base URL here; api-client.test.ts covers the stream host.
 	eventStreamBaseUrl: (baseUrl: string) => baseUrl.replace(/\/+$/, ""),
 	getApiBaseUrl: getApiBaseUrlMock,
+	getApiDaemonStatus: () => ({ state: "stopped" }),
 	hasTrustedApiBaseUrl: hasTrustedApiBaseUrlMock,
 	subscribeApiBaseUrl: subscribeApiBaseUrlMock,
 }));
@@ -138,6 +145,7 @@ beforeEach(() => {
 	baseUrlForHostMock.mockReset().mockReturnValue(undefined);
 	subscribeConnectedHostsMock.mockReset().mockReturnValue(unsubscribeConnectedHostsMock);
 	unsubscribeConnectedHostsMock.mockReset();
+	localGetMock.mockReset();
 	remoteGetMock.mockReset().mockResolvedValue({ data: {
 		conversationId: "remote-conversation", sessionId: "same", mode: "chat", controller: "idle",
 		latestSequence: 0, messages: [], activities: [],
@@ -1344,7 +1352,94 @@ describe("id-only session updates", () => {
 		vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["workspaces"]').length;
 	afterEach(() => vi.useRealTimers());
 
-	it("refreshes the workspace at most once per interval for a stream of id-only updates", async () => {
+	it("shares the cold read with stream open and catches up on a reconnect", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		let version = 0;
+		localGetMock.mockImplementation(async (path: string) => path === "/api/v1/projects"
+			? { data: { projects: [{ id: "p", name: "Project" }] } }
+			: { data: { sessions: [{ id: "a", projectId: "p", displayName: String(++version), status: "working", activity: { state: "active" } }] } });
+		const observer = new QueryObserver(client, workspaceQueryOptions);
+		const unsubscribe = observer.subscribe(() => undefined);
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const confirmation = client.fetchQuery({ ...workspaceQueryOptions, staleTime: 0 });
+			expect(localGetMock).not.toHaveBeenCalled();
+			cdcSources()[0].onopen?.();
+			await confirmation;
+			await vi.advanceTimersByTimeAsync(500);
+			expect(observer.getCurrentResult().data?.[0].sessions[0].title).toBe("1");
+			cdcSources()[0].onopen?.();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(observer.getCurrentResult().data?.[0].sessions[0].title).toBe("2");
+		} finally {
+			unsubscribe();
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("patches three distinct rows in place, keeps a pending kill and falls back for four", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const initial = [{ id: "p", name: "Project", sessions: [{ id: "a" }, { id: "unchanged" }] }];
+		client.setQueryData(workspaceQueryKey, initial);
+		const listReadAt = client.getQueryState(workspaceQueryKey)?.dataUpdatedAt;
+		localGetMock.mockImplementation(async (_path, { params: { path: { sessionId: id } } }) => ({
+			data: { session: { id, projectId: "p", status: "working", activity: { state: "active" } } },
+		}));
+		const disconnect = createEventTransport(client).connect();
+		trackOptimisticSessionKill("b");
+		try {
+			for (const id of ["a", "b", "c", "a"]) idOnly(id);
+			await vi.advanceTimersByTimeAsync(200);
+			expect(localGetMock).toHaveBeenCalledTimes(3);
+			const rows = client.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.[0].sessions;
+			expect(rows).toMatchObject([{ id: "a", status: "working" }, { id: "unchanged" }, { id: "b", status: "terminated" }, { id: "c", status: "working" }]);
+			expect(client.getQueryState(workspaceQueryKey)?.isInvalidated).toBe(false);
+			expect(client.getQueryState(workspaceQueryKey)?.dataUpdatedAt).toBe(listReadAt);
+			for (const id of ["a", "b", "c", "d"]) idOnly(id);
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(localGetMock).toHaveBeenCalledTimes(3);
+			expect(client.getQueryState(workspaceQueryKey)?.isInvalidated).toBe(true);
+		} finally {
+			clearOptimisticSessionKill("b");
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("limits a slow row to one catch-up and discards a response superseded by a list", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const snapshot = (title: string) => [{ id: "p", name: "Project", sessions: [{ id: "a", title }] }];
+		client.setQueryData(workspaceQueryKey, snapshot("initial"));
+		let finish!: (title: string) => void;
+		localGetMock.mockImplementation(() => new Promise((resolve) => {
+			finish = (displayName) => resolve({ data: { session: { id: "a", projectId: "p", displayName, status: "working", activity: { state: "active" } } } });
+		}));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			for (let i = 0; i < 5; i++) {
+				idOnly("a");
+				await vi.advanceTimersByTimeAsync(200);
+			}
+			expect(localGetMock).toHaveBeenCalledTimes(1);
+			finish("first");
+			await vi.advanceTimersByTimeAsync(0);
+			expect(localGetMock).toHaveBeenCalledTimes(2);
+			await client.fetchQuery({ queryKey: workspaceQueryKey, queryFn: () => snapshot("newer") });
+			finish("obsolete");
+			await vi.advanceTimersByTimeAsync(500);
+			expect(client.getQueryData(workspaceQueryKey)).toEqual(snapshot("newer"));
+			expect(localGetMock).toHaveBeenCalledTimes(2);
+		} finally {
+			disconnect();
+			client.clear();
+		}
+	});
+
+	it("throttles the list fallback when the workspace cache is missing", async () => {
 		vi.useFakeTimers();
 		const client = fakeQueryClient();
 		const disconnect = createEventTransport(client).connect();
@@ -1353,7 +1448,6 @@ describe("id-only session updates", () => {
 			for (const sessionId of ["a", "b", "c"]) idOnly(sessionId);
 			await vi.advanceTimersByTimeAsync(100);
 		}
-		// The first update refreshes at once (t=0), then one refresh at 5 s and 10 s.
 		expect(workspaceRefreshes(client)).toBe(3);
 		// While the workspace waits, the editor handoff still refreshes at once.
 		idOnly("d");
@@ -1633,7 +1727,8 @@ describe("local chat tail refresh", () => {
 		let finishOlder: ((value: unknown) => void) | undefined;
 		let olderReads = 0;
 		let fullReads = 0;
-		remoteGetMock.mockReset().mockImplementation((_path: string, init: { params: { query: { afterSequence?: number; beforeSequence?: number } } }) => {
+		localGetMock.mockReset();
+	remoteGetMock.mockReset().mockImplementation((_path: string, init: { params: { query: { afterSequence?: number; beforeSequence?: number } } }) => {
 			const { afterSequence, beforeSequence } = init.params.query;
 			if (afterSequence) return new Promise((resolve) => { finishTail = resolve; });
 			if (beforeSequence) {
@@ -1678,7 +1773,8 @@ describe("local chat tail refresh", () => {
 
 	it("reads only an open chat's tail and refetches the whole chat only when the tail cannot be merged", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		remoteGetMock.mockReset().mockResolvedValueOnce(wholePage);
+		localGetMock.mockReset();
+	remoteGetMock.mockReset().mockResolvedValueOnce(wholePage);
 		const observer = new InfiniteQueryObserver(client, conversationQueryOptions("local-chat"));
 		const unsubscribe = observer.subscribe(() => undefined);
 		const disconnect = createEventTransport(client).connect();
