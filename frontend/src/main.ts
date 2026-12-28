@@ -2504,7 +2504,7 @@ function establishBrowserRuntimeLink(): void {
 					check: () => checkForUpdatesNow(path.dirname(rfp)),
 					download: () => downloadUpdateNow(),
 					status: getUpdateStatus,
-					install: quitAndInstallUpdate,
+					install: (version) => quitAndInstallUpdate(version, "remote"),
 				}, command.args ?? {});
 			}
 			const host = browserViewHost;
@@ -6216,7 +6216,10 @@ app.on("before-quit", (event) => {
 			// wait for it (up to 2 s) alongside the two daemon requests (up to
 			// 3 s each), while the daemon is still available and windows are hidden.
 			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
-			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
+			// A deliberate quit before the first shell frame also cancels a previous AppImage's retry.
+			const acknowledgeRelaunch = process.platform === "linux" && !isUpdateRestartRequested()
+				? detectPostUpdateRelaunch() : undefined;
+			agentQuitCleanupPromise = Promise.all([quitHeld, acknowledgeRelaunch, retireSideChatsOnQuit(), flushDaemonUsage()])
 				.then(() => shutdownDaemonForDesktopQuit())
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);
