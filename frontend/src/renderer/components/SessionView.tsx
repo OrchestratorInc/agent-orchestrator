@@ -1611,6 +1611,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const held = heldPaneDraftRisksRef.current.get(id);
 		return parseChatDraftBoundaryKinds([...getChatDraftBoundaries(id), ...(held ? held.split("+") : [])]) ?? [];
 	};
+	/** Moving a tab chat into a split mounts it anew, so an unsafe draft is asked about first. Says whether it asked. */
+	const askBeforeMovingTabChat = (id: string, proceed: () => void): boolean => {
+		const key = sessionPaneKey(id);
+		const boundaries = stripTabChats.some((chat) => chat.id === id) ? paneDraftRisks(key) : [];
+		if (boundaries.length === 0) return false;
+		setPaneDraftClose({ keys: [key], boundaries, next: (current) => current, proceed });
+		return true;
+	};
 	// An agent never discards a draft: closing that pane is left to the user.
 	const unsavedPaneDraft = (key: string) =>
 		new PaneCommandError("UNSAVED_DRAFT", `The chat in pane "${key}" has a draft that is not safely saved. Leave that pane for the user to close.`);
@@ -3053,6 +3061,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	splitNewTerminalRef.current = (side, anchorKey, paneRequestId, agent) => {
 		if (!session || isOrchestrator || !splitPanes) return undefined;
 		const anchor = anchorKey ?? (activeTabChat ? sessionPaneKey(activeTabChat.id) : splittableKeys.has(focusedPaneKey) ? focusedPaneKey : splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY);
+		if (!anchorKey && activeTabChat && askBeforeMovingTabChat(activeTabChat.id, () => void splitNewTerminalRef.current(side, anchor, paneRequestId, agent))) return undefined;
 		const shell = openShellTerminal.open({ projectId: session.workspaceId, sessionId, cloud: session.cloud, paneRequestId, agent });
 		if (!shell) return undefined;
 		const key = shell.handleId;
@@ -3089,7 +3098,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Puts another session's pane on `side` of `anchor`, as its menu's Open to
 	// the side does beside the focused pane and a dropped sidebar row does
 	// beside the pane it lands on.
-	const placeSessionPane = (id: string, anchor: string, side: SplitSide) => {
+	const placeSessionPane = (id: string, anchor: string, side: SplitSide, discardDraft = false): void => {
 		const key = sessionPaneKey(id);
 		// With no room that way it stacks the other way. With none either, the
 		// view stays as it is and a toast offers to open the session on its own.
@@ -3109,6 +3118,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			});
 			return;
 		}
+		if (!discardDraft && askBeforeMovingTabChat(id, () => placeSessionPane(id, anchor, side, true))) return;
 		// The pane is focused over the anchor, or over the selection a focused session pane sits on.
 		const under = sessionPaneId(anchor) ? selectedTabKey : anchor;
 		if (under !== selectedTabKey) selectTab(under);
@@ -3202,10 +3212,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [markRead, watchedReadMarks]);
 	openInSplitRef.current = {
 		terminal: (side, agent) => {
+			const asks = Boolean(splitPanes && activeTabChat && paneDraftRisks(sessionPaneKey(activeTabChat.id)).length > 0);
 			beginTerminalTypeAhead();
 			const opened = Boolean(splitNewTerminalRef.current(side, undefined, undefined, agent));
 			cancelUnboundTerminalTypeAhead();
-			return opened;
+			return opened || asks;
 		},
 		session: (picked, side) => {
 			if (!canShowSessionPane(picked.id)) return false;
@@ -3363,6 +3374,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				if (!sessionPaneFits(anchor, tab, side)) {
 					throw new PaneCommandError("NO_ROOM", `A pane there would be under ${MIN_PANE_PX}px. Close or remove a pane, or split the other way (--side).`);
 				}
+				if (tabChatsById.has(id) && paneDraftRisks(tab).length > 0) throw unsavedPaneDraft(tab);
 				const [departing] = departingUnsafePanes(splitSessionPaneBeside(groups, anchor, tab, side));
 				if (departing) throw unsavedPaneDraft(departing);
 				const under = sessionPaneId(anchor) ? selectedTabKey : anchor;

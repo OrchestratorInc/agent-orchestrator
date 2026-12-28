@@ -255,7 +255,7 @@ func (s *Service) WorkspaceWatchPaths(ctx context.Context, id domain.SessionID) 
 	}
 	paths := []string{rec.Metadata.WorkspacePath}
 	seen := map[string]struct{}{filepath.Clean(rec.Metadata.WorkspacePath): {}}
-	rows, err := s.store.ListSessionWorktrees(ctx, id)
+	rows, err := s.store.ListSessionWorktrees(ctx, rec.ID)
 	if err != nil {
 		return nil, errors.Errorf("list workspace project rows: %w", err)
 	}

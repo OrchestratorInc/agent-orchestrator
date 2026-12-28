@@ -48,8 +48,11 @@ func (s *Service) computeWorkspaceManifest(ctx context.Context, id domain.Sessio
 		}), nil
 	case domain.ProjectKindWorkspace:
 		manifest, err := s.workspaceProjectManifest(ctx, rec, project)
+		if err != nil {
+			return WorkspaceManifest{}, err
+		}
 		manifest.SessionID = id
-		return manifest, err
+		return finalizeWorkspaceManifest(manifest), nil
 	default:
 		prs, err := s.workspaceComparePRs(ctx, rec.ID)
 		if err != nil {
@@ -59,8 +62,11 @@ func (s *Service) computeWorkspaceManifest(ctx context.Context, id domain.Sessio
 			return resolveWorkspaceCompare(rctx, rec.Metadata.WorkspacePath, rec.Metadata.DiffBaseSHA, rec.Metadata.DiffBaseRef, defaultBranchForProject(project, projectOK), prs)
 		}
 		manifest, err := s.gitWorkspaceManifest(ctx, rec.ID, rec.Metadata.WorkspacePath, "", nil, resolve, true)
+		if err != nil {
+			return WorkspaceManifest{}, err
+		}
 		manifest.SessionID = id
-		return manifest, err
+		return finalizeWorkspaceManifest(manifest), nil
 	}
 }
 

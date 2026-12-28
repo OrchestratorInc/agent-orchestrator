@@ -38,6 +38,7 @@ export function useTabChats(parent: WorkspaceSession | undefined, hostId: string
 		await queryClient.cancelQueries({ queryKey });
 		queryClient.setQueryData<SessionView[]>(queryKey, (current = []) =>
 			current.some((session) => session.id === created.session.id) ? current : [...current, created.session]);
+		void queryClient.invalidateQueries({ queryKey });
 		return created.session.id;
 	}, [hostId, parentSessionId, queryClient]);
 
