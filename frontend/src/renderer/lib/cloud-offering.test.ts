@@ -213,6 +213,7 @@ describe("cachedCloudBillingMode", () => {
 		client.setQueryData(cloudBillingSummaryKey("https://cp", "u-2", "o1"), billing({}));
 		client.setQueryData(cloudBillingSummaryKey("https://cp", "u-1", "o2"), billing({}));
 		expect(mode()).toBeUndefined();
+		expect(cachedCloudBillingMode(client, "https://cp", "u-1", undefined)).toBeUndefined();
 		client.setQueryData(cloudBillingSummaryKey("https://cp", "u-1", "o1"), billing({ exempt: true }));
 		client.setQueryData([...cloudMeQueryKey, "https://old", "u-1"], { user, organizations: [org("o1")], offering: offering({}) });
 		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-2"], { user, organizations: [org("o1")], offering: offering({}) });

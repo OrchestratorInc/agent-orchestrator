@@ -88,8 +88,10 @@ describe("handlePlanRefusal", () => {
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 	});
 
-	it("opens Upgrade for a plan refusal and records where it came from", () => {
+	it("opens Upgrade from the signed-in user's offering while the org is loading and records the source", () => {
+		queryClient.setQueryData([...cloudMeQueryKey, "https://cp.test", "old-user"], { offering: { billingMode: "contract" } });
 		seedBillingMode("self_serve");
+		queryClient.removeQueries({ queryKey: ["cloud-org"] });
 		handlePlanRefusal("PLAN_REQUIRED", { method: "POST", path: "/orgs/org-1/sessions" }, now);
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 		expect(takeUpgradeSource(now)).toBe("plan_refusal");

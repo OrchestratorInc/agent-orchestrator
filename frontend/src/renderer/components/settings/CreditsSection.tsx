@@ -63,7 +63,7 @@ export function CreditsSection({ orgId, summary, canChangeOverflow = true, onChe
 			return true;
 		} catch (cause) {
 			setError(creditsErrorText(cause, t));
-			if (cause instanceof CloudCpError && cause.code === "CREDITS_DISABLED") void queryClient.invalidateQueries({ queryKey: billingKey });
+			if (cause instanceof CloudCpError && cause.code === "CREDITS_DISABLED") void invalidateOrgBilling(queryClient, baseUrl, orgId);
 			return false;
 		} finally {
 			setSaving(false);

@@ -327,8 +327,9 @@ export function cachedCloudBillingMode(
 	userId: string | undefined,
 	orgId: string | undefined,
 ): CloudCpBillingMode | undefined {
-	if (!baseUrl || !userId || !orgId) return undefined;
+	if (!baseUrl || !userId) return undefined;
 	const me = queryClient.getQueryData<CloudCpMeResponse>([...cloudMeQueryKey, baseUrl, userId]);
+	if (!orgId) return resolveCloudOffering(me)?.billingMode;
 	if (me && (!me.organizations?.length || me.organizations.some((org) => org.id === orgId))) {
 		const mode = resolveCloudOffering(me, undefined, false, orgId)?.billingMode;
 		if (mode) return mode;

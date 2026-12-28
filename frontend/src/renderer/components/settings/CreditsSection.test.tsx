@@ -198,22 +198,46 @@ describe("CreditsSection", () => {
 
 	it("turns overflow off immediately and marks only the same org's other cached summaries stale", async () => {
 		const credits = { enabled: true, balance: 40, balanceMinutes: 2400, pendingMinutes: 0, overflowEnabled: true, low: false, topUp: offer };
-		mocks.client.getBilling.mockResolvedValue(withCredits(credits));
+		const refresh = Promise.withResolvers<CloudCpBillingSummary>();
+		mocks.client.getBilling.mockResolvedValueOnce(withCredits(credits)).mockReturnValueOnce(refresh.promise);
 		mocks.client.setCreditOverflow.mockResolvedValue({ enabled: false });
 		const client = new QueryClient();
+		const current = cloudBillingSummaryKey("https://cp.test", "user-1", "org-1");
 		const peer = cloudBillingSummaryKey("https://cp.test", "user-2", "org-1");
 		const otherServer = cloudBillingSummaryKey("https://other.test", "user-2", "org-1");
 		const otherOrg = cloudBillingSummaryKey("https://cp.test", "user-2", "org-2");
 		const cached = withCredits(credits, { plan: "pro", limits: pro });
 		for (const key of [peer, otherServer, otherOrg]) client.setQueryData(key, cached);
 		renderSection(client);
-		fireEvent.click(await screen.findByRole("switch", { name: "Use credits past my plan's limits" }));
+		const toggle = await screen.findByRole("switch", { name: "Use credits past my plan's limits" });
+		expect(toggle).toBeChecked();
+		fireEvent.click(toggle);
 		await waitFor(() => expect(mocks.client.setCreditOverflow).toHaveBeenCalledWith("org-1", false));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		await waitFor(() => expect(client.getQueryState(peer)?.isInvalidated).toBe(true));
+		expect(client.getQueryState(current)?.fetchStatus).toBe("fetching");
+		expect(client.getQueryData(current)).toMatchObject({ credits: { overflowEnabled: false } });
+		await waitFor(() => expect(toggle).not.toBeChecked());
 		expect(client.getQueryData(peer)).toBe(cached);
 		expect(client.getQueryState(otherServer)?.isInvalidated).toBe(false);
 		expect(client.getQueryState(otherOrg)?.isInvalidated).toBe(false);
+		refresh.resolve(withCredits({ ...credits, overflowEnabled: false }));
+		await waitFor(() => expect(client.getQueryState(current)?.fetchStatus).toBe("idle"));
+		expect(toggle).not.toBeChecked();
+	});
+
+	it("refreshes the org's cached summaries when the server has disabled credits", async () => {
+		const cached = withCredits({ enabled: true, balance: 40, balanceMinutes: 2400, pendingMinutes: 0, overflowEnabled: false, low: false });
+		mocks.client.getBilling.mockResolvedValueOnce(cached).mockResolvedValue(subscribed());
+		mocks.client.setCreditOverflow.mockRejectedValue(new CloudCpError("Credits disabled", { status: 404, code: "CREDITS_DISABLED" }));
+		const client = new QueryClient();
+		const peer = cloudBillingSummaryKey("https://cp.test", "user-2", "org-1");
+		client.setQueryData(peer, cached);
+		renderSection(client);
+		fireEvent.click(await screen.findByRole("switch", { name: "Use credits past my plan's limits" }));
+		await waitFor(() => expect(screen.queryByRole("switch", { name: "Use credits past my plan's limits" })).not.toBeInTheDocument());
+		expect(client.getQueryState(peer)?.isInvalidated).toBe(true);
+		expect(client.getQueryData(peer)).toBe(cached);
 	});
 
 	// Review 2026-12-05: with nothing to spend, running on credits starts nothing.
