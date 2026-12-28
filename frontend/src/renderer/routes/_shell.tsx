@@ -31,6 +31,7 @@ import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
 import { SidebarToastProvider } from "../components/SidebarToastSlot";
+import { CloudAccessPrompt } from "../components/CloudAccessPrompt";
 import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
@@ -48,6 +49,7 @@ import { SessionImportDialog } from "../components/SessionImportDialog";
 import { MoveSessionDialog } from "../components/MoveSessionDialog";
 import { NewOrchestratorDialog } from "../components/projectbots/NewOrchestratorOnboarding";
 import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSuggestionsHost";
+import { MoveSessionsDialog } from "../components/cloud-suggestions/MoveSessionsDialog";
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
@@ -246,6 +248,9 @@ function ShellLayoutWithSettings() {
 			{/* Outside ShellLayout, so links it holds survive every route and the
 			    startup loader that replaces the shell while the daemon restarts. */}
 			<SharedArtifactLinkHost />
+			{/* Outside ShellLayout, so a running move stays in its dialog while the daemon restarts. */}
+			<MoveSessionDialog />
+			<MoveSessionsDialog />
 		</SettingsProvider>
 	);
 }
@@ -736,6 +741,9 @@ function ShellLayout() {
 	// Counts a switch to another session and where it started (sidebar, tab, Cmd+K…).
 	useEffect(() => {
 		if (scopedSession?.id) uiUsage.sessionViewed(sessionUiKey(scopedSession.id, routeParams.hostId));
+	}, [routeParams.hostId, scopedSession?.id]);
+	useEffect(() => {
+		if (scopedSession?.id) useUiStore.setState({ lastOpenSessionKey: sessionUiKey(scopedSession.id, routeParams.hostId) });
 	}, [routeParams.hostId, scopedSession?.id]);
 	// Warms the New Task composer's model-catalog cache while the user is just
 	// looking at the project, so the picker never shows a loading flash the
@@ -1925,10 +1933,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<ArchiveOnMergeNotice />
 				{skipIntroScreens ? null : <FirstTaskFunnel />}
 				<ArchiveModalHost />
+				<CloudAccessPrompt />
 				<GlobalToast />
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
-				<MoveSessionDialog />
 				<NewOrchestratorDialog />
 				<CloudSuggestionsHost />
 				<LeaveShareDialog />

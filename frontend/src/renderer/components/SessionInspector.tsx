@@ -84,7 +84,7 @@ import { SessionPullRequestsList } from "./PullRequestsView";
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { activatePRTab, closePRTab, deactivatePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs } from "../lib/pr-tabs";
+import { activatePRTab, closePRTab, deactivatePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
 import { CopyButton } from "./chat/CopyButton";
 import type { SubagentEntry, SubagentState } from "./chat/subagent-team";
@@ -106,6 +106,8 @@ import {
 } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useSharedSelections } from "../hooks/useSharedSelections";
+import { SharedSelectionsContext } from "./SharedArtifactSelection";
 import { useCachedQueryData } from "../hooks/useCloudScriptRuns";
 import { cloudPRDetailsQueryKey, mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
 import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
@@ -156,6 +158,8 @@ import type { AgentInfo } from "../lib/agent-select-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { HoverCard, HoverCardContent, HoverCardTrigger, useHoverCardDismiss } from "./ui/hover-card";
+import { SessionPreviewCardAdapter } from "./SessionsBoardAdapters";
 import { appI18n } from "../i18n";
 import type { MessageKey } from "../i18n";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
@@ -445,6 +449,7 @@ export const SessionInspector = memo(function SessionInspector({
 	});
 	const computerUseEntries = computerUseTimeline.data ?? [];
 	const hasComputerUse = computerUseEntries.length > 0;
+	const shared = useSharedSelections(session?.cloud?.orgId, session?.id, Boolean(session?.cloud && session.isTerminated !== true));
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const filesHostId = sessionHostId(session, hostId);
 	const filesReady = useSessionFilesReady(session);
@@ -986,6 +991,17 @@ export const SessionInspector = memo(function SessionInspector({
 			id,
 			label: tabSession.title || tabSession.id,
 			statusDotClassName: getSessionStatusDotView(tabSession, t).className,
+			wrap: (tab) => (
+				<SessionTabPreview
+					onOpenPR={(url, section) => {
+						openPR(sessionUiKey(tabSession.id, tabSession.hostId), url, section);
+						openSessionTabPage(tabSession);
+					}}
+					session={tabSession}
+				>
+					{tab}
+				</SessionTabPreview>
+			),
 			trailingAction: (
 				<Pressable
 					aria-label={openLabel}
@@ -1265,6 +1281,7 @@ export const SessionInspector = memo(function SessionInspector({
 		// shell is raised for an overlay). `contents` keeps this wrapper out of
 		// layout/flex entirely — it exists purely as a CSS selector anchor.
 		<div className="session-inspector contents">
+			<SharedSelectionsContext.Provider value={shared.selections}>
 			<InspectorPanelVisibleContext.Provider value={isInspectorVisible}>
 			<SessionInspectorShellView
 				sideChatView={dockedSet.has("sideChat") ? undefined : panelNodes.sideChat}
@@ -1284,6 +1301,7 @@ export const SessionInspector = memo(function SessionInspector({
 							isActive={isInspectorVisible && view === "desktop"}
 							key={session.id}
 							orgId={session.cloud.orgId}
+							people={shared.people}
 							sessionId={session.id}
 						/>
 					) : undefined
@@ -1388,7 +1406,7 @@ export const SessionInspector = memo(function SessionInspector({
 							data-testid={`docked-panel-${docked}`}
 						>
 							{docked === "reviews"
-								? <div className="mx-auto w-full max-w-[720px] pt-2 pb-6">{panelNodes[docked]}</div>
+								? <div className="mx-auto flex min-h-full w-full max-w-[720px] flex-col pt-2 pb-6">{panelNodes[docked]}</div>
 								: panelNodes[docked]}
 						</div>
 					</InspectorPanelVisibleContext.Provider>,
@@ -1396,6 +1414,7 @@ export const SessionInspector = memo(function SessionInspector({
 					docked,
 				);
 			})}
+			</SharedSelectionsContext.Provider>
 		</div>
 	);
 });
@@ -1422,6 +1441,44 @@ export const subagentTabId = (view: InspectorView | undefined): string | undefin
 
 const browserTabIdFromView = (view: InspectorView | undefined | null): string | undefined =>
 	view?.startsWith(BROWSER_TAB_PREFIX) ? view.slice(BROWSER_TAB_PREFIX.length) : undefined;
+
+function SessionTabPreviewTrigger({ children }: { children: ReactNode }) {
+	const close = useHoverCardDismiss();
+	return (
+		<HoverCardTrigger
+			asChild
+			onPointerDownCapture={close}
+			onPointerEnter={(event) => {
+				if (event.buttons !== 0) event.preventDefault();
+			}}
+			onFocus={(event) => {
+				if (!event.target.matches(":focus-visible")) event.preventDefault();
+			}}
+		>
+			{children}
+		</HoverCardTrigger>
+	);
+}
+
+function SessionTabPreview({
+	children,
+	onOpenPR,
+	session,
+}: {
+	children: ReactNode;
+	onOpenPR: (url: string, section?: PRTabSection) => void;
+	session: WorkspaceSession;
+}) {
+	return (
+		<HoverCard>
+			<SessionTabPreviewTrigger>{children}</SessionTabPreviewTrigger>
+			{/* oxlint-disable-next-line shadcn/no-restyle -- the session card inside draws its own frame, as on the sidebar rows */}
+			<HoverCardContent className="w-68 border-0 bg-transparent p-0" collisionPadding={8} data-browser-native-overlay="true">
+				<SessionPreviewCardAdapter onOpenPR={onOpenPR} session={session} />
+			</HoverCardContent>
+		</HoverCard>
+	);
+}
 
 function reviewsTabVisible(session: WorkspaceSession | undefined): boolean {
 	if (!session) return true;
@@ -1664,7 +1721,7 @@ const ReviewsView = memo(function ReviewsView({
 	onWorkerMessageSent?: () => void;
 }) {
 	return (
-		<div role="tabpanel">
+		<div className="flex min-h-full flex-1 flex-col" role="tabpanel">
 			<ReviewsSection hostId={hostId} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} />
 		</div>
 	);

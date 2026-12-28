@@ -13,7 +13,7 @@ export type GrammarName = Lang;
 
 export type CodeLine = { tokens: ElementContent[]; signature: string };
 
-const ALIASES: Record<string, Lang> = { console: "bash", udiff: "diff" };
+const ALIASES: Record<string, Lang> = { bazel: "python", bzl: "python", console: "bash", udiff: "diff" };
 const PLAIN = new Set(["ansi", "text", "plain", "txt", "plaintext", "log"]);
 
 /** The grammar for a fence label or file extension, or undefined to render plain. */

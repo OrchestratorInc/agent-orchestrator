@@ -69,7 +69,7 @@ export function BotSettingUp({ bot }: { bot: Pick<BotView, "name" | "color"> }) 
  * One just made in the New orchestrator pop-up keeps its mascot over all of
  * that until its chat has something to read, or its start fails.
  */
-export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed, panelOpen, onPanelOpenChange }: {
+export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed, noHomeSettingUp, panelOpen, onPanelOpenChange }: {
 	bot: BotView;
 	hostId?: string;
 	/** Beside the name in the header, such as a remote host's label. */
@@ -78,6 +78,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	noHome?: ReactNode;
 	/** `noHome` says why the start failed, so no loader covers it. */
 	noHomeFailed?: boolean;
+	/** `noHome` is the "Setting up…" loader. */
+	noHomeSettingUp?: boolean;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
 }) {
@@ -160,6 +162,9 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 		return () => window.clearTimeout(timer);
 	}, [awaitingHistory, homeSessionId]);
 	const covered = settingUp && historyWaitedOut !== homeSessionId;
+	const starting = covered || (!homeSessionId && noHomeSettingUp === true);
+	// A panel that is already open keeps its toggle, so it can still be closed.
+	const panelToggleHidden = setupActive || (starting && !panelOpen);
 	// Reading its chat counts as using it, so it is not idle-paused under the reader.
 	useCloudSessionPresence(home?.cloud?.orgId, home?.cloud ? home.id : undefined, Boolean(home?.cloud));
 	const splitRef = useRef<HTMLDivElement | null>(null);
@@ -168,8 +173,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 		if (panelOpen) setSettledClosed(false);
 	}, [panelOpen]);
 	const mainViewVisible = useMainViewVisible();
-	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef });
-	useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChange, setupActive, splitRef, toggleFiles: inspector.enabled ? inspector.toggleFiles : undefined });
+	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive: setupActive || starting, settledClosed, splitRef });
+	useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChange, setupActive, panelToggleHidden, splitRef, toggleFiles: inspector.enabled ? inspector.toggleFiles : undefined });
 
 	return (
 		<MainViewVisibleContext.Provider value={mainViewVisible && !(inspector.enabled && inspector.fullscreenArtifact)}>
@@ -213,7 +218,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 										hostId={hostId}
 										home={home}
 										assistantMessageTimes={lastMessage.data?.assistantMessageTimes}
-										hideStartup={hideStartup}
+										hideStartup={covered ? "all" : hideStartup}
 										onSetUp={settingUp ? finishSettingUp : undefined}
 										setupActive={setupActive}
 										{...(inspector.enabled ? inspector.chat : {})}
@@ -261,8 +266,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 			</div>
 			<PageTopbarTrailingAction>
 				{inspector.enabled ? inspector.trigger : null}
-				{/* Hidden, with the composer, while the setup questions are open. */}
-				{setupActive ? null : (
+				{panelToggleHidden ? null : (
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
@@ -285,13 +289,14 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	);
 }
 
-function useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChange, setupActive, splitRef, toggleFiles }: {
+function useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChange, setupActive, panelToggleHidden, splitRef, toggleFiles }: {
 	home?: WorkspaceSession;
 	covered: boolean;
 	hostId?: string;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
 	setupActive: boolean;
+	panelToggleHidden: boolean;
 	splitRef: RefObject<HTMLDivElement | null>;
 	toggleFiles?: () => void;
 }) {
@@ -303,9 +308,9 @@ function useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChan
 		const form = document.activeElement?.closest("form");
 		if (!form || !openComposerModelPicker(form)) openComposerModelPicker(splitRef.current ?? document);
 	}, composerShown);
-	useSessionShortcut("toggle-inspector", () => onPanelOpenChange(!panelOpen), !setupActive);
-	useSessionMenuAvailable("toggle-inspector", !setupActive);
-	useSessionShortcut("toggle-diff", () => toggleFiles?.(), Boolean(toggleFiles) && !setupActive);
+	useSessionShortcut("toggle-inspector", () => onPanelOpenChange(!panelOpen), !panelToggleHidden);
+	useSessionMenuAvailable("toggle-inspector", !panelToggleHidden);
+	useSessionShortcut("toggle-diff", () => toggleFiles?.(), Boolean(toggleFiles) && !panelToggleHidden);
 	useSessionShortcut("copy-session-path", () => {
 		if (!home) return;
 		const showGlobalToast = useUiStore.getState().showGlobalToast;
