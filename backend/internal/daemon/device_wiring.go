@@ -20,6 +20,7 @@ import (
 type deviceSessions interface {
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
 	List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error)
+	ListForStorageSweep(ctx context.Context) ([]domain.Session, error)
 }
 
 // deviceProjects lists the projects that exist, so the device service can
@@ -30,7 +31,7 @@ type deviceProjects interface {
 
 // newDeviceService builds the simulator and emulator service with the local
 // provider. Nothing installs or starts until the user opts in.
-func newDeviceService(dataDir string, sessions deviceSessions, projects deviceProjects, log *slog.Logger) *devices.Service {
+func newDeviceService(dataDir string, sessions deviceSessions, projects deviceProjects, mutating func(domain.SessionID) bool, log *slog.Logger) *devices.Service {
 	// The daemon is the ao binary: a lease's command runs it to start a device
 	// that was shut down for going unused.
 	aoCommand, err := os.Executable()
@@ -47,7 +48,11 @@ func newDeviceService(dataDir string, sessions deviceSessions, projects devicePr
 			}
 			return devices.SessionInfo{WorkspacePath: sess.Metadata.WorkspacePath, ProjectID: sess.ProjectID, Terminated: sess.IsTerminated}, nil
 		},
-		Workspaces: deviceWorkspaces(sessions),
+		Workspaces: deviceWorkspaces(func(ctx context.Context) ([]domain.Session, error) {
+			return sessions.List(ctx, sessionsvc.ListFilter{})
+		}),
+		SweepWorkspaces: deviceWorkspaces(sessions.ListForStorageSweep),
+		Mutating:        mutating,
 		Projects: func(ctx context.Context) ([]domain.ProjectID, error) {
 			records, err := projects.ListProjects(ctx)
 			if err != nil {
@@ -69,9 +74,9 @@ func newDeviceService(dataDir string, sessions deviceSessions, projects devicePr
 // archived sessions included: their worktrees can outlive them. A session is
 // last touched at its last event (agent activity, a PR, CI or review change),
 // and busy while its agent works, which a chat with an open question may be.
-func deviceWorkspaces(sessions deviceSessions) devices.WorkspaceLister {
+func deviceWorkspaces(sessions func(context.Context) ([]domain.Session, error)) devices.WorkspaceLister {
 	return func(ctx context.Context) ([]devices.WorkspaceInfo, error) {
-		list, err := sessions.List(ctx, sessionsvc.ListFilter{})
+		list, err := sessions(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -80,11 +85,23 @@ func deviceWorkspaces(sessions deviceSessions) devices.WorkspaceLister {
 			if sess.Metadata.WorkspacePath == "" {
 				continue
 			}
-			working := sess.Activity.State == domain.ActivityActive ||
+			last := sess.LastEventAt()
+			for _, at := range []time.Time{sess.Metadata.EngagedAt, sess.Metadata.LatestInteractionAt, sess.Metadata.LatestUserPromptAt, sess.Metadata.LatestAssistantUpdateAt} {
+				if at.After(last) {
+					last = at
+				}
+			}
+			if !sess.IsTerminated && sess.Activity.LastActivityAt.IsZero() {
+				last = time.Time{}
+			}
+			working := sess.Activity.State == domain.ActivityActive || sess.Activity.State == domain.ActivityBlocked ||
+				sess.IsTaskPreparation || sess.ProvisionState.IsProvisioning() ||
 				(sess.Activity.State == domain.ActivityWaitingInput && sess.Mode == domain.SessionModeChat)
 			out = append(out, devices.WorkspaceInfo{
 				Path:       sess.Metadata.WorkspacePath,
-				LastActive: sess.LastEventAt(),
+				LastActive: last,
+				EndedAt:    sess.TerminatedAt,
+				Generation: sess.CleanupGeneration,
 				Busy:       !sess.IsTerminated && working,
 				Session:    sess.ID,
 				Title:      cmp.Or(sess.TerminalTitle, sess.DisplayName, string(sess.IssueID), string(sess.ID)),

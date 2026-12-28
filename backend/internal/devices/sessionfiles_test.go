@@ -470,3 +470,97 @@ func TestSessionFilesFindsPackagesInstalledAfterMeasuring(t *testing.T) {
 		t.Fatalf("listed %+v, want the packages installed again", files)
 	}
 }
+
+func TestSweepDirtyWorktree(t *testing.T) {
+	for _, name := range []string{"archived", "open"} {
+		t.Run(name, func(t *testing.T) {
+			lab := filesLab(t)
+			holdsWork = realHoldsWork
+			ws := &lab.spaces[0]
+			ws.LastActive = storageNow.Add(-22 * 24 * time.Hour)
+			ws.Ended = name == "archived"
+			ws.EndedAt = storageNow.Add(-4 * 24 * time.Hour)
+			runGit(t, lab.worktree, "init", "-q")
+			mkfile(t, filepath.Join(lab.worktree, ".gitignore"), "node_modules/\nPods/\n**/ios/build/\n")
+			edited := lab.app("ios", "Podfile")
+			tracked := lab.app("node_modules", "patched", "index.js")
+			mkfile(t, tracked, "mine")
+			runGit(t, lab.worktree, "add", "-f", edited, tracked)
+			mkfile(t, edited, "unsaved")
+			svc := lab.service()
+			if err := os.Remove(markerPath(lab.dataDir)); err != nil {
+				t.Fatal(err)
+			}
+			swept := svc.sweepStorage(t.Context())
+			if swept.SessionFiles <= 0 || exists(filepath.Join(lab.worktree, "node_modules")) || exists(lab.app("ios", "build")) {
+				t.Fatalf("missed ignored output: %+v", swept)
+			}
+			for path, want := range map[string]string{edited: "unsaved", tracked: "mine", lab.app("android", "build", "tmp.bin"): "tmp"} {
+				if got, err := os.ReadFile(path); err != nil || string(got) != want {
+					t.Errorf("%s = %q, %v", path, got, err)
+				}
+			}
+			if next := svc.sweepStorage(t.Context()); len(next.Removed) != 0 || next.SessionFiles != 0 {
+				t.Fatalf("second sweep: %+v", next)
+			}
+		})
+	}
+}
+
+func TestSweepWaitsFromFirstObservationOfUndatedArchive(t *testing.T) {
+	lab := filesLab(t)
+	lab.spaces[0].Ended = true
+	lab.spaces[0].LastActive = storageNow.Add(-1000 * time.Hour)
+	for _, hours := range []int{0, 71, 72} {
+		svc := lab.service()
+		svc.cfg.Now = func() time.Time { return storageNow.Add(time.Duration(hours) * time.Hour) }
+		svc.sweepStorage(t.Context())
+		if exists(lab.app("node_modules")) != (hours < 72) {
+			t.Fatalf("wrong grace at hour %d", hours)
+		}
+	}
+}
+
+func TestSweepProtectsOverlappingActiveSession(t *testing.T) {
+	for _, rel := range []string{".", "..", "packages/mobile"} {
+		t.Run(rel, func(t *testing.T) {
+			lab := filesLab(t)
+			lab.spaces[0].Ended = true
+			lab.spaces[0].EndedAt = storageNow.Add(-100 * time.Hour)
+			lab.spaces[0].LastActive = storageNow.Add(-100 * time.Hour)
+			lab.spaces = append(lab.spaces, WorkspaceInfo{Session: "other", Path: filepath.Join(lab.worktree, rel), LastActive: storageNow.Add(-20 * 24 * time.Hour)})
+			if swept := lab.service().sweepStorage(t.Context()); len(swept.Removed) != 0 || !exists(lab.app("node_modules")) {
+				t.Fatalf("cleaned shared work: %+v", swept)
+			}
+		})
+	}
+}
+
+func TestSweepRechecksActivityBeforeMoving(t *testing.T) {
+	for _, name := range []string{"restore", "new activity", "restore in progress", "process"} {
+		t.Run(name, func(t *testing.T) {
+			lab := filesLab(t)
+			ws := &lab.spaces[0]
+			ws.LastActive = storageNow.Add(-22 * 24 * time.Hour)
+			ws.Ended = name == "restore" || name == "restore in progress"
+			ws.EndedAt = storageNow.Add(-100 * time.Hour)
+			svc := lab.service()
+			holdsWork = func(context.Context, string, string) bool {
+				switch name {
+				case "restore":
+					ws.Ended = false
+				case "new activity":
+					ws.LastActive = storageNow
+				case "restore in progress":
+					svc.cfg.Mutating = func(domain.SessionID) bool { return true }
+				case "process":
+					running(t, "node "+lab.app("node_modules", "vite"), nil)
+				}
+				return false
+			}
+			if swept := svc.sweepStorage(t.Context()); len(swept.Removed) != 0 || !exists(lab.app("node_modules")) {
+				t.Fatalf("swept during %s: %+v", name, swept)
+			}
+		})
+	}
+}

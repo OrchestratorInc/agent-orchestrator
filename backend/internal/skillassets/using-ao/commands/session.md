@@ -331,6 +331,8 @@ ao session rename mer-3 "fix-auth-bug"
 
 Restore a terminated session, resume an exited agent, or retry a session that failed to start.
 
+Orchestrator can remove ignored `node_modules`, `Pods` and native build output from a kept worktree three days after archive or after more than 21 days of inactivity in an open session. Restoring or resuming a kept checkout does not reinstall them. Run the project's usual install or build when needed.
+
 **Syntax:**
 ```
 ao session restore <id> [flags]
