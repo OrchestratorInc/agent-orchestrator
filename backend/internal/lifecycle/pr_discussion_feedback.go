@@ -259,7 +259,7 @@ type aoReviews []string
 
 func (a aoReviews) matches(review domain.PullRequestReview) bool {
 	for _, id := range a {
-		if review.ID == id || strings.HasSuffix(review.URL, "#pullrequestreview-"+id) {
+		if reviewMatchesID(review, id) {
 			return true
 		}
 	}
