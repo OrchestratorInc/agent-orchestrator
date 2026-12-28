@@ -99,3 +99,20 @@ test("renderer: Cmd/Ctrl+Shift+M opens the model menu on the new chat page and i
 		await expect(prompt).toBeFocused();
 	}
 });
+
+test("renderer: New Chat offers base files without a workspace and keeps the brief on a capacity refusal @T0", async ({ page }) => {
+	await setup(page);
+	await page.route(`**/api/v1/projects/${projectId}/tasks/prepare`, (route) =>
+		route.fulfill({ json: { ok: true, filePaths: ["README.md"] } }));
+	await page.route("**/api/v1/orchestrators/delegate", (route) =>
+		route.fulfill({ status: 409, json: { error: "conflict", code: "WORKER_LIMIT_REACHED", message: "Local worker limit reached (1)." } }));
+	await page.goto(`/#/new?project=${projectId}`);
+	const prompt = page.getByRole("combobox", { name: "Message the agent" });
+	await prompt.click();
+	await page.keyboard.type("Review @README");
+	await page.getByRole("option", { name: /README\.md/ }).click();
+	await expect(prompt.locator('[data-composer-token="file"]')).toHaveAttribute("data-value", "README.md");
+	await page.keyboard.press("Enter");
+	await expect(page.getByText("Local worker limit reached (1).")).toBeVisible();
+	await expect(prompt).toHaveText("Review README.md");
+});
