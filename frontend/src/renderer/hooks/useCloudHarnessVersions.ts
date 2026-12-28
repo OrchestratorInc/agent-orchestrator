@@ -65,7 +65,7 @@ export type CloudAutoUpdateChange = { agentIds: AgentId[]; enabled: boolean };
 export interface CloudAutoUpdate {
 	/** The change being saved, also when it started before this page opened. */
 	pending?: CloudAutoUpdateChange;
-	/** The agents the last change did not reach, and the control plane's reason, also when it started before this page opened. */
+	/** The agents the last change did not reach or that were changed back meanwhile, and the control plane's reason, also when it started before this page opened. */
 	failure?: CloudAutoUpdateChange & { reason?: string };
 	change: (change: CloudAutoUpdateChange) => void;
 }
@@ -93,9 +93,12 @@ export function useCloudAutoUpdate(): CloudAutoUpdate {
 				agents: current.agents.map((entry) => results.find((result) => result.agentId === entry.agentId)?.entry ?? entry),
 			});
 			const fresh = await queryClient.fetchQuery({ queryKey, queryFn, staleTime: 0 }).catch(() => undefined);
-			const failed = results.filter(({ agentId, entry }) => !entry && fresh?.agents.find((candidate) => candidate.agentId === agentId)?.autoUpdate !== enabled);
+			const failed = results.filter(({ agentId, entry }) => {
+				const kept = fresh?.agents.find((candidate) => candidate.agentId === agentId)?.autoUpdate;
+				return kept === undefined ? !entry : kept !== enabled;
+			});
 			if (failed.length === 0) return null;
-			const { error } = failed[0];
+			const error = failed.find((result) => result.error !== undefined)?.error;
 			return { agentIds: failed.map(({ agentId }) => agentId), enabled, reason: error instanceof CloudCpError ? error.message : undefined };
 		},
 	});

@@ -129,7 +129,7 @@ function CloudAutoUpdateToggle({ save }: { save: CloudAutoUpdate }) {
 		disabled={!editable || save.pending !== undefined}
 		help={help}
 		partial={partial ? { count: t("settings.harness.cloud.autoUpdateCount", { on: on.length, total: agents.length }), description: partial } : undefined}
-		onCheckedChange={(enabled) => save.change({ enabled, agentIds: agents.filter((entry) => entry.autoUpdate !== enabled).map((entry) => entry.agentId as AgentId) })}
+		onCheckedChange={(enabled) => save.change({ enabled, agentIds: agents.map((entry) => entry.agentId as AgentId) })}
 	/>;
 }
 

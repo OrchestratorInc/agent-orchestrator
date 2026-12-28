@@ -73,7 +73,7 @@ describe("useCloudHarnessVersions", () => {
 		});
 		afterEach(() => useUiStore.setState({ developerMode: false }));
 
-		it("stays on, naming the agent, when turning one off fails, and turns only that one off on retry", async () => {
+		it("stays on, naming the agent, when turning one off fails, and turns every agent off on retry", async () => {
 			let failing = true;
 			const { page, setOrgHarnessAutoUpdate } = open(async (agentId) => {
 				if (failing && agentId === "codex") throw new CloudCpError("Try again later.", { status: 503 });
@@ -92,7 +92,7 @@ describe("useCloudHarnessVersions", () => {
 			setOrgHarnessAutoUpdate.mockClear();
 			fireEvent.click(await toggle());
 			await waitFor(async () => { expect(await toggle()).not.toBeChecked(); expect(await toggle()).toBeEnabled(); });
-			expect(setOrgHarnessAutoUpdate.mock.calls).toEqual([["org-1", "codex", false]]);
+			expect(setOrgHarnessAutoUpdate.mock.calls).toEqual([["org-1", "claude-code", false], ["org-1", "codex", false], ["org-1", "cursor", false]]);
 			expect(on).toEqual({ "claude-code": false, codex: false, cursor: false });
 			expect(screen.queryByRole("alert")).toBeNull();
 		});
@@ -147,6 +147,30 @@ describe("useCloudHarnessVersions", () => {
 			await act(async () => finishSave());
 			await waitFor(async () => { expect(await toggle()).toBeEnabled(); expect(await toggle()).toBeChecked(); });
 			expect(screen.queryByRole("alert")).toBeNull();
+		});
+
+		it("turns off an agent another admin turned on since the page read it", async () => {
+			on = { "claude-code": true, codex: false, cursor: false };
+			const { page } = open(async () => undefined);
+			page();
+			expect(await toggle()).toBeChecked();
+			on.codex = true;
+			fireEvent.click(await toggle());
+			await waitFor(async () => { expect(await toggle()).toBeEnabled(); expect(await toggle()).not.toBeChecked(); });
+			expect(on).toEqual({ "claude-code": false, codex: false, cursor: false });
+		});
+
+		it("names an agent that was turned back on while the save was finishing", async () => {
+			const { page, listOrgHarnessVersions } = open(async () => undefined);
+			page();
+			await toggle();
+			listOrgHarnessVersions.mockImplementation(async () => {
+				on.codex = true;
+				return versions();
+			});
+			fireEvent.click(await toggle());
+			expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't change auto-update for Codex.");
+			expect(await toggle()).toBeChecked();
 		});
 
 		it("becomes read-only when the person is no longer an admin", async () => {
