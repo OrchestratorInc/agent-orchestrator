@@ -1109,6 +1109,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return settingsSvc.StandaloneDefault(ctx).Agent
 	})
 	go projectSvc.WarmCanonicalRepos(ctx)
+	projectSvc.RemoveAbandonedClones(ctx)
 	sessionSvc.SetProjectIntake(projectSvc)
 	sessionSvc.SetMoveCloner(projectSvc)
 	reportSessions, ok := sessMgr.(reportSemanticSession)

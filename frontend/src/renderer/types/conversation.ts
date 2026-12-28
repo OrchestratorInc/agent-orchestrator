@@ -1,3 +1,4 @@
+import type { TurnState, ActivityStatus, ActivityKind, SessionEndedBy, TurnStoppedBy, ConversationUsage } from "../../../../packages/shared/cloud/conversation-types";
 import type { ComposerMention, TimelineMention } from "../lib/cloud-mentions";
 import type { ChatExcerptSnapshot } from "../../shared/chat-excerpt";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
@@ -21,7 +22,7 @@ import type { PullRequestAutomation } from "../../../../packages/shared/chat/pul
 export type SessionMode = "chat" | "tui";
 
 /** One request and the agent work that followed it. */
-export type TurnState = "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed" | "cancelled";
+export type { TurnState } from "../../../../packages/shared/cloud/conversation-types";
 
 export type MessageRole = "user" | "assistant";
 
@@ -41,33 +42,14 @@ export type SenderHost = { hostId: string; sessionId: string; projectId?: string
  * question waiting on a person, an auto-review is a decision already taken for them,
  * and those are opposites.
  */
-export type ActivityKind =
-	| "command"
-	| "file_change"
-	| "plan"
-	| "reasoning"
-	| "approval"
-	| "usage"
-	| "error"
-	| "system"
-	| "mcp_tool"
-	| "auto_review"
-	| "user_input"
-	| "ao_action";
+export type { ActivityKind } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * `cancelled` means the enclosing turn stopped before the provider completed the
  * item. `recovered` means replay proved the item is historical but carried no
  * portable outcome. Both are intentionally distinct from `failed`.
  */
-export type ActivityStatus =
-	| "running"
-	| "completed"
-	| "recovered"
-	| "failed"
-	| "cancelled"
-	| "pending"
-	| "resolved";
+export type { ActivityStatus } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * Delivery state for a message AO sent. `uncertain` is deliberately not merged
@@ -139,18 +121,13 @@ export interface ConversationUsageLimit {
  * another person (with their name when the control plane sent it), or nobody
  * known (a system cleanup).
  */
-export type SessionEndedBy =
-	| { kind: "orchestrator" }
-	| { kind: "automation" }
-	| { kind: "you" }
-	| { kind: "user"; name?: string }
-	| { kind: "unknown" };
+export type { SessionEndedBy } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * Who stopped a Cloud turn with Stop: the viewer, or another person (with their
  * name when the control plane sent it).
  */
-export type TurnStoppedBy = { kind: "you" } | { kind: "user"; name?: string };
+export type { TurnStoppedBy } from "../../../../packages/shared/cloud/conversation-types";
 
 export interface ConversationTurn {
 	id: string;
@@ -1099,20 +1076,7 @@ export type ControllerState = "connecting" | "ready" | "busy" | "recovering" | "
  * needs is the fraction, not the raw figure -- a token count with no window is a
  * number with no scale.
  */
-export interface ConversationUsage {
-	contextUsed: number;
-	/** 0 when the provider would not state a window for this model. */
-	contextWindow: number;
-	/** The conversation's cumulative spend, which is a different question from
-	 *  fullness: it grows without bound while context rises and falls. */
-	inputTokens: number;
-	outputTokens: number;
-	cachedTokens: number;
-	totalTokens: number;
-	/** Cumulative provider-reported money, when the account reports it. */
-	cost?: number | null;
-	currency?: string;
-}
+export type { ConversationUsage } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * The provider answering with a model other than the one that was asked for.
