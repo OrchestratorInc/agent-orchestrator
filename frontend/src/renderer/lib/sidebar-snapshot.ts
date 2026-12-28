@@ -155,6 +155,7 @@ export function composeSidebar(live: SidebarLists, saved: SidebarSnapshot | unde
 const rowStates = new Map<string, SavedRowState>();
 const resolvedSources = new Set<string>();
 let rowsScope: string | undefined;
+let savedListShown = false;
 const rowListeners = new Set<() => void>();
 
 const projectRow = (id: string, hostId?: string) => `project:${sessionUiKey(id, hostId)}`;
@@ -168,7 +169,8 @@ function rowsOf(workspaces: readonly WorkspaceSummary[]): string[] {
 }
 
 /** Records what became of each saved row, so a page opened from one can wait for its source or leave once it is gone. */
-export function publishSavedRows(scope: string | undefined, saved: SidebarSnapshot | undefined, live: SidebarLists, stateOf: (source: string) => SourceState | "unread"): void {
+export function publishSavedRows(scope: string | undefined, saved: SidebarSnapshot | undefined, live: SidebarLists, stateOf: (source: string) => SourceState | "unread", savedShown = false): void {
+	savedListShown = savedShown;
 	if (rowsScope !== scope) {
 		rowsScope = scope;
 		rowStates.clear();
@@ -200,9 +202,13 @@ function subscribeRows(listener: () => void): () => void {
 }
 
 /** What is known of a row shown from the saved sidebar; undefined for any other row and once its source listed it. */
-/** Set while the row on screen is a saved one its source has not confirmed. */
 export function savedRowState(kind: "project" | "session", id: string, hostId?: string): SavedRowState | undefined {
 	return rowStates.get(kind === "project" ? projectRow(id, hostId) : sessionRow(id, hostId));
+}
+
+/** Whether the sidebar shows this project as saved: its row opens a page and starts nothing. */
+export function showsSavedProject(id: string, hostId?: string): boolean {
+	return savedListShown || savedRowState("project", id, hostId) !== undefined;
 }
 
 export function useSavedRowState(kind: "project" | "session", id: string, hostId?: string): SavedRowState | undefined {

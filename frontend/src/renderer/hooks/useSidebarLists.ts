@@ -158,8 +158,8 @@ export function useSidebarLists(input: SidebarInput) {
 		publishSavedRows(scope, saved, live, (source) => {
 			const state = states.get(source) ?? "ready";
 			return localFailed && (source === "local" || (state === "pending" && (source === "cloud" || source === "shared"))) ? "unread" : state;
-		});
-	}, [live, localFailed, saved, scope, states]);
+		}, !shown && saved !== undefined);
+	}, [live, localFailed, saved, scope, shown, states]);
 
 	const latest = useRef<(() => void) | undefined>(undefined);
 	latest.current = readScope !== undefined && shown && settingsRead && !otherAccount && !cloudHeld
@@ -193,5 +193,5 @@ export function useSidebarLists(input: SidebarInput) {
 		return found;
 	}, [cloudError, hosts, shown, states]);
 
-	return { ...lists, remoteHosts: hosts, loading: !shown && !saved, saved: saved !== undefined, savedShown: !shown && saved !== undefined, notices };
+	return { ...lists, remoteHosts: hosts, loading: !shown && !saved, saved: saved !== undefined, notices };
 }

@@ -117,6 +117,7 @@ import { useLatestCallback, useStableArray } from "../hooks/useStable";
 import { useCloudLocalAuth } from "../hooks/useCloudLocalAuth";
 import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
 import { useShellMaybe } from "../lib/shell-context";
+import { showsSavedProject } from "../lib/sidebar-snapshot";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
 import { setSessionPreviewDragSuppressed, useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
@@ -1986,6 +1987,11 @@ const ProjectItem = memo(function ProjectItem({
 		if (isSpawning || isProjectProvisioning || isProjectRestarting) return;
 		if (onOpenOrchestrator) {
 			onOpenOrchestrator();
+			return;
+		}
+		if (showsSavedProject(workspace.id, workspace.hostId)) {
+			if (orchestrator) goOrchestrator(orchestrator.id);
+			else selection.goProject(workspace.id);
 			return;
 		}
 		if (orchestrator) {

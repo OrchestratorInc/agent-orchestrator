@@ -47,6 +47,7 @@ import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { useLeaveShareSupportStore } from "../lib/leave-share";
+import { publishSavedRows } from "../lib/sidebar-snapshot";
 
 type DragOverTestEvent = {
 	active: {
@@ -133,6 +134,11 @@ vi.mock("../lib/rename-session", () => ({ renameSession: renameSessionMock }));
 vi.mock("../lib/spawn-orchestrator", () => ({
 	spawnOrchestrator: spawnMock,
 	resumeOrchestrator: resumeOrchestratorMock,
+}));
+const spawnCloudOrchestratorMock = vi.hoisted(() => vi.fn());
+vi.mock("../lib/cloud-orchestrator", async (importOriginal) => ({
+	...await importOriginal<typeof import("../lib/cloud-orchestrator")>(),
+	spawnCloudOrchestrator: spawnCloudOrchestratorMock,
 }));
 // Counts session-row renders by id; every SessionRow calls this hook once.
 const sessionRowRenders = vi.hoisted(() => new Map<string, number>());
@@ -1116,6 +1122,27 @@ describe("Sidebar", () => {
 
 		await waitFor(() => expect(resumeOrchestratorMock).toHaveBeenCalledWith("proj-1-orch"));
 		expect(spawnMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ name: "a local project", saved: workspace, opens: { to: "/projects/$projectId", params: { projectId: "proj-1" } } },
+		{ name: "a Cloud project", saved: { ...workspace, kind: "cloud" as const }, opens: { to: "/projects/$projectId", params: { projectId: "proj-1" } } },
+		{ name: "an exited orchestrator", saved: { ...workspace, sessions: [exitedOrchestrator] }, opens: { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "proj-1-orch" } } },
+	])("only opens the page of $name while its row is a saved one", async ({ saved, opens }) => {
+		const user = userEvent.setup();
+		useUiStore.setState({ openOrchestratorOnProjectClick: false });
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", { workspaces: [saved], remoteWorkspaces: [], hosts: [] }, none, () => "pending");
+		try {
+			renderSidebar({ workspaces: [saved] });
+			await user.click(screen.getByRole("button", { name: /Project One orchestrator$/ }));
+			expect(navigateMock).toHaveBeenCalledWith(opens);
+			expect(spawnMock).not.toHaveBeenCalled();
+			expect(spawnCloudOrchestratorMock).not.toHaveBeenCalled();
+			expect(resumeOrchestratorMock).not.toHaveBeenCalled();
+		} finally {
+			publishSavedRows(undefined, undefined, none, () => "ready");
+		}
 	});
 
 	it("opens an exited orchestrator at once and reports a failed resume", async () => {
