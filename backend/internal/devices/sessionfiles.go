@@ -495,6 +495,10 @@ func (s *Service) deleteFolderFiles(ctx context.Context, target sessionFolder, s
 	type movedFolder struct{ dir, aside string }
 	var moved []movedFolder
 	for _, dir := range dirs {
+		if _, err = s.freeFolder(ctx, folder, dirs, state); err != nil {
+			break
+		}
+		// Git state and deep files can change during process and session inspection.
 		if !deletable(ctx, folder.Path, dir) {
 			if err = ctx.Err(); err != nil {
 				break
@@ -502,9 +506,6 @@ func (s *Service) deleteFolderFiles(ctx context.Context, target sessionFolder, s
 			continue
 		}
 		if err = quiet(dir); err != nil {
-			break
-		}
-		if _, err = s.freeFolder(ctx, folder, dirs, state); err != nil {
 			break
 		}
 		if !removable(folder.Path, dir) || ctx.Err() != nil {

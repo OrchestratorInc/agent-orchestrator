@@ -612,3 +612,40 @@ func checkPackageProcess(t *testing.T, dir, script string) {
 		t.Fatal("a process in a sibling worktree blocked cleanup after the local process exited")
 	}
 }
+
+func TestSweepRechecksFilesAfterInspection(t *testing.T) {
+	for _, name := range []string{"tracked edit", "deep write"} {
+		t.Run(name, func(t *testing.T) {
+			lab := filesLab(t)
+			holdsWork = realHoldsWork
+			lab.spaces[0].LastActive = storageNow.Add(-22 * 24 * time.Hour)
+			runGit(t, lab.worktree, "init", "-q")
+			mkfile(t, filepath.Join(lab.worktree, ".gitignore"), "/node_modules/\n")
+			file := filepath.Join(lab.worktree, "node_modules", "lib", "index.js")
+			mkfile(t, file, "installed")
+			svc := lab.service()
+			reads := 0
+			svc.cfg.Workspaces = func(context.Context) ([]WorkspaceInfo, error) {
+				reads++
+				if reads == 2 { // Final session check before the move.
+					if name == "tracked edit" {
+						runGit(t, lab.worktree, "add", "-f", file)
+					}
+					mkfile(t, file, "changed")
+					stamp := storageNow
+					if name == "tracked edit" {
+						stamp = stamp.Add(-100 * time.Hour) // Only Git can catch this.
+					}
+					if err := os.Chtimes(file, stamp, stamp); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return lab.spaces, nil
+			}
+			svc.sweepStorage(t.Context())
+			if got, err := os.ReadFile(file); err != nil || string(got) != "changed" {
+				t.Fatalf("changed file = %q, %v", got, err)
+			}
+		})
+	}
+}
