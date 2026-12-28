@@ -1157,6 +1157,32 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(chat().agentSwitch.pending).toMatchObject({ harness: "claude-code", model: "claude-opus-4-5", effort: "high" }));
 		});
 
+		it("sends a follow-up on the target default while the owner's old shared model is being refreshed", async () => {
+			cloudLive.current = { ...cloudLive.current!, chatSettings: { model: codexModel, reasoningEffort: "high" } };
+			cloudMocks.setSessionChatSettings.mockReset().mockResolvedValue({});
+			const client = new QueryClient();
+			const surface = (provider: WorkspaceSession["provider"]) => <QueryClientProvider client={client}>
+				<CloudSessionChatSurface session={{ ...cloudSession, provider, cloud: { ...cloudSession.cloud, permissionMode: "trusted" } }} />
+			</QueryClientProvider>;
+			const view = render(surface("codex"));
+			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+			act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code" }));
+			await act(async () => { await chat().onSend("Switch", [], "switch"); });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].expectedAgentSwitch).toEqual({ harness: "claude-code", transitionId: transition.id });
+			cloudMocks.listChatModels.mockResolvedValue({ models: [{ id: claudeModel, displayName: "Opus", default: true }] });
+			view.rerender(surface("claude-code"));
+			await waitFor(() => expect(chat().models.some((model: ChatModel) => model.id === claudeModel)).toBe(true));
+			expect(chat().snapshot.settings.model).not.toBe(codexModel);
+			expect(chat().nextMessageBlockedReason).toBeUndefined();
+			const sent = chat().onSend("Again", [], "again");
+			await waitFor(() => expect(chat().busy).toBe(true));
+			cloudLive.current = { ...cloudLive.current!, chatSettings: {} };
+			view.rerender(surface("claude-code"));
+			await act(async () => { await sent; });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "Again", mode: "trusted" });
+			expect(cloudMocks.setSessionChatSettings.mock.calls.map((call) => call[2].model)).not.toContain(codexModel);
+		});
+
 		it.each(["trusted", "standard"] as const)("honors the target approval pick on the first and next turn in a %s session", async (permissionMode) => {
 			const key = `cloud-chat-settings:org-1:${session.id}:claude-code`;
 			localStorage.setItem(key, JSON.stringify({ approvalModeChosen: true, approvalMode: "auto" }));
