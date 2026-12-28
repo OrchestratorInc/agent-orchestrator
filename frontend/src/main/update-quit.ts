@@ -1,4 +1,4 @@
-/** Squirrel has already persisted install + relaunch before this is called. */
+/** Quits once cleanup settles, or exits if it hangs. For an update, Squirrel has already persisted install + relaunch. */
 export function finishUpdateQuit(
 	cleanup: Promise<unknown>,
 	actions: { quit(): void; exit(): void; log(error: unknown): void },
@@ -15,7 +15,7 @@ export function finishUpdateQuit(
 			else actions.quit();
 			resolve();
 		};
-		const timer = setTimeout(() => finish(true, new Error("Update shutdown cleanup exceeded 15 seconds; exiting Orchestrator so the prepared installer can continue.")), timeoutMs);
+		const timer = setTimeout(() => finish(true, new Error("Shutdown cleanup exceeded 15 seconds; exiting Orchestrator.")), timeoutMs);
 		cleanup.then(() => finish(false), (error) => finish(false, error));
 	});
 }

@@ -1396,7 +1396,7 @@ export function isOrchestratorPlumbing(activity: StepActivity): boolean {
 	if (activity.activityKind !== "command" || !detail?.command) return false;
 	const cached = guideCommandChecks.get(activity);
 	if (cached?.command === detail.command) return cached.hidden;
-	const hidden = isPlumbingCommand(detail.command);
+	const hidden = isPlumbingCommand(unwrapShellCommand(detail.command));
 	guideCommandChecks.set(activity, { command: detail.command, hidden });
 	return hidden;
 }
@@ -1747,7 +1747,7 @@ function fallbackStep(binary: string): CommandStep {
  */
 export function commandIntent(command: string): { program?: string; writes: boolean } {
 	if (conditionalFileLookup(command)) return { program: "find", writes: false };
-	const segment = mainSegment(command);
+	const segment = mainSegment(unwrapShellCommand(command));
 	if (!segment) return { writes: false };
 	const writes = segment.writeTarget ? WRITERS.has(segment.binary) : segment.binary === "sed" && sedInPlace(segment.args);
 	return { program: segment.binary, writes };

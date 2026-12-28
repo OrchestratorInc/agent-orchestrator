@@ -1,9 +1,20 @@
-// Package localshell decides what a local Orchestrator V2 orchestrator may do:
-// Policy blocks changing a repo and publishing, and Orchestrator lists the
-// desktop CLI's ao commands it may run.
+// Package localshell is the orchestrator policy (pkg/orchestratorpolicy) as the
+// desktop applies it to a local V2 orchestrator, with the desktop CLI's ao
+// commands it may run. AO Cloud builds the same policy with its own.
 package localshell
 
-import "github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
+import (
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorpolicy"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
+)
+
+// Policy is what an orchestrator working in workDir, with its own folder at
+// artifacts, may do.
+func Policy(workDir, artifacts string) orchestratorpolicy.Policy {
+	return orchestratorpolicy.Policy{
+		WorkDir: workDir, Artifacts: artifacts, AO: Orchestrator, Merge: "merge pull requests with ao pr merge",
+	}
+}
 
 // Orchestrator holds the ao commands of a local orchestrator.
 var Orchestrator = orchestratorshell.New(aoCommands)
@@ -27,6 +38,7 @@ var aoCommands = map[string][]string{
 	"connectors":   {"list", "ls"},
 	"device":       {"close", "install", "launch", "open", "status"},
 	"doctor":       nil,
+	"folder":       nil,
 	"follow-up":    nil,
 	"help":         nil,
 	"hosts":        nil,

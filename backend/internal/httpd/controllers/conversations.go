@@ -105,7 +105,8 @@ type switchAndContinueService interface {
 
 // ConversationsController owns the Chat routes and the explicit Stop turn route.
 type ConversationsController struct {
-	Svc ConversationService
+	Sessions *SessionsController
+	Svc      ConversationService
 	// BotMentions shares a message with the orchestrators it mentions. Nil refuses mentions.
 	BotMentions BotMentioner
 	// UserMessages counts accepted human steers for product telemetry. Nil
@@ -2018,6 +2019,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			SenderSessionID:   msg.SenderSessionID,
 			SenderProjectID:   msg.SenderProjectID,
 			SenderDisplayName: msg.SenderDisplayName,
+			SenderHost:        messageSenderHost(msg.SenderHost),
 			ClientMessageID:   msg.ClientMessageID,
 			Streaming:         msg.Streaming,
 			CreatedAt:         msg.CreatedAt.UTC().Format(time.RFC3339),
@@ -2475,4 +2477,11 @@ func orEarlier(turn, fallback string) string {
 		return fallback
 	}
 	return turn + " or an earlier one"
+}
+
+func messageSenderHost(host domain.SenderHost) *MessageSenderHost {
+	if host.HostID == "" {
+		return nil
+	}
+	return &MessageSenderHost{HostID: host.HostID, SessionID: host.SessionID, ProjectID: host.ProjectID}
 }

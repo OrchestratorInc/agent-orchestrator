@@ -763,6 +763,7 @@ type QueuedTurn struct {
 	SenderSessionID   string
 	SenderProjectID   string
 	SenderDisplayName string
+	SenderHost        SenderHost
 	// DeliveryContentJSON carries provider-neutral native prompt blocks through
 	// the durable queue. It is not rendered and never contains provider DTOs.
 	DeliveryContentJSON string
@@ -809,6 +810,18 @@ type TurnStart struct {
 // UserSent reports whether the user's own message started the turn.
 func (t TurnStart) UserSent() bool {
 	return UserSentMessage(t.Origin, t.SenderSessionID, t.AuthoredByUser)
+}
+
+// SteerHold is what a running turn does with the messages the user sent into it.
+type SteerHold struct {
+	// Untaken are the turns of the messages the agent has not read yet.
+	Untaken []string
+	// Joined reports a message of the user's that it has read.
+	Joined bool
+	// Tools are the tool calls it is waiting on now.
+	Tools []string
+	// Asking reports an open approval or question.
+	Asking bool
 }
 
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.
@@ -889,11 +902,19 @@ type ConversationMessage struct {
 	ProviderSwitchJSON string `json:"-"`
 	// Sender metadata is presentation data for automation-origin messages. The
 	// display name is intentionally a send-time snapshot; the session id is stable.
-	SenderSessionID   string    `json:"senderSessionId,omitempty"`
-	SenderProjectID   string    `json:"senderProjectId,omitempty"`
-	SenderDisplayName string    `json:"senderDisplayName,omitempty"`
-	CreatedAt         time.Time `json:"createdAt"`
-	UpdatedAt         time.Time `json:"updatedAt"`
+	SenderSessionID   string     `json:"senderSessionId,omitempty"`
+	SenderProjectID   string     `json:"senderProjectId,omitempty"`
+	SenderDisplayName string     `json:"senderDisplayName,omitempty"`
+	SenderHost        SenderHost `json:"senderHost,omitzero"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	UpdatedAt         time.Time  `json:"updatedAt"`
+}
+
+// SenderHost is a sender on another machine (ao send --host): its account host id and its session and project there.
+type SenderHost struct {
+	HostID    string `json:"hostId"`
+	SessionID string `json:"sessionId"`
+	ProjectID string `json:"projectId,omitempty"`
 }
 
 // AssistantDeltaResult holds the committed message metadata from appending an assistant delta.

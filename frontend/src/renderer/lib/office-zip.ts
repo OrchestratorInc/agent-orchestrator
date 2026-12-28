@@ -146,7 +146,7 @@ type EntryCheck = { xml: number; oversized: boolean };
  * Unpacks one entry, keeping only the start of a picture, and throws when it
  * holds more than its directory entry says, or more XML than there is room for.
  */
-async function verifyEntry(bytes: Uint8Array, entry: Entry, xmlRoom: number): Promise<EntryCheck> {
+async function verifyEntry(bytes: Uint8Array, entry: Entry, xmlRoom: number, signal?: AbortSignal): Promise<EntryCheck> {
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	if (entry.offset + 30 > bytes.byteLength || view.getUint32(entry.offset, true) !== LOCAL_ENTRY) throw new OfficeZipError("Corrupted zip entry");
 	const localNameLength = view.getUint16(entry.offset + 26, true);
@@ -191,6 +191,7 @@ async function verifyEntry(bytes: Uint8Array, entry: Entry, xmlRoom: number): Pr
 		const { done, value } = await reader.read();
 		if (done) return result();
 		try {
+			signal?.throwIfAborted();
 			take(value);
 		} catch (error) {
 			void reader.cancel().catch(() => undefined);
@@ -208,14 +209,15 @@ export type OfficeZipCheck = { oversized: string[]; xml: number };
  * then each entry is unpacked once to see that it keeps to its size and how
  * much of it is XML.
  */
-export async function checkOfficeZip(bytes: Uint8Array, limits: OfficeZipLimits): Promise<OfficeZipCheck> {
+export async function checkOfficeZip(bytes: Uint8Array, limits: OfficeZipLimits, signal?: AbortSignal): Promise<OfficeZipCheck> {
 	const entries = readDirectory(bytes);
 	if (entries.length > limits.entries) throw new OfficeTooLargeError();
 	if (entries.reduce((total, entry) => total + entry.size, 0) > limits.total) throw new OfficeTooLargeError();
 	let xml = 0;
 	const oversized: string[] = [];
 	for (const entry of entries) {
-		const check = await verifyEntry(bytes, entry, limits.xml - xml);
+		signal?.throwIfAborted();
+		const check = await verifyEntry(bytes, entry, limits.xml - xml, signal);
 		xml += check.xml;
 		if (check.oversized) oversized.push(entry.name);
 	}

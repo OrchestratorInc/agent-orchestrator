@@ -42,13 +42,21 @@ function platformSupportMarkdown(tag: string): string {
   return ["Platform support:", "", ...lines, ...(note ? ["", note] : [])].join("\n");
 }
 
-/** Absolute docs links point at the Markdown copy, so a reader can keep following them; files keep their path. */
-function docsHref(href: string): string {
-  if (!href.startsWith("/")) return href;
-  const [path = "", hash] = href.split("#");
+const HTML_ALIAS_TO_HEADING = new Map([
+  ["/configuration/lifecycle-automation.md#what-ao-handles", "#what-orchestrator-handles"],
+  ["/guides/review-loop.md#ao-reviewer-agents", "#orchestrator-reviewer-agents"],
+  ["/installation.md#where-ao-is", "#where-the-ao-command-is"],
+  ["/installation.md#where-ao-stores-data", "#where-orchestrator-stores-data"],
+]);
+
+function docsHref(href: string, currentPage = ""): string {
+  if (!href.startsWith("/") && !href.startsWith("#")) return href;
+  const path = href.split("#", 1)[0]!;
   if (/\.[a-z0-9]+$/i.test(path)) return `${COMPANY.DOCS_URL}${href}`;
-  const trimmed = path.replace(/\/+$/, "");
-  return `${COMPANY.DOCS_URL}${trimmed ? trimmed : "/index"}.md${hash ? `#${hash}` : ""}`;
+  const target = path ? `${path.replace(/\/+$/, "") || "/index"}.md` : currentPage;
+  const fragment = href.slice(path.length);
+  const heading = HTML_ALIAS_TO_HEADING.get(target + fragment) ?? fragment;
+  return target ? `${COMPANY.DOCS_URL}${target}${heading}` : heading;
 }
 
 function cardMarkdown(tag: string): string {
@@ -245,8 +253,8 @@ function convertTag(name: string, tag: string): string | null {
   }
 }
 
-/** Turns the MDX components of the article at `page` into Markdown, leaving fenced code blocks untouched. */
-export function expandComponents(markdown: string, page = "/"): string {
+/** Turns MDX components into Markdown, leaving fenced code blocks untouched. */
+export function expandComponents(markdown: string, currentPage = ""): string {
   const lines = markdown.split("\n");
   const out: string[] = [];
   let fence: Fence | undefined;
@@ -303,7 +311,7 @@ export function expandComponents(markdown: string, page = "/"): string {
     const block = /^<Annotated\b/.test(trimmed) ? annotatedMarkdown : /^<Diagram\b/.test(trimmed) ? diagramMarkdown : undefined;
     if (block) {
       const converted = block(lines, index);
-      out.push(markdownLinks(converted.markdown, page));
+      out.push(markdownLinks(converted.markdown, currentPage));
       index = converted.end;
       continue;
     }
@@ -353,7 +361,7 @@ export function expandComponents(markdown: string, page = "/"): string {
     else if (trimmed === "</Cards>") inCards = false;
     // Blank lines between cards would split the list into separate paragraphs.
     else if (inCards && trimmed === "") continue;
-    else out.push(markdownLinks(line, page));
+    else out.push(markdownLinks(line, currentPage));
   }
   return out.join("\n");
 }
@@ -362,10 +370,10 @@ export function expandComponents(markdown: string, page = "/"): string {
  * Makes site links absolute, `#section` links included, and undoes the
  * serializer's `&#x2A;` escapes, which break bold text. Code spans stay as written.
  */
-function markdownLinks(text: string, page: string): string {
+function markdownLinks(text: string, currentPage: string): string {
   return text.replace(/(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)|\]\(([/#][^)\s]*)\)|&#x2A;/g, (match, _ticks, href?: string) => {
     if (match === "&#x2A;") return "*";
-    return href ? `](${docsHref(href.startsWith("#") ? `${page}${href}` : href)})` : match;
+    return href ? `](${docsHref(href, currentPage)})` : match;
   });
 }
 

@@ -18,10 +18,9 @@ import { Pressable } from "./ui/pressable";
 
 /**
  * Split actions for one tab; an absent action shows disabled. Another tab
- * splits beside the one on screen; the tab on screen splits off a new
- * terminal (`newTerminal`), as ⌘D and ⌘⇧D do.
+ * splits beside the one on screen; the tab on screen splits off a new terminal.
  */
-export type TabSplitActions = { right?: () => void; down?: () => void; newTerminal?: boolean };
+export type TabSplitActions = { right?: () => void; down?: () => void };
 
 /**
  * Provided only while split panes are on (a Developer Mode preview); tab menus
@@ -147,7 +146,6 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				icon: <Columns2 aria-hidden="true" />,
 				label: t("tabMenu.splitRight"),
 				onSelect: actions.right,
-				shortcutId: actions.newTerminal ? "split-shell-terminal" : undefined,
 			},
 			{
 				kind: "item",
@@ -155,7 +153,6 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				icon: <Rows2 aria-hidden="true" />,
 				label: t("tabMenu.splitDown"),
 				onSelect: actions.down,
-				shortcutId: actions.newTerminal ? "split-shell-terminal-down" : undefined,
 			},
 			{ kind: "separator", id: "split-sep" },
 		);

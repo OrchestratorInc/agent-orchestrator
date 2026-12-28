@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -206,8 +205,8 @@ func (m *Manager) StartInterfaceTransition(
 	if rec.Kind == domain.KindSubagent {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: a subagent runs in Chat only", ErrSubagentInvalid)
 	}
-	if box.Root(rec.Metadata.WorkspacePath) != "" {
-		return domain.SessionInterfaceTransition{}, ports.ErrWalledUnsupported
+	if ports.InRemovedCloudSandbox(rec.Metadata.WorkspacePath) {
+		return domain.SessionInterfaceTransition{}, ports.ErrCloudSandboxRemoved
 	}
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
@@ -1792,7 +1791,7 @@ func (m *Manager) deliverTransitionMessages(
 	// error that leaves the message pending in this durable outbox for the next
 	// delivery attempt, so nothing is lost or concatenated.
 	for _, message := range messages {
-		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, SenderName: message.SenderName, InteractionAt: message.CreatedAt}); err != nil {
+		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, SenderName: message.SenderName, SenderHost: message.SenderHost, InteractionAt: message.CreatedAt}); err != nil {
 			return errors.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, err)
 		}
 		if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {
@@ -1894,6 +1893,11 @@ func (m *Manager) queueDuringInterfaceTransition(
 	transition, active, err := store.GetActiveSessionInterfaceTransition(ctx, id)
 	if err != nil || !active {
 		return false, err
+	}
+	// The transition outbox stores only text. Let the CLI retry with the
+	// same handle and the complete native input once the handoff finishes.
+	if options.ClientMessageID != "" || len(options.Content) > 0 {
+		return false, ErrInterfaceTransitionInProgress
 	}
 	if strings.TrimSpace(clientMessageID) == "" {
 		clientMessageID = "interface-transition:" + m.newLaunchID()

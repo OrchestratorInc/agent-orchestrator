@@ -144,25 +144,27 @@ export function answerWords(property: InputProperty, value: unknown): string {
 	}).join(", ");
 }
 
-/** A request a card cannot draw, as it was said: each question with the answer it got. */
-export function askedAndAnswered(activity: ConversationActivity, harness: string | undefined): { key: string; asked: string; answered?: string }[] {
+/** An answer in words. A plain form's fields keep their names, which tell them apart. */
+export type AnswerGiven = { label?: string; text: string };
+
+/** A request as it was said: each question with the answers it got. */
+export function askedAndAnswered(activity: ConversationActivity, harness: string | undefined): { key: string; asked: string; answered: AnswerGiven[] }[] {
 	const answers = givenAnswers(activity);
+	const given = (entries: InputPropertyEntry[], labelled: boolean) => !answers ? [] : entries.flatMap(([name, property]): AnswerGiven[] => isBlank(answers[name]) ? []
+		: [{ label: labelled ? property.title?.trim() || humanizeInputName(name) : undefined, text: answerWords(property, answers[name]) }]);
 	const fields = questionFields(activity, harness);
 	if (fields) {
 		return fields.map(({ prompt, question, other }) => ({
 			key: question[0],
 			asked: prompt,
-			answered: answers && [question, ...(other ? [other] : [])].flatMap(([name, property]) => isBlank(answers[name]) ? [] : [answerWords(property, answers[name])]).join("\n") || undefined,
+			answered: given(other ? [question, other] : [question], false),
 		}));
 	}
 	const { message, schema, url } = activity.detail ?? {};
-	const properties = Object.entries(schema?.properties ?? {});
-	const lines = answers && properties.flatMap(([name, property]) => isBlank(answers[name]) ? []
-		: [`${properties.length > 1 ? `${property.title?.trim() || humanizeInputName(name)}: ` : ""}${answerWords(property, answers[name])}`]);
 	return [{
 		key: "question",
 		asked: [message || schema?.title || activity.summary, schema?.description, url].filter(Boolean).join("\n\n"),
-		answered: lines?.join("\n") || undefined,
+		answered: given(Object.entries(schema?.properties ?? {}), true),
 	}];
 }
 
@@ -173,12 +175,14 @@ export function givenAnswers(activity: ConversationActivity): InputAnswers | und
 }
 
 /** How a request ended without an answer to show. */
-export function questionEnding(activity: ConversationActivity): string {
+export function questionEnding(activity: ConversationActivity, unanswered = "This question was not answered."): string {
 	const action = activity.inputResponse?.action;
 	if (activity.status === "failed") return "Question expired";
 	if (activity.status === "cancelled" || action === "cancel") return "Cancelled";
 	if (action === "decline") return "Skipped";
-	return action === "accept" ? "Answered" : "This question was not answered.";
+	if (action !== "accept") return unanswered;
+	if (!Object.keys(activity.detail?.schema?.properties ?? {}).length) return "Answered";
+	return activity.inputResponse?.content ? "No answer provided" : "Answer unavailable";
 }
 
 /** Answers given so far to an open question, kept while its card is off screen. */

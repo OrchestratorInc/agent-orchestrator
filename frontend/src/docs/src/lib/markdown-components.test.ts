@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { compile } from "@mdx-js/mdx";
 import { remarkLLMs } from "fumadocs-core/mdx-plugins/remark-llms";
 import type { Nodes } from "mdast";
 import { toString } from "mdast-util-to-string";
 import remarkGfm from "remark-gfm";
-import remarkMdx from "remark-mdx";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { describe, expect, it, vi } from "vitest";
@@ -289,7 +289,7 @@ describe("expandComponents", () => {
 
   it("makes article, section and file links absolute, but not inside code", () => {
     const input = "See [forks](/guides/session-forks#at-a-turn), [`ao`](#setup), ![b](/docs/images/b.png) and ``[a](#a) ` &#x2A;``.\n\n```md\n[a](#a)\n```";
-    expect(expandComponents(input, "/guides/cloud/")).toBe(
+    expect(expandComponents(input, "/guides/cloud.md")).toBe(
       "See [forks](https://docs.orchestrator.inc/guides/session-forks.md#at-a-turn), [`ao`](https://docs.orchestrator.inc/guides/cloud.md#setup), ![b](https://docs.orchestrator.inc/docs/images/b.png) and ``[a](#a) ` &#x2A;``.\n\n```md\n[a](#a)\n```",
     );
   });
@@ -301,60 +301,48 @@ describe("expandComponents", () => {
 
 const contentDir = fileURLToPath(new URL("../../content/", import.meta.url));
 
-/** Every English article: its site path and its source without frontmatter. Translations are not exported. */
+/** Every English article: its Markdown copy's path and its source without frontmatter. Translations are not exported. */
 const ARTICLES = readdirSync(contentDir, { recursive: true, encoding: "utf8" })
   .map((file) => file.replaceAll("\\", "/"))
   .filter((file) => /^[^.]+\.mdx$/.test(file))
   .map((file) => ({
-    page: `/${file.replace(/\.mdx$/, "").replace(/(^|\/)index$/, "")}`,
+    page: `/${file.replace(/(.)\/index\.mdx$/, "$1.mdx").replace(/\.mdx$/, ".md")}`,
     source: readFileSync(`${contentDir}${file}`, "utf8").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""),
   }));
-
-const mdx = () => unified().use(remarkParse).use(remarkMdx).use(remarkGfm);
 
 function walk(node: Nodes, visit: (node: Nodes) => void) {
   visit(node);
   if ("children" in node) for (const child of node.children) walk(child as Nodes, visit);
 }
 
-describe("English articles", () => {
-  it("export without JSX, HTML, broken bold or site-relative links outside code", async () => {
-    const problems: string[] = [];
-    for (const { page, source } of ARTICLES) {
-      const processor = mdx().use(remarkLLMs, { headingIds: false, _data: true });
-      const file = { value: source, data: {} as { markdown?: string } };
-      await processor.run(processor.parse(source), file as never);
-      expect(file.data.markdown).toBeTruthy();
-      walk(unified().use(remarkParse).use(remarkGfm).parse(expandComponents(file.data.markdown!, page)), (node) => {
-        if (node.type === "html" || (node.type === "text" && /<\/?[A-Z][A-Za-z]*[\s/>]|\*\*/.test(node.value))) problems.push(`${page}: ${node.value}`);
-        if ("url" in node && /^[/#]/.test(node.url)) problems.push(`${page}: ${node.url}`);
-      });
-    }
-    expect(problems).toEqual([]);
-  });
+/** The article's Markdown copy, made the way the build makes it, as a tree. */
+async function exported({ page, source }: (typeof ARTICLES)[number]) {
+  const { data } = await compile(source, { remarkPlugins: [remarkGfm, [remarkLLMs, { headingIds: false, _data: true }]] });
+  const markdown = (data as { markdown?: string }).markdown;
+  expect(markdown).toBeTruthy();
+  return unified().use(remarkParse).use(remarkGfm).parse(expandComponents(markdown!, page));
+}
 
-  it("link only to headings that exist, since old ids kept as anchors are not exported", () => {
-    const headings = new Map<string, Set<string>>();
-    const links: { page: string; href: string }[] = [];
-    for (const { page, source } of ARTICLES) {
-      const ids = new Set<string>();
-      headings.set(page, ids);
-      walk(mdx().parse(source), (node) => {
-        if (node.type === "heading") ids.add(toString(node).toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-"));
-        if (node.type === "link") links.push({ page, href: node.url });
-        if (node.type !== "mdxJsxFlowElement" && node.type !== "mdxJsxTextElement") return;
-        for (const attr of node.attributes) {
-          if (attr.type !== "mdxJsxAttribute" || typeof attr.value !== "string") continue;
-          if (attr.name === "href") links.push({ page, href: attr.value });
-          if (attr.name === "id" && node.name === "SectionHeader") ids.add(attr.value);
-        }
-      });
-    }
-    const broken = links.filter(({ page, href }) => {
-      const [, path, id] = /^(\/[^#]*)?#(.+)$/.exec(href) ?? [];
-      const target = headings.get(path ? path.replace(/(.)\/$/, "$1") : page);
-      return id && target && !target.has(id);
+it("exports every English article without JSX, HTML, broken bold, relative links or links to missing sections", async () => {
+  const problems: string[] = [];
+  const headings = new Map<string, Set<string>>();
+  const sectionLinks: { page: string; target: string; id: string }[] = [];
+  for (const article of ARTICLES) {
+    const { page } = article;
+    const ids = new Set<string>();
+    headings.set(page, ids);
+    walk(await exported(article), (node) => {
+      if (node.type === "heading") ids.add(toString(node).toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-"));
+      if (node.type === "html" || (node.type === "text" && /<\/?[A-Z][A-Za-z]*[\s/>]|\*\*/.test(node.value))) problems.push(`${page}: ${node.value}`);
+      if (!("url" in node)) return;
+      if (/^[/#]/.test(node.url)) problems.push(`${page}: ${node.url}`);
+      const [, target, id] = /^https:\/\/docs\.orchestrator\.inc(\/[^#]+\.md)#(.+)$/.exec(node.url) ?? [];
+      if (target && id) sectionLinks.push({ page, target, id });
     });
-    expect(broken).toEqual([]);
-  });
+  }
+  for (const { page, target, id } of sectionLinks) {
+    if (!headings.get(target)?.has(id)) problems.push(`${page}: ${target}#${id}`);
+  }
+  expect(sectionLinks.length).toBeGreaterThan(0);
+  expect(problems).toEqual([]);
 });

@@ -67,6 +67,7 @@ vi.mock("../lib/api-client", () => ({
 		PATCH: patchMock,
 		POST: postMock,
 	},
+	hasTrustedApiBaseUrl: () => false,
 	apiErrorCode: (error: unknown) =>
 		typeof error === "object" && error !== null && "code" in error
 			? String((error as { code: unknown }).code)

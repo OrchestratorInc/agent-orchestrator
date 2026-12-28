@@ -33,6 +33,9 @@ export const FREE_HOUR_PAUSED_BODY = `Its work is saved and resumes once you're 
 /** Settings' plan footer once the hour is used. */
 export const FREE_HOUR_USED_NOTE = `Your work is saved. ${PLAN_DESKTOP_NOTE}`;
 
+/** The refusal for a session on the organization's own Coder without a plan (402, details.reason own_coder). */
+export const OWN_CODER_PLAN_MESSAGE = `Your organization's own Coder isn't on its plan. ${PLAN_DESKTOP_NOTE}`;
+
 // Usage credits follow the same rule: the phone shows the balance and spends
 // it (running past the plan's limits on credits), and never sells credits.
 // Where they run out it says only where credits are managed, with no link.

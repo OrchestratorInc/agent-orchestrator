@@ -3,8 +3,9 @@ import { create } from "zustand";
 import { accountFailure, ownTurnPlans, turnStanding } from "../components/chat/background-turns";
 import { indexWorkerUpdates, placeBatchedReports } from "../components/chat/WorkerUpdates";
 import { fetchRecentConversation } from "../hooks/useConversation";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { isUserQueuePrompt } from "../types/conversation";
-import type { WorkspaceSession } from "../types/workspace";
+import { worksOutOfSight, type WorkspaceSession } from "../types/workspace";
 
 const STORAGE_KEY = "ao.orchestrator.replies";
 
@@ -111,6 +112,7 @@ export function useOrchestratorReplyState({ projectId, hostId, orchestrator, vie
 	const quiet = orchestrator?.mode === "chat" && !orchestrator.cloud;
 	const lastUserAt = Date.parse(orchestrator?.lastUserMessageAt ?? "") || 0;
 	const working = activityState === "active";
+	const v2 = useOrchestratorMode(Boolean(orchestrator)) === "v2";
 	const previous = useRef<{ id?: string; working: boolean; since: number; observed: boolean } | null>(null);
 	const viewedAt = useRef(0);
 	useEffect(() => {
@@ -148,6 +150,6 @@ export function useOrchestratorReplyState({ projectId, hostId, orchestrator, vie
 		if (viewing && key && replyAt > seenAt) useOrchestratorReplyStore.getState().markSeen(key, replyAt);
 	}, [key, replyAt, seenAt, viewing]);
 	if (!orchestrator || viewing) return null;
-	if (working && (!quiet || lastUserAt > handledAt)) return "working";
+	if (working && !worksOutOfSight(orchestrator, v2) && (!quiet || lastUserAt > handledAt)) return "working";
 	return replyAt > seenAt ? "unread" : null;
 }
