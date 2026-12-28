@@ -427,7 +427,7 @@ describe("AgentModelPicker", () => {
 		const { rerender } = render(draw(true));
 		expect(pickerTrigger()).toHaveTextContent("Loading models");
 		await userEvent.setup().click(pickerTrigger());
-		expect(modelsLoading()).toBeInTheDocument();
+		await waitFor(() => expect(modelsLoading()).toHaveAttribute("aria-disabled", "true"));
 		expect(screen.queryByText("Unrelated default")).not.toBeInTheDocument();
 		expect(cloudModels).not.toHaveBeenCalled();
 		rerender(draw(false));
