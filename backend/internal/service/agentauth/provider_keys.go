@@ -458,11 +458,15 @@ func (s *Service) removeProviderKey(ctx context.Context, name, expectedRevision 
 			return false, err
 		}
 		withdrawFailed = withdrawFailed || failed
-		if err := providerkeys.Remove(ctx, s.dataDir, n); err != nil {
+		removeErr := providerkeys.Remove(ctx, s.dataDir, n)
+		// Put back what the user exported before AO replaced it, if anything,
+		// also when the key is gone but one of its records could not be written.
+		if left, err := providerkeys.Load(s.dataDir); removeErr == nil || err == nil && left[n] == "" {
+			_ = providerkeys.RestoreInherited(n)
+		}
+		if removeErr != nil {
 			return false, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "The provider key could not be removed.")
 		}
-		// Put back what the user exported before AO replaced it, if anything.
-		_ = providerkeys.RestoreInherited(n)
 	}
 	return withdrawFailed, nil
 }

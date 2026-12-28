@@ -96,10 +96,7 @@ func Remove(ctx context.Context, dataDir, name string) error {
 			return err
 		}
 	}
-	if err := dropClaimsLocked(ctx, dataDir, name); err != nil {
-		return err
-	}
-	return setDeviceLocked(ctx, dataDir, name, false)
+	return errors.Join(dropClaimsLocked(ctx, dataDir, name), setDeviceLocked(ctx, dataDir, name, false))
 }
 
 // DeviceNames returns the variables the user chose to publish to the OS user

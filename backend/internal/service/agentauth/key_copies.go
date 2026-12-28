@@ -73,9 +73,9 @@ func keyCopyEnvFile(agentID string) (string, error) {
 
 // removeKeyCopies clears the copies of name that a harness's own panel saved
 // in the files Continue and Gemini read: every value noted when it was
-// written, and value itself when that harness claims it, for keys saved before
-// AO took notes. Any other value stays. Clearing a copy that is already gone
-// succeeds, so a removal can be retried.
+// written, or value itself when that harness claims it and has no notes, for
+// keys saved before AO took them. Any other value stays. Clearing a copy that
+// is already gone succeeds, so a removal can be retried.
 func (s *Service) removeKeyCopies(ctx context.Context, name, value string) error {
 	for _, harness := range []struct {
 		id, files string
@@ -96,7 +96,10 @@ func (s *Service) removeKeyCopies(ctx context.Context, name, value string) error
 			continue
 		}
 		ours := func(found string) bool {
-			return found != "" && (noted != nil && noted(found) || claimed && found == value)
+			if noted != nil {
+				return noted(found)
+			}
+			return found != "" && found == value
 		}
 		if err := harness.remove(ctx, name, ours); err != nil {
 			return apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "The key was not removed, because its copy in "+harness.files+" could not be cleared. Check those files, then try again.")
