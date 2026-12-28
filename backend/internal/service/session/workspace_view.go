@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/workspacereader"
 	"strconv"
 	"strings"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/workspacereader"
 )
 
 // maxRecentCommits caps a recent-mode view, which lists a branch's newest
