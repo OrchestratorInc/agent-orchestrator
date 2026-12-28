@@ -8286,7 +8286,7 @@ describe("automation reports", () => {
 		};
 
 		const onLinkOpen = vi.fn();
-		render(<ChatWorkspace snapshot={snapshot} onLinkOpen={onLinkOpen} />);
+		const { unmount } = render(<ChatWorkspace snapshot={snapshot} onLinkOpen={onLinkOpen} />);
 		const dock = screen.getByTestId("queued-message-dock");
 		const rows = within(dock).getAllByTestId(/^queued-relay-/);
 		expect(rows).toHaveLength(2);
@@ -8305,6 +8305,11 @@ describe("automation reports", () => {
 		// What an agent attached waits with its message, as files.
 		fireEvent.click(within(rows[1]!).getByRole("button", { name: /Planner/ }));
 		expect(within(screen.getByTestId("queued-relay-details-queued-agent")).getByTitle("launch.txt")).toBeInTheDocument();
+		// A shared session keeps everything that waits in the chat.
+		unmount();
+		render(<ChatWorkspace snapshot={snapshot} queuedInChat />);
+		expect(screen.queryAllByTestId(/^queued-relay-/)).toHaveLength(0);
+		expect(within(screen.getByRole("log", { name: "Conversation" })).getByText("Hold the release until the tabs land.")).toBeInTheDocument();
 	});
 
 	it("keeps queued Cloud feedback on the same number in two repositories as two rows", () => {

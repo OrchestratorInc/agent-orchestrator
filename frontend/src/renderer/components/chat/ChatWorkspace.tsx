@@ -1702,10 +1702,10 @@ function ChatWorkspaceContent({
 		],
 		[backgroundWakeQueuedTurnIds, pendingQueuedMessages, queuedInline, queuedMessages, steerInQueue, steerStartedAt],
 	);
-	// An orchestrator's chat folds what waits for it into its own line, and a chat without a chat box has no dock.
+	// An orchestrator's chat folds what waits for it into its own line, a shared session keeps what waits in the chat, and a chat without a chat box has no dock.
 	const queuedRelays = useQueuedRelays(
 		snapshot,
-		sessionRole !== "orchestrator" && !hideComposer && !importBlock && !(session?.mode === "tui" && session.needsResume),
+		sessionRole !== "orchestrator" && !queuedInChat && !hideComposer && !importBlock && !(session?.mode === "tui" && session.needsResume),
 		openingTurnId,
 	);
 	const dockedTurnIds = useMemo(() => new Set(queuedRelays.map((relay) => relay.turnId)), [queuedRelays]);
