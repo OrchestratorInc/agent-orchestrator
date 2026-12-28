@@ -240,6 +240,33 @@ func (m *Manager) setUnverifiedSteer(ctx context.Context, prURL, key, sig string
 	}
 }
 
+// AwaitsCIResend reports whether prURL's CI failure is owed to the agent again, so the PR must be observed even if nothing
+// on it changed.
+func (m *Manager) AwaitsCIResend(ctx context.Context, prURL string) bool {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	if !m.react.loaded[prURL] {
+		if err := m.loadPRSignaturesLocked(ctx, prURL); err != nil {
+			return false
+		}
+		m.react.loaded[prURL] = true
+	}
+	return m.react.ciResend[prURL]
+}
+
+// clearCIResend forgets an owed CI failure that no longer applies.
+func (m *Manager) clearCIResend(ctx context.Context, prURL string) {
+	if !m.AwaitsCIResend(ctx, prURL) {
+		return
+	}
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	delete(m.react.ciResend, prURL)
+	if err := m.persistPRSignaturesLocked(context.WithoutCancel(ctx), prURL); err != nil {
+		slog.Default().WarnContext(ctx, "lifecycle: clear owed CI failure", "pr", prURL, "err", err)
+	}
+}
+
 // setCoveredSteersUnverified marks, or clears, the steers that post-turn verification covers. The mark goes on before the
 // steer, so a verification that finishes first is never undone by it.
 func (m *Manager) setCoveredSteersUnverified(ctx context.Context, candidates []steeredCICandidate, unverified bool) {
@@ -253,6 +280,9 @@ func (m *Manager) setCoveredSteersUnverified(ctx context.Context, candidates []s
 func (m *Manager) rearmUncoveredCISteers(ctx context.Context, id domain.SessionID, candidates []steeredCICandidate) {
 	for _, c := range candidates {
 		if c.clientID != "" && !c.covered {
+			m.react.mu.Lock()
+			m.react.ciResend[c.prURL] = true
+			m.react.mu.Unlock()
 			_, _ = m.dropQueuedNudge(ctx, id, c.clientID)
 		}
 	}

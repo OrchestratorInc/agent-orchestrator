@@ -130,6 +130,9 @@ func (m *Manager) dropQueuedNudge(ctx context.Context, id domain.SessionID, clie
 	if !ok || nudgeSigTag(seen) != tag {
 		return released, nil
 	}
+	if m.react.unverified[key] == seen {
+		m.react.ciResend[target.prURL] = true
+	}
 	delete(m.react.seen, key)
 	delete(m.react.attempts, key)
 	delete(m.react.unverified, key)
@@ -218,8 +221,11 @@ func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, cli
 	}
 	switch target.kind {
 	case "ci":
-		if !pr.AutoInjectCI || pr.CI != domain.CIFailing {
+		if pr.CI != domain.CIFailing {
 			return true, "CI on the PR is no longer failing", nil
+		}
+		if !pr.AutoInjectCI && m.usesBackgroundCI(ctx, clientMessageID) {
+			return true, "automatic CI feedback was turned off for the PR", nil
 		}
 	case "merge-conflict":
 		if mergeabilityClearsConflict(pr.Mergeability, pr.ProviderMergeable, pr.ProviderMergeStateStatus) {

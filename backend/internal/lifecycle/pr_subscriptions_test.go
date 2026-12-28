@@ -536,8 +536,14 @@ func TestUncertainSteerIsSentAgainAfterARestart(t *testing.T) {
 		}
 		restarted := New(st, msg)
 		restarted.SetChatQueue(&fakeChatQueue{})
+		if got := restarted.AwaitsCIResend(ctx, watchedPR); got == verified {
+			t.Fatalf("verified=%v: resend owed after a restart = %v", verified, got)
+		}
 		for range 2 {
 			st.observe(t, restarted, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+		}
+		if restarted.AwaitsCIResend(ctx, watchedPR) {
+			t.Fatalf("verified=%v: the resend is still owed after it went out", verified)
 		}
 		if got := msg.sent(); len(got) != want {
 			t.Fatalf("verified=%v: sent %d messages, want %d: %q", verified, len(got), want, got)

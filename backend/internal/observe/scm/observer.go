@@ -121,6 +121,11 @@ type Lifecycle interface {
 	ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error
 }
 
+// ciResendChecker is optional so focused lifecycle fakes need not have it.
+type ciResendChecker interface {
+	AwaitsCIResend(ctx context.Context, prURL string) bool
+}
+
 type credentialChecker interface {
 	SCMCredentialsAvailable(ctx context.Context) (bool, error)
 }
@@ -923,6 +928,12 @@ func (o *Observer) hasPendingLifecycle(pr domain.PullRequest) bool {
 	return o.pendingLifecycle[pr.URL] || (pr.HTMLURL != "" && o.pendingLifecycle[pr.HTMLURL])
 }
 
+// awaitsCIResend reports whether an open PR's CI failure must reach lifecycle again although nothing on the PR changed.
+func (o *Observer) awaitsCIResend(ctx context.Context, pr domain.PullRequest) bool {
+	checker, ok := o.lifecycle.(ciResendChecker)
+	return ok && !pr.Merged && !pr.Closed && checker.AwaitsCIResend(ctx, pr.URL)
+}
+
 func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Context, subj *subject, obs ports.SCMObservation, reviewMode ports.ReviewWriteMode, opts persistenceOptions, now time.Time) dispatchOutcome {
 	unlock := o.lockSession(subj.session.ID)
 	defer unlock()
@@ -949,7 +960,7 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 		// Details can arrive a poll after the change that moved the PR (a
 		// failed details read), carrying a conversation comment to relay. A
 		// failed relay stays pending, since later polls carry no details.
-		relay := open && o.hasPendingLifecycle(local)
+		relay := open && (o.hasPendingLifecycle(local) || o.awaitsCIResend(writeCtx, local))
 		if !relay && o.hasActivePRSubscriptions(writeCtx, local.URL, prepared.PR.URL, prepared.PR.HTMLURL) {
 			relay = true
 		}
@@ -2286,7 +2297,7 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		key := keyForTrackedPR(s.known, s.repo)
 		selection.subjectsByPR[key] = s
 		candidate := missingLocalState(s.known) || forcedFor(forced, s.known) || o.hasPendingLifecycle(s.known) ||
-			o.hasActivePRSubscriptionNeedingGracePoll(ctx, s.known, o.Cache.LastPRFetchAt[key])
+			o.awaitsCIResend(ctx, s.known) || o.hasActivePRSubscriptionNeedingGracePoll(ctx, s.known, o.Cache.LastPRFetchAt[key])
 		repoCursor := o.Cache.LastSyncCursor[prKey(s.repo, 0)]
 		hasCursor := !repoCursor.IsZero()
 		g := guards[prKey(s.repo, 0)]

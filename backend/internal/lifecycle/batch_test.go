@@ -266,8 +266,9 @@ func TestBatchBookkeeping(t *testing.T) {
 		}
 	})
 
-	t.Run("an unconfirmed single paste counts as delivered", func(t *testing.T) {
+	t.Run("an unconfirmed single paste counts as delivered while Background CI is on", func(t *testing.T) {
 		m, st, msg := newManager()
+		m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
 		st.sessions["mer-1"] = working("mer-1")
 		o := ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing,
 			Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}}

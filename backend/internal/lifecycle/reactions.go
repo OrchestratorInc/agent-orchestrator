@@ -53,10 +53,12 @@ type reactionState struct {
 	// unverified is the persisted record of uncertain steers: a daemon that restarts before the turn's check ran sends
 	// them again.
 	unverified map[string]string
+	// ciResend holds the PR URLs whose CI failure may not have reached the agent and is owed again.
+	ciResend map[string]bool
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}, unverified: map[string]string{}}
+	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}, unverified: map[string]string{}, ciResend: map[string]bool{}}
 }
 
 // lockKey takes key's send lock and returns its unlock.
@@ -80,6 +82,8 @@ type reactionPayload struct {
 	Attempts map[string]int    `json:"attempts,omitempty"`
 	// Unverified maps a CI key to the signature whose steer had an uncertain outcome.
 	Unverified map[string]string `json:"unverified,omitempty"`
+	// CIResend says the PR's CI failure is owed to the agent again.
+	CIResend bool `json:"ciResend,omitempty"`
 }
 
 // pendingNudge is one actionable PR nudge queued by ApplyPRObservation. Queuing
@@ -157,6 +161,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			m.scheduleDeferredMerge(ctx, id, rec.ControllerOwner())
 		}
 		return errors.Join(err, subErr, otherSubErr)
+	}
+	if o.CI == domain.CIPassing || o.CI == domain.CIPending {
+		m.clearCIResend(ctx, o.URL)
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil || !ok {
@@ -244,7 +251,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 				ciPolicyErr = errors.Errorf("load CI injection policy for %s: %w", o.URL, err)
 			case !ok:
 				ciPolicyErr = errors.Errorf("load CI injection policy for %s: PR not found", o.URL)
-			case pr.AutoInjectCI:
+			case !pr.AutoInjectCI:
+				m.clearCIResend(ctx, o.URL)
+			default:
 				checks := failedPRChecks(o.Checks)
 				if len(checks) > 0 {
 					msg := formatCIFailureMessage(checks)
@@ -1325,7 +1334,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	if outcome != sessionguard.Sent {
 		m.feedbackNotSent(key, sig, clientID, outcome, fb)
 	}
-	if outcome == sessionguard.Sent && errors.Is(err, ports.ErrDeliveryUnconfirmed) {
+	if outcome == sessionguard.Sent && errors.Is(err, ports.ErrDeliveryUnconfirmed) && m.usesBackgroundCI(ctx, clientID) {
 		slog.Default().WarnContext(ctx, "lifecycle: PR feedback delivery unconfirmed", "session", id, "err", err)
 		err = nil
 	}
@@ -1351,6 +1360,9 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	defer m.react.mu.Unlock()
 	m.react.seen[key] = sig
 	m.react.attempts[key] = attempts + 1
+	if strings.HasPrefix(key, "ci:") {
+		delete(m.react.ciResend, prURL)
+	}
 	if prURL != "" {
 		if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
 			return sendOnceAccounted, err
@@ -1389,11 +1401,16 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 	// the worst case from a swallow is re-firing a nudge once.
 	var p reactionPayload
 	_ = json.Unmarshal([]byte(raw), &p)
+	resend := p.CIResend
 	for k, sig := range p.Unverified {
 		if p.Seen[k] == sig {
 			delete(p.Seen, k)
 			delete(p.Attempts, k)
+			resend = true
 		}
+	}
+	if resend {
+		m.react.ciResend[prURL] = true
 	}
 	for k, v := range p.Seen {
 		if _, ok := m.react.seen[k]; !ok {
@@ -1413,7 +1430,7 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, Unverified: map[string]string{}}
+	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, Unverified: map[string]string{}, CIResend: m.react.ciResend[prURL]}
 	for k, v := range m.react.seen {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Seen[k] = v

@@ -102,6 +102,12 @@ func (m *Manager) backgroundCIEnabled(ctx context.Context) bool {
 	return enabled != nil && enabled(ctx)
 }
 
+// usesBackgroundCI reports whether a message carries a PR watch or Background CI is on; other messages keep the plain
+// delivery rules.
+func (m *Manager) usesBackgroundCI(ctx context.Context, clientMessageID string) bool {
+	return strings.HasSuffix(clientMessageID, ".watch") || m.backgroundCIEnabled(ctx)
+}
+
 func (m *Manager) dueCIOnly(ctx context.Context, url string, nudges []pendingNudge) bool {
 	hasCI := false
 	for _, n := range nudges {

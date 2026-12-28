@@ -1895,6 +1895,29 @@ func TestPoll_UnchangedHashesDoNotWriteOrNotify(t *testing.T) {
 	}
 }
 
+type resendLifecycle struct {
+	fakeLifecycle
+	url string
+}
+
+func (l *resendLifecycle) AwaitsCIResend(_ context.Context, prURL string) bool {
+	return prURL == l.url && len(l.observed) == 0
+}
+
+func TestPoll_UnchangedPRIsRelayedOnceWhileItsCIFailureIsOwed(t *testing.T) {
+	store, provider, local := detailsPollFixture(testObs(1))
+	lc := &resendLifecycle{url: local.URL}
+	obs := newTestObserver(store, provider, lc, time.Unix(100, 0).UTC())
+	for range 2 {
+		if err := obs.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(lc.observed) != 1 {
+		t.Fatalf("lifecycle observed the unchanged PR %d times, want 1", len(lc.observed))
+	}
+}
+
 // detailsPollFixture is a tracked PR #1 whose stored hashes match obsValue,
 // with a provider that answers obsValue.
 func detailsPollFixture(obsValue ports.SCMObservation) (*fakeStore, *fakeProvider, domain.PullRequest) {
