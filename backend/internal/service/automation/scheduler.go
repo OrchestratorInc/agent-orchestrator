@@ -178,6 +178,14 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(sendErr), now)
 			return errors.Join(sendErr, markErr)
 		}
+		if state == ports.MessageDeliveryAccepted && turnID != "" {
+			if q, ok := store.(queueHoldReader); ok {
+				if turn, err := q.TurnByID(ctx, turnID); err == nil && turn.State == domain.TurnStateCancelled {
+					_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, heldContinuedQueueMessage, now)
+					return markErr
+				}
+			}
+		}
 		if state == ports.MessageDeliveryQueued && turnID != "" {
 			if held, err := s.continuedSessionQueueHeld(ctx, store, id, now); err == nil && held {
 				cancelled, cancelErr := s.cancelQueuedAutomationTurnIfHeld(context.WithoutCancel(ctx), store, id, turnID, now)
@@ -298,6 +306,7 @@ type queueHoldReader interface {
 	ConversationQueueHeldByFailedTurn(context.Context, string) (bool, error)
 	ListVisibleRunningTurnProviderIDs(context.Context, string) ([]string, error)
 	NextQueuedTurn(context.Context, string) (domain.QueuedTurn, error)
+	TurnByID(context.Context, string) (domain.ConversationTurn, error)
 	CancelQueuedTurnIfQueueHeld(context.Context, string, string, time.Time) (bool, error)
 }
 
@@ -321,12 +330,12 @@ func (s *Service) continuedSessionQueueHeld(ctx context.Context, store scheduler
 	if err != nil {
 		return false, err
 	}
-	if held, err := q.ConversationQueueHeld(ctx, conv.ID, now); err != nil || held {
-		return held, err
-	}
 	running, err := q.ListVisibleRunningTurnProviderIDs(ctx, conv.ID)
 	if err != nil || len(running) > 0 {
 		return false, err
+	}
+	if held, err := q.ConversationQueueHeld(ctx, conv.ID, now); err != nil || held {
+		return held, err
 	}
 	if _, err := q.NextQueuedTurn(ctx, conv.ID); errors.Is(err, domain.ErrNoQueuedTurn) {
 		return false, nil

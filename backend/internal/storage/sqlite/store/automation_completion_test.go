@@ -831,6 +831,39 @@ func TestCancelQueuedTurnIfQueueHeld(t *testing.T) {
 		}
 	})
 
+	t.Run("skips cancel when a retry is running despite stored ancestor hold", func(t *testing.T) {
+		ctx := context.Background()
+		s, session, conv := seededChatConversation(t)
+		appendBranchPrompt(t, s, session, conv, "generation-root", "a", "Rate limited")
+		if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, "You've hit your usage limit.", testNow); err != nil {
+			t.Fatal(err)
+		}
+		if created, err := s.AppendRetryUserMessage(ctx, conv.ID, session.ID, "generation-root",
+			domain.ConversationMessage{ID: "msg-retry", Origin: domain.MessageOriginHuman, Text: "Retry"},
+			"turn-retry", "turn-a", testNow.Add(time.Second)); err != nil || !created {
+			t.Fatalf("AppendRetryUserMessage: created=%v err=%v", created, err)
+		}
+		if err := s.BindTurnToProvider(ctx, "turn-retry", "provider-retry", testNow.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
+			t.Fatalf("expected ancestor stored hold to remain active: held=%v err=%v", held, err)
+		}
+		if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+			domain.ConversationMessage{ID: "msg-queued", Origin: domain.MessageOriginAutomation, Text: "Replacement"},
+			"turn-queued", testNow.Add(2*time.Second)); err != nil || !created {
+			t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+		}
+		cancelled, err := s.CancelQueuedTurnIfQueueHeld(ctx, conv.ID, "turn-queued", testNow.Add(2*time.Second))
+		if err != nil || cancelled {
+			t.Fatalf("cancelled=%v err=%v, want false nil", cancelled, err)
+		}
+		turn, err := s.TurnByID(ctx, "turn-queued")
+		if err != nil || turn.State != domain.TurnStateQueued {
+			t.Fatalf("turn = %+v err=%v, want still queued", turn, err)
+		}
+	})
+
 	t.Run("cancels when queue hold is active", func(t *testing.T) {
 		ctx := context.Background()
 		s, session, conv := seededChatConversation(t)

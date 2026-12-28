@@ -3746,18 +3746,18 @@ func (s *Store) CancelQueuedTurnIfQueueHeld(
 	defer s.writeMu.Unlock()
 	cancelled := false
 	err := s.inTx(ctx, "cancel queued turn if queue held", func(q *gen.Queries) error {
+		running, err := q.ListVisibleRunningTurnsForConversation(ctx, conversationID)
+		if err != nil {
+			return err
+		}
+		if len(running) > 0 {
+			return nil
+		}
 		held, err := conversationQueueHeld(ctx, q, conversationID, now)
 		if err != nil {
 			return err
 		}
 		if !held {
-			running, err := q.ListVisibleRunningTurnsForConversation(ctx, conversationID)
-			if err != nil {
-				return err
-			}
-			if len(running) > 0 {
-				return nil
-			}
 			if _, err := q.SelectNextQueuedConversationTurn(ctx, conversationID); errors.Is(err, sql.ErrNoRows) {
 				return nil
 			} else if err != nil {

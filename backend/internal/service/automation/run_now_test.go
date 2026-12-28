@@ -653,15 +653,17 @@ func (s *stateConfigSpawner) SendAutomationPromptState(ctx context.Context, id d
 
 func TestContinuedRunFailsInsteadOfQueuingBehindHeldSession(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		preHold   bool
-		raceHold  bool
-		sendErr   error
-		wantSends int
-		wantMsg   string
+		name           string
+		preHold        bool
+		raceHold       bool
+		replayedCancel bool
+		sendErr        error
+		wantSends      int
+		wantMsg        string
 	}{
 		{name: "pre-send hold fails without sending or spawning", preHold: true, wantSends: 0, wantMsg: heldContinuedQueueMessage},
 		{name: "post-send queued behind hold cancels turn and fails", raceHold: true, wantSends: 1, wantMsg: heldContinuedQueueMessage},
+		{name: "cancelled replay fails instead of marking running", replayedCancel: true, wantSends: 1, wantMsg: heldContinuedQueueMessage},
 		{name: "ambiguous send error fails without spawning", sendErr: errors.New("connection reset"), wantSends: 1, wantMsg: "connection reset"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -733,6 +735,18 @@ func TestContinuedRunFailsInsteadOfQueuingBehindHeldSession(t *testing.T) {
 						return "", "", err
 					}
 					return "turn-2", ports.MessageDeliveryQueued, nil
+				}
+			} else if tc.replayedCancel {
+				spawner.sendFn = func(ctx context.Context, _ domain.SessionID, clientMessageID string) (string, ports.MessageDeliveryState, error) {
+					if _, err := f.store.AppendUserMessage(ctx, conv.ID, session.ID, "gen-1",
+						domain.ConversationMessage{ID: "msg-2", Origin: domain.MessageOriginAutomation, Text: "Review", ClientMessageID: clientMessageID},
+						"turn-2", f.now.Add(time.Second)); err != nil {
+						return "", "", err
+					}
+					if err := f.store.CancelQueuedTurnByID(ctx, conv.ID, "turn-2", f.now.Add(2*time.Second)); err != nil {
+						return "", "", err
+					}
+					return "turn-2", ports.MessageDeliveryAccepted, nil
 				}
 			} else if tc.sendErr != nil {
 				spawner.sendFn = func(context.Context, domain.SessionID, string) (string, ports.MessageDeliveryState, error) {
