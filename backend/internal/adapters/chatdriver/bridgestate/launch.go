@@ -15,17 +15,16 @@ type LaunchSettings struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-func launchFile(stateDir, sessionID string) (string, bool) {
+func launchFile(root, sessionID string) string {
 	digest := sha256.Sum256([]byte(sessionID))
-	root := filepath.Join(stateDir, "launches")
-	path := filepath.Join(root, hex.EncodeToString(digest[:])+".json")
-	return path, strings.HasPrefix(path, root+string(filepath.Separator))
+	return filepath.Join(root, hex.EncodeToString(digest[:])+".json")
 }
 
 // SaveLaunchSettings records a fresh terminal launch of an AO session.
 func SaveLaunchSettings(stateDir, sessionID string, settings LaunchSettings) error {
-	path, ok := launchFile(stateDir, sessionID)
-	if !ok {
+	root := filepath.Join(stateDir, "launches")
+	path := launchFile(root, sessionID)
+	if !strings.HasPrefix(path, root+string(filepath.Separator)) {
 		return os.ErrInvalid
 	}
 	data, err := json.Marshal(settings)
@@ -40,8 +39,9 @@ func SaveLaunchSettings(stateDir, sessionID string, settings LaunchSettings) err
 
 // SavedLaunchSettings returns the latest fresh launch; false means none was recorded.
 func SavedLaunchSettings(stateDir, sessionID string) (LaunchSettings, bool, error) {
-	path, ok := launchFile(stateDir, sessionID)
-	if !ok {
+	root := filepath.Join(stateDir, "launches")
+	path := launchFile(root, sessionID)
+	if !strings.HasPrefix(path, root+string(filepath.Separator)) {
 		return LaunchSettings{}, false, os.ErrInvalid
 	}
 	data, err := os.ReadFile(path)
