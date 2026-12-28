@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -256,10 +257,13 @@ func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionReques
 	mode := s.mode
 	options := s.configOptions()
 	s.mu.Unlock()
-	for _, row := range state.Transcript {
+	for i, row := range state.Transcript {
 		update := acpsdk.UpdateAgentMessageText(row.Text)
 		if row.Role == "user" {
 			update = acpsdk.UpdateUserMessageText(row.Text)
+		} else if i > 0 && state.Transcript[i-1].Role != "user" {
+			// The history reader joins replies without an ID. A turn's first reply stays unnamed, so replies already in Chat keep their ID.
+			update.AgentMessageChunk.MessageId = ptr("reply-" + strconv.Itoa(i))
 		}
 		if err := a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: update}); err != nil {
 			return acpsdk.LoadSessionResponse{}, err
