@@ -47,7 +47,7 @@ type GitCommit struct {
 	Copied               map[string]bool
 }
 
-// GitLogOptions bounds history and selects its existing record and timestamp formats.
+// GitLogOptions bounds history and selects record and timestamp formats; Raw requires Git 2.31+.
 type GitLogOptions struct {
 	MaxCommits, MaxBytes           int
 	Raw, CommitterTime, FindCopies bool

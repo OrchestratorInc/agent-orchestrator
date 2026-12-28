@@ -170,12 +170,12 @@ func ReadGitBlob(ctx context.Context, execute GitExecutor, spec string, limit in
 	return []byte(text), capped || int64(len(text)) > limit, err
 }
 
-// ReadGitBlobSizes reads authorized object or revision:path specs in one batch.
+// ReadGitBlobSizes reads authorized object names in one batch.
 func ReadGitBlobSizes(ctx context.Context, execute GitExecutor, objects []string) ([]int64, error) {
 	if len(objects) == 0 {
 		return nil, nil
 	}
-	out, _, err := executeGitOutput(ctx, execute, nil, strings.NewReader(strings.Join(objects, "\x00")+"\x00"), 0, "cat-file", "-z", "--batch-check=%(objecttype) %(objectsize)")
+	out, _, err := executeGitOutput(ctx, execute, nil, strings.NewReader(strings.Join(objects, "\n")+"\n"), 0, "cat-file", "--batch-check=%(objecttype) %(objectsize)")
 	if err != nil {
 		return nil, err
 	}
