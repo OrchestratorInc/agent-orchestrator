@@ -17,7 +17,7 @@ describe("Cloud browser authentication lifecycle", () => {
 	let browserUrl: Promise<string>;
 	let browserLaunch: Promise<void>;
 	let exchangeRequested: Promise<void>;
-	const cloud = { apiBase: "https://cp.example/api/cloud/v1", token: "cloud-token" };
+	const cloud = { resolveApiBase: async () => "https://cp.example/api/cloud/v1", token: "cloud-token" };
 	const signIn = JSON.stringify({ token: { access_token: "ya29.access", refresh_token: "1//refresh" }, auth_method: "consumer", id_token_email: "person@example.com" });
 
 	beforeEach(() => {
@@ -192,6 +192,18 @@ describe("Cloud browser authentication lifecycle", () => {
 		expect(server.close).toHaveBeenCalledTimes(1);
 		expect(response.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
 		expect(response.writeHead).not.toHaveBeenCalledWith(400, expect.any(Object));
+	});
+
+	it("rechecks the control plane on callback before sending the Google code", async () => {
+		const resolveApiBase = vi.fn().mockRejectedValue(new Error("Cloud control plane changed"));
+		const login = providerAuthFlow("agy").authenticate("unused", cancellation.signal, { ...cloud, resolveApiBase });
+		const state = new URL(await browserUrl).searchParams.get("state")!;
+		expect(resolveApiBase).not.toHaveBeenCalled();
+		const response = await callback(state);
+		await expect(login).rejects.toThrow("Cloud control plane changed");
+		await response.ended;
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(response.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
 	});
 
 	it("has the control plane exchange the code and saves what it answers", async () => {

@@ -23,6 +23,7 @@ import { isWebDistinctId, type CloudAccount, type CloudSignInContext } from "../
 // functions, so the static ES cycle is safe at module-init time.
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
 import { revokeLocalSession } from "./cloud-auth-local";
+import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { providerAuthAvailable, providerAuthFlow } from "./provider-auth-flow";
 
 // persistLocalClaudeOAuthToken writes a captured Claude setup-token under the AO
@@ -1161,9 +1162,22 @@ async function savedAgentAccount(response: Response) {
   }
 }
 
+function providerLoginApiBase(baseUrl: string): string {
+  let base: URL;
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    throw new Error("Cloud control plane URL is invalid.");
+  }
+  if (base.protocol !== "https:" && !(base.protocol === "http:" && (base.hostname === "localhost" || base.hostname === "127.0.0.1"))) throw new Error("Cloud control plane must use HTTPS.");
+  if (base.username !== "" || base.password !== "" || base.search !== "" || base.hash !== "") throw new Error("Cloud control plane URL must not include credentials, a query string, or a fragment.");
+  return `${base.origin}${base.pathname.replace(/\/+$/, "")}/api/cloud/v1`;
+}
+
 export function installCloudIPC(
   getDataDir: () => string,
   notifyRenderers: (session: CloudAccount | null) => void,
+  controlPlaneUrl: ControlPlaneUrlResolver,
   // Runs before an explicit sign-out completes, so its effects are durable even
   // if the app quits right after.
   onSignedOut: () => Promise<void> = async () => undefined,
@@ -1256,14 +1270,7 @@ export function installCloudIPC(
     // account: "new" saves the login as another account, an account id signs
     // that account in again; absent, the login replaces the agent's default.
     if (account !== undefined && account !== "new" && !(typeof account === "string" && UUID_PATTERN.test(account))) throw new Error("Invalid Cloud provider login request.");
-    let base: URL;
-    try {
-      base = new URL(baseUrl);
-    } catch {
-      throw new Error("Cloud control plane URL is invalid.");
-    }
-    if (base.protocol !== "https:" && !(base.protocol === "http:" && (base.hostname === "localhost" || base.hostname === "127.0.0.1"))) throw new Error("Cloud control plane must use HTTPS.");
-    if (base.username !== "" || base.password !== "" || base.search !== "" || base.hash !== "") throw new Error("Cloud control plane URL must not include credentials, a query string, or a fragment.");
+    const requestedApiBase = providerLoginApiBase(baseUrl);
     const dataDir = getDataDir();
     cancelProviderAuth();
     const attempt = { controller: new AbortController(), saved: false };
@@ -1273,13 +1280,25 @@ export function installCloudIPC(
     const checkOwner = () => {
       if (activeProviderAuth !== attempt || authGeneration(dataDir) !== generation) throw new Error("Login was cancelled.");
     };
+    // The renderer can identify the intended control plane, but only the
+    // attached daemon supplies the destination. It can change during OAuth.
+    const resolveApiBase = async () => {
+      const configured = await controlPlaneUrl();
+      signal.throwIfAborted();
+      checkOwner();
+      if (!configured) throw new Error("No Orchestrator Cloud control plane is configured.");
+      const apiBase = providerLoginApiBase(configured);
+      if (apiBase !== requestedApiBase) throw new Error("The requested Cloud control plane does not match the configured control plane.");
+      return apiBase;
+    };
     try {
+      await resolveApiBase();
       const token = await getCloudAccessToken(dataDir);
       signal.throwIfAborted();
+      checkOwner();
       if (!token) throw new Error("Sign in to Orchestrator Cloud before connecting a provider.");
 
-      const basePath = base.pathname.replace(/\/+$/, "");
-      const credential = await providerAuthFlow(provider).authenticate(dataDir, signal, { apiBase: `${base.origin}${basePath}/api/cloud/v1`, token });
+      const credential = await providerAuthFlow(provider).authenticate(dataDir, signal, { resolveApiBase, token });
       signal.throwIfAborted();
       checkOwner();
       if (credential.provider !== provider) throw new Error("Cloud provider login returned an unexpected provider.");
@@ -1305,14 +1324,16 @@ export function installCloudIPC(
         : typeof account === "string"
           ? { method: "PUT", path: `/me/agent-accounts/${account}/credential`, body: login }
           : { method: "PUT", path: `/me/providers/${encodeURIComponent(credential.provider)}`, body: login };
-      const target = new URL(`${base.origin}${basePath}/api/cloud/v1${save.path}`);
-      const write = (loginAccount?: typeof credential.account) => fetch(target, {
-        method: save.method,
-        redirect: "error",
-        signal,
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ ...save.body, account: loginAccount }),
-      });
+      const write = async (loginAccount?: typeof credential.account) => {
+        const destination = await resolveApiBase();
+        return fetch(new URL(destination + save.path), {
+          method: save.method,
+          redirect: "error",
+          signal,
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ ...save.body, account: loginAccount }),
+        });
+      };
       let response = await write(identity);
       checkOwner();
       if (identity && await rejectedLoginBody(response)) {

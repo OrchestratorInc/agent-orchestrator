@@ -185,8 +185,8 @@ export interface ProviderAuthCredential {
 
 // The control plane a flow may call, for a login it completes (agy's).
 export interface ProviderAuthCloud {
-	/** The control plane's API root, ending in /api/cloud/v1. */
-	apiBase: string;
+	/** Recheck the daemon's API root when the browser returns. */
+	resolveApiBase: () => Promise<string>;
 	token: string;
 }
 
@@ -662,7 +662,8 @@ const agyAuthFlow: ProviderAuthFlow = {
 	async authenticate(_dataDir, signal, cloud) {
 		if (!cloud) throw new AoError("AGY_SIGNIN_NEEDS_CLOUD", "Sign in to Orchestrator Cloud before connecting Antigravity.");
 		return browserLogin("agy", signal, async ({ code, codeVerifier, redirectUri, signal }) => {
-			const response = await fetch(`${cloud.apiBase}/me/providers/agy/google-sign-in`, {
+			const apiBase = await cloud.resolveApiBase();
+			const response = await fetch(`${apiBase}/me/providers/agy/google-sign-in`, {
 				method: "POST",
 				redirect: "error",
 				signal,
