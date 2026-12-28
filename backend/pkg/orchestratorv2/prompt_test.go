@@ -60,4 +60,22 @@ func TestPromptArchivesOnRequestEverywhereAndOnItsOwnOnlyWhereItCanSeeTheUsersCh
 	if !strings.Contains(cloud, "Don't kill it for being done.") || strings.Contains(cloud, "on your own, each worker") || strings.Contains(cloud, "archive a finished one") {
 		t.Error("cloud prompt archives finished workers on its own, but AO Cloud does not show the orchestrator a worker's pin or Archive on merge switch")
 	}
+	in.CloudAutoArchive = true
+	guarded := SystemPrompt(in)
+	for _, want := range []string{
+		"Also archive, on your own, each worker you started once its work is done: its PRs are merged or closed, or its result",
+		"it must be idle and unpinned with every PR merged or closed. Then run `ao session kill <id> --if-generation <its generation>`, and leave the worker if that is refused.",
+		"Orchestrator refuses it for a worker whose Archive on merge switch is off",
+		"answer a blocked one, archive a finished one.",
+	} {
+		if !strings.Contains(guarded, want) {
+			t.Errorf("cloud prompt with a guarded archive is missing %q", want)
+		}
+	}
+	if strings.Contains(guarded, "kill it for being done") {
+		t.Error("cloud prompt with a guarded archive still says not to kill a worker for being done")
+	}
+	if words := len(strings.Fields(guarded)); words > 3200 {
+		t.Errorf("cloud prompt with a guarded archive has %d words, over the 3200-word cap", words)
+	}
 }

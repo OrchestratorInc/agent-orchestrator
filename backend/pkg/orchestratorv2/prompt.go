@@ -33,6 +33,9 @@ type PromptInput struct {
 	Repo   string
 	Branch string
 	Path   string
+	// CloudAutoArchive says AO Cloud refuses an unsafe archive by itself (`ao session kill --if-generation`), so
+	// its orchestrator may archive finished workers on its own. Local hosts always can.
+	CloudAutoArchive bool
 }
 
 // SystemPrompt is the V2 orchestrator's standing prompt, before its identity, rules and objective.
@@ -40,9 +43,10 @@ func SystemPrompt(in PromptInput) string {
 	var b strings.Builder
 	data := struct {
 		PromptInput
-		Cloud     bool
-		ReplyRule string
-	}{in, in.Host == Cloud, ReplyRule}
+		Cloud       bool
+		AutoArchive bool
+		ReplyRule   string
+	}{in, in.Host == Cloud, in.Host == Local || in.CloudAutoArchive, ReplyRule}
 	if err := promptTemplate.Execute(&b, data); err != nil {
 		panic(err)
 	}
