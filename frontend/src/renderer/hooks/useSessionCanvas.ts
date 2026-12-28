@@ -125,8 +125,15 @@ export async function addCanvasComment(
 	const signal = AbortSignal.timeout(COMMENT_ANSWER_TIMEOUT_MS);
 	if (knownIds) {
 		const current = await fetchCanvas(sessionId, signal);
+		const frame = current.frames.find((item) => item.id === body.frameId);
 		const text = body.text.trim();
-		if (current.comments.some((comment) => !knownIds.has(comment.id) && comment.frameId === body.frameId && comment.text === text)) return current;
+		// The daemon keeps a pin inside its frame, so the point is compared as it would be saved.
+		const saved = frame && current.comments.some((comment) => !knownIds.has(comment.id)
+			&& comment.frameId === frame.id
+			&& comment.text === text
+			&& comment.x === Math.min(Math.max(body.x, 0), frame.width)
+			&& comment.y === Math.min(Math.max(body.y, 0), frame.height));
+		if (saved) return current;
 	}
 	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/comments", { params: { path: { sessionId } }, body, signal });
 	if (error || !data) throw apiErrorException(error, "couldn't add the comment");

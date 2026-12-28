@@ -152,12 +152,13 @@ describe("SessionCanvasView comment draft persistence", () => {
 		addCanvasCommentMock.mockImplementation(addCanvasComment);
 		const deadline = new AbortController();
 		const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
-		const post = vi.spyOn(apiClient, "POST").mockImplementation(((_path: string, init: { signal: AbortSignal }) =>
+		let saved = makeCanvas();
+		const post = vi.spyOn(apiClient, "POST").mockImplementation(((_path: string, init: { body: { frameId: string; x: number; y: number; text: string }; signal: AbortSignal }) =>
 			new Promise((_resolve, reject) => {
+				saved = { ...makeCanvas(), comments: [{ id: "c2", createdAt: "2026-12-01T00:00:00Z", ...init.body }], revision: 2 };
 				init.signal.addEventListener("abort", () => reject(init.signal.reason));
 			})) as never);
-		const saved = { ...makeCanvas(), comments: [{ id: "c2", frameId: "frame-1", x: 50, y: 50, text: "Fix the footer", createdAt: "2026-12-01T00:00:00Z" }], revision: 2 };
-		const get = vi.spyOn(apiClient, "GET").mockResolvedValue({ data: saved } as never);
+		const get = vi.spyOn(apiClient, "GET").mockImplementation((async () => ({ data: saved })) as never);
 		onTestFinished(() => [timeout, post, get].forEach((spy) => spy.mockRestore()));
 
 		const view = renderCanvas("canvas-sess-hung");
