@@ -190,6 +190,14 @@ describe("main.ts quit telemetry wiring", () => {
 		expect(h.app.exit).toHaveBeenCalledExactlyOnceWith(0);
 	});
 
+	it("finishes ordinary quit if reading the relaunch flag stalls", async () => {
+		const h = setup();
+		h.detectPostUpdateRelaunch.mockReturnValue(new Promise<boolean>(() => {}));
+		h.quit();
+		await vi.advanceTimersByTimeAsync(750);
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+
 	it("names an update restart and never holds it for the quit event", async () => {
 		const h = setup();
 		h.setUpdateRestart(true);

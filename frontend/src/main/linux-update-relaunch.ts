@@ -48,7 +48,8 @@ expected="$AO_RESTART_CONTENTS"
 image="$AO_RESTART_IMAGE"
 delay="$AO_RESTART_DELAY"
 message="$AO_RESTART_MESSAGE"
-unset AO_RESTART_MARKER AO_RESTART_CONTENTS AO_RESTART_IMAGE AO_RESTART_DELAY AO_RESTART_MESSAGE
+checksum="$AO_RESTART_SHA512"
+unset AO_RESTART_MARKER AO_RESTART_CONTENTS AO_RESTART_IMAGE AO_RESTART_DELAY AO_RESTART_MESSAGE AO_RESTART_SHA512
 wait_for_window() {
 	/bin/sleep "$delay"
 	[ "$(/bin/cat -- "$marker")" = "$expected" ] || exit 0
@@ -56,7 +57,9 @@ wait_for_window() {
 read -r cancelled && exit 0
 exec 4< "$marker" || exit 0
 wait_for_window
-if [ "$image" -ef /proc/self/fd/3 ]; then
+if [ -n "$checksum" ] && [ -f /proc/self/fd/3 ] &&
+	printf '%s  /proc/self/fd/3\\n' "$checksum" | /usr/bin/sha512sum --check --status &&
+	[ "$image" -ef /proc/self/fd/3 ] && [ "$marker" -ef /proc/self/fd/4 ]; then
 	AO_APPIMAGE_RETRY="$expected" APPIMAGE_SILENT_INSTALL=true /proc/self/fd/3 4<&- &
 	wait_for_window
 fi
@@ -70,6 +73,7 @@ fi
 export function watchAppImageRelaunch(
 	image: string,
 	marker: RelaunchMarker,
+	sha512: string | undefined,
 	delaySeconds = 12,
 ) {
 	try {
@@ -83,6 +87,7 @@ export function watchAppImageRelaunch(
 					AO_RESTART_MARKER: path.resolve(marker.file),
 					AO_RESTART_CONTENTS: marker.contents,
 					AO_RESTART_IMAGE: image,
+					AO_RESTART_SHA512: sha512 ? Buffer.from(sha512, "base64").toString("hex") : "",
 					AO_RESTART_DELAY: String(delaySeconds),
 					AO_RESTART_MESSAGE: messages["settings.updates.appImage.reopen"],
 				},

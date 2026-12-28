@@ -3441,16 +3441,17 @@ export function setUpdateRestartFailureHandler(handler: () => void): void { rest
 
 export function isUpdateRestartRequested(): boolean { return updateRestartRequested; }
 
+function clearAppImageMarker(marker: RelaunchMarker): void {
+  try {
+    if (readFileSync(marker.file, "utf8") === marker.contents) unlinkSync(marker.file);
+  } catch (error) {
+    console.warn("Could not clear the cancelled AppImage restart marker", error);
+  }
+}
+
 export function clearUpdateRestartRequest(outcome: "cancelled" | "failed" = "cancelled"): void {
   if (!updateRestartRequested) return;
-  const marker = appImageInstall?.marker;
-  if (marker && appImageInstall?.phase !== "installed") {
-    try {
-      if (readFileSync(marker.file, "utf8") === marker.contents) unlinkSync(marker.file);
-    } catch (error) {
-      console.warn("Could not clear the cancelled AppImage restart marker", error);
-    }
-  }
+  if (appImageInstall && appImageInstall.phase !== "installed") clearAppImageMarker(appImageInstall.marker);
   appImageInstall?.finish?.(outcome);
   appImageInstall = undefined;
   updateRestartRequested = false;
@@ -3471,6 +3472,9 @@ export function installPendingAppImageUpdate(): boolean {
         (configuredFeedSettings && stagedBuildIsStale(configuredFeedSettings))) {
       throw new Error("The update is no longer ready to install. Check for updates again.");
     }
+    const sha512 = (autoUpdater as unknown as {
+      downloadedUpdateHelper?: { downloadedFileInfo?: { sha512?: string } | null } | null;
+    }).downloadedUpdateHelper?.downloadedFileInfo?.sha512;
     autoUpdater.on("appimage-filename-updated", renamed);
     pending.phase = "installing";
     recordUpdateDiagnostic("quit-and-install", { version: pending.version });
@@ -3479,7 +3483,7 @@ export function installPendingAppImageUpdate(): boolean {
     pending.phase = "installed";
     autoUpdater.autoInstallOnAppQuit = false;
     discardStagedBuild();
-    watchAppImageRelaunch(installed, pending.marker);
+    watchAppImageRelaunch(installed, pending.marker, sha512);
     pending.finish?.("installed");
     return true;
   } catch (error) {
@@ -3552,6 +3556,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string, origin: "l
           ]);
         }
         if (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) {
+          if (image && marker) clearAppImageMarker(marker);
           throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
         }
         if (image && installerIdentity) {

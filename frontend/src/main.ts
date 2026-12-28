@@ -16,7 +16,7 @@ import { MAC_INTERFACE_V2_EDGE_EXTRA, MAC_TRAFFIC_LIGHT_ROW_HEIGHT, MAC_WINDOW_B
 import { finishUpdateQuit } from "./main/update-quit";
 import { acknowledgeMacUpdateRestart } from "./main/mac-update-progress";
 import { setAppImageLocale } from "./main/linux-update-relaunch";
-import { consumeUpdateRelaunchFlag, isSupersededAppImageRetry } from "./main/update-relaunch-flag";
+import { claimDesktopInstance, consumeUpdateRelaunchFlag } from "./main/update-relaunch-flag";
 import {
 	app,
 	BaseWindow,
@@ -922,7 +922,7 @@ protocol.registerSchemesAsPrivileged([
 // releases) the ao-app:// deep-link protocol used by WorkOS auth callbacks and
 // billing returns: a second launch that is about to exit must not change it.
 // See registerCloudProtocol. Must run before app.whenReady().
-if (!app.requestSingleInstanceLock() || isSupersededAppImageRetry(runFilePath())) {
+if (!claimDesktopInstance(runFilePath(), () => app.requestSingleInstanceLock())) {
 	app.exit(0);
 } else {
 	registerCloudProtocol();
@@ -6218,7 +6218,7 @@ app.on("before-quit", (event) => {
 			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
 			// A deliberate quit before the first shell frame also cancels a previous AppImage's retry.
 			const acknowledgeRelaunch = process.platform === "linux" && !isUpdateRestartRequested()
-				? detectPostUpdateRelaunch() : undefined;
+				? Promise.race([detectPostUpdateRelaunch(), new Promise<void>(resolve => setTimeout(resolve, 750))]) : undefined;
 			agentQuitCleanupPromise = Promise.all([quitHeld, acknowledgeRelaunch, retireSideChatsOnQuit(), flushDaemonUsage()])
 				.then(() => shutdownDaemonForDesktopQuit())
 				.catch((error) => {
