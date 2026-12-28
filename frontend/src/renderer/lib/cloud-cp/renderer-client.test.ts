@@ -128,18 +128,21 @@ describe("cloudCpFetch", () => {
 		}
 	});
 
-	it("forwards cancellation to main when cancelRequest is available", async () => {
+	it.each(["during", "after"])("forwards cancellation %s bridge dispatch", async (timing) => {
 		const w = window as unknown as { ao?: { cloudCp?: { request: (init: { requestId?: string }) => Promise<never>; cancelRequest?: (requestId: string) => void } } };
 		const before = w.ao;
-		const request = vi.fn((_init: { requestId?: string }) => new Promise<never>(() => undefined));
+		const controller = new AbortController();
+		const request = vi.fn((_init: { requestId?: string }) => {
+			if (timing === "during") controller.abort();
+			return new Promise<never>(() => undefined);
+		});
 		const cancelRequest = vi.fn();
 		w.ao = { ...before, cloudCp: { request, cancelRequest } };
 		try {
-			const controller = new AbortController();
 			const pending = cloudCpFetch("https://cp.test/api/cloud/v1/me", { signal: controller.signal });
 			const requestId = request.mock.calls[0]?.[0]?.requestId;
 			expect(typeof requestId).toBe("string");
-			controller.abort(new DOMException("cancelled", "AbortError"));
+			if (timing === "after") controller.abort();
 			await expect(pending).rejects.toMatchObject({ name: "AbortError" });
 			expect(cancelRequest).toHaveBeenCalledOnce();
 			expect(cancelRequest).toHaveBeenCalledWith(requestId);

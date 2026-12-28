@@ -7,7 +7,8 @@ export async function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Pr
 		const onAbort = (): void => {
 			reject(abortError(signal.reason));
 		};
-		signal.addEventListener("abort", onAbort, { once: true });
+		if (signal.aborted) onAbort();
+		else signal.addEventListener("abort", onAbort, { once: true });
 		promise.then(
 			(value) => {
 				signal.removeEventListener("abort", onAbort);

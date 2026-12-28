@@ -496,6 +496,36 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	}
 
 	let openRequests = 0;
+	let activeFallbacks = 0;
+	const waitingFallbacks = new Set<() => void>();
+
+	function releaseFallback(): void {
+		const next = waitingFallbacks.values().next().value;
+		if (next) next();
+		else activeFallbacks--;
+	}
+
+	async function acquireFallback(signal: AbortSignal): Promise<void> {
+		if (signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: signal.reason });
+		if (activeFallbacks < MAX_ACTIVE_FALLBACKS) {
+			activeFallbacks++;
+			return;
+		}
+		await new Promise<void>((resolve, reject) => {
+			const start = () => {
+				waitingFallbacks.delete(start);
+				signal.removeEventListener("abort", cancel);
+				resolve();
+			};
+			const cancel = () => {
+				waitingFallbacks.delete(start);
+				reject(new ExpectedIpcError("fetch failed", { cause: signal.reason }));
+			};
+			waitingFallbacks.add(start);
+			signal.addEventListener("abort", cancel, { once: true });
+		});
+	}
+
 	type RequestTable = Map<number, Map<string, AbortController>>;
 	const inFlightRequests: RequestTable = new Map();
 	const binaryRequests: RequestTable = new Map();
@@ -531,7 +561,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			? AbortSignal.any([internal.signal, cancelled.signal])
 			: cancelled?.signal ?? internal?.signal;
 		try {
-			return await sendRequest(valid, internal?.hostTokens === true, signal);
+			return await sendRequest(valid, internal?.hostTokens === true, signal, untrack);
 		} catch (error) {
 			if (cancelled?.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
 			throw error;
@@ -540,7 +570,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		}
 	}
 
-	async function sendRequest(valid: CloudCpProxyRequestInit, hostTokens: boolean, signal?: AbortSignal): Promise<CloudCpProxyResponse> {
+	async function sendRequest(valid: CloudCpProxyRequestInit, hostTokens: boolean, signal?: AbortSignal, untrack?: () => void): Promise<CloudCpProxyResponse> {
 		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
 		signal?.throwIfAborted();
 		const redact = !hostTokens && isAccountHostsUrl(url);
@@ -566,13 +596,14 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			method, headers: requestHeaders, body: valid.body,
 			signal: timeout && signal ? AbortSignal.any([signal, timeout]) : timeout ?? signal,
 		};
+		let fallback = false;
 		openRequests++;
 		try {
 			let response: Response;
 			try {
 				response = await doFetch(url, reqInit, chromium);
 			} catch (error) {
-				if (!chromium || reqInit.signal?.aborted || !isInsufficientResourcesError(error)) throw error;
+				if (!chromium || !reqInit.signal || reqInit.signal.aborted || !isInsufficientResourcesError(error)) throw error;
 				captureMainError({
 					category: "ipc",
 					reason: "handler",
@@ -581,8 +612,13 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 					route: cloudCpRouteTemplate(method, path()),
 					openRequests,
 				});
+				await acquireFallback(reqInit.signal);
+				fallback = true;
+				if (reqInit.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: reqInit.signal.reason });
 				response = await doFetch(url, reqInit);
 			}
+			// A 401 body can sign out a deleted account even after the renderer leaves.
+			if (response.status === 401 && token) untrack?.();
 			const headers: Record<string, string> = {};
 			response.headers.forEach((value, key) => {
 				headers[key] = value;
@@ -600,6 +636,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			if (response.status === 401 && token) signOutIfDeleted(token, body);
 			return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
 		} finally {
+			if (fallback) releaseFallback();
 			openRequests--;
 		}
 	}
@@ -611,28 +648,31 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 
 	async function requestBinary(init: unknown, sender?: CloudCpBinarySender): Promise<CloudCpProxyBinaryResponse> {
 		const valid = validateBinaryInit(init);
-		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
-		if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
-		// Over the channel's limit is a refusal with a message the person can
-		// read, not a request.
-		if (valid.body !== undefined && valid.body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) {
-			return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
-				`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app sends to Orchestrator Cloud at once.`);
-		}
-		const credential = await credentialFor(valid.account);
-		const token = credential?.token ?? null;
-		if (token === null || token === "") {
-			const unauthorized = unauthorizedResponse();
-			return { ...unauthorized, body: new TextEncoder().encode(unauthorized.body) };
-		}
-		if (valid.account !== undefined && credential?.userId !== valid.account) {
-			return binaryError(409, CLOUD_CP_BINARY_ACCOUNT_CHANGED, ACCOUNT_CHANGED_MESSAGE);
-		}
 		const timeoutMs = Math.min(valid.timeoutMs ?? DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS);
 		const cancelled = new AbortController();
-		const timeout = AbortSignal.timeout(timeoutMs);
+		let timeout: AbortSignal | undefined;
 		const untrack = trackRequest(binaryRequests, sender, valid.requestId, cancelled);
 		try {
+			const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
+			cancelled.signal.throwIfAborted();
+			if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
+			// Over the channel's limit is a refusal with a message the person can
+			// read, not a request.
+			if (valid.body !== undefined && valid.body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) {
+				return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
+					`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app sends to Orchestrator Cloud at once.`);
+			}
+			const credential = await credentialFor(valid.account);
+			cancelled.signal.throwIfAborted();
+			const token = credential?.token ?? null;
+			if (token === null || token === "") {
+				const unauthorized = unauthorizedResponse();
+				return { ...unauthorized, body: new TextEncoder().encode(unauthorized.body) };
+			}
+			if (valid.account !== undefined && credential?.userId !== valid.account) {
+				return binaryError(409, CLOUD_CP_BINARY_ACCOUNT_CHANGED, ACCOUNT_CHANGED_MESSAGE);
+			}
+			timeout = AbortSignal.timeout(timeoutMs);
 			const response = await doFetch(url, {
 				method: valid.method.toUpperCase(),
 				headers: buildHeaders(valid.headers, token),
@@ -657,7 +697,8 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			if (response.status === 401) signOutIfDeleted(token, new TextDecoder().decode(body));
 			return { status: response.status, headers, body };
 		} catch (error) {
-			if (timeout.aborted && !cancelled.signal.aborted) {
+			if (cancelled.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
+			if (timeout?.aborted) {
 				return binaryError(504, CLOUD_CP_BINARY_TIMEOUT,
 					`Orchestrator Cloud did not answer within ${Math.round(timeoutMs / 1000)} seconds. Try again.`);
 			}
@@ -725,6 +766,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 }
 
 const CHROMIUM_REQUEST_LIMIT_MS = 300_000;
+const MAX_ACTIVE_FALLBACKS = 32;
 
 // Chromium keeps one HTTP/2 connection open for these; Node's fetch drops an idle
 // one after 4 s, so most requests paid for a new one. Chromium may resend a request

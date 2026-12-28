@@ -37,6 +37,27 @@ describe("cloud control-plane requests for a deleted account", () => {
 		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
 	});
 
+	it("finishes a 401 sign-out check after its renderer leaves", async () => {
+		let finish!: () => void;
+		const fetchImpl = async (_url: RequestInfo | URL, init?: RequestInit) => new Response(new ReadableStream({
+			start(controller) {
+				init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+				finish = () => {
+					controller.enqueue(new TextEncoder().encode('{"code":"account_deleted"}'));
+					controller.close();
+				};
+			},
+		}), { status: 401 });
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl });
+		const sender = { id: 1, once: () => undefined };
+		const pending = proxy.request({ ...base, method: "GET", requestId: "read" }, undefined, sender);
+		await vi.waitFor(() => expect(finish).toBeDefined());
+		proxy.cancelRequest(sender, "read");
+		finish();
+		await pending;
+		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
+	});
+
 	it("signs it out from a refused profile change on the binary channel too, and still answers the caller", async () => {
 		const refusal = JSON.stringify({ code: "account_deleted", message: "This account is deleted." });
 		const fetchImpl = vi.fn(async () => new Response(refusal, { status: 401 }));
@@ -451,15 +472,17 @@ describe("requests on the connection that may send one twice", () => {
 		}
 	});
 
-	it("does not send a cancelled write after a credential refresh", async () => {
+	it.each(["text", "binary"])("does not send a cancelled %s write after a credential refresh", async (channel) => {
 		const { ExpectedIpcError } = await import("./main-error-capture");
 		let finish!: (token: string) => void;
 		tokenMock.mockReturnValueOnce(new Promise<string>((resolve) => { finish = resolve; }));
 		const { proxy, fetchImpl } = transports();
 		const sender = { id: 1, once: () => undefined };
-		const pending = proxy.request({ ...base, requestId: "refresh" }, undefined, sender);
+		const init = { ...base, requestId: "refresh" };
+		const pending = channel === "text" ? proxy.request(init, undefined, sender) : proxy.requestBinary(init, sender);
 		await vi.waitFor(() => expect(tokenMock).toHaveBeenCalled());
-		proxy.cancelRequest(sender, "refresh");
+		if (channel === "text") proxy.cancelRequest(sender, "refresh");
+		else proxy.cancelBinary(sender, "refresh");
 		finish("token-1");
 		await expect(pending).rejects.toBeInstanceOf(ExpectedIpcError);
 		expect(fetchImpl).not.toHaveBeenCalled();
@@ -483,6 +506,7 @@ describe("requests on the connection that may send one twice", () => {
 			const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
 			const pending = proxy.request({ ...base, path: `${org}/sessions/s/messages`, headers: keyed, body: "once" });
 			await vi.waitFor(() => expect(writes).toHaveLength(1));
+			expect(timeout).toHaveBeenCalledOnce();
 			expect(timeout).toHaveBeenCalledWith(300_000);
 			deadline.abort(new DOMException("deadline", "TimeoutError"));
 			await expect(pending).rejects.toBeInstanceOf(ExpectedIpcError);
@@ -490,6 +514,31 @@ describe("requests on the connection that may send one twice", () => {
 		} finally {
 			timeout.mockRestore();
 		}
+	});
+
+	it("limits fallback through body consumption and removes cancelled waiters", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const started: string[] = [];
+		const finish: Array<() => void> = [];
+		const fetchImpl = async (url: RequestInfo | URL) => {
+			started.push(String(url));
+			return new Response(new ReadableStream({ start(controller) { finish.push(() => controller.close()); } }));
+		};
+		const repeatableFetchImpl = async () => { throw new Error("net::ERR_INSUFFICIENT_RESOURCES"); };
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+		const sender = { id: 1, once: () => undefined };
+		const send = (id: string) => proxy.request({ ...base, path: `${org}/sessions/${id}`, method: "GET", requestId: id }, undefined, sender);
+		const pending = Array.from({ length: 32 }, (_, i) => send(String(i)));
+		const cancelled = send("cancelled");
+		pending.push(send("next"));
+		await vi.waitFor(() => expect(started).toHaveLength(32));
+		proxy.cancelRequest(sender, "cancelled");
+		await expect(cancelled).rejects.toBeInstanceOf(ExpectedIpcError);
+		finish[0]();
+		await vi.waitFor(() => expect(started.at(-1)).toMatch(/\/next$/));
+		for (const close of finish.slice(1)) close();
+		await Promise.all(pending);
+		expect(started).toHaveLength(33);
 	});
 
 	it("cancels an in-flight request via cancelRequest or sender destruction and rejects with ExpectedIpcError", async () => {
