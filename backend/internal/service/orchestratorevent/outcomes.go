@@ -106,14 +106,15 @@ type Outcomes struct {
 }
 
 // unclaimedReply is a reply of a turn no wake owned when it ended; digest marks a DigestMarker reply (byUser when the
-// user's message led the turn), and taken marks one whose turn's wake has since left it to TurnReplied.
+// user's message led the turn), taken marks one whose turn's wake has since left it to TurnReplied, and recorded marks
+// one persisted in open wakes so a restart still retries it.
 type unclaimedReply struct {
-	wake   openWake
-	line   string
-	reply  string
-	digest bool
-	byUser bool
-	taken  bool
+	wake     openWake
+	line     string
+	digest   bool
+	byUser   bool
+	taken    bool
+	recorded bool
 }
 
 type openWake struct {
@@ -1105,37 +1106,15 @@ func (o *Outcomes) TurnReplied(ctx context.Context, rec domain.SessionRecord, tu
 	if byUser {
 		return
 	}
-	fromSession, err := o.d.Store.TurnFromSessionMessage(ctx, turnID)
-	if err != nil {
-		o.d.Logger.Warn("orchestrator session message reply: read what started its turn", "turnID", turnID, "error", err)
-		return
-	}
-	if !fromSession {
-		return
-	}
-	state, final, err := o.d.Store.WakeTurnReply(ctx, turnID)
-	if err != nil {
-		o.d.Logger.Warn("orchestrator session message reply: read final reply", "turnID", turnID, "error", err)
-		return
-	}
-	if state != domain.TurnStateCompleted || strings.TrimSpace(final) == "" {
-		return
-	}
-	openQuestion, err := o.d.Store.OpenQuestionText(ctx, turnID)
-	if err != nil {
-		o.d.Logger.Warn("orchestrator session message reply: read open question", "turnID", turnID, "error", err)
-	}
 	r := unclaimedReply{
 		wake: openWake{
-			Key:          o.d.NewKey(),
-			ProjectID:    rec.ProjectID,
-			SessionID:    rec.ID,
-			TriggerKind:  domain.WakeTriggerWorkerMessage,
-			StartedAt:    o.d.Now().UTC(),
-			TurnID:       turnID,
-			openQuestion: openQuestion,
+			Key:         o.d.NewKey(),
+			ProjectID:   rec.ProjectID,
+			SessionID:   rec.ID,
+			TriggerKind: domain.WakeTriggerWorkerMessage,
+			StartedAt:   o.d.Now().UTC(),
+			TurnID:      turnID,
 		},
-		reply: final,
 	}
 	if err := o.endReply(ctx, r); err != nil {
 		o.d.Logger.Warn("orchestrator session message reply", "sessionID", rec.ID, "turnID", turnID, "error", err)
@@ -1182,10 +1161,23 @@ func (o *Outcomes) endReply(ctx context.Context, r unclaimedReply) error {
 	}
 	o.repliedTurns[turnID] = r.wake.StartedAt
 	o.mu.Unlock()
-	err := o.endUnclaimedReply(ctx, r)
+	handled, err := o.endUnclaimedReply(ctx, r)
 	if err == nil {
+		if !handled {
+			o.mu.Lock()
+			delete(o.repliedTurns, turnID)
+			o.mu.Unlock()
+		}
+		if r.recorded {
+			o.forget(ctx, r.wake.Key)
+		}
 		return nil
 	}
+	if !r.digest && handled && !r.recorded && o.d.Now().Sub(r.wake.StartedAt) < WakeAbandonAfter {
+		o.record(ctx, &r.wake)
+		r.recorded = true
+	}
+	forgetWake := false
 	o.mu.Lock()
 	delete(o.repliedTurns, turnID)
 	_, owned := o.wakeTurns[turnID]
@@ -1195,8 +1187,13 @@ func (o *Outcomes) endReply(ctx context.Context, r unclaimedReply) error {
 	}
 	if (r.taken || !owned) && o.d.Now().Sub(r.wake.StartedAt) < WakeAbandonAfter {
 		o.unclaimed[turnID] = r
+	} else if r.recorded {
+		forgetWake = true
 	}
 	o.mu.Unlock()
+	if forgetWake {
+		o.forget(ctx, r.wake.Key)
+	}
 	return err
 }
 
@@ -1237,14 +1234,33 @@ func (o *Outcomes) endUnclaimed(ctx context.Context, now time.Time) error {
 	return errors.Join(errs...)
 }
 
-func (o *Outcomes) endUnclaimedReply(ctx context.Context, r unclaimedReply) error {
+func (o *Outcomes) endUnclaimedReply(ctx context.Context, r unclaimedReply) (bool, error) {
 	if !r.digest {
-		_, err := o.finishWake(ctx, r.wake, r.reply, "final reply", false)
-		return err
+		fromSession, err := o.d.Store.TurnFromSessionMessage(ctx, r.wake.TurnID)
+		if err != nil {
+			return false, err
+		}
+		if !fromSession {
+			return false, nil
+		}
+		state, final, err := o.d.Store.WakeTurnReply(ctx, r.wake.TurnID)
+		if err != nil {
+			return true, err
+		}
+		if state != domain.TurnStateCompleted || strings.TrimSpace(final) == "" {
+			return true, nil
+		}
+		openQuestion, err := o.d.Store.OpenQuestionText(ctx, r.wake.TurnID)
+		if err != nil {
+			return true, err
+		}
+		r.wake.openQuestion = openQuestion
+		_, err = o.finishWake(ctx, r.wake, final, "final reply", false)
+		return true, err
 	}
 	on, err := o.digestOn(ctx, r.wake.ProjectID)
 	if err != nil {
-		return err
+		return true, err
 	}
 	outcome, tells := "dropped", !on || domain.MentionsQuestion(r.line)
 	switch {
@@ -1253,12 +1269,12 @@ func (o *Outcomes) endUnclaimedReply(ctx context.Context, r unclaimedReply) erro
 	case tells && r.byUser:
 		outcome = "told"
 		if err := o.sendTell(ctx, r.wake, r.line); err != nil {
-			return err
+			return true, err
 		}
 	case tells:
 		res := wakeResult{Outcome: domain.WakeOutcomeTell}
 		if err := o.tell(ctx, r.wake, r.line, &res); err != nil {
-			return err
+			return true, err
 		}
 		switch {
 		case res.Held:
@@ -1271,14 +1287,14 @@ func (o *Outcomes) endUnclaimedReply(ctx context.Context, r unclaimedReply) erro
 	default:
 		id, err := o.queue(ctx, r.wake.ProjectID, r.wake.Key, r.line)
 		if err != nil {
-			return err
+			return true, err
 		}
 		if id != "" {
 			outcome = "digest"
 		}
 	}
 	o.d.Logger.Info("orchestrator digest reply outside a wake", "sessionID", r.wake.SessionID, "turnID", r.wake.TurnID, "outcome", outcome)
-	return nil
+	return true, nil
 }
 
 // endWakes ends the open wakes whose turn is over, of the one orchestrator only names or, with only empty, of all.
