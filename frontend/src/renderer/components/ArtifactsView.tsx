@@ -45,7 +45,7 @@ import type { ArtifactRecentSource } from "../lib/artifact-telemetry";
 import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
 import { recentFromView, recentStorageKey } from "../lib/recently-opened-artifacts";
 import { captureRendererEvent } from "../lib/telemetry";
-import { recordArtifactOpened } from "../lib/opened-artifacts";
+import { readOpenedArtifacts, recordArtifactOpened } from "../lib/opened-artifacts";
 import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
 import type { SharedViewAccount } from "./SharedArtifactFrame";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -158,8 +158,12 @@ export function ArtifactsView() {
 	const [preview, setPreview] = useState<{ row: ArtifactRow; projectName: string; source: PreviewSource } | null>(null);
 	// Each preview opened counts as an open, for the composer's and palette's Recently opened.
 	const previewKey = preview ? artifactKey(preview.row) : undefined;
+	const [openedArtifacts, setOpenedArtifacts] = useState(readOpenedArtifacts);
 	useEffect(() => {
-		if (previewKey) recordArtifactOpened(previewKey);
+		if (!previewKey) return;
+		recordArtifactOpened(previewKey);
+		// Read again once the preview closes, so the cards do not move behind it.
+		return () => setOpenedArtifacts(readOpenedArtifacts());
 	}, [previewKey]);
 	// Someone else's link opened from the list came through Shared with me.
 	const openPreview = useCallback((row: ArtifactRow, projectName: string) => setPreview({ row, projectName, source: row.shared ? "shared_with_me" : "page" }), []);
@@ -230,11 +234,6 @@ export function ArtifactsView() {
 					? left.row.name.localeCompare(right.row.name)
 					: (Date.parse(right.row.updatedAt) || 0) - (Date.parse(left.row.updatedAt) || 0)));
 	}, [visibleGroups, pinnedArtifactIds, hostLabels, cloudUserId, sort, t]);
-	// Only the cards on screen and near it are built; a long list would otherwise build every card at once.
-	// Recently opened sits above the list under All; when it folds or grows the list moves.
-	const recentLayoutKey = useArtifactsViewStore((state) => String(state.collapsedSections.includes(RECENT_SECTION_ID)));
-	const recentCount = useRecentlyOpenedStore((state) => state.entries.length);
-	const grid = useVirtualGridRows(cards.length, scrollElement, `${recentLayoutKey}:${recentCount}:${view}`);
 	const createArtifact = useCreateArtifactSession();
 	const clearFilters = () => {
 		setQuery("");
@@ -424,7 +423,7 @@ export function ArtifactsView() {
 	};
 
 	// Recently opened: other people's links this person opened here, kept per
-	// account, with their own artifacts that changed lately.
+	// account, with their own artifacts they opened here.
 	const sharedCp = useCloudCp();
 	const recentKey = sharedCp.ready ? recentStorageKey(sharedCp.baseUrl, sharedCp.userId) : null;
 	useEffect(() => {
@@ -459,11 +458,17 @@ export function ArtifactsView() {
 		}));
 		const own = cards
 			.filter((card) => card.owner === "mine" && !card.row.shared)
-			.map((card) => ({ card, time: Date.parse(card.row.updatedAt) || 0 }));
+			.flatMap((card) => {
+				const time = openedArtifacts.get(artifactKey(card.row));
+				return time === undefined ? [] : [{ card, time }];
+			});
 		return [...others, ...own]
 			.sort((left, right) => right.time - left.time)
 			.slice(0, view === "gallery" ? MAX_RECENT_GALLERY : MAX_RECENT_LIST);
-	}, [showSections, recentOthers, cards, view, untitled]);
+	}, [showSections, recentOthers, cards, openedArtifacts, view, untitled]);
+	// Only the cards on screen and near it are built; a long list would otherwise build every card at once.
+	// Recently opened sits above the list under All; when it folds or grows the list moves.
+	const grid = useVirtualGridRows(cards.length, scrollElement, `${recentFolded}:${recentCards.length}:${view}`);
 	// Only the first few pages, PDFs and local videos render live; the rest show their thumbnail.
 	// Someone else's page in the first two Recently opened cards (shown at every
 	// width) comes first: it has no snapshot to fall back on.
@@ -579,6 +584,7 @@ export function ArtifactsView() {
 						previewLive={false}
 						onPreview={openRecentOwn}
 						selection={selectionFor(card.row, card.projectName)}
+						openedAt={new Date(item.time).toISOString()}
 					/>
 				);
 			})}
@@ -810,23 +816,25 @@ export function ArtifactsView() {
 							) : !hasArtifacts && !showRecent && (localFailed || cloudFailed) ? null : !hasArtifacts && !showRecent ? (
 								// A failed source keeps its error above; the drawing is for a truly empty list.
 								<EmptyArtifacts className="flex-1 justify-center pb-empty-offset-y" illustration={failedHosts.length === 0 && !(sharedQuery.isError && (location === undefined || location === "cloud"))} triggerRef={createButtonRef} workspaces={workspaces ?? []} />
-							) : showSections && showRecent ? (
+							) : showSections ? (
 								<>
-									<ArtifactsSection
-										title={t("artifacts.recentlyOpened.title")}
-										collapsed={recentFolded}
-										onToggle={() => toggleSection(RECENT_SECTION_ID)}
-										action={recentOthers.length > 0 ? (
-											<Button type="button" size="sm" variant="quiet" onClick={() => setConfirmingRecentClear(true)}>
-												{t("artifacts.recentlyOpened.clear")}
-											</Button>
-										) : null}
-									>
-										{recentList}
-									</ArtifactsSection>
+									{showRecent ? (
+										<ArtifactsSection
+											title={t("artifacts.recentlyOpened.title")}
+											collapsed={recentFolded}
+											onToggle={() => toggleSection(RECENT_SECTION_ID)}
+											action={recentOthers.length > 0 ? (
+												<Button type="button" size="sm" variant="quiet" onClick={() => setConfirmingRecentClear(true)}>
+													{t("artifacts.recentlyOpened.clear")}
+												</Button>
+											) : null}
+										>
+											{recentList}
+										</ArtifactsSection>
+									) : null}
 									{cards.length > 0 ? (
 										<ArtifactsSection
-											className="mt-6"
+											className={showRecent ? "mt-6" : undefined}
 											title={t("artifacts.library.title")}
 											collapsed={collapsedSections.includes(LIBRARY_SECTION_ID)}
 											onToggle={() => toggleSection(LIBRARY_SECTION_ID)}
@@ -980,7 +988,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	onPreview: (row: ArtifactRow, projectName: string) => void;
 	selection?: ArtifactCardSelection;
 	className?: string;
-	/** Someone else's link under Recently opened: when it was last opened here, shown instead of its last change. */
+	/** Under Recently opened: when it was last opened here, shown instead of its last change. */
 	openedAt?: string;
 	/** Takes someone else's link off Recently opened, by its link ID. */
 	onRemove?: (linkId: string) => void;

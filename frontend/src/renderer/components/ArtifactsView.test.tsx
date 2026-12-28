@@ -13,6 +13,8 @@ import type { CloudCpSharedArtifact } from "../lib/cloud-cp";
 import { newChatDraftScope, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
 import { TooltipProvider } from "./ui/tooltip";
 import { aoBridge } from "../lib/bridge";
+import { artifactKey } from "../lib/artifacts";
+import { recordArtifactOpened } from "../lib/opened-artifacts";
 
 // The signed-in person's control-plane user ID: only a cloud session's creator shares its files.
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "me-1" }));
@@ -343,12 +345,12 @@ describe("ArtifactsView", () => {
 		useUiStore.getState().clearGlobalToast();
 	});
 
-	it("lists every artifact once in Library, newest first, with its machine and owner, under Recently opened", () => {
+	it("lists every artifact once in Library, newest first, with its machine and owner", () => {
 		renderView();
 
 		expect(screen.getByRole("heading", { level: 1, name: "Artifacts" })).not.toHaveClass("sr-only");
-		// All has two sections: Recently opened (folded in these tests) and Library.
-		expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Recently opened", "Library"]);
+		// Recently opened joins Library under All once something was opened.
+		expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Library"]);
 		expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
 		const gallery = within(artifactList());
 		expect(gallery.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
@@ -2151,6 +2153,9 @@ describe("ArtifactsView Recently opened", () => {
 		mocks.capture.mockReset();
 		mocks.cloudCp = { ready: true, baseUrl: "https://cp.test", userId: "user-1" };
 		window.localStorage.clear();
+		recordArtifactOpened(artifactKey({ sessionId: "ao-1", path: "artifacts-user-flow.html" }), new Date("2026-10-11T10:00:00Z"));
+		recordArtifactOpened(artifactKey({ sessionId: "ao-2", path: "pricing.md" }), new Date("2026-10-10T10:00:00Z"));
+		recordArtifactOpened(artifactKey({ sessionId: "standalone-1", path: "caching-options.md" }), new Date("2026-10-08T10:00:00Z"));
 		useRecentlyOpenedStore.setState({ key: null, entries: [] });
 		useArtifactsViewStore.setState({ view: "gallery", sort: "updated", collapsedSections: [], pinnedArtifactIds: [] });
 		vi.stubGlobal("IntersectionObserver", class {
@@ -2165,7 +2170,7 @@ describe("ArtifactsView Recently opened", () => {
 		});
 	});
 
-	it("shows Recently opened above Library under All: opened links and own recent artifacts, newest first, six at most", () => {
+	it("shows Recently opened above Library under All: opened links and own opened artifacts, last opened first, six at most", () => {
 		seed([opened("roadmap", "2026-10-10T12:00:00Z"), opened("brief", "2026-10-12T09:00:00Z")]);
 		renderView();
 		expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Recently opened", "Library"]);
@@ -2178,12 +2183,24 @@ describe("ArtifactsView Recently opened", () => {
 			expect.stringContaining("caching-options.md"),
 		]);
 		expect(within(recentList()).getAllByText("Cloud · Shared with you")).toHaveLength(2);
-		// Someone else's link says when it was opened; one's own files, when they changed.
 		expect(within(recentList()).getAllByRole("listitem")[0]!.querySelector("time")?.textContent).toMatch(/^Opened /);
-		expect(within(recentList()).getAllByRole("listitem")[1]!.querySelector("time")?.textContent).not.toMatch(/^Opened /);
+		expect(within(recentList()).getAllByRole("listitem")[1]!.querySelector("time")?.textContent).toMatch(/^Opened /);
 		// Library is the one list as before: own artifacts, not the links only opened.
 		expect(within(artifactList()).queryByText("roadmap.md")).not.toBeInTheDocument();
 		expect(within(artifactList()).getAllByRole("listitem")).toHaveLength(3);
+	});
+
+	it("lists one's own artifact only once opened, and moves it up when its preview closes", async () => {
+		const user = userEvent.setup();
+		window.localStorage.clear();
+		recordArtifactOpened(artifactKey({ sessionId: "ao-1", path: "artifacts-user-flow.html" }), new Date("2026-10-11T10:00:00Z"));
+		const names = () => within(recentList()).getAllByRole("listitem").map((item) => item.textContent ?? "");
+		renderView();
+		expect(names()).toEqual([expect.stringContaining("artifacts-user-flow.html")]);
+		await user.click(within(artifactList()).getByRole("button", { name: /^pricing\.md/ }));
+		await screen.findByRole("dialog", { name: "pricing.md" });
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(names()).toEqual([expect.stringContaining("pricing.md"), expect.stringContaining("artifacts-user-flow.html")]));
 	});
 
 	it("keeps two rows: past two in list view, and the gallery hides cards past two rows by width", async () => {
@@ -2291,7 +2308,7 @@ describe("ArtifactsView Recently opened", () => {
 		await user.click(within(await screen.findByRole("dialog", { name: "roadmap.md" })).getByRole("button", { name: "Link opens" }));
 		expect(stored()?.entries.map((entry) => entry.linkId)).toEqual(["roadmap"]);
 		await user.keyboard("{Escape}");
-		expect(within(recentList()).queryByText("roadmap.md")).not.toBeInTheDocument();
+		expect(screen.queryByRole("list", { name: "Recently opened" })).not.toBeInTheDocument();
 	});
 
 	it("removes one link, and clears the list after asking", async () => {
