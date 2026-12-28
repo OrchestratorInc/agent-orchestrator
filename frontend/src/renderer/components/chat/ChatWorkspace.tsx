@@ -9115,7 +9115,7 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.kind === "message") {
 		if (item.role === "assistant") {
 			return (
-				<CommentTarget finished={(!item.streaming || Boolean(settled)) && !live} kind="agent_message" sequence={item.sequence} text={item.text}>
+				<CommentTarget finished={!item.streaming && !live} kind="agent_message" sequence={item.sequence} text={item.text}>
 					<AssistantMessage
 						message={item}
 						showCopy={showCopy}

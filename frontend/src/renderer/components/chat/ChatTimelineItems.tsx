@@ -2505,6 +2505,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 	// bubble joins the reply beside it (styles.css closes the gap and the corners).
 	const startsOnBubble = bubbleParts?.[0]?.kind === "text" && !firstNew && !timeStamped;
 	const endsOnBubble = bubbleParts?.at(-1)?.kind === "text" && artifactLinks.length === 0 && !beforeActions && !showActions;
+	const selectable = !renderingStreaming && !message.streaming;
 	return (
 		<div
 			className="group/message relative"
@@ -2514,9 +2515,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 			// Opening a comment thread on the answer from the threads view lands here.
 			data-chat-focus-id={message.id}
 			data-find-message-id={message.origin !== "automation" && message.origin !== "daemon" ? message.id : undefined}
-			data-chat-message-id={!renderingStreaming ? message.id : undefined}
-			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
-			data-chat-message-role={!renderingStreaming ? message.role : undefined}
+			data-chat-message-id={selectable ? message.id : undefined}
+			data-chat-message-revision={selectable ? message.revision : undefined}
+			data-chat-message-role={selectable ? message.role : undefined}
 		>
 			{firstNew ? (
 				// 12px on each side in a bubbles chat: the space above is set in styles.css.
@@ -2528,7 +2529,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 			) : null}
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 			<div className={bubble ? "flex items-center gap-1" : "contents"}>
-			<CommandSourceContext.Provider value={renderingStreaming ? undefined : message.id}>
+			<CommandSourceContext.Provider value={selectable ? message.id : undefined}>
 			<ArtifactLinkReport.Provider value={bubble ? reportArtifact : undefined}>
 			{bubbleParts ? (
 				// A long reply reads as several small bubbles, and a table as a bubble of its own.
