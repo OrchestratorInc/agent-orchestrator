@@ -2010,7 +2010,7 @@ export function CloudSessionChatSurface({
 		if (!cloud || !ready || planHeld || liveRef.current.connected || liveRef.current.terminated) return;
 		let active = true;
 		// Shared with the session view's own resume, so opening sends one request.
-		resumeCloudSession(client, cloud.orgId, session.id).catch((error: unknown) => {
+		resumeCloudSession(client, cloud.orgId, session.id, { baseUrl, userId }).catch((error: unknown) => {
 			if (!active || !(error instanceof CloudCpError)) return;
 			// A session deleted under this view says so, and a plan's usage limit
 			// shows in the limit nudge; any other refusal leaves the session's own
@@ -2020,7 +2020,7 @@ export function CloudSessionChatSurface({
 			if (pause) setWakePlanPause({ sessionId: session.id, pause });
 		});
 		return () => { active = false; };
-	}, [client, cloud?.orgId, ready, session.id, planHeld]);
+	}, [baseUrl, client, cloud?.orgId, ready, session.id, planHeld, userId]);
 	// The refusal was this pause's: once the session is seen running again, a
 	// later pause (idle, say) is not the plan's.
 	const seenNotPaused = Boolean(cloud) && cloud?.desiredState !== "paused";
