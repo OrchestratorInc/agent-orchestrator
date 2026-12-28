@@ -18,17 +18,24 @@ import { AccessibilityInfo } from "react-native";
  * unit-testable without a React Native runtime — the same split as pushStatus.ts
  * against the screens that read it.
  */
+// The last answer heard, so a view that appears later starts from it.
+let known = false;
+
 export function useReducedMotion(): boolean {
-	const [reduceMotion, setReduceMotion] = useState(false);
+	const [reduceMotion, setReduceMotion] = useState(known);
 
 	useEffect(() => {
 		let mounted = true;
 		void AccessibilityInfo.isReduceMotionEnabled()
 			.then((enabled) => {
+				known = enabled;
 				if (mounted) setReduceMotion(enabled);
 			})
 			.catch(() => {});
-		const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduceMotion);
+		const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (enabled) => {
+			known = enabled;
+			setReduceMotion(enabled);
+		});
 		return () => {
 			mounted = false;
 			subscription.remove();

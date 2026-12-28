@@ -14,7 +14,7 @@ import { toneColor } from "./prView";
 import { statusVisual, type Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { workerRowIndicator, type WorkerRowIndicator, type WorkerRowMarker } from "./workerRowMarker";
-import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useReducedMotion } from "./useReducedMotion";
 import { workerRowAccessibilityLabel, workerRowPullRequest, type WorkerRowPullRequest } from "./workerRowPullRequest";
 import { prMergeKey, usePRMerges } from "./prMergeTracker";
@@ -550,21 +550,23 @@ const MARKER_ICONS: Record<WorkerRowMarker, { name: "alert-circle" | "git-pull-r
  */
 export function WorkerMarkerIcon({ marker, t }: { marker: WorkerRowMarker; t: Theme }) {
 	const { name, tone, opacity } = MARKER_ICONS[marker];
+	const [first] = useState(marker);
+	const changed = useRef(false);
+	if (marker !== first) changed.current = true;
+	const icon = <Feather name={name} size={15} color={tone(t)} strokeWidth={2.25} />;
+	// Most rows scroll past without their state changing: only one that changes takes the animation.
+	if (!changed.current) return <View testID="worker-status-marker" style={{ opacity }}>{icon}</View>;
+	return <MarkerPop key={marker} opacity={opacity}>{icon}</MarkerPop>;
+}
+
+function MarkerPop({ opacity, children }: { opacity: number; children: ReactNode }) {
 	const reduceMotion = useReducedMotion();
-	const scale = useSharedValue(1);
-	const previous = useRef(marker);
+	const scale = useSharedValue(reduceMotion ? 1 : 0.6);
 	useEffect(() => {
-		if (previous.current === marker) return;
-		previous.current = marker;
-		if (reduceMotion) return;
-		scale.value = withSequence(withTiming(0.6, { duration: 0 }), withSpring(1, { damping: 9, stiffness: 260, mass: 0.6 }));
-	}, [marker, reduceMotion, scale]);
+		scale.value = reduceMotion ? 1 : withSpring(1, { damping: 9, stiffness: 260, mass: 0.6 });
+	}, [reduceMotion, scale]);
 	const popStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
-	return (
-		<Animated.View testID="worker-status-marker" style={[{ opacity }, popStyle]}>
-			<Feather name={name} size={15} color={tone(t)} strokeWidth={2.25} />
-		</Animated.View>
-	);
+	return <Animated.View testID="worker-status-marker" style={[{ opacity }, popStyle]}>{children}</Animated.View>;
 }
 
 /** `#1253`, or `#1253 +1` for a worker with more than one; null with none. */
