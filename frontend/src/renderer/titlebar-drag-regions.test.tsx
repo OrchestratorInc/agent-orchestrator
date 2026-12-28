@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { CSSProperties } from "react";
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -86,10 +85,6 @@ describe("top bar action clusters on macOS", () => {
 			...(await vi.importActual<typeof import("./lib/platform")>("./lib/platform")),
 			isMacPlatform: mockIsMac,
 		}));
-		// The surface hands the bell its no-drag style; the stub keeps it.
-		vi.doMock("./components/NotificationCenter", () => ({
-			NotificationCenter: ({ style }: { style?: CSSProperties }) => <button aria-label="Notifications" style={style} type="button" />,
-		}));
 	});
 
 	it("leaves the panel's trailing cluster draggable between its buttons", async () => {
@@ -109,7 +104,7 @@ describe("top bar action clusters on macOS", () => {
 		for (const cluster of screen.getAllByTestId("workspace-topbar-actions")) {
 			expect(appRegion(cluster)).toBeFalsy();
 		}
-		expect(within(controls).getAllByRole("button").map(appRegion)).toEqual(["no-drag", "no-drag"]);
+		expect(within(controls).getAllByRole("button").map(appRegion)).toEqual(["no-drag"]);
 	});
 
 	it("drags the band before the page draws a header, under any header that does", async () => {

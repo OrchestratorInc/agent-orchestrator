@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockIsMac = vi.hoisted(() => vi.fn(() => false));
@@ -11,7 +11,6 @@ vi.mock("../lib/platform", () => ({
 }));
 
 vi.mock("../hooks/useWindowFullScreen", () => ({ useWindowFullScreen: mockIsFullScreen }));
-vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button">Notifications</button> }));
 vi.mock("../stores/ui-store", () => ({
 	sidebarOccupiesLayout: (state: { isSidebarOpen: boolean }) => state.isSidebarOpen,
 	useUiStore: (sel: (s: { isSidebarOpen: boolean; developerMode: boolean }) => unknown) => sel(uiState),
@@ -43,16 +42,6 @@ describe("CenterPanelShell platform classes", () => {
 	it("does not apply center-panel-shell--mac on Windows", () => {
 		const { container } = render(<CenterPanelShell>x</CenterPanelShell>);
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--mac")).toBe(false);
-	});
-
-	it("keeps notifications off utility panels", () => {
-		render(<CenterPanelShell>x</CenterPanelShell>);
-		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
-	});
-
-	it("includes notifications when a workspace panel opts in", () => {
-		render(<CenterPanelShell notifications>x</CenterPanelShell>);
-		expect(screen.getByRole("button", { name: "Notifications" })).toBeVisible();
 	});
 
 	it("floats the top bar band above the panel on macOS", () => {

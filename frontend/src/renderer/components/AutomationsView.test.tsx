@@ -10,8 +10,6 @@ import { useUiStore } from "../stores/ui-store";
 import { AutomationsView } from "./AutomationsView";
 import { TooltipProvider } from "./ui/tooltip";
 
-vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
-
 const mocks = vi.hoisted(() => ({
 	automations: [] as Array<Record<string, unknown>>,
 	remoteAutomations: [] as Array<{ hostId: string; data?: Array<Record<string, unknown>>; error: Error | null; isLoading: boolean }>,

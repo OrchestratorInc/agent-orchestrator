@@ -8,8 +8,6 @@ import { CenterPane } from "./CenterPane";
 import { TabSplitMenuContext } from "./TabContextMenu";
 import { TooltipProvider } from "./ui/tooltip";
 
-vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
-
 const shortcutMocks = vi.hoisted(() => ({
 	closeListener: undefined as (() => void) | undefined,
 	nextTabListener: undefined as (() => void) | undefined,
@@ -570,11 +568,8 @@ describe("CenterPane toolbar session label", () => {
 		Object.defineProperty(document, "fullscreenElement", { configurable: true, value: pane });
 		act(() => document.dispatchEvent(new Event("fullscreenchange")));
 
-		// Fullscreen hides the panel-owned bell, so the region keeps only its own copy.
-		const actionRegion = screen.getByTestId("session-action-region");
-		expect(actionRegion).toHaveAttribute("data-fullscreen", "true");
-		expect(within(actionRegion).queryByRole("button", { name: "Session action" })).not.toBeInTheDocument();
-		expect(within(actionRegion).getByRole("button", { name: /notifications/i })).toBeInTheDocument();
+		expect(screen.queryByTestId("session-action-region")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Session action" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Exit fullscreen" })).toBeNull();
 		Object.defineProperty(document, "fullscreenElement", { configurable: true, value: null });
 	});

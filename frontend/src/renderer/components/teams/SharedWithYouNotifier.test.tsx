@@ -131,7 +131,7 @@ describe("SharedWithYouNotifier", () => {
 		expect(useUiStore.getState().globalToasts).toHaveLength(0);
 		expect(JSON.parse(window.localStorage.getItem(STORAGE) ?? "[]")).toEqual(["p1:s1:g1", "p2:s2:g2"]);
 
-		// Back on (with "Everything else" off, which covers bell kinds, not shares): only a new share is announced.
+		// Back on (with "Everything else" off, which covers agent kinds, not shares): only a new share is announced.
 		useNotificationPreferencesStore.setState({ filters: { mutedKinds: ["other"], mutedSources: ["local"] } });
 		await act(async () => {
 			await queryClient.fetchQuery({ queryKey: KEY, queryFn: async () => [...shares(1), ...shares(2), ...shares(3)], staleTime: 0 });

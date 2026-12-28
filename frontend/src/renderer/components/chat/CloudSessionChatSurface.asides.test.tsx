@@ -288,8 +288,8 @@ describe("the caches it shares", () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const inboxKey = cloudInboxQueryKey(BASE, "u-priya");
 		const readInbox = vi.fn().mockResolvedValue({ items: [], unreadCount: 0, latestSequence: 1 });
-		// The shell's bell keeps the inbox live: the one reader of it that fetches.
-		function Bell() {
+		// The shell's notification runtime keeps the inbox live: the one reader of it that fetches.
+		function Runtime() {
 			useQuery({ queryKey: inboxKey, queryFn: readInbox });
 			return null;
 		}
@@ -297,7 +297,7 @@ describe("the caches it shares", () => {
 		render(
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
-					<Bell />
+					<Runtime />
 					<CloudSessionChatSurface session={session} />
 				</TooltipProvider>
 			</QueryClientProvider>,
@@ -306,7 +306,7 @@ describe("the caches it shares", () => {
 		await waitFor(() => expect(readInbox).toHaveBeenCalledTimes(1));
 		// Read once, and once more against the first history (it holds thread events).
 		await waitFor(() => expect(cloudMocks.listSessionAsides).toHaveBeenCalledTimes(2));
-		// A notification arrives: the bell reads the inbox again, and the thread list is read again.
+		// A notification arrives: the runtime reads the inbox again, and the thread list is read again.
 		await act(() => queryClient.invalidateQueries({ queryKey: inboxKey }));
 		await act(() => queryClient.invalidateQueries({ queryKey: cloudAsidesKey("org-1", session.id) }));
 		expect(readInbox).toHaveBeenCalledTimes(2);

@@ -242,7 +242,6 @@ import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/te
 import { useCloudSessionPresence } from "../hooks/useCloudSessionPresence";
 import { CloudSessionNotificationReader } from "./CloudSessionNotificationReader";
 import { SessionNotificationReader } from "./SessionNotificationReader";
-import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { SessionPeopleControl } from "./SessionPeople";
 import { SessionAccessTag } from "./teams/SessionAccessTag";
 import { SharedProjectPanel } from "./SharedProjectPanel";
@@ -2732,7 +2731,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const reviewerInPane = Boolean(reviewerPaneKey && shownLayout?.leaves.has(reviewerPaneKey));
 	const reviewerVisible = reviewerInPane || Boolean(retainedReviewerChatId && mainReviewerChatId === retainedReviewerChatId);
 	const sessionPaneHidden = Boolean(shownLayout && !shownLayout.leaves.has(SESSION_TAB_KEY));
-	const notificationsRevamp = useNotificationsRevampEnabled();
 	const paneCreateMux = useMemo(
 		() => (remoteBase ? () => createTerminalMux(muxUrlFromApiBase(remoteBase)) : undefined),
 		[remoteBase],
@@ -4296,7 +4294,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					orgId={session.cloud.orgId}
 					sessionId={session.id}
 				/>
-			) : session && !session.cloud && notificationsRevamp ? (
+			) : session && !session.cloud ? (
 				<SessionNotificationReader
 					// The same rule, and the agent's own terminal must be the one shown.
 					conversationShown={routedTerminalTarget.kind === "worker" && !(mainActiveFilePath || activeWorkspaceTabKey || mainReviewerChatId || sessionPaneHidden || activePRUrl || filesPoppedOut)}

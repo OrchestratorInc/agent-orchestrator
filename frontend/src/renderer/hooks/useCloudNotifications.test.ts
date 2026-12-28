@@ -381,7 +381,7 @@ describe("the personal inbox (/me)", () => {
 		const { result } = renderInbox({ listMyNotifications });
 		await waitFor(() => expect(result.current.items.map((row) => row.id)).toEqual(["cntf_ready"]));
 		expect(result.current.unreadCount).toBe(1);
-	});	it("drops a mention or aside reply from the bell once it is resolved, at once from its event", async () => {
+	});	it("drops a mention or aside reply from the inbox once it is resolved, at once from its event", async () => {
 		const first = mention({ metadata: { authorName: "Chen Li", sequence: 42, asideId: "a-1" } });
 		const reply = mention({ id: "cntf_reply", type: "aside_reply", title: "Dana Kim replied in an aside", metadata: { asideId: "a-1", replyId: "r-1", authorName: "Dana Kim", sequence: 42 } });
 		const second = mention({ id: "cntf_mention_2", metadata: { authorName: "Marco Rossi", sequence: 57, asideId: "a-2" } });
@@ -409,7 +409,7 @@ describe("the personal inbox (/me)", () => {
 		hook.unmount();
 	});
 
-	it("keeps other kinds in the bell after they resolve", () => {
+	it("keeps other kinds in the inbox after they resolve", () => {
 		expect(activeCloudNotification({ type: "needs_input", resolvedAt: "2026-07-21T10:06:00Z" })).toBe(true);
 		expect(activeCloudNotification({ type: "mentioned", resolvedAt: "2026-07-21T10:06:00Z" })).toBe(false);
 		expect(activeCloudNotification({ type: "aside_reply", resolvedAt: undefined })).toBe(true);

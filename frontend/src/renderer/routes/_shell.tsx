@@ -19,7 +19,7 @@ import { isRemoveTarget, resetRemovalForAddedProject, useRemoveProject } from ".
 import { CenterPanelShell } from "../components/CenterPanelShell";
 import { DaemonFailureBanner } from "../components/DaemonFailureBanner";
 import { DaemonStartupLoader } from "../components/DaemonStartupLoader";
-import { NotificationRuntime } from "../components/NotificationCenter";
+import { NotificationRuntime } from "../components/NotificationRuntime";
 import { HarnessUpdateNotice } from "../components/HarnessUpdateNotice";
 import { TrayRuntime } from "../components/TrayRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";

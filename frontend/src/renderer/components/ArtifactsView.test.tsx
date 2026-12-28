@@ -38,7 +38,6 @@ vi.mock("../hooks/useCloudOffering", async (importOriginal) => {
 		},
 	};
 });
-vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 
 const mocks = vi.hoisted(() => ({
 	slowSend: undefined as (() => void) | undefined,

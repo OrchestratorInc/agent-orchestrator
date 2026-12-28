@@ -73,7 +73,7 @@ if (import.meta.env.DEV) {
 	const w = window as never as Record<string, unknown>;
 	w.__qc = queryClient;
 	// __testNotif("needs_input") — simulates a real notification:
-	//   bell count + dock badge update immediately; dock bounces after 3s
+	//   dock badge updates immediately; dock bounces after 3s
 	//   (gives you time to click away from AO so the bounce is visible)
 	const testNotifTitles: Record<string, string> = {
 		needs_input: "Agent needs your input",
@@ -101,7 +101,7 @@ if (import.meta.env.DEV) {
 			target: { kind: "session", sessionId: "" },
 			status: "unread",
 		});
-		console.log("[testNotif] bell updated - click away from AO now, bounce fires in 3s");
+		console.log("[testNotif] badge updated - click away from AO now, bounce fires in 3s");
 		setTimeout(() => {
 			void window.ao?.notifications.devBounce();
 			// Restore normal stale time after bounce
@@ -145,7 +145,7 @@ async function renderApp(): Promise<void> {
 	// The sound-notifications toggle only needs to be right by the time
 	// Settings renders, so it loads in the background rather than blocking mount.
 	void useSoundNotificationsStore.getState().load();
-	// Read early: the bell and OS alerts follow these from the first notification.
+	// Read early: the badge and OS alerts follow these from the first notification.
 	void useNotificationPreferencesStore.getState().load();
 	// Do not wrap the desktop root in StrictMode. React 19 enables per-component
 	// performance tracking for that tree in development, which made common route

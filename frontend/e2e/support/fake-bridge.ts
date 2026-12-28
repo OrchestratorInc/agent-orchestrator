@@ -708,6 +708,10 @@ export type FakeAgentController = {
 	setSnapshotFailures: (count: number) => void;
 	snapshotCallCount: () => number;
 	notify: (n: { id: string; type: string; title: string; body?: string; sessionId?: string }) => void;
+	/** The last count the app put on the launcher badge. */
+	badge: () => number;
+	/** Clicks a desktop notification, as the OS reports it to the app. */
+	clickNotification: (id: string) => void;
 	/** Pushes the CDC frame a conversation write sends, so an open chat reads its tail. */
 	emitConversationEvent: (sessionId: string, conversationId: string) => void;
 };
@@ -1055,6 +1059,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				emit("/api/v1/events", "session_created", cdcFrame("session_created", findSession(worker.id)!));
 			};
 
+			let badgeCount = 0;
+			const notificationClicks = new Set<(id: string) => void>();
 			const controller: FakeAgentController = {
 				snapshot: () => {
 					state.snapshotCalls += 1;
@@ -1187,6 +1193,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						createdAt: new Date().toISOString(),
 					});
 					emit("/api/v1/notifications/stream", "notification_created", payload);
+				},
+				badge: () => badgeCount,
+				clickNotification: (id) => {
+					for (const listener of notificationClicks) listener(id);
 				},
 				emitConversationEvent: (sessionId, conversationId) => {
 					emit("/api/v1/events", "session_updated", JSON.stringify({
@@ -1600,9 +1610,12 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				},
 				notifications: {
 					show: async () => undefined,
-					setBadge: async (_count: number) => undefined,
+					setBadge: async (count: number) => { badgeCount = count; },
 					devBounce: async () => undefined,
-					onClick: unsubscribe,
+					onClick: (listener: (id: string) => void) => {
+						notificationClicks.add(listener);
+						return () => notificationClicks.delete(listener);
+					},
 					onPlaySound: unsubscribe,
 					reportSoundFailure: () => undefined,
 					keepAlertingInBackground: async () => undefined,

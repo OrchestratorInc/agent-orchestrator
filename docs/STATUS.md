@@ -119,9 +119,8 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
 - Durable dashboard notifications for `needs_input`, `ready_to_merge`,
   `pr_merged`, and `pr_closed_unmerged`: backend enrichment/persistence,
   cursor-paginated read/unread history, live notification stream, and read
-  acknowledgement API. The desktop presents one newest-first feed; opening it
-  acknowledges loaded unread items. It has clear-one/clear-all controls, not
-  separate Unread/All tabs or per-item mark-read buttons.
+  acknowledgement API. The desktop shows them as system notifications and an
+  app-icon badge; viewing a session acknowledges its unread items.
 - SCM observer (`internal/observe/scm`) wired into the daemon: GitHub and GitLab providers; the GitHub path has
   lazy/non-blocking auth, per-PR polling with ETag guards and semantic diffing,
   feeding PR facts into lifecycle, which sends agent nudges for CI failures,
@@ -234,11 +233,11 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   connection and port-rebind on daemon restart.
 - Chat history uses bounded pages and targeted CDC/SSE invalidation rather than
   polling and transferring the full lifetime of a conversation.
-- In-app notification center with click access, paginated REST catch-up, live
-  notification stream updates, separate PR/session target actions, persistent
-  read history, and Electron app toasts while the app is running. The desktop
-  presents a newest-first feed. Opening the feed acknowledges loaded unread
-  items, and clear-one and clear-all controls remove notifications.
+- Desktop notifications through the system's notification center, with
+  paginated REST catch-up, live notification stream updates, separate
+  PR/session click targets, persistent read state and an app-icon unread
+  badge. There is no in-app notification list; viewing a session acknowledges
+  its unread items.
 
 ### Mobile (Expo + React Native)
 

@@ -102,9 +102,6 @@ vi.mock("../lib/telemetry", () => ({
 	captureRendererEvent: vi.fn(),
 	captureRendererException: vi.fn(),
 }));
-vi.mock("./NotificationCenter", () => ({
-	NotificationCenter: () => <button aria-label="Notifications" type="button" />,
-}));
 // The move buttons decide for themselves whether a session can move; here they
 // only mark where the top bar mounts them.
 
@@ -281,7 +278,6 @@ describe("optimistic orchestrator topbar", () => {
 		);
 		expect(screen.getByRole("button", { name: "New task" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Board" })).toBeDisabled();
-		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
 		// Open-in-editor lives in session menus and Cues are removed.
 		expect(screen.queryByRole("button", { name: "Choose editor", hidden: true })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
@@ -687,12 +683,11 @@ describe("SessionTopbarActions orchestrator actions", () => {
 });
 
 describe("SessionTopbarActions panel controls", () => {
-	it("leaves inspector and notification controls to the panel", () => {
+	it("leaves the inspector control to the panel", () => {
 		useUiStore.setState({ inspectorSessions: { "sess-1": { isOpen: true, view: "summary" } } });
 		renderTopbarSessions([worker], "sess-1");
 
 		expect(screen.queryByRole("button", { name: "Close inspector panel" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
 	});
 });
 

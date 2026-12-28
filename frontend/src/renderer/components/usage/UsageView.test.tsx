@@ -5,8 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { UsageView } from "./UsageView";
-
-vi.mock("../NotificationCenter", () => ({ NotificationCenter: () => null }));
 vi.mock("../nudges/Nudges", () => ({ UsageNudge: () => <p>Usage nudge content</p> }));
 
 const mocks = vi.hoisted(() => ({

@@ -13,8 +13,6 @@ import { agentReadiness } from "../test/agent-readiness-fixtures";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 
 const { state, navigate, location } = vi.hoisted(() => ({ state: { mode: "v1" as "v1" | "v2" }, navigate: vi.fn(), location: { pathname: "/", search: {} as object } }));
-
-vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("motion/react", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("motion/react")>();
 	return { ...actual, AnimatePresence: ({ children }: { children: React.ReactNode }) => children };

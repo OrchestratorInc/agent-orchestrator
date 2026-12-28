@@ -22,7 +22,6 @@ export const SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.pinned-orche
 export const SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY = "ao.sidebar.collapsed-project-folders";
 export const SIDEBAR_SESSION_SORT_STORAGE_KEY = "ao.sidebar.session-sort";
 export const SIDEBAR_SESSION_ORDERS_STORAGE_KEY = "ao.sidebar.session-orders";
-const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
 export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
 
 const EXPANDED_BOTS_KEY = "ao.sidebar.expanded-orchestrators";
@@ -189,8 +188,6 @@ type SidebarViewState = {
 	 */
 	orchestratorsHeight: number | null;
 	setOrchestratorsHeight: (height: number | null) => void;
-	notificationsHeight: number | null;
-	setNotificationsHeight: (height: number | null) => void;
 };
 
 function normalizeHeight(height: unknown): number | null {
@@ -362,12 +359,6 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		const nextPins = currentPins.includes(projectId) ? currentPins.filter((id) => id !== projectId) : currentPins;
 		if (nextPins !== currentPins) write(SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY, nextPins);
 		set({ orchestratorProjectIds: next, orchestratorOrder: nextOrder, orchestratorActivityAt: nextActivity, pinnedOrchestratorIds: nextPins });
-	},
-	notificationsHeight: readHeight(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY),
-	setNotificationsHeight: (height) => {
-		const next = normalizeHeight(height);
-		write(SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY, next);
-		set({ notificationsHeight: next });
 	},
 	orchestratorsHeight: readHeight(SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY),
 	setOrchestratorsHeight: (height) => {

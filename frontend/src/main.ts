@@ -5084,16 +5084,16 @@ const taggedToasts = createTaggedToasts<ElectronNotification>();
 
 ipcMain.handle(
 	"notifications:show",
-	(_event, notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }): NotificationShowResult => {
+	(_event, notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string }): NotificationShowResult => {
 		const none: NotificationShowResult = { toasted: false, heldOut: false };
 		if (!notification.id || !mainWindow || !allowedWhileNotificationsOff(notification.type, notificationsEnabled)) return none;
-		// "Already looking" = the window has focus, or the renderer reports the
-		// prompt itself is on screen (`watched`). Visual signals are skipped then.
-		// A cloud mention or aside reply about a session not on screen alerts
-		// even while the window has focus (`alertWhenFocused`).
-		const looking = alreadyLooking(mainWindow.isFocused(), notification);
+		// "Already looking" = the renderer reports the prompt itself is on screen
+		// (`watched`); the toast is skipped then. With no in-app notifications, a
+		// notification about anything else alerts even while the window has focus.
+		const looking = alreadyLooking(notification);
+		const focused = mainWindow.isFocused();
 		// Holdout (off for every type): a held-out install gets no toast, sound
-		// or bounce, only the in-app row. Decided where a toast would show.
+		// or bounce, only the unread count. Decided where a toast would show.
 		const wouldToast = (!looking || showsWhileLooking(notification.type)) && shouldToast(notification, ElectronNotification.isSupported());
 		if (wouldToast && notificationHeldOut(notification.type, lastTelemetryBootstrap?.experimentCohort)) return { toasted: false, heldOut: true };
 		// On Linux the sound ignores that guess: Wayland gives apps no reliable
@@ -5136,6 +5136,8 @@ ipcMain.handle(
 			toast.show();
 		}
 		const result: NotificationShowResult = { toasted: wouldToast, heldOut: false };
+		// A focused window cannot be bounced or flashed back to: skip both.
+		if (focused && !showsWhileLooking(notification.type)) return result;
 
 		// Dock (macOS) / taskbar (Windows/Linux) attention signal. On macOS every
 		// notification bounces the dock — urgency is carried by the bounce type,

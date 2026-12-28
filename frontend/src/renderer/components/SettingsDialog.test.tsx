@@ -10,8 +10,6 @@ import { TooltipProvider } from "./ui/tooltip";
 import { globalSettingsItemsFor, teamsPageFor, type TeamsPage, visibleGlobalSettings } from "./settings/settingsCatalog";
 import { CloudCpError } from "../lib/cloud-cp";
 
-vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
-
 const { getMock, putMock, postMock, cloudProjectsState, localWorkspacesState } = vi.hoisted(() => ({
 	getMock: vi.fn(),
 	putMock: vi.fn(),

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import type { NotificationDTO, NotificationsCache } from "../lib/notifications";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
-import { NotificationRuntime } from "./NotificationCenter";
+import { NotificationRuntime } from "./NotificationRuntime";
 
 const notifications: NotificationDTO[] = [
 	{
@@ -89,7 +89,6 @@ function renderRuntimeOnly() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={queryClient}>
-			{/* NotificationCenter (the bell) is intentionally NOT mounted here. */}
 			<NotificationRuntime />
 		</QueryClientProvider>,
 	);
@@ -100,14 +99,11 @@ beforeEach(() => {
 });
 
 describe("NotificationRuntime badge sync", () => {
-	it("syncs the launcher badge without the notification bell being mounted", async () => {
+	it("syncs the launcher badge from the runtime", async () => {
 		setBadge.mockClear();
 
 		renderRuntimeOnly();
 
-		// The badge must update purely from the always-mounted runtime, independent
-		// of NotificationCenter, which Linux hides from the topbar and only mounts
-		// on the sessions board.
 		await waitFor(() => expect(setBadge).toHaveBeenCalledWith(notifications.length));
 	});
 
@@ -144,7 +140,7 @@ function cloudNotification(id: string, overrides: Partial<CloudCpNotification> =
 }
 
 describe("NotificationRuntime Cloud notifications", () => {
-	it("counts Cloud unread in the launcher badge, as the bell does", async () => {
+	it("counts Cloud unread in the launcher badge", async () => {
 		setBadge.mockClear();
 		cloud.data = { items: [cloudNotification("c1")], unreadCount: 3 };
 		try {

@@ -183,7 +183,6 @@ describe("macOS top bar commands", () => {
 			"history-back",
 			"history-forward",
 			"open-orchestrator",
-			"toggle-notifications",
 		]);
 		const labels = template.map((item) => item.label ?? item.role);
 		expect(labels.indexOf("Go")).toBe(labels.indexOf("windowMenu") - 1);

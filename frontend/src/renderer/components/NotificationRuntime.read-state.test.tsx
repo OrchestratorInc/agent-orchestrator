@@ -39,10 +39,10 @@ vi.mock("../lib/bridge", () => ({
 	},
 }));
 
-import { NotificationRuntime } from "./NotificationCenter";
+import { NotificationRuntime } from "./NotificationRuntime";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 
-it("updates the launcher badge after an API mark-read while the bell stays closed", async () => {
+it("updates the launcher badge after an API mark-read", async () => {
 	const listeners = new Map<string, () => void>();
 	class EventSourceStub {
 		addEventListener(type: string, listener: () => void) { listeners.set(type, listener); }

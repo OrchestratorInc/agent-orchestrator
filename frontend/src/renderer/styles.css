@@ -1003,7 +1003,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	border-radius: 0;
 }
 
-/* The new chat page has no tabs yet, so its bar stays bare: just the bell. */
+/* The new chat page has no tabs yet, so its bar stays bare. */
 .center-panel-surface .new-chat-topbar .session-topbar-surface {
 	border-bottom: none;
 }
@@ -1203,36 +1203,6 @@ html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-
 .sidebar-sections-split > .sidebar-section-divider {
 	margin-top: calc(-4.5px - var(--space-1));
 	margin-bottom: calc(-4.5px + var(--space-1));
-}
-
-.notification-row-clear {
-	--radius-control: calc(var(--radius-lg) - var(--space-1));
-}
-
-.sidebar-notifications-section {
-	display: flex;
-	flex-direction: column;
-	height: 30vh;
-	min-height: 72px;
-	max-height: 50vh;
-	margin-top: var(--space-2);
-}
-
-.sidebar-notifications-section > .sidebar-section-divider {
-	-webkit-app-region: no-drag;
-}
-
-/* Docked rows share the Sessions rows' edges; the scrollbar sits in their right padding. */
-.sidebar-notifications-list {
-	scrollbar-gutter: stable;
-}
-
-.sidebar-notifications-list .notification-row {
-	padding-inline: var(--space-0_75) var(--space-1);
-}
-
-.sidebar-notifications-list .notification-row-clear {
-	right: 0;
 }
 
 .sidebar-section-divider:focus-visible {
@@ -8172,32 +8142,6 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	}
 }
 
-/* Notification rows: subtle entrance so new/unread items slide in when the
-   panel opens or a fresh notification arrives. `backwards` fill keeps the
-   run-time animation from pinning transform/opacity afterwards, so the row's
-   own hover/active transforms still apply once it settles. */
-@keyframes notification-row-in {
-	from {
-		opacity: 0;
-		transform: translateY(-6px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-.notification-row-enter {
-	animation: notification-row-in var(--duration-moderate) var(--ease-out) backwards;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.notification-row-enter {
-		animation: none;
-		transition: none;
-	}
-}
-
 /* Reviewer picker menu: the agent list needs more room than the default option
    menu so harness names are not truncated mid-word. */
 @utility reviews-agent-menu-surface {
@@ -10159,8 +10103,8 @@ html[data-new-desktop-ui] .menu-search-input {
 /* The composer's `/` and `@` menu is a listbox in a plain panel rather than a
  * role="menu", so it opts into the overlay family by name: the panel's nested
  * corner and 5% edge, menu-row corners and the menus' 12% highlight. Its rows
- * stay 32px tall. The notifications panel shares the corner and edge. */
-html[data-new-desktop-ui] :is([data-composer-suggest-menu], [data-notifications-panel]) {
+ * stay 32px tall. */
+html[data-new-desktop-ui] [data-composer-suggest-menu] {
 	border-radius: var(--radius-overlay);
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 }

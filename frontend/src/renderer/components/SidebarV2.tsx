@@ -123,7 +123,6 @@ import { isSessionTitleNaming, sessionBranchPresentation } from "../lib/session-
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { FooterDevicesMenu } from "./FooterDevicesMenu";
 import { SidebarToastSlot } from "./SidebarToastSlot";
-import { NotificationCenter } from "./NotificationCenter";
 import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { SidebarHarnessUpdateBadge, SidebarHarnessUpdateRail } from "./SidebarHarnessUpdate";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
@@ -638,10 +637,8 @@ export const SidebarV2 = memo(function SidebarV2({
 	const selection = useSelection();
 	const { isMobile, state, setOpen, toggleSidebar } = useSidebar();
 	const isCollapsed = state === "collapsed";
+	const toastSlot = useNotificationsRevampEnabled() && !isMobile;
 	const clearTopbar = underTopbar && (!inlineSidebarToggle || isCollapsed);
-	const notificationsRevamp = useNotificationsRevampEnabled();
-	const footerBell = !notificationsRevamp || isMobile || isCollapsed ? null : <NotificationCenter placement="footer" />;
-	const railBell = notificationsRevamp && !isMobile && isCollapsed ? <NotificationCenter placement="rail" /> : null;
 	const collapsible = SIDEBAR_COLLAPSIBLE;
 	// List behavior (force-open sections, lifted Show more caps) belongs to the
 	// icon rail only; toggling an offcanvas sidebar must not change any list.
@@ -1397,7 +1394,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			</>
 			)}
 
-			{(footerBell || railBell) && <SidebarToastSlot rail={Boolean(railBell)} />}
+			{toastSlot && <SidebarToastSlot rail={isCollapsed} />}
 			<SidebarFooter
 				className="relative mt-auto gap-0 overflow-hidden px-2 !pb-2 !pt-0 transition-[padding] duration-moderate ease-linear group-data-[collapsible=icon]:min-h-20 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:overflow-visible group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:!pb-2 group-data-[collapsible=icon]:!pt-1.5"
 			>
@@ -1443,7 +1440,6 @@ export const SidebarV2 = memo(function SidebarV2({
 									<span className="tracking-tight">{t("settings.back")}</span>
 								</span>
 							</Pressable>
-							{footerBell}
 						</div>
 					) : (
 						<div className={FOOTER_BOTTOM_ROW_CLASS}>
@@ -1453,7 +1449,6 @@ export const SidebarV2 = memo(function SidebarV2({
 								tabIndex={isCollapsed ? -1 : 0}
 							/>
 							<FooterDevicesMenu onOpenDevicesPage={selection.goMobileDevices} tabIndex={isCollapsed ? -1 : 0} />
-							{footerBell}
 							<SidebarStripButton data-telemetry-id="sidebar.settings" label={t("shell.settings")} onClick={() => selection.goGlobalSettings()} shortcut="open-settings" tooltipSide="top">
 								<Settings aria-hidden="true" />
 							</SidebarStripButton>
@@ -1483,7 +1478,6 @@ export const SidebarV2 = memo(function SidebarV2({
 							rail
 							tabIndex={isCollapsed ? 0 : -1}
 						/>
-						{railBell}
 						<Tooltip>
 							<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
 								<Pressable
@@ -1509,9 +1503,8 @@ export const SidebarV2 = memo(function SidebarV2({
 					<div
 						aria-hidden={!isCollapsed || undefined}
 						data-sidebar-rail-footer=""
-						className={cn("pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex flex-col items-center justify-end opacity-0 transition-opacity duration-normal ease-out", railBell && "gap-1")}
+						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex flex-col items-center justify-end opacity-0 transition-opacity duration-normal ease-out"
 					>
-						{railBell}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Pressable

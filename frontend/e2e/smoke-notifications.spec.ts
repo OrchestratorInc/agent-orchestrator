@@ -6,14 +6,13 @@ import { installFakeTerminalMux } from "./support/fake-terminal-mux";
 // not the canonical T0/P0 gate. The real transport boundary is exercised only in
 // the packaged-app pod gate (#2697), which today runs a boot-level smoke (app
 // launches, daemon ready), NOT this case — per-case pod coverage is future work.
-// The notification bell (NotificationCenter) is
-// platform-gated to Linux, so we override navigator.platform. The daemon's
-// unread list is REST-routed; a needs-input notification then arrives over the
-// fake notifications SSE stream (the session-driven part) and the unread badge
-// count must track both — exactly the real transport's fetch + merge path.
+// The daemon's unread list is REST-routed; a needs-input notification then
+// arrives over the fake notifications SSE stream (the session-driven part) and
+// the launcher badge must track both — exactly the real transport's fetch +
+// merge path.
 
 // #2483 NTF-003.
-test("renderer: notification center shows the correct unread count @T0 @NTF", async ({ page }) => {
+test("renderer: the launcher badge shows the correct unread count @T0 @NTF", async ({ page }) => {
 	await installFakeAgent(page, { platform: "Linux x86_64" });
 
 	// The daemon's initial unread list (two, one of them a needs-input alert).
@@ -49,9 +48,8 @@ test("renderer: notification center shows the correct unread count @T0 @NTF", as
 	);
 
 	await page.goto("/#/projects/ao-demo");
-	// The global board on Linux renders the bell in its subhead actions.
-	const bell = page.getByRole("button", { name: "2 unread notifications" });
-	await expect(bell).toBeVisible();
+	const badge = () => page.evaluate(() => window.__aoFakeAgent!.badge());
+	await expect.poll(badge).toBe(2);
 
 	// A session-driven needs-input notification arrives over SSE (no refetch); the
 	// count climbs to 3 through the transport's merge path.
@@ -63,10 +61,10 @@ test("renderer: notification center shows the correct unread count @T0 @NTF", as
 			sessionId: "fake-c",
 		}),
 	);
-	await expect(page.getByRole("button", { name: "3 unread notifications" })).toBeVisible();
+	await expect.poll(badge).toBe(3);
 });
 
-test("opening a needs-input notification reveals the approval behind a shell tab @T0 @NTF", async ({ page }) => {
+test("clicking a needs-input desktop notification reveals the approval behind a shell tab @T0 @NTF", async ({ page }) => {
 	const sessionId = "release";
 	const projectId = "demo";
 	const createdAt = new Date().toISOString();
@@ -124,8 +122,8 @@ test("opening a needs-input notification reveals the approval behind a shell tab
 		window.__aoFakeAgent!.emitConversationEvent(item.sessionId, item.sessionId);
 		window.__aoFakeAgent!.notify(item);
 	}, notification);
-	await page.getByRole("button", { name: /unread notification/ }).click();
-	await page.getByRole("dialog", { name: "Notifications" }).getByText(notification.title).click();
+	await expect.poll(() => page.evaluate(() => window.__aoFakeAgent!.badge())).toBe(1);
+	await page.evaluate((id) => window.__aoFakeAgent!.clickNotification(id), notification.id);
 	await expect(page).toHaveURL(/sessions\/release$/);
 	await expect(page.getByRole("button", { name: /^Deny/ })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Allow once" })).toBeVisible();

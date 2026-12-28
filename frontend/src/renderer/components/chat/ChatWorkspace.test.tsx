@@ -50,8 +50,6 @@ import {
 } from "../../lib/chat-draft-boundary";
 import { renderChat as render } from "../../test/render-chat";
 import codexInput from "../../../../../backend/internal/adapters/chatdriver/codexappserver/testdata/user_input.json";
-
-vi.mock("../NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("../../hooks/useAgentAccounts", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useAgentAccounts")>()),
 	useSessionAgentAccounts: () => ({ data: {}, isPending: false }),

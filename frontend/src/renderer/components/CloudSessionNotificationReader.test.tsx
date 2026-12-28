@@ -42,19 +42,19 @@ describe("CloudSessionNotificationReader", () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const key = cloudInboxQueryKey(BASE, "u-priya");
 		const readInbox = vi.fn().mockResolvedValueOnce(page([])).mockResolvedValue(page([mention]));
-		// The shell's bell keeps the inbox live: the one reader of it that fetches.
-		function Bell() {
+		// The shell's notification runtime keeps the inbox live: the one reader of it that fetches.
+		function Runtime() {
 			useQuery({ queryKey: key, queryFn: readInbox });
 			return null;
 		}
 		render(
 			<QueryClientProvider client={queryClient}>
-				<Bell />
+				<Runtime />
 				<CloudSessionNotificationReader orgId="org-1" sessionId="session-1" />
 			</QueryClientProvider>,
 		);
 		await waitFor(() => expect(readInbox).toHaveBeenCalledTimes(1));
-		// A mention arrives while the person watches the session: the bell reads
+		// A mention arrives while the person watches the session: the runtime reads
 		// the inbox again, and the session reads the new mention at once.
 		await act(() => queryClient.invalidateQueries({ queryKey: key }));
 		// (Reading the mention refreshes the inbox once more, so at least twice.)

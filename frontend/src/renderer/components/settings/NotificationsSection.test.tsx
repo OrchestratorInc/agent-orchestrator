@@ -48,14 +48,14 @@ beforeEach(() => {
 });
 
 describe("Settings › Notifications", () => {
-	it("has two switches, both on by default, and says the bell always lists mentions", async () => {
+	it("has two switches, both on by default, and says mentions always count on the badge", async () => {
 		renderSection();
 		const me = await screen.findByRole("switch", { name: "Someone mentions me" });
 		const team = screen.getByRole("switch", { name: "Someone mentions a team I'm in" });
 		expect(me).toBeChecked();
 		expect(team).toBeChecked();
 		expect(screen.getAllByText("Desktop alert and phone")).toHaveLength(2);
-		expect(screen.getByText("Mentions show in the bell unless notifications, or Cloud under Manage notifications, are off in Settings › Notifications. Turning a switch off here only stops the alert.")).toBeInTheDocument();
+		expect(screen.getByText("Mentions count on the app icon's badge unless notifications, or Cloud under Manage notifications, are off in Settings › Notifications. Turning a switch off here only stops the alert.")).toBeInTheDocument();
 	});
 
 	it("saves one switch at a time", async () => {
@@ -85,7 +85,7 @@ describe("Settings › Notifications with asides", () => {
 		expect(mentionSwitches()).toHaveLength(3);
 		expect(screen.getByText("Mentions and comments")).toBeInTheDocument();
 		expect(screen.getAllByText("Desktop alert and phone")).toHaveLength(3);
-		expect(screen.getByText("These show in the bell unless notifications, or Cloud under Manage notifications, are off in Settings › Notifications. Turning a switch off here only stops the alert.")).toBeInTheDocument();
+		expect(screen.getByText("These count on the app icon's badge unless notifications, or Cloud under Manage notifications, are off in Settings › Notifications. Turning a switch off here only stops the alert.")).toBeInTheDocument();
 	});
 
 	it("saves the replies switch on its own", async () => {

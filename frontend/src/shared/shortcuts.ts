@@ -497,14 +497,13 @@ export const APP_MENU_COMMAND_IDS = [
 	"history-back",
 	"history-forward",
 	"open-orchestrator",
-	"toggle-notifications",
-] as const satisfies readonly (AppShortcutId | "open-in-file-manager" | "toggle-notifications")[];
+] as const satisfies readonly (AppShortcutId | "open-in-file-manager")[];
 export type AppMenuCommandId = (typeof APP_MENU_COMMAND_IDS)[number];
 export type AppMenuActionId = Exclude<AppMenuCommandId, AppShortcutId>;
 export type AppMenuAvailability = Partial<Record<AppMenuCommandId, boolean>>;
 
 export function isAppMenuActionId(id: AppMenuCommandId): id is AppMenuActionId {
-	return id === "open-in-file-manager" || id === "toggle-notifications";
+	return id === "open-in-file-manager";
 }
 
 /** The renderer reports which menu commands apply to what is on screen. */

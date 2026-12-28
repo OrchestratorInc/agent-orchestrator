@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Disable motion animations so AnimatePresence unmounts children immediately
 // (no exit-animation timer keeps them alive after conditional removal).
-vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 vi.mock("motion/react", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("motion/react")>();
 	return {
@@ -1282,7 +1281,7 @@ describe("Sessions and orchestrators", () => {
 		expect(screen.getByTestId("rail-devices-menu").closest("[data-sidebar-rail-footer]")).not.toBeNull();
 	});
 
-	it("groups destinations with Search and keeps the account, Devices, bell and Settings in the footer", async () => {
+	it("groups destinations with Search and keeps the account, Devices and Settings in the footer", async () => {
 		const user = userEvent.setup();
 		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
 		cloudSessionState.configured = true;
@@ -1301,7 +1300,7 @@ describe("Sessions and orchestrators", () => {
 		const footer = document.querySelector<HTMLElement>("[data-sidebar-footer-expanded]")!;
 		expect(within(footer).getByTestId("footer-app-menu")).toHaveTextContent("Alex");
 		expect(within(footer).getByRole("button", { name: /^Devices/ })).toBeInTheDocument();
-		expect(within(footer).getByRole("button", { name: "Notifications" })).toBeInTheDocument();
+		expect(within(footer).queryByRole("button", { name: "Notifications" })).toBeNull();
 		expect(footer.querySelector('[data-telemetry-id="sidebar.settings"]')).toHaveAccessibleName("Settings");
 		expect(within(footer).queryByRole("button", { name: "Automations" })).toBeNull();
 

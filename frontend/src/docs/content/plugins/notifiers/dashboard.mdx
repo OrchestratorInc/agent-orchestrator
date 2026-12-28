@@ -1,28 +1,28 @@
 ---
-title: Notification center
-description: Persistent notification history and live updates in the desktop app.
+title: Desktop notifications
+description: How the desktop app alerts you, and where unread alerts show.
 ---
 
-Use the notification center to review new and older alerts, open the related session or pull request, and clear items you no longer need. Notification history and read state persist across app restarts.
+Orchestrator alerts you with your system's own notifications. The app has no notification list of its own: your system's notification center keeps the history, and Do Not Disturb and focus modes apply as usual.
 
-## Available controls
+## How alerts behave
 
-- browse one newest-first feed and load older records by scrolling;
-- open the related session or pull request;
-- open the panel to mark loaded unread records as read;
-- catch up through paginated history after the app reconnects.
+- An alert appears even while Orchestrator is in front, except a request for input or a reply from the agent you are already looking at.
+- Click an alert to open its session or pull request.
+- The app icon's badge shows unread alerts. Opening a session marks its alerts as read.
+- Read state persists across app restarts, and the app catches up on alerts it missed after it reconnects.
 
-Electron app toasts are a presentation of the same durable records while the desktop is running. There is no `ao notify` command, routing preset, JSONL notification store, or external notifier configuration in the current CLI. `ao setup` prepares the daemon, an agent, and a project; it does not configure notifications.
+There is no `ao notify` command, routing preset, JSONL notification store, or external notifier configuration in the current CLI. `ao setup` prepares the daemon, an agent, and a project; it does not configure notifications.
 
-Opening the panel marks loaded unread items as read; it does not clear them. Clear one item or the whole feed to remove alerts from the center. Paired mobile devices can receive push notifications when permission is granted and the daemon can reach the push service. Turn notifications off on the phone, or remove it in Connect mobile. This does not enable legacy Slack, Discord, or webhook notifier plugins.
+Paired mobile devices can receive push notifications when permission is granted and the daemon can reach the push service. Turn notifications off on the phone, or remove it in Connect mobile. This does not enable legacy Slack, Discord, or webhook notifier plugins.
 
 ## Settings
 
 Settings › Notifications holds this computer's notification settings:
 
-- **Notifications** turns the bell and desktop alerts on or off.
+- **Notifications** turns desktop alerts and the badge on or off.
 - **Sound notifications** plays a sound with an alert that needs you (an agent waiting, a pull request ready to merge).
-- **Manage notifications** chooses which kinds of notifications, and which machines (this computer, other saved machines, Cloud), notify you. A kind or machine you turn off is left out of the bell and its count, with no alert or sound.
+- **Manage notifications** chooses which kinds of notifications, and which machines (this computer, other saved machines, Cloud), notify you. A kind or machine you turn off is left out of the badge, with no alert or sound.
 
 Signed in to Orchestrator Cloud, the same page also has the mention switches (mentions of you, of a team you're in, and replies in comments you're in). Those are kept by your account and apply to every device, including your phone.
 

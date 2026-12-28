@@ -27,7 +27,6 @@ vi.mock("../lib/rename-session", () => ({ renameSession: h.renameSessionMock, re
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: false, baseUrl: "", userId: "" }) }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: undefined, isLoading: false, error: undefined, ready: false }) }));
-vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => null }));
 vi.mock("./TerminalPane", () => ({ TerminalPane: () => <div>terminal body</div> }));
 vi.mock("motion/react", () => ({
 	motion: { div: ({ layoutScroll: _layoutScroll, ...props }: ComponentProps<"div"> & { layoutScroll?: boolean }) => <div {...props} /> },

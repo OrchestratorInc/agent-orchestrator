@@ -65,7 +65,6 @@ function macGoMenu(commands: AppMenuCommands | undefined): MenuItemConstructorOp
 				commandItem(commands, "history-forward", "Forward"),
 				{ type: "separator" },
 				commandItem(commands, "open-orchestrator", "Orchestrator"),
-				commandItem(commands, "toggle-notifications", "Notifications"),
 			],
 		},
 	];
