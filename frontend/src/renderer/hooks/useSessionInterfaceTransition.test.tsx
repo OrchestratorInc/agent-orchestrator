@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { cloudCpMock, deleteMock, getMock, postMock, putMock } = vi.hoisted(() => ({
-	cloudCpMock: { client: {}, ready: false, baseUrl: "" },
+	cloudCpMock: { client: {}, ready: false, baseUrl: "", userId: "test-user" },
 	deleteMock: vi.fn(),
 	getMock: vi.fn(),
 	postMock: vi.fn(),
@@ -36,7 +36,9 @@ vi.mock("./useCloudCp", () => ({
 import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
 
 import {
+	acceptSessionTransition,
 	interfaceTransitionRefetchInterval,
+	sessionInterfaceTransitionQueryKey,
 	useSessionInterfaceTransition,
 } from "./useSessionInterfaceTransition";
 
@@ -1326,11 +1328,14 @@ describe("interface transition polling through react-query", () => {
 		await elapse(5_000);
 		expect(result.current.transition?.phase).toBe(outcome);
 		if (outcome === "completed") {
+			const completed = result.current.transition!;
 			rerender("tui");
 			await elapse(1);
 			// A later switch from another client must not replay the old loader.
 			rerender("chat");
 			expect(result.current.transition).toBeUndefined();
+			const key = sessionInterfaceTransitionQueryKey("s", { orgId: "org" }, cloudCpMock);
+			expect(acceptSessionTransition(queryClient, key, { ...completed, phase: "requested" })).toBe("preserve");
 		}
 		await elapse(30_000);
 		expect(read).toHaveBeenCalledTimes(2);
@@ -1345,19 +1350,25 @@ describe("interface transition polling through react-query", () => {
 		const read = vi.fn().mockResolvedValue({ supported: true, targetMode: "tui", transition });
 		cloudCpMock.ready = true;
 		cloudCpMock.client = { getSession, getInterfaceTransition: read };
-		const { result } = renderHook(() => useSessionInterfaceTransition("s", { orgId: "org" }, "chat"), { wrapper });
+		const queryClient = new QueryClient();
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const HookWrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+		const { result } = renderHook(() => useSessionInterfaceTransition("s", { orgId: "org" }, "chat"), { wrapper: HookWrapper });
 		await elapse(1);
 		getSession.mockResolvedValue({ session: { interfaceMode: "tui" } });
 		read.mockResolvedValue({ supported: true, targetMode: "chat" });
 		await elapse(5_000);
 		expect(result.current.transition?.phase).toBe("completed");
+		invalidate.mockClear();
+		await elapse(5_000);
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-session", "", "org", "s"] }, { cancelRefetch: false });
 		// Another client switched back before the workspace saw Terminal.
 		getSession.mockResolvedValue({ session: { interfaceMode: "chat" } });
 		read.mockResolvedValue({ supported: true, targetMode: "tui" });
 		await elapse(5_000);
 		expect(result.current.transition).toBeUndefined();
 		await elapse(30_000);
-		expect(read).toHaveBeenCalledTimes(3);
+		expect(read).toHaveBeenCalledTimes(4);
 	});
 
 	it("keeps polling when the two Cloud reads straddle recovery", async () => {

@@ -57,6 +57,7 @@ type DraftDecision =
 	| { kind: "confirmed"; pendingAttachments: PendingFileAttachmentCapture };
 type PendingDraftDecision = {
 	owner: string;
+	forSwitch: boolean;
 	promise: Promise<DraftDecision>;
 	resolve: (decision: DraftDecision) => void;
 };
@@ -136,7 +137,10 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	);
 	// `also` adds risks the leave takes with it from elsewhere, such as other
 	// sessions' chats shown in this view's split panes.
-	const confirmUnsafeDraftLeave = useCallback((also: readonly ChatDraftBoundaryKind[] = []): Promise<DraftDecision> => {
+	const confirmUnsafeDraftLeave = useCallback((
+		also: readonly ChatDraftBoundaryKind[] = [],
+		forSwitch = false,
+	): Promise<DraftDecision> => {
 		flushPendingChatDrafts();
 		const own = getChatDraftBoundaries(owner);
 		const active = also.length > 0 ? (parseChatDraftBoundaryKinds([...own, ...also]) ?? own) : own;
@@ -146,7 +150,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		if (pending) pending.resolve({ kind: "cancelled" });
 		let resolve!: (decision: DraftDecision) => void;
 		const promise = new Promise<DraftDecision>((settle) => { resolve = settle; });
-		pendingDraftDecisionRef.current = { owner, promise, resolve };
+		pendingDraftDecisionRef.current = { owner, promise, resolve, forSwitch };
 		setDraftConfirmation({ owner, boundaries: [...active] });
 		return promise;
 	}, [owner]);
@@ -351,7 +355,8 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	useEffect(() => {
 		cloudSwitchBlockedRef.current = cloudSwitchBlocked;
 		setDialogScope(undefined);
-	}, [cloudSwitchBlocked, owner, target]);
+		if (cloudSwitchBlocked && pendingDraftDecisionRef.current?.forSwitch) settleUnsafeDraftLeave(false);
+	}, [cloudSwitchBlocked, owner, settleUnsafeDraftLeave, target]);
 	const selectedWork = conversationWork.owner === owner ? conversationWork : undefined;
 	const chatToTerminalNeedsPolicy = Boolean(session?.mode === "chat" && target === "tui" && (
 		!selectedWork || selectedWork.controllerBusy || selectedWork.hasRunningTurn || selectedWork.queuedTurnCount
@@ -378,7 +383,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		historyPolicy: HistoryPolicy = "strict",
 	) => {
 		const decision = chatToTerminal && getChatDraftBoundaries(owner).length > 0
-			? await confirmUnsafeDraftLeave()
+			? await confirmUnsafeDraftLeave([], true)
 			: ({ kind: "safe" } satisfies DraftDecision);
 		if (decision.kind === "cancelled" || cloudSwitchBlockedRef.current) return;
 		// The destination shows on the click itself, not once the daemon answers.

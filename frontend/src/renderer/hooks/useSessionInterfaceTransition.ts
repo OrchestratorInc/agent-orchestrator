@@ -18,7 +18,10 @@ import { withMoveStateText } from "../lib/cloud-move-state";
 
 export type SessionInterfaceTransition = components["schemas"]["SessionInterfaceTransition"];
 export type SessionInterfaceTransitionStatus =
-	components["schemas"]["SessionInterfaceTransitionStatusResponse"] & { endedAccountMove?: SessionInterfaceTransition };
+	components["schemas"]["SessionInterfaceTransitionStatusResponse"] & {
+		endedAccountMove?: SessionInterfaceTransition;
+		retiredTransitionId?: string;
+	};
 export type SessionInterfaceTransitionPolicy = "drain" | "interrupt";
 export type SessionInterfaceTransitionHistoryPolicy = "strict" | "provider_history";
 export type SessionInterfaceMode = "chat" | "tui";
@@ -283,7 +286,8 @@ export function acceptSessionTransition(
 	signal?: AbortSignal,
 ): "preserve" | "refresh" | "reconcile" {
 	const state = queryClient.getQueryState<SessionInterfaceTransitionStatus>(queryKey);
-	if (!state) return "preserve";
+	// The POST may arrive after polling has already observed completion.
+	if (!state || state.data?.retiredTransitionId === transition.id) return "preserve";
 	const current = state.data?.transition ?? state.data?.endedAccountMove;
 	if (current?.id === transition.id) return interfaceTransitionIsActive(state.data?.transition) ? "refresh" : "preserve";
 	if (current && current.id !== previousId) return interfaceTransitionIsActive(state.data?.transition) ? "preserve" : "reconcile";
@@ -339,6 +343,14 @@ function useSessionInterfaceTransitionStatusQuery(
 					sessionResponse.session.interfaceMode === previousTransition.targetMode
 					? { ...previousTransition, phase: "completed" as const }
 					: undefined;
+				if (completedTransition && previousTransition?.phase === "completed" &&
+					workspaceMode && workspaceMode !== completedTransition.targetMode && !signal.aborted) {
+					// The first workspace refresh missed the switch. Retry just this
+					// session and its list without cancelling a slower read in flight.
+					const scope = [cloudCp.baseUrl, cloud.orgId];
+					void queryClient.invalidateQueries({ queryKey: [...cloudSessionsQueryKey, ...scope] }, { cancelRefetch: false });
+					void queryClient.invalidateQueries({ queryKey: ["cloud-session", ...scope, sessionId] }, { cancelRefetch: false });
+				}
 				return {
 					supported: transitionStatus.supported,
 					targetMode: transitionStatus.targetMode,
@@ -346,6 +358,7 @@ function useSessionInterfaceTransitionStatusQuery(
 					reason: transitionStatus.reason,
 					transition: toSessionInterfaceTransition(transitionStatus.transition) ?? completedTransition,
 					endedAccountMove,
+					retiredTransitionId: previous?.retiredTransitionId,
 					currentMode: sessionResponse.session.interfaceMode,
 				} as SessionInterfaceTransitionStatus & { currentMode?: SessionInterfaceMode };
 			}
@@ -603,7 +616,7 @@ export function useSessionInterfaceTransition(
 	useEffect(() => {
 		if (!isCloud || settling || transition?.phase !== "completed" || transition.targetMode !== workspaceMode) return;
 		queryClient.setQueryData<SessionInterfaceTransitionStatus>(statusKey, (current) =>
-			current?.transition === transition ? { ...current, transition: undefined } : undefined,
+			current?.transition === transition ? { ...current, transition: undefined, retiredTransitionId: transition.id } : undefined,
 		);
 	}, [isCloud, queryClient, settling, statusKey, transition, workspaceMode]);
 	// A local start refusal records a durable-free error. If any client then opens

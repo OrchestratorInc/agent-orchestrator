@@ -3952,6 +3952,25 @@ describe("SessionView", () => {
 		expect(screen.getAllByRole("button", { name: action })).toHaveLength(1);
 	});
 
+	it("cancels the switch draft confirmation when Cloud recovery begins", async () => {
+		const session = workerSession("sess-1");
+		session.cloud = { orgId: "org-1" };
+		session.mode = "chat";
+		session.status = "working";
+		interfaceTransitionState.status = { supported: true, targetMode: "tui" };
+		setChatDraftBoundary(session.id, "composer", "persistence-failed");
+		const view = render(<SessionView sessionId={session.id} />);
+		await chooseSessionAction("Switch to terminal UI");
+		await userEvent.click(screen.getByRole("button", { name: /^Stop now and switch/ }));
+		const confirmation = await unsafeChatLeaveDialog();
+		interfaceTransitionState.status.transition = testInterfaceTransition("switch", "recovery_required");
+		view.rerender(<SessionView sessionId={session.id} />);
+		await waitFor(() => expect(confirmation).not.toBeInTheDocument());
+		interfaceTransitionState.status.transition = testInterfaceTransition("switch", "failed");
+		view.rerender(<SessionView sessionId={session.id} />);
+		expect(interfaceTransitionMock.start).not.toHaveBeenCalled();
+	});
+
 	it("keeps a second switch disabled while Cloud recovers Chat, without covering startup recovery", () => {
 		const session = workerSession("sess-1");
 		session.cloud = { orgId: "org-1" };
