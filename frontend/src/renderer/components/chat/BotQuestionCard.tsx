@@ -188,6 +188,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 	function pick(value: string) {
 		if (disabled) return;
 		if (!question!.multi) {
+			setDraft(undefined);
 			answer(withAnswer(question!.name, value));
 			return;
 		}
@@ -211,13 +212,11 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 	}
 
 	const otherLabel = question.otherLabel ?? t("bots.question.somethingElse");
-	const picked = (value: string) => question.multi
-		? Array.isArray(values[question.name]) && (values[question.name] as string[]).includes(value)
-		: values[question.name] === value;
+	const picks = cardPicks(question, withDraft());
 
 	return (
 		<div className="flex min-w-0 flex-col gap-1" data-bot-question="" data-chat-focus-id={activity.id}>
-			<CardRow copy={questionAsChecklist(question.prompt, question.options, cardPicks(question, values))} createdAt={activity.createdAt}>
+			<CardRow copy={questionAsChecklist(question.prompt, question.options, picks)} createdAt={activity.createdAt}>
 			<div ref={groupRef} role="group" aria-label={question.asked.title} aria-describedby={question.asked.context ? contextId : undefined} className="chat-question-card flex flex-col gap-1 p-1.5" data-testid="bot-question-card" onKeyDown={pickByNumber}>
 				<div className="px-1.5 pb-1.5 pt-1">
 					<ChatMarkdown safeOrigin text={question.asked.title} className="whitespace-pre-wrap break-words text-sm leading-body-md text-foreground" />
@@ -226,7 +225,7 @@ export function BotQuestionCard({ activity, harness, onResolve }: { activity: Co
 				{question.options.map((option) => (
 					<OptionRow
 						key={option.value}
-						checked={picked(option.value)}
+						checked={picks.picked.includes(option.value)}
 						disabled={disabled}
 						label={option.label}
 						description={option.description}
