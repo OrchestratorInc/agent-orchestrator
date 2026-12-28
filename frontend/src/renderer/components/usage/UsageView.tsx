@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Filter, Gauge, RefreshCw } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
 import { hashKey, isCancelledError, useIsFetching, useMutation, useMutationState, useQueryClient, type MutationState, type QueryKey } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountsQueryKey, useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -60,7 +60,6 @@ type LimitSnapshot = {
 	owner: string;
 	orgId?: string;
 	viewId: string;
-	generation: number;
 	accountsKnown: boolean;
 	times: ReadingTimes;
 };
@@ -82,7 +81,7 @@ function readingsSuperseded({ times: before, accountsKnown }: LimitSnapshot, cur
 
 function useLimitRefresh(
 	key: QueryKey,
-	refresh: () => Promise<unknown>,
+	refresh: () => Promise<readonly unknown[] | null | undefined>,
 	accountsKnown: boolean,
 	readingTimes: () => ReadingTimes,
 	orgId?: string,
@@ -91,16 +90,13 @@ function useLimitRefresh(
 	const viewId = useId();
 	const owner = hashKey(key);
 	const mutationKey = useMemo(() => ["usage-refresh", owner], [owner]);
-	const generation = useRef(0);
-	useEffect(() => () => { generation.current++; }, [owner]);
-	const mutation = useMutation({
+	const mutation = useMutation<boolean, Error, LimitSnapshot>({
 		mutationKey,
-		mutationFn: async (snapshot: LimitSnapshot) => {
+		mutationFn: async () => {
 			try {
-				// An unmounted caller can return normally after discarding the
-				// response. Local can also return the accounts it actually wrote.
-				const result = await refresh();
-				return result !== undefined || snapshot.generation === generation.current;
+				// Invalidation can discard a retry even while this view is mounted.
+				// Empty lists and Cloud's unsupported route (null) are confirmed results.
+				return (await refresh()) !== undefined;
 			} catch (error) {
 				if (isCancelledError(error)) return false;
 				// This page handles the rejection inline. Mark our own error as
@@ -131,7 +127,7 @@ function useLimitRefresh(
 		for (const attempt of attempts.slice(0, index + 1)) cache.remove(attempt);
 	}, [client, mutationKey, orgId, recovered, snapshot]);
 	return {
-		start: () => mutation.mutate({ owner, orgId, viewId, generation: generation.current, accountsKnown, times: readingTimes() }),
+		start: () => mutation.mutate({ owner, orgId, viewId, accountsKnown, times: readingTimes() }),
 		pending: mutation.variables?.owner === owner && mutation.isPending,
 		error: failure && !recovered ? failure : null,
 	};
