@@ -1970,9 +1970,10 @@ export function CloudSessionChatSurface({
 	const cloudSwitch = useCloudAgentSwitch(session);
 	const lastSwitch = useMemo(() => lastAgentSwitch(eventsQuery.data), [eventsQuery.data]);
 	// The session list and the history refresh apart, so either can be the one behind.
+	const lastSwitchSequence = lastSwitch?.sequence ?? 0;
 	const agentsDiffer = lastSwitch !== undefined && lastSwitch.agent !== session.provider;
 	const agreedRef = useRef<{ session: string; agent: string; sequence: number }>(undefined);
-	if (historyRead && !agentsDiffer) agreedRef.current = { session: session.id, agent: session.provider, sequence: lastSwitch?.sequence ?? 0 };
+	if (historyRead && !agentsDiffer) agreedRef.current = { session: session.id, agent: session.provider, sequence: lastSwitchSequence };
 	else if (agentsDiffer && cloudSwitch.running?.targetHarness === session.provider) agreedRef.current = { session: session.id, ...lastSwitch };
 	const agreed = agreedRef.current?.session === session.id ? agreedRef.current : undefined;
 	const listAhead = agreed !== undefined && agreed.agent !== session.provider && agreed.sequence === lastSwitch?.sequence;
@@ -1982,11 +1983,12 @@ export function CloudSessionChatSurface({
 	oldAgentPicksRef.current = agentLeft || (cloudSwitch.running !== undefined && cloudSwitch.running.targetHarness !== session.provider);
 	// A late live state can still hold the old agent's settings after the list and history name the new one.
 	const liveSettings = live ? sharedSettingsKey(cloudSettings) : undefined;
-	const lastSettingsRef = useRef<{ session: string; key: string; seen: (string | undefined)[]; before: (string | undefined)[] }>(undefined);
+	const lastSettingsRef = useRef<{ session: string; key: string; seen: (string | undefined)[]; before: (string | undefined)[]; switched: boolean }>(undefined);
 	useEffect(() => {
 		const last = lastSettingsRef.current;
-		const before = last?.session !== session.id ? [] : last.key === settingsKey ? last.before : last.seen;
-		lastSettingsRef.current = { session: session.id, key: settingsKey, before, seen: [liveSettings, sharedSettingsKey(toSessionChatSettings(ownSettings))] };
+		const { before, switched } = last?.session !== session.id ? { before: [], switched: false }
+			: last.key === settingsKey ? last : { before: last.seen, switched: true };
+		lastSettingsRef.current = { session: session.id, key: settingsKey, before, switched, seen: [liveSettings, sharedSettingsKey(toSessionChatSettings(ownSettings))] };
 	}, [liveSettings, ownSettings, session.id, settingsKey]);
 	const sentApproval = useMemo(() => lastSentApproval(eventsQuery.data, me), [eventsQuery.data, me]);
 	const approvalReadyRef = useRef<string>(undefined);
@@ -2020,7 +2022,8 @@ export function CloudSessionChatSurface({
 	// history comes first, as it may name the chat's own mode.
 	const seededSettingsRef = useRef("");
 	const seededSwitchesRef = useRef(new Map<string, number>());
-	const approvalUnsaved = liveCanConfigure && (Boolean(unsavedApproval) || (!liveSettingsEmpty && !live?.chatSettings?.approvalMode && !cloudApproval && Boolean(ownApproval)));
+	const approvalPicked = Boolean(unsavedApproval);
+	const approvalUnsaved = liveCanConfigure && (approvalPicked || (!liveSettingsEmpty && !live?.chatSettings?.approvalMode && !cloudApproval && Boolean(ownApproval)));
 	const { isPending: sharing, isError: shareFailed } = shareSettings;
 	useEffect(() => {
 		const held = heldShareRef.current;
@@ -2030,27 +2033,28 @@ export function CloudSessionChatSurface({
 		if (chosenElsewhere || held.key !== settingsKey) return dropHeldShare();
 		heldShareRef.current = undefined;
 		seededSettingsRef.current = settingsKey;
-		seededSwitchesRef.current.set(settingsKey, lastSwitch?.sequence ?? 0);
+		seededSwitchesRef.current.set(settingsKey, lastSwitchSequence);
 		shareSettingsNow(settingsRef.current.settings);
-	}, [agentLeft, lastSwitch, liveCanConfigure, liveSettings, liveSettingsEmpty, settingsKey, shareSettingsNow]);
+	}, [agentLeft, lastSwitchSequence, liveCanConfigure, liveSettings, liveSettingsEmpty, settingsKey, shareSettingsNow]);
 	useEffect(() => {
 		if (!liveCanConfigure || oldAgentLive || !historyRead || agentLeft || settingsRef.current.key !== settingsKey) return;
 		const first = seededSettingsRef.current !== settingsKey;
-		if (first) {
-			if (live?.chatSettings?.model && lastSettingsRef.current?.before.includes(liveSettings)) return;
-			// Back on an agent already seeded, only a newer switch in the history tells a return from a stale list.
-			const lastSequence = lastSwitch?.sequence ?? 0;
-			const seededAt = seededSwitchesRef.current.get(settingsKey);
-			if (seededAt !== undefined && (agentsDiffer || lastSequence <= seededAt)) return;
-			seededSwitchesRef.current.set(settingsKey, lastSequence);
+		const lateLive = first && Boolean(live?.chatSettings?.model) && lastSettingsRef.current?.before.includes(liveSettings);
+		// Back on an agent already seeded, only a newer switch in the history tells a return from a stale list.
+		const seededAt = lastSettingsRef.current?.switched ? seededSwitchesRef.current.get(settingsKey) : undefined;
+		const staleList = first && seededAt !== undefined && (agentsDiffer || lastSwitchSequence <= seededAt);
+		// A picked permission mode that was not saved is still offered again.
+		if ((lateLive && !approvalPicked) || (staleList && liveSettingsEmpty)) return;
+		const seeds = first && !lateLive && !staleList && liveSettingsEmpty && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0;
+		if (first && !lateLive && !staleList) {
+			seededSettingsRef.current = settingsKey;
+			seededSwitchesRef.current.set(settingsKey, lastSwitchSequence);
 		}
-		const seeds = liveSettingsEmpty && first && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0;
-		seededSettingsRef.current = settingsKey;
 		if (seeds) shareSettingsNow(settingsRef.current.settings);
 		if (seeds || !approvalUnsaved || sharing) return;
 		const retry = setTimeout(() => shareSettingsNow({ ...settingsRef.current.settings, approvalOnly: true }), shareFailed ? CLOUD_SETTINGS_SHARE_RETRY_MS : 0);
 		return () => clearTimeout(retry);
-	}, [agentLeft, agentsDiffer, approvalUnsaved, historyRead, lastSwitch, live?.chatSettings?.model, liveCanConfigure, liveSettings, oldAgentLive, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
+	}, [agentLeft, agentsDiffer, approvalPicked, approvalUnsaved, historyRead, lastSwitchSequence, live?.chatSettings?.model, liveCanConfigure, liveSettings, oldAgentLive, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
 	const awaitingAgyCatalog = allowFallback && session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	// The agent's own model is never "unavailable": it is what the session runs.
