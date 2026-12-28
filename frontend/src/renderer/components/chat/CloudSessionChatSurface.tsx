@@ -1096,12 +1096,10 @@ export function toSnapshot(
 		viewerUserId,
 		{ partial, hiddenTurnIds: branches?.hiddenTurnIds, now },
 	) as unknown as ConversationSnapshot;
-	const bySequence = new Map<number, CloudCpClientEvent>();
+	let bySequence: Map<number, CloudCpClientEvent> | undefined;
 	const ownPrompts = new Set<number>();
-	for (const event of events) {
-		if (event.type === "chat.user_message") {
-			if (editable && eventPayload(event).authorUserId === viewerUserId) ownPrompts.add(event.sequence);
-		} else if (event.type.startsWith("session.") || event.type === "workspace.setup") bySequence.set(event.sequence, event);
+	if (editable) for (const event of events) {
+		if (event.type === "chat.user_message" && eventPayload(event).authorUserId === viewerUserId) ownPrompts.add(event.sequence);
 	}
 	const planPausedTurns = new Set<string>();
 	const notice = session.cloud?.desiredState === "paused" ? latestPlanPauseNotice(events) : undefined;
@@ -1148,7 +1146,11 @@ export function toSnapshot(
 		}
 		let shown: ConversationItem | undefined = item;
 		if (item.kind === "activity" && item.activityKind === "system") {
-			const event = bySequence.get(item.sequence);
+			if (!bySequence && (item.detail?.event === "workspace.setup" || typeof item.detail?.event === "string" && item.detail.event.startsWith("session."))) {
+				bySequence = new Map();
+				for (const event of events) if (event.type.startsWith("session.") || event.type === "workspace.setup") bySequence.set(event.sequence, event);
+			}
+			const event = bySequence?.get(item.sequence);
 			if (item.detail?.event === "session.model_unavailable" && event) shown = modelUnavailableActivity(event, session.provider);
 			else if (event?.type === "session.effort_unavailable" || event?.type === "session.reviewer_model_unavailable") shown = settingUnavailableActivity(event, session.provider);
 			else if (item.detail?.event === "provider_switch")
