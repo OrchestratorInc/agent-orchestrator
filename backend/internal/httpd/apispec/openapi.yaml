@@ -7849,6 +7849,43 @@ paths:
         Orchestrator's tunnel again
       tags:
       - mobile
+  /api/v1/mobile/view-only:
+    post:
+      operationId: setMobileViewOnly
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersSetViewOnlyRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MobileStatusResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Give the account's devices view only or full access to this machine
+      tags:
+      - mobile
   /api/v1/notifications:
     delete:
       operationId: clearNotifications
@@ -31618,6 +31655,13 @@ components:
       required:
       - enabled
       type: object
+    ControllersSetViewOnlyRequest:
+      properties:
+        enabled:
+          type: boolean
+      required:
+      - enabled
+      type: object
     ControllersSignInAgentAccountAgainRequest:
       properties:
         method:
@@ -35743,6 +35787,8 @@ components:
           $ref: '#/components/schemas/MobileTunnelStatus'
         useTailscale:
           type: boolean
+        viewOnly:
+          type: boolean
         warning:
           type: string
       required:
@@ -35764,6 +35810,7 @@ components:
       - securePairing
       - keepAwake
       - requireDeviceCredentials
+      - viewOnly
       type: object
     MobileTunnelStatus:
       properties:
