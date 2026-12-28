@@ -3,9 +3,9 @@ import { once } from "node:events";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, assert, beforeEach, expect, it } from "vitest";
+import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import { watchAppImageRelaunch } from "./linux-update-relaunch";
-import { consumeUpdateRelaunchFlag, markUpdateRelaunch } from "./update-relaunch-flag";
+import { consumeUpdateRelaunchFlag, isSupersededAppImageRetry, markUpdateRelaunch } from "./update-relaunch-flag";
 
 let root: string;
 const markerFile = (dir: string) => path.join(dir, "update-restart", "relaunch-flag.json");
@@ -60,6 +60,25 @@ it("never throws on a marker that is not a JSON object", async () => {
 			false,
 		);
 		await expect(readFile(markerFile(root), "utf8")).rejects.toThrow();
+	}
+});
+
+it.skipIf(process.platform !== "linux")("rejects a late AppImage retry without consuming a newer attempt", async () => {
+	const options = { stateDir: root, version: "2.0.0", appImage: true, now: Date.now() };
+	const runFile = path.join(root, "running.json");
+	const first = await markUpdateRelaunch(options);
+	const next = await markUpdateRelaunch(options);
+	try {
+		vi.stubEnv("AO_APPIMAGE_RETRY", first.contents);
+		expect(isSupersededAppImageRetry(runFile)).toBe(true);
+		vi.stubEnv("AO_APPIMAGE_RETRY", next.contents);
+		expect(isSupersededAppImageRetry(runFile)).toBe(false);
+		expect(process.env.AO_APPIMAGE_RETRY).toBeUndefined();
+		expect(await consumeUpdateRelaunchFlag(options)).toBe(true);
+		vi.stubEnv("AO_APPIMAGE_RETRY", next.contents);
+		expect(isSupersededAppImageRetry(runFile)).toBe(true);
+	} finally {
+		vi.unstubAllEnvs();
 	}
 });
 

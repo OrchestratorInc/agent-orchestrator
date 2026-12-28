@@ -3790,6 +3790,30 @@ describe("quitAndInstallUpdate", () => {
     }
   });
 
+  it.skipIf(hostPlatform.value !== "linux")("accepts a fresh same-version download for a read-only AppImage in a writable directory", async () => {
+    const image = nodePath.join(stateDir, "Orchestrator.AppImage");
+    const installer = nodePath.join(stateDir, "new.AppImage");
+    const restore = stubProcess("linux", "/tmp/.mount_ao/ao");
+    writeFileSync(image, "old", { mode: 0o555 });
+    writeFileSync(installer, "first", { mode: 0o755 });
+    vi.stubEnv("APPIMAGE", image);
+    try {
+      const { module, appEvents, autoUpdater, updaterEvents } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      autoUpdater.installerPath = installer;
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      writeFileSync(installer + ".tmp", "second", { mode: 0o755 });
+      renameSync(installer + ".tmp", installer);
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      expect(module.getInstallBlocker()).toBeUndefined();
+      appEvents.emit("quit");
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      restore();
+    }
+  });
+
   it.skipIf(hostPlatform.value !== "linux")("only swaps an AppImage once after a cancelled quit and a second restart request", async () => {
     const image = nodePath.join(stateDir, "Orchestrator.AppImage");
     const restore = stubProcess("linux", "/tmp/.mount_ao/ao");

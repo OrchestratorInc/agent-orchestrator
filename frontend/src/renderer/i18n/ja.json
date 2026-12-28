@@ -2685,7 +2685,7 @@
 	"settings.storage.confirmSessions_other": "{{count}} 件のセッションのパッケージとビルドが削除されます。コードとチャットは残り、次のビルドは時間がかかります。",
 	"settings.updates": "アップデート",
 	"settings.updates.appImage.direct": "更新するには Orchestrator の AppImage を直接開いてください。",
-	"settings.updates.appImage.blocked": "Orchestrator の AppImage を置き換えられません。ファイルが存在し、ファイルとそのフォルダーに書き込めることを確認し、開き直してもう一度お試しください。",
+	"settings.updates.appImage.blocked": "Orchestrator の AppImage を置き換えられません。ファイルの実行権限とフォルダーへの書き込み権限を確認し、開き直してもう一度お試しください。",
 	"settings.updates.appImage.missing": "ダウンロードした AppImage が見つかりません。もう一度更新を確認してください。",
 	"settings.updates.appImage.cancelled": "そのコンピューターで更新がキャンセルされました。",
 	"settings.updates.appImage.marker": "Orchestrator の再起動リクエストを保存できませんでした。アプリのデータフォルダーに書き込めることを確認し、もう一度お試しください。",

@@ -1803,6 +1803,13 @@ async function runSerializedUpdaterOperation(
       if (operation === "automatic-check") return;
       throw new AoError("UPDATE_NOT_READY", appImageMessage("shell.restarting"));
     }
+    const image = appImagePath();
+    if (image && stagedAppImage && operation !== "manual-install" && operation !== "settings-write" &&
+        appImageInstallerIdentity(image) !== stagedAppImage) {
+      discardStagedBuild();
+      autoUpdater.autoInstallOnAppQuit = false;
+      appImageCacheReset = clearPendingUpdateCache();
+    }
     if (appImageCacheReset) {
       await appImageCacheReset;
       appImageCacheReset = undefined;
@@ -2485,7 +2492,7 @@ function wireUpdaterEvents(): void {
     const restaged = stagedAtMs !== undefined && info?.version === stagedVersion;
     const previousStagedReleaseNotes = stagedReleaseNotes;
     const image = appImagePath();
-    if (image && (!restaged || !stagedInCurrentProcess)) stagedAppImage = appImageInstallerIdentity(image);
+    if (image) stagedAppImage = appImageInstallerIdentity(image);
     stagedVersion = info?.version;
     stagedInCurrentProcess = true;
     if (process.platform === "darwin" && stagedVersion) {
@@ -3571,7 +3578,8 @@ export async function quitAndInstallUpdate(confirmedVersion?: string, origin: "l
         app.quit();
         const outcome = await handoff;
         if (outcome === "cancelled" && origin === "remote") {
-          throw new AoError("REMOTE_APP_UPDATE_FAILED", appImageMessage("settings.updates.appImage.cancelled"));
+          const message = lastStatus.state === "downloaded" && lastStatus.message;
+          throw new AoError("REMOTE_APP_UPDATE_FAILED", message || appImageMessage("settings.updates.appImage.cancelled"));
         }
         if (outcome === "failed") {
           const message = lastStatus.state === "error" ? lastStatus.message : undefined;
