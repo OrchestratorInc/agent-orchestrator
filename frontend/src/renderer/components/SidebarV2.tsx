@@ -2736,7 +2736,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									<SessionStatusDot indicator={indicator} session={orchestrator} />
 								) : unreadCount > 0 ? (
 									<span
-										className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium leading-none tabular-nums text-primary-foreground"
+										className={cn(
+											"inline-flex h-3 min-w-3 shrink-0 items-center justify-center rounded-full bg-primary px-0.5 text-glyph font-medium leading-none tabular-nums text-primary-foreground",
+											detailed && "mb-0.5 mt-auto",
+										)}
 										data-unread-count=""
 									>
 										{unreadBadgeText}
@@ -2915,7 +2918,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 						{folder.collapsed ? null : entries.map(renderRow)}
 					</ProjectFolder>
 				)) : null}
-				{folderScope ? <FolderDraftRow folders={folders} projectRef={projectRef} scope={folderScope} /> : null}
+				{folderScope ? <FolderDraftRow detailed={detailed} folders={folders} projectRef={projectRef} scope={folderScope} /> : null}
 				{arranged.rest.map(renderRow)}
 			</FlatSessionList>
 		</div>
@@ -3572,7 +3575,7 @@ function SessionListView({
 						{folder.collapsed ? null : filed.map((entry) => renderRow(entry, true))}
 					</ProjectFolder>
 				))}
-				<FolderDraftRow flat folders={folders} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} />
+				<FolderDraftRow detailed={detailed} flat folders={folders} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} />
 				{arranged.rest.map((entry) => renderRow(entry))}
 			</FlatSessionList>
 		</div>
@@ -4944,7 +4947,7 @@ function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<typeof us
 	}, [listId, selectedIndex, query]);
 	return (
 		<>
-			<div className="flex shrink-0 flex-col px-2 pb-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
+			<div className="flex shrink-0 flex-col px-2 pb-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5" data-sidebar-settings-nav="">
 				{state === "collapsed" ? (
 					<SidebarMenu>
 						<SidebarMenuItem>
