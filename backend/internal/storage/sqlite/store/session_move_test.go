@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -162,4 +163,45 @@ func TestEndSessionMoveStartedForComparesTheMove(t *testing.T) {
 	if ok, err := s2.EndSessionMoveStartedFor(ctx, m.ID, "m-1", time.Now()); err != nil || ok {
 		t.Fatalf("abandon a moved session = %v, %v; want refused", ok, err)
 	}
+}
+
+// What is kept for a move that stopped halfway goes only branch by branch, or
+// once another move took the branch, however long ago it was.
+func TestMovePlacementsStayUntilTheirBranchIsSettled(t *testing.T) {
+	ctx, s, long := context.Background(), newTestStore(t), time.Now().Add(-365*24*time.Hour)
+	want := func(moveID string, repos ...string) {
+		t.Helper()
+		placed, err := s.ListMovePlacements(ctx, moveID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, p := range placed {
+			got = append(got, p.Repo)
+		}
+		if !slices.Equal(got, repos) {
+			t.Fatalf("kept for %s: %v, want %v", moveID, got, repos)
+		}
+	}
+	for _, repo := range []string{"/api", "/docs", "/web"} {
+		if err := s.RecordMovePlacement(ctx, "m-1", domain.MovePlacement{Repo: repo, Branch: "feat/x", Tip: "tip"}, long); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.CancelMove(ctx, "m-0", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	want("m-1", "/api", "/docs", "/web")
+	if err := s.ForgetMovePlacement(ctx, "m-1", "/docs", "feat/x"); err != nil {
+		t.Fatal(err)
+	}
+	want("m-1", "/api", "/web")
+	if err := s.RecordMovePlacement(ctx, "m-2", domain.MovePlacement{Repo: "/api", Branch: "feat/y", Tip: "tip"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForgetMovePlacements(ctx, "m-2", []domain.MovePlacement{{Repo: "/web", Branch: "feat/x"}}); err != nil {
+		t.Fatal(err)
+	}
+	want("m-1", "/api")
+	want("m-2")
 }

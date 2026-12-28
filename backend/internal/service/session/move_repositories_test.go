@@ -911,6 +911,9 @@ func (c *startingCommander) Spawn(ctx context.Context, cfg ports.SpawnConfig) (d
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 	}
 	rec, prompt, attachments, err := c.fakeCommander.Spawn(ctx, cfg)
+	if err != nil {
+		return rec, prompt, attachments, err
+	}
 	rec.ClientRequestID, rec.ClientRequestHash, rec.ClientRequestCommitted = cfg.ClientRequestID, cfg.ClientRequestHash, true
 	c.st.sessions[rec.ID] = rec
 	return rec, prompt, attachments, err
@@ -1018,6 +1021,23 @@ func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
+			"after a retry that placed only the rest failed": func(t *testing.T, h here) {
+				stopDuring(t, h)
+				placed := h.st.movePlacements["m-1"]
+				last := placed[len(placed)-1]
+				if err := sessionmove.UnplaceBranch(ctx, last.Repo, last.Branch, last.Tip, last.Was); err != nil {
+					t.Fatal(err)
+				}
+				h.st.movePlacements["m-1"] = placed[:len(placed)-1]
+				h.fc.spawnErr = errors.New("no room for the session")
+				if err := h.run("m-1"); err == nil {
+					t.Fatal("the retry did not fail")
+				}
+				h.fc.spawnErr = nil
+				if err := h.svc.CancelMoveHere(ctx, "m-1"); err != nil {
+					t.Fatal(err)
+				}
+			},
 			"after this daemon stopped during it": func(t *testing.T, h here) {
 				stopDuring(t, h)
 				h.st.sessions["mer-8"] = domain.SessionRecord{ID: "mer-8", Kind: domain.KindWorker, ClientRequestID: "m-1"}
@@ -1058,6 +1078,37 @@ func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 				}
 				if err := h.run("m-2"); err != nil {
 					t.Fatalf("moved after a cancel: %v", err)
+				}
+			})
+		}
+		for _, meanwhile := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, while a newer move took its branch: %t", name, meanwhile), func(t *testing.T) {
+				h, repos := prepare(t)
+				stopDuring(t, h)
+				var used []string
+				cancelled := make(chan error, 1)
+				h.fc.settingUp = func() {
+					for _, repo := range repos {
+						used = append(used, moveGit(t, repo, "for-each-ref", "refs/heads"))
+					}
+					if meanwhile {
+						go func() { cancelled <- h.svc.CancelMoveHere(ctx, "m-1") }()
+						time.Sleep(100 * time.Millisecond)
+					}
+				}
+				if err := h.run("m-2"); err != nil {
+					t.Fatal(err)
+				}
+				if !meanwhile {
+					cancelled <- h.svc.CancelMoveHere(ctx, "m-1")
+				}
+				if err := <-cancelled; err != nil {
+					t.Fatal(err)
+				}
+				for i, repo := range repos {
+					if now := moveGit(t, repo, "for-each-ref", "refs/heads"); now != used[i] {
+						t.Errorf("cancelling the older move changed %s:\n%s\nwas:\n%s", filepath.Base(repo), now, used[i])
+					}
 				}
 			})
 		}

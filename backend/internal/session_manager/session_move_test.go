@@ -51,6 +51,40 @@ func TestResumeRefusesASessionMarkedMovedMeanwhile(t *testing.T) {
 	}
 }
 
+func (f *fakeStore) EndSessionMoveStartedFor(ctx context.Context, id domain.SessionID, moveID string, at time.Time) (bool, error) {
+	if f.sessions[id].MoveStarted != moveID {
+		return false, nil
+	}
+	return f.EndSessionMoveStarted(ctx, id, at)
+}
+
+// A cancelled move's resume ends that move alone, also when a newer one starts
+// after the resume read the session.
+func TestResumeAfterACancelledMoveEndsNoOtherMove(t *testing.T) {
+	m, st, _, _ := newManager()
+	seedTerminal(st, "mer-1", domain.SessionMetadata{WorkspacePath: "/ws/mer-1"})
+	during := func(moveID string) domain.SessionRecord {
+		rec := st.sessions["mer-1"]
+		rec.MoveStarted = moveID
+		st.sessions["mer-1"] = rec
+		return rec
+	}
+	stale := during("m-1")
+	during("m-2")
+	if _, err := m.ResumeAgentAfterMove(ctx, "mer-1", "m-1"); !errors.Is(err, ErrSessionMoving) {
+		t.Fatalf("resumed during a newer move: %v", err)
+	}
+	if err := m.endCancelledMove(ctx, stale, "m-1"); !errors.Is(err, ErrSessionMoving) {
+		t.Fatalf("a newer move that started meanwhile: %v", err)
+	}
+	if got := st.sessions["mer-1"].MoveStarted; got != "m-2" {
+		t.Fatalf("move in progress = %q, want the newer one", got)
+	}
+	if err := m.endCancelledMove(ctx, during("m-1"), "m-1"); err != nil || st.sessions["mer-1"].MoveStarted != "" {
+		t.Fatalf("its own move: %v, still %q", err, st.sessions["mer-1"].MoveStarted)
+	}
+}
+
 // A session whose move to AO Cloud pushed its branch and did not finish may
 // be running in AO Cloud: restoring at startup leaves it stopped, and an
 // explicit restore (a failed move's rollback, or the user's choice) ends the

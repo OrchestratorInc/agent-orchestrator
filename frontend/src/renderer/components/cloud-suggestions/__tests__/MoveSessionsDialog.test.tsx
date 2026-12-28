@@ -15,9 +15,7 @@ type Script = {
 	unavailable?: string; access?: "sign_in" | "github"; completeError?: boolean; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean;
 	/** Moves until it is cancelled ("cancelled"), or finishes although a cancel came ("too-late"). */
 	cancel?: "cancelled" | "too-late" | "unsupported";
-	/** The cancel is still being finished when the dialog hears of it. */
 	pending?: boolean;
-	/** What the session's checks find once its move was cancelled. */
 	then?: string;
 };
 const scripts = vi.hoisted(() => new Map<string, Script>());

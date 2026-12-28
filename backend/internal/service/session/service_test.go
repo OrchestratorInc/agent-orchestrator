@@ -2903,6 +2903,7 @@ type fakeCommander struct {
 	sendFunc          func(domain.SessionID, string) error
 	cleanupErr        error
 	spawnErr          error
+	resumedAfter      string
 	spawnWaitsForCtx  bool
 	spawnHook         func(context.Context)
 	spawnRecord       domain.SessionRecord
@@ -2978,6 +2979,10 @@ func (f *fakeCommander) ResumeAgentWithMode(_ context.Context, id domain.Session
 		return sessionmanager.RestoreResult{}, f.restoreErr
 	}
 	return f.restoreResult, nil
+}
+func (f *fakeCommander) ResumeAgentAfterMove(ctx context.Context, id domain.SessionID, moveID string) (sessionmanager.RestoreResult, error) {
+	f.resumedAfter = moveID
+	return f.ResumeAgentWithMode(ctx, id)
 }
 func (f *fakeCommander) ExitAgent(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {
 	f.exited = append(f.exited, id)

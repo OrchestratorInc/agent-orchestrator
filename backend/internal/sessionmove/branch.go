@@ -97,7 +97,12 @@ func PlaceBranch(ctx context.Context, repo, branch, tip string, record func(was 
 // tip stays: it was never placed, or has moved on since. It refuses one a
 // worktree has checked out.
 func UnplaceBranch(ctx context.Context, repo, branch, tip, was string) error {
-	if at, _ := resolveRef(ctx, repo, "refs/heads/"+branch); at != tip {
+	at, err := gitLine(ctx, repo, "rev-parse", "-q", "--verify", "refs/heads/"+branch)
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		return err
+	}
+	if at != tip {
 		return ctx.Err()
 	}
 	if err := RefuseCheckedOut(ctx, repo, branch); err != nil {
@@ -107,7 +112,7 @@ func UnplaceBranch(ctx context.Context, repo, branch, tip, was string) error {
 	if was == "" {
 		args = []string{"update-ref", "-d", "refs/heads/" + branch, tip}
 	}
-	_, err := runGit(ctx, repo, nil, nil, args...)
+	_, err = runGit(ctx, repo, nil, nil, args...)
 	return err
 }
 

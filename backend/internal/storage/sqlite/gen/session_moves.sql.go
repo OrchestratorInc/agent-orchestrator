@@ -12,6 +12,20 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const deleteBranchPlacements = `-- name: DeleteBranchPlacements :exec
+DELETE FROM move_placements WHERE repo = ? AND branch = ?
+`
+
+type DeleteBranchPlacementsParams struct {
+	Repo   string
+	Branch string
+}
+
+func (q *Queries) DeleteBranchPlacements(ctx context.Context, arg DeleteBranchPlacementsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteBranchPlacements, arg.Repo, arg.Branch)
+	return err
+}
+
 const deleteCancelledMovesBefore = `-- name: DeleteCancelledMovesBefore :exec
 DELETE FROM cancelled_moves WHERE cancelled_at < ?
 `
@@ -30,21 +44,27 @@ func (q *Queries) DeleteMoveCloneFolder(ctx context.Context, path string) error 
 	return err
 }
 
+const deleteMovePlacement = `-- name: DeleteMovePlacement :exec
+DELETE FROM move_placements WHERE move_id = ? AND repo = ? AND branch = ?
+`
+
+type DeleteMovePlacementParams struct {
+	MoveID string
+	Repo   string
+	Branch string
+}
+
+func (q *Queries) DeleteMovePlacement(ctx context.Context, arg DeleteMovePlacementParams) error {
+	_, err := q.db.ExecContext(ctx, deleteMovePlacement, arg.MoveID, arg.Repo, arg.Branch)
+	return err
+}
+
 const deleteMovePlacements = `-- name: DeleteMovePlacements :exec
 DELETE FROM move_placements WHERE move_id = ?
 `
 
 func (q *Queries) DeleteMovePlacements(ctx context.Context, moveID string) error {
 	_, err := q.db.ExecContext(ctx, deleteMovePlacements, moveID)
-	return err
-}
-
-const deleteMovePlacementsBefore = `-- name: DeleteMovePlacementsBefore :exec
-DELETE FROM move_placements WHERE placed_at < ?
-`
-
-func (q *Queries) DeleteMovePlacementsBefore(ctx context.Context, placedAt time.Time) error {
-	_, err := q.db.ExecContext(ctx, deleteMovePlacementsBefore, placedAt)
 	return err
 }
 

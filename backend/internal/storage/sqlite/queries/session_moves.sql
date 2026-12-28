@@ -33,5 +33,8 @@ SELECT repo, branch, tip, was FROM move_placements WHERE move_id = ? ORDER BY re
 -- name: DeleteMovePlacements :exec
 DELETE FROM move_placements WHERE move_id = ?;
 
--- name: DeleteMovePlacementsBefore :exec
-DELETE FROM move_placements WHERE placed_at < ?;
+-- name: DeleteMovePlacement :exec
+DELETE FROM move_placements WHERE move_id = ? AND repo = ? AND branch = ?;
+
+-- name: DeleteBranchPlacements :exec
+DELETE FROM move_placements WHERE repo = ? AND branch = ?;

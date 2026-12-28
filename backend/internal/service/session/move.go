@@ -145,7 +145,7 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 	if in.MoveID == "" {
 		return MoveExport{}, apierr.Invalid("MOVE_ID_REQUIRED", "moveId is required", nil)
 	}
-	return cancellable(ctx, s, in.MoveID, func(ctx context.Context) (MoveExport, error) { return s.exportMove(ctx, id, in) })
+	return cancellable(ctx, s, in.MoveID, id, func(ctx context.Context) (MoveExport, error) { return s.exportMove(ctx, id, in) })
 }
 
 func (s *Service) exportMove(ctx context.Context, id domain.SessionID, in MoveExportInput) (MoveExport, error) {
@@ -374,7 +374,7 @@ func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped b
 // note, and claims its pull requests. A retry with the same move id returns
 // the session it already created. An import that fails puts the branch back.
 func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImportOutcome, error) {
-	return cancellable(ctx, s, in.MoveID, func(ctx context.Context) (MoveImportOutcome, error) {
+	return cancellable(ctx, s, in.MoveID, "", func(ctx context.Context) (MoveImportOutcome, error) {
 		here := &moveHere{moveID: in.MoveID, release: func() {}}
 		defer func() { here.release() }()
 		defer s.movedSessionStarted(here)
@@ -383,7 +383,7 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 			s.undoMoveHere(ctx, here)
 			return out, err
 		}
-		s.forgetPlacements(ctx, in.MoveID)
+		s.keepPlacements(ctx, here)
 		return out, nil
 	})
 }

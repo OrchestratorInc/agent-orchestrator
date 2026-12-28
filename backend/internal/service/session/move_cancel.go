@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 )
 
@@ -34,9 +35,10 @@ type moveCancelStore interface {
 
 // moveWork is a request of a move that runs now.
 type moveWork struct {
-	moveID string
-	cancel context.CancelCauseFunc
-	ended  chan struct{}
+	moveID    string
+	exporting domain.SessionID
+	cancel    context.CancelCauseFunc
+	ended     chan struct{}
 }
 
 // movePlacementStore records the branches a move is placing here, so that they
@@ -44,13 +46,16 @@ type moveWork struct {
 type movePlacementStore interface {
 	RecordMovePlacement(ctx context.Context, moveID string, placed domain.MovePlacement, at time.Time) error
 	ListMovePlacements(ctx context.Context, moveID string) ([]domain.MovePlacement, error)
-	ForgetMovePlacements(ctx context.Context, moveID string) error
+	ForgetMovePlacement(ctx context.Context, moveID, repo, branch string) error
+	ForgetMovePlacements(ctx context.Context, moveID string, taken []domain.MovePlacement) error
 }
 
-// moveHere is one request that imports a move, and the branches it placed. A
-// retry of the same move is another, and never undoes this one's.
+// moveHere is one request that imports a move, the branches it takes, and those
+// of them it placed itself. A retry of the same move is another, and never
+// undoes this one's.
 type moveHere struct {
 	moveID  string
+	taken   []domain.MovePlacement
 	placed  []domain.MovePlacement
 	release func()
 }
@@ -92,10 +97,11 @@ const (
 	moveUndoLimit = time.Minute
 )
 
-// cancellable runs a request of a move so that a cancel ends it.
-func cancellable[T any](ctx context.Context, s *Service, moveID string, run func(context.Context) (T, error)) (T, error) {
+// cancellable runs a request of a move so that a cancel ends it. exporting is
+// the session it exports, if any.
+func cancellable[T any](ctx context.Context, s *Service, moveID string, exporting domain.SessionID, run func(context.Context) (T, error)) (T, error) {
 	var none T
-	work := &moveWork{moveID: moveID, ended: make(chan struct{})}
+	work := &moveWork{moveID: moveID, exporting: exporting, ended: make(chan struct{})}
 	ctx, work.cancel = context.WithCancelCause(ctx)
 	defer work.cancel(nil)
 	s.cloudMoves.mu.Lock()
@@ -160,14 +166,15 @@ func (s *Service) CancelMove(ctx context.Context, id domain.SessionID, moveID st
 // ResumeAgentAfterMove is ResumeAgent for the cancelled move moveID. A newer
 // move, such as one another desktop started since, needs the agent stopped.
 func (s *Service) ResumeAgentAfterMove(ctx context.Context, id domain.SessionID, moveID string) (ResumeAgentOutcome, error) {
-	rec, found, err := s.store.GetSession(ctx, id)
-	if err != nil {
-		return ResumeAgentOutcome{}, err
-	}
-	if found && rec.MoveStarted != "" && rec.MoveStarted != moveID {
-		return ResumeAgentOutcome{}, errSessionMoving
-	}
-	return s.ResumeAgent(ctx, id)
+	return s.resumeAgentGreeting(ctx, id, func(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error) {
+		s.cloudMoves.mu.Lock()
+		exporting := slices.ContainsFunc(s.cloudMoves.work, func(w *moveWork) bool { return w.exporting == id && w.moveID != moveID })
+		s.cloudMoves.mu.Unlock()
+		if exporting {
+			return sessionmanager.RestoreResult{}, sessionmanager.ErrSessionMoving
+		}
+		return s.manager.ResumeAgentAfterMove(ctx, id, moveID)
+	})
 }
 
 // CancelMoveHere cancels a move from AO Cloud, and removes what it made here.
@@ -259,13 +266,17 @@ func (s *Service) removeMoveHere(ctx context.Context, moveID string) error {
 		if placed, err = store.ListMovePlacements(ctx, moveID); err != nil {
 			return err
 		}
-	}
-	if len(placed) > 0 {
-		release, err := s.holdBranch(ctx, placed[0].Branch)
-		if err != nil {
-			return err
+		if len(placed) > 0 {
+			release, err := s.holdBranch(ctx, placed[0].Branch)
+			if err != nil {
+				return err
+			}
+			defer release()
+			// The import it waited for can have taken them over.
+			if placed, err = store.ListMovePlacements(ctx, moveID); err != nil {
+				return err
+			}
 		}
-		defer release()
 	}
 	s.undoMoveHere(ctx, &moveHere{moveID: moveID, placed: placed})
 	return nil
@@ -347,6 +358,7 @@ func (s *Service) stopMove(ctx context.Context, moveID string) {
 
 // recordPlacement keeps where a branch the move is about to place was.
 func (s *Service) recordPlacement(ctx context.Context, here *moveHere, repo, branch, tip string) func(was string) error {
+	here.taken = append(here.taken, domain.MovePlacement{Repo: repo, Branch: branch, Tip: tip})
 	return func(was string) error {
 		placed := domain.MovePlacement{Repo: repo, Branch: branch, Tip: tip, Was: was}
 		if store, ok := s.store.(movePlacementStore); ok {
@@ -359,12 +371,24 @@ func (s *Service) recordPlacement(ctx context.Context, here *moveHere, repo, bra
 	}
 }
 
-func (s *Service) forgetPlacements(ctx context.Context, moveID string) {
+// keepPlacements forgets where the branches a finished import took were, also
+// for an earlier move that stopped halfway: its cancel must not move them now.
+func (s *Service) keepPlacements(ctx context.Context, here *moveHere) {
 	if store, ok := s.store.(movePlacementStore); ok {
-		if err := store.ForgetMovePlacements(ctx, moveID); err != nil {
-			s.moveLog().WarnContext(ctx, "move: forget the placed branches", "move", moveID, "err", err)
+		if err := store.ForgetMovePlacements(context.WithoutCancel(ctx), here.moveID, here.taken); err != nil {
+			s.moveLog().WarnContext(ctx, "move: forget the placed branches", "move", here.moveID, "err", err)
 		}
 	}
+}
+
+func (s *Service) unplace(ctx context.Context, moveID string, placed domain.MovePlacement) error {
+	if err := sessionmove.UnplaceBranch(ctx, placed.Repo, placed.Branch, placed.Tip, placed.Was); err != nil {
+		return err
+	}
+	if store, ok := s.store.(movePlacementStore); ok {
+		return store.ForgetMovePlacement(ctx, moveID, placed.Repo, placed.Branch)
+	}
+	return nil
 }
 
 // undoMoveHere puts the branches of an import that failed back. A worktree its
@@ -377,12 +401,9 @@ func (s *Service) undoMoveHere(ctx context.Context, here *moveHere) {
 	}
 	var err error
 	for _, placed := range here.placed {
-		err = errors.Join(err, sessionmove.UnplaceBranch(ctx, placed.Repo, placed.Branch, placed.Tip, placed.Was))
+		err = errors.Join(err, s.unplace(ctx, here.moveID, placed))
 	}
-	switch {
-	case err != nil:
+	if err != nil {
 		s.moveLog().WarnContext(ctx, "move: put the branches back", "move", here.moveID, "err", err)
-	case len(here.placed) > 0:
-		s.forgetPlacements(ctx, here.moveID)
 	}
 }

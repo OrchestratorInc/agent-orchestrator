@@ -445,6 +445,40 @@ func TestFetchAndPushEndWhenOriginGoesQuiet(t *testing.T) {
 	}
 }
 
+func TestCaptureTakesAnEditGitsIndexCannotTellByTime(t *testing.T) {
+	f := newFixture(t)
+	file, index := filepath.Join(f.src, "README.md"), g(t, f.src, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	then := time.Now().Add(-time.Hour)
+	at := func(path string) {
+		t.Helper()
+		if err := os.Chtimes(path, then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, file, "one\n", 0o644)
+	at(file)
+	g(t, f.src, "commit", "-q", "-am", "one")
+	at(index)
+	writeFile(t, file, "two\n", 0o644)
+	at(file)
+	c, err := CaptureForPush(t.Context(), CaptureOptions{Worktree: f.src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Commit == "" || g(t, f.src, "show", c.Commit+":README.md") != "two" {
+		t.Fatalf("the edit is not in the move: %+v", c)
+	}
+}
+
+func TestUnplacingABranchReportsAFailedLookup(t *testing.T) {
+	if err := UnplaceBranch(t.Context(), filepath.Join(t.TempDir(), "away"), "feat/x", "tip", ""); err == nil {
+		t.Fatal("a branch nobody could look up counts as put back")
+	}
+	if err := UnplaceBranch(t.Context(), newFixture(t).src, "feat/none", "tip", ""); err != nil {
+		t.Fatalf("a branch that is gone: %v", err)
+	}
+}
+
 // The end of a move comes long after its push. What was staged or committed
 // here in between is nowhere else, and work that never reached origin is no
 // part of the move: either way the worktree stays as it is.
@@ -520,6 +554,26 @@ func TestSettlingKeepsWhatTheMoveDidNotTake(t *testing.T) {
 		f, _ := edited(t)
 		g(t, f.src, "commit", "-q", "-am", "mine")
 		unchanged(t, f)
+	})
+	t.Run("merging since", func(t *testing.T) {
+		f, _ := edited(t)
+		g(t, f.src, "branch", "other", g(t, f.src, "commit-tree", "-m", "other", "-p", "HEAD", "HEAD^{tree}"))
+		g(t, f.src, "merge", "-q", "--no-commit", "--no-ff", "-s", "ours", "other")
+		unchanged(t, f)
+		g(t, f.src, "rev-parse", "--verify", "MERGE_HEAD")
+	})
+	t.Run("staged while origin is asked", func(t *testing.T) {
+		f, _ := edited(t)
+		g(t, f.src, "update-ref", "-d", "refs/remotes/origin/feat/x")
+		staging := filepath.Join(f.tmp, "staging-upload-pack")
+		writeFile(t, staging, "#!/bin/sh\nunset GIT_DIR\ncd '"+f.src+"' && echo 'staged meanwhile' > README.md && git add README.md && echo later > README.md\nexec git-upload-pack \"$@\"\n", 0o755)
+		g(t, f.src, "config", "remote.origin.uploadpack", staging)
+		if err := SettlePushed(t.Context(), f.src); err != nil {
+			t.Fatal(err)
+		}
+		if got := g(t, f.src, "show", ":README.md"); got != "staged meanwhile" {
+			t.Fatalf("staged content = %q", got)
+		}
 	})
 	t.Run("switched to a branch an earlier move pushed", func(t *testing.T) {
 		f, _ := edited(t)

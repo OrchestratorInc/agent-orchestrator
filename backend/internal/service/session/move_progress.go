@@ -145,7 +145,7 @@ func (s *Service) CloneForMove(ctx context.Context, moveID string, in projectsvc
 	if s.cloudMoves.cloner == nil {
 		return projectsvc.Project{}, false, apierr.NotImplemented("MOVE_UNSUPPORTED", "This build cannot clone for a move")
 	}
-	project, err = cancellable(ctx, s, moveID, func(ctx context.Context) (projectsvc.Project, error) {
+	project, err = cancellable(ctx, s, moveID, "", func(ctx context.Context) (projectsvc.Project, error) {
 		key, clone, err := s.moveCloneOf(ctx, moveID, in)
 		if err != nil {
 			return projectsvc.Project{}, err

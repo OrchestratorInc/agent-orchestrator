@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -110,19 +111,66 @@ func PushBranch(ctx context.Context, worktree string, c Capture, maxFileBytes in
 // SettlePushed moves the worktree's branch and index to the commit PushBranch
 // made of its uncommitted work, once the move is final: what is left then is
 // only what the move did not take. A worktree with a commit or staged content
-// the move does not have, on another branch than it exported, or whose work
-// never reached origin, stays as it is.
+// the move does not have, an unfinished merge or rebase, on another branch than
+// it exported, or whose work never reached origin, stays as it is.
 func SettlePushed(ctx context.Context, worktree string) error {
-	branch, err := gitLine(ctx, worktree, "symbolic-ref", "-q", "--short", "HEAD")
-	if err != nil {
-		return ctx.Err()
-	}
-	if exported, err := gitLine(ctx, worktree, "symbolic-ref", "-q", exportedRef); err != nil || exported != "refs/heads/"+branch {
+	branch, ok := exportedBranch(ctx, worktree)
+	if !ok {
 		return ctx.Err()
 	}
 	pushed, ok := resolveRef(ctx, worktree, pushedRef(branch))
 	if !ok {
 		return ctx.Err()
+	}
+	if arrived, err := onOrigin(ctx, worktree, branch, pushed); err != nil || !arrived {
+		return err
+	}
+	if err := adoptPushed(ctx, worktree, branch, pushed); err != nil {
+		return err
+	}
+	return markPushed(ctx, worktree, branch, "")
+}
+
+// exportedBranch returns the branch the worktree is on, when its last export pushed that one.
+func exportedBranch(ctx context.Context, worktree string) (string, bool) {
+	head, err := gitLine(ctx, worktree, "symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		return "", false
+	}
+	exported, err := gitLine(ctx, worktree, "symbolic-ref", "-q", exportedRef)
+	return strings.TrimPrefix(head, "refs/heads/"), err == nil && exported == head
+}
+
+// adoptPushed moves the branch and the index to pushed unless that would lose
+// something. It holds git's own lock of the index meanwhile, so nothing is
+// staged, committed or switched between the check and the change.
+func adoptPushed(ctx context.Context, worktree, branch, pushed string) error {
+	index, err := indexFile(ctx, worktree)
+	if err != nil {
+		return err
+	}
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(index); err == nil {
+		mode = info.Mode().Perm()
+	}
+	lock, err := os.OpenFile(index+".lock", os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return errors.Errorf("lock the index: %w", err)
+	}
+	installed := false
+	defer func() {
+		if !installed {
+			_ = lock.Close()
+			_ = os.Remove(lock.Name())
+		}
+	}()
+	if now, ok := exportedBranch(ctx, worktree); !ok || now != branch {
+		return ctx.Err()
+	}
+	if err := refuseOperation(ctx, worktree); errors.Is(err, ErrOperationInProgress) {
+		return nil
+	} else if err != nil {
+		return err
 	}
 	base, err := gitLine(ctx, worktree, "rev-parse", pushed+"^1")
 	if err != nil {
@@ -130,42 +178,47 @@ func SettlePushed(ctx context.Context, worktree string) error {
 	}
 	ref := "refs/heads/" + branch
 	tip, err := gitLine(ctx, worktree, "rev-parse", "--verify", ref)
+	if err != nil || tip != base && tip != pushed {
+		return err
+	}
+	if staged, err := onlyStaged(ctx, worktree, base, pushed); err != nil || staged {
+		return err
+	}
+	settled, cleanup, err := copyIndex(ctx, worktree)
 	if err != nil {
 		return err
 	}
-	staged, err := onlyStaged(ctx, worktree, base, pushed)
-	if err != nil {
+	defer cleanup()
+	if tip != pushed {
+		if _, err := runGit(ctx, worktree, nil, nil, "update-ref", "-m", "ao move: WIP commit", ref, pushed, base); err != nil {
+			return errors.Errorf("%w: %w", ErrBranchMoved, err)
+		}
+	}
+	if _, err := runGit(ctx, worktree, []string{"GIT_INDEX_FILE=" + settled}, nil, "-c", "core.splitIndex=false", "reset", "-q"); err != nil {
 		return err
 	}
-	if !staged && (tip == base || tip == pushed) {
-		if arrived, err := onOrigin(ctx, worktree, branch, pushed); err != nil || !arrived {
-			return err
-		}
-		if tip != pushed {
-			if _, err := runGit(ctx, worktree, nil, nil, "update-ref", "-m", "ao move: WIP commit", ref, pushed, base); err != nil {
-				return errors.Errorf("%w: %w", ErrBranchMoved, err)
-			}
-		}
-		if _, err := runGit(ctx, worktree, nil, nil, "reset", "-q"); err != nil {
-			return err
-		}
+	if err := copyIndexTo(lock, settled); err != nil {
+		return err
 	}
-	return markPushed(ctx, worktree, branch, "")
+	if err := os.Rename(lock.Name(), index); err != nil {
+		return err
+	}
+	installed = true
+	return nil
 }
 
 // onlyStaged reports whether the index holds a version of a file that is
-// nowhere else, neither in base or pushed nor in the file itself: one staged
-// and then edited further, as git add -p leaves it.
+// neither in base nor in pushed.
 func onlyStaged(ctx context.Context, worktree, base, pushed string) (bool, error) {
-	differs := map[string]int{}
-	for _, against := range [][]string{{"--cached", base}, {"--cached", pushed}, nil} {
-		out, err := runGit(ctx, worktree, nil, nil, append(append([]string{"diff", "--name-only", "--no-renames", "-z"}, against...), "--")...)
+	unlike := map[string]int{}
+	for _, commit := range []string{base, pushed} {
+		out, err := runGit(ctx, worktree, nil, nil, "diff", "--cached", "--name-only", "--no-renames", "-z", commit, "--")
 		if err != nil {
 			return false, err
 		}
 		for _, path := range strings.Split(out, "\x00") {
-			differs[path]++
-			if path != "" && differs[path] == 3 {
+			unlike[path]++
+			if path != "" && unlike[path] == 2 {
 				return true, nil
 			}
 		}
