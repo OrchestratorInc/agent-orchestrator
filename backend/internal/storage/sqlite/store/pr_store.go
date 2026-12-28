@@ -559,6 +559,16 @@ func (s *Store) UpdatePRLastNudgeSignature(ctx context.Context, url, payload str
 	return nil
 }
 
+// RecordSCMViewerLogin remembers a login AO's SCM credentials act as on scope.
+func (s *Store) RecordSCMViewerLogin(ctx context.Context, scope, login string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.RecordSCMViewerLogin(ctx, gen.RecordSCMViewerLoginParams{Scope: scope, Login: login}); err != nil {
+		return errors.Errorf("record scm viewer login for %s: %w", scope, err)
+	}
+	return nil
+}
+
 // RecordRepositoryRename stores the provider's current name for a renamed or
 // transferred repository.
 func (s *Store) RecordRepositoryRename(ctx context.Context, r domain.RepositoryRename) error {
