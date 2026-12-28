@@ -81,6 +81,7 @@ const (
 // UsageDisposableCleanupState tracks post-ingestion cleanup of a disposable source.
 type UsageDisposableCleanupState string
 
+// UsageDisposableCleanupState values describe cleanup progress for a disposable source.
 const (
 	UsageDisposablePending  UsageDisposableCleanupState = "pending"
 	UsageDisposableRetained UsageDisposableCleanupState = "retained"

@@ -3,15 +3,14 @@ package usage
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -87,6 +86,7 @@ type Ingestor struct {
 	onPricingError   func(error)
 	requestRepair       func()
 	openTranscript      func(string) (*os.File, error)
+	openClaim           func(string, string) (*claimedFile, error)
 	afterRead           func()
 	beforeCleanupRename func()
 }
@@ -123,6 +123,7 @@ func NewIngestor(store ingestorStore, cfg IngestorConfig) *Ingestor {
 		onPricingError:   cfg.OnPricingError,
 		requestRepair:    cfg.RequestAttributionRepair,
 		openTranscript:   os.Open,
+		openClaim:        openClaimedFile,
 	}
 }
 
@@ -157,6 +158,11 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 	}
 	disp, isDisposable, dispErr := i.disposableState(ctx, source.Source.ID)
 	if dispErr != nil {
+		if source.Source.State == domain.UsageSourceComplete {
+			retryAt := now.Add(retryDelay(1))
+			result.RetryAt = &retryAt
+			return result, dispErr
+		}
 		return i.retrySource(ctx, source.Source, domain.UsageErrorSourceReadFailed, now, dispErr)
 	}
 	file, err := i.openTranscript(source.Source.ArtifactPath) //nolint:gosec // path was validated at registration.
@@ -187,6 +193,28 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 				}
 			}
 			if disp.CleanupState == domain.UsageDisposablePending && settled {
+				claimDir, claimPath := cleanupClaimLocation(source.Source.ArtifactPath, source.Source.ID)
+				if dirInfo, lstatErr := os.Lstat(claimDir); lstatErr == nil {
+					if !dirInfo.Mode().IsDir() {
+						_ = i.updateDisposableState(ctx, source.Source.ID, domain.UsageDisposableRetained, now)
+						return result, nil
+					}
+					committed := transcriptSnapshot{
+						identity:     source.Source.FileIdentity,
+						size:         source.Source.ByteOffset,
+						cursorSample: parserCheckpointSample{checkpoint: parserState.Integrity.Checkpoint},
+					}
+					handled, more, retryAt := i.processClaimedTranscript(ctx, now, source.Source, claimDir, claimPath, source.Source.ByteOffset, committed, false, false)
+					if handled {
+						result.More = more
+						result.RetryAt = retryAt
+						return result, nil
+					}
+				} else if !errors.Is(lstatErr, os.ErrNotExist) {
+					retryAt := now.Add(retryDelay(1))
+					result.RetryAt = &retryAt
+					return result, nil
+				}
 				if i.removeEmptyClaudeProjectDir(source.Source.ArtifactPath) {
 					retryAt := now.Add(retryDelay(1))
 					result.RetryAt = &retryAt
@@ -898,20 +926,136 @@ func (i *Ingestor) disposableBindingSettled(ctx context.Context, source domain.U
 	return true, nil
 }
 
-func cleanupClaimPath(artifactPath string) (string, error) {
-	var token [8]byte
-	if _, err := rand.Read(token[:]); err != nil {
-		return "", err
-	}
-	return filepath.Join(filepath.Dir(artifactPath), ".ao-cleanup-"+hex.EncodeToString(token[:])+".tmp"), nil
+const cleanupClaimFileName = "transcript.jsonl"
+
+func cleanupClaimLocation(artifactPath string, sourceID int64) (claimDir, claimPath string) {
+	claimDir = filepath.Join(filepath.Dir(artifactPath), fmt.Sprintf(".ao-cleanup-%d", sourceID))
+	return claimDir, filepath.Join(claimDir, cleanupClaimFileName)
 }
 
-func restoreClaimedFile(claimPath, artifactPath string) bool {
+func restoreClaimedFile(claimDir, claimPath, artifactPath string) bool {
 	if err := os.Link(claimPath, artifactPath); err != nil {
 		return false
 	}
 	_ = os.Remove(claimPath)
+	_ = removeEmptyDirOnly(filepath.Dir(claimDir), filepath.Base(claimDir))
 	return true
+}
+
+func (i *Ingestor) finishDisposableDeleted(ctx context.Context, now time.Time, source domain.UsageSourceRecord) (bool, *time.Time) {
+	retryLater := func() (bool, *time.Time) {
+		at := now.Add(retryDelay(1))
+		return false, &at
+	}
+	if i.removeEmptyClaudeProjectDir(source.ArtifactPath) {
+		return retryLater()
+	}
+	if err := i.updateDisposableState(ctx, source.ID, domain.UsageDisposableDeleted, now); err != nil {
+		return retryLater()
+	}
+	return false, nil
+}
+
+func (i *Ingestor) processClaimedTranscript(
+	ctx context.Context,
+	now time.Time,
+	source domain.UsageSourceRecord,
+	claimDir string,
+	claimPath string,
+	committedOffset int64,
+	committed transcriptSnapshot,
+	checkModTime bool,
+	movedNow bool,
+) (handled bool, more bool, retryAt *time.Time) {
+	retryLater := func() (bool, bool, *time.Time) {
+		at := now.Add(retryDelay(1))
+		return true, false, &at
+	}
+	claim, err := i.openClaim(claimDir, cleanupClaimFileName)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			rmErr := removeEmptyDirOnly(filepath.Dir(claimDir), filepath.Base(claimDir))
+			if rmErr == nil || errors.Is(rmErr, os.ErrNotExist) {
+				return false, false, nil
+			}
+			if errors.Is(rmErr, syscall.ENOTEMPTY) || errors.Is(rmErr, syscall.ENOTDIR) {
+				_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
+				return true, false, nil
+			}
+			return retryLater()
+		}
+		if errors.Is(err, os.ErrInvalid) {
+			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
+			return true, false, nil
+		}
+		if movedNow && !restoreClaimedFile(claimDir, claimPath, source.ArtifactPath) {
+			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
+			return true, false, nil
+		}
+		return retryLater()
+	}
+	statInfo, statErr := claim.file.Stat()
+	var (
+		unchanged bool
+		checkErr  error
+	)
+	if statErr == nil {
+		if checkModTime {
+			unchanged, checkErr = transcriptSnapshotUnchanged(claim.file, committedOffset, committed)
+		} else {
+			identity, idErr := usagesvc.SourceIdentityFromFile(claim.file)
+			if idErr != nil {
+				checkErr = idErr
+			} else if !statInfo.Mode().IsRegular() || identity != committed.identity || statInfo.Size() != committed.size {
+				unchanged = false
+			} else {
+				afterCursor, sampleErr := parserCheckpointSampleAt(claim.file, committedOffset)
+				if sampleErr != nil {
+					checkErr = sampleErr
+				} else {
+					unchanged = parserCheckpointsEqual(afterCursor.checkpoint, committed.cursorSample.checkpoint)
+				}
+			}
+		}
+	}
+	if statErr != nil || checkErr != nil {
+		claim.close()
+		if !restoreClaimedFile(claimDir, claimPath, source.ArtifactPath) {
+			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
+			return true, false, nil
+		}
+		return retryLater()
+	}
+	if !unchanged {
+		claim.close()
+		if !restoreClaimedFile(claimDir, claimPath, source.ArtifactPath) {
+			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
+			return true, false, nil
+		}
+		if statInfo.Size() != committed.size {
+			return true, true, nil
+		}
+		at := now.Add(i.finalizationWait)
+		return true, false, &at
+	}
+	if err := claim.removeVerified(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		claim.close()
+		if !restoreClaimedFile(claimDir, claimPath, source.ArtifactPath) {
+			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
+			return true, false, nil
+		}
+		return retryLater()
+	}
+	claim.close()
+	if rmErr := removeEmptyDirOnly(filepath.Dir(claimDir), filepath.Base(claimDir)); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		if errors.Is(rmErr, syscall.ENOTEMPTY) || errors.Is(rmErr, syscall.ENOTDIR) {
+			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
+			return true, false, nil
+		}
+		return retryLater()
+	}
+	more, retryAt = i.finishDisposableDeleted(ctx, now, source)
+	return true, more, retryAt
 }
 
 func (i *Ingestor) removeDisposableTranscript(
@@ -925,18 +1069,21 @@ func (i *Ingestor) removeDisposableTranscript(
 		at := now.Add(retryDelay(1))
 		return false, &at
 	}
-	finishDeleted := func() (bool, *time.Time) {
-		if i.removeEmptyClaudeProjectDir(source.ArtifactPath) {
-			return retryLater()
+	claimDir, claimPath := cleanupClaimLocation(source.ArtifactPath, source.ID)
+	if dirInfo, err := os.Lstat(claimDir); err == nil {
+		if !dirInfo.Mode().IsDir() {
+			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
+			return false, nil
 		}
-		if err := i.updateDisposableState(ctx, source.ID, domain.UsageDisposableDeleted, now); err != nil {
-			return retryLater()
+		if handled, claimMore, claimRetry := i.processClaimedTranscript(ctx, now, source, claimDir, claimPath, committedOffset, committed, false, false); handled {
+			return claimMore, claimRetry
 		}
-		return false, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return retryLater()
 	}
 	info, err := os.Lstat(source.ArtifactPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return finishDeleted()
+		return i.finishDisposableDeleted(ctx, now, source)
 	}
 	if err != nil {
 		return retryLater()
@@ -945,56 +1092,21 @@ func (i *Ingestor) removeDisposableTranscript(
 		_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
 		return false, nil
 	}
-	claimPath, err := cleanupClaimPath(source.ArtifactPath)
-	if err != nil {
+	if err := os.Mkdir(claimDir, 0o700); err != nil {
 		return retryLater()
 	}
 	if i.beforeCleanupRename != nil {
 		i.beforeCleanupRename()
 	}
 	if err := os.Rename(source.ArtifactPath, claimPath); err != nil {
+		_ = removeEmptyDirOnly(filepath.Dir(claimDir), filepath.Base(claimDir))
 		if errors.Is(err, os.ErrNotExist) {
-			return finishDeleted()
+			return i.finishDisposableDeleted(ctx, now, source)
 		}
 		return retryLater()
 	}
-	f, err := i.openTranscript(claimPath) //nolint:gosec // sibling claim path derived from validated path.
-	if err != nil {
-		if !restoreClaimedFile(claimPath, source.ArtifactPath) {
-			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
-			return false, nil
-		}
-		return retryLater()
-	}
-	statInfo, statErr := f.Stat()
-	unchanged, checkErr := transcriptSnapshotUnchanged(f, committedOffset, committed)
-	_ = f.Close()
-	if statErr != nil || checkErr != nil {
-		if !restoreClaimedFile(claimPath, source.ArtifactPath) {
-			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
-			return false, nil
-		}
-		return retryLater()
-	}
-	if !unchanged {
-		if !restoreClaimedFile(claimPath, source.ArtifactPath) {
-			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
-			return false, nil
-		}
-		if statInfo.Size() != committed.size {
-			return true, nil
-		}
-		at := now.Add(i.finalizationWait)
-		return false, &at
-	}
-	if err := os.Remove(claimPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		if !restoreClaimedFile(claimPath, source.ArtifactPath) {
-			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
-			return false, nil
-		}
-		return retryLater()
-	}
-	return finishDeleted()
+	_, more, retryAt = i.processClaimedTranscript(ctx, now, source, claimDir, claimPath, committedOffset, committed, true, true)
+	return more, retryAt
 }
 
 func (i *Ingestor) removeEmptyClaudeProjectDir(transcriptPath string) (retry bool) {
@@ -1002,23 +1114,11 @@ func (i *Ingestor) removeEmptyClaudeProjectDir(transcriptPath string) (retry boo
 	if !isDirectChildDir(i.claudeProjects, parent) {
 		return false
 	}
-	dirInfo, err := os.Lstat(parent)
-	if errors.Is(err, os.ErrNotExist) {
+	err := removeEmptyDirOnly(filepath.Dir(parent), filepath.Base(parent))
+	if err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ENOTEMPTY) {
 		return false
 	}
-	if err != nil {
-		return true
-	}
-	if !dirInfo.Mode().IsDir() {
-		return false
-	}
-	if err := os.Remove(parent); err != nil && !errors.Is(err, os.ErrNotExist) {
-		if entries, readErr := os.ReadDir(parent); readErr == nil && len(entries) > 0 {
-			return false
-		}
-		return true
-	}
-	return false
+	return true
 }
 
 func isDirectChildDir(root, dir string) bool {

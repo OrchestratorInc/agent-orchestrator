@@ -618,7 +618,7 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 			return '-'
 		}, resolved)
 		path := filepath.Join(claudeRoot, dirName, "owned-by-other.jsonl")
-		writeLine(t, path, `{"type":"assistant","uuid":"o1","message":{"id":"msg-o","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":6,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
+		writeLine(t, path, `{"type":"assistant","sessionId":"owned-by-other","cwd":`+strconv.Quote(resolved)+`,"uuid":"o1","message":{"id":"msg-o","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":6,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
 		mustNoError(t, collector.RecordHook(ctx, otherSession.ID, usagesvc.HookSignal{
 			Event:           "session-start",
 			Harness:         otherSession.Harness,
@@ -820,11 +820,11 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		}
 
 		claimDir := t.TempDir()
-		claimFile := filepath.Join(claimDir, ".ao-cleanup-test.tmp")
-		occupiedPath := filepath.Join(claimDir, "occupied.jsonl")
+		claimFile := filepath.Join(claimDir, cleanupClaimFileName)
+		occupiedPath := filepath.Join(t.TempDir(), "occupied.jsonl")
 		mustNoError(t, os.WriteFile(claimFile, []byte("original-claim"), 0o600))
 		mustNoError(t, os.WriteFile(occupiedPath, []byte("new-occupant"), 0o600))
-		if restoreClaimedFile(claimFile, occupiedPath) {
+		if restoreClaimedFile(claimDir, claimFile, occupiedPath) {
 			t.Fatal("restoreClaimedFile unexpectedly overwrote an occupied path")
 		}
 		occupiedBytes, err := os.ReadFile(occupiedPath)
@@ -975,11 +975,11 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		failClaimOpen := true
 		current := time.Unix(1700000000, 0).UTC()
 		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
-		ingestor.openTranscript = func(p string) (*os.File, error) {
-			if failClaimOpen && strings.Contains(filepath.Base(p), ".ao-cleanup-") {
+		ingestor.openClaim = func(dir, name string) (*claimedFile, error) {
+			if failClaimOpen {
 				return nil, errors.New("transient claim open error")
 			}
-			return os.Open(p)
+			return openClaimedFile(dir, name)
 		}
 		var res IngestResult
 		for range 3 {
@@ -1039,6 +1039,74 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 			t.Fatalf("partial binding with error sibling deleted disposable transcript: %v", err)
 		}
 	})
+
+	t.Run("restart recovery finishes deterministic claim and preserves complete state on lookup error", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-claim-recover", 21)
+		now := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }, ClaudeProjects: claudeRoot})
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		updated, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		mustNoError(t, store.ApplyUsageChunk(ctx, source.ID, updated[0].ByteOffset, updated[0].UpdatedAt, domain.SourceCursorState{
+			ByteOffset:      updated[0].ByteOffset,
+			State:           domain.UsageSourceComplete,
+			ParserStateJSON: updated[0].ParserStateJSON,
+			UpdatedAt:       now,
+		}, nil))
+		completed, err := store.CompleteUsageBindingIfSettled(ctx, binding.ID, now)
+		mustNoError(t, err)
+		if !completed {
+			t.Fatal("expected binding to complete")
+		}
+
+		lookupErr := errors.New("transient disposable lookup error")
+		failing := &failDisposableLookupStore{Store: store, fail: true, err: lookupErr}
+		failingIngestor := NewIngestor(failing, IngestorConfig{Clock: func() time.Time { return *first.RetryAt }, ClaudeProjects: claudeRoot})
+		retryRes, err := failingIngestor.Ingest(ctx, source.ID)
+		if !errors.Is(err, lookupErr) || retryRes.RetryAt == nil {
+			t.Fatalf("lookup error result = (%+v, %v), want RetryAt and %v", retryRes, err, lookupErr)
+		}
+		afterErr, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		if afterErr[0].State != domain.UsageSourceComplete {
+			t.Fatalf("lookup error corrupted completed source state: %+v", afterErr[0])
+		}
+
+		claimDir, claimPath := cleanupClaimLocation(path, source.ID)
+		mustNoError(t, os.Mkdir(claimDir, 0o700))
+		mustNoError(t, os.Rename(path, claimPath))
+		_, err = ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if _, err := os.Stat(claimPath); !os.IsNotExist(err) {
+			t.Fatalf("restart recovery left claimed transcript behind: %v", err)
+		}
+		if _, err := os.Stat(claimDir); !os.IsNotExist(err) {
+			t.Fatalf("restart recovery left claim dir behind: %v", err)
+		}
+		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+			t.Fatalf("restart recovery left empty project dir behind: %v", err)
+		}
+		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
+		mustNoError(t, err)
+		if !found || disp.CleanupState != domain.UsageDisposableDeleted {
+			t.Fatalf("disposable state after claim recovery = found:%v %+v, want deleted", found, disp)
+		}
+	})
+}
+
+type failDisposableLookupStore struct {
+	*sqlite.Store
+	fail bool
+	err  error
+}
+
+func (s *failDisposableLookupStore) GetUsageDisposableSource(ctx context.Context, sourceID int64) (domain.UsageDisposableSource, bool, error) {
+	if s.fail {
+		return domain.UsageDisposableSource{}, false, s.err
+	}
+	return s.Store.GetUsageDisposableSource(ctx, sourceID)
 }
 
 type appendOnCompleteStore struct {
