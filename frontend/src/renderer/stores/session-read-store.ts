@@ -48,6 +48,14 @@ export const useSessionReadStore = create<SessionReadState>((set, get) => {
 });
 
 type ReadSession = { id: string; hostId?: string; updatedAt: string };
+type SharedRead = { updatedAt: string; replyAt?: string; readAt?: string; unread?: boolean };
+
+/** What this app read of a session joined with what the person's other devices read; Cloud and older daemons share none. */
+export function sharedReadState(session: SharedRead, readHere: number): { readUntil: number; unread: boolean } {
+	const readUntil = Math.max(readHere, Date.parse((session.unread === false ? session.replyAt : session.readAt) ?? "") || 0);
+	const latest = Date.parse((session.unread === undefined ? session.updatedAt : session.replyAt) ?? "");
+	return { readUntil, unread: session.unread !== false && latest > readUntil };
+}
 
 export function useMarkBotChatRead(session: ReadSession | undefined, assistantMessageTimes?: readonly number[]) {
 	const markRead = useSessionReadStore((state) => state.markRead);
