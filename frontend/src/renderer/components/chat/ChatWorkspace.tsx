@@ -3818,7 +3818,7 @@ function turnFlowItems(group: TimelineGroup): ConversationItem[] {
 	const hasTerminalFailure = group.outcome?.state === "failed" && Boolean(group.outcome.error);
 	return group.items.filter((item) => {
 		if (group.subagents?.stepIds.has(item.id)) return false;
-		if (item.id === group.liveProviderFailure?.id) return false;
+		if (item.id === group.liveProviderFailure?.id && !group.liveRowElsewhere) return false;
 		if (hasTerminalFailure && item.kind === "activity" && item.activityKind === "error" && item.summary === group.outcome?.error) return false;
 		return !(
 			hasTerminalFailure &&
@@ -10405,9 +10405,15 @@ function withOneLiveRow(groups: TimelineGroup[], quietWork: boolean): TimelineGr
 	if (groups.filter(draws).length < 2) return groups;
 	const withRows = groups.findLastIndex((group) => draws(group) && group.items.length > 0);
 	const keeps = withRows < 0 ? groups.findLastIndex(draws) : withRows;
+	const displaced = new Set(groups.filter((group, index) => index !== keeps && draws(group)).map((group) => group.key));
 	return groups.flatMap((group, index) => {
-		if (index === keeps || !draws(group)) return [group];
-		return group.items.length > 0 || group.plan ? [{ ...group, liveRowElsewhere: true as const }] : [];
+		if (index === keeps) return [group];
+		const held = group.turnCompactions?.liveRowGroup;
+		const freed = held && displaced.has(held)
+			? { ...group, turnCompactions: { items: group.turnCompactions!.items } }
+			: group;
+		if (!draws(group)) return [freed];
+		return group.items.length > 0 || group.plan ? [{ ...freed, liveRowElsewhere: true as const }] : [];
 	});
 }
 
