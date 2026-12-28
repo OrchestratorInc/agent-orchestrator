@@ -682,7 +682,21 @@ SELECT
           AND parent_project.archived_at IS NULL
         ORDER BY parent.updated_at DESC
         LIMIT 1
-    ), 0) AS INTEGER) AS stack_parent_number
+    ), 0) AS INTEGER) AS stack_parent_number,
+    -- An open PR's head-commit checks by where they stand.
+    CAST((
+        SELECT json_object(
+            'passed', COUNT(CASE WHEN pr_checks.status = 'passed' THEN 1 END),
+            'failed', COUNT(CASE WHEN pr_checks.status = 'failed' THEN 1 END),
+            'running', COUNT(CASE WHEN pr_checks.status IN ('unknown', 'queued', 'in_progress') THEN 1 END),
+            'skipped', COUNT(CASE WHEN pr_checks.status = 'skipped' THEN 1 END),
+            'cancelled', COUNT(CASE WHEN pr_checks.status = 'cancelled' THEN 1 END)
+        )
+        FROM pr_checks
+        WHERE pr.pr_state = 'open'
+          AND pr_checks.pr_url = pr.url
+          AND (pr.head_sha = '' OR pr_checks.commit_hash = '' OR pr_checks.commit_hash = pr.head_sha COLLATE NOCASE)
+    ) AS TEXT) AS head_checks
 FROM pr
 LEFT JOIN pr_reviews last_review ON last_review.pr_url = pr.url
     -- The newest review by provider submission time, so re-fetching a review
@@ -727,6 +741,7 @@ type ListPRFactsBySessionRow struct {
 	ExternalChangesRequested bool
 	StaleChangesRequested    int64
 	StackParentNumber        int64
+	HeadChecks               string
 }
 
 // All PR snapshots for a session (every state), with source/target branch for
@@ -770,6 +785,7 @@ func (q *Queries) ListPRFactsBySession(ctx context.Context, sessionID domain.Ses
 			&i.ExternalChangesRequested,
 			&i.StaleChangesRequested,
 			&i.StackParentNumber,
+			&i.HeadChecks,
 		); err != nil {
 			return nil, err
 		}
@@ -959,7 +975,21 @@ SELECT
           AND parent_project.archived_at IS NULL
         ORDER BY parent.updated_at DESC
         LIMIT 1
-    ), 0) AS INTEGER) AS stack_parent_number
+    ), 0) AS INTEGER) AS stack_parent_number,
+    -- An open PR's head-commit checks by where they stand.
+    CAST((
+        SELECT json_object(
+            'passed', COUNT(CASE WHEN pr_checks.status = 'passed' THEN 1 END),
+            'failed', COUNT(CASE WHEN pr_checks.status = 'failed' THEN 1 END),
+            'running', COUNT(CASE WHEN pr_checks.status IN ('unknown', 'queued', 'in_progress') THEN 1 END),
+            'skipped', COUNT(CASE WHEN pr_checks.status = 'skipped' THEN 1 END),
+            'cancelled', COUNT(CASE WHEN pr_checks.status = 'cancelled' THEN 1 END)
+        )
+        FROM pr_checks
+        WHERE pr.pr_state = 'open'
+          AND pr_checks.pr_url = pr.url
+          AND (pr.head_sha = '' OR pr_checks.commit_hash = '' OR pr_checks.commit_hash = pr.head_sha COLLATE NOCASE)
+    ) AS TEXT) AS head_checks
 FROM pr
 JOIN wanted_session ON wanted_session.session_id = pr.session_id
 LEFT JOIN pr_reviews last_review ON last_review.pr_url = pr.url
@@ -1004,6 +1034,7 @@ type ListPRFactsBySessionsRow struct {
 	ExternalChangesRequested bool
 	StaleChangesRequested    int64
 	StackParentNumber        int64
+	HeadChecks               string
 }
 
 // Batch form of ListPRFactsBySession for board/session-list reads. The JSON
@@ -1045,6 +1076,7 @@ func (q *Queries) ListPRFactsBySessions(ctx context.Context, jsonEach interface{
 			&i.ExternalChangesRequested,
 			&i.StaleChangesRequested,
 			&i.StackParentNumber,
+			&i.HeadChecks,
 		); err != nil {
 			return nil, err
 		}

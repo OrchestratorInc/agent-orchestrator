@@ -35,10 +35,11 @@ func (s *Store) ListPRFactsForSession(ctx context.Context, id domain.SessionID) 
 	}
 	out := make([]domain.PRFacts, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, prFactsFromListRow(r))
-	}
-	if err := s.addHeadCheckCounts(ctx, out); err != nil {
-		return nil, err
+		facts, err := prFactsFromListRow(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, facts)
 	}
 	return out, nil
 }
@@ -60,63 +61,18 @@ func (s *Store) ListPRFactsForSessions(ctx context.Context, ids []domain.Session
 		return nil, errors.Errorf("list pr facts for sessions: %w", err)
 	}
 	for _, r := range rows {
-		out[r.SessionID] = append(out[r.SessionID], prFactsFromListRow(gen.ListPRFactsBySessionRow(r)))
+		facts, err := prFactsFromListRow(gen.ListPRFactsBySessionRow(r))
+		if err != nil {
+			return nil, err
+		}
+		out[r.SessionID] = append(out[r.SessionID], facts)
 	}
-	lists := make([][]domain.PRFacts, 0, len(ids))
 	for _, id := range ids {
 		if out[id] == nil {
 			out[id] = []domain.PRFacts{}
 		}
-		lists = append(lists, out[id])
-	}
-	if err := s.addHeadCheckCounts(ctx, lists...); err != nil {
-		return nil, err
 	}
 	return out, nil
-}
-
-// addHeadCheckCounts fills Checks on the open PRs in place. The others skip the
-// read: no view counts the checks of a draft, merged or closed PR.
-func (s *Store) addHeadCheckCounts(ctx context.Context, lists ...[]domain.PRFacts) error {
-	byURL := map[string]*domain.PRFacts{}
-	var urls []string
-	for _, facts := range lists {
-		for i := range facts {
-			pr := &facts[i]
-			if pr.Draft || pr.Merged || pr.Closed || byURL[pr.URL] != nil {
-				continue
-			}
-			byURL[pr.URL] = pr
-			urls = append(urls, pr.URL)
-		}
-	}
-	if len(urls) == 0 {
-		return nil
-	}
-	encoded, err := json.Marshal(urls)
-	if err != nil {
-		return errors.Errorf("marshal pr urls: %w", err)
-	}
-	rows, err := s.qr.CountHeadChecksByPRs(ctx, string(encoded))
-	if err != nil {
-		return errors.Errorf("count pr checks: %w", err)
-	}
-	for _, r := range rows {
-		checks, total := &byURL[r.PRURL].Checks, int(r.Total)
-		switch r.Status {
-		case domain.PRCheckPassed:
-			checks.Passed += total
-		case domain.PRCheckFailed:
-			checks.Failed += total
-		case domain.PRCheckSkipped:
-			checks.Skipped += total
-		case domain.PRCheckCancelled:
-			checks.Cancelled += total
-		default:
-			checks.Running += total
-		}
-	}
-	return nil
 }
 
 // ListPRStateTimes maps each session owning a PR in state to when its newest
@@ -143,7 +99,11 @@ func (s *Store) ListPRStateTimes(ctx context.Context, state domain.PRState) (map
 
 // prFactsFromListRow maps a PR-facts row. The batch query selects the same
 // columns in the same order, so its rows convert to this type.
-func prFactsFromListRow(r gen.ListPRFactsBySessionRow) domain.PRFacts {
+func prFactsFromListRow(r gen.ListPRFactsBySessionRow) (domain.PRFacts, error) {
+	var checks domain.PRCheckCounts
+	if err := json.Unmarshal([]byte(r.HeadChecks), &checks); err != nil {
+		return domain.PRFacts{}, errors.Errorf("decode check counts of %s: %w", r.URL, err)
+	}
 	return domain.PRFacts{
 		URL:                      r.URL,
 		Number:                   int(r.Number),
@@ -172,7 +132,8 @@ func prFactsFromListRow(r gen.ListPRFactsBySessionRow) domain.PRFacts {
 		Additions:                int(r.Additions),
 		Deletions:                int(r.Deletions),
 		ChangedFiles:             int(r.ChangedFiles),
-	}
+		Checks:                   checks,
+	}, nil
 }
 
 func prFactsFromGen(r gen.GetDisplayPRFactsBySessionRow) domain.PRFacts {
