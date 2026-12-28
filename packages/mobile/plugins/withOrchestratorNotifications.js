@@ -36,8 +36,7 @@ function writeExtensionFiles(platformProjectRoot) {
 	fs.writeFileSync(path.join(target, "Info.plist"), plist.build(extensionInfo));
 }
 
-function addExtensionTarget(project, { bundleIdentifier, buildNumber, version, deploymentTarget }) {
-	if (project.pbxTargetByName(TARGET) || project.pbxTargetByName(`"${TARGET}"`)) return;
+function addExtensionTarget(project, bundleIdentifier) {
 	// addTarget records the app's dependency on the extension only where these sections exist.
 	project.hash.project.objects.PBXTargetDependency ??= {};
 	project.hash.project.objects.PBXContainerItemProxy ??= {};
@@ -49,8 +48,14 @@ function addExtensionTarget(project, { bundleIdentifier, buildNumber, version, d
 	project.addToPbxGroup(group.uuid, project.getFirstProject().firstProject.mainGroup);
 	const folder = Object.values(project.pbxFileReferenceSection()).find((file) => file.path === "faces" || file.path === '"faces"');
 	folder.lastKnownFileType = "folder";
+	return target.pbxNativeTarget;
+}
+
+function syncExtensionTarget(project, { bundleIdentifier, buildNumber, version, deploymentTarget }) {
+	const existing = project.pbxTargetByName(TARGET) ?? project.pbxTargetByName(`"${TARGET}"`);
+	const target = existing ?? addExtensionTarget(project, bundleIdentifier);
 	const configurations = project.pbxXCBuildConfigurationSection();
-	const list = project.pbxXCConfigurationList()[target.pbxNativeTarget.buildConfigurationList];
+	const list = project.pbxXCConfigurationList()[target.buildConfigurationList];
 	for (const { value } of list.buildConfigurations) {
 		Object.assign(configurations[value].buildSettings, {
 			CODE_SIGN_STYLE: "Automatic",
@@ -59,6 +64,7 @@ function addExtensionTarget(project, { bundleIdentifier, buildNumber, version, d
 			INFOPLIST_FILE: `"${TARGET}/Info.plist"`,
 			IPHONEOS_DEPLOYMENT_TARGET: deploymentTarget,
 			MARKETING_VERSION: `"${version}"`,
+			PRODUCT_BUNDLE_IDENTIFIER: `"${bundleIdentifier}"`,
 			SWIFT_VERSION: "5.0",
 			TARGETED_DEVICE_FAMILY: '"1,2"',
 		});
@@ -103,7 +109,7 @@ function withOrchestratorNotifications(config) {
 		return mod;
 	}]);
 	return withXcodeProject(next, (mod) => {
-		addExtensionTarget(mod.modResults, {
+		syncExtensionTarget(mod.modResults, {
 			bundleIdentifier,
 			buildNumber: mod.ios?.buildNumber ?? "1",
 			version: mod.version ?? "1.0",
