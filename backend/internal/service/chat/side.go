@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
 	"sync"
@@ -67,6 +68,7 @@ type SideStore interface {
 	ReserveSideStart(context.Context, domain.SideConversation, domain.SideTurn, string) (domain.SideTurn, error)
 	ClaimNextSideTurn(context.Context, string, map[string]bool, time.Time) (domain.SideTurn, domain.SideConversation, bool, error)
 	SettleSideTurn(context.Context, string, string, string, string, string, string, time.Time) error
+	SetSideTurnArtifacts(context.Context, string, string, string, []domain.ConversationTurnArtifact) error
 	SetSideTurnProviderID(context.Context, string, string, string, string) error
 	PrepareSideBoundary(context.Context, string, string, string) (bool, error)
 	RequeueSideTurn(context.Context, string, string) error
@@ -112,6 +114,7 @@ type sideRuntime struct {
 	// stopped turn must not hold the queue the way a provider failure does.
 	stopRequested  bool
 	providerTurnID string
+	artifactTurn   *artifactTurn
 	messageText    map[string]string
 	messageIDs     map[string]string
 	activityIDs    map[string]string
@@ -138,6 +141,8 @@ type sideManager struct {
 	subscribers map[string]map[chan struct{}]struct{}
 	wake        chan struct{}
 	cleanupWork map[string]*sideCleanupWork
+
+	artifactTurns map[domain.SessionID]*artifactTurns
 }
 
 type sideCleanupWork struct {
@@ -157,7 +162,7 @@ func newSideManager(s *Service, store SideStore, runID string) *sideManager {
 		runtimes: make(map[string]*sideRuntime), restoring: make(map[string]context.CancelFunc),
 		refreshing: make(map[string]*sideRefreshRun),
 		preparing:  make(map[string]context.CancelFunc), submissions: make(map[string]controllerGate),
-		subscribers: make(map[string]map[chan struct{}]struct{}), wake: make(chan struct{}, 1), cleanupWork: make(map[string]*sideCleanupWork)}
+		subscribers: make(map[string]map[chan struct{}]struct{}), wake: make(chan struct{}, 1), cleanupWork: make(map[string]*sideCleanupWork), artifactTurns: make(map[domain.SessionID]*artifactTurns)}
 }
 
 func (m *sideManager) submissionGate(id string) controllerGate {
@@ -1255,6 +1260,7 @@ func (m *sideManager) consumeEvents(ctx context.Context, runtime *sideRuntime) {
 				ports.ChatEventCommandOutputDelta, ports.ChatEventActivityText,
 				ports.ChatEventApprovalRequested, ports.ChatEventApprovalResolved,
 				ports.ChatEventInputRequested, ports.ChatEventInputResolved:
+				m.claimEditedArtifacts(ctx, runtime, event)
 				m.projectSideActivity(runtime, event)
 			case ports.ChatEventTurnCompleted:
 				runtime.mu.Lock()
@@ -1575,6 +1581,7 @@ func (m *sideManager) runTurn(runtime *sideRuntime, side domain.SideConversation
 	if turn.SettingsFrozen {
 		model, effort = turn.Model, turn.Effort
 	}
+	defer m.beginSideArtifacts(ctx, runtime, side.SessionID)()
 	ref, err := runtime.conv.SendTurn(ctx, ports.ChatUserMessage{Text: text, Content: content,
 		ClientMessageID: providerRequestID, Origin: domain.MessageOriginHuman,
 		Settings: ports.ChatTurnSettings{Model: model, Effort: effort}})
@@ -1636,12 +1643,14 @@ func (m *sideManager) awaitSideTurn(ctx context.Context, runtime *sideRuntime, s
 			if m.ctx.Err() == nil {
 				_ = m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation,
 					"failed", providerTurnID, "Side provider connection ended.", m.service.now())
+				m.recordSideArtifacts(ctx, runtime, side, turn.ID)
 				m.announce(side.ID)
 			}
 			return
 		case <-runtime.done:
 			_ = m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation,
 				"failed", providerTurnID, "Side provider connection ended.", m.service.now())
+			m.recordSideArtifacts(ctx, runtime, side, turn.ID)
 			m.announce(side.ID)
 			return
 		case event := <-runtime.completed:
@@ -1668,6 +1677,7 @@ func (m *sideManager) awaitSideTurn(ctx context.Context, runtime *sideRuntime, s
 					message = "Stopped."
 				}
 			}
+			m.recordSideArtifacts(ctx, runtime, side, turn.ID)
 			if err := m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation,
 				state, providerTurnID, message, m.service.now()); err != nil {
 				m.service.log.Warn("side turn settlement failed", "side", side.ID, "turn", turn.ID, "error", err)
@@ -2292,13 +2302,19 @@ type chatAttachmentLeaseHolder interface {
 // message accepted meanwhile stays committed. If settling fails, the files
 // stay held and are kept until their session is deleted.
 func (s *Service) holdSideAttachments(ctx context.Context, session domain.SessionID, texts []string) (func(accepted bool), error) {
-	leases, ok := s.store.(chatAttachmentLeaseHolder)
+	return holdMessageAttachments(ctx, s.store, s.log, session, texts)
+}
+
+// holdMessageAttachments protects staged files for messages whose acceptance
+// doesn't insert a conversation row, including native provider steers.
+func holdMessageAttachments(ctx context.Context, store Store, log *slog.Logger, session domain.SessionID, texts []string) (func(bool), error) {
+	leases, ok := store.(chatAttachmentLeaseHolder)
 	if !ok {
 		return func(bool) {}, nil
 	}
 	held, err := leases.HoldChatAttachmentLeases(ctx, session, texts)
 	if err != nil {
-		return nil, errors.Errorf("commit side question attachments: %w", err)
+		return nil, errors.Errorf("hold message attachments: %w", err)
 	}
 	return func(accepted bool) {
 		if len(held) == 0 {
@@ -2307,8 +2323,8 @@ func (s *Service) holdSideAttachments(ctx context.Context, session domain.Sessio
 		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		err := settleSideAttachmentHolds(settleCtx, leases, session, held, accepted)
-		if err != nil && s.log != nil {
-			s.log.Warn("side question attachment holds could not be settled", "sessionID", session, "accepted", accepted, "error", err)
+		if err != nil && log != nil {
+			log.Warn("message attachment holds could not be settled", "sessionID", session, "accepted", accepted, "error", err)
 		}
 	}, nil
 }

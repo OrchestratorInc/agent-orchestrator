@@ -3,7 +3,6 @@ import { connectorsApi, sessionConnectorsQueryKey } from "../hooks/useConnectors
 import { sessionCanvasQueryOptions } from "../hooks/useSessionCanvas";
 import { sessionScmSummaryQueryOptions } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryOptions } from "../hooks/useSessionWorkspaceFiles";
-import { settingsQueryKey, type Settings } from "../hooks/useSettings";
 import { useUiStore } from "../stores/ui-store";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 
@@ -21,7 +20,7 @@ export function prefetchSessionCard(queryClient: QueryClient, session: Workspace
 	if (developerMode && session.mode === "chat") {
 		void queryClient.prefetchQuery({ queryKey: sessionConnectorsQueryKey(id, hostId), queryFn: () => connectorsApi.forSession(id, hostId), staleTime });
 	}
-	if (developerMode && !hostId && queryClient.getQueryData<Settings>(settingsQueryKey)?.canvas) {
+	if (!hostId) {
 		void queryClient.prefetchQuery({ ...sessionCanvasQueryOptions(id), staleTime });
 	}
 	if (session.prs.length > 0) void queryClient.prefetchQuery({ ...sessionScmSummaryQueryOptions(id, hostId), staleTime });

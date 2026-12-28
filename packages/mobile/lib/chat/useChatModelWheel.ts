@@ -20,7 +20,7 @@ export function agentName(id: string | undefined, label?: string): string {
 }
 
 function modelsOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agentId: string) {
-	return otherAgents?.allModels?.[agentId] ?? otherAgents?.models[agentId];
+	return otherAgents?.allModels?.[agentId]?.() ?? otherAgents?.models[agentId];
 }
 
 function defaultModelOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agentId: string): string | undefined {
@@ -30,10 +30,21 @@ function defaultModelOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"]
 	return list?.defaultLabel ? listed.find((model) => model.label === list.defaultLabel)?.id : undefined;
 }
 
+function otherAgentItems(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agentId: string): WheelItem[] {
+	const list = modelsOf(otherAgents, agentId);
+	const listed = [...(list?.models ?? []), ...(list?.older ?? [])];
+	const starredId = defaultModelOf(otherAgents, agentId);
+	return [
+		...(starredId ? [] : [{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default", starred: true, modelId: list?.defaultId }]),
+		...listed.map((model) => ({ key: model.id, label: model.label, unavailableReason: model.unavailableReason, starred: model.id === starredId })),
+	];
+}
+
 export type WheelAgent = {
 	id: string;
 	label: string;
-	models: WheelItem[];
+	/** Built when first read: only the agent on show, and the search page, need theirs. */
+	readonly models: WheelItem[];
 	catalogTotal?: number;
 };
 
@@ -58,17 +69,12 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 			label: agentName(current),
 			models: choices.map((choice) => ({ key: choice.value, label: choice.label, unavailableReason: choice.unavailableReason, starred: catalogDefault ? choice.value === catalogDefault : choice.value === "default" })),
 		};
-		const others = (otherAgents?.agents ?? []).map((agent) => {
-			const list = modelsOf(otherAgents, agent.id);
-			const listed = [...(list?.models ?? []), ...(list?.older ?? [])];
-			const starredId = defaultModelOf(otherAgents, agent.id);
+		const others = (otherAgents?.agents ?? []).map((agent): WheelAgent => {
+			let built: WheelItem[] | undefined;
 			return {
 				id: agent.id,
 				label: agentName(agent.id, agent.label),
-				models: [
-					...(starredId ? [] : [{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default", starred: true, modelId: list?.defaultId }]),
-					...listed.map((model) => ({ key: model.id, label: model.label, unavailableReason: model.unavailableReason, starred: model.id === starredId })),
-				],
+				get models() { return built ??= otherAgentItems(otherAgents, agent.id); },
 			};
 		});
 		const all = current && own.models.length ? [own, ...others] : others;

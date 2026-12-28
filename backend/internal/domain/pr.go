@@ -46,6 +46,22 @@ type PRFacts struct {
 	StackParent int
 	Host        string
 	Repo        string
+	Title       string
+	Additions   int
+	Deletions   int
+	// ChangedFiles is 0 until the provider's diff totals have been read.
+	ChangedFiles int
+	// Checks counts the head commit's checks; only an open PR has them.
+	Checks PRCheckCounts
+}
+
+// PRCheckCounts is how many of a PR's checks stand where.
+type PRCheckCounts struct {
+	Passed    int
+	Failed    int
+	Running   int
+	Skipped   int
+	Cancelled int
 }
 
 // PullRequest is the app-level representation of one tracked pull request as

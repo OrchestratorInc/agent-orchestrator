@@ -89,7 +89,7 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	const open = (session: WorkspaceSession, event?: { metaKey: boolean; ctrlKey: boolean }) => {
 		const click = ++latestClick.current;
 		if (!opensInMainView(event) && openInPanel?.(session.id)) return;
-		const target = sessionNavigateTarget(undefined, session.id, session.hostId ?? LOCAL_HOST);
+		const target = sessionNavigateTarget(session.cloud ? session.workspaceId : undefined, session.id, session.hostId ?? LOCAL_HOST);
 		if (session.hostId || session.cloud) {
 			void navigate(target);
 			return;

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -31,6 +31,7 @@ const fake = vi.hoisted(() => {
 		owner: "",
 		// Status reads left while the daemon downloads its own cloudflared.
 		downloadReads: 0,
+		viewOnly: false,
 	};
 	const cloud = {
 		hosts: new Map<string, { label: string; url: string; token: string; cloudAccess?: string }>(),
@@ -51,6 +52,7 @@ const fake = vi.hoisted(() => {
 			loopbackOnly: false,
 			noPublicTunnel: daemon.noPublicTunnel,
 			useTailscale: daemon.useTailscale,
+			viewOnly: daemon.viewOnly,
 			endpoints: daemon.enabled
 				? [
 					{ kind: "lan", host: "192.168.1.20", port: 3011, secure: false },
@@ -109,6 +111,9 @@ const fake = vi.hoisted(() => {
 				daemon.useTailscale = init?.body?.enabled === true;
 				daemon.noPublicTunnel = daemon.useTailscale;
 				if (daemon.useTailscale) daemon.tunnelHost = "";
+				return { data: snapshot() };
+			case "/api/v1/mobile/view-only":
+				daemon.viewOnly = init?.body?.enabled === true;
 				return { data: snapshot() };
 			case "/api/v1/mobile/disable":
 				daemon.enabled = false;
@@ -169,7 +174,7 @@ const fake = vi.hoisted(() => {
 		}
 		return reply(405);
 	};
-	return { HOST_ID, TOKEN, TUNNEL, FIXED, TAILNET, daemon, cloud, log, tokenRequests, readStatus, post, cloudRequest, computerName: "Dhruv’s Mac mini" };
+	return { HOST_ID, TOKEN, TUNNEL, FIXED, TAILNET, daemon, cloud, log, tokenRequests, readStatus, post, cloudRequest, computerName: "Dhruv’s Mac mini", account: new AbortController() };
 });
 
 vi.mock("../../lib/api-client", () => ({
@@ -186,16 +191,20 @@ vi.mock("../../lib/api-client", () => ({
 vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes: { computerName: async () => fake.computerName } } }));
 vi.mock("../../lib/cloud-session", () => ({
 	useCloudSession: () => ({ status: "authenticated", session: { user: { id: "user_01JAO" } }, signIn: vi.fn() }),
+	watchSignedInAccount: () => ({ signal: fake.account.signal, stop: vi.fn() }),
 }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "https://cp.example.test" } }) }));
 
 import { TooltipProvider } from "../ui/tooltip";
 import { ThisComputerAccess } from "./ThisComputerAccess";
 
-const SWITCH = { name: "Allow access from your devices" };
+const ACCESS = { name: "Allow access from your devices" };
+const CLOUD = { name: "Cloud agents on this computer" };
+const VIEW = { name: /^View only/ };
 const OFF = { name: /^Off/ };
-const START = { name: /^Start sessions/ };
-const FULL = { name: /^Full access/ };
+const START = { name: /^Ask first/ };
+const FULL = { name: /^Always allow/ };
+const FULL_ACCESS = { name: /^Full access/ };
 type CloudBridge = { cloudCp: { request: typeof fake.cloudRequest } };
 const cloudBridge = () => (window as unknown as { ao: CloudBridge }).ao.cloudCp;
 const originalCloudRequest = cloudBridge().request;
@@ -209,11 +218,22 @@ const renderAccess = () =>
 		</QueryClientProvider>,
 	);
 
-async function readySwitch() {
-	const toggle = await screen.findByRole("switch", SWITCH);
-	await waitFor(() => expect(toggle).toBeEnabled());
-	return toggle;
+async function readyAccess() {
+	const group = await screen.findByRole("radiogroup", ACCESS);
+	await waitFor(() => expect(within(group).getByRole("radio", FULL_ACCESS)).toBeEnabled());
+	return group;
 }
+
+function expectOn(group: HTMLElement, on: boolean) {
+	expect(within(group).getByRole("radio", on ? FULL_ACCESS : OFF)).toHaveAttribute("aria-checked", "true");
+}
+
+function flip(group: HTMLElement) {
+	const off = within(group).getByRole("radio", OFF).getAttribute("aria-checked") === "true";
+	fireEvent.click(within(group).getByRole("radio", off ? FULL_ACCESS : OFF));
+}
+
+const cloudGroup = async () => within(await screen.findByRole("radiogroup", CLOUD));
 
 beforeEach(() => {
 	cloudBridge().request = fake.cloudRequest;
@@ -222,8 +242,9 @@ beforeEach(() => {
 afterEach(() => {
 	vi.useRealTimers();
 	cloudBridge().request = originalCloudRequest;
-	Object.assign(fake.daemon, { enabled: false, password: "", noPublicTunnel: false, useTailscale: false, connector: true, tunnelHost: "", tunnelError: "", readsUntilTunnel: 0, passwordsIssued: 0, linked: false, owner: "", downloadReads: 0 });
+	Object.assign(fake.daemon, { enabled: false, password: "", noPublicTunnel: false, useTailscale: false, connector: true, tunnelHost: "", tunnelError: "", readsUntilTunnel: 0, passwordsIssued: 0, linked: false, owner: "", downloadReads: 0, viewOnly: false });
 	fake.cloud.hosts.clear();
+	window.localStorage.clear();
 	fake.cloud.failPut = false;
 	fake.cloud.failCloudSessions = false;
 	fake.cloud.failDelete = false;
@@ -232,6 +253,7 @@ afterEach(() => {
 	fake.log.length = 0;
 	fake.tokenRequests.length = 0;
 	fake.computerName = "Dhruv’s Mac mini";
+	fake.account = new AbortController();
 });
 
 it("is off while another account holds this computer, and turning it on moves it back to this account", async () => {
@@ -240,12 +262,12 @@ it("is off while another account holds this computer, and turning it on moves it
 	Object.assign(fake.daemon, { enabled: true, password: "pw-1", linked: true, owner: "user_other", tunnelHost: fake.FIXED });
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
 	renderAccess();
-	const access = await readySwitch();
-	expect(access).toHaveAttribute("aria-checked", "false");
+	const access = await readyAccess();
+	expectOn(access, false);
 	expect(screen.getByRole("status")).toHaveTextContent("Another Orchestrator account holds this computer, so your devices see it offline.");
 
-	fireEvent.click(access);
-	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "true"));
+	flip(access);
+	await waitFor(() => expectOn(access, true));
 	expect(fake.tokenRequests).toEqual([{ authorization: "Bearer pw-1", account: "user_01JAO" }]);
 	expect(fake.daemon.owner).toBe("user_01JAO");
 	// Linked again under the same listing: nothing was removed first, and the connector was asked to move.
@@ -259,23 +281,23 @@ it("is on while this account holds this computer", async () => {
 	Object.assign(fake.daemon, { enabled: true, password: "pw-1", linked: true, owner: "user_01JAO", tunnelHost: fake.FIXED });
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
 	renderAccess();
-	const access = await readySwitch();
-	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "true"));
+	const access = await readyAccess();
+	await waitFor(() => expectOn(access, true));
 });
 
 it("shows the same Use Tailscale switch, and turning it on keeps access from your devices on", async () => {
 	Object.assign(fake.daemon, { enabled: true, password: "pw-1", linked: true });
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
 	renderAccess();
-	const access = await readySwitch();
-	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "true"));
+	const access = await readyAccess();
+	await waitFor(() => expectOn(access, true));
 	const tailscale = await screen.findByRole("switch", { name: "Use Tailscale" });
 	expect(tailscale).toHaveAttribute("aria-checked", "false");
 
 	fireEvent.click(tailscale);
 
 	await waitFor(() => expect(tailscale).toHaveAttribute("aria-checked", "true"));
-	expect(access).toHaveAttribute("aria-checked", "true");
+	expectOn(access, true);
 	expect(screen.getByText("Reachable through Tailscale as Dhruv’s Mac mini.")).toBeVisible();
 	expect(fake.log).toContain("/api/v1/mobile/tailscale");
 });
@@ -283,13 +305,13 @@ it("shows the same Use Tailscale switch, and turning it on keeps access from you
 it("lists this computer at its tailnet address while Use Tailscale is on, with no tunnel", async () => {
 	Object.assign(fake.daemon, { useTailscale: true, noPublicTunnel: true });
 	renderAccess();
-	const toggle = await readySwitch();
+	const toggle = await readyAccess();
 	expect(screen.getByText("Devices signed in to your account can open this computer through Tailscale.")).toBeVisible();
 
-	fireEvent.click(toggle);
+	flip(toggle);
 
 	expect(await screen.findByText("Reachable through Tailscale as Dhruv’s Mac mini.")).toBeVisible();
-	expect(toggle).toHaveAttribute("aria-checked", "true");
+	expectOn(toggle, true);
 	expect(fake.cloud.hosts.get(fake.HOST_ID)).toEqual({ label: "Dhruv’s Mac mini", url: `https://${fake.TAILNET}`, token: fake.TOKEN });
 	expect(fake.log).not.toContain("/api/v1/mobile/remote-access");
 	expect(fake.daemon.tunnelHost).toBe("");
@@ -297,17 +319,18 @@ it("lists this computer at its tailnet address while Use Tailscale is on, with n
 
 it("links this computer once remote access is on, and its tunnel moves to its fixed address", async () => {
 	renderAccess();
-	const toggle = await readySwitch();
-	expect(toggle).toHaveAttribute("aria-checked", "false");
+	const toggle = await readyAccess();
+	expectOn(toggle, false);
 
-	fireEvent.click(toggle);
+	flip(toggle);
 
 	expect(await screen.findByText("Reachable from anywhere as Dhruv’s Mac mini.")).toBeVisible();
-	expect(toggle).toHaveAttribute("aria-checked", "true");
+	expectOn(toggle, true);
 	expect(fake.cloud.hosts.get(fake.HOST_ID)).toEqual({ label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
 	expect(fake.daemon.tunnelHost).toBe(fake.FIXED);
 	expect(fake.tokenRequests).toEqual([{ authorization: "Bearer pw-1", account: "user_01JAO" }]);
 	expect(fake.log).toEqual([
+		"/api/v1/mobile/view-only",
 		"/api/v1/mobile/enable",
 		"/api/v1/remote-host/account-token",
 		`cloud PUT ${fake.HOST_ID}`,
@@ -318,26 +341,27 @@ it("links this computer once remote access is on, and its tunnel moves to its fi
 it("links at the quick tunnel's address when the account has no fixed address left, as before", async () => {
 	fake.cloud.full = true;
 	renderAccess();
-	const toggle = await readySwitch();
-	fireEvent.click(toggle);
+	const toggle = await readyAccess();
+	flip(toggle);
 
 	expect(await screen.findByText("Reachable from anywhere as Dhruv’s Mac mini.")).toBeVisible();
-	expect(toggle).toHaveAttribute("aria-checked", "true");
+	expectOn(toggle, true);
 	expect(fake.cloud.hosts.get(fake.HOST_ID)?.url).toBe(`https://${fake.TUNNEL}:443`);
 });
 
 it("links at the quick tunnel's address when AO Cloud has no fixed addresses", async () => {
 	fake.cloud.fixedAddresses = false;
 	renderAccess();
-	const toggle = await readySwitch();
-	fireEvent.click(toggle);
+	const toggle = await readyAccess();
+	flip(toggle);
 
 	expect(await screen.findByText("Reachable from anywhere as Dhruv’s Mac mini.")).toBeVisible();
-	expect(toggle).toHaveAttribute("aria-checked", "true");
+	expectOn(toggle, true);
 	expect(fake.cloud.hosts.get(fake.HOST_ID)?.url).toBe(`https://${fake.TUNNEL}:443`);
 	// No address-free link is tried first: its token would be issued for a
 	// listing AO Cloud refuses.
 	expect(fake.log).toEqual([
+		"/api/v1/mobile/view-only",
 		"/api/v1/mobile/enable",
 		"/api/v1/mobile/remote-access",
 		"/api/v1/remote-host/account-token",
@@ -348,7 +372,7 @@ it("links at the quick tunnel's address when AO Cloud has no fixed addresses", a
 it("keeps a paired phone's password by starting remote access instead of re-enabling", async () => {
 	Object.assign(fake.daemon, { enabled: true, password: "pw-phone", noPublicTunnel: true });
 	renderAccess();
-	fireEvent.click(await readySwitch());
+	flip(await readyAccess());
 
 	expect(await screen.findByText("Reachable from anywhere as Dhruv’s Mac mini.")).toBeVisible();
 	expect(fake.log).not.toContain("/api/v1/mobile/enable");
@@ -360,7 +384,7 @@ it("waits for the tunnel after linking", async () => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
 	fake.daemon.readsUntilTunnel = 3;
 	renderAccess();
-	fireEvent.click(await readySwitch());
+	flip(await readyAccess());
 
 	expect(await screen.findByText("Starting remote access…")).toBeVisible();
 	expect(fake.cloud.hosts.get(fake.HOST_ID)?.url).toBe(`https://${fake.FIXED}:443`);
@@ -377,8 +401,8 @@ it("gives up with an error when the tunnel never gets an address", async () => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
 	fake.daemon.readsUntilTunnel = Number.POSITIVE_INFINITY;
 	renderAccess();
-	const toggle = await readySwitch();
-	fireEvent.click(toggle);
+	const toggle = await readyAccess();
+	flip(toggle);
 	expect(await screen.findByText("Starting remote access…")).toBeVisible();
 
 	await act(async () => {
@@ -386,7 +410,7 @@ it("gives up with an error when the tunnel never gets an address", async () => {
 	});
 
 	expect(await screen.findByRole("alert")).toBeVisible();
-	expect(toggle).toHaveAttribute("aria-checked", "false");
+	expectOn(toggle, false);
 	expect(fake.cloud.hosts.size).toBe(0);
 	expect(fake.daemon.enabled).toBe(false);
 });
@@ -395,14 +419,90 @@ it("turns off by cutting access and removing this computer from the account", as
 	Object.assign(fake.daemon, { enabled: true, password: "pw-1", tunnelHost: fake.TUNNEL });
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: "https://quiet-river.trycloudflare.com:443", token: fake.TOKEN });
 	renderAccess();
-	const toggle = await readySwitch();
-	await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+	const toggle = await readyAccess();
+	await waitFor(() => expectOn(toggle, true));
 
-	fireEvent.click(toggle);
+	flip(toggle);
 
 	await waitFor(() => expect(fake.cloud.hosts.size).toBe(0));
 	expect(fake.daemon.enabled).toBe(false);
-	await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+	await waitFor(() => expectOn(toggle, false));
+});
+
+it("renames this computer on the account, leaving its address, and keeps the name when it is turned off and on", async () => {
+	fake.post("/api/v1/mobile/enable");
+	fake.log.length = 0;
+	Object.assign(fake.daemon, { linked: true, owner: "user_01JAO", tunnelHost: fake.FIXED });
+	fake.cloud.fixedAddresses = false;
+	const url = `https://${fake.TAILNET}`;
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url, token: fake.TOKEN });
+	renderAccess();
+	const toggle = await readyAccess();
+	const typeName = async (name: string) => {
+		fireEvent.click(await screen.findByRole("button", { name: "Edit Name" }));
+		const input = screen.getByRole("textbox", { name: "Name" });
+		fireEvent.change(input, { target: { value: name } });
+		fireEvent.keyDown(input, { key: "Enter" });
+	};
+	await typeName("  ");
+	expect(fake.log).toEqual([]);
+
+	await typeName(" Studio ");
+	expect(await screen.findByText("Reachable from anywhere as Studio.")).toBeVisible();
+	expect(fake.cloud.hosts.get(fake.HOST_ID)).toEqual({ label: "Studio", url, token: fake.TOKEN });
+
+	fake.cloud.failPut = true;
+	await typeName("Attic");
+	expect(await screen.findByRole("alert")).toHaveTextContent("Could not rename this computer.");
+	expect(screen.getByRole("button", { name: "Edit Name" })).toHaveTextContent("Studio");
+	fake.cloud.failPut = false;
+
+	fake.cloud.hosts.get(fake.HOST_ID)!.label = "Renamed on a phone";
+	flip(toggle);
+	await waitFor(() => expect(fake.cloud.hosts.size).toBe(0));
+	await readyAccess();
+	flip(toggle);
+	await waitFor(() => expect(fake.cloud.hosts.get(fake.HOST_ID)?.label).toBe("Renamed on a phone"));
+});
+
+it("saves names committed during a save in order, keeps one being typed, and drops a rename once another account signs in", async () => {
+	fake.post("/api/v1/mobile/enable");
+	Object.assign(fake.daemon, { linked: true, owner: "user_01JAO", tunnelHost: fake.FIXED });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
+	let finishSave = () => {};
+	let puts = 0;
+	cloudBridge().request = async (input) => {
+		if (input.method === "PUT") await new Promise<void>((resolve) => { puts++; finishSave = resolve; });
+		return fake.cloudRequest(input);
+	};
+	renderAccess();
+	await readyAccess();
+	const typeName = async (name: string) => {
+		fireEvent.click(await screen.findByRole("button", { name: "Edit Name" }));
+		const input = screen.getByRole("textbox", { name: "Name" });
+		fireEvent.change(input, { target: { value: name } });
+		return input;
+	};
+	fireEvent.keyDown(await typeName("Studio"), { key: "Enter" });
+	await waitFor(() => expect(fake.tokenRequests).toHaveLength(1));
+	fireEvent.keyDown(await typeName("Garage"), { key: "Enter" });
+	fireEvent.keyDown(await typeName("Den"), { key: "Enter" });
+	const input = await typeName("Attic");
+	expect(fake.tokenRequests).toHaveLength(1);
+	finishSave();
+	await waitFor(() => expect(fake.tokenRequests).toHaveLength(2));
+	expect(fake.cloud.hosts.get(fake.HOST_ID)?.label).toBe("Studio");
+	await waitFor(() => expect(puts).toBe(2));
+	finishSave();
+	expect(await screen.findByText("Reachable from anywhere as Den.")).toBeVisible();
+	expect(input).toHaveValue("Attic");
+
+	fake.account.abort();
+	fireEvent.keyDown(input, { key: "Enter" });
+	expect(await screen.findByRole("button", { name: "Edit Name" })).toBeVisible();
+	await waitFor(() => expect(screen.getByRole("button", { name: "Edit Name" })).toHaveTextContent("Den"));
+	expect(fake.tokenRequests).toHaveLength(2);
+	expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("still cuts access when AO Cloud cannot remove this computer", async () => {
@@ -410,22 +510,22 @@ it("still cuts access when AO Cloud cannot remove this computer", async () => {
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: "https://quiet-river.trycloudflare.com:443", token: fake.TOKEN });
 	fake.cloud.failDelete = true;
 	renderAccess();
-	const toggle = await readySwitch();
-	await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+	const toggle = await readyAccess();
+	await waitFor(() => expectOn(toggle, true));
 
-	fireEvent.click(toggle);
+	flip(toggle);
 
 	expect(await screen.findByRole("alert")).toBeVisible();
 	expect(fake.daemon.enabled).toBe(false);
-	expect(toggle).toHaveAttribute("aria-checked", "false");
+	expectOn(toggle, false);
 });
 
 it("says why remote access is down while this computer stays linked", async () => {
 	Object.assign(fake.daemon, { enabled: true, password: "pw-1", tunnelError: "cloudflared exited: network is unreachable" });
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: "https://quiet-river.trycloudflare.com:443", token: fake.TOKEN });
 	renderAccess();
-	const toggle = await readySwitch();
-	await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+	const toggle = await readyAccess();
+	await waitFor(() => expectOn(toggle, true));
 
 	expect(await screen.findByRole("alert")).toHaveTextContent("cloudflared exited: network is unreachable");
 	expect(screen.queryByText("Starting remote access…")).toBeNull();
@@ -434,35 +534,35 @@ it("says why remote access is down while this computer stays linked", async () =
 it("offers to install cloudflared and unlinks again when there is no connector", async () => {
 	fake.daemon.connector = false;
 	renderAccess();
-	const toggle = await readySwitch();
-	fireEvent.click(toggle);
+	const toggle = await readyAccess();
+	flip(toggle);
 
 	expect(await screen.findByRole("button", { name: "Install cloudflared" })).toBeVisible();
 	await waitFor(() => expect(fake.daemon.enabled).toBe(false));
-	await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+	await waitFor(() => expectOn(toggle, false));
 	expect(fake.cloud.hosts.size).toBe(0);
 });
 
 it("shows off while remote access is off, even if the account still lists this computer", async () => {
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: "https://quiet-river.trycloudflare.com:443", token: fake.TOKEN });
 	renderAccess();
-	const toggle = await readySwitch();
+	const toggle = await readyAccess();
 	// Let the account read land before judging the state.
 	await act(async () => {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	});
 	expect(fake.log).toEqual([]);
-	expect(toggle).toHaveAttribute("aria-checked", "false");
+	expectOn(toggle, false);
 });
 
 it("reports a failed link and stays off", async () => {
 	fake.cloud.failPut = true;
 	renderAccess();
-	const toggle = await readySwitch();
-	fireEvent.click(toggle);
+	const toggle = await readyAccess();
+	flip(toggle);
 
 	expect(await screen.findByRole("alert")).toBeVisible();
-	expect(toggle).toHaveAttribute("aria-checked", "false");
+	expectOn(toggle, false);
 	expect(fake.cloud.hosts.size).toBe(0);
 	expect(fake.daemon.enabled).toBe(false);
 });
@@ -472,8 +572,8 @@ it("keeps this computer in the account when it was listed before a failed turn-o
 	Object.assign(fake.daemon, { enabled: true, password: "pw-phone", noPublicTunnel: true, linked: true, readsUntilTunnel: Number.POSITIVE_INFINITY });
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
 	renderAccess();
-	const toggle = await readySwitch();
-	fireEvent.click(toggle);
+	const toggle = await readyAccess();
+	flip(toggle);
 	await act(async () => {
 		await vi.advanceTimersByTimeAsync(120_000);
 	});
@@ -484,29 +584,29 @@ it("keeps this computer in the account when it was listed before a failed turn-o
 });
 
 it("puts a paired phone's LAN-only access back when linking fails", async () => {
-	Object.assign(fake.daemon, { enabled: true, password: "pw-phone", noPublicTunnel: true });
+	Object.assign(fake.daemon, { enabled: true, password: "pw-phone", noPublicTunnel: true, viewOnly: true });
 	fake.cloud.failPut = true;
 	renderAccess();
-	fireEvent.click(await readySwitch());
+	flip(await readyAccess());
 
 	expect(await screen.findByRole("alert")).toBeVisible();
-	expect(fake.daemon).toMatchObject({ enabled: true, noPublicTunnel: true, password: "pw-phone", tunnelHost: "" });
+	expect(fake.daemon).toMatchObject({ enabled: true, noPublicTunnel: true, password: "pw-phone", tunnelHost: "", viewOnly: true });
 });
 
 it("leaves remote access that was already on running when linking fails", async () => {
 	Object.assign(fake.daemon, { enabled: true, password: "pw-phone", tunnelHost: fake.TUNNEL });
 	fake.cloud.failPut = true;
 	renderAccess();
-	fireEvent.click(await readySwitch());
+	fireEvent.click(within(await readyAccess()).getByRole("radio", VIEW));
 
 	expect(await screen.findByRole("alert")).toBeVisible();
-	expect(fake.daemon).toMatchObject({ enabled: true, noPublicTunnel: false, password: "pw-phone", tunnelHost: fake.TUNNEL });
+	expect(fake.daemon).toMatchObject({ enabled: true, noPublicTunnel: false, password: "pw-phone", tunnelHost: fake.TUNNEL, viewOnly: false });
 });
 
 it("shortens a long computer name to fit the account", async () => {
 	fake.computerName = "Dhruv’s MacBook Pro — the one on the standing desk in the back office";
 	renderAccess();
-	fireEvent.click(await readySwitch());
+	flip(await readyAccess());
 
 	await waitFor(() => expect(fake.cloud.hosts.has(fake.HOST_ID)).toBe(true));
 	const label = fake.cloud.hosts.get(fake.HOST_ID)?.label ?? "";
@@ -519,15 +619,15 @@ it("waits for the daemon's own cloudflared download, however long it takes", asy
 	// About two minutes of status reads: longer than the tunnel's own wait.
 	Object.assign(fake.daemon, { connector: false, downloadReads: 60 });
 	renderAccess();
-	const toggle = await readySwitch();
-	fireEvent.click(toggle);
+	const toggle = await readyAccess();
+	flip(toggle);
 
 	await act(async () => {
 		await vi.advanceTimersByTimeAsync(150_000);
 	});
 
 	expect(await screen.findByText("Reachable from anywhere as Dhruv’s Mac mini.")).toBeVisible();
-	expect(toggle).toHaveAttribute("aria-checked", "true");
+	expectOn(toggle, true);
 	expect(fake.daemon.tunnelHost).toBe(fake.FIXED);
 });
 
@@ -535,8 +635,9 @@ it("picks what Cloud agents may do here once access is on, Off until the owner p
 	Object.assign(fake.daemon, { enabled: true, password: "pw-1", tunnelHost: fake.FIXED, linked: true });
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudAccess: "off" });
 	renderAccess();
-	const off = await screen.findByRole("radio", OFF);
-	const start = screen.getByRole("radio", START);
+	const cloud = await cloudGroup();
+	const off = cloud.getByRole("radio", OFF);
+	const start = cloud.getByRole("radio", START);
 	expect(off).toHaveAttribute("aria-checked", "true");
 	expect(screen.getByText("Acts as you: a tricked Cloud agent could read your files and passwords.")).toBeVisible();
 
@@ -546,7 +647,7 @@ it("picks what Cloud agents may do here once access is on, Off until the owner p
 	expect(fake.cloud.hosts.get(fake.HOST_ID)?.cloudAccess).toBe("start");
 	expect(fake.log).toContain(`cloud PUT ${fake.HOST_ID}/cloud-sessions`);
 
-	fireEvent.click(await readySwitch());
+	flip(await readyAccess());
 
 	await waitFor(() => expect(fake.cloud.hosts.size).toBe(0));
 	await waitFor(() => expect(screen.queryByRole("radio", START)).toBeNull());
@@ -556,14 +657,14 @@ it("hides the Cloud agents choice when Cloud lists no level for this computer", 
 	Object.assign(fake.daemon, { enabled: true, password: "pw-1", tunnelHost: fake.FIXED, linked: true });
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
 	renderAccess();
-	await waitFor(() => expect(screen.getByRole("switch", SWITCH)).toHaveAttribute("aria-checked", "true"));
+	await waitFor(() => expectOn(screen.getByRole("radiogroup", ACCESS), true));
 	expect(screen.queryByRole("radio", START)).toBeNull();
 });
 
 it("hides the Cloud agents choice while access from your devices is off", async () => {
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudAccess: "start" });
 	renderAccess();
-	await waitFor(() => expect(screen.getByRole("switch", SWITCH)).toHaveAttribute("aria-checked", "false"));
+	await waitFor(() => expectOn(screen.getByRole("radiogroup", ACCESS), false));
 	expect(screen.queryByRole("radio", START)).toBeNull();
 });
 
@@ -572,11 +673,49 @@ it("says so and keeps the level when the Cloud agents choice cannot be saved", a
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudAccess: "off" });
 	fake.cloud.failCloudSessions = true;
 	renderAccess();
-	const full = await screen.findByRole("radio", FULL);
+	const cloud = await cloudGroup();
+	const full = cloud.getByRole("radio", FULL);
 
 	fireEvent.click(full);
 
 	expect(await screen.findByText("Could not change what Cloud agents can do on this computer.")).toBeVisible();
-	await waitFor(() => expect(screen.getByRole("radio", OFF)).toHaveAttribute("aria-checked", "true"));
+	await waitFor(() => expect(cloud.getByRole("radio", OFF)).toHaveAttribute("aria-checked", "true"));
 	expect(fake.cloud.hosts.get(fake.HOST_ID)?.cloudAccess).toBe("off");
+});
+
+it("turns on as View only, setting the level before devices can reach this computer", async () => {
+	renderAccess();
+	const access = await readyAccess();
+
+	fireEvent.click(within(access).getByRole("radio", VIEW));
+
+	await waitFor(() => expect(within(access).getByRole("radio", VIEW)).toHaveAttribute("aria-checked", "true"));
+	expect(fake.log.slice(0, 2)).toEqual(["/api/v1/mobile/view-only", "/api/v1/mobile/enable"]);
+	expect(fake.daemon.viewOnly).toBe(true);
+	expect(fake.cloud.hosts.has(fake.HOST_ID)).toBe(true);
+});
+
+it("moves between View only and Full access without turning access off, and Cloud agents need Full access", async () => {
+	Object.assign(fake.daemon, { enabled: true, tunnelHost: fake.FIXED, linked: true, owner: "user_01JAO" });
+	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN, cloudAccess: "start" });
+	renderAccess();
+	const access = await readyAccess();
+	await waitFor(() => expectOn(access, true));
+	const cloud = await cloudGroup();
+	expect(cloud.getByRole("radio", START)).toBeEnabled();
+
+	fireEvent.click(within(access).getByRole("radio", VIEW));
+	await waitFor(() => expect(within(access).getByRole("radio", VIEW)).toHaveAttribute("aria-checked", "true"));
+	await waitFor(() => expect(within(access).getByRole("radio", FULL_ACCESS)).toBeEnabled());
+	expect(screen.getByText("Needs Full access from your devices.")).toBeVisible();
+	expect(cloud.getByRole("radio", START)).toBeDisabled();
+
+	fireEvent.click(within(access).getByRole("radio", FULL_ACCESS));
+	await waitFor(() => expectOn(access, true));
+	await waitFor(() => expect(cloud.getByRole("radio", START)).toBeEnabled());
+	expect(screen.queryByText("Needs Full access from your devices.")).toBeNull();
+
+	expect(fake.daemon.viewOnly).toBe(false);
+	expect(fake.log).toEqual(["/api/v1/mobile/view-only", "/api/v1/mobile/view-only"]);
+	expect(fake.cloud.hosts.has(fake.HOST_ID)).toBe(true);
 });

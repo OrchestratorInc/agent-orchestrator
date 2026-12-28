@@ -309,7 +309,7 @@ type sessionLifecycle interface {
 	SetDevicesOffered(offered func() bool)
 	SetCommitAttributionEnabled(enabled func(context.Context) bool)
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
-	SetCanvasEnabled(enabled func(context.Context) bool)
+	SetBackgroundCIEnabled(enabled func(context.Context) bool)
 	SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode, map[string]string, string) bool)
 	RefreshClaudeInChrome(ctx context.Context)
 	ClaudeInChromeProgress() domain.ClaudeInChromeProgress
@@ -484,6 +484,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	// Guard the typed nil some tests pass, so reads list files by path instead.
 	if artifactVersions != nil {
 		deps.ArtifactTracker = artifactVersions
+		mgr.SetArtifactScanner(artifactVersions)
 	}
 	sessionSvc := sessionsvc.NewWithDeps(deps)
 	mgr.SetBranchStateRecorder(sessionSvc)
@@ -510,7 +511,8 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 			reviewcore.WithAgentAuth(reviewerAgentAuth{readiness: agentReadiness}),
 			reviewcore.WithReviewerChat(reviewerChat)),
 
-		ChatRecoveryDone: reviewerRecoveryDone,
+		InstalledReviewer: installedReviewer(agentReadiness),
+		ChatRecoveryDone:  reviewerRecoveryDone,
 		// The reaper's first pass settles runs a previous daemon left active.
 		AwaitBootPass: true,
 	})
@@ -738,6 +740,23 @@ func (a agentRegistry) Agent(harness domain.AgentHarness) (ports.Agent, bool) {
 	return agent, ok
 }
 
+func installedReviewer(readiness ports.AgentReadinessProvider) func(context.Context, domain.ReviewerHarness, bool) domain.ReviewerHarness {
+	return func(ctx context.Context, harness domain.ReviewerHarness, saved bool) domain.ReviewerHarness {
+		agent := domain.AgentHarness(harness)
+		if readiness == nil || domain.OtherOpenCode(agent) == "" {
+			return harness
+		}
+		if saved {
+			agent = ports.SavedOpenCode(ctx, readiness, agent)
+		}
+		snapshot, err := readiness.EnsureAgentReadiness(ctx, string(agent), domain.AgentReadinessPurposeLaunch)
+		if err != nil || snapshot.ID == "" {
+			return harness
+		}
+		return domain.ReviewerHarness(snapshot.ID)
+	}
+}
+
 type reviewerAgentAuth struct {
 	readiness ports.AgentReadinessProvider
 }
@@ -847,6 +866,8 @@ var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
 var _ sessionmanager.ChatLaunchRestarter = chatLauncher{}
 var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
 var _ sessionmanager.ChatSettler = chatLauncher{}
+var _ sessionmanager.ChatMover = chatLauncher{}
+var _ sessionmanager.ChatSendHolder = chatLauncher{}
 var _ interface {
 	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)
 	ArmChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
@@ -961,10 +982,12 @@ func (c chatLauncher) RelaySessionChatTurnState(ctx context.Context, id domain.S
 func (c chatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	turn, err := c.svc.QueueUserMessage(ctx, id, ports.ChatUserMessage{
 		Text:               text,
+		Content:            sender.Content,
 		SenderSessionID:    string(sender.SessionID),
 		SenderDisplayName:  sender.AutomationName,
 		ClientMessageID:    string(sender.AutomationRunID),
 		SpawnOpeningPrompt: true,
+		AuthoredByUser:     sender.UserTask,
 		// The opening prompt is the user's own task brief, whatever carries it.
 		Origin: domain.MessageOriginHuman,
 	})
@@ -984,6 +1007,29 @@ func (c chatLauncher) OpenChats() []domain.SessionID {
 
 func (c chatLauncher) ChatSettled(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.ChatSettled(ctx, id)
+}
+
+func (c chatLauncher) ChatMidTurn(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.ChatMidTurn(ctx, id)
+}
+
+func (c chatLauncher) HoldChatForMove(ctx context.Context, id domain.SessionID, stopTurn bool, keep func([]domain.SessionTransferMessage) error) error {
+	err := c.svc.HoldChatForMove(ctx, id, stopTurn, keep)
+	switch {
+	case errors.Is(err, chatsvc.ErrTurnRunning), errors.Is(err, chatsvc.ErrControllerHandoff) && !stopTurn:
+		return sessionmanager.ErrTransferAgentBusy
+	case errors.Is(err, chatsvc.ErrControllerHandoff):
+		return sessionmanager.ErrInterfaceTransitionInProgress
+	}
+	return err
+}
+
+func (c chatLauncher) HasChatMessage(ctx context.Context, id domain.SessionID, clientMessageID string) (bool, error) {
+	return c.svc.HasChatMessage(ctx, id, clientMessageID)
+}
+
+func (c chatLauncher) NoteUnsentForMove(ctx context.Context, id domain.SessionID, key string, message domain.SessionTransferMessage) error {
+	return c.svc.NoteUnsentForMove(ctx, id, key, message)
 }
 
 func (c chatLauncher) HasLiveChatController(id domain.SessionID) bool {
@@ -1011,6 +1057,8 @@ func (c chatLauncher) RestartForLaunchChange(ctx context.Context, id domain.Sess
 }
 
 func (c chatLauncher) HasChatView(id domain.SessionID) bool { return c.svc.HasChatView(id) }
+
+func (c chatLauncher) HoldSends(id domain.SessionID) func() { return c.svc.HoldSends(id) }
 
 func (c chatLauncher) SaveConversationModel(ctx context.Context, id domain.SessionID, model, effort string) error {
 	return c.svc.SaveConversationModel(ctx, id, model, effort)

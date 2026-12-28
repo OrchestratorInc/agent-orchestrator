@@ -78,18 +78,41 @@ func sigTagFromClientID(clientMessageID string) (string, bool) {
 // with another signature was sent for the same key since, that one stands.
 // Review-comment nudges are left alone: their Chat delivery is read back by a
 // deterministic id, which already treats a cancelled message as settled.
-func (m *Manager) QueuedNudgeDropped(ctx context.Context, _ domain.SessionID, clientMessageID string) error {
+//
+// A PR watch that waited on the message is open again, so its PR is read again:
+// the change that made the message stale was observed while the watch waited.
+//
+// Chat can report a drop while it shuts down, which must not cancel the record.
+func (m *Manager) QueuedNudgeDropped(ctx context.Context, id domain.SessionID, clientMessageID string) error {
+	ctx = context.WithoutCancel(ctx)
+	released, err := m.dropQueuedNudge(ctx, id, clientMessageID)
+	if released {
+		if key, ok := domain.PRNudgeKeyFromClientID(clientMessageID); ok {
+			if target, ok := parseNudgeKey(key); ok {
+				m.refreshPR(target.prURL)
+			}
+		}
+	}
+	return err
+}
+
+func (m *Manager) dropQueuedNudge(ctx context.Context, id domain.SessionID, clientMessageID string) (bool, error) {
+	released, err := m.releaseWatch(ctx, id, clientMessageID)
+	if err != nil {
+		return false, err
+	}
+	m.forgetPreSteerCISnapshot(clientMessageID)
 	key, ok := domain.PRNudgeKeyFromClientID(clientMessageID)
 	if !ok {
-		return nil
+		return released, nil
 	}
 	target, ok := parseNudgeKey(key)
 	if !ok || target.kind == "comment" || m.guard == nil {
-		return nil
+		return released, nil
 	}
 	tag, ok := sigTagFromClientID(clientMessageID)
 	if !ok {
-		return nil
+		return released, nil
 	}
 	// Deliberately not the per-key send lock: sendOnce holds it across the
 	// Chat send, and that send can drain the queue and call back here for the
@@ -99,20 +122,26 @@ func (m *Manager) QueuedNudgeDropped(ctx context.Context, _ domain.SessionID, cl
 	defer m.react.mu.Unlock()
 	if !m.react.loaded[target.prURL] {
 		if err := m.loadPRSignaturesLocked(ctx, target.prURL); err != nil {
-			return err
+			return released, err
 		}
 		m.react.loaded[target.prURL] = true
 	}
 	seen, ok := m.react.seen[key]
 	if !ok || nudgeSigTag(seen) != tag {
-		return nil
+		return released, nil
+	}
+	if m.react.unverified[key] == seen {
+		m.react.ciResend[target.prURL] = true
 	}
 	delete(m.react.seen, key)
 	delete(m.react.attempts, key)
+	delete(m.react.unverified, key)
 	if err := m.persistPRSignaturesLocked(ctx, target.prURL); err != nil {
-		return errors.Errorf("re-arm dropped nudge %s: %w", key, err)
+		m.react.pendingRearm[target.prURL] = true // rearmMergeConflict retries the write on the next observation
+		return released, errors.Errorf("re-arm dropped nudge %s: %w", key, err)
 	}
-	return nil
+	delete(m.react.pendingRearm, target.prURL)
+	return released, nil
 }
 
 // reviewFeedbackClientID is the deterministic id a review-comment nudge is sent
@@ -148,7 +177,7 @@ func parseNudgeKey(key string) (nudgeTarget, bool) {
 	switch kind {
 	case "ci", "merge-conflict":
 		return nudgeTarget{kind: kind, prURL: rest}, true
-	case "review", "comment":
+	case "review", "comment", "sub":
 		i := strings.LastIndex(rest, ":")
 		if i <= 0 {
 			return nudgeTarget{}, false
@@ -171,6 +200,10 @@ func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, cli
 	if !ok {
 		return false, "", nil
 	}
+	if target.kind == "sub" {
+		stale, err := m.subscriptionDeliveryStale(ctx, id, clientMessageID)
+		return stale, "PR watch canceled, replaced or superseded", err
+	}
 	pr, found, err := m.store.GetPR(ctx, target.prURL)
 	if err != nil {
 		return false, "", errors.Errorf("load %s to revalidate a queued nudge: %w", target.prURL, err)
@@ -191,8 +224,11 @@ func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, cli
 		if pr.CI != domain.CIFailing {
 			return true, "CI on the PR is no longer failing", nil
 		}
+		if !pr.AutoInjectCI && m.usesBackgroundCI(ctx, clientMessageID) {
+			return true, "automatic CI feedback was turned off for the PR", nil
+		}
 	case "merge-conflict":
-		if mergeabilityClearsConflict(pr.Mergeability) {
+		if mergeabilityClearsConflict(pr.Mergeability, pr.ProviderMergeable, pr.ProviderMergeStateStatus) {
 			return true, "the PR no longer has merge conflicts", nil
 		}
 	case "review":

@@ -109,17 +109,19 @@ type recordingLauncher struct {
 
 	// The asynchronous spawn path records the opening prompt instead of sending
 	// it, then drains once the controller is live.
-	queued   []string
-	queueErr error
-	drainErr error
-	drained  []domain.SessionID
+	queued        []string
+	queuedSenders []ports.PromptSender
+	queueErr      error
+	drainErr      error
+	drained       []domain.SessionID
 }
 
-func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, _ ports.PromptSender) (string, error) {
+func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	if l.queueErr != nil {
 		return "", l.queueErr
 	}
 	l.queued = append(l.queued, text)
+	l.queuedSenders = append(l.queuedSenders, sender)
 	return "turn-1", nil
 }
 
@@ -1808,7 +1810,6 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 	mgr, _, _ := newChatManager(t, launcher)
 	mgr.executable = func() (string, error) { return "/opt/ao/bin/ao", nil }
 	mgr.runFilePath = "/ao-test/running.json"
-	mgr.SetCanvasEnabled(func(context.Context) bool { return true })
 	var minted []string
 	mgr.SetAOMCP(func(sessionID, _ string) (ports.ChatMCPServerConfig, bool) {
 		minted = append(minted, sessionID)
@@ -1831,7 +1832,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 			t.Fatalf("%s: http server = %+v", harness, got[0])
 		}
 		if got[0].Relay == nil || got[0].Relay.Type != "stdio" || got[0].Relay.Command != "/opt/ao/bin/ao" ||
-			got[0].Relay.Env[EnvSessionID] != env[EnvSessionID] || got[0].Relay.Env[envCanvas] != "1" ||
+			got[0].Relay.Env[EnvSessionID] != env[EnvSessionID] ||
 			got[0].Relay.Env[EnvBrowserCapability] != "" {
 			t.Fatalf("%s: relay = %+v", harness, got[0].Relay)
 		}
@@ -2191,7 +2192,7 @@ func TestSendRoutesIntoTheChatConversation(t *testing.T) {
 				t.Fatalf("sendChat: handled=%v err=%v", handled, err)
 			}
 			last := len(launcher.relayed) - 1
-			if launcher.relayIDs[last] != key || launcher.relayOptions[last] != options {
+			if launcher.relayIDs[last] != key || !reflect.DeepEqual(launcher.relayOptions[last], options) {
 				t.Fatalf("relay lost delivery key/options: %q %+v", launcher.relayIDs[last], launcher.relayOptions[last])
 			}
 		}

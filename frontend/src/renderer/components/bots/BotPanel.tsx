@@ -1,6 +1,8 @@
-import { Clock, Plus, X } from "@/components/app-icons";
+import { Clock, Eye, Plus, Trash2, X } from "@/components/app-icons";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { OrchestratorFollowUp } from "../../hooks/useOrchestratorFollowUps";
+import type { MessageKey } from "../../i18n";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { NO_WORKER_FILTERS, workerRepositories, type WorkerFilters } from "../../lib/worker-groups";
@@ -15,7 +17,10 @@ import { BotRepoAdder } from "./BotRepoAdder";
 import { CloudRepoAddRow } from "./CloudRepoSources";
 import { useBotRepoAdd } from "./BotRepoSetup";
 import { BotSessionList, matchingBotSessions } from "./BotSessionList";
+import { followUpCondition, followUpTimeText, isReminder } from "./OrchestratorFollowUpLine";
 import { BOT_PANEL_LIST_LIMIT, ShowMoreRow } from "./ShowMoreRow";
+import { BotSubagentList } from "./BotSubagentList";
+import type { SubagentEntry } from "../chat/subagent-team";
 import { type BotView, useBotOps } from "./bot-ops";
 
 function Section({ id, title, detail, action, hideTitle, children }: { id?: string; title: string; detail?: string; action?: ReactNode; hideTitle?: boolean; children: ReactNode }) {
@@ -216,15 +221,93 @@ function RoutinesSection() {
 	);
 }
 
+/** The reminders and watches section, which Manage under a chat reply scrolls to. */
+export const BOT_PANEL_FOLLOW_UPS_ID = "bot-panel-follow-ups";
+
+function followUpKindKey(f: OrchestratorFollowUp): MessageKey {
+	if (isReminder(f)) return "followUps.kind.reminder";
+	return f.target === "pr" ? "followUps.kind.prWatch" : "followUps.kind.watch";
+}
+
+/** The reminders and watches a project orchestrator set up, once it has any, each with its remove. */
+function FollowUpsSection() {
+	const { t, i18n } = useTranslation();
+	const { followUps, prSessions, sessions } = useBotOps();
+	const [expanded, setExpanded] = useState(false);
+	const open = followUps?.data?.filter((f) => f.status === "open") ?? [];
+	const unread = Boolean(followUps?.failed && !followUps.data);
+	if (!followUps || (open.length === 0 && !unread)) return null;
+	const nameOf = (f: OrchestratorFollowUp) => {
+		if (isReminder(f)) return f.instruction;
+		if (f.target === "pr") return f.pr ?? "";
+		if (f.target === "user") return t("followUps.you");
+		return (prSessions ?? sessions.data)?.find((session) => session.id === f.workerSessionId)?.title || t("followUps.aWorker");
+	};
+	const whenOf = (f: OrchestratorFollowUp) => {
+		const time = f.dueAt ? followUpTimeText(f.dueAt, i18n.language) : "";
+		if (isReminder(f)) return time;
+		const condition = followUpCondition(f, t);
+		return time ? t("followUps.until", { condition, time }) : condition;
+	};
+	return (
+		<Section id={BOT_PANEL_FOLLOW_UPS_ID} title={t("followUps.panel.title")}>
+			{unread ? (
+				<div role="alert" className="flex items-center gap-2 text-sm text-error">
+					<span className="min-w-0">{t("followUps.panel.loadFailed")}</span>
+					<Button type="button" variant="ghost" size="xs" onClick={() => void followUps.refetch()}>{t("notify.retry")}</Button>
+				</div>
+			) : (
+				<ul className={cn(CARD, "flex flex-col divide-y divide-border")} aria-label={t("followUps.panel.title")}>
+					{(expanded ? open : open.slice(0, BOT_PANEL_LIST_LIMIT)).map((f) => {
+						const Icon = isReminder(f) ? Clock : Eye;
+						const name = nameOf(f);
+						const detail = [t(followUpKindKey(f)), whenOf(f)].filter(Boolean).join(" · ");
+						return (
+							<li key={f.id} data-follow-up-row={f.id} className="flex min-w-0 items-center gap-3 px-3 py-2.5" title={[...new Set([name, detail, f.instruction])].join("\n")}>
+								<span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+									<Icon className="size-icon-sm" />
+								</span>
+								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+									<span className="truncate text-sm font-medium text-foreground">{name}</span>
+									<span className="truncate text-xs text-muted-foreground">{detail}</span>
+									{followUps.cancelErrors.has(f.id) ? <span role="alert" className="text-xs text-error wrap-anywhere">{apiErrorMessage(followUps.cancelErrors.get(f.id), t("followUps.panel.removeFailed"))}</span> : null}
+								</span>
+								{followUps.cancel ? (
+									<Button
+										type="button"
+										variant="destructive-ghost"
+										size="icon-xs"
+										aria-label={t("followUps.panel.remove", { what: name })}
+										title={t("followUps.panel.removeShort")}
+										loading={followUps.canceling.includes(f.id)}
+										onClick={() => followUps.cancel?.(f.id)}
+									>
+										<Trash2 className="size-icon-sm" />
+									</Button>
+								) : null}
+							</li>
+						);
+					})}
+					{open.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((shown) => !shown)} /> : null}
+				</ul>
+			)}
+		</Section>
+	);
+}
+
 /**
  * A bot's details, in the same right rail as a session's: its look and name
  * at the top, with no character name under it (the look opens the character
  * and colour picker, which names it), then the
- * sessions it started and its repos, each in a rounded box. The workers' PR
+ * sessions and subagents it started, its routines, its reminders and watches, and its repos,
+ * each in a rounded box. The workers' PR
  * settings are in bot settings. Every field saves as it changes.
  */
-export function BotPanel({ bot, className, open = true }: {
+export function BotPanel({ bot, className, open = true, subagents, onOpenSubagent }: {
 	bot: BotView;
+	/** The subagents its chat started; each row opens one in a tab. */
+	subagents?: readonly SubagentEntry[];
+	onOpenSubagent?: (id: string) => void;
 	className?: string;
 	/** The panel stays mounted while closed; closing it drops the Sessions filter. */
 	open?: boolean;
@@ -253,7 +336,6 @@ export function BotPanel({ bot, className, open = true }: {
 				/>
 				<NameField bot={bot} />
 			</div>
-			<RoutinesSection />
 			{/* Only once the bot has sessions, or to say they couldn't be read. */}
 			{sessions.data?.length || sessions.failed ? (
 				<Section
@@ -273,6 +355,13 @@ export function BotPanel({ bot, className, open = true }: {
 					<BotSessionList filters={filters} onFilters={setFilters} />
 				</Section>
 			) : null}
+			{subagents?.length && onOpenSubagent ? (
+				<Section id="bot-panel-subagents" title={t("inspector.subagents")}>
+					<BotSubagentList subagents={subagents} onOpen={onOpenSubagent} />
+				</Section>
+			) : null}
+			<RoutinesSection />
+			<FollowUpsSection />
 			{ops.readOnly ? null : <BotReposSection bot={bot} capped />}
 		</div>
 	);

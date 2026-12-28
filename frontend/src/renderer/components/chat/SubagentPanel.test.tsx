@@ -14,7 +14,8 @@ import { ChatHostId, liveTaskLabel } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { SubagentPanel } from "./SubagentPanel";
-import { partitionSubagentSteps, unloadedSubagents, withSpawnedSessions, type SubagentRef, type SubagentSession } from "./subagent-team";
+import { SubagentTranscript } from "./SubagentTranscript";
+import { partitionSubagentSteps, readSubagent, unloadedSubagents, withSpawnedSessions, type SubagentRef, type SubagentSession } from "./subagent-team";
 import { toSnapshot } from "./CloudSessionChatSurface";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { cloudSubagentSession, useCloudSubagents, type CloudSubagentClient } from "../../hooks/useCloudSubagents";
@@ -70,6 +71,33 @@ function panel(props: Partial<Parameters<typeof SubagentPanel>[0]> = {}) {
 }
 
 describe("SubagentPanel", () => {
+	it("shows a matching final child message only in its visible report", () => {
+		const start = launch("answer", "Read the file");
+		const intro = message("intro", "tool-answer", "I'll run cat hello.txt now.");
+		const answer = message("answer", "tool-answer", "  It printed hello.  ");
+		const report = handback("report", "tool-answer", "  It printed hello.  ");
+		const finished = readSubagent(start, [intro, answer, report], false);
+		const different = message("different", "tool-answer", "The command finished.");
+		const grandchild = { ...different, detail: { ...different.detail, nestedChild: true } };
+		const cases = [
+			{ agent: finished, copies: 1, report: true },
+			{ agent: readSubagent(start, [intro, answer, report, grandchild], false), copies: 1, report: true },
+			{ agent: readSubagent(start, [intro, answer, different, report], false), copies: 2, report: true },
+			{ agent: readSubagent(start, [intro, answer, report, command("again", "tool-answer", "pwd", "running")], true), copies: 1, report: false },
+			{ agent: readSubagent(start, [intro, answer], false), copies: 1, report: false },
+			{ agent: readSubagent({ ...start, status: "failed" }, [intro, answer], false), copies: 1, report: false },
+			{ agent: readSubagent(start, [intro, answer, { ...report, status: "failed" }], false), copies: 2, report: false },
+			{ agent: { ...finished, report: undefined }, copies: 1, report: false },
+		];
+		for (const entry of cases) {
+			const view = render(<SubagentTranscript agent={entry.agent} disclosureKey="report-dedup" />);
+			expect(screen.getAllByText("It printed hello.")).toHaveLength(entry.copies);
+			expect(screen.getByText("I'll run cat hello.txt now.")).toBeInTheDocument();
+			expect(Boolean(screen.queryByText("Report"))).toBe(entry.report);
+			view.unmount();
+		}
+	});
+
 	it("lists working children first, then finished ones, the newest at the top of each", () => {
 		panel();
 
@@ -151,7 +179,7 @@ describe("SubagentPanel", () => {
 
 	it("shows one child's whole conversation, read-only, under a header that leads back", async () => {
 		const user = userEvent.setup();
-		// The catalog's default is not named: the composer reads "Choose a model".
+		// The catalog's default is not named: this launch asked for no model.
 		const { onBack } = panel({ openId: "a", models: [{ id: "opus", displayName: "Opus", default: true }] });
 
 		expect(screen.getByRole("heading", { name: "Audit: info pages" })).toBeInTheDocument();
@@ -172,12 +200,33 @@ describe("SubagentPanel", () => {
 		expect(composer.getByText(/Read-only: a subagent works on its own/)).toBeInTheDocument();
 		expect(composer.getByRole("button", { name: "Attach a file" })).toBeDisabled();
 		expect(composer.getByRole("button", { name: "Send message" })).toBeDisabled();
-		expect(composer.getByText("Choose a model")).toBeInTheDocument();
+		expect(composer.queryByText("Choose a model")).not.toBeInTheDocument();
 		expect(composer.queryByText("Opus")).not.toBeInTheDocument();
 		for (const button of composer.getAllByRole("button")) expect(button).toBeDisabled();
 
 		await user.click(screen.getByRole("button", { name: "All subagents" }));
 		expect(onBack).toHaveBeenCalled();
+	});
+
+	it("names the model a read-only child was launched with, as text with no picker", () => {
+		const base = launch("s", "Audit: search");
+		const onSonnet: SubagentRef = {
+			launch: { ...base, detail: { ...base.detail, input: { ...(base.detail?.input as object), model: "sonnet" } } },
+			steps: [],
+			live: true,
+		};
+		panel({
+			subagents: [onSonnet],
+			openId: "s",
+			models: [
+				{ id: "claude-opus-5-6", displayName: "Claude Opus 5.6", default: true },
+				{ id: "claude-sonnet-5-6", displayName: "Claude Sonnet 5.6", default: false },
+				{ id: "sonnet", displayName: "Sonnet 4.6", default: false },
+			],
+		});
+		const composer = within(screen.getByTestId("subagent-read-only-composer"));
+		expect(composer.getByTestId("subagent-read-only-model")).toHaveTextContent(/^Model\s*Sonnet$/);
+		expect(composer.queryByRole("button", { name: /model/i })).not.toBeInTheDocument();
 	});
 
 	it("ends a working child's conversation with the live row naming the step it is on", () => {

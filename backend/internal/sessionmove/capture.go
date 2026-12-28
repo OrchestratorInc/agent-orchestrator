@@ -138,19 +138,9 @@ func CaptureWorktree(ctx context.Context, opts CaptureOptions) (Capture, error) 
 		return c, nil
 	}
 
-	// The fixed message and the base's date make the commit repeatable: a retry after a push that
-	// origin took but this side could not confirm pushes the same commit again.
-	date, err := gitLine(ctx, wt, "show", "-s", "--format=%cd", "--date=raw", base)
-	if err != nil {
+	if c.Commit, err = commitWIP(ctx, wt, tree, base); err != nil {
 		return Capture{}, err
 	}
-	commitEnv := append(identityEnv(ctx, wt), "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
-	commit, err := runGit(ctx, wt, commitEnv, nil, "commit-tree", "-p", base,
-		"-m", WIPCommitSubject, tree)
-	if err != nil {
-		return Capture{}, err
-	}
-	c.Commit = strings.TrimSpace(commit)
 	if c.Changes, err = changes(ctx, wt, base, c.Commit); err != nil {
 		return Capture{}, err
 	}
@@ -158,6 +148,62 @@ func CaptureWorktree(ctx context.Context, opts CaptureOptions) (Capture, error) 
 		c.Changes[i].Untracked = c.Changes[i].Status == 'A' && untracked[c.Changes[i].Path]
 	}
 	return c, nil
+}
+
+// commitWIP commits tree on top of parents. The fixed message and the first parent's date make the
+// commit repeatable: a retry after a push that origin took but this side could not confirm pushes the
+// same commit again.
+func commitWIP(ctx context.Context, wt, tree string, parents ...string) (string, error) {
+	date, err := gitLine(ctx, wt, "show", "-s", "--format=%cd", "--date=raw", parents[0])
+	if err != nil {
+		return "", err
+	}
+	args := []string{"commit-tree", "-m", WIPCommitSubject}
+	for _, parent := range parents {
+		args = append(args, "-p", parent)
+	}
+	env := append(identityEnv(ctx, wt), "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+	commit, err := runGit(ctx, wt, env, nil, append(args, tree)...)
+	return strings.TrimSpace(commit), err
+}
+
+// CaptureForPush is CaptureWorktree for a push to origin's branch. When an
+// earlier move from here pushed the worktree's work and then ended, origin is
+// ahead of the branch here by that work alone; the commit then follows it, so
+// that origin takes the work as it is now.
+func CaptureForPush(ctx context.Context, opts CaptureOptions) (Capture, error) {
+	c, err := CaptureWorktree(ctx, opts)
+	if err != nil || c.Branch == "" {
+		return c, err
+	}
+	wt := opts.Worktree
+	pushed, ok := resolveRef(ctx, wt, pushedRef(c.Branch))
+	if !ok {
+		return c, ctx.Err()
+	}
+	remote, err := originTip(ctx, wt, c.Branch)
+	if err != nil {
+		return Capture{}, err
+	}
+	if remote == "" || contains(ctx, wt, c.Tip(), remote) || !contains(ctx, wt, pushed, remote) {
+		return c, ctx.Err()
+	}
+	tree, err := gitLine(ctx, wt, "rev-parse", c.Tip()+"^{tree}")
+	if err != nil {
+		return Capture{}, err
+	}
+	if on, err := gitLine(ctx, wt, "rev-parse", remote+"^{tree}", remote+"^1"); err == nil && on == tree+"\n"+c.Base {
+		c.Commit = remote
+		return c, nil
+	}
+	c.Commit, err = commitWIP(ctx, wt, tree, c.Base, remote)
+	return c, err
+}
+
+// contains reports whether commit's history has ancestor, a commit that may be missing here.
+func contains(ctx context.Context, wt, commit, ancestor string) bool {
+	_, err := runGit(ctx, wt, nil, nil, "merge-base", "--is-ancestor", ancestor, commit)
+	return err == nil
 }
 
 // secretEnvPathspecs select the files IsSecretEnvFileName may name, at any depth.

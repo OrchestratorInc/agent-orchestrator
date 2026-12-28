@@ -4,22 +4,24 @@ import type { CloudClientEvent, CloudOrganization } from "./types";
 
 export const QUEUED_STEER_FEATURE = "queued-steer";
 export const QUEUED_DELETE_FEATURE = "queued-delete";
+export const TURN_RETRY_FEATURE = "turn-retry";
+export const TURN_CONTINUE_FEATURE = "turn-continue";
 
 // The control plane expires an unanswered steer after 45 s, but a worker gone silent never records it.
 export const QUEUED_STEER_STALE_MS = 90_000;
 
-/** A session shared from someone else's organization runs on an offering this person can't read, so it offers neither. */
+/** A session shared from someone else's organization runs on an offering this person can't read, so it offers none of these. */
 export function queuedMessageActions(input: {
 	shared: boolean;
 	orgId: string | undefined;
 	activeOrg: Pick<CloudOrganization, "id" | "offering"> | null | undefined;
 	organizations: ReadonlyArray<Pick<CloudOrganization, "id" | "offering">> | undefined;
 	canWrite: boolean;
-}): { steer: boolean; delete: boolean } {
-	if (input.shared || !input.orgId || !input.canWrite) return { steer: false, delete: false };
+}): { steer: boolean; delete: boolean; retry: boolean; continue: boolean } {
+	if (input.shared || !input.orgId || !input.canWrite) return { steer: false, delete: false, retry: false, continue: false };
 	const org = input.orgId === input.activeOrg?.id ? input.activeOrg : input.organizations?.find((item) => item.id === input.orgId);
 	const features = org?.offering?.features ?? [];
-	return { steer: features.includes(QUEUED_STEER_FEATURE), delete: features.includes(QUEUED_DELETE_FEATURE) };
+	return { steer: features.includes(QUEUED_STEER_FEATURE), delete: features.includes(QUEUED_DELETE_FEATURE), retry: features.includes(TURN_RETRY_FEATURE), continue: features.includes(TURN_CONTINUE_FEATURE) };
 }
 
 type Payload = Record<string, unknown>;

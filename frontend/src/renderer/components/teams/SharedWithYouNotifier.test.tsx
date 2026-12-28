@@ -200,7 +200,7 @@ describe("workspaceShareOf", () => {
 });
 
 describe("SessionAccessTag", () => {
-	const SHARED_LIST = ["cloud-shared-workspaces", "https://cp.test"];
+	const SHARED_LIST = KEY;
 	let queryClient: QueryClient;
 	const tag = (session: Parameters<typeof SessionAccessTag>[0]["session"]) => (
 		<QueryClientProvider client={queryClient}><SessionAccessTag session={session} /></QueryClientProvider>

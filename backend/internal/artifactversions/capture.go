@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,7 @@ type versionStore interface {
 	CountSessionArtifactVersionsBySHA(ctx context.Context, id domain.SessionID, sha string) (int64, error)
 	ClearSessionArtifacts(ctx context.Context, id domain.SessionID) error
 	DeleteSessionArtifactWithVersions(ctx context.Context, id domain.SessionID, path string) ([]string, error)
+	DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, expected map[string]domain.SessionArtifactRecord, replaced func(domain.SessionArtifactRecord) bool) ([]string, error)
 	ListSessionArtifacts(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactRecord, error)
 	ApplySessionArtifactChanges(ctx context.Context, id domain.SessionID, changes domain.SessionArtifactChanges) error
 }
@@ -210,7 +212,7 @@ const maxScans = 3
 // scan lists the session's artifact files as Track does, before a version is
 // saved: saving a renamed file at its new path first would start a new artifact
 // there, and the file would lose its ID, registration and history. So a scan
-// that cannot finish is ErrScanFailed here. The caller holds mu.
+// that cannot finish is ErrScanFailed here.
 func (c *Capturer) scan(ctx context.Context, sess domain.SessionRecord) ([]domain.SessionArtifactFile, error) {
 	for attempt := 1; ; attempt++ {
 		rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
@@ -226,6 +228,13 @@ func (c *Capturer) scan(ctx context.Context, sess domain.SessionRecord) ([]domai
 		}
 		return files, nil
 	}
+}
+
+// Scan brings the session's artifact rows up to date with its files, for a
+// caller that must not act on rows that miss a rename.
+func (c *Capturer) Scan(ctx context.Context, sess domain.SessionRecord) error {
+	_, err := c.scan(ctx, sess)
+	return err
 }
 
 // scanAll is scan for a caller that then saves each file on its own.
@@ -244,6 +253,7 @@ func (c *Capturer) track(ctx context.Context, sess domain.SessionRecord, rows []
 		return nil, err
 	}
 	changes := observation.Changes(rows, c.now().UTC(), uuid.NewString)
+	keepUnconfirmedFiles(ctx, dir, &changes)
 	if changes.Empty() {
 		return observation.Apply(rows), nil
 	}
@@ -254,6 +264,20 @@ func (c *Capturer) track(ctx context.Context, sess domain.SessionRecord, rows []
 		rows = updated
 	}
 	return observation.Apply(rows), nil
+}
+
+// keepUnconfirmedFiles leaves gone files' rows as they are while a folder in
+// dir cannot be read: a file moved there must still match its artifact later.
+func keepUnconfirmedFiles(ctx context.Context, dir string, changes *domain.SessionArtifactChanges) {
+	cleared := func(update domain.SessionArtifactFileUpdate) bool { return update.File == domain.FileIdentity{} }
+	if len(changes.Forget) == 0 && !slices.ContainsFunc(changes.SetFile, cleared) {
+		return
+	}
+	if sessionartifacts.CheckReadable(ctx, dir) == nil {
+		return
+	}
+	changes.Forget = nil
+	changes.SetFile = slices.DeleteFunc(changes.SetFile, cleared)
 }
 
 // capture snapshots one file and returns the sha256 of the content it read. It
