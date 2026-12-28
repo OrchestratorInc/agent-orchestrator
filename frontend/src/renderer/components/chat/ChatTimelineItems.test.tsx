@@ -1337,9 +1337,11 @@ describe("MCP tool rows", () => {
 			{ type: "image", uri: "file:///input.png", mimeType: "image/png", bytes: 1087 },
 			{ type: "image", mimeType: "image/png", data: "/api/images/42?size=small" },
 			{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
+			{ type: "image", mimeType: "image/png", data: "assets/chart" },
 			{ type: "image", mimeType: "image/png", data: "screenshots/chart.png" },
 		];
-		const structuredContent = { preview: { type: "image", mimeType: "image/png", data, source }, asset, references };
+		const deep = JSON.parse("[".repeat(510) + "0" + "]".repeat(510));
+		const structuredContent = { preview: { type: "image", mimeType: "image/png", data, source }, asset, references, deep };
 		const mirror = { type: "text", text: JSON.stringify(structuredContent) };
 		const result = { structuredContent, content: [mirror, { type: "content", content: mirror }, { type: "text", text: "Summary" }] };
 		const { container } = render(
@@ -1349,18 +1351,22 @@ describe("MCP tool rows", () => {
 		expect(screen.getByRole("img")).toHaveAttribute("src", `data:image/png;base64,${data}`);
 		expect(container.textContent).not.toContain(data);
 		const kept = JSON.parse(container.querySelector("pre code")!.textContent!);
-		expect(kept.structuredContent).toEqual({ preview: { source }, asset, references });
-		expect(JSON.parse(kept.content[0].text)).toEqual(kept.structuredContent);
-		expect(JSON.parse(kept.content[1].content.text)).toEqual(kept.structuredContent);
+		expect(JSON.stringify(kept.structuredContent)).toBe(JSON.stringify({ preview: { source }, asset, references, deep }));
+		expect(kept.content[0].text).toBe(JSON.stringify(kept.structuredContent));
+		expect(kept.content[1].content.text).toBe(JSON.stringify(kept.structuredContent));
 		expect(kept.content[2]).toEqual({ type: "text", text: "Summary" });
 	});
 
 	it("keeps deeply nested results bounded and unsupported image bytes out of the result", () => {
 		const tiff = btoa("II\x2a\x00" + "\x00".repeat(119));
 		const svg = btoa("<svg></svg>");
-		const deep = JSON.parse("[".repeat(1500) + "0" + "]".repeat(1500));
+		const deep = JSON.parse("[".repeat(1500) + '"retained"' + "]".repeat(1500));
 		const result = {
-			content: [{ type: "image", mimeType: "image/svg+xml", data: svg }, { type: "image", mimeType: "image/png", data: "/api/images/1234" }],
+			content: [
+				{ type: "image", mimeType: "image/svg+xml", data: svg },
+				{ type: "image", mimeType: "image/png", data: "/wAAAA==" },
+				{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
+			],
 			structuredContent: { deep, preview: { type: "image", mimeType: "image/tiff", data: tiff } },
 		};
 		const { container } = render(
@@ -1371,6 +1377,8 @@ describe("MCP tool rows", () => {
 		expect(screen.getByText("image/tiff (123 B)")).toBeInTheDocument();
 		expect(screen.getByText("image/svg+xml (11 B)")).toBeInTheDocument();
 		expect(container.textContent).toContain("/api/images/1234");
+		expect(container.textContent).toContain("retained");
+		expect(container.textContent).not.toContain("/wAAAA==");
 		expect(container.textContent).not.toContain(tiff);
 		expect(container.textContent).not.toContain(svg);
 	});

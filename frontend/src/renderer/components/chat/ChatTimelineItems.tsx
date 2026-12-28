@@ -19,7 +19,7 @@ import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
-import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { getI18n, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
@@ -4642,7 +4642,6 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	);
 }
 
-const MAX_TOOL_CONTENT_DEPTH = 64;
 const TOOL_RASTER_MIME = /^image\/(?:png|apng|jpe?g|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon)$/i;
 
 function inlineToolImageData(raw: unknown, structured: boolean) {
@@ -4657,27 +4656,47 @@ function inlineToolImageData(raw: unknown, structured: boolean) {
 	const avif = /^ftypavi[fs]/.test(header.slice(4));
 	const previewable = raster || webp || avif;
 	if (!prefix && !previewable) {
-		if (/^(?:[a-z][a-z0-9+.-]*:|[./~\\])/i.test(data) || /\.[a-z0-9]+(?:[?#].*)?$/i.test(data)) return undefined;
-		if (structured && !valid) return undefined;
+		const reference = /^(?:[a-z][a-z0-9+.-]*:|[.~\\])/i.test(data) || /\.[a-z0-9]+(?:[?#].*)?$/i.test(data);
+		const path = !padding && /^[\w-]*(?:\/[\w-]+)+$/.test(data);
+		if (reference || path || (structured && !valid)) return undefined;
 	}
 	const bytes = data ? Math.max(0, Math.floor(data.length * 3 / 4) - padding) : undefined;
 	return { mime: prefix?.[1], data: previewable ? data : undefined, bytes };
 }
 
+// Some MCP tools echo structuredContent as JSON text. Match the entire value
+// regardless of key order so unrelated text stays untouched.
+function sameToolJson(left: unknown, right: unknown): boolean {
+	const pairs: [unknown, unknown][] = [[left, right]];
+	while (pairs.length) {
+		const [a, b] = pairs.pop()!;
+		if (a === b) continue;
+		if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+		if (Object.keys(a).length !== Object.keys(b).length) return false;
+		for (const [key, value] of Object.entries(a)) {
+			if (!Object.hasOwn(b, key)) return false;
+			pairs.push([value, (b as Record<string, unknown>)[key]]);
+		}
+	}
+	return true;
+}
+
 function splitToolImages(value: unknown) {
 	const images: { src?: string; mime?: string; bytes?: number }[] = [];
 
-	function withoutImages(block: unknown, structuredResult = false, depth = 0): unknown {
-		if (!block || typeof block !== "object") return block;
-		if (depth >= MAX_TOOL_CONTENT_DEPTH) return "…";
+	const sanitized = new WeakMap<object, unknown>();
+	const retained = (block: unknown) => block && typeof block === "object" && sanitized.has(block) ? sanitized.get(block) : block;
+
+	function withoutImages(block: object, structuredResult: boolean): unknown {
 		if (Array.isArray(block)) {
-			const items = block.map((item) => withoutImages(item, structuredResult, depth + 1));
+			const items = block.map(retained);
 			if (items.every((item, index) => item === block[index])) return block;
 			const kept = items.filter((item) => item !== undefined);
 			return kept.length ? kept : undefined;
 		}
 		const record = block as Record<string, unknown>;
-		const source = record.source && typeof record.source === "object" ? record.source as Record<string, unknown> : undefined;
+		const sourceValue = retained(record.source);
+		const source = sourceValue && typeof sourceValue === "object" ? sourceValue as Record<string, unknown> : undefined;
 		const hasImageMime = typeof source?.media_type === "string" && /^image\//i.test(source.media_type);
 		const sourceData = hasImageMime ? inlineToolImageData(source.data, structuredResult) : undefined;
 		const directData = record.type === "image" ? inlineToolImageData(record.data, structuredResult) : undefined;
@@ -4710,8 +4729,7 @@ function splitToolImages(value: unknown) {
 		}
 		for (const [key, child] of Object.entries(rest ?? record)) {
 			if (!child || typeof child !== "object") continue;
-			const toolContent = key === "content" || key === "output" || (record.type === "resource" && key === "resource");
-			const kept = withoutImages(child, structuredResult || !toolContent, depth + 1);
+			const kept = retained(child);
 			if (child === kept) continue;
 			rest ??= { ...record };
 			if (kept === undefined) delete rest[key];
@@ -4720,14 +4738,14 @@ function splitToolImages(value: unknown) {
 		if (!rest) return record;
 		const structured = record.structuredContent;
 		if (structured && rest.structuredContent !== structured && Array.isArray(rest.content)) {
-			const sanitized = rest.structuredContent;
+			const cleaned = rest.structuredContent;
 			rest.content = rest.content.map((item) => {
 				const block = item?.type === "content" ? item.content : item;
 				if (block?.type !== "text" || typeof block.text !== "string") return item;
 				const text = block.text.trim();
 				const parsed = leadingJsonObject(text);
-				if (!parsed || parsed.end !== text.length || replaceEqualDeep(structured, parsed.value) !== structured) return item;
-				const replacement = { ...block, text: JSON.stringify(sanitized ?? {}) };
+				if (!parsed || parsed.end !== text.length || !sameToolJson(structured, parsed.value)) return item;
+				const replacement = { ...block, text: JSON.stringify(cleaned ?? {}) };
 				return block === item ? replacement : { ...item, content: replacement };
 			});
 		}
@@ -4736,8 +4754,26 @@ function splitToolImages(value: unknown) {
 		return rest;
 	}
 
-	const kept = withoutImages(value);
-	return { images, kept };
+	// Visit children first without recursing on tool-supplied nesting. Reuse
+	// unchanged branches and build the sanitized result on the way back up.
+	const pending = [{ block: value, structured: false, visited: false }];
+	while (pending.length) {
+		const { block, structured, visited } = pending.pop()!;
+		if (!block || typeof block !== "object") continue;
+		if (visited) {
+			sanitized.set(block, withoutImages(block, structured));
+			continue;
+		}
+		pending.push({ block, structured, visited: true });
+		const entries = Object.entries(block).reverse();
+		for (const [key, child] of entries) {
+			if (!child || typeof child !== "object") continue;
+			const content = Array.isArray(block) || key === "content" || key === "output"
+				|| (key === "resource" && "type" in block && block.type === "resource");
+			pending.push({ block: child, structured: structured || !content, visited: false });
+		}
+	}
+	return { images, kept: retained(value) };
 }
 
 function ToolContent({ value, result = false }: { value: unknown; result?: boolean }) {
