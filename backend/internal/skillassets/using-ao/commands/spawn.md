@@ -10,6 +10,11 @@ To wait for a session you spawned, run `ao session wait <id>` once, not a loop o
 `ao session get`. In a chat whose shell cannot reach the daemon, use the
 `session_wait` tool.
 
+Use `ao spawn --name Check --prompt "Check these" --attach screen.png --attach notes.txt`.
+To forward a file from this chat, give its `.ao/attachments/…` path.
+Repeat `--attach` for up to eight files. Retry the same files and text with
+the same `--client-message-id` if delivery is uncertain.
+
 ## Syntax
 
 ```
