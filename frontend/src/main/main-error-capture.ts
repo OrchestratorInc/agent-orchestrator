@@ -1,3 +1,4 @@
+import { isSafeMainErrorRoute } from "./cloud-cp-routes";
 import type { DaemonFailureCode, DaemonStatus } from "../shared/daemon-status";
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 
@@ -40,7 +41,6 @@ export type MainErrorCapture = {
 const CATEGORIES = new Set<string>(MAIN_ERROR_CATEGORIES);
 const REASONS = new Set<string>(MAIN_ERROR_REASONS);
 const SAFE_DETAIL = /^(?:signal:SIG[A-Z0-9]{1,10}|code:-?\d{1,10}(?::[a-z_]{1,32})?|channel:[a-z][A-Za-z0-9:_-]{0,63}|kind:[a-z-]{1,24})$/;
-const SAFE_ROUTE = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE) \/[A-Za-z0-9_\-\/{}:.]{1,110}$/;
 const MAX_OPEN_REQUESTS = 1_000_000;
 const PENDING_LIMIT = 20;
 
@@ -61,10 +61,6 @@ const budgets = new Map<string, { minute: number; minuteCount: number; dayCount:
 
 export function isSafeMainErrorDetail(value: unknown): value is string {
 	return typeof value === "string" && SAFE_DETAIL.test(value);
-}
-
-export function isSafeMainErrorRoute(value: unknown): value is string {
-	return typeof value === "string" && SAFE_ROUTE.test(value);
 }
 
 export function isSafeOpenRequests(value: unknown): value is number {

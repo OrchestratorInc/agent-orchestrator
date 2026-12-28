@@ -148,6 +148,28 @@ describe("cloudCpFetch", () => {
 		}
 	});
 
+	it("tracks unsignalled reads for page teardown and preserves Request inputs", async () => {
+		const before = window.ao;
+		const request = vi.fn(async () => ({ status: 200, headers: {}, body: "{}" }));
+		const cancelRequest = vi.fn();
+		window.ao = { ...before!, cloudCp: { ...before!.cloudCp, request, cancelRequest } };
+		try {
+			const url = "https://cp.test/mount/api/cloud/v1/orgs/o/sessions";
+			await cloudCpFetch(url, { method: "HEAD" });
+			const controller = new AbortController();
+			await cloudCpFetch(new Request(url, { method: "POST", body: "once", headers: { "Idempotency-Key": "key" }, signal: controller.signal }));
+			controller.abort();
+			expect(request).toHaveBeenNthCalledWith(1, expect.objectContaining({ method: "HEAD", requestId: expect.any(String) }));
+			expect(request).toHaveBeenNthCalledWith(2, expect.objectContaining({
+				baseUrl: "https://cp.test/mount", path: "/api/cloud/v1/orgs/o/sessions", method: "POST", body: "once",
+				headers: expect.objectContaining({ "idempotency-key": "key" }), requestId: expect.any(String),
+			}));
+			expect(cancelRequest).not.toHaveBeenCalled();
+		} finally {
+			window.ao = before;
+		}
+	});
+
 	it("sends nothing for a caller already aborted", async () => {
 		const w = window as unknown as { ao?: { cloudCp?: { request: () => Promise<never> } } };
 		const before = w.ao;

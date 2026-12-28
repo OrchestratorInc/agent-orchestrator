@@ -237,7 +237,7 @@ describe("Electron main Sentry configuration", () => {
 		expect(tagged?.fingerprint).toEqual(baseline?.fingerprint);
 		expect(tagged?.message).toBe(baseline?.message);
 
-		transport.captureMain?.({ category: "ipc", reason: "handler", detail: "channel:cloudCp:request", error, route: "GET /api/cloud/v1/orgs?secret=1", openRequests: -5 });
+		transport.captureMain?.({ category: "ipc", reason: "handler", detail: "channel:cloudCp:request", error, route: "GET /api/cloud/v1/orgs/:id/teams/team-private", openRequests: -5 });
 		const dropped = beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
 		expect(dropped?.tags?.route).toBeUndefined();
 		expect(dropped?.tags?.open_requests).toBeUndefined();

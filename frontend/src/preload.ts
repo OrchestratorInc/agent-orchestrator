@@ -303,7 +303,7 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 }
 
 // Control-plane requests this page has running, by requestId.
-const requestsInFlight = new Set<string>();
+const requestsInFlight = new Map<string, Promise<CloudCpProxyResponse>>();
 
 // Binary control-plane requests this page has running, by requestId.
 const binaryRequestsInFlight = new Set<string>();
@@ -1375,9 +1375,10 @@ const api = {
 	cloudCp: {
 		request: (init: CloudCpProxyRequestInit) => {
 			const { requestId } = init;
-			if (requestId) requestsInFlight.add(requestId);
-			return (ipcRenderer.invoke("cloudCp:request", init) as Promise<CloudCpProxyResponse>).finally(() => {
-				if (requestId) requestsInFlight.delete(requestId);
+			const pending = ipcRenderer.invoke("cloudCp:request", init) as Promise<CloudCpProxyResponse>;
+			if (requestId) requestsInFlight.set(requestId, pending);
+			return pending.finally(() => {
+				if (requestId && requestsInFlight.get(requestId) === pending) requestsInFlight.delete(requestId);
 			});
 		},
 		cancelRequest: (requestId: string) => {
@@ -1426,7 +1427,7 @@ const api = {
 // A reload or navigation abandons the page that asked: its uploads and
 // downloads are cancelled rather than left running in main for no one.
 window.addEventListener("pagehide", () => {
-	for (const requestId of requestsInFlight) ipcRenderer.send("cloudCp:cancelRequest", requestId);
+	for (const requestId of requestsInFlight.keys()) ipcRenderer.send("cloudCp:cancelRequest", requestId);
 	requestsInFlight.clear();
 	for (const requestId of binaryRequestsInFlight) ipcRenderer.send("cloudCp:cancelBinary", requestId);
 	binaryRequestsInFlight.clear();

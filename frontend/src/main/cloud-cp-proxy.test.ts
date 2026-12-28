@@ -390,6 +390,8 @@ describe("requests on the connection that may send one twice", () => {
 	it.each([
 		{ ...base, path: `${org}/sessions/s/messages` },
 		{ ...base, path: `${org}/automations/a/runs`, headers: keyed },
+		{ ...base, path: `${org}/other/messages`, headers: keyed },
+		{ ...base, path: `${org}/sessions`, headers: { "idempotency-key": " " } },
 	])("never carries $path with headers $headers", async (init) => {
 		const { fetchImpl, repeatableFetchImpl, proxy } = transports();
 		await proxy.request(init);
@@ -440,8 +442,53 @@ describe("requests on the connection that may send one twice", () => {
 				route: "GET /api/cloud/v1/orgs/:id/sessions/:id",
 				openRequests: 2,
 			});
+			await proxy.request({ ...base, method: "GET", path: `${org}/teams/team-private?secret=s` });
+			await proxy.request({ ...base, method: "GET", path: `${org}/unknown/private-name` });
+			expect(captured[1]).toMatchObject({ route: "GET /api/cloud/v1/orgs/:id/teams/:id", openRequests: 1 });
+			expect(captured[2]).not.toHaveProperty("route");
 		} finally {
 			resetMainErrorCaptureForTests();
+		}
+	});
+
+	it("does not send a cancelled write after a credential refresh", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		let finish!: (token: string) => void;
+		tokenMock.mockReturnValueOnce(new Promise<string>((resolve) => { finish = resolve; }));
+		const { proxy, fetchImpl } = transports();
+		const sender = { id: 1, once: () => undefined };
+		const pending = proxy.request({ ...base, requestId: "refresh" }, undefined, sender);
+		await vi.waitFor(() => expect(tokenMock).toHaveBeenCalled());
+		proxy.cancelRequest(sender, "refresh");
+		finish("token-1");
+		await expect(pending).rejects.toBeInstanceOf(ExpectedIpcError);
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	it("keeps the original deadline and key through a refused write and never replays a body failure", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const deadline = new AbortController();
+		const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+		try {
+			const writes: string[] = [];
+			const repeatableFetchImpl = vi.fn(async () => { throw new Error("net::ERR_INSUFFICIENT_RESOURCES"); });
+			const fetchImpl = async (_url: RequestInfo | URL, init?: RequestInit) => {
+				writes.push(new Headers(init?.headers).get("Idempotency-Key") + ":" + String(init?.body));
+				return new Response(new ReadableStream({
+					start(controller) {
+						init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+					},
+				}));
+			};
+			const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+			const pending = proxy.request({ ...base, path: `${org}/sessions/s/messages`, headers: keyed, body: "once" });
+			await vi.waitFor(() => expect(writes).toHaveLength(1));
+			expect(timeout).toHaveBeenCalledWith(300_000);
+			deadline.abort(new DOMException("deadline", "TimeoutError"));
+			await expect(pending).rejects.toBeInstanceOf(ExpectedIpcError);
+			expect(writes).toEqual(["send-1:once"]);
+		} finally {
+			timeout.mockRestore();
 		}
 	});
 

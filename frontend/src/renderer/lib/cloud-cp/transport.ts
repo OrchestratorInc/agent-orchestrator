@@ -2,11 +2,6 @@ function abortError(reason: unknown): unknown {
 	return reason ?? new DOMException("The operation was aborted.", "AbortError");
 }
 
-/**
- * The main-process fetch cannot be cancelled through the request channel, so
- * aborting only abandons the proxied call renderer-side — matching fetch's
- * observable contract (reject with the abort reason) without cancellation.
- */
 export async function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 	return await new Promise<T>((resolve, reject) => {
 		const onAbort = (): void => {

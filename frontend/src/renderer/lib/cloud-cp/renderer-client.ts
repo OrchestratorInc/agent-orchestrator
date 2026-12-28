@@ -1,3 +1,4 @@
+import type { AoBridge } from "../../../preload";
 import { useUiStore } from "../../stores/ui-store";
 import { createCloudCpClient, type CloudCpClient } from "./index";
 import { queryClient } from "../query-client";
@@ -9,38 +10,16 @@ import { openCloudUpgrade } from "../cloud-upgrade";
 import { subscribeSideChatEventsBridged } from "./stream-bridge";
 import { raceAbort } from "./transport";
 
-type CloudCpBridgeRequest = (init: {
-	baseUrl: string;
-	path: string;
-	method: string;
-	headers?: Record<string, string>;
-	body?: string;
-	requestId?: string;
-	account?: string;
-}) => Promise<{ status: number; headers: Record<string, string>; body: string }>;
-
-type CloudCpBridgeCancelRequest = (requestId: string) => void;
-
 const API_PREFIX = "/api/cloud/v1";
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 const MAIN_PROCESS_TOKEN = "delegated-to-main-process";
 
-function bridgeRequest(): CloudCpBridgeRequest | undefined {
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const w = window as any;
-	return (w.aoBridge?.cloudCp?.request ?? w.ao?.cloudCp?.request) as CloudCpBridgeRequest | undefined;
-}
-
-function bridgeCancelRequest(): CloudCpBridgeCancelRequest | undefined {
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const w = window as any;
-	return (w.aoBridge?.cloudCp?.cancelRequest ?? w.ao?.cloudCp?.cancelRequest) as CloudCpBridgeCancelRequest | undefined;
-}
-
 /** With `account`, the main process sends the request only while that account is signed in. */
 export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit, account?: string): Promise<Response> => {
-	const request = bridgeRequest();
-	if (request === undefined) return window.fetch(input, init);
+	const legacy = (window as Window & { aoBridge?: AoBridge }).aoBridge?.cloudCp;
+	const bridge: Partial<AoBridge["cloudCp"]> | undefined = legacy?.request ? legacy : window.ao?.cloudCp;
+	if (!bridge?.request) return window.fetch(input, init);
+	const { request, cancelRequest } = bridge;
 	const source = input instanceof Request ? input : undefined;
 	const signal = init?.signal ?? source?.signal;
 	const url = new URL(source ? source.url : String(input));
@@ -49,7 +28,6 @@ export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit,
 	const body = typeof init?.body === "string" ? init.body : source?.body ? await source.text() : undefined;
 	// An aborted caller sends nothing, as with fetch.
 	if (signal?.aborted) throw signal.reason;
-	const cancelRequest = bridgeCancelRequest();
 	const requestId = cancelRequest ? crypto.randomUUID() : undefined;
 	const onAbort = requestId && cancelRequest ? () => cancelRequest(requestId) : undefined;
 	if (onAbort && signal) signal.addEventListener("abort", onAbort, { once: true });

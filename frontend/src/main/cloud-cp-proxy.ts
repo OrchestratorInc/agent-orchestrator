@@ -15,6 +15,7 @@
 import { app, ipcMain, net } from "electron";
 import { randomUUID } from "node:crypto";
 import { getCloudAccessToken, getCloudCredential, signOutDeletedCloudAccount } from "./cloud-auth";
+import { cloudCpRouteTemplate, isRepeatableCloudWrite } from "./cloud-cp-routes";
 import { captureMainError, ExpectedIpcError } from "./main-error-capture";
 import { withAppOrigin } from "./fetch-origin";
 import { chromiumFetchError, isUnreachableFetchError } from "./network-unreachable";
@@ -153,14 +154,9 @@ export interface CloudCpProxyOptions {
 	controlPlaneUrl: ControlPlaneUrlResolver;
 	/** Transport override for tests; defaults to the main-process global fetch. */
 	fetchImpl?: typeof fetch;
-	/** Transport for reads and REPEATABLE_WRITE, which may send one twice; defaults to fetchImpl. */
+	/** Transport for reads and deduplicated writes, which may send one twice; defaults to fetchImpl. */
 	repeatableFetchImpl?: typeof fetch;
 }
-
-// Writes the control plane answers with the first result when their
-// Idempotency-Key comes again: a message, a steer, a new session. A key alone
-// does not say so: a second "Run now" with the same one starts another run.
-const REPEATABLE_WRITE = /\/(?:messages|steer|sessions)$/;
 
 function invalid(detail: string): Error {
 	return new Error(`Invalid cloud control-plane request: ${detail}`);
@@ -493,25 +489,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		}
 	}
 
-	const ID_COLLECTIONS = new Set([
-		"orgs", "sessions", "side-chats", "automations", "runs", "hosts",
-		"artifacts", "attachments", "artifact-shares", "messages", "projects",
-		"users", "connections", "accounts", "sandboxes", "workspaces", "threads", "tasks",
-	]);
-
-	function cloudCpRouteTemplate(method: string, url: string): string {
-		const pathname = new URL(url).pathname;
-		const prefixIndex = pathname.indexOf(API_PREFIX);
-		const apiPath = prefixIndex >= 0 ? pathname.slice(prefixIndex) : pathname;
-		const rest = apiPath.startsWith(`${API_PREFIX}/`) ? apiPath.slice(API_PREFIX.length + 1).split("/") : [];
-		const normalized = rest.map((segment, index) => {
-			const prev = index > 0 ? rest[index - 1] : undefined;
-			if (prev !== undefined && ID_COLLECTIONS.has(prev)) return ":id";
-			return /^[0-9]+$|^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(segment) ? ":id" : segment;
-		});
-		return `${method} ${API_PREFIX}${normalized.length ? `/${normalized.join("/")}` : ""}`;
-	}
-
 	function isInsufficientResourcesError(error: unknown): boolean {
 		const normalized = chromiumFetchError(error);
 		return normalized instanceof TypeError &&
@@ -519,17 +496,19 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	}
 
 	let openRequests = 0;
-	const inFlightRequests = new Map<number, Map<string, AbortController>>();
+	type RequestTable = Map<number, Map<string, AbortController>>;
+	const inFlightRequests: RequestTable = new Map();
+	const binaryRequests: RequestTable = new Map();
 
-	function trackRequest(sender: CloudCpBinarySender | undefined, requestId: string | undefined, controller: AbortController): () => void {
+	function trackRequest(table: RequestTable, sender: CloudCpBinarySender | undefined, requestId: string | undefined, controller: AbortController): () => void {
 		if (sender === undefined || requestId === undefined) return () => undefined;
-		let requests = inFlightRequests.get(sender.id);
-		if (requests === undefined) {
-			requests = new Map();
-			inFlightRequests.set(sender.id, requests);
+		const senderId = sender.id;
+		const requests = table.get(senderId) ?? new Map<string, AbortController>();
+		if (!table.has(senderId)) {
+			table.set(senderId, requests);
 			sender.once("destroyed", () => {
-				for (const pending of inFlightRequests.get(sender.id)?.values() ?? []) pending.abort();
-				inFlightRequests.delete(sender.id);
+				for (const pending of requests.values()) pending.abort();
+				table.delete(senderId);
 			});
 		}
 		requests.get(requestId)?.abort();
@@ -546,11 +525,29 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 
 	async function request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }, sender?: CloudCpBinarySender): Promise<CloudCpProxyResponse> {
 		const valid = validateInit(init);
+		const cancelled = sender && valid.requestId ? new AbortController() : undefined;
+		const untrack = cancelled && trackRequest(inFlightRequests, sender, valid.requestId, cancelled);
+		const signal = internal?.signal && cancelled
+			? AbortSignal.any([internal.signal, cancelled.signal])
+			: cancelled?.signal ?? internal?.signal;
+		try {
+			return await sendRequest(valid, internal?.hostTokens === true, signal);
+		} catch (error) {
+			if (cancelled?.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
+			throw error;
+		} finally {
+			untrack?.();
+		}
+	}
+
+	async function sendRequest(valid: CloudCpProxyRequestInit, hostTokens: boolean, signal?: AbortSignal): Promise<CloudCpProxyResponse> {
 		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
-		const redact = internal?.hostTokens !== true && isAccountHostsUrl(url);
+		signal?.throwIfAborted();
+		const redact = !hostTokens && isAccountHostsUrl(url);
 		// A public route is read signed out too, and never carries the token.
 		const publicRead = isPublicRead(url, valid.method);
 		const credential = publicRead ? null : await credentialFor(valid.account);
+		signal?.throwIfAborted();
 		const token = credential?.token;
 		// 401-shaped without touching the network, so the renderer client's
 		// standard auth-error path handles signed-out exactly like a server 401.
@@ -560,39 +557,31 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		}
 		const method = valid.method.toUpperCase();
 		const requestHeaders = buildHeaders(valid.headers, token ?? undefined);
+		const path = () => new URL(url).pathname.slice(new URL(valid.baseUrl).pathname.replace(/\/+$/, "").length);
 		const repeatable = method === "GET" || method === "HEAD" ||
-			(method === "POST" && requestHeaders.has("Idempotency-Key") && REPEATABLE_WRITE.test(new URL(url).pathname));
-		const cancelled = sender !== undefined && valid.requestId !== undefined ? new AbortController() : undefined;
-		const untrack = cancelled ? trackRequest(sender, valid.requestId, cancelled) : () => undefined;
-		const signal = internal?.signal && cancelled
-			? AbortSignal.any([internal.signal, cancelled.signal])
-			: (cancelled?.signal ?? internal?.signal);
-		const reqInit: RequestInit = { method, headers: requestHeaders, body: valid.body, signal };
+			(method === "POST" && !!requestHeaders.get("Idempotency-Key") && isRepeatableCloudWrite(path()));
+		const chromium = repeatable ? options.repeatableFetchImpl : undefined;
+		const timeout = chromium && AbortSignal.timeout(CHROMIUM_REQUEST_LIMIT_MS);
+		const reqInit: RequestInit = {
+			method, headers: requestHeaders, body: valid.body,
+			signal: timeout && signal ? AbortSignal.any([signal, timeout]) : timeout ?? signal,
+		};
 		openRequests++;
 		try {
 			let response: Response;
 			try {
-				response = await doFetch(url, reqInit, repeatable ? options.repeatableFetchImpl : undefined);
+				response = await doFetch(url, reqInit, chromium);
 			} catch (error) {
-				if (cancelled?.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
-				if (repeatable && options.repeatableFetchImpl && isInsufficientResourcesError(error)) {
-					captureMainError({
-						category: "ipc",
-						reason: "handler",
-						detail: "channel:cloudCp:request",
-						error: chromiumFetchError(error),
-						route: cloudCpRouteTemplate(method, url),
-						openRequests,
-					});
-					try {
-						response = await doFetch(url, reqInit, fetchImpl);
-					} catch (fallbackError) {
-						if (cancelled?.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: fallbackError });
-						throw fallbackError;
-					}
-				} else {
-					throw error;
-				}
+				if (!chromium || reqInit.signal?.aborted || !isInsufficientResourcesError(error)) throw error;
+				captureMainError({
+					category: "ipc",
+					reason: "handler",
+					detail: "channel:cloudCp:request",
+					error: chromiumFetchError(error),
+					route: cloudCpRouteTemplate(method, path()),
+					openRequests,
+				});
+				response = await doFetch(url, reqInit);
 			}
 			const headers: Record<string, string> = {};
 			response.headers.forEach((value, key) => {
@@ -602,9 +591,8 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			try {
 				body = await response.text();
 			} catch (error) {
-				if (cancelled?.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
 				// An abort nobody here asked for is the transport's own time limit.
-				if ((error as Error).name === "AbortError" && !internal?.signal?.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
+				if ((error as Error).name === "AbortError" && !signal?.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
 				const normalized = chromiumFetchError(error);
 				if (isUnreachableFetchError(normalized)) throw new ExpectedIpcError((normalized as Error).message, { cause: normalized });
 				throw withAppOrigin(normalized);
@@ -613,31 +601,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
 		} finally {
 			openRequests--;
-			untrack();
 		}
-	}
-
-	// In-flight binary requests by WebContents and request id, so a cancel
-	// or the WebContents going away (a reload included: preload cancels on
-	// pagehide) ends them instead of leaving an upload running unseen.
-	const binaryRequests = new Map<number, Map<string, AbortController>>();
-
-	function trackBinaryRequest(sender: CloudCpBinarySender | undefined, requestId: string | undefined, controller: AbortController): () => void {
-		if (sender === undefined || requestId === undefined) return () => undefined;
-		let requests = binaryRequests.get(sender.id);
-		if (requests === undefined) {
-			requests = new Map();
-			binaryRequests.set(sender.id, requests);
-			sender.once("destroyed", () => {
-				for (const pending of binaryRequests.get(sender.id)?.values() ?? []) pending.abort();
-				binaryRequests.delete(sender.id);
-			});
-		}
-		requests.get(requestId)?.abort();
-		requests.set(requestId, controller);
-		return () => {
-			if (requests.get(requestId) === controller) requests.delete(requestId);
-		};
 	}
 
 	function cancelBinary(sender: Pick<CloudCpBinarySender, "id">, requestId: unknown): void {
@@ -667,7 +631,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		const timeoutMs = Math.min(valid.timeoutMs ?? DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS);
 		const cancelled = new AbortController();
 		const timeout = AbortSignal.timeout(timeoutMs);
-		const untrack = trackBinaryRequest(sender, valid.requestId, cancelled);
+		const untrack = trackRequest(binaryRequests, sender, valid.requestId, cancelled);
 		try {
 			const response = await doFetch(url, {
 				method: valid.method.toUpperCase(),
@@ -768,10 +732,8 @@ const CHROMIUM_REQUEST_LIMIT_MS = 300_000;
 // unrepeatable writes and streams stay on Node's fetch. Chromium sets no time
 // limit of its own; this is the one Node's fetch has.
 const chromiumFetch: typeof fetch = async (input, init) => {
-	const limit = AbortSignal.timeout(CHROMIUM_REQUEST_LIMIT_MS);
-	const signal = init?.signal ? AbortSignal.any([init.signal, limit]) : limit;
 	try {
-		return await net.fetch(String(input), { ...init, signal, cache: "no-store", credentials: "omit" });
+		return await net.fetch(String(input), { ...init, cache: "no-store", credentials: "omit" });
 	} catch (error) {
 		throw chromiumFetchError(error);
 	}
