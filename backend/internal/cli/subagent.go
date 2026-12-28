@@ -264,7 +264,7 @@ func (c *commandContext) fetchSubagents(ctx context.Context, filter url.Values) 
 	var res sessionListResponse
 	filter.Set("kind", "subagent")
 	err := c.getJSON(ctx, apiPath("sessions", filter), &res)
-	return res.Sessions, err
+	return slices.DeleteFunc(res.Sessions, func(each sessionDTO) bool { return each.StartedByUser }), err
 }
 
 // subagentTree lists the subagents below scope, or below every session, each

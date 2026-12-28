@@ -194,7 +194,7 @@ type Store interface {
 	RecordSessionEngaged(ctx context.Context, id domain.SessionID, at time.Time) error
 	HasPendingConversationInteractions(ctx context.Context, conversationID string) (bool, error)
 	FailPendingApprovals(ctx context.Context, conversationID string, now time.Time) error
-	FailPendingInputs(ctx context.Context, conversationID string, now time.Time) error
+	FailPendingInputs(ctx context.Context, conversationID, keptPrefix string, now time.Time) error
 
 	ProjectProviderEvent(ctx context.Context, conversationID string, session domain.SessionID, generation, providerEventID, method, payloadJSON string, now time.Time, project func(context.Context) error) (bool, error)
 	ProjectReviewProviderEvent(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation, providerEventID, method, payloadJSON string, now time.Time, project func(context.Context) error) (bool, error)
@@ -376,8 +376,12 @@ type Controller struct {
 	// compared when it ends to record which artifacts it created or edited. Nil
 	// when no turn is being watched.
 	artifactBaseline    map[string]artifactStamp
+	artifactTurn        *artifactTurn
+	artifactTurns       *artifactTurns
 	freshEmptyArtifacts bool
 	snapshotReady       chan struct{}
+	steeredCITurns      map[string][]string
+	steeredCIEnded      bool
 	snapshotDone        chan struct{}
 	snapshotCancel      context.CancelFunc
 	state               ports.ChatControllerState
@@ -2623,7 +2627,7 @@ func (c *Controller) dispatch(
 		}
 		c.activeTurnModel = ""
 		c.activeTurnEffort = ""
-		c.artifactBaseline = nil
+		c.dropArtifactTurnLocked()
 		c.mu.Unlock()
 		// The provider may or may not have accepted it. Settle the turn as failed
 		// rather than retrying: a duplicate turn would run the work twice. Settling
@@ -2675,7 +2679,7 @@ func (c *Controller) dispatch(
 		if c.dispatchingTurnID == turnID {
 			c.dispatchingTurnID = ""
 		}
-		c.artifactBaseline = nil
+		c.dropArtifactTurnLocked()
 		c.mu.Unlock()
 		if hasDeferredStart {
 			deferred.DiscardDeferredTurn(ref.ProviderTurnID)
@@ -2709,7 +2713,7 @@ func (c *Controller) dispatch(
 			c.pendingTurnID = ""
 			c.activeTurnModel = ""
 			c.activeTurnEffort = ""
-			c.artifactBaseline = nil
+			c.dropArtifactTurnLocked()
 			c.mu.Unlock()
 			c.reportActivityUnlessExited(context.WithoutCancel(ctx), domain.ActivityIdle, "chat.turn.start_failed")
 			if settleErr := c.store.SettleTurnByID(
@@ -4474,6 +4478,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	if !suppressStoppedActivity {
 		c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 	}
+	c.rearmSteeredCI()
 	if err := c.cleanupOwnedControllerWork(ctx, now); err != nil {
 		c.log.Error("failed to clean up stopped controller work", "session", c.sessionID, "error", err)
 	}
@@ -5380,6 +5385,18 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			}
 		}
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
+		if steeredCI := c.takeSteeredCITurn(event.ProviderTurnID); len(steeredCI) > 0 {
+			sessionID := c.sessionID
+			if !reauthRequired && settledTurnState(event) == domain.TurnStateCompleted {
+				if hook := c.queuedDeliveryCheck.getCISteerTurnEnded(); hook != nil {
+					c.bgWG.Go(func() {
+						hook(c.bgCtx, sessionID, steeredCI)
+					})
+				}
+			} else {
+				c.bgWG.Go(func() { c.dropSteeredCI(steeredCI) })
+			}
+		}
 		if c.onTurnFinished != nil && c.reviewID == "" && !reauthRequired && event.ProviderTurnID != "" &&
 			settledTurnState(event) == domain.TurnStateCompleted {
 			sessionID, conversationID, providerTurnID := c.sessionID, c.conversation.ID, event.ProviderTurnID

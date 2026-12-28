@@ -96,7 +96,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					<span className="flex min-w-0 items-center gap-1.5 text-caption leading-4 text-muted-foreground">
 						{context ? <><span className="truncate">{context}</span><span aria-hidden="true">·</span></> : null}
 						<ArtifactShareMark row={row} className="relative z-[2]" iconClassName="size-3" />
-						{/* Someone else's link says when it was opened here; a file, when it last changed. */}
+						{/* Under Recently opened, when it was opened here; elsewhere, when it last changed. */}
 						<time dateTime={openedAt ?? row.updatedAt} className="shrink-0 tabular-nums">{openedAt ? t("artifacts.recentlyOpened.openedAgo", { time: formatTimeCompact(openedAt) }) : formatTimeCompact(row.updatedAt)}</time>
 					</span>
 				</span>

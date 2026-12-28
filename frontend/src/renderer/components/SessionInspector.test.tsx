@@ -1047,6 +1047,53 @@ describe("SessionInspector PR section", () => {
     );
   };
 
+  it("pauses a video in the description when another section of the PR opens", async () => {
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", description: "https://github.com/user-attachments/assets/1a", detailsObservedAt: "2026-06-15T12:00:00Z" }));
+    const video = (await screen.findByTestId("pr-description")).querySelector("video")!;
+    Object.defineProperty(video, "paused", { value: false });
+    await userEvent.click(screen.getByRole("tab", { name: /Comments/ }));
+    expect(pause.mock.contexts).toContain(video);
+    pause.mockRestore();
+  });
+
+  it.each(["pr", "reviews"] as const)("pauses a video in the %s tab when the side panel closes", async (tab) => {
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const asset = "https://github.com/user-attachments/assets/1a";
+    const summary = prSummary(3, "open", { url: "https://github.com/acme/repo/pull/3", description: asset, detailsObservedAt: "2026-06-15T12:00:00Z" });
+    mockCommonGets([], "reviewer-pane", [{ ...reviewState(3, "up_to_date", "abc123"), latestRun: { ...approvedReview, body: asset } }]);
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => path === "/api/v1/sessions/{sessionId}/pr" ? { data: { prs: [summary], linkedPrs: [] } } : respond(path, ...rest));
+    let close = () => {};
+    function Panel() {
+      const [visible, setVisible] = useState(true);
+      close = () => setVisible(false);
+      return <SessionInspector isInspectorVisible={visible} session={session([pr(3, "open", { url: summary.url })])} view={tab === "pr" ? `pr:${summary.url}` : "reviews"} />;
+    }
+    renderWithQuery(<Panel />, undefined, (client) => seedPRSummaries(client, [summary]));
+    if (tab === "reviews") await userEvent.click(within(await screen.findByTestId("review-comment")).getAllByRole("button")[0]!);
+    const video = await waitFor(() => {
+      const found = document.querySelector("video");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    Object.defineProperty(video, "paused", { value: false });
+    act(() => close());
+    expect(video).toBeInTheDocument();
+    expect(pause.mock.contexts).toContain(video);
+    pause.mockRestore();
+  });
+
+  it("pauses a video when its comment collapses", async () => {
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const body = `${"Long text. ".repeat(40)}\n\nhttps://github.com/user-attachments/assets/1a`;
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", detailsObservedAt: "2026-06-15T12:00:00Z", conversation: [{ id: "IC_1", author: "grace", isBot: false, body, createdAt: "2026-06-15T09:00:00Z" }] }));
+    const comments = await screen.findByTestId("pr-comments");
+    await userEvent.click(within(comments).getByRole("button", { name: "Collapse" }));
+    expect(pause.mock.contexts).toContain(comments.querySelector("video"));
+    pause.mockRestore();
+  });
+
   // The observer reads details only for the open PRs it follows, so a PR merged
   // before then asks the daemon for them, and says so once that can't work.
   // (A transient failure is retried with backoff: see usePRDetailsLoad.test.)
