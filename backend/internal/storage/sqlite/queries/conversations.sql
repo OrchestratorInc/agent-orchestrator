@@ -1471,6 +1471,9 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
+       conversation_messages.sender_host_id,
+       conversation_messages.sender_host_session_id,
+       conversation_messages.sender_host_project_id,
        conversation_messages.authored_by_user,
        conversation_turns.provider_switch_json
 FROM conversation_turns
@@ -1576,6 +1579,9 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
+       conversation_messages.sender_host_id,
+       conversation_messages.sender_host_session_id,
+       conversation_messages.sender_host_project_id,
        conversation_turns.provider_switch_json,
        conversation_messages.authored_by_user
 FROM conversation_turns
@@ -1643,7 +1649,10 @@ SELECT conversation_turns.id,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
        conversation_messages.delivery_content_json,
-       conversation_messages.sender_display_name
+       conversation_messages.sender_display_name,
+       conversation_messages.sender_host_id,
+       conversation_messages.sender_host_session_id,
+       conversation_messages.sender_host_project_id
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -1833,8 +1842,9 @@ INSERT INTO conversation_messages (
     id, conversation_id, turn_id, sequence, revision, role, origin,
     text, streaming, provider_item_id, client_message_id, client_payload_hash,
     delivery_content_json, continuation, authored_by_user, sender_session_id, sender_project_id, sender_display_name,
+    sender_host_id, sender_host_session_id, sender_host_project_id,
     created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: IncrementUsageMessageSummary :exec
 -- Adds one human message: a direct Chat message (pending_count), a steer, or
@@ -2088,11 +2098,13 @@ WHERE conversation_id = ? AND kind = 'approval' AND status = 'pending';
 
 -- A structured input request is held by an in-memory provider RPC just like an
 -- approval. If that controller disappears, the old card must stop accepting
--- answers because there is no longer a provider call to receive one.
+-- answers because there is no longer a provider call to receive one. Requests
+-- whose id starts with kept_prefix need no provider call and stay open.
 -- name: FailPendingConversationInputs :exec
 UPDATE conversation_activities
-SET status = 'failed', revision = revision + 1, updated_at = ?
-WHERE conversation_id = ? AND kind = 'user_input' AND status = 'pending';
+SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
+WHERE conversation_id = sqlc.arg(conversation_id) AND kind = 'user_input' AND status = 'pending'
+  AND (CAST(sqlc.arg(kept_prefix) AS TEXT) = '' OR instr(request_id, CAST(sqlc.arg(kept_prefix) AS TEXT)) <> 1);
 
 -- A project conversation can move to a new orchestrator while the old provider
 -- stream is still closing. Settle only requests owned by turns from that old
@@ -2103,6 +2115,7 @@ SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at
 WHERE conversation_activities.conversation_id = sqlc.arg(target_conversation_id)
   AND kind IN ('approval', 'user_input')
   AND status = 'pending'
+  AND instr(request_id, 'ao-ask-') <> 1
   AND turn_id IN (
     SELECT id
     FROM conversation_turns
@@ -2451,14 +2464,19 @@ LIMIT 1;
 UPDATE conversation_turns
 SET usage_limit_resets_at = COALESCE(sqlc.narg(resets_at), usage_limit_resets_at),
     usage_limit_auto_resume = sqlc.arg(enabled),
+    usage_limit_arm_version = usage_limit_arm_version + 1,
+    usage_limit_requires_verification = MAX(usage_limit_requires_verification, CAST(sqlc.arg(requires_verification) AS INTEGER)),
     usage_limit_resume_error = sqlc.arg(resume_error)
 WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id);
 
--- name: PostponeConversationTurnAutoResume :execrows
+-- name: UpdateArmedConversationTurn :execrows
 UPDATE conversation_turns
-SET usage_limit_resets_at = sqlc.arg(resets_at)
+SET usage_limit_resets_at = COALESCE(sqlc.narg(resets_at), usage_limit_resets_at),
+    usage_limit_auto_resume = sqlc.arg(enabled),
+    usage_limit_requires_verification = sqlc.arg(requires_verification),
+    usage_limit_resume_error = sqlc.arg(resume_error)
 WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
-  AND usage_limit_auto_resume = 1;
+  AND usage_limit_auto_resume = 1 AND usage_limit_arm_version = sqlc.arg(arm_version);
 
 -- name: SetConversationTurnUsageLimitReset :execrows
 UPDATE conversation_turns
@@ -2470,14 +2488,16 @@ WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
 -- Consent and its due deadline are checked in the transaction creating a retry.
 -- name: ConsumeConversationTurnAutoResume :execrows
 UPDATE conversation_turns
-SET usage_limit_auto_resume = 0, usage_limit_resume_error = ''
+SET usage_limit_auto_resume = 0, usage_limit_resume_error = '', usage_limit_requires_verification = 0
 WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
   AND handled_by_session_id = sqlc.arg(session_id)
   AND state = 'failed' AND rolled_back_at IS NULL
-  AND usage_limit_auto_resume = 1 AND usage_limit_resets_at <= sqlc.arg(now);
+  AND usage_limit_auto_resume = 1 AND usage_limit_resets_at <= sqlc.arg(now)
+  AND usage_limit_arm_version = sqlc.arg(arm_version) AND usage_limit_requires_verification = 0;
 
 -- name: SelectSupersededArmedEventTurn :one
-SELECT armed.id, armed.usage_limit_resets_at FROM conversation_turns AS armed
+SELECT armed.id, armed.usage_limit_resets_at, armed.usage_limit_requires_verification, armed.usage_limit_arm_version
+FROM conversation_turns AS armed
 JOIN conversation_turns AS newer ON newer.id = sqlc.arg(newer_id)
 WHERE armed.id = (
     SELECT previous.id FROM conversation_turns AS previous

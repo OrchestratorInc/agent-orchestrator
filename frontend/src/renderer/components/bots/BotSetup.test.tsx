@@ -21,6 +21,7 @@ vi.mock("../../hooks/usePreparedClone", async (importOriginal) => {
 	const { usePreparedClone } = await importOriginal<typeof import("../../hooks/usePreparedClone")>();
 	return { usePreparedClone: (hostId?: string) => ({ ...usePreparedClone(hostId), ...clone.fake }) };
 });
+vi.mock("../../hooks/useProjectBot", () => ({ useOrchestratorRepoFolders: () => [] }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: state.workspaces }),
 	useRemoteHostWorkspacesQuery: () => ({ data: state.hostWorkspaces }),

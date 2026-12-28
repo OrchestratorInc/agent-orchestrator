@@ -24,6 +24,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
 	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
@@ -325,7 +326,7 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		if err != nil {
 			checks = append(checks, doctorCheck{
 				Level: doctorWarn, Section: doctorSectionAgents, Name: "agent-inventory",
-				Message: fmt.Sprintf("could not read the running daemon's agent list (%v); the lines below reflect this shell's PATH only", err),
+				Message: fmt.Sprintf("could not read the agent list from the running daemon (%v). The lines below reflect this shell's PATH only", err),
 			})
 		}
 		inventoryRead = err == nil
@@ -652,6 +653,15 @@ func (c *commandContext) checkHarness(ctx context.Context, harness harnessProbe)
 			Level: doctorWarn, Section: doctorSectionAgents, Name: harness.Name,
 			Message:      fmt.Sprintf("%s not found in PATH", harness.BinaryName),
 			notInstalled: true,
+		}
+	}
+	if harness.Name == "cursor" && cursor.RunsGrok(path) {
+		if path, err = cursor.ResolveCursorBinary(ctx); err != nil {
+			return doctorCheck{
+				Level: doctorWarn, Section: doctorSectionAgents, Name: harness.Name,
+				Message:      "cursor-agent runs the Grok CLI, and no Cursor CLI is installed",
+				notInstalled: true,
+			}
 		}
 	}
 	if harness.VersionArg == "" {

@@ -53,6 +53,8 @@ const (
 	ActionLogin Action = "login"
 	// ActionLogout opens an agent's native logout flow.
 	ActionLogout Action = "logout"
+	// ActionConnect connects this computer to a signed-in account's service.
+	ActionConnect Action = "connect"
 	// ActionSetup opens an agent's native provider/setup flow.
 	ActionSetup Action = "setup"
 	// ActionInstructions points the user to agent-owned setup documentation.
@@ -79,8 +81,11 @@ type Plan struct {
 	Available  bool       `json:"available"`
 	// LogoutCommand is empty when native logout is unsupported. It is display
 	// text only; clients cannot supply or override the private command.
-	LogoutCommand    string `json:"logoutCommand,omitempty"`
-	logoutCommand    []string
+	LogoutCommand string `json:"logoutCommand,omitempty"`
+	logoutCommand []string
+	// ConnectCommand is set when signing in does not by itself connect this
+	// computer. Display text only, like LogoutCommand.
+	ConnectCommand   string `json:"connectCommand,omitempty"`
 	DisplayCommand   string `json:"displayCommand,omitempty"`
 	Guidance         string `json:"guidance,omitempty"`
 	DocumentationURL string `json:"documentationUrl"`
@@ -334,6 +339,28 @@ func (s *Service) Logout(ctx context.Context, agentID string) (StartResult, erro
 	return s.start(ctx, plan)
 }
 
+// Connect opens the fixed command that connects this computer to the account.
+func (s *Service) Connect(ctx context.Context, agentID string) (StartResult, error) {
+	plan, ok := planByAgentID[agentID]
+	if !ok {
+		return StartResult{}, apierr.Invalid("AGENT_AUTH_TARGET_UNKNOWN", fmt.Sprintf("unknown agent authentication target %q", agentID), nil)
+	}
+	if plan.ConnectCommand == "" {
+		return StartResult{}, apierr.Invalid("AGENT_CONNECT_UNSUPPORTED", "This harness does not have a supported connect command.", nil)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return StartResult{}, apierr.Internal("AGENT_CONNECT_HOME_UNAVAILABLE", "The home folder could not be found.")
+	}
+	// The connection outlives this terminal and keeps its folder as the default
+	// for web sessions, so it must not be the throwaway auth workspace.
+	plan.command = append(strings.Fields(plan.ConnectCommand), "--cwd", home)
+	plan.Action = ActionConnect
+	plan.title = plan.ConnectCommand
+	plan.Guidance = ""
+	return s.start(ctx, plan)
+}
+
 // reserveLogin excludes both startup and live terminal commands. Runtime probes
 // run outside the registry lock; an inconclusive probe never releases exclusion.
 func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), error) {
@@ -350,9 +377,20 @@ func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), err
 		if op.snapshot.AgentID != agentID {
 			continue
 		}
+		if op.cleanupFailed && op.abandonedStart {
+			s.retryCleanupLocked(ctx, op)
+			if s.closed {
+				s.mu.Unlock()
+				return nil, apierr.Unavailable("AGENT_AUTH_UNAVAILABLE", "Authentication service is stopping.")
+			}
+		}
 		if op.cleanupFailed {
+			var details map[string]any
+			if !op.account {
+				details = map[string]any{"operationId": op.snapshot.ID}
+			}
 			s.mu.Unlock()
-			return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous native login terminal could not be stopped. Restart AO before retrying.", nil)
+			return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous native login terminal could not be stopped. Retry cancellation before starting another login.", details)
 		}
 		select {
 		case <-op.done:
@@ -408,6 +446,15 @@ func (s *Service) start(ctx context.Context, plan Plan) (StartResult, error) {
 	return s.startReserved(ctx, plan)
 }
 
+func loginEnvironment(agentID string) map[string]string {
+	env := providerkeys.WithheldForSignIn(agentID)
+	if agentID == "cursor" {
+		// Without this, a Cursor CLI switched to Grok opens Grok's sign-in.
+		env["CURSOR_AGENT_SELF_RELAUNCH"] = "1"
+	}
+	return env
+}
+
 // startReserved launches only after reserveLogin excludes other login flows.
 func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, error) {
 	plan = s.resolve(ctx, plan)
@@ -447,7 +494,7 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 	// The terminal starts from the daemon's environment, which holds every
 	// AO-saved provider key. A key that would override this harness's own
 	// sign-in is held back, so the CLI never asks about it mid-login.
-	env := providerkeys.WithheldForSignIn(plan.AgentID)
+	env := loginEnvironment(plan.AgentID)
 	if plan.AgentID == "claude-code" && s.dataDir != "" {
 		// The launcher runs in a private auth workspace. Preserve the daemon's
 		// resolved data root instead of re-resolving a relative inherited value.

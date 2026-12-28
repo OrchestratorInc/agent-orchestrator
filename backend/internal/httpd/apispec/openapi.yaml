@@ -733,6 +733,51 @@ paths:
         to it skips it
       tags:
       - conversations
+  /api/v1/agents/{agent}/connect:
+    post:
+      operationId: connectAgent
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartAgentAuthResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Open the fixed command that connects this computer for one agent
+      tags:
+      - agents
   /api/v1/agents/{agent}/endpoint:
     delete:
       operationId: clearAgentEndpoint
@@ -3040,12 +3085,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
         "409":
           content:
             application/json:
@@ -3090,12 +3129,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
         "409":
           content:
             application/json:
@@ -3139,12 +3172,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
         "409":
           content:
             application/json:
@@ -3169,15 +3196,6 @@ paths:
   /api/v1/agents/codex/plugins:
     get:
       operationId: getCodexPlugins
-      parameters:
-      - description: Read every marketplace again instead of the catalog read in the
-          last few minutes.
-        in: query
-        name: refresh
-        schema:
-          description: Read every marketplace again instead of the catalog read in
-            the last few minutes.
-          type: boolean
       responses:
         "200":
           content:
@@ -3191,12 +3209,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
         "409":
           content:
             application/json:
@@ -3215,7 +3227,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: List Codex's installed plugins and its plugin marketplaces
+      summary: List Codex's installed plugins and the plugin marketplaces on this
+        computer
       tags:
       - agents
   /api/v1/agents/codex/plugins/detail:
@@ -3227,6 +3240,18 @@ paths:
         name: id
         schema:
           description: Plugin id, name@marketplace.
+          type: string
+      - description: The plugin's marketplacePath, when it has one.
+        in: query
+        name: marketplacePath
+        schema:
+          description: The plugin's marketplacePath, when it has one.
+          type: string
+      - description: The plugin's remoteId, when it has one.
+        in: query
+        name: remoteId
+        schema:
+          description: The plugin's remoteId, when it has one.
           type: string
       responses:
         "200":
@@ -3241,12 +3266,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
         "409":
           content:
             application/json:
@@ -3291,12 +3310,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
         "409":
           content:
             application/json:
@@ -3322,25 +3335,25 @@ paths:
     get:
       operationId: searchCodexPlugins
       parameters:
-      - description: Words that must all appear in a plugin's name, description, developer,
-          category or keywords.
+      - description: What to search for. A blank search returns nothing.
         in: query
         name: q
         schema:
-          description: Words that must all appear in a plugin's name, description,
-            developer, category or keywords.
+          description: What to search for. A blank search returns nothing.
           type: string
-      - description: Only plugins from this marketplace.
+      - description: nextCursor from the page before.
         in: query
-        name: marketplace
+        name: cursor
         schema:
-          description: Only plugins from this marketplace.
+          description: nextCursor from the page before.
           type: string
-      - description: Most plugins to return, at most 200; 50 when omitted.
+      - description: About how many plugins to return, at most 50; 10 when omitted.
+          The first page can add matches from marketplaces on this computer.
         in: query
         name: limit
         schema:
-          description: Most plugins to return, at most 200; 50 when omitted.
+          description: About how many plugins to return, at most 50; 10 when omitted.
+            The first page can add matches from marketplaces on this computer.
           type: integer
       responses:
         "200":
@@ -3355,12 +3368,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
         "409":
           content:
             application/json:
@@ -3404,12 +3411,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
         "409":
           content:
             application/json:
@@ -3518,6 +3519,14 @@ paths:
         schema:
           description: Provider environment variable, such as ANTHROPIC_API_KEY.
           type: string
+      - description: Observed credential revision from GET /api/v1/agents/provider-keys.
+          When set, removal fails with 409 if the stored key changed.
+        in: query
+        name: revision
+        schema:
+          description: Observed credential revision from GET /api/v1/agents/provider-keys.
+            When set, removal fails with 409 if the stored key changed.
+          type: string
       responses:
         "200":
           content:
@@ -3531,6 +3540,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "501":
           content:
             application/json:
@@ -4610,6 +4625,100 @@ paths:
       summary: Check whether the desktop browser runtime is connected for a session
       tags:
       - browser
+  /api/v1/cloud-access:
+    post:
+      operationId: checkCloudAccess
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckCloudAccessRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Check that the owner let a Cloud session use this computer, and ask
+        them if not
+      tags:
+      - sessions
+  /api/v1/cloud-access-requests:
+    get:
+      operationId: listCloudAccessRequests
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudAccessRequestsResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: List the Cloud sessions waiting for the owner's answer
+      tags:
+      - sessions
+  /api/v1/cloud-access-requests/{cloudSessionId}:
+    post:
+      operationId: answerCloudAccessRequest
+      parameters:
+      - description: AO Cloud session identifier.
+        in: path
+        name: cloudSessionId
+        required: true
+        schema:
+          description: AO Cloud session identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnswerCloudAccessRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Let a Cloud session use this computer, or not
+      tags:
+      - sessions
   /api/v1/cloud-spawns:
     post:
       operationId: cloudSpawnSession
@@ -4618,6 +4727,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CloudSpawnRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "201":
@@ -7736,6 +7849,43 @@ paths:
         Orchestrator's tunnel again
       tags:
       - mobile
+  /api/v1/mobile/view-only:
+    post:
+      operationId: setMobileViewOnly
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersSetViewOnlyRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MobileStatusResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Give the account's devices view only or full access to this machine
+      tags:
+      - mobile
   /api/v1/notifications:
     delete:
       operationId: clearNotifications
@@ -8435,7 +8585,7 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List a project's open orchestrator follow-ups and those that fired
-        into its chat in the last 30 days (V2)
+        into its chat in the last 30 days, without the orchestrator's own (V2)
       tags:
       - projects
   /api/v1/projects/{id}/follow-ups/{followUpId}/cancel:
@@ -9094,6 +9244,233 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Pause or resume one of a project's orchestrator routines (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/session-folders:
+    post:
+      operationId: createSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionFolderRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateSessionFolderResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Create a session folder, or file sessions in the one that has the name
+      tags:
+      - projects
+  /api/v1/projects/{id}/session-folders/{folderId}:
+    delete:
+      operationId: deleteSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Session folder id (fld_...).
+        in: path
+        name: folderId
+        required: true
+        schema:
+          description: Session folder id (fld_...).
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Delete a session folder; its sessions stay
+      tags:
+      - projects
+    patch:
+      operationId: renameSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Session folder id (fld_...).
+        in: path
+        name: folderId
+        required: true
+        schema:
+          description: Session folder id (fld_...).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameSessionFolderRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionFolderEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Rename a session folder
+      tags:
+      - projects
+  /api/v1/projects/{id}/session-folders/assign:
+    post:
+      operationId: assignSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignSessionFolderRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Move sessions into a folder, or out of any folder
       tags:
       - projects
   /api/v1/projects/{id}/tasks/prepare:
@@ -11207,6 +11584,46 @@ paths:
         file paths
       tags:
       - sessions
+  /api/v1/session-folders:
+    get:
+      operationId: listSessionFolders
+      parameters:
+      - description: Project id, or __standalone__ for standalone sessions. Omit for
+          the folders of every project and of standalone sessions.
+        in: query
+        name: project
+        schema:
+          description: Project id, or __standalone__ for standalone sessions. Omit
+            for the folders of every project and of standalone sessions.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSessionFoldersResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the folders that group sessions in a project's list
+      tags:
+      - projects
   /api/v1/session-import:
     get:
       operationId: scanSessionImport
@@ -11386,6 +11803,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SpawnSessionRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "201":
@@ -15706,6 +16127,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SteerConversationRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "202":
@@ -17875,6 +18300,12 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Cancel only this move; a later one is left alone.
+        in: query
+        name: transferId
+        schema:
+          description: Cancel only this move; a later one is left alone.
+          type: string
       responses:
         "200":
           content:
@@ -18186,6 +18617,61 @@ paths:
           description: Not Implemented
       summary: List every artifact file of a session, for the app to copy them where
         the session moves
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/move/cancel:
+    post:
+      operationId: cancelSessionMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveCancelRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Cancel a move to AO Cloud: the session, its branch and its files stay
+        here as they were, and its agent stays stopped. Refused with MOVE_TOO_LATE
+        once the session is marked as moved'
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/move/complete:
@@ -20836,6 +21322,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SendSessionMessageRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "200":
@@ -22446,6 +22936,96 @@ paths:
       summary: Clean up terminated session workspaces
       tags:
       - sessions
+  /api/v1/sessions/move/cancel:
+    post:
+      operationId: cancelSessionMoveHere
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveCancelRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel a move from AO Cloud and remove what it made here. Refused with
+        MOVE_TOO_LATE once its agent starts here
+      tags:
+      - sessions
+  /api/v1/sessions/move/clone:
+    post:
+      operationId: cloneForSessionMove
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveCloneRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveCloneResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Clone the repositories of a session that moves here, or wait for the
+        clone that runs
+      tags:
+      - sessions
   /api/v1/sessions/move/import:
     post:
       operationId: importSessionMove
@@ -22487,6 +23067,32 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: Start a session moved from AO Cloud
+      tags:
+      - sessions
+  /api/v1/sessions/move/progress:
+    get:
+      operationId: getSessionMoveProgress
+      parameters:
+      - in: query
+        name: moveId
+        required: true
+        schema:
+          minLength: 1
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveProgressResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report how far a move is with each repository on this computer
       tags:
       - sessions
   /api/v1/sessions/move/targets:
@@ -23920,8 +24526,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: List what simulators, emulators and session packages take on this computer's
-        disk
+      summary: List what simulators, emulators, session packages and saved app builds
+        take on this computer's disk
       tags:
       - storage
   /api/v1/storage/delete:
@@ -23966,8 +24572,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Delete one simulator, emulator, or session's installed packages and
-        app builds
+      summary: Delete one simulator, emulator, saved app build, or session's installed
+        packages and app builds
       tags:
       - storage
   /api/v1/system/github-auth:
@@ -25259,6 +25865,10 @@ components:
           - cli_missing
           - other_login
           - other_org
+          - sign_in_expired
+          - no_access
+          - cli_outdated
+          - renewal_pending
           type: string
         provider:
           enum:
@@ -25266,6 +25876,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         refreshing:
           type: boolean
@@ -25406,6 +26017,8 @@ components:
           type: string
         available:
           type: boolean
+        connectCommand:
+          type: string
         customEndpoint:
           $ref: '#/components/schemas/AgentEndpointStatus'
         displayCommand:
@@ -26104,6 +26717,16 @@ components:
       - liveSessions
       - level
       type: object
+    AnswerCloudAccessRequest:
+      properties:
+        allow:
+          type: boolean
+        outsideFeedback:
+          type: string
+      required:
+      - allow
+      - outsideFeedback
+      type: object
     AppMemoryResponse:
       properties:
         cpuMeasured:
@@ -26111,6 +26734,19 @@ components:
             cpuPercent is unknown, not zero.'
           type: boolean
         cpuPercent:
+          format: double
+          minimum: 0
+          type: number
+        gpuMeasured:
+          description: True where the platform can measure per-process GPU utilization,
+            so a zero share is measured idle; false where it cannot.
+          type: boolean
+        gpuMemoryBytes:
+          minimum: 0
+          type: integer
+        gpuPercent:
+          description: Summed measured per-process GPU shares across everything AO
+            runs.
           format: double
           minimum: 0
           type: number
@@ -26131,6 +26767,9 @@ components:
       - processCount
       - cpuPercent
       - cpuMeasured
+      - gpuPercent
+      - gpuMeasured
+      - gpuMemoryBytes
       type: object
     ApproveConnectorProposalRequest:
       properties:
@@ -26523,6 +27162,19 @@ components:
           type: string
       required:
       - status
+      type: object
+    AssignSessionFolderRequest:
+      properties:
+        folderId:
+          description: Folder to move them into. Omit to take them out of any folder.
+          type: string
+        sessionIds:
+          description: Worker sessions of the project. All of them move, or none.
+          items:
+            type: string
+          type: array
+      required:
+      - sessionIds
       type: object
     AttachmentInput:
       properties:
@@ -27569,6 +28221,16 @@ components:
       required:
       - agents
       type: object
+    CheckCloudAccessRequest:
+      properties:
+        origin:
+          $ref: '#/components/schemas/CloudSpawnOrigin'
+        request:
+          type: string
+      required:
+      - origin
+      - request
+      type: object
     CheckProviderKeyRequest:
       properties:
         secret:
@@ -27785,6 +28447,41 @@ components:
           description: Also power the simulator or emulator off.
           type: boolean
       type: object
+    CloudAccessRequest:
+      properties:
+        askedAt:
+          format: date-time
+          type: string
+        name:
+          type: string
+        orgId:
+          type: string
+        outsideFeedback:
+          type: string
+        projectName:
+          type: string
+        request:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - orgId
+      - name
+      - projectName
+      - request
+      - askedAt
+      - outsideFeedback
+      type: object
+    CloudAccessRequestsResponse:
+      properties:
+        requests:
+          items:
+            $ref: '#/components/schemas/CloudAccessRequest'
+          type: array
+      required:
+      - requests
+      type: object
     CloudAdviceResponse:
       properties:
         available:
@@ -27833,6 +28530,12 @@ components:
       properties:
         name:
           maxLength: 200
+          type: string
+        orgId:
+          maxLength: 128
+          type: string
+        outsideFeedback:
+          maxLength: 128
           type: string
         projectName:
           maxLength: 200
@@ -29594,12 +30297,9 @@ components:
           type: string
         pluginCount:
           type: integer
-        remote:
-          type: boolean
       required:
       - name
       - displayName
-      - remote
       - pluginCount
       - installed
       type: object
@@ -29647,15 +30347,15 @@ components:
           type: string
         installed:
           type: boolean
-        keywords:
-          items:
-            type: string
-          type: array
         localVersion:
           type: string
         marketplace:
           type: string
+        marketplacePath:
+          type: string
         name:
+          type: string
+        remoteId:
           type: string
         shortDescription:
           type: string
@@ -29673,7 +30373,6 @@ components:
       - installPolicy
       - authPolicy
       - availability
-      - keywords
       type: object
     ControllersCodexPluginDetailResponse:
       properties:
@@ -29724,20 +30423,23 @@ components:
       properties:
         id:
           type: string
+        marketplacePath:
+          type: string
+        remoteId:
+          type: string
       required:
       - id
       type: object
     ControllersCodexPluginSearchResponse:
       properties:
+        nextCursor:
+          type: string
         plugins:
           items:
             $ref: '#/components/schemas/ControllersCodexPluginDTO'
           type: array
-        total:
-          type: integer
       required:
       - plugins
-      - total
       type: object
     ControllersCodexPluginsOverviewResponse:
       properties:
@@ -30015,6 +30717,9 @@ components:
       type: object
     ControllersMoveTargetsResponse:
       properties:
+        cancellable:
+          description: cancelSessionMoveHere can cancel a move to this computer.
+          type: boolean
         repositories:
           description: Every repoKey was taken into account.
           type: boolean
@@ -30812,6 +31517,8 @@ components:
           type: string
         staleBinary:
           $ref: '#/components/schemas/SessionStaleBinary'
+        startedByUser:
+          type: boolean
         status:
           enum:
           - working
@@ -30945,6 +31652,13 @@ components:
       - enabled
       type: object
     ControllersSetSessionAutoReviewRequest:
+      properties:
+        enabled:
+          type: boolean
+      required:
+      - enabled
+      type: object
+    ControllersSetViewOnlyRequest:
       properties:
         enabled:
           type: boolean
@@ -31285,6 +31999,9 @@ components:
       type: object
     ConversationBotMentionRequest:
       properties:
+        host:
+          maxLength: 200
+          type: string
         name:
           type: string
         projectId:
@@ -31675,6 +32392,8 @@ components:
           type: string
         senderDisplayName:
           type: string
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderProjectId:
           type: string
         senderSessionId:
@@ -32342,6 +33061,14 @@ components:
             is about.
           maxLength: 200
           type: string
+        requestedBy:
+          description: 'Whose idea it is: user when the user asked for this reminder
+            or watch, orchestrator for the orchestrator''s own check, which the user
+            is not shown. Shown when omitted.'
+          enum:
+          - user
+          - orchestrator
+          type: string
         state:
           description: Report state to watch for (silent fires when the worker stops
             mid-task without reporting); on a timer with workerId, the state that
@@ -32363,6 +33090,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         timeoutSeconds:
           description: 'Watch only: wake the orchestrator if it has not fired this
@@ -32430,6 +33158,30 @@ components:
           type: string
       required:
       - id
+      type: object
+    CreateSessionFolderRequest:
+      properties:
+        name:
+          type: string
+        sessionIds:
+          description: Worker sessions of the project to file in it.
+          items:
+            type: string
+          type: array
+      required:
+      - name
+      type: object
+    CreateSessionFolderResponse:
+      properties:
+        created:
+          description: False when the project already had a folder with this name,
+            which was used.
+          type: boolean
+        folder:
+          $ref: '#/components/schemas/SessionFolderResponse'
+      required:
+      - folder
+      - created
       type: object
     DegradedProject:
       properties:
@@ -32546,6 +33298,9 @@ components:
           - string
         fastMode:
           type: boolean
+        folder:
+          maxLength: 80
+          type: string
         mode:
           enum:
           - tui
@@ -33153,6 +33908,21 @@ components:
       - size
       - sha256
       type: object
+    DomainSessionTransferMessage:
+      properties:
+        authoredByUser:
+          type: boolean
+        forAgent:
+          type: string
+        senderName:
+          type: string
+        text:
+          type: string
+        unsure:
+          type: boolean
+      required:
+      - text
+      type: object
     DomainSideReference:
       properties:
         comment:
@@ -33464,6 +34234,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         fireMode:
           enum:
@@ -33494,6 +34265,12 @@ components:
           type: string
         relatedRef:
           description: What a user follow-up is about, or the watched PR as owner/repo#12.
+          type: string
+        requestedBy:
+          description: Whose idea it was. Empty when it was not recorded.
+          enum:
+          - user
+          - orchestrator
           type: string
         state:
           type: string
@@ -33927,6 +34704,9 @@ components:
           - timeout
           - not_found_after_install
           - verify_failed
+          - version_unreadable
+          - version_unsupported
+          - login_rejected
           - node_missing
           - npm_missing
           - brew_missing
@@ -34498,6 +35278,15 @@ components:
       required:
       - connectors
       type: object
+    ListSessionFoldersResponse:
+      properties:
+        folders:
+          items:
+            $ref: '#/components/schemas/SessionFolderResponse'
+          type: array
+      required:
+      - folders
+      type: object
     ListSessionMemoryResponse:
       properties:
         app:
@@ -34867,6 +35656,23 @@ components:
       - status
       - stateChangedAt
       type: object
+    MessageSenderHost:
+      properties:
+        hostId:
+          maxLength: 128
+          minLength: 1
+          type: string
+        projectId:
+          maxLength: 128
+          type: string
+        sessionId:
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - hostId
+      - sessionId
+      type: object
     MobileDeviceResponse:
       properties:
         createdAt:
@@ -34984,6 +35790,8 @@ components:
           $ref: '#/components/schemas/MobileTunnelStatus'
         useTailscale:
           type: boolean
+        viewOnly:
+          type: boolean
         warning:
           type: string
       required:
@@ -35005,6 +35813,7 @@ components:
       - securePairing
       - keepAwake
       - requireDeviceCredentials
+      - viewOnly
       type: object
     MobileTunnelStatus:
       properties:
@@ -35052,6 +35861,15 @@ components:
       required:
       - ended
       type: object
+    MoveCancelRequest:
+      properties:
+        moveId:
+          maxLength: 64
+          minLength: 1
+          type: string
+      required:
+      - moveId
+      type: object
     MoveChange:
       properties:
         path:
@@ -35069,6 +35887,41 @@ components:
       required:
       - path
       - status
+      type: object
+    MoveCloneRequest:
+      properties:
+        destinationParent:
+          description: The folder to clone into.
+          minLength: 1
+          type: string
+        moveId:
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9._-]+$
+          type: string
+        name:
+          description: The workspace project's name; required with workspaceRemoteUrls.
+          type: string
+        remoteUrl:
+          minLength: 1
+          type: string
+        workspaceRemoteUrls:
+          description: The other repositories of a session of several, which become
+            one workspace project.
+          items:
+            type: string
+          type: array
+      required:
+      - moveId
+      - remoteUrl
+      - destinationParent
+      type: object
+    MoveCloneResponse:
+      properties:
+        projectId:
+          description: 'Absent while the clone still runs: the same request asked
+            again waits for that clone. It goes on when nobody asks.'
+          type: string
       type: object
     MoveCompleteRequest:
       properties:
@@ -35270,6 +36123,9 @@ components:
             Absent when they cannot be read.
         branch:
           type: string
+        cancellable:
+          description: cancelSessionMove can cancel this session's move.
+          type: boolean
         changes:
           items:
             $ref: '#/components/schemas/MoveChange'
@@ -35298,6 +36154,17 @@ components:
       - changes
       - transcript
       type: object
+    MoveProgressResponse:
+      properties:
+        repositories:
+          description: The repositories being cloned, fetched or pushed; empty when
+            none is.
+          items:
+            $ref: '#/components/schemas/MoveRepositoryProgress'
+          type: array
+      required:
+      - repositories
+      type: object
     MoveRepository:
       properties:
         directory:
@@ -35316,6 +36183,44 @@ components:
       - repoKey
       - url
       - directory
+      type: object
+    MoveRepositoryProgress:
+      properties:
+        attempt:
+          description: The try a clone is at.
+          minimum: 1
+          type: integer
+        bytes:
+          description: What this step has moved so far, when git says.
+          format: int64
+          minimum: 0
+          type: integer
+        done:
+          type: boolean
+        percent:
+          maximum: 100
+          minimum: 0
+          type:
+          - "null"
+          - integer
+        phase:
+          description: What git does now; absent until its remote answers.
+          enum:
+          - enumerating_objects
+          - counting_objects
+          - compressing_objects
+          - receiving_objects
+          - writing_objects
+          - resolving_deltas
+          - updating_files
+          - filtering_content
+          - retrying
+          type: string
+        repository:
+          description: The repository as owner/name.
+          type: string
+      required:
+      - repository
       type: object
     MoveRequest:
       properties:
@@ -36150,6 +37055,10 @@ components:
           type: string
         total:
           type: integer
+        warnings:
+          items:
+            type: string
+          type: array
       required:
       - state
       - moved
@@ -36256,6 +37165,8 @@ components:
         label:
           type: string
         name:
+          type: string
+        revision:
           type: string
         withdrawFailed:
           type: boolean
@@ -36575,6 +37486,10 @@ components:
       type: object
     ReceiveTransferResponse:
       properties:
+        queuedMessages:
+          description: How many of the transfer's queued messages this daemon took
+            on; an older daemon omits it and delivers none.
+          type: integer
         resumed:
           description: True when the agent resumed its moved conversation; false when
             it started from the handoff note.
@@ -36807,6 +37722,13 @@ components:
       required:
       - projectId
       - removedStorageDir
+      type: object
+    RenameSessionFolderRequest:
+      properties:
+        name:
+          type: string
+      required:
+      - name
       type: object
     RenameSessionRequest:
       properties:
@@ -37803,10 +38725,15 @@ components:
       properties:
         attachment:
           $ref: '#/components/schemas/AttachmentInput'
+        clientMessageId:
+          maxLength: 128
+          type: string
         message:
           maxLength: 4096
           minLength: 1
           type: string
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderName:
           maxLength: 60
           type: string
@@ -38292,6 +39219,45 @@ components:
       required:
       - lease
       type: object
+    SessionFolderEnvelope:
+      properties:
+        folder:
+          $ref: '#/components/schemas/SessionFolderResponse'
+      required:
+      - folder
+      type: object
+    SessionFolderResponse:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          enum:
+          - user
+          - agent
+          type: string
+        createdBySessionId:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        projectId:
+          description: Project id, or __standalone__ for a folder of standalone sessions.
+          type: string
+        sessionIds:
+          description: Sessions in the folder, archived ones included.
+          items:
+            type: string
+          type: array
+      required:
+      - id
+      - projectId
+      - name
+      - sessionIds
+      - createdBy
+      - createdAt
+      type: object
     SessionHistoryResponse:
       properties:
         offset:
@@ -38504,6 +39470,20 @@ components:
           format: double
           minimum: 0
           type: number
+        gpuMeasured:
+          description: True where a per-process GPU utilization reading was reported
+            for this process.
+          type: boolean
+        gpuMemoryBytes:
+          description: Device memory attributed to this process where reported.
+          minimum: 0
+          type: integer
+        gpuPercent:
+          description: GPU utilization share where measured; unmeasured reads as zero
+            with gpuMeasured false.
+          format: double
+          minimum: 0
+          type: number
         pid:
           type: integer
         ppid:
@@ -38517,6 +39497,9 @@ components:
       - rssBytes
       - cpuPercent
       - command
+      - gpuPercent
+      - gpuMeasured
+      - gpuMemoryBytes
       type: object
     SessionMemoryResponse:
       properties:
@@ -38525,6 +39508,19 @@ components:
         cpuPercent:
           description: Share of one core the whole tree used since the previous sample;
             zero on the first.
+          format: double
+          minimum: 0
+          type: number
+        gpuMeasured:
+          description: True where the platform can measure per-process GPU utilization,
+            so a zero share is measured idle; false where it cannot.
+          type: boolean
+        gpuMemoryBytes:
+          description: Device memory summed over measured processes in the tree.
+          minimum: 0
+          type: integer
+        gpuPercent:
+          description: Summed measured per-process GPU shares in the tree.
           format: double
           minimum: 0
           type: number
@@ -38549,6 +39545,9 @@ components:
       - rssBytes
       - processCount
       - cpuPercent
+      - gpuPercent
+      - gpuMeasured
+      - gpuMemoryBytes
       - sampledAt
       - processes
       type: object
@@ -39252,6 +40251,9 @@ components:
           - command
           - path
           type: string
+        lastUsedAt:
+          format: date-time
+          type: string
         messageId:
           type: string
         namedForQuery:
@@ -39366,6 +40368,10 @@ components:
           type: string
         native:
           $ref: '#/components/schemas/SessionTransferNative'
+        otherAgentMessages:
+          items:
+            $ref: '#/components/schemas/DomainSessionTransferMessage'
+          type: array
         permissions:
           type: string
         preservedRef:
@@ -39373,6 +40379,10 @@ components:
         pullRequests:
           items:
             type: string
+          type: array
+        queuedMessages:
+          items:
+            $ref: '#/components/schemas/DomainSessionTransferMessage'
           type: array
         repoKey:
           type: string
@@ -40724,6 +41734,9 @@ components:
           type: string
         fastMode:
           type: boolean
+        folder:
+          maxLength: 80
+          type: string
         harness:
           enum:
           - claude-code
@@ -40885,6 +41898,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         secret:
           type: string
@@ -40905,6 +41919,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         shellTerminal:
           $ref: '#/components/schemas/CodexAccountLoginTerminalResponse'
@@ -41104,6 +42119,8 @@ components:
           type: array
         recoverOnly:
           type: boolean
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderName:
           maxLength: 60
           type: string
@@ -41160,6 +42177,7 @@ components:
           - simulator
           - emulator
           - session
+          - build
           type: string
       required:
       - kind
@@ -41180,7 +42198,8 @@ components:
           - "null"
           - string
         detail:
-          description: A device's OS version, or the id of a session's project.
+          description: A device's OS version, or the id of a session's or build's
+            project.
           type: string
         ended:
           description: The files of a session that ended.
@@ -41189,11 +42208,13 @@ components:
           type: string
         kind:
           description: session is the installed packages and app builds in a session's
-            folder.
+            folder. build is a debug app saved for a project's sessions, named by
+            its platform.
           enum:
           - simulator
           - emulator
           - session
+          - build
           type: string
         name:
           type: string
@@ -41370,6 +42391,27 @@ components:
           format: double
           minimum: 0
           type: number
+        gpuName:
+          description: Device name where the platform reports one.
+          type: string
+        gpuPerProcessSupported:
+          description: True where the platform can attribute GPU utilization to processes;
+            false where it reports only the device.
+          type: boolean
+        gpuPercent:
+          format: double
+          minimum: 0
+          type: number
+        gpuSupported:
+          description: False where no machine-wide GPU reading is available on this
+            platform.
+          type: boolean
+        gpuTotalBytes:
+          minimum: 0
+          type: integer
+        gpuUsedBytes:
+          minimum: 0
+          type: integer
         load1:
           format: double
           type: number
@@ -41406,6 +42448,11 @@ components:
       - load1
       - cpuPercent
       - cpuMeasured
+      - gpuSupported
+      - gpuPerProcessSupported
+      - gpuPercent
+      - gpuUsedBytes
+      - gpuTotalBytes
       - pressureRaw
       - pressureSource
       type: object
@@ -42169,6 +43216,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         windows:
           items:

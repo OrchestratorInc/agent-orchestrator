@@ -5,14 +5,12 @@ import {
 	type ReactNode,
 	type Ref,
 	type RefObject,
-	useCallback,
 	useEffect,
 	useId,
-	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
-import { AnimatePresence, motion, Reorder, useDragControls, useMotionValue, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { ExternalLinkComponent } from "./external-link";
 import {
 	ArrowUpRightIcon,
@@ -35,6 +33,7 @@ import type {
 } from "./pull-request-models";
 import { scmUserAvatarUrl } from "./scm-avatar";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
+import { startTabReorder } from "./tab-reorder";
 import { cn } from "./utils";
 import { commentTextLines } from "./comment-text";
 import { UserAvatar } from "./UserAvatar";
@@ -89,6 +88,8 @@ export type InspectorTab = {
 	statusDotClassName?: string;
 	/** Optional inline control before the close button (e.g. browser tab mute toggle). */
 	trailingAction?: ReactNode;
+	/** Wraps the tab in a hover preview, which replaces its native title. */
+	wrap?: (tab: ReactElement) => ReactNode;
 };
 
 export type InspectorLauncherItem = {
@@ -121,116 +122,44 @@ export type InspectorTabDragStart = (
 	settle: () => void,
 ) => void;
 
-/**
- * Reorderable modular inspector tab matching CenterPane's DraggableWorkspaceTab:
- * tracks the pointer directly against the strip's live box so horizontal edge
- * scrolling and neighbor swaps never leave the dragged tab lagging behind.
- */
+type InspectorTabStrip = RefObject<{ onReorder: (next: string[]) => void }>;
+
+/** Reorderable modular inspector tab matching CenterPane's DraggableWorkspaceTab. */
 function DraggableInspectorTab({
 	children,
-	onDragStateChange,
 	onLiftStart,
-	reducedMotion,
-	stripDragging,
+	strip,
 	value,
 }: {
 	children: ReactNode;
-	onDragStateChange: (dragging: boolean) => void;
 	onLiftStart?: InspectorTabDragStart;
-	reducedMotion: boolean;
-	stripDragging: boolean;
+	strip: InspectorTabStrip;
 	value: InspectorView;
 }) {
-	const dragControls = useDragControls();
 	const itemRef = useRef<HTMLDivElement>(null);
-	const x = useMotionValue(0);
+	const cancelReorderRef = useRef<(() => void) | null>(null);
 	const [dragging, setDragging] = useState(false);
-	const dragRef = useRef<{ pointerX: number; grabOffset: number; scroller: HTMLElement | null } | null>(null);
-	const onDragStateChangeRef = useRef(onDragStateChange);
-	onDragStateChangeRef.current = onDragStateChange;
-
-	const followPointer = useCallback(() => {
-		const drag = dragRef.current;
-		const item = itemRef.current;
-		const group = item?.parentElement;
-		if (!drag || !item || !group) return;
-		const offset = item.offsetLeft - group.offsetLeft;
-		const layoutLeft = group.getBoundingClientRect().left + offset;
-		const max = group.offsetWidth - item.offsetWidth - offset;
-		const next = Math.min(max, Math.max(-offset, drag.pointerX - drag.grabOffset - layoutLeft));
-		if (Math.abs(x.get() - next) > 0.01) x.set(next);
-	}, [x]);
-
-	useEffect(() => x.on("change", followPointer), [x, followPointer]);
-	useEffect(
-		() => () => {
-			dragRef.current?.scroller?.removeEventListener("scroll", followPointer);
-			if (dragRef.current) {
-				dragRef.current = null;
-				onDragStateChangeRef.current(false);
-			}
-		},
-		[followPointer],
-	);
-	useLayoutEffect(followPointer);
-
-	// The tab lifted out of the strip: its reorder stops and it goes back to
-	// its slot at once, as CenterPane's tab does, so no gap is left behind.
-	const settleInSlot = useCallback(() => {
-		dragRef.current?.scroller?.removeEventListener("scroll", followPointer);
-		dragRef.current = null;
-		dragControls.cancel();
-		x.stop();
-		x.set(0);
-		setDragging(false);
-		onDragStateChangeRef.current(false);
-	}, [dragControls, followPointer, x]);
+	useEffect(() => () => cancelReorderRef.current?.(), []);
 
 	const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
 		if (event.button !== 0 || (event.target as HTMLElement).closest(INSPECTOR_TAB_DRAG_IGNORE)) return;
-		dragControls.start(event);
 		const item = itemRef.current;
-		if (item) onLiftStart?.(event, value, item, settleInSlot);
+		if (!item) return;
+		cancelReorderRef.current?.();
+		cancelReorderRef.current = startTabReorder(event, item, strip, setDragging);
+		onLiftStart?.(event, value, item, () => cancelReorderRef.current?.());
 	};
 
 	return (
-		<Reorder.Item
-			as="div"
-			className="flex h-full shrink-0 self-stretch touch-pan-y bg-background"
+		<div
+			className={cn("flex h-full shrink-0 self-stretch touch-pan-y bg-background", dragging && "opacity-60")}
 			data-dragging={dragging || undefined}
 			data-terminal-tab-key={value}
-			drag="x"
-			dragControls={dragControls}
-			dragListener={false}
-			onDrag={(event) => {
-				if (!dragRef.current) return;
-				dragRef.current.pointerX = (event as globalThis.PointerEvent).clientX;
-				followPointer();
-			}}
-			onDragEnd={() => {
-				dragRef.current?.scroller?.removeEventListener("scroll", followPointer);
-				dragRef.current = null;
-				setDragging(false);
-				onDragStateChange(false);
-			}}
-			onDragStart={(event) => {
-				const item = itemRef.current;
-				if (!item) return;
-				const pointerX = (event as globalThis.PointerEvent).clientX;
-				const scroller = item.closest<HTMLElement>("[data-tab-scroll-region]");
-				dragRef.current = { pointerX, grabOffset: pointerX - item.getBoundingClientRect().left, scroller };
-				scroller?.addEventListener("scroll", followPointer);
-				setDragging(true);
-				onDragStateChange(true);
-			}}
 			onPointerDown={startDrag}
 			ref={itemRef}
-			style={{ x }}
-			transition={stripDragging && !reducedMotion ? { layout: { duration: 0.16, ease: "easeOut" } } : { layout: { duration: 0 } }}
-			value={value}
 		>
 			{children}
-		</Reorder.Item>
+		</div>
 	);
 }
 
@@ -312,8 +241,8 @@ export function SessionInspectorShellView({
 	/** Optional second-row toolbar (Browser address bar, Files filter/actions) beneath modular tabs. */
 	toolbar?: ReactNode;
 }) {
-	const [draggingTab, setDraggingTab] = useState(false);
-	const prefersReducedMotion = Boolean(useReducedMotion());
+	const reorderStripRef = useRef({ onReorder: (next: string[]) => onReorderTabs?.(next as InspectorView[]) });
+	reorderStripRef.current = { onReorder: (next: string[]) => onReorderTabs?.(next as InspectorView[]) };
 	const activeKind = inspectorViewKind(activeView);
 	if (loadingText) {
 		return (
@@ -375,7 +304,7 @@ export function SessionInspectorShellView({
 									const selected = activeView === tab.id;
 									if (tab.renderTab) return tab.renderTab(selected, () => onViewChange(tab.id), (event) => selectAdjacentTab(event, index));
 									const closable = Boolean(tab.closable && onCloseTab);
-									return (
+									const frame = (
 										<span
 											className={cn(
 												// One width for every tab, so a longer label never makes its tab wider.
@@ -406,7 +335,7 @@ export function SessionInspectorShellView({
 												onKeyDown={(event) => selectAdjacentTab(event, index)}
 												role="tab"
 												tabIndex={selected ? 0 : -1}
-												title={tab.label}
+												title={tab.wrap ? undefined : tab.label}
 												type="button"
 											>
 												<span className="pointer-events-none relative grid size-icon-md shrink-0 place-items-center [&_svg]:size-icon-sm">
@@ -448,7 +377,7 @@ export function SessionInspectorShellView({
 													<button
 														aria-label={closeTabLabel ? closeTabLabel(tab.label) : tab.label}
 														className={cn(
-															"relative isolate grid size-icon-md place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12",
+															"relative isolate grid size-icon-md place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12 data-keyboard-focus:outline-none! data-keyboard-focus:focus-visible:before:outline-2 data-keyboard-focus:focus-visible:before:-outline-offset-2 data-keyboard-focus:focus-visible:before:outline-ring",
 															!selected && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 in-data-dragging:pointer-events-auto in-data-dragging:opacity-100",
 														)}
 														data-testid={`inspector-close-tab-${tab.id}`}
@@ -465,31 +394,23 @@ export function SessionInspectorShellView({
 											) : null}
 										</span>
 									);
+									return tab.wrap ? tab.wrap(frame) : frame;
 								};
 
 								if (onReorderTabs) {
 									return (
-										<Reorder.Group
-											as="div"
-											axis="x"
-											className="flex h-full items-stretch self-stretch [-webkit-app-region:no-drag]"
-											data-tab-dock-items=""
-											onReorder={onReorderTabs}
-											values={tabs.map((tab) => tab.id)}
-										>
+										<div className="flex h-full items-stretch self-stretch [-webkit-app-region:no-drag]" data-tab-dock-items="">
 											{tabs.map((tab, index) => (
 												<DraggableInspectorTab
 													key={tab.id}
-													onDragStateChange={setDraggingTab}
 													onLiftStart={onTabDragStart}
-													reducedMotion={prefersReducedMotion}
-													stripDragging={draggingTab}
+													strip={reorderStripRef}
 													value={tab.id}
 												>
 													{renderModularTab(tab, index)}
 												</DraggableInspectorTab>
 											))}
-										</Reorder.Group>
+										</div>
 									);
 								}
 
@@ -584,6 +505,7 @@ export function SessionInspectorShellView({
 export function InspectorSection({
 	children,
 	defaultOpen = true,
+	fill = false,
 	meta,
 	surface = true,
 	title,
@@ -591,6 +513,8 @@ export function InspectorSection({
 	children: ReactNode;
 	/** Off for reference detail the reader opens on demand (a Setup log). */
 	defaultOpen?: boolean;
+	/** Takes the height its column has left, for an empty state that sits in the middle of it. */
+	fill?: boolean;
 	/** A short fact beside the title, such as a count. */
 	meta?: ReactNode;
 	surface?: boolean;
@@ -601,7 +525,7 @@ export function InspectorSection({
 	const reduceMotion = useReducedMotion();
 	// Header: 6px slot + 6px button inset puts the label 12px from the edge; collapsed headers sit 4px apart.
 	return (
-		<section className="flex flex-col" data-testid="inspector-section">
+		<section className={cn("flex flex-col", fill && "flex-1")} data-testid="inspector-section">
 			<div className="px-1.5 py-0.5">
 				<button
 					aria-controls={contentId}
@@ -623,6 +547,7 @@ export function InspectorSection({
 					// Clips only while animating, so open sections never cut off action menus.
 					<motion.div
 						animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } }}
+						className={fill ? "flex flex-1 flex-col" : undefined}
 						exit={{ height: 0, opacity: 0, overflow: "hidden" }}
 						initial={{ height: 0, opacity: 0, overflow: "hidden" }}
 						transition={reduceMotion ? { duration: 0 } : { duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
@@ -633,7 +558,7 @@ export function InspectorSection({
 						 * `:last-child` makes Chromium restyle the whole document whenever a node is
 						 * added to <body>, which every tooltip and hover card does.
 						 */}
-						<div className="min-w-0 px-3 pt-0.5 pb-3.5 [:last-child>*>&]:pb-0" data-inspector-section-body="" id={contentId}>
+						<div className={cn("min-w-0 px-3 pt-0.5 pb-3.5 [:last-child>*>&]:pb-0", fill && "flex flex-1 flex-col")} data-inspector-section-body="" id={contentId}>
 							{surface ? <div className="overflow-hidden bg-settings-row py-1">{children}</div> : children}
 						</div>
 					</motion.div>

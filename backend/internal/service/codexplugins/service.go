@@ -1,5 +1,4 @@
-// Package codexplugins lists, installs and removes Codex plugins and the
-// marketplaces they come from, through Codex's own app-server.
+// Package codexplugins manages Codex plugins and marketplaces through Codex's app-server.
 package codexplugins
 
 import (
@@ -13,179 +12,131 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-var (
-	// ErrInvalid reports a request missing something it needs.
-	ErrInvalid = errors.New("invalid plugin request")
-	// ErrNotFound reports a plugin the catalog does not list.
-	ErrNotFound = errors.New("plugin not found")
-)
+// ErrInvalid reports a request missing something it needs.
+var ErrInvalid = errors.New("invalid plugin request")
 
 const (
-	// catalogTTL is how long a read catalog serves searches. OpenAI's remote
-	// catalog alone lists tens of thousands of plugins, so it is read once and
-	// searched here rather than sent to the app.
-	catalogTTL = 10 * time.Minute
-	// readTimeout bounds a catalog read, remote catalog included.
-	readTimeout = 2 * time.Minute
-	// changeTimeout bounds an install or a marketplace change, which can clone
-	// a Git repository.
+	readTimeout   = 2 * time.Minute
 	changeTimeout = 5 * time.Minute
-	// RequestBudget is the longest one request can take: an install or an
-	// uninstall reads the catalog to find the plugin, then makes its change.
-	// The HTTP layer gives the plugin routes this much instead of the ordinary
-	// REST deadline, which would cut a marketplace clone off halfway.
-	RequestBudget = readTimeout + changeTimeout + time.Minute
-	// DefaultSearchLimit is how many plugins a search returns when not told.
-	DefaultSearchLimit = 50
+	// RequestBudget replaces the REST deadline, which would cut a marketplace clone off halfway.
+	RequestBudget = changeTimeout + time.Minute
+	// DefaultSearchLimit is small because Codex sends about 1 MB per result.
+	DefaultSearchLimit = 10
 	// MaxSearchLimit caps one page of search results.
-	MaxSearchLimit = 200
+	MaxSearchLimit = 50
+	// curatedMarketplace is Codex's own copy of OpenAI's catalog, which goes stale.
+	curatedMarketplace = "openai-curated"
 )
 
-// Marketplace summarizes one plugin source.
+// Marketplace summarizes one plugin source on this computer.
 type Marketplace struct {
 	Name        string
 	DisplayName string
 	Path        string
-	// Remote is OpenAI's catalog, which has no local file and cannot be removed.
-	Remote      bool
 	PluginCount int
 	Installed   int
 }
 
-// Overview is the installed plugins and every marketplace.
+// Overview is the installed plugins and the marketplaces on this computer.
 type Overview struct {
 	Installed    []ports.CodexPlugin
 	Marketplaces []Marketplace
 	LoadErrors   []string
 }
 
-// SearchResult is one page of plugins matching a search.
-type SearchResult struct {
-	Plugins []ports.CodexPlugin
-	// Total counts every match, not just this page.
-	Total int
-}
-
 // Service manages Codex plugins.
 type Service struct {
 	plugins ports.CodexPluginClientFactory
-	now     func() time.Time
-
-	// readMu makes concurrent readers share one catalog read.
-	readMu    sync.Mutex
-	mu        sync.Mutex
-	catalog   *ports.CodexPluginCatalog
-	catalogAt time.Time
-	// generation counts finished changes, so a read that overlapped one does
-	// not cache what it read.
-	generation uint64
-	// changeMu runs one install or marketplace change at a time: each edits
-	// Codex's config file.
+	// changeMu guards Codex's config file, which every change edits.
 	changeMu sync.Mutex
 }
 
 // New builds the service.
 func New(plugins ports.CodexPluginClientFactory) *Service {
-	return &Service{plugins: plugins, now: time.Now}
+	return &Service{plugins: plugins}
 }
 
-// Overview lists the installed plugins and the marketplaces.
-func (s *Service) Overview(ctx context.Context, refresh bool) (Overview, error) {
-	catalog, err := s.read(ctx, refresh)
+// Overview leaves out OpenAI's remote catalog, which takes Codex minutes to download.
+func (s *Service) Overview(ctx context.Context) (Overview, error) {
+	var installed, local ports.CodexPluginCatalog
+	err := s.read(ctx, func(ctx context.Context, client ports.CodexPluginClient) error {
+		var err error
+		if installed, err = client.Installed(ctx); err != nil {
+			return err
+		}
+		local, err = client.LocalMarketplaces(ctx)
+		return err
+	})
 	if err != nil {
 		return Overview{}, err
 	}
-	out := Overview{LoadErrors: append([]string{}, catalog.LoadErrors...)}
-	for _, marketplace := range catalog.Marketplaces {
+	loadErrors := append(append([]string{}, installed.LoadErrors...), local.LoadErrors...)
+	slices.Sort(loadErrors)
+	out := Overview{LoadErrors: slices.Compact(loadErrors)}
+	for _, marketplace := range installed.Marketplaces {
+		for _, plugin := range marketplace.Plugins {
+			if plugin.Installed {
+				out.Installed = append(out.Installed, plugin)
+			}
+		}
+	}
+	sortByName(out.Installed)
+	for _, marketplace := range local.Marketplaces {
+		if marketplace.Name == curatedMarketplace {
+			continue
+		}
 		summary := Marketplace{
 			Name:        marketplace.Name,
 			DisplayName: marketplace.DisplayName,
 			Path:        marketplace.Path,
-			Remote:      marketplace.Path == "",
 			PluginCount: len(marketplace.Plugins),
 		}
 		for _, plugin := range marketplace.Plugins {
 			if plugin.Installed {
 				summary.Installed++
-				out.Installed = append(out.Installed, plugin)
 			}
 		}
 		out.Marketplaces = append(out.Marketplaces, summary)
 	}
-	sortByName(out.Installed)
 	return out, nil
 }
 
-// Search finds plugins whose name, description, developer, category or
-// keywords contain every word of query, optionally in one marketplace. An empty
-// query lists OpenAI's featured plugins first.
-func (s *Service) Search(ctx context.Context, query, marketplace string, limit int) (SearchResult, error) {
+// Search finds one page of plugins in OpenAI's catalog and every marketplace.
+func (s *Service) Search(ctx context.Context, query, cursor string, limit int) (ports.CodexPluginPage, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return ports.CodexPluginPage{}, nil
+	}
 	if limit <= 0 {
 		limit = DefaultSearchLimit
 	}
-	limit = min(limit, MaxSearchLimit)
-	catalog, err := s.read(ctx, false)
-	if err != nil {
-		return SearchResult{}, err
-	}
-	terms := strings.Fields(strings.ToLower(query))
-	featured := make(map[string]int, len(catalog.Featured))
-	for i, id := range catalog.Featured {
-		featured[id] = i + 1
-	}
-	var matches []ports.CodexPlugin
-	for _, entry := range catalog.Marketplaces {
-		if marketplace != "" && entry.Name != marketplace {
-			continue
-		}
-		for _, plugin := range entry.Plugins {
-			if matchesAll(plugin, terms) {
-				matches = append(matches, plugin)
-			}
-		}
-	}
-	slices.SortStableFunc(matches, func(a, b ports.CodexPlugin) int {
-		// Featured first, in OpenAI's order, then installed, then by name.
-		fa, fb := featured[a.ID], featured[b.ID]
-		switch {
-		case fa != 0 && fb != 0:
-			return fa - fb
-		case fa != 0:
-			return -1
-		case fb != 0:
-			return 1
-		case a.Installed != b.Installed:
-			if a.Installed {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(strings.ToLower(a.DisplayName), strings.ToLower(b.DisplayName))
+	var page ports.CodexPluginPage
+	err := s.read(ctx, func(ctx context.Context, client ports.CodexPluginClient) error {
+		var err error
+		page, err = client.Search(ctx, query, cursor, min(limit, MaxSearchLimit))
+		return err
 	})
-	out := SearchResult{Total: len(matches)}
-	out.Plugins = matches[:min(limit, len(matches))]
-	return out, nil
+	return page, err
 }
 
 // Detail reads what one plugin brings into Codex.
-func (s *Service) Detail(ctx context.Context, id string) (ports.CodexPluginDetail, error) {
-	ref, err := s.ref(ctx, id)
+func (s *Service) Detail(ctx context.Context, plugin PluginRef) (ports.CodexPluginDetail, error) {
+	ref, err := plugin.codexRef()
 	if err != nil {
 		return ports.CodexPluginDetail{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, readTimeout)
-	defer cancel()
-	client, err := s.plugins.OpenPlugins(ctx)
-	if err != nil {
-		return ports.CodexPluginDetail{}, err
-	}
-	defer func() { _ = client.Close() }()
-	return client.Read(ctx, ref)
+	var detail ports.CodexPluginDetail
+	err = s.read(ctx, func(ctx context.Context, client ports.CodexPluginClient) error {
+		var err error
+		detail, err = client.Read(ctx, ref)
+		return err
+	})
+	return detail, err
 }
 
 // Install installs a plugin and names the apps that still need a sign-in.
-func (s *Service) Install(ctx context.Context, id string) ([]ports.CodexPluginApp, error) {
-	ref, err := s.ref(ctx, id)
+func (s *Service) Install(ctx context.Context, plugin PluginRef) ([]ports.CodexPluginApp, error) {
+	ref, err := plugin.codexRef()
 	if err != nil {
 		return nil, err
 	}
@@ -198,14 +149,14 @@ func (s *Service) Install(ctx context.Context, id string) ([]ports.CodexPluginAp
 	return apps, err
 }
 
-// Uninstall removes an installed plugin. Codex uninstalls a plugin from
-// OpenAI's remote catalog by its remote identifier and any other by its ID.
-func (s *Service) Uninstall(ctx context.Context, id string) error {
-	ref, err := s.ref(ctx, id)
+// Uninstall removes an installed plugin.
+func (s *Service) Uninstall(ctx context.Context, plugin PluginRef) error {
+	ref, err := plugin.codexRef()
 	if err != nil {
 		return err
 	}
-	handle := strings.TrimSpace(id)
+	handle := strings.TrimSpace(plugin.ID)
+	// Given a remote plugin's name@marketplace, Codex reports success but removes nothing.
 	if ref.MarketplacePath == "" && ref.RemoteID != "" {
 		handle = ref.RemoteID
 	}
@@ -251,38 +202,17 @@ func (s *Service) UpgradeMarketplaces(ctx context.Context, name string) (ports.C
 	return upgraded, err
 }
 
-// read returns the catalog, reading it again when it is older than catalogTTL
-// or refresh is set.
-func (s *Service) read(ctx context.Context, refresh bool) (ports.CodexPluginCatalog, error) {
-	s.readMu.Lock()
-	defer s.readMu.Unlock()
-	s.mu.Lock()
-	cached, at, generation := s.catalog, s.catalogAt, s.generation
-	s.mu.Unlock()
-	if cached != nil && !refresh && s.now().Sub(at) < catalogTTL {
-		return *cached, nil
-	}
+func (s *Service) read(ctx context.Context, do func(context.Context, ports.CodexPluginClient) error) error {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	client, err := s.plugins.OpenPlugins(ctx)
 	if err != nil {
-		return ports.CodexPluginCatalog{}, err
+		return err
 	}
 	defer func() { _ = client.Close() }()
-	catalog, err := client.List(ctx, refresh)
-	if err != nil {
-		return ports.CodexPluginCatalog{}, err
-	}
-	s.mu.Lock()
-	if s.generation == generation {
-		s.catalog, s.catalogAt = &catalog, s.now()
-	}
-	s.mu.Unlock()
-	return catalog, nil
+	return do(ctx, client)
 }
 
-// change runs one change through Codex and drops the cached catalog, which no
-// longer says what is installed.
 func (s *Service) change(ctx context.Context, do func(context.Context, ports.CodexPluginClient) error) error {
 	s.changeMu.Lock()
 	defer s.changeMu.Unlock()
@@ -293,53 +223,28 @@ func (s *Service) change(ctx context.Context, do func(context.Context, ports.Cod
 		return err
 	}
 	defer func() { _ = client.Close() }()
-	err = do(ctx, client)
-	s.mu.Lock()
-	s.catalog = nil
-	s.generation++
-	s.mu.Unlock()
-	return err
+	return do(ctx, client)
 }
 
-// ref finds the marketplace a plugin ID belongs to, which Codex needs to read
-// or install it.
-func (s *Service) ref(ctx context.Context, id string) (ports.CodexPluginRef, error) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return ports.CodexPluginRef{}, errors.Join(ErrInvalid, errors.New("a plugin id is required"))
-	}
-	catalog, err := s.read(ctx, false)
-	if err != nil {
-		return ports.CodexPluginRef{}, err
-	}
-	for _, marketplace := range catalog.Marketplaces {
-		for _, plugin := range marketplace.Plugins {
-			if plugin.ID == id {
-				return ports.CodexPluginRef{
-					Name:            plugin.Name,
-					MarketplaceName: marketplace.Name,
-					MarketplacePath: marketplace.Path,
-					RemoteID:        plugin.RemoteID,
-				}, nil
-			}
-		}
-	}
-	return ports.CodexPluginRef{}, errors.Join(ErrNotFound, errors.Errorf("no plugin %q", id))
+// PluginRef names a plugin as the overview or a search listed it.
+type PluginRef struct {
+	ID              string
+	MarketplacePath string
+	RemoteID        string
 }
 
-func matchesAll(plugin ports.CodexPlugin, terms []string) bool {
-	if len(terms) == 0 {
-		return true
+func (r PluginRef) codexRef() (ports.CodexPluginRef, error) {
+	id := strings.TrimSpace(r.ID)
+	at := strings.LastIndex(id, "@")
+	if at <= 0 || at == len(id)-1 {
+		return ports.CodexPluginRef{}, errors.Join(ErrInvalid, errors.New("a plugin id, name@marketplace, is required"))
 	}
-	text := strings.ToLower(strings.Join(append([]string{
-		plugin.Name, plugin.DisplayName, plugin.ShortDescription, plugin.Developer, plugin.Category,
-	}, plugin.Keywords...), " "))
-	for _, term := range terms {
-		if !strings.Contains(text, term) {
-			return false
-		}
-	}
-	return true
+	return ports.CodexPluginRef{
+		Name:            id[:at],
+		MarketplaceName: id[at+1:],
+		MarketplacePath: r.MarketplacePath,
+		RemoteID:        r.RemoteID,
+	}, nil
 }
 
 func sortByName(plugins []ports.CodexPlugin) {

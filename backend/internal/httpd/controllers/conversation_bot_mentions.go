@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -17,6 +18,9 @@ func mentionedProjects(mentions []ConversationBotMentionRequest) []domain.Projec
 	ids := make([]domain.ProjectID, len(mentions))
 	for i, mention := range mentions {
 		ids[i] = mention.ProjectID
+		if mention.Host != "" {
+			ids[i] = domain.ProjectID(mention.Host + "/" + string(mention.ProjectID))
+		}
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids)
@@ -40,7 +44,7 @@ func (c *ConversationsController) prepareBotMentions(r *http.Request, req SendCo
 	}
 	mentions := make([]botmention.Mention, len(req.BotMentions))
 	for i, mention := range req.BotMentions {
-		mentions[i] = botmention.Mention{ProjectID: mention.ProjectID, Name: mention.Name}
+		mentions[i] = botmention.Mention{ProjectID: mention.ProjectID, Name: mention.Name, Host: strings.TrimSpace(mention.Host)}
 	}
 	return c.BotMentions.Prepare(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), req.ClientMessageID, mentions)
 }
