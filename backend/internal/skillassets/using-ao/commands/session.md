@@ -330,6 +330,8 @@ ao session rename mer-3 "fix-auth-bug"
 ### ao session restore
 
 Restore a terminated session, resume an exited agent, or retry a session that failed to start.
+If another orchestrator is active in the project, restoring an archived orchestrator returns
+`ORCHESTRATOR_ALREADY_ACTIVE`. Use the active orchestrator to continue work.
 
 **Syntax:**
 ```
