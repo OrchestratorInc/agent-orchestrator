@@ -20,8 +20,8 @@ starts this command. Add it with the agent's own command:
   claude mcp add orchestrator -- ao mcp
   codex mcp add orchestrator -- ao mcp
 
-With no token the agent acts as you, with no limit. To hold it to a level,
-make a token with "ao token create" and pass it as AO_TOKEN:
+With no token the agent can look, but not start or change sessions. Make a
+token with "ao token create" and pass it as AO_TOKEN:
 
   claude mcp add orchestrator -e AO_TOKEN=aoa_... -- ao mcp
   codex mcp add orchestrator --env AO_TOKEN=aoa_... -- ao mcp

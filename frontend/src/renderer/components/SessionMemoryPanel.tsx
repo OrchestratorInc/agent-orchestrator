@@ -198,6 +198,18 @@ function MemoryBar({ app, system }: { app: AppMemoryReading; system: SystemMemor
 	);
 }
 
+function LoadingRow({ testId }: { testId: string }) {
+	const { t } = useTranslation();
+	return (
+		<p aria-busy="true" className="settings-row-bar text-sm text-settings-muted" data-testid={testId}>
+			<span className="inline-flex items-center gap-2">
+				<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
+				{t("common.loading")}
+			</span>
+		</p>
+	);
+}
+
 /** The machine's memory: AO against what is free. `titleAction` sits by the heading. */
 export function MachineSection({ titleAction }: { titleAction?: ReactNode }) {
 	const { t } = useTranslation();
@@ -212,12 +224,7 @@ export function MachineSection({ titleAction }: { titleAction?: ReactNode }) {
 				) : (
 					// Never an empty card: until the first sample lands, one row holds its place.
 					<div className="settings-grouped-rows">
-						<p aria-busy="true" className="settings-row-bar text-sm text-settings-muted" data-testid="session-memory-loading">
-							<span className="inline-flex items-center gap-2">
-								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-								{t("common.loading")}
-							</span>
-						</p>
+						<LoadingRow testId="session-memory-loading" />
 					</div>
 				)}
 			</div>
@@ -299,9 +306,12 @@ function SortHeader({ active, ascending, className, label, onSort, sortable }: {
 /** Every live session and AO's own processes, largest first. */
 export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onRows?: (rows: ReportRow[]) => void; pinned?: boolean; projectId?: string; underToolbar?: boolean }) {
 	const { t } = useTranslation();
-	const workspaces = useWorkspaceQuery().data ?? EMPTY_WORKSPACES;
+	const workspaceData = useWorkspaceQuery().data;
+	const workspaces = workspaceData ?? EMPTY_WORKSPACES;
 	const readings = useSessionMemory(projectId).data;
-	const app = useAppMemory().data?.app;
+	const appMemory = useAppMemory().data;
+	const app = appMemory?.app;
+	const isLoaded = workspaceData !== undefined && readings !== undefined && appMemory !== undefined;
 	// Cost belongs in a shared report even though the window never shows it.
 	const usage = useSessionUsageSummaries(projectId).data;
 	const { state, facts } = usePressureFacts(projectId);
@@ -354,7 +364,11 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 	if (live.length === 0 && reviewers.length === 0 && !app?.own) {
 		return (
 			<SettingsSection title={t("shell.memoryGroupSessions")} grouped>
-				<p className="settings-row-bar text-sm text-settings-muted">{t("shell.memoryEmpty")}</p>
+				{isLoaded ? (
+					<p className="settings-row-bar text-sm text-settings-muted">{t("shell.memoryEmpty")}</p>
+				) : (
+					<LoadingRow testId="session-memory-sessions-loading" />
+				)}
 			</SettingsSection>
 		);
 	}
@@ -388,7 +402,7 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 					<th className={cn("pb-2 pt-3 font-medium", cell.share)} scope="col">{t("shell.memoryColumnShare")}</th>
 				</tr>
 			</thead>
-			<tbody className="[&_tr+tr.memory-group]:border-t [&_tr:not(.memory-group)+tr.memory-row]:border-t [&_tr.memory-group]:border-(--color-border-settings-dialog-header) [&_tr.memory-row]:border-(--color-border-settings-dialog-header)">
+			<tbody className="[&_tr+tr[data-memory-group]]:border-t [&_tr:not([data-memory-group])+tr[data-memory-row]]:border-t [&_tr[data-memory-group]]:border-(--color-border-settings-dialog-header) [&_tr[data-memory-row]]:border-(--color-border-settings-dialog-header)">
 				{/* No "Sessions" label: the section heading above the card already says it. */}
 				{live.map((row) => (
 					<SessionRow
@@ -595,7 +609,7 @@ export function SessionMemoryPanel({
  * needs less space above. */
 function GroupRow({ label }: { label: string }) {
 	return (
-		<tr className="memory-group">
+		<tr data-memory-group="">
 			<td className={cn("pb-1 pt-4 text-xs font-medium leading-4 text-settings-muted [tr:first-child>&]:pt-3", cell.name)} colSpan={columnCount}>{label}</td>
 		</tr>
 	);
@@ -699,8 +713,9 @@ function SessionRow({
 		<>
 			<tr
 				aria-expanded={canExpand ? isExpanded : undefined}
-				className={cn("group/row memory-row", canExpand && "hover:bg-interactive-hover")}
+				className={cn("group/row", canExpand && "hover:bg-interactive-hover")}
 				data-chip-tone={chip}
+				data-memory-row=""
 				data-pointer-control={canExpand ? "" : undefined}
 				data-testid="session-memory-row"
 				onClick={canExpand ? onToggle : undefined}
@@ -931,7 +946,8 @@ function FixedRow({ isExpanded, label, maxBytes, onToggle, own = false, reading,
 		<>
 			<tr
 				aria-expanded={canExpand ? isExpanded : undefined}
-				className={cn("memory-row", canExpand && "hover:bg-interactive-hover")}
+				className={cn(canExpand && "hover:bg-interactive-hover")}
+				data-memory-row=""
 				data-pointer-control={canExpand ? "" : undefined}
 				data-testid={testId}
 				onClick={canExpand ? onToggle : undefined}

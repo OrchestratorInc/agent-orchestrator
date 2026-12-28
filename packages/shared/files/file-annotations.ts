@@ -13,6 +13,8 @@ export type FileAnnotationTarget = {
 	previousPath?: string;
 	side: "file" | "old" | "new";
 	line?: number;
+	/** The last line of a range of lines, from `line`: a note on an artifact's selected lines. */
+	endLine?: number;
 	oldLine?: number;
 	newLine?: number;
 	lineKind?: "context" | "add" | "del";
@@ -21,6 +23,12 @@ export type FileAnnotationTarget = {
 	quote?: string;
 	/** An element of a rendered view picked in comment mode that has no text (an image, a chart), in words: the comment's subject. */
 	element?: string;
+	/** Where `element` is on the page: `body>main:1>canvas:1`. */
+	elementPath?: string;
+	/** What the page finds `element` again by, when it can tell it from every other. */
+	elementSignature?: string;
+	/** What a published link's page takes for its text, though none shows: an SVG's own styles. */
+	elementLinkText?: string;
 	scope?: string;
 	workspaceVersion?: string;
 	fileFingerprint?: string;

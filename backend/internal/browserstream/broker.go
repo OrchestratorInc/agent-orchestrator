@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/hmac"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const helloTimeout = 5 * time.Second
@@ -265,7 +265,7 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 			}
 			b.publish(control.StreamID, Event{Type: control.Type, Payload: control.Payload, Code: control.Code, Message: control.Message})
 		default:
-			b.disconnect(conn, fmt.Errorf("unknown browser stream packet kind %d", kind))
+			b.disconnect(conn, errors.Errorf("unknown browser stream packet kind %d", kind))
 			return
 		}
 	}

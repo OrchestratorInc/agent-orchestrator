@@ -1,47 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useBackgroundTaskOutput, useBackgroundTaskReadings, useBackgroundTasks, useReleaseTaskOutputs, useStopBackgroundTask } from "./useBackgroundTasks";
+import { setEventsConnectionState } from "../lib/events-connection";
+import { useBackgroundTaskOutput, useBackgroundTasks, useReleaseTaskOutputs, useStopBackgroundTask } from "./useBackgroundTasks";
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
 vi.mock("../lib/api-client", () => ({ apiClient: { GET: getMock, POST: postMock } }));
 
-function BoardConsumer({ projectId }: { projectId?: string }) {
-	const query = useBackgroundTaskReadings(true, projectId);
-	return <span>{query.data?.get("s")?.availability ?? "loading"}</span>;
-}
-
 describe("background task queries", () => {
 	beforeEach(() => vi.clearAllMocks());
-	it("shares one batch read between consumers and passes cancellation to the API", async () => {
-		getMock.mockResolvedValue({ data: { sessions: [{ sessionId: "s", availability: "ready", tasks: [], controllerGeneration: "g" }] } });
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const view = render(<QueryClientProvider client={client}><BoardConsumer /><BoardConsumer /></QueryClientProvider>);
-		await waitFor(() => expect(screen.getAllByText("ready")).toHaveLength(2));
-		expect(getMock).toHaveBeenCalledTimes(1);
-		expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/background-tasks", { params: { query: {} }, signal: expect.any(AbortSignal) });
-		view.unmount();
-		client.clear();
-	});
-
-	it("filters board reads by project and keeps their caches separate", async () => {
-		getMock.mockImplementation((_path, options) => Promise.resolve({ data: { sessions: [{
-			sessionId: "s", availability: options.params.query.projectId === "one" ? "ready" : "partial", tasks: [],
-		}] } }));
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const view = render(<QueryClientProvider client={client}><BoardConsumer projectId="one" /><BoardConsumer projectId="two" /></QueryClientProvider>);
-		await waitFor(() => {
-			expect(screen.getByText("ready")).toBeVisible();
-			expect(screen.getByText("partial")).toBeVisible();
-		});
-		expect(getMock).toHaveBeenCalledTimes(2);
-		for (const projectId of ["one", "two"]) {
-			expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/background-tasks", { params: { query: { projectId } }, signal: expect.any(AbortSignal) });
-		}
-		view.unmount();
-		client.clear();
-	});
-
 	it("does not inspect a remote, terminated, or otherwise disabled session", () => {
 		function Disabled() { useBackgroundTasks("s", false); return null; }
 		const client = new QueryClient();
@@ -67,6 +34,94 @@ describe("background task queries", () => {
 		client.clear();
 	});
 
+	it("reads a chat that reports task changes once a minute and when a finished task leaves the list", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		setEventsConnectionState("connected");
+		const reading = { sessionId: "s", availability: "partial", tasks: [] };
+		getMock.mockResolvedValue({ data: { ...reading, watching: true } });
+		function Consumer() {
+			const query = useBackgroundTasks("s", true, true);
+			return <span>{query.data?.watching ? "watching" : "polling"}</span>;
+		}
+		const client = new QueryClient();
+		const view = render(<QueryClientProvider client={client}><Consumer /></QueryClientProvider>);
+		try {
+			await waitFor(() => expect(screen.getByText("watching")).toBeVisible());
+			await vi.advanceTimersByTimeAsync(10 * 60_000);
+			expect(getMock).toHaveBeenCalledTimes(11);
+			getMock.mockResolvedValue({ data: { ...reading, availability: "ready", watching: true, tasks: [
+				{ id: "t", kind: "shell", state: "completed", endedAt: new Date(Date.now() - 10_000).toISOString() },
+			] } });
+			await act(() => client.invalidateQueries({ queryKey: ["background-tasks", "s"] }));
+			getMock.mockClear();
+			getMock.mockResolvedValue({ data: { ...reading, watching: true } });
+			await vi.advanceTimersByTimeAsync(19_000);
+			expect(getMock).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(getMock).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(getMock).toHaveBeenCalledTimes(2);
+
+			act(() => setEventsConnectionState("disconnected"));
+			getMock.mockClear();
+			await vi.advanceTimersByTimeAsync(59_000);
+			expect(getMock).toHaveBeenCalledTimes(29);
+			// A provider without change notices is still read on a timer.
+			getMock.mockResolvedValue({ data: reading });
+			await vi.advanceTimersByTimeAsync(2_000);
+			act(() => setEventsConnectionState("connected"));
+			getMock.mockClear();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(getMock).toHaveBeenCalledTimes(30);
+			// So is a chat with no readable provider, between changes to its session.
+			getMock.mockResolvedValue({ data: { ...reading, availability: "unavailable" } });
+			await vi.advanceTimersByTimeAsync(2_000);
+			getMock.mockClear();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(getMock).toHaveBeenCalledTimes(1);
+		} finally {
+			view.unmount();
+			client.clear();
+			setEventsConnectionState("idle");
+			vi.useRealTimers();
+		}
+	});
+
+	it("counts the minute from the daemon's last sample, not from a read its copy answered", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		setEventsConnectionState("connected");
+		// Like the daemon: answers from one sample for 45 s and drops a task 30 s after it ended.
+		const ended = Date.now();
+		let sampled = ended;
+		getMock.mockImplementation(async () => {
+			if (Date.now() - sampled >= 45_000) sampled = Date.now();
+			const done = { id: "done", kind: "shell", state: "completed", endedAt: new Date(ended).toISOString() };
+			return { data: {
+				sessionId: "s", availability: "ready", watching: true, observedAt: new Date(sampled).toISOString(),
+				tasks: [{ id: "dev", kind: "shell", state: "running" }, ...(Date.now() - ended < 30_000 ? [done] : [])],
+			} };
+		});
+		function Consumer() {
+			return <span>{useBackgroundTasks("s", true).data ? "read" : "loading"}</span>;
+		}
+		const client = new QueryClient();
+		const view = render(<QueryClientProvider client={client}><Consumer /></QueryClientProvider>);
+		try {
+			await waitFor(() => expect(screen.getByText("read")).toBeVisible());
+			await vi.advanceTimersByTimeAsync(31_000);
+			expect(getMock).toHaveBeenCalledTimes(2);
+			expect(sampled).toBe(ended);
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(getMock).toHaveBeenCalledTimes(3);
+			expect(sampled).toBeGreaterThan(ended);
+		} finally {
+			view.unmount();
+			client.clear();
+			setEventsConnectionState("idle");
+			vi.useRealTimers();
+		}
+	});
+
 	it("rechecks a host that has no background task endpoint once a minute", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		getMock.mockResolvedValue({ error: { message: "not found" }, response: { status: 404 } });
@@ -87,20 +142,14 @@ describe("background task queries", () => {
 	});
 
 	it.each([
-		["session", { status: "ok" }],
-		["session", { sessionId: "s", availability: "ready", tasks: null }],
-		["session", { sessionId: "s", availability: "ready", tasks: [null] }],
-		["session", { sessionId: "s", availability: "ready", tasks: ["bad"] }],
-		["board", { sessions: [{ sessionId: "s", availability: "ready", tasks: [null] }] }],
-		["board", { sessions: [{ sessionId: "s", availability: "ready", tasks: [7] }] }],
-		["board", { status: "ok" }],
-		["board", { sessions: [{ sessionId: "s", availability: "ready" }] }],
-	])("treats a malformed %s response as a query error without breaking Chat", async (scope, data) => {
+		[{ status: "ok" }],
+		[{ sessionId: "s", availability: "ready", tasks: null }],
+		[{ sessionId: "s", availability: "ready", tasks: [null] }],
+		[{ sessionId: "s", availability: "ready", tasks: ["bad"] }],
+	])("treats a malformed response as a query error without breaking Chat", async (data) => {
 		getMock.mockResolvedValue({ data });
 		function Consumer() {
-			const board = useBackgroundTaskReadings(scope === "board");
-			const session = useBackgroundTasks("s", scope === "session");
-			const query = scope === "board" ? board : session;
+			const query = useBackgroundTasks("s", true);
 			return <span>{query.isError ? "unavailable" : "loading"}</span>;
 		}
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

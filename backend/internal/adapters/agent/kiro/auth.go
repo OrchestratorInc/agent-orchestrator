@@ -65,23 +65,34 @@ func kiroWhoamiAuthDiagnostics(ctx context.Context, binary string) (ports.AgentA
 	return status, account, steps, err
 }
 
-// kiroWhoamiAccount reads the email from a signed-in `whoami`, inline or
-// under "account". The start URL and profile ARN are provider identity.
+// kiroWhoamiAccount reads the email and auth method from a signed-in whoami.
 func kiroWhoamiAccount(out []byte) domain.AgentAccountIdentity {
 	var payload struct {
-		Email   string `json:"email"`
-		Account *struct {
-			Email string `json:"email"`
+		Email       string `json:"email"`
+		AccountType string `json:"accountType"`
+		Account     *struct {
+			Email       string `json:"email"`
+			AccountType string `json:"accountType"`
 		} `json:"account"`
 	}
 	if json.NewDecoder(bytes.NewReader(out)).Decode(&payload) != nil {
 		return domain.AgentAccountIdentity{}
 	}
 	email := payload.Email
-	if email == "" && payload.Account != nil {
-		email = payload.Account.Email
+	accountType := payload.AccountType
+	if payload.Account != nil {
+		if email == "" {
+			email = payload.Account.Email
+		}
+		if accountType == "" {
+			accountType = payload.Account.AccountType
+		}
 	}
-	return domain.AgentAccountIdentity{Email: email, Method: domain.AgentAccountMethodAccount}
+	method := domain.AgentAccountMethodAccount
+	if strings.EqualFold(strings.TrimSpace(accountType), "ApiKey") {
+		method = domain.AgentAccountMethodAPIKey
+	}
+	return domain.AgentAccountIdentity{Email: email, Method: method}
 }
 
 // kiroStatusFromWhoami reads `kiro-cli whoami --format json`.

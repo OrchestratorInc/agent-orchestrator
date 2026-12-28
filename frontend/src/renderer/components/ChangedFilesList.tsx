@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import type { WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
 import { cn } from "../lib/utils";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
+import { Pressable } from "./ui/pressable";
 
 /** Files listed in place; the rest are left to the full changes view. */
 export const CHANGED_FILES_SHOWN = 8;
@@ -14,13 +15,23 @@ const statusMark: Record<WorkspaceFileSummary["status"], { letter: string; class
 	unmodified: { letter: "M", className: "text-passive", key: "modified" },
 };
 
+export function ChangeCountDescription({ additions, deletions }: { additions: number; deletions: number }) {
+	const { t } = useTranslation();
+	const counts = [
+		additions > 0 && t("inspector.git.linesAdded", { count: additions }),
+		deletions > 0 && t("inspector.git.linesDeleted", { count: deletions }),
+	];
+	return <span className="sr-only">{counts.filter(Boolean).join(", ")}</span>;
+}
+
 /** +/− for a file or row, leaving out a side with nothing on it. */
 export function ChangeCounts({ additions, deletions, className }: { additions: number; deletions: number; className?: string }) {
 	if (additions === 0 && deletions === 0) return null;
 	return (
 		<span className={cn("inline-flex shrink-0 gap-1 font-mono tabular-nums", className)}>
-			{additions > 0 ? <span className="text-success">+{additions}</span> : null}
-			{deletions > 0 ? <span className="text-error">−{deletions}</span> : null}
+			{additions > 0 ? <span aria-hidden="true" className="text-success">+{additions}</span> : null}
+			{deletions > 0 ? <span aria-hidden="true" className="text-error">−{deletions}</span> : null}
+			<ChangeCountDescription additions={additions} deletions={deletions} />
 		</span>
 	);
 }
@@ -63,8 +74,8 @@ export function ChangedFilesList({ files, id, onOpenAll, onOpenFile }: {
 				const name = file.path.slice(file.path.lastIndexOf("/") + 1);
 				return (
 					<li className="min-w-0" key={file.path}>
-						<button
-							className={rowClass}
+						<Pressable
+							className={cn("text-center", rowClass)}
 							onClick={() => (onOpenFile ? onOpenFile(file.path) : onOpenAll())}
 							title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
 							type="button"
@@ -76,14 +87,14 @@ export function ChangedFilesList({ files, id, onOpenAll, onOpenFile }: {
 							<ChangeCounts additions={file.additions ?? 0} deletions={file.deletions ?? 0} className="text-caption" />
 							<span aria-hidden="true" className={cn("w-3 shrink-0 text-center font-mono text-caption font-semibold", mark.className)}>{mark.letter}</span>
 							<span className="sr-only">, {t(`inspector.git.fileStatus.${mark.key}`)}</span>
-						</button>
+						</Pressable>
 					</li>
 				);
 			})}
 			<li className="min-w-0">
-				<button className={cn(rowClass, "text-muted-foreground hover:text-foreground")} onClick={onOpenAll} type="button">
+				<Pressable className={cn("text-center", rowClass, "text-muted-foreground hover:text-foreground")} onClick={onOpenAll} type="button">
 					{hidden > 0 ? t("inspector.git.viewAllChangesMore", { count: hidden }) : t("inspector.git.viewAllChanges")}
-				</button>
+				</Pressable>
 			</li>
 		</ul>
 	);

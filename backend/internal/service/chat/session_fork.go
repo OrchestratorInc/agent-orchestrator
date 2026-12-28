@@ -370,7 +370,8 @@ func (s *Service) textHandoffForkSource(ctx context.Context, rec domain.SessionR
 var attachmentPath = regexp.MustCompile(`\.ao/attachments/([A-Za-z0-9][A-Za-z0-9._-]*)`)
 
 // attachmentsUpToTurn names the attachments referenced by messages of turnID
-// and the turns before it, sorted. A rolled-back turn's messages don't count.
+// and the turns before it, or by what the provider was sent for them, sorted.
+// A rolled-back turn's messages don't count.
 func attachmentsUpToTurn(rows ConversationRows, turnID string) []string {
 	inPrefix := map[string]bool{}
 	for _, turn := range rows.Turns {
@@ -381,18 +382,29 @@ func attachmentsUpToTurn(rows ConversationRows, turnID string) []string {
 			break
 		}
 	}
+	var texts []string
+	for _, turn := range rows.Turns {
+		if inPrefix[turn.ID] {
+			texts = append(texts, turn.ProviderInputText)
+		}
+	}
+	for _, message := range rows.Messages {
+		if inPrefix[message.TurnID] {
+			texts = append(texts, message.Text, message.DeliveryContentJSON)
+		}
+	}
+	for _, activity := range rows.Activities {
+		if input, ok := steerInput(activity); ok && inPrefix[activity.TurnID] {
+			texts = append(texts, input.text)
+		}
+	}
 	seen := map[string]bool{}
 	var names []string
-	for _, message := range rows.Messages {
-		if !inPrefix[message.TurnID] {
-			continue
-		}
-		for _, text := range []string{message.Text, message.DeliveryContentJSON} {
-			for _, match := range attachmentPath.FindAllStringSubmatch(text, -1) {
-				if name := match[1]; !seen[name] {
-					seen[name] = true
-					names = append(names, name)
-				}
+	for _, text := range texts {
+		for _, match := range attachmentPath.FindAllStringSubmatch(text, -1) {
+			if name := match[1]; !seen[name] {
+				seen[name] = true
+				names = append(names, name)
 			}
 		}
 	}

@@ -801,7 +801,7 @@ func runForegroundDaemon(env []string) error {
 	if err := applyProcessEnv(env); err != nil {
 		return err
 	}
-	return daemon.Run(Version)
+	return daemon.Run(Version, daemonTaskStatus)
 }
 
 // absoluteStatePaths rewrites AO_DATA_DIR and AO_RUN_FILE in env to the

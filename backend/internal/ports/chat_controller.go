@@ -30,10 +30,7 @@ const (
 type ChatControllerStart struct {
 	// ReconnectOnly restricts startup recovery to an existing provider process.
 	ReconnectOnly bool
-	// AwakeReconnectTarget additionally requires current, unconsumed evidence
-	// of an interrupted persistent transport under the controller gate.
-	AwakeReconnectTarget *domain.AwakeAgentTarget
-	SessionID            domain.SessionID
+	SessionID     domain.SessionID
 	// Owner distinguishes worker and review conversations that share a worker
 	// session. Empty preserves the existing worker-session owner.
 	Owner     domain.ConversationOwner
@@ -52,6 +49,9 @@ type ChatControllerStart struct {
 	// ReadOnly forces the provider's native sandbox to reject workspace writes.
 	// Reviewer-owned conversations set this independently of approval behavior.
 	ReadOnly bool
+	// NoFileEdits denies the provider's file-edit tools while shell commands
+	// still run. Orchestrator V2 orchestrators coordinate and never edit files.
+	NoFileEdits bool
 	// ForkHandoffNote is a text-handoff fork's copy of its original's
 	// conversation. The first start stores it with the conversation, so every
 	// later start of this agent gets it too.

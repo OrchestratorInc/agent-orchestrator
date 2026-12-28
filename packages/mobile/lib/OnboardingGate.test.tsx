@@ -13,7 +13,10 @@ vi.mock("expo-router", () => ({
 	useRootNavigationState: () => ({ key: "root" }),
 	useRouter: () => ({ replace: fixtures.replace }),
 }));
-vi.mock("./store", () => ({ useApp: () => ({ config: fixtures.config }) }));
+vi.mock("./store", () => ({
+	useApp: () => ({ config: fixtures.config }),
+	useAppSelector: <T,>(selector: (state: { config: typeof fixtures.config }) => T) => selector({ config: fixtures.config }),
+}));
 vi.mock("./account", () => ({ useAccountState: () => fixtures.account }));
 vi.mock("./onboardingStore", () => ({ loadOnboardingSkipped: async () => false }));
 

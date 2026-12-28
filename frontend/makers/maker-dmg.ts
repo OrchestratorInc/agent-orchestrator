@@ -46,11 +46,11 @@ export default class MakerDMG extends MakerBase<MakerDMGConfig> {
 	defaultPlatforms: ForgePlatform[] = ["darwin"];
 
 	// hdiutil is macOS only, so unlike the NSIS bridge this cannot cross-build.
-	isSupportedOnCurrentPlatform(): boolean {
+	override isSupportedOnCurrentPlatform(): boolean {
 		return process.platform === "darwin";
 	}
 
-	async make({ dir, makeDir, targetArch, appName }: MakerOptions): Promise<string[]> {
+	override async make({ dir, makeDir, targetArch, appName }: MakerOptions): Promise<string[]> {
 		const { buildForge } = await import("app-builder-lib");
 		const cfg = this.config ?? {};
 		// buildForge's `dir` becomes electron-builder's `prepackaged`, and on macOS

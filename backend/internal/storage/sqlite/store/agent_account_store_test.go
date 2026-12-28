@@ -62,6 +62,35 @@ func TestAgentAccountUsageFollowsBindingHistory(t *testing.T) {
 	}
 }
 
+func TestAgentAccountUsageIncludesOpenCodeV2(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 10, 14, 9, 0, 0, 0, time.UTC)
+	session := seedUsageSession(t, s, domain.HarnessOpenCodeV2)
+	binding := mustUpsertUsageBinding(t, s, session, t0, domain.UsageBindingRecord{
+		NativeRootID: "ses_root", State: domain.UsageBindingActive,
+	})
+	source := mustInsertUsageSource(t, s, t0, domain.UsageSourceRecord{
+		BindingID: binding.ID, Kind: domain.UsageSourceOpenCodeDB,
+		NativeSessionID: "ses_root", ArtifactPath: "/tmp/opencode/opencode.db",
+		FileIdentity: "dev:ino", State: domain.UsageSourcePending,
+	})
+	mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, domain.AgentAccountProviderOpencode, "device-opencode", t0))
+	event := usageEvent("opencode-v2-event", canonicalUsageTokens(100, 20, 80, 20))
+	event.ProviderID = domain.UsageProviderAnthropic
+	event.ModelID = "claude-sonnet-4-5"
+	event.CreatedAt = t0.Add(time.Hour)
+	mustNoError(t, s.ApplyUsageChunk(ctx, source.ID, 0, source.UpdatedAt, domain.SourceCursorState{
+		ByteOffset: 2, State: domain.UsageSourceActive, ParserStateJSON: `{}`, UpdatedAt: t0,
+	}, []domain.ModelUsageEvent{event}))
+
+	rows, err := s.AgentAccountUsageSince(ctx, t0.Add(-time.Hour))
+	mustNoError(t, err)
+	if len(rows) != 1 || rows[0].AccountID != "device-opencode" || rows[0].InputTokens != 100 || rows[0].OutputTokens != 20 {
+		t.Fatalf("usage rows = %+v, want the OpenCode 2 session counted for device-opencode", rows)
+	}
+}
+
 // A controller handoff must change the mode or the account: an account move is
 // a same-mode transition that names both accounts.
 func TestInterfaceTransitionsAllowSameModeOnlyForAnAccountMove(t *testing.T) {
@@ -227,4 +256,38 @@ func TestAgentAccountUsageCountsAgyForItsAntigravityAccount(t *testing.T) {
 		t.Fatalf("delete = %v, %v", deleted, err)
 	}
 	check("after delete")
+}
+
+func TestRunningAgentAccountsNamesEachSessionsAccount(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	want := func(ids ...string) {
+		t.Helper()
+		got, err := s.RunningAgentAccounts(ctx)
+		mustNoError(t, err)
+		if len(got) != len(ids) {
+			t.Fatalf("running accounts = %v, want %v", got, ids)
+		}
+		for _, id := range ids {
+			if !got[id] {
+				t.Fatalf("running accounts = %v, want %v", got, ids)
+			}
+		}
+	}
+	want()
+	session := seedUsageSession(t, s, domain.HarnessClaudeCode)
+	want("device-claude")
+	for _, id := range []string{"acct-a", "acct-b"} {
+		mustNoError(t, s.CreateAgentAccount(ctx, domain.AgentAccount{
+			ID: id, Provider: domain.AgentAccountProviderClaude, Home: "/tmp/" + id, Email: id + "@example.com", CreatedAt: at,
+		}))
+	}
+	mustNoError(t, s.SetAgentAccountDefault(ctx, domain.AgentAccountProviderClaude, "acct-a"))
+	want("acct-a")
+	mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, domain.AgentAccountProviderClaude, "acct-b", at))
+	want("acct-b")
+	session.IsTerminated = true
+	mustNoError(t, s.UpdateSession(ctx, session))
+	want()
 }

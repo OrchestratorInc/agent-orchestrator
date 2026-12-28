@@ -3,7 +3,9 @@ package helpererrors
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -116,5 +118,26 @@ func TestWriteErrorNamesTheErrorTypeLikeTheDaemon(t *testing.T) {
 	Drain(dir, time.Now(), func(rec Record) { got = append(got, rec) })
 	if len(got) != 1 || got[0].ErrorType != "filesystem" {
 		t.Fatalf("records = %+v, want one filesystem record", got)
+	}
+}
+
+// TestExitingChildHelper is the child process for the exit-code test.
+func TestExitingChildHelper(t *testing.T) {
+	if code := os.Getenv("AO_HELPERERRORS_EXIT_CODE"); code != "" {
+		n, _ := strconv.Atoi(code)
+		os.Exit(n)
+	}
+}
+
+func TestWriteErrorKeepsTheChildExitCode(t *testing.T) {
+	child := exec.Command(os.Args[0], "-test.run=^TestExitingChildHelper$")
+	child.Env = append(os.Environ(), "AO_HELPERERRORS_EXIT_CODE=7")
+	runErr := child.Run()
+	dir := t.TempDir()
+	WriteError(dir, ProcessChatHost, errors.WithStack(runErr))
+	var got []Record
+	Drain(dir, time.Now(), func(rec Record) { got = append(got, rec) })
+	if len(got) != 1 || got[0].ErrorType != "exec_exit" || got[0].ExitCode == nil || *got[0].ExitCode != 7 {
+		t.Fatalf("records = %+v, want one exec_exit with exit code 7", got)
 	}
 }

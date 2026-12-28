@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -90,9 +91,14 @@ describe("runningAppImagePath", () => {
 describe("linuxUrlHandlerEntry", () => {
 	it("launches the app with the link and claims both schemes", () => {
 		const entry = linuxUrlHandlerEntry(APPIMAGE);
-		expect(entry).toContain(`Exec="${APPIMAGE}" %u\n`);
+		expect(entry).toContain(`Exec=${APPIMAGE} %u\n`);
 		expect(entry).toContain("MimeType=x-scheme-handler/ao-app;x-scheme-handler/ao;\n");
 		expect(entry).toContain("NoDisplay=true\n");
+	});
+
+	it("quotes only a path that needs it, since xdg-open on Hyprland cannot find a quoted one", () => {
+		expect(desktopExecPath("/home/dev/Apps/AO-1.0_x64.AppImage")).toBe("/home/dev/Apps/AO-1.0_x64.AppImage");
+		expect(desktopExecPath("/home/dev/My Apps/AO.AppImage")).toBe('"/home/dev/My Apps/AO.AppImage"');
 	});
 
 	it("escapes both Desktop Entry layers as `ao start` does (a $ is \\\\$, a backslash four)", () => {
@@ -106,6 +112,7 @@ describe("linuxUrlHandlerEntry", () => {
 		for (const file of [APPIMAGE, '/home/dev/My "Apps"/a$b`c%d\\e.AppImage', "/tmp/Agent Orchestrator 100%.AppImage"]) {
 			expect(execPathFromEntry(linuxUrlHandlerEntry(file))).toBe(file);
 		}
+		expect(execPathFromEntry(`[Desktop Entry]\nExec="${APPIMAGE}" %u\n`)).toBe(APPIMAGE);
 		expect(execPathFromEntry("[Desktop Entry]\nExec=other --flag\n")).toBeNull();
 	});
 });

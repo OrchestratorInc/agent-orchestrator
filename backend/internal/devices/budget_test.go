@@ -35,7 +35,7 @@ func (c *testClock) advance(d time.Duration) {
 
 // budgetService is a ready service with the given memory budget, a clock the
 // test moves, and sessions that all live on.
-func budgetService(t *testing.T, p *fakeProvider, budget int64) (*Service, *testClock) {
+func budgetService(t *testing.T, p ports.DeviceProvider, budget int64) (*Service, *testClock) {
 	t.Helper()
 	clock := &testClock{now: time.Unix(1_800_000_000, 0)}
 	level := new(atomic.Int32)
@@ -256,7 +256,7 @@ func TestAnUnusedDeviceSleepsAndWakesOnUse(t *testing.T) {
 	}
 
 	p.setBooted("A", false)
-	if _, err := svc.Launch(ctx, "s-1", "", "com.example.app"); err != nil {
+	if _, err := svc.Launch(ctx, "s-1", "", LaunchRequest{AppID: "com.example.app"}); err != nil {
 		t.Fatal(err)
 	}
 	held, _ = svc.Lease("s-1", "")
@@ -879,7 +879,7 @@ func TestWakingAnEmulatorWhoseSerialAnotherTook(t *testing.T) {
 	if live, _ := svc.LiveLease(ctx, "s-1", ""); live.Device.Booted {
 		t.Fatal("the sleeping lease reads the other emulator on its old serial as its own")
 	}
-	if _, err := svc.Launch(ctx, "s-1", "", "com.example.app"); err != nil {
+	if _, err := svc.Launch(ctx, "s-1", "", LaunchRequest{AppID: "com.example.app"}); err != nil {
 		t.Fatal(err)
 	}
 	p.mu.Lock()

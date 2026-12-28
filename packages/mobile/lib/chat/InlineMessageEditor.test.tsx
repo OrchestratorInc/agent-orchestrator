@@ -3,11 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
 	ids: 0,
+	platform: { OS: "android" },
 	// Each token reads back as its own name, so a test can tell which one a control used.
 	theme: new Proxy({}, { get: (_, key) => typeof key === "string" ? `theme.${key}` : undefined }),
 }));
 vi.mock("react-native", () => ({
-	Platform: { OS: "android" }, View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", ActivityIndicator: "ActivityIndicator",
+	Platform: fixtures.platform, View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", ActivityIndicator: "ActivityIndicator",
 	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
 }));
 vi.mock("../haptics", () => ({ haptics: { success: vi.fn(), error: vi.fn(), tap: vi.fn() } }));
@@ -23,6 +24,7 @@ let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.ids = 0;
+	fixtures.platform.OS = "android";
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
 		if (String(args[0]).startsWith("react-test-renderer is deprecated")) return;
@@ -106,4 +108,32 @@ it("answers a send once, with its outcome, and cancels quietly", async () => {
 	act(() => button("Cancel edit").props.onPress());
 	expect(onCancel).toHaveBeenCalledOnce();
 	expect(haptics.tap).not.toHaveBeenCalled();
+});
+
+it("sends what was typed, not the iOS inline prediction the field drops as it blurs", async () => {
+	fixtures.platform.OS = "ios";
+	const onEdit = vi.fn(async () => {});
+	const native = { isFocused: () => true, blur: () => setTimeout(() => act(() => { input().props.onChangeText("Fix the other bug "); input().props.onBlur(); }), 0) };
+	act(() => { renderer = create(<InlineMessageEditor draft={draft()} blocked={false} onCancel={vi.fn()} onEdit={onEdit} />, { createNodeMock: (element) => element.type === "TextInput" ? native : null }); });
+	act(() => input().props.onChangeText("Fix the other bug to"));
+	await send();
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+	expect(onEdit).toHaveBeenCalledExactlyOnceWith("Fix the other bug", "Fix the other bug ");
+});
+
+it("drops a send still waiting for the field to settle when the edit is cancelled", async () => {
+	fixtures.platform.OS = "ios";
+	vi.useFakeTimers();
+	try {
+		const onEdit = vi.fn(async () => {});
+		act(() => { renderer = create(<InlineMessageEditor draft={draft()} blocked={false} onCancel={vi.fn()} onEdit={onEdit} />, { createNodeMock: (element) => element.type === "TextInput" ? { isFocused: () => true, blur: () => {} } : null }); });
+		act(() => input().props.onChangeText("Fix the other bug"));
+		await send();
+		act(() => renderer!.unmount());
+		renderer = undefined;
+		await act(async () => { vi.advanceTimersByTime(1000); });
+		expect(onEdit).not.toHaveBeenCalled();
+	} finally {
+		vi.useRealTimers();
+	}
 });

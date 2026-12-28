@@ -173,7 +173,7 @@ func TestRuntimeLossStillForgetsAuthAndSessionlessShells(t *testing.T) {
 }
 
 func TestInconclusiveProbeDoesNotEndShell(t *testing.T) {
-	for _, probeErr := range []error{ports.ErrRuntimeProbeInconclusive, ports.ErrRuntimeUnavailable, errors.New("status failed")} {
+	for _, probeErr := range []error{ports.ErrRuntimeProbeInconclusive, errors.New("status failed")} {
 		rt := newFakeShellRuntime()
 		rt.childProbeErr = probeErr
 		rec := sessionShell("shellterm-a")
@@ -433,6 +433,8 @@ type fakeForegroundReader struct {
 	ok                  bool
 	read                []string
 }
+
+func (f *fakeForegroundReader) ShellRunsProgram(context.Context, string) bool { return false }
 
 func (f *fakeForegroundReader) ReadShellForeground(_ context.Context, handleID string) (string, domain.AgentHarness, string, bool) {
 	f.read = append(f.read, handleID)
@@ -709,6 +711,101 @@ func TestShellRecoveredAliveByLaterListClosesWhenItExits(t *testing.T) {
 			rt.childExited = true
 			if listed, err := svc.ListShellTerminalsForCurrentAppRun(ctx); err != nil || len(listed) != 0 || len(st.records) != 0 {
 				t.Fatalf("list after exit = %+v, %v; rows = %+v; want the tab removed", listed, err, st.records)
+			}
+		})
+	}
+}
+
+type fakeAgentResolver struct {
+	paths map[string]string
+	asked []string
+}
+
+func (f *fakeAgentResolver) ResolveAgentBinary(_ context.Context, agentID string) (string, error) {
+	f.asked = append(f.asked, agentID)
+	if path, ok := f.paths[agentID]; ok {
+		return path, nil
+	}
+	return "", ports.ErrAgentBinaryNotFound
+}
+
+func TestOpenShellTerminalStartsAgentAtFirstPrompt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell delivery")
+	}
+	t.Setenv("SHELL", "/bin/bash")
+	rt := newFakeShellRuntime()
+	rt.cueReady = true
+	svc := reopenTestService(t, rt, &fakeShellTerminalStore{}, t.TempDir())
+	dir := filepath.Join(t.TempDir(), "managed dir")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(dir, "claude")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetAgentResolver(&fakeAgentResolver{paths: map[string]string{"claude-code": binary}})
+
+	got, err := svc.OpenShellTerminal(context.Background(), OpenShellTerminalInput{ProjectID: "project-1", Agent: domain.HarnessClaudeCode})
+	if err != nil {
+		t.Fatalf("OpenShellTerminal: %v", err)
+	}
+	if len(rt.created) != 1 || rt.created[0].Env["AO_CUE_READY_FILE"] == "" {
+		t.Fatalf("created = %+v; an agent tab needs a shell with a readiness signal", rt.created)
+	}
+	select {
+	case sent := <-rt.sentCh:
+		if sent.handleID != got.HandleID || !strings.Contains(sent.payload, binary) {
+			t.Fatalf("sent = %+v, want the agent's path typed into %s", sent, got.HandleID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent command was not delivered")
+	}
+}
+
+func TestOpenShellTerminalRefusesAgentThatIsNotInstalled(t *testing.T) {
+	rt := newFakeShellRuntime()
+	svc := reopenTestService(t, rt, &fakeShellTerminalStore{}, t.TempDir())
+	svc.SetAgentResolver(&fakeAgentResolver{})
+
+	_, err := svc.OpenShellTerminal(context.Background(), OpenShellTerminalInput{ProjectID: "project-1", Agent: domain.HarnessCodex})
+	var apiErr *apierr.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != "SHELL_TERMINAL_AGENT_NOT_INSTALLED" {
+		t.Fatalf("err = %v, want SHELL_TERMINAL_AGENT_NOT_INSTALLED", err)
+	}
+	if len(rt.created) != 0 {
+		t.Fatalf("created = %+v; a refused agent tab must not open a shell", rt.created)
+	}
+}
+
+func TestOpenShellTerminalWithoutAgentSkipsLookup(t *testing.T) {
+	rt := newFakeShellRuntime()
+	svc := reopenTestService(t, rt, &fakeShellTerminalStore{}, t.TempDir())
+	resolver := &fakeAgentResolver{}
+	svc.SetAgentResolver(resolver)
+
+	if _, err := svc.OpenShellTerminal(context.Background(), OpenShellTerminalInput{ProjectID: "project-1"}); err != nil {
+		t.Fatalf("OpenShellTerminal: %v", err)
+	}
+	if len(resolver.asked) != 0 || len(rt.created) != 1 || rt.created[0].Env["AO_CUE_READY_FILE"] != "" {
+		t.Fatalf("asked = %v, created = %+v; a plain terminal must stay plain", resolver.asked, rt.created)
+	}
+}
+
+func TestAgentLaunchCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name, binary, shell, want string
+	}{
+		{"quoted plain path", "/Users/me/.local/bin/codex", "/bin/zsh", "'/Users/me/.local/bin/codex'"},
+		{"newline stays inside the quotes", "/tmp/a\nb/codex", "/bin/bash", "'/tmp/a\nb/codex'"},
+		{"quoted path for POSIX shells", "/Users/me/it's here/codex", "/bin/bash", `'/Users/me/it'\''s here/codex'`},
+		{"quoted path for fish", "/Users/me/it's here/codex", "/usr/bin/fish", `'/Users/me/it\'s here/codex'`},
+		{"call operator for PowerShell", `C:\Program Files\codex.exe`, "pwsh.exe", `& 'C:\Program Files\codex.exe'`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := agentLaunchCommand(tc.binary, []string{tc.shell}); got != tc.want {
+				t.Fatalf("agentLaunchCommand = %q, want %q", got, tc.want)
 			}
 		})
 	}

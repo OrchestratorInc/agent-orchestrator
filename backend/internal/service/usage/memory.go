@@ -292,7 +292,7 @@ func (r *MemoryReader) AppMemory(ctx context.Context) (domain.AppMemory, error) 
 		}
 	}
 	tree := table.Tree(roots...)
-	// The daemon starts tmux, so every session (and every reviewer pane still
+	// The daemon starts the terminal hosts, so every session (and every reviewer pane still
 	// under it) is a descendant of the daemon and a plain walk from its pid
 	// would count them as AO's own. Own is the daemon tree with the session
 	// and reviewer trees cut out, so the rows stay disjoint and add up to the
