@@ -57,9 +57,7 @@ export function handleSeekKey(key: string, video: HTMLVideoElement, duration: nu
 
 /**
  * Drawn over the middle of the frame: a play mark while the video is paused,
- * and a spinner while it loads or playback waits for data. It is the same box
- * as the buttons drawn on a chat photo or video (Button's `media` variant at
- * `icon-sm`), and it appears and goes at once.
+ * and a spinner while it loads or playback waits for data.
  * A click goes through to the video, which plays or pauses. The play mark is
  * decorative; the spinner is announced with `loadingLabel`.
  */
@@ -70,11 +68,11 @@ export function VideoStageStatus({ loadingLabel, paused, waiting }: { loadingLab
 			<div
 				aria-hidden={waiting ? undefined : true}
 				aria-label={waiting ? loadingLabel : undefined}
-				className="flex size-control-md items-center justify-center rounded-(--radius-control) text-foreground [background-color:color-mix(in_oklch,var(--solid-secondary,var(--secondary))_75%,transparent)]"
+				className="flex size-control-lg items-center justify-center rounded-(--radius-control) text-foreground [background-color:color-mix(in_oklch,var(--solid-secondary,var(--secondary))_75%,transparent)]"
 				data-video-status={waiting ? "waiting" : "paused"}
 				role={waiting ? "status" : undefined}
 			>
-				{waiting ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" /> : <Play className="size-icon-sm" />}
+				{waiting ? <LoaderCircle aria-hidden="true" className="size-icon-lg animate-spin motion-reduce:animate-none" /> : <Play className="size-icon-lg" />}
 			</div>
 		</div>
 	);
@@ -401,7 +399,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && (started || !(visible && autoplay))} waiting={waiting && waitShown} />
 			</div>
 			<TooltipProvider>
-				<div className={cn("flex shrink-0 flex-col gap-1 pt-2", controlsClassName)}>
+				<div className={cn("flex shrink-0 flex-col pt-1.5", controlsClassName)}>
 					<VideoSeekBar
 						buffered={buffered}
 						crossOrigin={crossOrigin}
@@ -419,15 +417,15 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					    slider (mute still covers it); the row wraps rather than clip if it
 					    is narrower still. ←/→ skip 5 s and , . step a frame; there are no
 					    skip buttons. */}
-					<div className="flex min-w-0 flex-wrap items-center gap-1">
-						<ControlButton label={playing ? t("files.video.pause") : t("files.video.play")} onClick={togglePlay} portal={portal}>
-							{playing ? <Pause /> : <Play />}
+					<div className="flex min-w-0 flex-wrap items-center gap-1 @max-[22rem]:gap-0">
+						<ControlButton label={playing ? t("files.video.pause") : t("files.video.play")} onClick={togglePlay} portal={portal} shortcut="K">
+							{playing ? <Pause className="size-icon-lg" /> : <Play className="size-icon-lg" />}
 						</ControlButton>
-						<ControlButton label={level === 0 ? t("files.video.unmute") : t("files.video.mute")} onClick={toggleMute} portal={portal}>
-							{level === 0 ? <VolumeX /> : <Volume2 />}
+						<ControlButton label={level === 0 ? t("files.video.unmute") : t("files.video.mute")} onClick={toggleMute} portal={portal} shortcut="M">
+							{level === 0 ? <VolumeX className="size-icon-lg" /> : <Volume2 className="size-icon-lg" />}
 						</ControlButton>
 						<MediaSlider
-							className={cn("w-16 shrink-0", COMPACT_HIDDEN)}
+							className={cn("w-20 shrink-0", COMPACT_HIDDEN)}
 							label={t("files.video.volume")}
 							max={1}
 							onChange={setLevel}
@@ -436,11 +434,11 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 							valueText={`${Math.round(level * 100)}%`}
 							volume
 						/>
-						<span className="ml-auto min-w-0 truncate pr-1 text-caption text-muted-foreground tabular-nums">{timeText}</span>
+						<span className="mr-auto min-w-0 truncate px-2 text-label text-muted-foreground tabular-nums @max-[22rem]:px-1 @max-[22rem]:text-caption">{timeText}</span>
 						<OptionMenu>
 							<OptionMenuTrigger
 								aria-label={t("files.video.speed")}
-								className="h-7 shrink-0 gap-1 rounded-md px-2 text-caption text-muted-foreground tabular-nums hover:text-foreground data-[state=open]:text-foreground"
+								className="h-control-form min-w-control-form shrink-0 gap-1 rounded-md px-2 font-medium text-muted-foreground tabular-nums hover:text-foreground data-[state=open]:text-foreground @max-[20rem]:[&_[data-option-caret]]:hidden"
 								variant="ghost"
 							>
 								{t("files.video.speedValue", { speed })}
@@ -455,11 +453,11 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 							</OptionMenuContent>
 						</OptionMenu>
 						<ControlButton label={t("files.video.loop")} onClick={() => setLoop((on) => !on)} portal={portal} pressed={loop}>
-							<Repeat />
+							<Repeat className="size-icon-lg" />
 						</ControlButton>
 						{fullscreenAvailable ? (
-							<ControlButton label={fullscreen ? t("files.video.exitFullscreen") : t("files.video.fullscreen")} onClick={toggleFullscreen} portal={portal}>
-								{fullscreen ? <Minimize2 /> : <Maximize2 />}
+							<ControlButton label={fullscreen ? t("files.video.exitFullscreen") : t("files.video.fullscreen")} onClick={toggleFullscreen} portal={portal} shortcut="F">
+								{fullscreen ? <Minimize2 className="size-icon-lg" /> : <Maximize2 className="size-icon-lg" />}
 							</ControlButton>
 						) : null}
 					</div>
@@ -470,7 +468,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 }
 
 /** An icon button of the player's controls row, with its label as a tooltip. Shared with the artifact comments player. */
-export function ControlButton({ children, className, disabled, label, onClick, portal, pressed }: {
+export function ControlButton({ children, className, disabled, label, onClick, portal, pressed, shortcut }: {
 	children: ReactNode;
 	className?: string;
 	disabled?: boolean;
@@ -478,15 +476,16 @@ export function ControlButton({ children, className, disabled, label, onClick, p
 	onClick: () => void;
 	portal: HTMLElement | null | undefined;
 	pressed?: boolean;
+	shortcut?: "K" | "M" | "F";
 }) {
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
-				<Button aria-label={label} aria-pressed={pressed} className={className} disabled={disabled} onClick={onClick} size="icon-sm" variant="quiet">
+				<Button aria-keyshortcuts={shortcut} aria-label={label} aria-pressed={pressed} className={className} disabled={disabled} onClick={onClick} size="icon" variant="ghost">
 					{children}
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent container={portal} side="top">{label}</TooltipContent>
+			<TooltipContent container={portal} keys={shortcut ? [shortcut] : undefined} side="top">{label}</TooltipContent>
 		</Tooltip>
 	);
 }
@@ -513,7 +512,7 @@ export function MediaSlider({ className, disabled, label, max, onChange, step, v
 	return (
 		<div
 			className={cn(
-				"relative flex h-4 items-center rounded-sm hover:[--slider-thumb:1] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring has-focus-visible:[--slider-thumb:1]",
+				"relative flex h-6 items-center rounded-sm hover:[--slider-thumb:1] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring has-focus-visible:[--slider-thumb:1]",
 				disabled && "opacity-50",
 				className,
 			)}

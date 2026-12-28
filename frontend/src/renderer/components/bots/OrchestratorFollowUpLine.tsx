@@ -6,6 +6,8 @@ import type { OrchestratorFollowUp, OrchestratorFollowUps } from "../../hooks/us
 import type { MessageKey } from "../../i18n";
 import { useUiStore } from "../../stores/ui-store";
 import { apiErrorMessage } from "../../lib/api-client";
+import { skipIntroScreens } from "../../lib/skip-intro-screens";
+import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Popover, PopoverAnchor, PopoverArrow, PopoverContent } from "../ui/popover";
 
@@ -15,6 +17,7 @@ const WATCH_EVENT_KEYS: Record<string, MessageKey> = {
 	new_commits: "followUps.pr.newCommits",
 	review_requested: "followUps.pr.reviewRequested",
 	addressed: "followUps.pr.addressed",
+	needs_user: "followUps.pr.needsUser",
 	done: "followUps.worker.done",
 	needs_input: "followUps.worker.needsYou",
 	blocked: "followUps.worker.needsYou",
@@ -141,8 +144,11 @@ function FollowUpQuietLine({ followUp, value, hinted }: { followUp: Orchestrator
 	const reminder = isReminder(followUp);
 	const removing = value.ops.canceling.includes(followUp.id);
 	const Icon = reminder ? Clock : Eye;
+	const teaching = hinted && !seen && !skipIntroScreens;
 	const line = (
-		<div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-follow-up-line={followUp.id}>
+		<div className={cn("flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground", teaching && "relative")} data-follow-up-line={followUp.id}>
+			{/* 50px: the narrowest anchor whose middle the hint's arrow reaches without moving the panel. */}
+			{teaching ? <PopoverAnchor aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-12.5" /> : null}
 			<Icon className="size-icon-xs shrink-0" aria-hidden="true" />
 			<span className="min-w-0 truncate" title={followUp.instruction}>
 				{followUpLineText(followUp, t, i18n.language, followUp.workerSessionId ? value.workerName(followUp.workerSessionId) : undefined)}
@@ -160,10 +166,10 @@ function FollowUpQuietLine({ followUp, value, hinted }: { followUp: Orchestrator
 			) : null}
 		</div>
 	);
-	if (!hinted || seen) return line;
+	if (!teaching) return line;
 	return (
 		<Popover open>
-			<PopoverAnchor asChild>{line}</PopoverAnchor>
+			{line}
 			<PopoverContent
 				side="bottom"
 				align="start"

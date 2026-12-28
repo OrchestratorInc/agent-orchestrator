@@ -8,13 +8,13 @@ import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucen
 import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
 import { sessionUiKey } from "../lib/hosts";
 import { markCloudTried } from "../lib/cloud-tried";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
 import type { WorkspaceSession } from "../types/workspace";
 import type { LeaveShareTarget } from "../lib/leave-share";
 import type { FilesSelection } from "../hooks/useSessionWorkspaceFiles";
-import type { CloudCpWorkspaceReviewScope } from "../lib/cloud-cp";
 import type { BackgroundTask } from "../hooks/useBackgroundTasks";
 import {
 	applyDocumentTheme,
@@ -94,6 +94,8 @@ export type SettingsModal =
 			showDiagnostics?: HarnessDiagnosticsRequest;
 			/** Visible label of one setting on the page to scroll to and highlight, e.g. a palette hit. */
 			focusSetting?: string;
+			/** Open Dictation on its Advanced models page. */
+			showDictationModels?: boolean;
 			/** Preserve the project form while global recovery settings is above it. */
 			returnTo?: Extract<SettingsModal, { scope: "project" }>;
 	}
@@ -158,19 +160,6 @@ function pruneTaskTabs(tabs: BackgroundTaskTab[], active: string | undefined, se
 	};
 }
 
-export type CloudReviewUiState = {
-	showChanges?: boolean;
-	filter?: string;
-	selectedPath?: string | null;
-	commitBrowserOpen?: boolean;
-	/** The branch (or PR) and changes under review; unset follows the checked-out branch. */
-	filesSelection?: FilesSelection;
-	pane?: {
-		selectionKey: string;
-		files: Record<string, { fingerprint: string; collapsed: boolean; loadedDeferred: boolean }>;
-	};
-};
-
 export type InspectorSessionState = {
 	isOpen: boolean;
 	view: InspectorView;
@@ -192,11 +181,6 @@ export type InspectorSessionState = {
 	filesChangedOnly?: boolean;
 	/** Files tab: the branch and changes under review, shared by the docked and maximized explorers. Unset follows the default. */
 	filesSelection?: FilesSelection;
-	/** Cloud Files: review targets per repository, shared by docked and maximized explorers. The main repository uses "". */
-	cloudReviewSelection?: Record<string, { scope: CloudCpWorkspaceReviewScope; commitSha?: string }>;
-	/** Cloud Files: selected repository across remounts; "" or unset selects the main repository. */
-	cloudReviewRepository?: string;
-	cloudReviewUi?: Record<string, CloudReviewUiState>;
 	/** Files: display mode picked per path in a centre tab, restored for the same open request after a remount. */
 	fileDisplayModes?: Record<string, RememberedFileDisplayMode>;
 	/** Artifacts: the view as it was left, put back when the tab or the session is shown again. In memory only, like the tab itself. */
@@ -288,6 +272,7 @@ export type ChatMessageFocusRequest = {
  * its refused message again when that is safe, or says the user is in.
  */
 export type LoginReturn = {
+	cloud?: boolean;
 	sessionId: string;
 	agentId: string;
 	/** The remote host whose login is being fixed; omitted for this computer. */
@@ -378,8 +363,6 @@ export type UiState = {
 	legacySidebar: boolean;
 	/** Developer Mode preview of the reworked notifications. Off by default; see lib/notifications-revamp. */
 	notificationsRevamp: boolean;
-	/** Local Project Settings → Instructions page for editing worker and orchestrator rules. Only takes effect in Developer mode. Default off. */
-	projectInstructions: boolean;
 	/** Developer Mode, macOS only: blur the desktop behind a translucent window. */
 	windowTranslucency: boolean;
 	/** Copy the terminal selection to the clipboard on mouse-up, like native terminals. Default on. */
@@ -450,6 +433,8 @@ export type UiState = {
 	newChatPageKey: number;
 	// Sends left to start their sessions in the background, shown on the new chat page of their host.
 	newChatBackgroundStarts: { id: string; hostKey: string; name: string }[];
+	// The session last shown (its sessionUiKey); the new chat page suggests its folder.
+	lastOpenSessionKey: string | null;
 	// The archive modal, open over whatever page is showing (the shell hosts
 	// it). Null while closed. Every entry point (the board's Archive button,
 	// a sidebar project's menu, Cmd+K) opens it here; none navigates.
@@ -460,6 +445,8 @@ export type UiState = {
 	// Bumps to ask the sidebar's create-project flow to open (the ⌘N fallback
 	// when no project is in scope).
 	createProjectNonce: number;
+	/** The machine the latest create-project request is for; unset for this computer. */
+	createProjectHostId?: string;
 	/** Opens the sidebar's clone flow for another computer with the repository filled in. */
 	cloneElsewhereRequest: { hostId: string; remoteUrl: string; nonce: number } | null;
 	requestCloneElsewhere: (hostId: string, remoteUrl: string) => void;
@@ -504,7 +491,6 @@ export type UiState = {
 	setPointerCursor: (enabled: boolean) => void;
 	setLegacySidebar: (enabled: boolean) => boolean;
 	setNotificationsRevamp: (enabled: boolean) => void;
-	setProjectInstructions: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
 	setTerminalCopyOnSelect: (enabled: boolean) => void;
 	setTerminalClickMode: (mode: TerminalClickMode) => void;
@@ -527,7 +513,10 @@ export type UiState = {
 	closeMoveSession: () => void;
 	/** Whether the New orchestrator pop-up is open. */
 	newOrchestratorOpen: boolean;
+	/** The machine the New orchestrator pop-up opens on; unset for this computer. */
+	newOrchestratorHostId?: string;
 	openNewOrchestrator: () => void;
+	openNewOrchestratorOn: (hostId?: string) => void;
 	closeNewOrchestrator: () => void;
 	/** What the Leave project / Leave session confirmation is open for; null when it is closed. */
 	leaveShareTarget: LeaveShareTarget | null;
@@ -535,7 +524,7 @@ export type UiState = {
 	closeLeaveShare: () => void;
 	openUpdateInstallPrompt: () => void;
 	closeUpdateInstallPrompt: () => void;
-	openGlobalSettings: (section?: GlobalSettingsSection, options?: { focusAgentId?: string; hostId?: string; harnessView?: "local" | "cloud"; startLogin?: boolean; loginAccountId?: string; startPairing?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; preserveProject?: boolean; focusSetting?: string }) => void;
+	openGlobalSettings: (section?: GlobalSettingsSection, options?: { focusAgentId?: string; hostId?: string; harnessView?: "local" | "cloud"; startLogin?: boolean; loginAccountId?: string; startPairing?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; preserveProject?: boolean; focusSetting?: string; showDictationModels?: boolean }) => void;
 	/** `options` as a string is the owning daemon's host ID (remote projects). */
 	openProjectSettings: (projectId: string, options?: string | { section?: ProjectSettingsSection; cloudOrgId?: string; hostId?: string }) => void;
 	closeSettings: () => void;
@@ -596,9 +585,6 @@ export type UiState = {
 	setFilesSelection: (sessionId: string, selection: FilesSelection) => void;
 	/** Back to the checked-out branch and the default changes. */
 	resetFilesSelection: (sessionId: string) => void;
-	setCloudReviewSelection: (sessionId: string, repository: string | undefined, selection: { scope: CloudCpWorkspaceReviewScope; commitSha?: string }) => void;
-	setCloudReviewRepository: (sessionId: string, repository: string) => void;
-	setCloudReviewUi: (sessionId: string, repository: string | undefined, changes: CloudReviewUiState) => void;
 	setFileDisplayMode: (sessionId: string, path: string, mode: FileDisplayMode, requestKey: number) => void;
 	/** Remembers how the session's Artifacts view was left. */
 	setArtifactsView: (sessionId: string, view: RememberedArtifactsView) => void;
@@ -622,6 +608,8 @@ export type UiState = {
 	requestChatMessageFocus: (sessionId: string, messageId: string, text: string, reviewId?: string) => void;
 	clearChatMessageFocusRequest: (nonce: number) => void;
 	requestCreateProject: () => void;
+	/** Opens the create-project flow on another machine (unset for this computer). */
+	requestCreateProjectOn: (hostId?: string) => void;
 	/** Opens Add Project on its Cloud step (Try Cloud): sign-in and the first Cloud project are part of that flow. */
 	requestCreateCloudProject: () => void;
 	requestCreateProjectFromPath: (path: string) => void;
@@ -650,7 +638,6 @@ const dictationStorageKey = "ao.dictation";
 const splitPanesStorageKey = "ao.splitPanes";
 const legacySidebarStorageKey = "ao.legacySidebar";
 export const notificationsRevampStorageKey = "ao.notificationsRevamp";
-const projectInstructionsStorageKey = "ao.projectInstructions";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
 const terminalSelectHintShownStorageKey = "ao.terminalSelectHintShown";
@@ -891,7 +878,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 	pointerCursor: readStoredPointerCursor(),
 	legacySidebar: getLocalStorage()?.getItem(legacySidebarStorageKey) === "true",
 	notificationsRevamp: getLocalStorage()?.getItem(notificationsRevampStorageKey) === "true",
-	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
 	terminalCopyOnSelect: initialTerminalCopyOnSelect(),
 	terminalClickMode: initialTerminalClickMode(),
@@ -908,7 +894,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
 	provisioningProjectIds: new Set<string>(),
-	firstRunLaunch: aoBridge.appState?.firstRunLaunch?.() === true,
+	firstRunLaunch: !skipIntroScreens && aoBridge.appState?.firstRunLaunch?.() === true,
 	endFirstRunLaunch: () => set({ firstRunLaunch: false }),
 	firstRunOnboardingOpen: false,
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
@@ -929,6 +915,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newChatResetNonce: 0,
 	newChatPageKey: 0,
 	newChatBackgroundStarts: [],
+	lastOpenSessionKey: null,
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,
@@ -1090,10 +1077,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		set({ notificationsRevamp });
 	},
-	setProjectInstructions: (projectInstructions) => {
-		getLocalStorage()?.setItem(projectInstructionsStorageKey, String(projectInstructions));
-		set({ projectInstructions });
-	},
 	setWindowTranslucency: (windowTranslucency) => {
 		getLocalStorage()?.setItem(windowTranslucencyStorageKey, String(windowTranslucency));
 		set({ windowTranslucency });
@@ -1184,7 +1167,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 	},
 	closeMoveSession: () => set({ moveSessionTarget: null }),
 	newOrchestratorOpen: false,
-	openNewOrchestrator: () => set({ newOrchestratorOpen: true }),
+	openNewOrchestrator: () => set({ newOrchestratorOpen: true, newOrchestratorHostId: undefined }),
+	openNewOrchestratorOn: (hostId) => set({ newOrchestratorOpen: true, newOrchestratorHostId: hostId }),
 	closeNewOrchestrator: () => set({ newOrchestratorOpen: false }),
 	leaveShareTarget: null,
 	openLeaveShare: (target) => set({ leaveShareTarget: target }),
@@ -1203,6 +1187,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			...(options?.startPairing && section === "mobile" ? { startPairing: true } : {}),
 			...(options?.showDiagnostics && options.focusAgentId ? { showDiagnostics: options.showDiagnostics } : {}),
 			...(options?.focusSetting ? { focusSetting: options.focusSetting } : {}),
+			...(options?.showDictationModels && section === "dictation" ? { showDictationModels: true } : {}),
 			...(options?.preserveProject && state.settingsModal?.scope === "project"
 				? { returnTo: state.settingsModal }
 				: options?.preserveProject && state.settingsModal?.scope === "global" && state.settingsModal.returnTo
@@ -1212,7 +1197,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	})),
 	openProjectSettings: (projectId, options) => {
 		const hostId = typeof options === "string" ? options : options?.hostId;
-		if (!get().prSettingsHintSeen) get().markPrSettingsHintSeen();
+		if (!skipIntroScreens && !get().prSettingsHintSeen) get().markPrSettingsHintSeen();
 		set({
 			accountLogin: null,
 			settingsModal: {
@@ -1233,7 +1218,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	startLoginReturn: (intent) => set({ loginReturn: intent }),
 	completeLoginReturn: (agentId, hostId, accountId) => set((state) => {
 		const waiting = state.loginReturn;
-		if (!waiting || waiting.loggedInAt !== undefined || waiting.agentId !== agentId) return {};
+		if (!waiting || waiting.cloud || waiting.loggedInAt !== undefined || waiting.agentId !== agentId) return {};
 		if ((waiting.hostId ?? "local") !== (hostId ?? "local")) return {};
 		// Settings reports a login once: kept until the account is known, then matched.
 		if (waiting.accountPending) return { loginReturn: { ...waiting, heldLogin: accountId ? { accountId } : {} } };
@@ -1241,12 +1226,18 @@ export const useUiStore = create<UiState>((set, get) => ({
 		return loginTaken(state, waiting);
 	}),
 	setLoginReturnAccount: (sessionId, accountId) => set((state) => {
-		if (state.loginReturn?.sessionId !== sessionId || state.loginReturn.loggedInAt !== undefined) return {};
+		if (state.loginReturn?.sessionId !== sessionId || !state.loginReturn.accountPending) return {};
 		const { heldLogin, ...waiting } = state.loginReturn;
 		const known: LoginReturn = { ...waiting, accountPending: false, ...(accountId ? { accountId } : {}) };
 		// A login held while the account was read counts now, by the same rule as any.
 		const counts = heldLogin && (known.accountId === undefined || known.accountId === heldLogin.accountId);
-		return counts ? loginTaken(state, known) : { loginReturn: known };
+		if (counts) return loginTaken(state, known);
+		const modal = state.settingsModal;
+		if (modal?.scope !== "global" || modal.section !== "harness" || modal.harnessView !== "local" ||
+			modal.focusAgentId !== known.agentId || modal.hostId !== known.hostId) return { loginReturn: known };
+		return accountId
+			? { loginReturn: known, accountLogin: accountId }
+			: { loginReturn: known, settingsModal: { ...modal, startLogin: true } };
 	}),
 	settleLoginReturn: (sessionId, turnId) => set((state) =>
 		state.loginReturn?.sessionId === sessionId && state.loginReturn.loggedInAt !== undefined && !state.loginReturn.settled
@@ -1597,51 +1588,11 @@ export const useUiStore = create<UiState>((set, get) => ({
 	resetFilesSelection: (sessionId) =>
 		set((state) => {
 			const current = state.inspectorSessions[sessionId];
-			if (!current || (!current.filesSelection && !current.cloudReviewSelection && current.cloudReviewRepository === undefined && !current.cloudReviewUi)) return state;
+			if (!current || !current.filesSelection) return state;
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, filesSelection: undefined, cloudReviewSelection: undefined, cloudReviewRepository: undefined, cloudReviewUi: undefined },
-				},
-			};
-		}),
-	setCloudReviewSelection: (sessionId, repository, selection) =>
-		set((state) => {
-			const current = inspectorState(state.inspectorSessions, sessionId);
-			const key = repository ?? "";
-			const previous = current.cloudReviewSelection?.[key];
-			if (previous?.scope === selection.scope && previous.commitSha === selection.commitSha) return state;
-			const cloudReviewUi = current.cloudReviewUi?.[key]?.pane
-				? { ...current.cloudReviewUi, [key]: { ...current.cloudReviewUi[key], pane: undefined } }
-				: current.cloudReviewUi;
-			return {
-				inspectorSessions: {
-					...state.inspectorSessions,
-					[sessionId]: { ...current, cloudReviewSelection: { ...current.cloudReviewSelection, [key]: selection }, cloudReviewUi },
-				},
-			};
-		}),
-	setCloudReviewRepository: (sessionId, cloudReviewRepository) =>
-		set((state) => {
-			const current = inspectorState(state.inspectorSessions, sessionId);
-			if ((current.cloudReviewRepository ?? "") === cloudReviewRepository) return state;
-			return {
-				inspectorSessions: {
-					...state.inspectorSessions,
-					[sessionId]: { ...current, cloudReviewRepository },
-				},
-			};
-		}),
-	setCloudReviewUi: (sessionId, repository, changes) =>
-		set((state) => {
-			const current = inspectorState(state.inspectorSessions, sessionId);
-			const key = repository ?? "";
-			const previous = current.cloudReviewUi?.[key];
-			if (previous && Object.entries(changes).every(([field, value]) => previous[field as keyof CloudReviewUiState] === value)) return state;
-			return {
-				inspectorSessions: {
-					...state.inspectorSessions,
-					[sessionId]: { ...current, cloudReviewUi: { ...current.cloudReviewUi, [key]: { ...previous, ...changes } } },
+					[sessionId]: { ...current, filesSelection: undefined },
 				},
 			};
 		}),
@@ -1800,7 +1751,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 		set((state) => state.chatMessageFocusRequest?.nonce === nonce
 			? { chatMessageFocusRequest: null }
 			: state),
-	requestCreateProject: () => set((state) => ({ createProjectNonce: state.createProjectNonce + 1 })),
+	requestCreateProject: () => set((state) => ({ createProjectNonce: state.createProjectNonce + 1, createProjectHostId: undefined })),
+	requestCreateProjectOn: (hostId) => set((state) => ({ createProjectNonce: state.createProjectNonce + 1, createProjectHostId: hostId })),
 	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: Math.max(state.createCloudProjectNonce, state.cloneElsewhereRequest?.nonce ?? 0) + 1 })),
 	requestCreateProjectFromPath: (path) =>
 		set((state) => ({

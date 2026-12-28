@@ -806,6 +806,7 @@ describe("NotificationCenter", () => {
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },
+			state: { inputNotification: { sessionId: "sess-1", nonce: expect.any(String) } },
 		});
 	});
 
@@ -901,6 +902,7 @@ describe("NotificationCenter", () => {
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },
+			state: { inputNotification: { sessionId: "sess-1", nonce: expect.any(String) } },
 		});
 	});
 
@@ -1654,7 +1656,7 @@ it.each([false, true])("shows a cloud on the row of a Cloud-started session only
 	page.data.pages[0]!.notifications = [message("cloud", "sess-1", "Nightly triage started Checkout from Cloud"), message("told", "sess-2", "Acme needs your input")];
 	notificationQueryMock.mockReturnValue(page);
 	workspaceQueryMock.mockReturnValue({ ...workspaceQueryMock(), data: [{ id: "proj-1", name: "acme/app", sessions: [
-		{ id: "sess-1", isTerminated: true, status: "terminated", title: "Checkout", cloudOrigin: { sessionId: "c1", name: "n", projectName: "acme", walled: true } },
+		{ id: "sess-1", isTerminated: true, status: "terminated", title: "Checkout", cloudOrigin: { sessionId: "c1", name: "n", projectName: "acme" } },
 		{ id: "sess-2", isTerminated: false, status: "working", title: "Orchestrator" },
 	] }] });
 	renderNotificationCenter();

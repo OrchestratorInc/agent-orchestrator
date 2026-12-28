@@ -5,7 +5,7 @@ import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
-import { noPRDetails } from "../lib/pr-display";
+import { canonicalPRUrl, newerPRState, noPRDetails } from "../lib/pr-display";
 import type { CloudCpPullRequestMergeAccess, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 import { createRendererCloudCpClient } from "../lib/cloud-cp/renderer-client";
 import { useCloudSessionEventListener } from "./useCloudSessionEvents";
@@ -45,13 +45,43 @@ export function cloudPRSummaryToSessionPRSummary(
 	};
 }
 
-export function sessionScmSummaryQueryOptions(sessionId: string, hostId?: string) {
+async function fetchCloudSummary(sessionId: string, orgId: string, baseUrl: string, autoInjectCI: boolean) {
+	const client = createRendererCloudCpClient(baseUrl);
+	const response = await client.listSessionPullRequests(orgId, sessionId);
 	return {
-		queryKey: sessionScmSummaryQueryKey(sessionId, hostId),
-		enabled: Boolean(sessionId),
-		queryFn: () => fetchSessionScmSummary(sessionId, hostId),
+		prs: response.pullRequests.map((pr) => cloudPRSummaryToSessionPRSummary(pr, autoInjectCI)),
+		linkedPrs: (response.linkedPullRequests ?? []).map((pr): SessionPRReference => ({
+			host: "github.com", number: pr.number, provider: "github", repo: pr.repository, url: pr.url,
+		})),
+	};
+}
+
+// The sidebar, chat and prefetch share one read. Live refresh belongs to
+// useSessionScmSummary, so displaying links cannot open streams or poll.
+export function sessionScmSummaryQueryOptions(sessionId: string, hostId?: string, cloudOrgId?: string, baseUrl = "", autoInjectCI = false) {
+	const queryKey = cloudOrgId
+		? ["cloud-session-scm-summary", baseUrl, cloudOrgId, sessionId] as const
+		: sessionScmSummaryQueryKey(sessionId, hostId);
+	return {
+		queryKey,
+		enabled: Boolean(sessionId && (!cloudOrgId || baseUrl)),
 		retry: 1,
-		...(hostId ? { refetchInterval: 15_000 } : {}),
+		queryFn: async ({ client }: { client: QueryClient }) => {
+			const result = await (cloudOrgId
+				? fetchCloudSummary(sessionId, cloudOrgId, baseUrl, autoInjectCI)
+				: fetchSessionScmSummary(sessionId, hostId));
+			// A confirmed action can update the sidebar while this read is
+			// in flight. Keep newer state only for PRs still in the response.
+			const cached = client.getQueryData<SessionScmSummaryData>(queryKey);
+			if (!cached?.prs.length) return result;
+			const current = new Map(cached.prs.map((pr) => [canonicalPRUrl(pr.url) ?? pr.url, pr]));
+			const prs = result.prs.map((pr) => {
+				const previous = current.get(canonicalPRUrl(pr.url) ?? pr.url);
+				if (!previous || previous.state === pr.state || !newerPRState(previous, pr)) return pr;
+				return { ...pr, state: previous.state, stateChangedAt: previous.stateChangedAt, updatedAt: previous.updatedAt };
+			});
+			return { ...result, prs };
+		},
 	};
 }
 
@@ -148,14 +178,10 @@ export function useSessionScmSummary(
 ) {
 	const { settings } = useSettings(undefined, Boolean(cloudOrgId));
 	const baseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const cloudClient = useMemo(() => createRendererCloudCpClient(baseUrl), [baseUrl]);
-	const cloud = Boolean(cloudOrgId);
 	const queryClient = useQueryClient();
-	const queryKey = useMemo(
-		() => cloud
-			? ["cloud-session-scm-summary", baseUrl, cloudOrgId, sessionId] as const
-			: sessionScmSummaryQueryKey(sessionId, hostId),
-		[baseUrl, cloud, cloudOrgId, hostId, sessionId],
+	const read = useMemo(
+		() => sessionScmSummaryQueryOptions(sessionId ?? "", hostId, cloudOrgId, baseUrl, cloudAutoInjectCI),
+		[baseUrl, cloudAutoInjectCI, cloudOrgId, hostId, sessionId],
 	);
 	// The session's shared event stream says when its pull requests change.
 	useCloudSessionEventListener({
@@ -165,24 +191,13 @@ export function useSessionScmSummary(
 		enabled,
 		types: PULL_REQUEST_EVENT_TYPES,
 		onEvent: (event) => {
-			if (PULL_REQUEST_EVENT_TYPES.includes(event.type)) scheduleCloudScmRefresh(queryClient, queryKey);
+			if (PULL_REQUEST_EVENT_TYPES.includes(event.type)) scheduleCloudScmRefresh(queryClient, read.queryKey);
 		},
-		onSkip: () => scheduleCloudScmRefresh(queryClient, queryKey),
+		onSkip: () => scheduleCloudScmRefresh(queryClient, read.queryKey),
 	});
-	return useQuery({
-		queryKey,
-		enabled: enabled && Boolean(sessionId) && (!cloud || baseUrl !== ""),
-		queryFn: async () => {
-			if (!cloudOrgId) return fetchSessionScmSummary(sessionId!, hostId);
-			const response = await cloudClient.listSessionPullRequests(cloudOrgId, sessionId!);
-			return {
-				prs: response.pullRequests.map((pr) => cloudPRSummaryToSessionPRSummary(pr, cloudAutoInjectCI)),
-				linkedPrs: (response.linkedPullRequests ?? []).map((pr): SessionPRReference => ({
-					host: "github.com", number: pr.number, provider: "github", repo: pr.repository, url: pr.url,
-				})),
-			};
-		},
-		retry: 1,
+	return useQuery<SessionScmSummaryData>({
+		...read,
+		enabled: enabled && read.enabled,
 		refetchInterval: (query) => (hostId ? 15_000 : query.state.status === "error" ? 5_000 : false),
 	});
 }

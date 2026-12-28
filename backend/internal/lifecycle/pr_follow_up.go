@@ -630,7 +630,7 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 	for _, key := range pendingNotices {
 		open[key] = true
 	}
-	if !mergeabilityClearsConflict(pr.Mergeability) {
+	if !mergeabilityClearsConflict(pr.Mergeability, pr.ProviderMergeable, pr.ProviderMergeStateStatus) {
 		open[mergeConflictKey(pr.URL)] = true
 	}
 	if pr.CI != domain.CIPassing {

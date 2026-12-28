@@ -8,6 +8,7 @@ import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThr
 import { LocalMediaBoxLayerContext, LocalMediaCommentsContext, LocalMediaDrawnContext } from "./artifact-comments/LocalArtifactMediaComments";
 import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
+import { SharedDocumentSelections } from "./SharedArtifactSelection";
 import { FileContentPane, type FileViewMode } from "./FileContentPane";
 import { isDelimitedTextPath } from "../lib/delimited-text";
 import { officeKind } from "../lib/office-files";
@@ -211,6 +212,7 @@ export function ArtifactFileView({
 			{local ? <LocalArtifactThreadsFooter key={queue.key} queue={queue} /> : null}
 			<div className="shrink-0" ref={setFooterHost} />
 			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} />}
+			{cloud ? <SharedDocumentSelections containerRef={scrollRef} path={path} /> : null}
 			{local ? <LocalArtifactCommentMarks containerRef={scrollRef} queue={queue} /> : null}
 			{local ? <LocalUnplacedNote mediaDrawn={mediaDrawn} queue={queue} /> : null}
 		</div>

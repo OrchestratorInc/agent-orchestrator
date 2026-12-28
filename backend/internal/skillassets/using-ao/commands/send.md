@@ -16,6 +16,12 @@ and the agent reads the message once it is up. AO wakes the
 same agent this way at most once every 5 minutes; within that window, or for an
 archived session, the send fails as before.
 
+Use `ao send <id> "Check these" --attach screen.png --attach notes.txt`.
+To forward a file from this chat, give its `.ao/attachments/…` path.
+The text is optional with `--attach`. Send up to eight files. Retry the same
+files and text with the same `--client-message-id`. If a terminal still reports
+an unconfirmed send, check that session before sending anything else.
+
 ## Syntax
 
 ```
@@ -67,7 +73,7 @@ the JSON result.
 | `--message string` | Message body | Required unless given as an argument, or with `--recover-only` |
 | `--session string` | Session id | Required unless given as the first argument |
 | `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
-| `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
+| `--client-message-id string` | Stable handle for safe retries | Generated with `--steer` or `--attach` |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |
 | `--wait` | After sending, block until the session next finishes a turn or asks for an answer | Optional; not with `--recover-only` |
 | `--timeout duration` | With `--wait`, give up after this long and exit 4 | `10m` |
