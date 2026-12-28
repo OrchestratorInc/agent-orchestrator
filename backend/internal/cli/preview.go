@@ -65,15 +65,22 @@ func newPreviewCommand(ctx *commandContext) *cobra.Command {
 			if len(args) == 1 {
 				target = args[0]
 			}
-			return ctx.openPreview(cmd.Context(), target)
+			if err := ctx.openPreview(cmd.Context(), target); err != nil || !ctx.json {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"target": target, "opened": true})
 		},
 	}
+	markJSON(cmd)
 	cmd.AddCommand(&cobra.Command{
 		Use:   "clear",
 		Short: "Clear the desktop browser panel for the current session",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return ctx.clearPreview(cmd.Context())
+			if err := ctx.clearPreview(cmd.Context()); err != nil || !ctx.json {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), map[string]bool{"cleared": true})
 		},
 	})
 	var startJSON bool
@@ -93,7 +100,7 @@ func newPreviewCommand(ctx *commandContext) *cobra.Command {
 			return writePreviewServerStatus(cmd.OutOrStdout(), status, startJSON)
 		},
 	}
-	startCmd.Flags().BoolVar(&startJSON, "json", false, "print JSON")
+	ctx.bindJSON(startCmd, &startJSON)
 	cmd.AddCommand(startCmd)
 
 	var statusJSON bool
@@ -109,7 +116,7 @@ func newPreviewCommand(ctx *commandContext) *cobra.Command {
 			return writePreviewServerStatus(cmd.OutOrStdout(), status, statusJSON)
 		},
 	}
-	statusCmd.Flags().BoolVar(&statusJSON, "json", false, "print JSON")
+	ctx.bindJSON(statusCmd, &statusJSON)
 	cmd.AddCommand(statusCmd)
 
 	var stopJSON bool
@@ -125,7 +132,7 @@ func newPreviewCommand(ctx *commandContext) *cobra.Command {
 			return writePreviewServerStatus(cmd.OutOrStdout(), status, stopJSON)
 		},
 	}
-	stopCmd.Flags().BoolVar(&stopJSON, "json", false, "print JSON")
+	ctx.bindJSON(stopCmd, &stopJSON)
 	cmd.AddCommand(stopCmd)
 	return cmd
 }

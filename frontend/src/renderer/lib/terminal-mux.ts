@@ -6,8 +6,8 @@
 // raw JSON string cannot represent.
 //
 //   ch "terminal" — per-pane byte stream keyed by an opaque runtime handle id
-//     client → open{id,cols,rows} | data{id,data} | resize{id,cols,rows,force?} | close{id}
-//     server → opened{id} | data{id,data} | exited{id} | error{id?,error}
+//     client → open{id,cols,rows,attach?} | data{id,data} | resize{id,cols,rows,force?} | close{id}
+//     server → opened{id,replayBoundary?,attach?} | data{id,data} | replay-end{id,attach?} | exited{id} | error{id?,error}
 //   ch "system"   — ping/pong liveness
 //
 // The renderer connects directly to the loopback daemon (same host/port as the
@@ -19,6 +19,9 @@ type ServerFrame = {
 	type: string;
 	data?: string;
 	error?: string;
+	replayBoundary?: boolean;
+	attach?: number;
+	inputRefused?: boolean;
 };
 
 // ---- pure framing helpers (unit-tested in terminal-mux.test.ts) ----
@@ -41,8 +44,8 @@ export function base64ToBytes(b64: string): Uint8Array {
 	return bytes;
 }
 
-export function openFrame(id: string, cols: number, rows: number): string {
-	return JSON.stringify({ ch: "terminal", type: "open", id, cols, rows });
+export function openFrame(id: string, cols: number, rows: number, attach?: number): string {
+	return JSON.stringify({ ch: "terminal", type: "open", id, cols, rows, ...(attach ? { attach } : {}) });
 }
 
 export function dataFrame(id: string, bytes: Uint8Array): string {
@@ -85,7 +88,13 @@ export function muxUrlFromApiBase(apiBaseUrl: string): string {
 
 type DataListener = (bytes: Uint8Array) => void;
 type ExitListener = () => void;
-type OpenedListener = () => void;
+/** What the daemon said about the attach when it opened the pane. */
+export type TerminalOpenedInfo = {
+	/** A `replay-end` will mark where the attach replay ends in the data stream. */
+	replayBoundary: boolean;
+};
+type OpenedListener = (info?: TerminalOpenedInfo) => void;
+type ReplayEndListener = () => void;
 type ErrorListener = (message: string) => void;
 
 // "waiting" is a cloud-only state: the control plane answered the terminal
@@ -108,6 +117,8 @@ export type TerminalMux = {
 	onExit: (id: string, listener: ExitListener) => () => void;
 	/** Server ack that the pane is attached; the output replay follows it. */
 	onOpened: (id: string, listener: OpenedListener) => () => void;
+	/** Where the attach replay ends, in order with onData; cloud leaves this undefined. */
+	onReplayEnd?: (id: string, listener: ReplayEndListener) => () => void;
 	/**
 	 * Server `error` frames. A frame carrying a pane id reaches that pane's
 	 * listeners; an id-less frame is connection-scoped and reaches every error
@@ -131,6 +142,8 @@ export type TerminalMuxPool = {
 };
 
 const PING_INTERVAL_MS = 20_000;
+// Daemons before inputRefused send only this text for a refused write.
+const LEGACY_INPUT_REFUSED_ERROR = "session input is disabled while an exclusive session operation is in progress";
 const MAX_INPUT_CHUNK_BYTES = 32 * 1024;
 
 function subscribeById<T>(map: Map<string, Set<T>>, id: string, listener: T): () => void {
@@ -153,6 +166,12 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 	const dataListeners = new Map<string, Set<DataListener>>();
 	const exitListeners = new Map<string, Set<ExitListener>>();
 	const openedListeners = new Map<string, Set<OpenedListener>>();
+	const replayEndListeners = new Map<string, Set<ReplayEndListener>>();
+	// The daemon echoes each open's number, so frames from a closed attach can be dropped.
+	let attachSeq = 0;
+	const currentAttach = new Map<string, number>();
+	const isCurrentAttach = (id: string, attach: number | undefined) =>
+		attach !== undefined && attach === currentAttach.get(id);
 	const errorListeners = new Map<string, Set<ErrorListener>>();
 	const connectionListeners = new Set<ConnectionListener>();
 	let connectionState: MuxConnectionState | undefined;
@@ -208,6 +227,11 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 		if (frame.ch !== "terminal") return;
 		if (frame.type === "error") {
 			const message = frame.error ?? "unknown terminal error";
+			// One refused keystroke leaves the pane attached; failing it would leave it ignoring all input.
+			if (frame.inputRefused || message === LEGACY_INPUT_REFUSED_ERROR) {
+				console.warn("[terminal] input refused", message);
+				return;
+			}
 			if (frame.id !== undefined) {
 				errorListeners.get(frame.id)?.forEach((listener) => listener(message));
 			} else {
@@ -221,7 +245,12 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 		} else if (frame.type === "exited") {
 			exitListeners.get(frame.id)?.forEach((listener) => listener());
 		} else if (frame.type === "opened") {
-			openedListeners.get(frame.id)?.forEach((listener) => listener());
+			if (frame.attach !== undefined && !isCurrentAttach(frame.id, frame.attach)) return;
+			const info: TerminalOpenedInfo = { replayBoundary: frame.replayBoundary === true && frame.attach !== undefined };
+			openedListeners.get(frame.id)?.forEach((listener) => listener(info));
+		} else if (frame.type === "replay-end") {
+			if (!isCurrentAttach(frame.id, frame.attach)) return;
+			replayEndListeners.get(frame.id)?.forEach((listener) => listener());
 		}
 	});
 
@@ -232,6 +261,8 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 		dataListeners.clear();
 		exitListeners.clear();
 		openedListeners.clear();
+		replayEndListeners.clear();
+		currentAttach.clear();
 		errorListeners.clear();
 		connectionListeners.clear();
 		try {
@@ -243,7 +274,14 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 
 	return {
 		open: (id, cols, rows) => {
-			send(openFrame(id, cols, rows));
+			// The daemon ignores a second open of an open id, so it keeps its number.
+			let attach = currentAttach.get(id);
+			if (attach === undefined) {
+				attachSeq += 1;
+				attach = attachSeq;
+				currentAttach.set(id, attach);
+			}
+			send(openFrame(id, cols, rows, attach));
 		},
 		sendInput: (id, input) => {
 			if (disposed) return;
@@ -258,11 +296,13 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 			send(resizeFrame(id, cols, rows, force));
 		},
 		close: (id) => {
+			currentAttach.delete(id);
 			send(closeFrame(id));
 		},
 		onData: (id, listener) => subscribeById(dataListeners, id, listener),
 		onExit: (id, listener) => subscribeById(exitListeners, id, listener),
 		onOpened: (id, listener) => subscribeById(openedListeners, id, listener),
+		onReplayEnd: (id, listener) => subscribeById(replayEndListeners, id, listener),
 		onError: (id, listener) => subscribeById(errorListeners, id, listener),
 		onConnectionChange: (listener) => {
 			connectionListeners.add(listener);
@@ -369,6 +409,8 @@ export function createTerminalMuxPool(createMux: () => TerminalMux): TerminalMux
 			onData: (id, listener) => subscribe(() => connection.mux.onData(id, listener)),
 			onExit: (id, listener) => subscribe(() => connection.mux.onExit(id, listener)),
 			onOpened: (id, listener) => subscribe(() => connection.mux.onOpened(id, listener)),
+			onReplayEnd: (id, listener) =>
+				subscribe(() => connection.mux.onReplayEnd?.(id, listener) ?? (() => undefined)),
 			onError: (id, listener) => subscribe(() => connection.mux.onError(id, listener)),
 			onConnectionChange: (listener) => subscribe(() => connection.mux.onConnectionChange(listener)),
 			dispose,

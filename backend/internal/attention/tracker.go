@@ -116,6 +116,14 @@ func (t *Tracker) Showing(kind string) bool {
 	return false
 }
 
+// Attended reports whether the person is using any desktop connected to this daemon.
+func (t *Tracker) Attended() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.pruneLocked(t.now())
+	return len(t.clients) > 0
+}
+
 func (t *Tracker) pruneLocked(now time.Time) {
 	for id, l := range t.clients {
 		if !now.Before(l.expires) {

@@ -4,11 +4,12 @@ package persistenthost
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func spawnDetached(ctx context.Context, cfg Config) error {
@@ -28,7 +29,7 @@ func spawnDetached(ctx context.Context, cfg Config) error {
 	cmd.Env = cfg.Env
 	cmd.SysProcAttr = &windows.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP, HideWindow: true}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("spawn detached chat host: %w", err)
+		return errors.Errorf("spawn detached chat host: %w", err)
 	}
 	return cmd.Process.Release()
 }

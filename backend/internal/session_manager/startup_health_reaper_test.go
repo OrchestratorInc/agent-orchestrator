@@ -8,7 +8,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/reaper"
-	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 // A terminal orchestrator whose host died while AO was down (a reboot, a
@@ -18,7 +18,7 @@ import (
 // orchestrator, which removes it from the project.
 func TestStartupHealthKeepsDeadTerminalOrchestratorThroughTheReaper(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(t.TempDir())
+	st, err := sqlitetest.Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

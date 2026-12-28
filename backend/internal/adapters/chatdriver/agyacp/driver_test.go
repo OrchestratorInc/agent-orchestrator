@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
-
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -658,4 +658,40 @@ func TestCLISignedInFollowsAgyModelsExitStatus(t *testing.T) {
 	if cliSignedIn(nil)(context.Background(), nil) {
 		t.Error("no CLI is no sign-in")
 	}
+}
+
+func TestPromptErrorFailureExtractsUsageLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"direct message", &acpsdk.RequestError{Code: -32603, Message: "You have exhausted your quota on this model."}, "You have exhausted your quota on this model."},
+		{"wrapped internal error", &acpsdk.RequestError{Code: -32603, Message: "Internal error: You've reached your weekly quota limit. Resets Dec 20, 3:22 AM."}, "You've reached your weekly quota limit. Resets Dec 20, 3:22 AM."},
+		{"relay data details", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"providerData": map[string]any{"details": "5-hour third-party usage limit reached"}}}, "5-hour third-party usage limit reached"},
+		{"relay data error", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"providerData": map[string]any{"error": "rpc error: code = ResourceExhausted desc = You have exhausted your quota on this model."}}}, "You have exhausted your quota on this model."},
+		{"non-quota error stays nil", &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"details": "connection reset"}}, ""},
+		{"auth error stays nil", &acpsdk.RequestError{Code: -32000, Message: "You have exhausted your quota on this model."}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := promptErrorFailure(tc.err, false)
+			if tc.want == "" {
+				if got != nil {
+					t.Fatalf("promptErrorFailure = %v, want nil", got)
+				}
+				return
+			}
+			if got == nil || got.Error() != tc.want {
+				t.Fatalf("promptErrorFailure = %v, want %q", got, tc.want)
+			}
+			if !errors.Is(got, tc.err) {
+				t.Fatalf("promptErrorFailure did not wrap original error")
+			}
+		})
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateInitialize(acpsdk.InitializeResponse{})
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/agyacp")
 }

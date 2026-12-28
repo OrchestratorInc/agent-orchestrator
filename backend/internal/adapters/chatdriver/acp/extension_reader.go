@@ -4,8 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const maxACPFrameSize = 10 * 1024 * 1024

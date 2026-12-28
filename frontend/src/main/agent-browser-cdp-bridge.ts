@@ -77,6 +77,7 @@ const IDLE_QUIET_DELAY_MS = 250;
 const SWALLOWED_TARGET_METHODS = new Set([
 	"Emulation.setDeviceMetricsOverride",
 	"Emulation.clearDeviceMetricsOverride",
+	"Page.bringToFront",
 ]);
 
 export class AgentBrowserCDPBridge {
@@ -114,6 +115,13 @@ export class AgentBrowserCDPBridge {
 			this.handleConnection(socket, { socket, discoveredTargets: null });
 		});
 		return this.endpoint;
+	}
+
+	hasClient(): boolean {
+		for (const connection of this.connections) {
+			if (connection.socket.readyState === WebSocket.OPEN) return true;
+		}
+		return false;
 	}
 
 	async close(): Promise<void> {

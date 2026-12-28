@@ -47,7 +47,7 @@ export function leadOrdered(prs: readonly DashboardPR[]): DashboardPR[] {
 }
 
 /** A merge the phone started on a pull request, if any (see prMergeTracker). */
-export type TrackedMergeOf = (pr: DashboardPR) => "merging" | "merged" | "failed" | undefined;
+export type TrackedMergeOf = (pr: DashboardPR) => "merging" | "merged" | "queued" | "failed" | undefined;
 
 const live = (pr: DashboardPR) => prLifecycle(pr) === "open" || prLifecycle(pr) === "draft";
 
@@ -120,7 +120,7 @@ const INDICATOR_WORDS: Record<Exclude<WorkerRowIndicator, null | "attention">, s
  * words. The state follows the same source as the mark (the board's display
  * status), so a red "needs you" mark is never read out as "PR open".
  */
-export function workerRowAccessibilityLabel({ title, project, indicator, displayStatus, statusLabel, pr, machine, updated, unreachable }: {
+export function workerRowAccessibilityLabel({ title, project, indicator, displayStatus, statusLabel, pr, machine, updated, unreachable, unread = false }: {
 	title: string;
 	project: string;
 	indicator: WorkerRowIndicator;
@@ -133,6 +133,7 @@ export function workerRowAccessibilityLabel({ title, project, indicator, display
 	/** `relativeTime`'s short form, such as `5m`, or `now`. */
 	updated: string;
 	unreachable: boolean;
+	unread?: boolean;
 }): string {
 	const state = indicator === "attention"
 		? displayStatus || "Needs you"
@@ -141,7 +142,7 @@ export function workerRowAccessibilityLabel({ title, project, indicator, display
 			: indicator
 				? INDICATOR_WORDS[indicator]
 				: displayStatus || statusLabel;
-	const parts = [title, state];
+	const parts = unread ? [title, "Unread", state] : [title, state];
 	if (pr) parts.push(`Pull request ${pr.number}, ${pr.merging ? "merging" : pr.lifecycle}${pullRequestMoreWords(pr)}`);
 	// One sentence for where it runs: "web on Studio", not "web. on Studio".
 	parts.push(machine ? `${project} on ${machine}` : project);
@@ -160,7 +161,7 @@ export function pullRequestMoreWords(pr: WorkerRowPullRequest): string {
 const UNITS: Record<string, [string, string]> = { m: ["minute", "minutes"], h: ["hour", "hours"], d: ["day", "days"], w: ["week", "weeks"] };
 
 /** `5m` as "5 minutes ago", for a screen reader that would say "5 m". */
-function spokenAge(short: string): string {
+export function spokenAge(short: string): string {
 	if (short === "now") return "just now";
 	const match = /^(\d+)([mhdw])$/.exec(short);
 	if (!match) return short;

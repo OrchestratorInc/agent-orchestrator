@@ -11,10 +11,10 @@ package sessionguard
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -59,8 +59,7 @@ const (
 	// or about to be reaped.
 	SuppressedTerminated
 	// SuppressedExited means the managed pane remains available but its agent
-	// process exited. The pane may now contain an interactive shell, so writing
-	// an agent prompt would execute it as shell input.
+	// process exited, so nothing would read an agent prompt.
 	SuppressedExited
 	// SuppressedAwaitingUser means the session awaits the human — blocked on a
 	// permission decision (Deliver and Nudge), or waiting at the prompt for
@@ -127,6 +126,9 @@ type Guard struct {
 
 	startupGateMu           sync.RWMutex
 	startupSignalGatesInput func(domain.AgentHarness) bool
+
+	encoderMu              sync.RWMutex
+	terminalMessageEncoder func(domain.SessionRecord, string) (string, error)
 }
 
 var _ ports.AgentMessenger = (*Guard)(nil)
@@ -188,6 +190,13 @@ func (g *Guard) SetStartupSignalGate(pred func(domain.AgentHarness) bool) {
 	g.startupGateMu.Unlock()
 }
 
+// SetTerminalMessageEncoder supplies native terminal framing at the final write boundary.
+func (g *Guard) SetTerminalMessageEncoder(encode func(domain.SessionRecord, string) (string, error)) {
+	g.encoderMu.Lock()
+	g.terminalMessageEncoder = encode
+	g.encoderMu.Unlock()
+}
+
 // Send satisfies ports.AgentMessenger so a Guard can sit in for the raw
 // messenger. It applies the Deliver policy but FOLDS a suppressed outcome into
 // nil: a caller that learns only "did Send error?" cannot tell that the write
@@ -232,7 +241,21 @@ func (g *Guard) DeliverWithComposerCheck(
 	composerBusy func(context.Context, domain.SessionRecord) (bool, func()),
 	after func(context.Context) error,
 ) (Outcome, error) {
-	return g.sendThenChecked(ctx, id, msg, g.refuseDeliver, composerBusy, after)
+	return g.DeliverWithReservation(ctx, id, msg, nil, composerBusy, after)
+}
+
+// DeliverWithReservation runs reserve against the admitted runtime under the
+// same input lease as the composer check and pane write. If the outcome is
+// anything other than Sent, a successful reservation can be cancelled.
+func (g *Guard) DeliverWithReservation(
+	ctx context.Context,
+	id domain.SessionID,
+	msg string,
+	reserve func(context.Context, domain.SessionRecord) error,
+	composerBusy func(context.Context, domain.SessionRecord) (bool, func()),
+	after func(context.Context) error,
+) (Outcome, error) {
+	return g.sendThenChecked(ctx, id, msg, g.refuseDeliver, reserve, composerBusy, after)
 }
 
 // DeliverUnderMutation applies the same just-in-time session safety checks as
@@ -323,7 +346,21 @@ func (g *Guard) coordinationUnderMutation(
 // decision or waiting at the prompt — because an automated paste+Enter there
 // either answers a dialog or submits text the user never saw.
 func (g *Guard) Nudge(ctx context.Context, id domain.SessionID, msg string) (Outcome, error) {
+	if ports.ParkedFromContext(ctx) {
+		return g.send(ctx, id, msg, g.refuseParkedNudge)
+	}
 	return g.send(ctx, id, msg, g.refuseNudge)
+}
+
+// refuseParkedNudge lets a parked write reach a Chat session that is waiting
+// on the user: it only joins the queue, so it cannot answer a question or a
+// permission request, and goes with the user's next message. A terminal
+// session has no queue, so it keeps the ordinary refusal.
+func (g *Guard) refuseParkedNudge(rec domain.SessionRecord) (Outcome, bool) {
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		return SuppressedUnknown, false
+	}
+	return g.refuseNudge(rec)
 }
 
 // NudgeUrgent writes an AO-initiated message that must reach the agent even
@@ -390,10 +427,10 @@ func (g *Guard) NudgeCoordination(ctx context.Context, id domain.SessionID, msg 
 // available without scraping the terminal. Fail closed: a store error
 // suppresses the write rather than pressing Enter on an unknown state.
 func (g *Guard) send(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool)) (Outcome, error) {
-	return g.sendThenChecked(ctx, id, msg, refuse, nil, nil)
+	return g.sendThenChecked(ctx, id, msg, refuse, nil, nil, nil)
 }
 
-func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), composerBusy func(context.Context, domain.SessionRecord) (bool, func()), after func(context.Context) error) (Outcome, error) {
+func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), reserve func(context.Context, domain.SessionRecord) error, composerBusy func(context.Context, domain.SessionRecord) (bool, func()), after func(context.Context) error) (Outcome, error) {
 	g.leaseMu.RLock()
 	lease := g.lease
 	g.leaseMu.RUnlock()
@@ -405,7 +442,7 @@ func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg st
 		}
 		defer release()
 	}
-	outcome, err := g.sendAdmitted(ctx, id, msg, refuse, composerBusy)
+	outcome, err := g.sendAdmittedChecked(ctx, id, msg, refuse, reserve, composerBusy)
 	if err == nil && outcome == Sent && after != nil {
 		if afterErr := after(ctx); afterErr != nil {
 			return outcome, afterErr
@@ -427,7 +464,7 @@ func (g *Guard) sendAdmitted(ctx context.Context, id domain.SessionID, msg strin
 func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), preWrite func(context.Context, domain.SessionRecord) error, composerBusy func(context.Context, domain.SessionRecord) (bool, func())) (Outcome, error) {
 	rec, ok, err := g.store.GetSession(ctx, id)
 	if err != nil {
-		return SuppressedUnknown, fmt.Errorf("guard %s: read session: %w", id, err)
+		return SuppressedUnknown, errors.Errorf("guard %s: read session: %w", id, err)
 	}
 	if !ok {
 		g.logger.Info("sessionguard: write suppressed", "sessionID", id, "reason", "not_found")
@@ -447,7 +484,7 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 	}
 	if preWrite != nil {
 		if err := preWrite(ctx, rec); err != nil {
-			return SuppressedUnknown, fmt.Errorf("guard %s: pre-write check: %w", id, err)
+			return SuppressedUnknown, errors.Errorf("guard %s: pre-write check: %w", id, err)
 		}
 	}
 	g.leaseMu.RLock()
@@ -458,7 +495,18 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 			if errors.Is(err, ports.ErrTerminalMessageNotReady) {
 				return SuppressedAwaitingUser, nil
 			}
-			return SuppressedUnknown, fmt.Errorf("guard %s: terminal input: %w", id, err)
+			return SuppressedUnknown, errors.Errorf("guard %s: terminal input: %w", id, err)
+		}
+	}
+	if msg != "" && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+		g.encoderMu.RLock()
+		encode := g.terminalMessageEncoder
+		g.encoderMu.RUnlock()
+		if encode != nil {
+			msg, err = encode(rec, msg)
+			if err != nil {
+				return SuppressedUnknown, errors.Errorf("guard %s: encode terminal message: %w", id, err)
+			}
 		}
 	}
 	// Composer-occupancy check runs last, under the held input lease and on the
@@ -479,7 +527,7 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 	// A cancelled probe reports "no draft" so it fails open, but its caller is
 	// gone: never let that turn into a write.
 	if err := ctx.Err(); err != nil {
-		return SuppressedUnknown, fmt.Errorf("guard %s: %w", id, err)
+		return SuppressedUnknown, errors.Errorf("guard %s: %w", id, err)
 	}
 	// Tau's Textual composer needs a complete paste event: raw chunked
 	// multiline text can submit mid-message and leave a remainder draft.
@@ -488,7 +536,7 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 		msg = "\x1b[200~" + msg + "\x1b[201~"
 	}
 	if err := g.messenger.Send(ctx, id, msg); err != nil {
-		return Sent, fmt.Errorf("guard %s: send: %w", id, err)
+		return Sent, errors.Errorf("guard %s: send: %w", id, err)
 	}
 	return Sent, nil
 }

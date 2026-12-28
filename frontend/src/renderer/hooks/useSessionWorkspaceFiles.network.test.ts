@@ -60,7 +60,7 @@ it("stops missing workspace requests by session and allows explicit recovery", a
 	}
 });
 
-it.each(["image.png", "video.webm", "audio.mp3"])("loads %s metadata from a GET-only artifact route and cancels the body", async (path) => {
+it.each(["image.png", "video.webm", "audio.mp3"])("loads %s metadata from an older daemon's GET-only artifact route and cancels the body", async (path) => {
 	const requests: { method: string | undefined; url: string | undefined }[] = [];
 	let cancelled = false;
 	const modified = "Wed, 14 Oct 2026 12:00:00 GMT";
@@ -87,13 +87,45 @@ it.each(["image.png", "video.webm", "audio.mp3"])("loads %s metadata from a GET-
 		const detail = await client.fetchQuery(sessionArtifactFileQueryOptions("session-1", path, rawUrl));
 
 		expect(detail).toMatchObject({ binary: true, content: "", editable: false, size: 104857600, mediaVersion: modified });
-		expect(requests).toEqual([{ method: "GET", url: `/api/v1/sessions/session-1/preview/files/${path}?source=artifact&raw=true` }]);
+		const url = `/api/v1/sessions/session-1/preview/files/${path}?source=artifact&raw=true`;
+		expect(requests).toEqual([{ method: "HEAD", url }, { method: "GET", url }]);
 		await vi.waitFor(() => expect(cancelled).toBe(true));
 	} finally {
 		client.clear();
 		setApiBaseUrl(previousBase || null);
 		await new Promise<void>((resolve, reject) => {
 			daemon.close((error) => error ? reject(error) : resolve());
+			daemon.closeAllConnections();
+		});
+	}
+});
+
+it.each([
+	{ status: 200, error: undefined },
+	{ status: 404, error: "Unable to load artifact" },
+	{ status: 500, error: "Unable to load artifact" },
+])("probes media with one HEAD and no GET when the daemon answers it with $status", async ({ status, error }) => {
+	const methods: (string | undefined)[] = [];
+	const daemon = createServer((request, response) => {
+		methods.push(request.method);
+		response.writeHead(status, { "Content-Length": "104857600", ETag: '"v1"' }).end();
+	});
+	const previousBase = getApiBaseUrl();
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	try {
+		await new Promise<void>((resolve) => daemon.listen(0, "127.0.0.1", resolve));
+		const address = daemon.address();
+		if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+		setApiBaseUrl(`http://127.0.0.1:${address.port}`);
+		const read = client.fetchQuery(sessionArtifactFileQueryOptions("session-1", "video.mp4", `http://ao-preview-artifact.session.localhost:${address.port}/video.mp4?raw=true`));
+		if (error) await expect(read).rejects.toThrow(error);
+		else expect(await read).toMatchObject({ binary: true, size: 104857600, mediaVersion: '"v1"' });
+		expect(methods).toEqual(["HEAD"]);
+	} finally {
+		client.clear();
+		setApiBaseUrl(previousBase || null);
+		await new Promise<void>((resolve) => {
+			daemon.close(() => resolve());
 			daemon.closeAllConnections();
 		});
 	}

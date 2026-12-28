@@ -140,4 +140,12 @@ type ActivitySignal struct {
 	// the public hook endpoint): lifecycle rejects a Chat signal without the
 	// current generation, as well as one received after a handoff or replacement.
 	ControllerGeneration string
+	ChatRequestID        string
+	// PreserveUpdatedAt keeps the session's UpdatedAt unchanged for
+	// administrative stops (desktop quit, controller teardown, startup health
+	// checks) that are not user-visible session updates.
+	PreserveUpdatedAt bool
+	// UnlessExited drops the signal when the session is already exited, so a
+	// write racing its controller's stop never replaces the stop.
+	UnlessExited bool
 }

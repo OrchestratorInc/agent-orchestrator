@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -35,15 +36,15 @@ func TestSignInMCPServerAsksCodexForThePage(t *testing.T) {
 		t.Fatal("the driver does not declare the sign-in")
 	}
 	opened := nextEvent(t, conv.Events(), ports.ChatEventMCPServers)
-	if len(opened.MCPServers) != 1 || opened.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: mcpNeedsSignIn}) {
+	if len(opened.MCPServers) != 1 || opened.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: codexreader.MCPNeedsSignIn}) {
 		t.Fatalf("a new sign-in must clear an earlier refusal, got %+v", opened.MCPServers)
 	}
 }
 
 func TestStartupOfAServerWithNoLoginReadsAsNeedsSignIn(t *testing.T) {
 	cases := map[string]string{
-		`{"name":"tracker","status":"failed","error":"The tracker MCP server is not logged in. Run ` + "`codex mcp login tracker`" + `."}`: mcpNeedsSignIn,
-		`{"name":"tracker","status":"failed","failureReason":"reauthenticationRequired","error":"token refused"}`:                          mcpNeedsSignIn,
+		`{"name":"tracker","status":"failed","error":"The tracker MCP server is not logged in. Run ` + "`codex mcp login tracker`" + `."}`: codexreader.MCPNeedsSignIn,
+		`{"name":"tracker","status":"failed","failureReason":"reauthenticationRequired","error":"token refused"}`:                          codexreader.MCPNeedsSignIn,
 		`{"name":"tracker","status":"failed","error":"spawn tracker ENOENT"}`:                                                              "failed",
 		`{"name":"tracker","status":"ready"}`: "ready",
 	}
@@ -84,7 +85,7 @@ func TestACompletedSignInReloadsTheServersWhenNoTurnRuns(t *testing.T) {
 
 	srv.push(`{"method":"mcpServer/oauthLogin/completed","params":{"name":"tracker","success":false,"error":"timed out waiting for OAuth callback"}}`)
 	refused := nextEvent(t, conv.Events(), ports.ChatEventMCPServers)
-	want := ports.ChatMCPServer{Name: "tracker", Status: mcpNeedsSignIn, Error: "timed out waiting for OAuth callback", FailureReason: mcpSignInFailed}
+	want := ports.ChatMCPServer{Name: "tracker", Status: codexreader.MCPNeedsSignIn, Error: "timed out waiting for OAuth callback", FailureReason: mcpSignInFailed}
 	if len(refused.MCPServers) != 1 || refused.MCPServers[0] != want {
 		t.Fatalf("a sign-in that did not complete = %+v, want %+v", refused.MCPServers, want)
 	}

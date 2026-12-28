@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/importcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -74,7 +73,7 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 	// retry rather than waiting while a source snapshot is being prepared.
 	guard, err := datadirlock.Acquire(ctx, filepath.Join(filepath.Dir(receiptPath), ".locks", target), 0)
 	if err != nil {
-		return ports.NativeSessionRef{}, fmt.Errorf("droid: guard native publication: %w", err)
+		return ports.NativeSessionRef{}, errors.Errorf("droid: guard native publication: %w", err)
 	}
 	defer func() { _ = guard.Release() }()
 	var planned *droidImportReceipt
@@ -221,11 +220,13 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 			return ports.NativeSessionRef{}, err
 		}
 		if err := root.Link(stage, rel); err != nil {
-			return ports.NativeSessionRef{}, fmt.Errorf("droid: publish native copy: %w", err)
+			return ports.NativeSessionRef{}, errors.Errorf("droid: publish native copy: %w", err)
 		}
 		defer func() {
 			if prepareErr != nil {
-				prepareErr = errors.Join(prepareErr, removeUnverifiedDroidCopy(root, receipts, rel, filepath.Base(receiptPath), owned, encoded, copyBody))
+				if cleanupErr := removeUnverifiedDroidCopy(root, receipts, rel, filepath.Base(receiptPath), owned, encoded, copyBody); cleanupErr != nil {
+					prepareErr = errors.Join(prepareErr, cleanupErr)
+				}
 			}
 		}()
 	}
@@ -382,7 +383,7 @@ func (p *Plugin) readDroidReceipt(ctx context.Context, dataDir, config, id, cwd 
 	// validate every record, including later turns, without a total-size cap.
 	hash := sha256.New()
 	if _, err := io.CopyN(hash, io.NewSectionReader(f, int64(len(line)), int64(r.PrefixBytes)), int64(r.PrefixBytes)); err != nil {
-		return r, fmt.Errorf("droid: incomplete prepared native history: %w", err)
+		return r, errors.Errorf("droid: incomplete prepared native history: %w", err)
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != r.PrefixHash {
 		return r, errors.New("droid: prepared native history changed or is incomplete")

@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -512,4 +513,12 @@ func TestResolveBinaryHonorsCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("want context.Canceled, got %v", err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := ResolveBinary(context.Background(), BinarySpec{Label: "stack-test", Names: []string{"ao-missing-origin-stack-test-binary"}})
+	if !errors.Is(err, ports.ErrAgentBinaryNotFound) {
+		t.Fatalf("missing binary sentinel lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/binaryutil")
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { menuModels } from "../spawnModel";
+import { spawnEffortChoices, spawnEffortToSend } from "../modelEffort";
+import { defaultRowModelToSend, menuModels, modelOverride } from "../spawnModel";
 import { cloudModelLabel } from "./modelCatalog";
-import { cloudModelCatalog } from "./spawnSource";
+import { cloudModelCatalog, cloudNewTaskCatalog } from "./spawnSource";
 import type { CloudChatModel } from "./types";
 
 const cloud = (id: string, displayName: string, description?: string, isDefault = false): CloudChatModel => ({ id, displayName, ...(description ? { description } : {}), default: isDefault });
@@ -41,5 +42,24 @@ describe("a cloud New task's model menu", () => {
 		const menu = menuModels(catalog.models, "");
 		expect(menu.defaultLabel).toBe("Opus 5.5");
 		expect(menu.models.map((model) => model.label)).toEqual(["Fable 5.2", "Sonnet 5.5", "Haiku 4.5"]);
+	});
+
+	it("shows the default Cloud applies and sends nothing for it; without one it sends the row it shows", () => {
+		const list = { source: "worker", models: [
+			{ ...cloud("sonnet", "Sonnet", "Sonnet 5.6 · Everyday tasks", true), efforts: ["medium", "high"] },
+			{ ...cloud("opus", "Opus", "Opus 5.6 · Complex work"), efforts: ["medium", "high"] },
+		] };
+		const untouched = (catalog: ReturnType<typeof cloudNewTaskCatalog>) => {
+			const row = catalog.models.find((model) => model.isDefault);
+			const choices = spawnEffortChoices(row, undefined);
+			return [row?.label, choices.find((choice) => choice.selected)?.value, defaultRowModelToSend({ catalog }),
+				spawnEffortToSend(choices, undefined, row, false, !catalog.cloudAppliesDefault)];
+		};
+		expect(untouched(cloudNewTaskCatalog("claude-code", { ...list, newSessionDefault: { model: "opus", reasoningEffort: "high" } }))).toEqual(["Opus 5.6", "high", undefined, undefined]);
+		const applied = cloudNewTaskCatalog("claude-code", { ...list, newSessionDefault: { model: "opus", reasoningEffort: "high" } }).models.find((model) => model.isDefault);
+		for (const level of ["medium", "high"]) expect(spawnEffortToSend(spawnEffortChoices(applied, level), level, applied, false, false)).toBe(level);
+		expect(modelOverride("opus", true, undefined)).toBe("opus");
+		expect(untouched(cloudNewTaskCatalog("claude-code", list))).toEqual(["Sonnet 5.6", "medium", "sonnet", "medium"]);
+		expect(cloudNewTaskCatalog("claude-code", { ...list, newSessionDefault: { model: "gone" } })).toMatchObject({ models: cloudNewTaskCatalog("claude-code", list).models });
 	});
 });

@@ -1,7 +1,14 @@
 import type { ApprovalMode, ChatConfigChoice, ChatConfigOption, ChatModel, ConversationSnapshot, TurnSettings } from "./types";
 import { can } from "./types";
+import { effortLabel } from "../modelEffort";
+import { approvalChoiceCopy, approvalCopy, approvalOrder } from "./approvalCopy";
+import { AGY_MODEL_EFFORT, displayConfigOptions, executionChoiceValues, isFastOption, isModeOption, isPlanBinary, isPlanChoice, isPlanMode, optionIsEnabled, partitionConfigOptions, toggleValue } from "../../../shared/chat/config-options";
+import { agentModelDisplayLabel, isDefaultPlaceholderLabel } from "../../../shared/models/agent-model-choices";
+import { findModelVariant, listsModelVariants, pickModelVariant } from "../../../shared/models/model-variants";
+import { modelFamilies } from "../modelAvailability";
 
 export type TurnSettingChoice = {
+	unavailableReason?: string;
 	value: string;
 	label: string;
 	description?: string;
@@ -30,6 +37,16 @@ export type TurnSettingRow = {
 	 * default again, even after that default changes.
 	 */
 	defaultValue?: string;
+	/**
+	 * For an on/off a provider sends as a select (Fast mode as On/Off): the
+	 * choice each state sends.
+	 */
+	toggle?: { on?: string; off?: string };
+	/**
+	 * On AO's own model row, the models that have a Fast mode: picking one of
+	 * them keeps Fast mode on, as the desktop does, and any other clears it.
+	 */
+	fastModels?: string[];
 	choices: TurnSettingChoice[];
 	target:
 		| { kind: "settings"; key: keyof TurnSettings }
@@ -42,8 +59,6 @@ export type TurnSettingRow = {
  */
 export const NOT_REPORTED = "Not reported";
 
-const USE_AGENT_PERMISSIONS = "Use agent permissions";
-
 /** Labels for a provider's `default` choice when nothing says what it resolves to (desktop's wording, #5849). */
 const FOLLOW_AGENT = {
 	model: "Use agent model",
@@ -51,31 +66,24 @@ const FOLLOW_AGENT = {
 	other: "Use agent setting",
 } as const;
 
-const APPROVALS: Array<{ value: ApprovalMode; label: string; description: string }> = [
-	{ value: "default", label: USE_AGENT_PERMISSIONS, description: "The worktree is the safety boundary" },
-	{ value: "accept-edits", label: "Ask outside worktree", description: "Edits here are allowed; anything else asks" },
-	{ value: "auto", label: "Ask when unsure", description: "The agent decides when to check with you" },
-	{ value: "bypass-permissions", label: "Never ask", description: "No approvals or sandbox prompts" },
-];
-
 /**
- * AO's own approval modes, by name. Codex's default is full access: AO runs it
- * with approval "never" and sandbox "danger-full-access" (codexappserver
- * `approvalSettings`), so it is not the agent's own permissions there. Same
- * split as desktop's CODEX_APPROVAL_COPY / APPROVAL_COPY.
+ * AO's own approval modes, by name, in desktop's words for the agent (see
+ * approvalCopy). Codex's default is full access: AO runs it with approval
+ * "never" and sandbox "danger-full-access" (codexappserver
+ * `approvalSettings`), so it is not the agent's own permissions there.
  */
 export function approvalLabel(mode: ApprovalMode, harness: string): string {
-	if (mode === "default" && harness === "codex") return "Full access";
-	return approvalModeLabel(mode);
+	return approvalChoiceCopy(harness, mode)?.label ?? mode;
 }
 
+/** A mode by AO's generic name, for a provider's own choice that maps to it. */
 function approvalModeLabel(mode: ApprovalMode): string {
-	return APPROVALS.find((item) => item.value === mode)?.label ?? mode;
+	return approvalCopy(undefined)[mode]?.label ?? mode;
 }
 
-/** A native catalog's effort level by name; "default" names no level. */
+/** A native catalog's effort level by name, worded as desktop words it; "default" names no level. */
 export function effortChoiceLabel(effort: string): string {
-	return isDefaultValue(effort) ? FOLLOW_AGENT.effort : capitalize(effort);
+	return isDefaultValue(effort) ? FOLLOW_AGENT.effort : effortLabel(effort);
 }
 
 /** "Use agent model" and the like, including "Use agent model (Opus 5.5)": a choice that follows the agent. */
@@ -86,119 +94,30 @@ export function followsAgentLabel(label: string): boolean {
 export type ProviderTurnControlKind = "fast" | "model" | "effort" | "permissions" | "other";
 
 /**
- * Providers name their settings differently, so render the important four by
- * their semantic category first and fall back to a conservative name match.
- */
-export function providerTurnControlKind(option: ChatConfigOption): ProviderTurnControlKind {
-	const id = option.id.toLowerCase();
-	const name = option.name.toLowerCase();
-	if (id === "fast" || id.includes("fast") || name.includes("fast")) return "fast";
-	if (option.category === "model" || id === "model" || id === "agent") return "model";
-	if (option.category === "thought_level" || id === "effort" || id.includes("thought") || id.includes("reason")) return "effort";
-	if (option.category === "mode" || id === "mode" || id.includes("permission") || id.includes("approval")) return "permissions";
-	return "other";
-}
-
-/**
- * Providers offer a choice whose value is "default" and whose label names
- * nothing: Claude sends "Default (recommended)" for the model and "Default" for
- * effort (#5834). The wire value is kept, so picking it still follows the
- * provider when its default moves.
- *
- * Model and effort follow desktop's `resolveImplicitChoice` (TurnSettingsBar,
- * #5849): when the choice's description names another choice ("Opus 5.5"), it
- * takes that name and every copy of it goes, even while that model is the
- * explicit pick, so the menu never lists a model twice. Otherwise "Use agent
- * model" / "Use agent effort" rather than a level we would have to guess.
- *
- * Permission modes: see `namePermissionChoice`. A provider's own names stay,
- * as on desktop. Desktop names a placeholder mapped to AO's default mode "Use
- * agent permissions", drops one whose value is "default" otherwise, and shows
- * any other by its placeholder name. Here every placeholder stays, so each mode
- * the agent offers can still be picked, and is named by the mode it applies.
+ * The options as they arrive, with a permission mode that names nothing named
+ * by the mode it applies (see `namePermissionChoice`). Everything else stays as
+ * the agent sent it: the rows read the model, effort and on/off settings as the
+ * desktop does (packages/shared/chat/config-options), and reading them twice
+ * would fold or rename them twice.
  */
 export function resolveDefaultChoices(options: ChatConfigOption[]): ChatConfigOption[] {
-	return options.map(resolveDefaultChoice);
-}
-
-function resolveDefaultChoice(option: ChatConfigOption): ChatConfigOption {
-	if (option.type !== "select") return option;
-	const kind = providerTurnControlKind(option);
-	// Fast mode is a toggle, which reads a "default" choice as Off.
-	if (kind === "fast") return option;
-	if (kind === "permissions") {
+	return options.map((option) => {
+		if (option.type !== "select" || !isPermissionKind(option)) return option;
 		const choices = option.choices.map(namePermissionChoice);
 		return choices.every((choice, index) => choice === option.choices[index]) ? option : { ...option, choices };
-	}
-	const resolved = resolveImplicitChoice(option);
-	return isModelOption(resolved) ? withoutDuplicateNames(resolved) : resolved;
+	});
 }
 
-function resolveImplicitChoice(option: ChatConfigOption): ChatConfigOption {
-	const implicit = option.choices.find((choice) => choice.value === "default");
-	if (!implicit) return option;
-	const named = implicit.description?.trim().toLowerCase();
-	// The running model when it is one of the models so named: Claude lists a
-	// model twice, by alias and by id, and the other copy goes as a duplicate.
-	const namedChoices = named
-		? option.choices.filter((choice) => choice !== implicit && choice.name.trim().toLowerCase() === named)
-		: [];
-	const concrete = namedChoices.find((choice) => choice.value === option.currentValue) ?? namedChoices[0];
-	if (concrete) {
-		// One row per model: the agent's own choice takes the name of every copy
-		// it stands for, and is the one ticked while one of them runs. The row
-		// that stays reads exactly like the ones it replaces.
-		const name = isDefaultPlaceholderLabel(concrete.name) ? concrete.value : concrete.name;
-		const running = namedChoices.some((choice) => choice.value === option.currentValue);
-		return {
-			...option,
-			currentValue: running ? implicit.value : option.currentValue,
-			choices: option.choices
-				.filter((choice) => !namedChoices.includes(choice))
-				.map((choice) => choice === implicit ? { ...choice, name, description: concrete.description } : choice),
-		};
-	}
-	if (!isDefaultPlaceholderLabel(implicit.name)) return option;
-	const follow = isModelOption(option) ? FOLLOW_AGENT.model : providerTurnControlKind(option) === "effort" ? FOLLOW_AGENT.effort : FOLLOW_AGENT.other;
-	return {
-		...option,
-		choices: option.choices.map((choice) =>
-			choice === implicit ? { ...choice, name: follow, description: undefined } : choice),
-	};
-}
-
-/** A model picker. An `agent` option is classed with models elsewhere, but it picks an agent. */
-function isModelOption(option: ChatConfigOption): boolean {
-	return option.category === "model" || option.id.toLowerCase() === "model";
-}
-
-/**
- * One row per model name. AO hands Claude Code its catalog's full ids on top
- * of the aliases it lists by itself, so "opus" and "claude-opus-5-5" both
- * arrive as "Opus 5.5". The running one stays, else the first, which is the
- * alias: it follows the family's newest model.
- */
-function withoutDuplicateNames(option: ChatConfigOption): ChatConfigOption {
-	const kept = new Map<string, ChatConfigChoice>();
-	for (const choice of option.choices) {
-		const name = choice.name.trim().toLowerCase();
-		const first = kept.get(name);
-		if (!first || (choice.value === option.currentValue && first.value !== option.currentValue)) kept.set(name, choice);
-	}
-	if (kept.size === option.choices.length) return option;
-	const keep = new Set(kept.values());
-	return { ...option, choices: option.choices.filter((choice) => keep.has(choice)) };
-}
-
-/** "Default", "Default (recommended)": a label that names no model, level or mode. */
-function isDefaultPlaceholderLabel(label: string): boolean {
-	return /^default(?:\s*\([^)]*\))?$/i.test(label.trim());
+/** A provider's permission control: its mode option, or one named for permissions or approvals. */
+function isPermissionKind(option: ChatConfigOption): boolean {
+	const id = option.id.toLowerCase();
+	return isModeOption(option) || id.includes("permission") || id.includes("approval");
 }
 
 /**
  * A permission choice whose name says nothing is named by the mode the daemon
  * maps it to, because picking it applies that mode: a "Default" mapped to
- * bypass-permissions reads "Never ask", not "Default" (review on #6071). An
+ * bypass-permissions reads "Bypass permissions", not "Default" (review on #6071). An
  * unmapped one reads "Use agent permissions". "Default approvals" is what
  * daemons before #5849 call OpenCode's default tier, and a phone can be paired
  * with one. The wire value is kept.
@@ -257,8 +176,8 @@ function sentValue(value: string | undefined): string | undefined {
  */
 function isPermissionModeOption(option: ChatConfigOption): boolean {
 	if (option.category !== "mode" && option.id !== "mode") return false;
-	return option.choices.some((choice) =>
-		![choice.value, choice.name].some((text) => /^(?:plan|agent|build)(?:[\s_-]mode)?$/i.test(text.trim())));
+	const execution = executionChoiceValues(option.choices);
+	return option.choices.some((choice) => !execution.has(choice.value));
 }
 
 /**
@@ -271,14 +190,35 @@ export function usesProviderControls(snapshot: ConversationSnapshot, options: re
 	return can(snapshot, "config_options") || options.length > 0;
 }
 
+/**
+ * The composer's settings rows for a chat, read as the desktop reads them
+ * (packages/shared/chat/config-options): an agent's catalog named and folded
+ * for display, then split into its model, effort, on/off settings (Fast mode
+ * among them, however the agent sends it), permission modes and the rest. An
+ * ACP `agent` option is the agent's own internals and never a row.
+ */
 export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatModel[], options: ChatConfigOption[]): TurnSettingRow[] {
-	const selectedModel = models.find((model) => model.id === snapshot.settings.model) ?? models.find((model) => model.default);
-	const providerModel = options.some((option) => option.category === "model" || option.id === "model" || option.id === "agent");
+	const harness = snapshot.harness;
+	// "Opus 5.5", not "Claude Opus 5.5": the agent says the maker already.
+	const catalog = models.map((model) => ({ ...model, displayName: agentModelDisplayLabel(harness, model.displayName) }));
+	const shown = displayConfigOptions(options, harness, catalog, (mode) => approvalModeLabel(mode as ApprovalMode));
+	const grouped = partitionConfigOptions(shown, harness !== "agy");
+	// Claude Code's catalog lists "default" as a model; it is no model to pick.
+	const nativeModels = harness === "claude-code" ? catalog.filter((model) => model.id !== "default") : catalog;
+	const savedModel = sentValue(snapshot.settings.model);
+	const selectedModel = savedModel
+		? listedSavedModel(harness, nativeModels, savedModel, snapshot.settings.reasoningEffort)
+		: nativeModels.find((model) => model.default);
 	const providerMode = options.some(isPermissionModeOption);
 	const providerControls = usesProviderControls(snapshot, options);
 	const rows: TurnSettingRow[] = [];
 
-	if ((!providerControls || !providerModel) && models.length) {
+	// AO's own model menu, where the agent offers none of its own. A Cloud AGY
+	// chat's catalog lists a model once per effort: one choice per model, and
+	// its levels as an Effort row (foldModelList).
+	const variants = !grouped.model.length && harness === "agy" ? foldModelList(models, models.find((model) => model.id === selectedModel?.id), snapshot.settings.model) : undefined;
+	if (variants) rows.push(...variants);
+	else if (!grouped.model.length && nativeModels.length) {
 		rows.push({
 			id: "model",
 			label: "Model",
@@ -286,24 +226,47 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 			kind: "select",
 			// No "Provider default" hint: with nothing picked, the provider's model
 			// is the selected row already (#5834).
-			choices: models.map((model) => ({
+			choices: nativeModels.map((model) => ({
 				value: model.id,
 				label: model.displayName,
 				description: model.description || undefined,
+				unavailableReason: model.unavailableReason,
 				selected: model.id === selectedModel?.id,
 			})),
+			fastModels: nativeModels.filter((model) => model.supportsFast).map((model) => model.id),
 			target: { kind: "settings", key: "model" },
 		});
-		if (selectedModel?.efforts?.length) {
-			const effort = snapshot.settings.reasoningEffort ?? selectedModel.defaultEffort;
+		// A "default" level names none; the model's own default is the level shown.
+		const efforts = selectedModel?.efforts?.filter((value) => !isDefaultValue(value)) ?? [];
+		if (efforts.length) {
+			const picked = sentValue(snapshot.settings.reasoningEffort);
+			const effort = picked ?? selectedModel?.defaultEffort;
 			rows.push({
 				id: "effort",
 				label: "Effort",
 				value: effort ? effortChoiceLabel(effort) : NOT_REPORTED,
 				kind: "select",
-				defaultValue: selectedModel.defaultEffort,
-				choices: selectedModel.efforts.map((value) => ({ value, label: effortChoiceLabel(value), selected: value === effort })),
+				defaultValue: selectedModel?.defaultEffort,
+				choices: efforts.map((value) => ({ value, label: effortChoiceLabel(value), selected: value === effort })),
 				target: { kind: "settings", key: "reasoningEffort" },
+			});
+		}
+		// Fast mode, where the model has one: desktop's toggle beside the model.
+		// A saved model the catalog no longer lists has no Fast mode to offer, so
+		// the catalog's default is asked only when nothing is saved, as on desktop.
+		const fastModel = snapshot.settings.model
+			? nativeModels.find((model) => model.id === snapshot.settings.model)
+			: nativeModels.find((model) => model.default);
+		if (fastModel?.supportsFast) {
+			const on = Boolean(snapshot.settings.fastMode);
+			rows.push({
+				id: "fast",
+				label: "Fast mode",
+				value: on ? "On" : "Off",
+				kind: "boolean",
+				enabled: on,
+				choices: [],
+				target: { kind: "settings", key: "fastMode" },
 			});
 		}
 	}
@@ -315,12 +278,12 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 			label: "Approvals",
 			value: approvalLabel(approval, snapshot.harness),
 			kind: "select",
-			choices: APPROVALS.map((item) => ({
-				value: item.value,
-				label: approvalLabel(item.value, snapshot.harness),
-				description: item.description,
-				selected: item.value === approval,
-				permissionMode: item.value,
+			choices: approvalOrder(snapshot.harness, approval).map((mode) => ({
+				value: mode,
+				label: approvalLabel(mode, snapshot.harness),
+				description: approvalChoiceCopy(snapshot.harness, mode).description,
+				selected: mode === approval,
+				permissionMode: mode,
 			})),
 			target: { kind: "settings", key: "approvalMode" },
 		});
@@ -329,8 +292,71 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	// Nothing picked: the provider's model is the agent's own, whatever it
 	// reports running, so the choice that follows the agent is the one ticked.
 	const followsAgentModel = !sentValue(snapshot.settings.model);
-	rows.push(...options.map((option) => providerRow(option, followsAgentModel)));
+	const [model, ...otherModels] = grouped.model;
+	const [effort, ...otherEfforts] = grouped.effort;
+	if (model) rows.push(providerRow(model, "model", followsAgentModel));
+	// Antigravity's levels are its model's variants: a level is saved as the model, as desktop does.
+	if (effort) rows.push(providerEffortRow(effort, effort.id === AGY_MODEL_EFFORT ? model?.id ?? "model" : effort.id));
+	for (const toggle of grouped.toggles) rows.push(providerToggleRow(toggle));
+	// The permission modes as the agent names them (the picker reads its own
+	// copy); a mode option offering only execution modes (OpenCode's build and
+	// plan) is a setting, and AO's Approvals row stays.
+	const modeOption = options.find((option) => isModeOption(option) && isPermissionModeOption(option));
+	if (modeOption) rows.push(providerRow(permissionModes(harness === "agy" ? shown.find((option) => option.id === modeOption.id) ?? modeOption : modeOption), "permissions", false));
+	// Plan, which the permission picker leaves out, is a switch of its own beside it, as desktop's Plan Mode.
+	if (grouped.executionMode && modeOption && isPlanBinary(grouped.executionMode)) {
+		const saved = modeOption.choices.find((choice) => choice.permissionMode && choice.permissionMode === snapshot.settings.approvalMode && !isPlanChoice(choice));
+		rows.push(planModeRow(grouped.executionMode, saved?.value));
+	}
+	else if (grouped.executionMode && !modeOption) rows.push(providerRow(grouped.executionMode, "other", false));
+	// What is left: a second model or effort, and anything else the agent offers.
+	for (const option of [...otherModels, ...otherEfforts, ...grouped.extra]) rows.push(providerRow(option, "other", false));
 	return rows.sort((a, b) => controlPriority(a) - controlPriority(b));
+}
+
+function listedSavedModel(harness: string | undefined, models: ChatModel[], saved: string, effort: string | undefined): ChatModel | undefined {
+	const exact = models.find((model) => model.id === saved);
+	if (exact || !listsModelVariants(harness)) return exact;
+	const family = modelFamilies(models.map((model) => ({ ...model, label: model.displayName }))).find((item) => item.id === saved);
+	if (!family) return undefined;
+	const level = sentValue(effort);
+	const variant = level ? pickModelVariant(family, { effort: level }) : family.defaultVariant;
+	return models.find((model) => model.id === variant.id);
+}
+
+// A Cloud AGY chat lists Cloud's catalog, a model once per effort: folded as foldModelVariants folds the option.
+function foldModelList(models: ChatModel[], selected: ChatModel | undefined, savedModel: string | undefined): TurnSettingRow[] | undefined {
+	const families = modelFamilies(models.map((model) => ({ ...model, label: model.displayName })));
+	if (families.length === models.length) return undefined;
+	const running = selected ? findModelVariant(families, selected.id) : undefined;
+	const effort = running?.variant.effort;
+	const rows: TurnSettingRow[] = [{
+		id: "model",
+		label: "Model",
+		value: running?.family.label ?? nativeModelLabel(selected, savedModel),
+		kind: "select",
+		choices: families.map((family) => {
+			const variant = family === running?.family ? running.variant
+				: running && effort && family.efforts.includes(effort) ? pickModelVariant(family, { ...running.variant, effort })
+				: family.defaultVariant;
+			return { value: variant.id, label: family.label, unavailableReason: family.unavailableReason, selected: family === running?.family };
+		}),
+		target: { kind: "settings", key: "model" },
+	}];
+	if (!running || models.find((model) => model.id === running.variant.id)?.unavailableReason || running.family.efforts.length < 2) return rows;
+	rows.push({
+		id: "variant-effort",
+		label: "Effort",
+		value: effort ? effortChoiceLabel(effort) : NOT_REPORTED,
+		kind: "select",
+		choices: running.family.efforts.map((level) => {
+			const variant = pickModelVariant(running.family, { ...running.variant, effort: level });
+			return { value: variant.id, label: effortChoiceLabel(level), selected: variant.id === running.variant.id };
+		}),
+		target: { kind: "settings", key: "model" },
+		providerKind: "effort",
+	});
+	return rows;
 }
 
 /**
@@ -345,7 +371,7 @@ export function turnSettingsParts(snapshot: ConversationSnapshot, models: ChatMo
 	const permissions = rows.find(isPermissionRow);
 	return {
 		model: modelLabel(rows, snapshot, models),
-		effort: named(effort ? effort.value : capitalize(snapshot.settings.reasoningEffort ?? "")),
+		effort: named(effort ? effort.value : effortLabel(snapshot.settings.reasoningEffort ?? "")),
 		approval: named(permissions?.value ?? approvalLabel(snapshot.settings.approvalMode ?? "default", snapshot.harness)),
 	};
 }
@@ -371,12 +397,12 @@ function isDefaultValue(value: string): boolean {
 }
 
 function isModelRow(row: TurnSettingRow): boolean {
-	if (row.target.kind === "settings") return row.target.key === "model";
+	if (row.target.kind === "settings" && !row.providerKind) return row.target.key === "model";
 	return row.providerKind === "model";
 }
 
 function isEffortRow(row: TurnSettingRow): boolean {
-	if (row.target.kind === "settings") return row.target.key === "reasoningEffort";
+	if (row.target.kind === "settings" && !row.providerKind) return row.target.key === "reasoningEffort";
 	return row.providerKind === "effort";
 }
 
@@ -386,53 +412,135 @@ function isPermissionRow(row: TurnSettingRow): boolean {
 }
 
 /**
- * The ticked choice is the one the provider reports, which is also the one the
- * capsule names. `followsAgentModel`: no model was picked in AO (the daemon
- * saves every pick), so when the reported model is none of the choices, the
- * model row ticks the agent's own choice rather than nothing. A reported model
- * the agent's own choice resolves to was folded into it already (see
+ * A provider option as a row. The ticked choice is the one the provider
+ * reports, which is also the one the capsule names; a choice folded into
+ * another (one model under two ids) ticks the one that stands for it.
+ * `followsAgentModel`: no model was picked in AO (the daemon saves every
+ * pick), so when the reported model is none of the choices, the model row
+ * ticks the agent's own choice rather than nothing. A reported model the
+ * agent's own choice resolves to was folded into it already (see
  * `resolveDefaultChoices`). One it does not resolve to keeps its own tick:
  * Claude Code runs Opus when its own settings name it, whatever the account's
  * default, and ticking the default then named another model than the capsule
  * (#9295). Same as desktop.
  */
-function providerRow(option: ChatConfigOption, followsAgentModel: boolean): TurnSettingRow {
-	const model = isModelOption(option);
-	const reported = option.choices.some((choice) => choice.value === option.currentValue);
-	const follows = followsAgentModel && model && !reported && option.choices.some((choice) => choice.value === "default");
+function providerRow(option: ChatConfigOption, kind: ProviderTurnControlKind, followsAgentModel: boolean): TurnSettingRow {
+	const model = kind === "model";
+	const current = option.currentValue;
+	const stands = (choice: ChatConfigChoice) => choice.value === current || Boolean(current && aliasesOf(choice).includes(current));
+	const selected = option.choices.find(stands);
+	const follows = followsAgentModel && model && !selected && option.choices.some((choice) => choice.value === "default");
+	// One model from two providers (OpenCode's opencode and opencode-go): the menus have no headings, so each names its provider.
+	const named = (choice: ChatConfigChoice) => {
+		const provider = choice.groupName ?? choice.group;
+		return provider && option.choices.some((other) => other !== choice && other.name === choice.name) ? `${choice.name} (${provider})` : choice.name;
+	};
 	return {
 		id: `option:${option.id}`,
 		label: option.name,
 		description: option.description,
-		value: providerChoiceLabel(option),
+		value: selected ? named(selected) : providerChoiceLabel(option),
 		kind: option.type,
 		enabled: Boolean(option.currentBoolean),
 		choices: option.choices.map((choice) => ({
 			value: choice.value,
-			label: model ? modelChoiceLabel(choice) : choice.name,
+			label: named(choice),
 			description: choice.description,
-			selected: follows ? choice.value === "default" : choice.value === option.currentValue,
+			selected: follows ? choice.value === "default" : choice === selected,
 			permissionMode: choice.permissionMode,
 		})),
 		target: { kind: "option", optionId: option.id },
-		providerKind: providerTurnControlKind(option),
+		providerKind: kind,
 	};
 }
 
 /**
- * A model menu's row. The agent's own choice stands in for the model it names
- * (see `resolveDefaultChoices`) and is tagged as the default, so following the
- * agent reads apart from a pinned model; the capsule shows the name alone.
+ * The permission picker's choices, as desktop lists them (TurnSettingsBar's
+ * mode picker, from partitionConfigOptions): every mode the agent offers but
+ * its execution modes (Claude's Plan Mode, OpenCode's build and plan), by the
+ * agent's own names, a mode AO cannot name (Claude's Don't Ask) included. A
+ * mode the chat is in stays, so the picker never shows none selected.
  */
-function modelChoiceLabel(choice: ChatConfigChoice): string {
-	return choice.value === "default" && !followsAgentLabel(choice.name) ? `${choice.name} · Default` : choice.name;
+function permissionModes(option: ChatConfigOption): ChatConfigOption {
+	const execution = executionChoiceValues(option.choices);
+	const choices = option.choices.filter((choice) => choice.value === option.currentValue || !execution.has(choice.value));
+	return choices.length === option.choices.length ? option : { ...option, choices };
+}
+
+/** The other ids a choice stands for, when one model was listed under two. */
+function aliasesOf(choice: ChatConfigChoice): string[] {
+	return (choice as ChatConfigChoice & { aliases?: string[] }).aliases ?? [];
+}
+
+/**
+ * The agent's effort levels. A "default" level names none and is left out, as
+ * on desktop; a level the agent leaves unnamed, or names only by its id
+ * capitalized (Claude Code's "Xhigh"), is named as AO names it ("Extra high").
+ */
+/** `sendAs`: the option a pick is saved to, when it is not this one (AGY_MODEL_EFFORT). */
+function providerEffortRow(option: ChatConfigOption, sendAs = option.id): TurnSettingRow {
+	const current = sentValue(option.currentValue);
+	const choices = option.choices.filter((choice) => !isDefaultValue(choice.value));
+	const levelName = (choice: ChatConfigChoice | undefined, value: string) =>
+		choice?.name && choice.name.toLowerCase() !== value.toLowerCase() ? choice.name : effortChoiceLabel(value);
+	return {
+		id: `option:${option.id}`,
+		label: option.name,
+		description: option.description,
+		value: current ? levelName(choices.find((choice) => choice.value === current), current) : NOT_REPORTED,
+		kind: "select",
+		choices: choices.map((choice) => ({
+			value: choice.value,
+			label: levelName(choice, choice.value),
+			description: choice.description,
+			selected: choice.value === current,
+		})),
+		target: { kind: "option", optionId: sendAs },
+		providerKind: "effort",
+	};
+}
+
+function planModeRow(option: ChatConfigOption, savedOff?: string): TurnSettingRow {
+	const on = isPlanMode(option);
+	return {
+		id: `plan:${option.id}`,
+		label: "Plan Mode",
+		value: on ? "On" : "Off",
+		kind: "boolean",
+		enabled: on,
+		toggle: { on: option.choices.find(isPlanChoice)?.value, off: savedOff ?? option.choices.find((choice) => !isPlanChoice(choice))?.value },
+		choices: [],
+		target: { kind: "option", optionId: option.id },
+		providerKind: "other",
+	};
+}
+
+function providerToggleRow(option: ChatConfigOption): TurnSettingRow {
+	const on = optionIsEnabled(option);
+	const sends = (enabled: boolean) => {
+		const value = toggleValue(option, enabled);
+		return value && "value" in value ? value.value : undefined;
+	};
+	return {
+		id: `option:${option.id}`,
+		label: option.name,
+		description: option.description,
+		value: on ? "On" : "Off",
+		kind: "boolean",
+		enabled: on,
+		...(option.type === "select" ? { toggle: { on: sends(true), off: sends(false) } } : {}),
+		choices: [],
+		target: { kind: "option", optionId: option.id },
+		providerKind: isFastOption(option) ? "fast" : "other",
+	};
 }
 
 function controlPriority(row: TurnSettingRow): number {
-	if (row.target.kind === "option") {
+	if (row.target.kind === "option" || row.providerKind) {
 		return { fast: 0, model: 1, effort: 2, permissions: 3, other: 10 }[row.providerKind ?? "other"];
 	}
 	const key = row.id;
+	if (key === "fast") return 0;
 	if (key === "model") return 1;
 	if (key === "effort") return 2;
 	if (key === "approvals") return 4;
@@ -447,6 +555,10 @@ export type TurnSettingTopic = "model" | "effort" | "fast" | "permissions" | "se
  * option with models, but no glyph says "agent" without saying "model".
  */
 export function turnSettingTopic(row: TurnSettingRow): TurnSettingTopic | undefined {
+	// A provider's row says what it is: the catalog was read once, as desktop reads it.
+	if (row.target.kind === "option" && row.providerKind) {
+		return row.providerKind === "other" ? "setting" : row.providerKind;
+	}
 	const id = row.id.toLowerCase();
 	if (id.includes("agent")) return undefined;
 	if (row.providerKind === "model" || id.includes("model")) return "model";
@@ -463,15 +575,27 @@ export type TurnSettingWrite =
 
 /** The write for a row's choice: a select's value, or a boolean row's new state. */
 export function turnSettingWrite(settings: TurnSettings, row: TurnSettingRow, choice: string | boolean): TurnSettingWrite {
+	if (typeof choice === "string" && row.choices.find((item) => item.value === choice)?.unavailableReason) return { kind: "settings", settings };
 	if (row.target.kind === "option") {
+		// An on/off the agent sends as a select: the choice that state sends.
+		const sent = typeof choice === "boolean" && row.toggle ? (choice ? row.toggle.on : row.toggle.off) : undefined;
+		if (sent !== undefined) return { kind: "option", id: row.target.optionId, value: { value: sent } };
 		return { kind: "option", id: row.target.optionId, value: typeof choice === "boolean" ? { enabled: choice } : { value: choice } };
 	}
+	// An on/off setting of AO's own (fast mode): off clears it rather than saving false.
+	if (typeof choice === "boolean" && row.target.kind === "settings") return { kind: "settings", settings: { ...settings, [row.target.key]: choice || undefined } };
 	return { kind: "settings", settings: applyTurnSettingChoice(settings, row, String(choice)) };
 }
 
 function applyTurnSettingChoice(settings: TurnSettings, row: TurnSettingRow, value: string): TurnSettings {
 	if (row.target.kind !== "settings") return settings;
-	if (row.target.key === "model") return { ...settings, model: value, reasoningEffort: undefined };
+	// A new model starts on its own effort. Fast mode stays on only where the
+	// new model has one too, as on desktop; elsewhere it would be sent to a
+	// model that refuses it.
+	if (row.target.key === "model") {
+		const fastMode = row.fastModels?.includes(value) ? settings.fastMode : undefined;
+		return { ...settings, model: value, reasoningEffort: undefined, fastMode };
+	}
 	if (row.defaultValue !== undefined && value === row.defaultValue) return { ...settings, [row.target.key]: undefined };
 	return { ...settings, [row.target.key]: value } as TurnSettings;
 }
@@ -487,14 +611,19 @@ const SPLIT_MODEL_MENU_OVER = 6;
  * first word is its newest. The running model stays on top wherever it is
  * listed. A short menu, or one with no older versions, is left whole.
  */
-export function splitModelChoices(choices: readonly TurnSettingChoice[]): { latest: TurnSettingChoice[]; older: TurnSettingChoice[] } {
-	if (choices.length <= SPLIT_MODEL_MENU_OVER) return { latest: [...choices], older: [] };
+/**
+ * `liftSelected` lifts the model in force into the latest, so a menu showing
+ * only those still shows it; a list that shows both keeps every model where
+ * it is, and nothing moves as the pick changes.
+ */
+export function splitModelChoices(choices: readonly TurnSettingChoice[], harness?: string, liftSelected = true): { latest: TurnSettingChoice[]; older: TurnSettingChoice[] } {
+	if (choices.length <= SPLIT_MODEL_MENU_OVER || listsModelVariants(harness)) return { latest: [...choices], older: [] };
 	const families = new Set<string>();
 	const latest: TurnSettingChoice[] = [];
 	const older: TurnSettingChoice[] = [];
 	for (const choice of choices) {
 		const family = choice.label.trim().split(/\s+/)[0].toLowerCase();
-		if (!families.has(family) || choice.selected) latest.push(choice);
+		if (!families.has(family) || (liftSelected && choice.selected)) latest.push(choice);
 		else older.push(choice);
 		families.add(family);
 	}

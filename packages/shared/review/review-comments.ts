@@ -72,12 +72,13 @@ export type ReviewPRFacts = {
 
 /**
  * owner/name of the repository a pull request URL points at (GitHub
- * /owner/name/pull/N or GitLab /owner/name/-/merge_requests/N), or undefined.
+ * /owner/name/pull/N or GitLab /group/…/name/-/merge_requests/N), or undefined.
  */
 export function prRepositoryFromUrl(raw: string | undefined): string | undefined {
 	if (!raw) return undefined;
 	try {
-		const match = new URL(raw).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues|-\/merge_requests)\/\d+/);
+		const path = new URL(raw).pathname;
+		const match = path.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+/) ?? path.match(/^\/((?:[^/]+\/)+[^/]+)\/-\/merge_requests\/\d+/);
 		return match?.[1];
 	} catch {
 		return undefined;
@@ -335,7 +336,7 @@ export function buildReviewBlocks<P extends ReviewPRFacts, S extends ReviewState
 }: {
 	/** The session's open and draft PRs, in display order. */
 	openPRs: ReviewOpenPR[];
-	/** The provider's PR summaries (threads, reviews, comments). Empty for Cloud. */
+	/** The provider's PR summaries (threads, reviews, comments). */
 	providerPRs: readonly P[];
 	reviewStates: readonly S[];
 	runs: readonly ReviewRunFacts[];

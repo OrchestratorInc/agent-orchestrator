@@ -50,11 +50,14 @@ export const symbols = {
 
 	// Item actions
 	delete: { ios: "trash", android: "delete" },
+	dragHandle: { ios: "line.3.horizontal", android: "drag_indicator" },
 	archive: { ios: "archivebox", android: "archive" },
 	pin: { ios: "pin", android: "keep" },
 	unpin: { ios: "pin.slash", android: "keep_off" },
 	rename: { ios: "pencil", android: "edit" },
 	copy: { ios: "doc.on.doc", android: "content_copy" },
+	reply: { ios: "arrowshape.turn.up.left", android: "reply" },
+	selectText: { ios: "character.cursor.ibeam", android: "text_select_start" },
 	share: { ios: "square.and.arrow.up", android: "share" },
 	openExternal: { ios: "arrow.up.right.square", android: "open_in_new" },
 	refresh: { ios: "arrow.clockwise", android: "refresh" },
@@ -118,9 +121,12 @@ export const symbols = {
 	attach: { ios: "paperclip", android: "attach_file" },
 	photo: { ios: "photo", android: "photo" },
 	send: { ios: "arrow.up", android: "arrow_upward" },
+	next: { ios: "arrow.right", android: "arrow_forward" },
 	keyboardDismiss: { ios: "keyboard.chevron.compact.down", android: "keyboard_hide" },
 	/** Opens an agent's page from its preview in the conversation. */
 	expandPage: { ios: "arrow.up.left.and.arrow.down.right", android: "open_in_full" },
+	/** Returns a full-screen draft to the dock. */
+	collapsePage: { ios: "arrow.down.right.and.arrow.up.left", android: "close_fullscreen" },
 
 	// Settings rows
 	account: { ios: "person.crop.circle", android: "account_circle" },

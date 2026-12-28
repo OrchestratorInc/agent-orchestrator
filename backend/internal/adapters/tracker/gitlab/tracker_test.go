@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	scmgitlab "github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/gitlab"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -966,5 +968,16 @@ func TestGet_HostCaseInsensitive(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Get: %v", err)
+	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, _, err := parseGitLabID("")
+	errorstest.RequireOriginStack(t, err, "adapters/tracker/gitlab")
+	if !errors.Is(err, ErrBadID) {
+		t.Fatalf("err = %v, want ErrBadID", err)
+	}
+	for _, sentinel := range []error{ErrNotFound, ErrRateLimited, ErrAuthFailed, ErrWrongProvider, ErrBadID, ErrHostNotAllowed} {
+		errorstest.RequireStackless(t, sentinel)
 	}
 }

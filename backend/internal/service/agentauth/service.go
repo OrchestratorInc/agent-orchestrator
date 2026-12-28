@@ -53,6 +53,8 @@ const (
 	ActionLogin Action = "login"
 	// ActionLogout opens an agent's native logout flow.
 	ActionLogout Action = "logout"
+	// ActionConnect connects this computer to a signed-in account's service.
+	ActionConnect Action = "connect"
 	// ActionSetup opens an agent's native provider/setup flow.
 	ActionSetup Action = "setup"
 	// ActionInstructions points the user to agent-owned setup documentation.
@@ -79,8 +81,11 @@ type Plan struct {
 	Available  bool       `json:"available"`
 	// LogoutCommand is empty when native logout is unsupported. It is display
 	// text only; clients cannot supply or override the private command.
-	LogoutCommand    string `json:"logoutCommand,omitempty"`
-	logoutCommand    []string
+	LogoutCommand string `json:"logoutCommand,omitempty"`
+	logoutCommand []string
+	// ConnectCommand is set when signing in does not by itself connect this
+	// computer. Display text only, like LogoutCommand.
+	ConnectCommand   string `json:"connectCommand,omitempty"`
 	DisplayCommand   string `json:"displayCommand,omitempty"`
 	Guidance         string `json:"guidance,omitempty"`
 	DocumentationURL string `json:"documentationUrl"`
@@ -131,17 +136,31 @@ type Plan struct {
 	// sign-in.
 	signedInScreens []string
 	signOutSteps    []guidedStep
-	// codePrompt is the text a guided login's CLI shows when it waits for the
-	// authorization code the browser page displays; while it shows, the panel
-	// offers its code box and SubmitLoginCode types the code into the CLI.
-	// codeRejected is the text the CLI shows when it rejects that code.
-	codePrompt   string
+	// codePrompts are the texts, in lower case, a guided login's CLI shows
+	// when it waits for the authorization code the browser page displays;
+	// they match the screen without regard to case. While one shows, the
+	// panel offers its code box and SubmitLoginCode types the code into the
+	// CLI. codeRejected is the text the CLI shows when it rejects that code.
+	codePrompts  []string
 	codeRejected string
 	// unsupportedScreens are texts of CLI screens a guided login has no
 	// reviewed step for. The hidden terminal offers no way to answer them, so
 	// a login that reaches one fails at once instead of waiting out its
-	// deadline.
-	unsupportedScreens []string
+	// deadline. methodUnsupportedScreens are such screens for one guided
+	// method only, matched like a step's screen (readyText without
+	// unlessText); their other step fields are unused.
+	unsupportedScreens       []string
+	methodUnsupportedScreens map[string][]guidedStep
+	// loginCommand is a login subcommand and flags that sign in by printing
+	// the sign-in link and waiting for its code, without opening a browser;
+	// loginCommandMethod is the guided method it replaces. When the CLI's
+	// help for the subcommand lists every flag, that method runs it instead
+	// of walking its menu steps, and the panel opens the link.
+	// loginCommandDone is the text the command prints once it has signed in;
+	// it must show when the command exits for the login to succeed.
+	loginCommand       []string
+	loginCommandMethod string
+	loginCommandDone   string
 	// accountFolders lets a guided method add an agent account: it runs in
 	// the account folder the account catalog describes, with that folder's
 	// arguments, and finishes on that folder's sign-in check (the CLI's own
@@ -192,6 +211,7 @@ type Service struct {
 	// endpointProbeClient asks a custom endpoint which auth style it accepts;
 	// nil uses harnessendpoint.ProbeClient. Tests point it at a local server.
 	endpointProbeClient *http.Client
+	onEndpointChanged   func(string)
 	selfExecutable      func() (string, error)
 	mu                  sync.Mutex
 	// keysMu serializes changes to AO's provider keys and their OS user
@@ -202,6 +222,10 @@ type Service struct {
 	closed         bool
 	commandContext func(context.Context, string, ...string) *exec.Cmd
 	loginTimeout   time.Duration
+	// loginCommands caches hasLoginCommand's answer per binary file, so a
+	// sign-in does not wait for the CLI's help each time it starts.
+	loginCommandsMu sync.Mutex
+	loginCommands   map[loginCommandKey]bool
 }
 
 // New creates an authentication-plan service.
@@ -315,6 +339,28 @@ func (s *Service) Logout(ctx context.Context, agentID string) (StartResult, erro
 	return s.start(ctx, plan)
 }
 
+// Connect opens the fixed command that connects this computer to the account.
+func (s *Service) Connect(ctx context.Context, agentID string) (StartResult, error) {
+	plan, ok := planByAgentID[agentID]
+	if !ok {
+		return StartResult{}, apierr.Invalid("AGENT_AUTH_TARGET_UNKNOWN", fmt.Sprintf("unknown agent authentication target %q", agentID), nil)
+	}
+	if plan.ConnectCommand == "" {
+		return StartResult{}, apierr.Invalid("AGENT_CONNECT_UNSUPPORTED", "This harness does not have a supported connect command.", nil)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return StartResult{}, apierr.Internal("AGENT_CONNECT_HOME_UNAVAILABLE", "The home folder could not be found.")
+	}
+	// The connection outlives this terminal and keeps its folder as the default
+	// for web sessions, so it must not be the throwaway auth workspace.
+	plan.command = append(strings.Fields(plan.ConnectCommand), "--cwd", home)
+	plan.Action = ActionConnect
+	plan.title = plan.ConnectCommand
+	plan.Guidance = ""
+	return s.start(ctx, plan)
+}
+
 // reserveLogin excludes both startup and live terminal commands. Runtime probes
 // run outside the registry lock; an inconclusive probe never releases exclusion.
 func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), error) {
@@ -331,9 +377,20 @@ func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), err
 		if op.snapshot.AgentID != agentID {
 			continue
 		}
+		if op.cleanupFailed && op.abandonedStart {
+			s.retryCleanupLocked(ctx, op)
+			if s.closed {
+				s.mu.Unlock()
+				return nil, apierr.Unavailable("AGENT_AUTH_UNAVAILABLE", "Authentication service is stopping.")
+			}
+		}
 		if op.cleanupFailed {
+			var details map[string]any
+			if !op.account {
+				details = map[string]any{"operationId": op.snapshot.ID}
+			}
 			s.mu.Unlock()
-			return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous native login terminal could not be stopped. Restart AO before retrying.", nil)
+			return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous native login terminal could not be stopped. Retry cancellation before starting another login.", details)
 		}
 		select {
 		case <-op.done:
@@ -389,6 +446,15 @@ func (s *Service) start(ctx context.Context, plan Plan) (StartResult, error) {
 	return s.startReserved(ctx, plan)
 }
 
+func loginEnvironment(agentID string) map[string]string {
+	env := providerkeys.WithheldForSignIn(agentID)
+	if agentID == "cursor" {
+		// Without this, a Cursor CLI switched to Grok opens Grok's sign-in.
+		env["CURSOR_AGENT_SELF_RELAUNCH"] = "1"
+	}
+	return env
+}
+
 // startReserved launches only after reserveLogin excludes other login flows.
 func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, error) {
 	plan = s.resolve(ctx, plan)
@@ -405,6 +471,10 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		return StartResult{}, apierr.Internal("AGENT_AUTH_TERMINAL_UNAVAILABLE", "Authentication terminal service is unavailable.")
 	}
 	argv := plan.command
+	if plan.AgentID == "opencode-v2" {
+		plan.launcher = "opencode-v2-auth"
+		plan.launcherArgs = []string{string(plan.Action)}
+	}
 	if plan.launcher != "" {
 		self, err := s.selfExecutable()
 		if err != nil || strings.TrimSpace(self) == "" {
@@ -424,7 +494,7 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 	// The terminal starts from the daemon's environment, which holds every
 	// AO-saved provider key. A key that would override this harness's own
 	// sign-in is held back, so the CLI never asks about it mid-login.
-	env := providerkeys.WithheldForSignIn(plan.AgentID)
+	env := loginEnvironment(plan.AgentID)
 	if plan.AgentID == "claude-code" && s.dataDir != "" {
 		// The launcher runs in a private auth workspace. Preserve the daemon's
 		// resolved data root instead of re-resolving a relative inherited value.
@@ -445,7 +515,7 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		if err != nil {
 			return StartResult{}, apierr.Internal("AGENT_AUTH_DATA_HOME_UNAVAILABLE", err.Error())
 		}
-		env["XDG_DATA_HOME"] = dataHome
+		opencodev2.SetDataHome(env, dataHome)
 	}
 	if plan.AgentID == "prime-agent" && s.dataDir != "" {
 		// Sign in to the profile sessions run with, not ~/.prime/agent.

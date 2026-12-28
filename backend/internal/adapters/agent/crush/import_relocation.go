@@ -3,14 +3,13 @@ package crush
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -200,7 +199,7 @@ func copyCrushRows(ctx context.Context, read, write *sql.Tx, table, filter strin
 			return err
 		}
 		if _, err := write.ExecContext(ctx, "INSERT INTO "+quoted+" VALUES ("+placeholders+")", values...); err != nil { // #nosec G202 -- Identifiers are quoted and all row values are bound.
-			return fmt.Errorf("copy crush %s: %w", table, err)
+			return errors.Errorf("copy crush %s: %w", table, err)
 		}
 	}
 	return rows.Err()

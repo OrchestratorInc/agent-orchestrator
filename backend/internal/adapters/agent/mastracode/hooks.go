@@ -3,7 +3,6 @@ package mastracode
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -40,10 +40,10 @@ func readObject(path string) (map[string]json.RawMessage, error) {
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
-		return nil, fmt.Errorf("preserve invalid native config %s: %w", path, err)
+		return nil, errors.Errorf("preserve invalid native config %s: %w", path, err)
 	}
 	if fields == nil {
-		return nil, fmt.Errorf("native config %s must be an object", path)
+		return nil, errors.Errorf("native config %s must be an object", path)
 	}
 	return fields, nil
 }
@@ -59,7 +59,7 @@ func writeObject(path string, value any) error {
 func writeManaged(path, content string) error {
 	data, err := os.ReadFile(path)
 	if err == nil && !strings.Contains(string(data), sentinel) {
-		return fmt.Errorf("refusing to overwrite non-AO file %s", path)
+		return errors.Errorf("refusing to overwrite non-AO file %s", path)
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -115,12 +115,12 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	if out, err := git.Output(); err == nil && strings.TrimSpace(string(out)) == "true" {
 		tracked, err := aoprocess.CommandContext(ctx, "git", "-C", cfg.WorkspacePath, "ls-files", "-z", "--", ".mastracode").Output()
 		if err != nil {
-			return fmt.Errorf("inspect tracked Mastra configuration: %w", err)
+			return errors.Errorf("inspect tracked Mastra configuration: %w", err)
 		}
 		for _, name := range strings.Split(string(tracked), "\x00") {
 			switch filepath.ToSlash(name) {
 			case ".mastracode", ".mastracode/plugins", ".mastracode/plugins/ao-runtime", ".mastracode/hooks.json", ".mastracode/plugins/plugins.json", ".mastracode/ao-hook.cjs", ".mastracode/ao-runtime.json", ".mastracode/.gitignore", ".mastracode/plugins/.gitignore", ".mastracode/plugins/ao-runtime/index.ts", ".mastracode/plugins/ao-runtime/.gitignore":
-				return fmt.Errorf("mastra-code cannot modify tracked configuration %s; untrack it before enabling AO hooks", name)
+				return errors.Errorf("mastra-code cannot modify tracked configuration %s; untrack it before enabling AO hooks", name)
 			}
 		}
 	} else if ctx.Err() != nil {
@@ -201,7 +201,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 	if prompt == "" && cfg.SystemPromptFile != "" {
 		data, err := os.ReadFile(cfg.SystemPromptFile)
 		if err != nil {
-			return fmt.Errorf("required standing instructions: %w", err)
+			return errors.Errorf("required standing instructions: %w", err)
 		}
 		prompt = string(data)
 	}
@@ -295,7 +295,7 @@ func readState(workspace string) (nativeState, error) {
 func readNativeState(path string) (nativeState, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nativeState{}, fmt.Errorf("mastra-code native state has not been prepared: %w", err)
+		return nativeState{}, errors.Errorf("mastra-code native state has not been prepared: %w", err)
 	}
 	var state nativeState
 	err = json.Unmarshal(data, &state)

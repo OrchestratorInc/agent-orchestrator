@@ -2,7 +2,9 @@ import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter }
 import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { hostRouteMatches } from "../../lib/hostRoute";
+import { useOrchestratorNames } from "../../lib/orchestrator/useOrchestratorPresentation";
 import { orchestratorProjectSections, projectDetailSessions, projectPageStats } from "../../lib/orchestratorView";
 import { ProjectMachineIndicator, ProjectPageHeader } from "../../lib/project-card";
 import { Spinner } from "../../lib/Spinner";
@@ -136,7 +138,8 @@ function ProjectScreenContent() {
 	const listedProjectId = row?.project.id;
 	// On focus, not mount: coming back here from a task started elsewhere makes this the last project again.
 	useFocusEffect(useCallback(() => { if (hostMatches) rememberLastProject(currentHostId, listedProjectId); }, [currentHostId, hostMatches, listedProjectId]));
-	const title = row?.project.name ?? "Project";
+	const nameOf = useOrchestratorNames();
+	const title = row ? nameOf({ ...row.project, hostId: currentHostId ?? undefined }) : "Project";
 	// The native header's title, and this page's name in the back-history menu
 	// of a page opened from here.
 	useLayoutEffect(() => navigation.setOptions({ title }), [navigation, title]);
@@ -241,10 +244,10 @@ function ProjectScreenContent() {
 					) : linkHealth === "reconnecting" ? (
 						<EmptyState icon="refresh-cw" title="Reconnecting…" message="This project loads once the app reconnects." />
 					) : (
-						<EmptyState icon="wifi-off" title="Machine offline" message="This project loads once the app reconnects." />
+						<MachineOfflineState message="This project loads once the app reconnects." />
 					)
 				) : (
-					<EmptyState icon="folder" title="Project not found" message="It may have been removed from Orchestrator." />
+					<EmptyState icon="folder" title="Project not found" message="It may have been removed from Orchestrator." action={<Button title="Open projects" icon="folder" onPress={() => router.dismissTo("/projects")} />} />
 				)
 			) : (
 				<WorkerBoardList
@@ -255,8 +258,7 @@ function ProjectScreenContent() {
 					onEmptyChange={setNoWorkersShown}
 					showProject={false}
 					contentBottomInset={insets.bottom + addFabClearance + space.xxl}
-					// The "N updated" pill floats below the glass header, not under the
-					// status bar, where it covered the Dynamic Island and took no taps.
+					// Android's refresh spinner starts below the glass header.
 					overlayTopInset={glassInset}
 					refreshing={refreshing}
 					onRefresh={onRefresh}

@@ -87,7 +87,7 @@ export function ContextMenuSeparator({
 
 /** Trailing key hint on a menu row; same look as DropdownMenuShortcut. */
 export function ContextMenuShortcut({ className, ...props }: React.ComponentProps<"span">) {
-	return <span data-slot="menu-shortcut" className={cn("ml-auto pl-4 text-micro tracking-wide-md text-passive", className)} {...props} />;
+	return <span data-slot="menu-shortcut" className={cn("ml-auto pl-4 text-caption tracking-wide-md text-passive", className)} {...props} />;
 }
 
 export const ContextMenuSub = ContextMenuPrimitive.Sub;
@@ -104,7 +104,7 @@ export function ContextMenuSubTrigger({
 			{...props}
 		>
 			{children}
-			<ChevronRight aria-hidden="true" className="ml-auto size-3.5 shrink-0 text-passive" />
+			<ChevronRight aria-hidden="true" className="ml-auto size-icon-sm shrink-0 text-passive" />
 		</ContextMenuPrimitive.SubTrigger>
 	);
 }

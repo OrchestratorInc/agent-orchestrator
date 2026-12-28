@@ -176,3 +176,10 @@ describe("onboarding telemetry allowlist", () => {
 		expect(onboardingRateLimitKey("ao.routes.viewed", { surface: "home" })).toBeUndefined();
 	});
 });
+
+describe("tour_project entry", () => {
+	it("keeps a known entry and drops anything else", () => {
+		expect(sanitizeOnboardingProperties("ao.onboarding.step_completed", { step: "tour_project", entry: "dialog" })).toMatchObject({ step: "tour_project", entry: "dialog" });
+		expect(sanitizeOnboardingProperties("ao.onboarding.step_completed", { step: "tour_project", entry: "chat_agent" })).not.toHaveProperty("entry");
+	});
+});

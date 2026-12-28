@@ -1,5 +1,6 @@
+import { Image } from "expo-image";
 import { useEffect, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
@@ -12,7 +13,7 @@ import { fontScaleCap, iconSize, onImage, radius, space, touchTarget, type } fro
 /** One attachment waiting to be sent: a picture when there is one to show, else its name. */
 export type ComposerTrayItem = { key: string; name: string; previewUri?: string };
 
-export const TRAY_TILE_SIZE = 80;
+export const TRAY_TILE_SIZE = touchTarget + iconSize.xxl;
 // The pill's corner is its inset plus the tile's, so the two curves run
 // concentric where the first tile meets the pill's top corner.
 const TILE_RADIUS = radius.lg;
@@ -76,14 +77,14 @@ export function ComposerAttachmentTray({ items, onRemove }: { items: readonly Co
 								onPress={() => setViewingKey(item.key)}
 								style={({ pressed }) => [styles.thumbOpen, pressed && openFeedback.pressed]}
 							>
-								<Image accessibilityIgnoresInvertColors source={{ uri: preview }} resizeMode="cover" style={styles.thumbImage} />
+								<Image accessibilityIgnoresInvertColors source={{ uri: preview }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={preview} style={styles.thumbImage} />
 							</Pressable>
 							{remove}
 						</View>
 					) : (
 						<View key={item.key} style={styles.fileTile}>
-							<AppSymbol name="fileText" size={iconSize.lg} color={t.accent} />
-							<Text numberOfLines={2} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.fileName}>{item.name}</Text>
+							<AppSymbol name="fileText" size={iconSize.lg} color={t.textSecondary} />
+							<Text numberOfLines={2} maxFontSizeMultiplier={fontScaleCap.chrome} ellipsizeMode="tail" style={styles.fileName}>{item.name}</Text>
 							{remove}
 						</View>
 					);
@@ -101,8 +102,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	thumbOpen: { borderRadius: TILE_RADIUS, borderCurve: "continuous", overflow: "hidden" },
 	thumbImage: { width: TRAY_TILE_SIZE, height: TRAY_TILE_SIZE, borderRadius: TILE_RADIUS, borderCurve: "continuous", backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderSubtle },
 	// As tall as a photo; wider when the name needs it, so short names keep a square.
-	fileTile: { height: TRAY_TILE_SIZE, minWidth: TRAY_TILE_SIZE, maxWidth: FILE_TILE_MAX_WIDTH, justifyContent: "space-between", padding: space.sm, paddingRight: REMOVE_INSET + REMOVE_DISC_SIZE, borderRadius: TILE_RADIUS, borderCurve: "continuous", backgroundColor: t.bgElevated, borderWidth: rowDividerWidth, borderColor: t.borderSubtle },
-	fileName: { fontFamily: "DMSans_500Medium", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+	fileTile: { minHeight: TRAY_TILE_SIZE, minWidth: TRAY_TILE_SIZE, maxWidth: FILE_TILE_MAX_WIDTH, justifyContent: "space-between", padding: space.sm, paddingRight: REMOVE_INSET + REMOVE_DISC_SIZE, borderRadius: TILE_RADIUS, borderCurve: "continuous", backgroundColor: t.accentTint },
+	fileName: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 	// Over a photo of any colour, so a fixed dark disc and a white mark rather
 	// than theme colours.
 	remove: {

@@ -69,17 +69,14 @@ describe("bot setup storage", () => {
 });
 
 describe("repo question candidates", () => {
-	it("offers bots' repos newest first, the first marked last used, then projects, three at most", () => {
-		const bots = [
-			{ repos: [repo("/a", "2026-11-01T00:00:00Z"), repo("/b", "2026-11-03T00:00:00Z")] },
-			{ repos: [repo("/c", "2026-11-02T00:00:00Z"), repo("/b", "2026-11-04T00:00:00Z")] },
-		];
-		expect(botRepoCandidates(bots, [])).toEqual([
+	it("offers recent repos newest first, the first marked last used, then projects, three at most", () => {
+		const recent = [repo("/a", "2026-11-01T00:00:00Z"), repo("/b", "2026-11-03T00:00:00Z"), repo("/c", "2026-11-02T00:00:00Z"), repo("/b", "2026-11-04T00:00:00Z")];
+		expect(botRepoCandidates(recent, [])).toEqual([
 			{ path: "/b", name: "b", lastUsed: true },
 			{ path: "/c", name: "c", lastUsed: false },
 			{ path: "/a", name: "a", lastUsed: false },
 		]);
-		expect(botRepoCandidates([{ repos: [repo("/a", "2026-11-01T00:00:00Z")] }], [{ path: "/a", name: "A" }, { path: "/p", name: "Proj" }, { path: "", name: "none" }])).toEqual([
+		expect(botRepoCandidates([repo("/a", "2026-11-01T00:00:00Z")], [{ path: "/a", name: "A" }, { path: "/p", name: "Proj" }, { path: "", name: "none" }])).toEqual([
 			{ path: "/a", name: "a", lastUsed: true },
 			{ path: "/p", name: "Proj", lastUsed: false },
 		]);

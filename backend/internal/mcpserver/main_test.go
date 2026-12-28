@@ -11,5 +11,6 @@ import (
 // TestMCPHasNoCanvasToolsWithoutIt covers it off.
 func TestMain(m *testing.M) {
 	_ = os.Setenv(config.EnvCanvas, "1")
+	_ = os.Unsetenv("AO_SHELL_TERMINAL")
 	os.Exit(m.Run())
 }

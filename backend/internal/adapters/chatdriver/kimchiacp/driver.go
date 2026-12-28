@@ -5,9 +5,11 @@ package kimchiacp
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kimchi"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -25,13 +27,16 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		SessionOptions: sessionOptions,
 		SteerRequest:   steerRequest,
 		VersionProbe:   versionProbe,
+		// Subagents are announced over ACP; see subagents.go.
+		AnnouncedSubagents: announcedSubagents(),
 	}, log)
 }
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 	// Kimchi's entry point overwrites its config-dir env variable. Validate it
 	// against the effective child home before starting any native process.
-	if _, err := kimchi.New().NativeSessionConfigDir(ctx, cfg.Env); err != nil {
+	host, err := kimchi.New().NativeSessionConfigDir(ctx, cfg.Env)
+	if err != nil {
 		return nil, nil, err
 	}
 	args := []string{"--mode", "acp"}
@@ -47,7 +52,18 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 		}
 		args = append(args, "--append-system-prompt", file)
 	}
-	return args, nil, nil
+	if !cfg.Ephemeral {
+		return args, nil, nil
+	}
+	home, err := nativeconfig.KimchiBackgroundHome(ctx, cfg.WorkspacePath, host)
+	if err != nil {
+		return nil, nil, err
+	}
+	dir := filepath.Join(home, ".config", "kimchi", "harness")
+	return args, map[string]string{
+		"HOME": home, "USERPROFILE": home,
+		"KIMCHI_CODING_AGENT_DIR": dir, "PI_CODING_AGENT_DIR": dir,
+	}, nil
 }
 
 // appendPermissionFlags mirrors the TUI adapter's launch-time permission

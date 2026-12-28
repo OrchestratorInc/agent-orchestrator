@@ -1,6 +1,23 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { cloudArtifactAccessQueryKey, cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudArtifacts";
+import { useCloudCp } from "../hooks/useCloudCp";
+import { artifactContentUrl } from "../lib/artifact-content-url";
+import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
+import { invalidatePaints, readPaint, refreshPaint, subscribePaint } from "../lib/chat-artifact-paints";
 import { useTranslation } from "react-i18next";
-import { ARTIFACT_SNAPSHOT_RETRY_MS, type ArtifactSnapshotJob, type ArtifactSnapshotSize, artifactSnapshotDimensions, artifactSnapshotUrl } from "../../shared/artifact-snapshot";
+import { ARTIFACT_SNAPSHOT_RETRY_MS, type ArtifactSnapshotJob, type ArtifactSnapshotSize, artifactSnapshotDimensions, artifactSnapshotUrl, isAccountBoundSnapshot } from "../../shared/artifact-snapshot";
+import {
+	artifactSnapshotJob,
+	getSnapshotStatus,
+	keepLoadedSnapshot,
+	keyedSignal,
+	markSnapshotMissing,
+	markSnapshotRendered,
+	snapshotThemeKey,
+	subscribeSnapshotStatus,
+	subscribeToSnapshotTheme,
+} from "../lib/artifact-preview";
 import { aoBridge } from "../lib/bridge";
 import type { ArtifactRow } from "../lib/artifacts";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -19,62 +36,6 @@ const SNAPSHOT_AFTER_MS = 500;
  * costing the hidden window a render a minute.
  */
 const MAX_REQUESTS = 4;
-
-/** Listeners by key, so a change to one snapshot re-renders only the cards that show it. */
-function keyedSignal() {
-	const listeners = new Map<string, Set<() => void>>();
-	return {
-		subscribe(key: string, listener: () => void) {
-			let set = listeners.get(key);
-			if (!set) listeners.set(key, (set = new Set()));
-			set.add(listener);
-			return () => {
-				set.delete(listener);
-				if (set.size === 0 && listeners.get(key) === set) listeners.delete(key);
-			};
-		},
-		notify(key: string) {
-			listeners.get(key)?.forEach((listener) => listener());
-		},
-	};
-}
-
-// What every card knows of a snapshot URL: "missing" once it answered "not cached", so a card that
-// comes back goes straight to its live preview; "ready" once rendered since, whose URL gets a fresh
-// query so no failed load is reused. Every card showing the URL follows it, so all swap together.
-const statuses = new Map<string, "missing" | "ready">();
-const statusSignal = keyedSignal();
-// How often a rendered image then failed to load. A render after that (the cache pruned the file)
-// swaps the cards back, but only a few times, so an image that keeps failing cannot flip them
-// between it and the live preview.
-const breaks = new Map<string, number>();
-const MAX_BREAKS = 2;
-
-function setStatus(url: string, status: "missing" | "ready") {
-	if (statuses.get(url) === status) return;
-	statuses.set(url, status);
-	statusSignal.notify(url);
-}
-
-function snapshotMissing(url: string) {
-	if (statuses.get(url) === "ready") breaks.set(url, (breaks.get(url) ?? 0) + 1);
-	setStatus(url, "missing");
-}
-
-const gaveUp = (url: string) => (breaks.get(url) ?? 0) >= MAX_BREAKS;
-
-/** Swaps every card for the URL to its image, once the image is decoded, so none goes blank while it loads. */
-async function snapshotRendered(url: string) {
-	if (gaveUp(url) || statuses.get(url) === "ready") return;
-	try {
-		const image = new Image();
-		image.src = `${url}&r=1`;
-		await image.decode();
-	} catch {
-		// The cards' own <img>s report a load that fails.
-	}
-	if (!gaveUp(url)) setStatus(url, "ready");
-}
 
 // Which card may draw an HTML artifact live while it has no snapshot: the first to ask, then the
 // next when that one goes. A page runs its script in every frame it is drawn in, so two live cards
@@ -113,47 +74,6 @@ function useLiveLease(key: string, wanted: boolean): boolean {
 	return owner;
 }
 
-// One observer for every card on the page, not one each.
-const themeListeners = new Set<() => void>();
-let themeObserver: MutationObserver | undefined;
-
-function subscribeToTheme(onChange: () => void) {
-	themeListeners.add(onChange);
-	themeObserver ??= new MutationObserver(() => themeListeners.forEach((listener) => listener()));
-	if (themeListeners.size === 1) themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-style-theme"] });
-	return () => {
-		themeListeners.delete(onChange);
-		if (themeListeners.size === 0) themeObserver?.disconnect();
-	};
-}
-
-const themeSnapshot = () => `${document.documentElement.dataset.theme === "light" ? "light" : "dark"}|${document.documentElement.dataset.styleTheme ?? ""}`;
-
-/**
- * The job the hidden window renders for a card. Another host's artifact is read through its proxy's
- * artifact origin, the same read-only URL the live card frames, and its snapshot is kept with the
- * account's, cleared on sign-out.
- */
-function snapshotJob(row: ArtifactRow, appearance: string, size: ArtifactSnapshotSize | undefined): ArtifactSnapshotJob {
-	const [theme, styleTheme] = appearance.split("|") as ["light" | "dark", string];
-	return {
-		sessionId: row.sessionId,
-		path: row.path,
-		name: row.name,
-		kind: row.kind,
-		updatedAt: row.updatedAt,
-		inlineUrl: row.inlineUrl,
-		rawUrl: row.rawUrl,
-		previewUrl: row.previewUrl,
-		sessionTitle: row.sessionTitle,
-		cloud: row.cloud ? { orgId: row.cloud.orgId } : undefined,
-		hostId: row.hostId,
-		theme,
-		styleTheme,
-		size,
-	};
-}
-
 /** The artifact a live preview draws, whatever shape its cards are: one live card for it at a time. */
 function liveKey(job: ArtifactSnapshotJob): string {
 	return JSON.stringify([job.hostId ?? "", job.cloud?.orgId ?? "", job.sessionId, job.path, job.updatedAt, job.theme, job.styleTheme]);
@@ -166,30 +86,33 @@ function liveKey(job: ArtifactSnapshotJob): string {
  * main renders the snapshot in the background, and every card showing it swaps to the image.
  * Of an HTML page's cards only one draws live; the others show the file's icon until the image is ready.
  */
-export function ArtifactSnapshotThumbnail({ row, previewLive = true, size }: {
+export function ArtifactSnapshotThumbnail({ row, previewLive = true, size, panelVisible = true }: {
 	row: ArtifactRow;
 	previewLive?: boolean;
 	/** The card's shape, which the snapshot is rendered in; 16:9 by default. */
 	size?: ArtifactSnapshotSize;
+	panelVisible?: boolean;
 }) {
-	const appearance = useSyncExternalStore(subscribeToTheme, themeSnapshot);
-	const job = snapshotJob(row, appearance, size);
+	const appearance = useSyncExternalStore(subscribeToSnapshotTheme, snapshotThemeKey);
+	const job = artifactSnapshotJob(row, appearance, size);
 	const url = artifactSnapshotUrl(job);
-	const subscribe = useCallback((listener: () => void) => statusSignal.subscribe(url, listener), [url]);
-	const status = useSyncExternalStore(subscribe, () => statuses.get(url));
+	const subscribe = useCallback((listener: () => void) => subscribeSnapshotStatus(url, listener), [url]);
+	const status = useSyncExternalStore(subscribe, () => getSnapshotStatus(url));
 	const page = row.kind === "html";
 	const live = useLiveLease(liveKey(job), page && status === "missing" && previewLive);
-	if (status === "missing") return <PendingThumbnail job={job} live={!page || live} previewLive={previewLive} row={row} url={url} />;
+	const accountBound = isAccountBoundSnapshot(job);
+	const src = status === "ready" ? `${url}&r=1` : url;
+	if (status === "missing") return <PendingThumbnail job={job} live={!page || live} panelVisible={panelVisible} previewLive={previewLive} row={row} url={url} />;
 	return (
 		<span className="pointer-events-none absolute inset-0 block overflow-hidden bg-[var(--solid-muted,var(--muted))]" aria-hidden="true">
 			<img
 				alt=""
 				className="size-full object-cover object-top"
-				decoding="async"
+				decoding="sync"
 				draggable={false}
-				loading="lazy"
-				onError={() => snapshotMissing(url)}
-				src={status === "ready" ? `${url}&r=1` : url}
+				onError={() => markSnapshotMissing(url)}
+				onLoad={accountBound ? undefined : () => keepLoadedSnapshot(src)}
+				src={src}
 			/>
 		</span>
 	);
@@ -200,7 +123,7 @@ export function ArtifactSnapshotThumbnail({ row, previewLive = true, size }: {
  * has been drawn on screen for a while, or, while another card draws the page live, the file's
  * icon, which asks once it has been on screen for a while.
  */
-function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactRow; previewLive: boolean; live: boolean; job: ArtifactSnapshotJob; url: string }) {
+function PendingThumbnail({ row, previewLive, live, job, url, panelVisible }: { row: ArtifactRow; previewLive: boolean; live: boolean; job: ArtifactSnapshotJob; url: string; panelVisible: boolean }) {
 	const container = useRef<HTMLSpanElement>(null);
 	// Counted for the card's whole mount, not per run of the effect: a card that becomes the live
 	// one restarts the effect, and must not get a fresh budget for the same snapshot.
@@ -235,7 +158,7 @@ function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactR
 				if (!disposed && sent.count < MAX_REQUESTS) retry = setTimeout(() => observer.observe(element), ARTIFACT_SNAPSHOT_RETRY_MS + 1_000);
 			};
 			void aoBridge.artifactSnapshot.request(job).then((ok) => {
-				if (ok) void snapshotRendered(url);
+				if (ok) void markSnapshotRendered(url, isAccountBoundSnapshot(job));
 				else askAgain();
 			}, askAgain);
 		};
@@ -257,7 +180,7 @@ function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactR
 
 	return (
 		<span ref={container} className="pointer-events-none absolute inset-0 block">
-			{live ? <ArtifactThumbnail pageHeight={artifactSnapshotDimensions(job).pageHeight} row={row} previewLive={previewLive} /> : <ArtifactIconPlaceholder row={row} />}
+			{live ? <ArtifactThumbnail pageHeight={artifactSnapshotDimensions(job).pageHeight} panelVisible={panelVisible} row={row} previewLive={previewLive} /> : <ArtifactIconPlaceholder row={row} />}
 		</span>
 	);
 }
@@ -275,13 +198,94 @@ function ArtifactIconPlaceholder({ row }: { row: ArtifactRow }) {
 	);
 }
 
-/**
- * A chat turn's or the Summary's 5:4 artifact tile. A local HTML page shows its shared 5:4
- * snapshot, so every tile of it shows one picture and at most one runs the page; every other
- * kind, and a Cloud or another host's page, draws live as before.
- */
-export function ArtifactTileThumbnail({ row, previewLive = true }: { row: ArtifactRow; previewLive?: boolean }) {
+export function ArtifactTileThumbnail({ row, previewLive = true, chat }: { row: ArtifactRow; previewLive?: boolean; chat?: boolean }) {
+	if (chat && previewLive && typeof aoBridge.artifactSnapshot?.paint === "function") return <ChatThumbnail row={row} />;
 	const local = !row.cloud && (!row.hostId || row.hostId === LOCAL_HOST);
 	if (row.kind === "html" && local) return <ArtifactSnapshotThumbnail previewLive={previewLive} row={row} size="5:4" />;
 	return <ArtifactThumbnail pageHeight={artifactSnapshotDimensions({ size: "5:4" }).pageHeight} previewLive={previewLive} row={row} />;
+}
+
+const tileSize = artifactSnapshotDimensions({ size: "5:4" });
+
+function ChatThumbnail({ row }: { row: ArtifactRow }) {
+	const appearance = useSyncExternalStore(subscribeToSnapshotTheme, snapshotThemeKey);
+	const job = artifactSnapshotJob(row, appearance, "5:4");
+	const bound = isAccountBoundSnapshot(job);
+	const { baseUrl, userId, ready } = useCloudCp(bound);
+	const client = useQueryClient();
+	const access = useCloudArtifactAccess({ id: row.sessionId, cloud: row.cloud }, Boolean(row.cloud));
+	const grant = row.cloud ? client.getQueryData<{ expiresAt: number }>(cloudArtifactAccessQueryKey(baseUrl, row.cloud.orgId, row.sessionId)) : undefined;
+	const expiresAt = row.cloud ? grant?.expiresAt ?? 0 : Infinity;
+	const status = (access.error as { status?: number } | null)?.status;
+	const denied = Boolean(row.cloud) && (status === 401 || status === 403 || status === 404 || status === 410);
+	const signedOut = bound && (!ready || !userId);
+	const enabled = !signedOut && (!row.cloud || Boolean(access.data && !denied && expiresAt > Date.now()));
+	const key = JSON.stringify([
+		artifactSnapshotUrl(job), row.id, row.sha256, row.kind, row.rawUrl, row.inlineUrl, row.previewUrl,
+		bound && userId, bound && baseUrl, row.cloud?.shared, row.cloud?.sharedVia,
+	]);
+	const subscribe = useCallback((listener: () => void) => subscribePaint(key, listener), [key]);
+	const paint = useSyncExternalStore(subscribe, () => enabled ? readPaint(key) : undefined);
+	const image = paint === "denied" ? undefined : paint;
+	const localPage = !bound && row.kind === "html";
+	const live = useLiveLease(liveKey(job), localPage && !paint);
+	const container = useRef<HTMLSpanElement>(null);
+	const canvas = useRef<HTMLCanvasElement>(null);
+	useLayoutEffect(() => {
+		if (image) canvas.current?.getContext("2d")?.drawImage(image, 0, 0);
+	}, [image]);
+
+	const refresh = useEffectEvent(async () => {
+		const owner = { sessionId: row.sessionId, path: row.path, hostId: row.hostId, cloud: Boolean(row.cloud) };
+		const url = row.cloud && access.data ? cloudArtifactFileUrl(access.data, row.path, row.updatedAt) : artifactContentUrl(row.sessionId, row.path, row.rawUrl);
+		return refreshPaint(key, owner, expiresAt, async () => {
+			if (readPaint(key) && url) {
+				const signal = AbortSignal.timeout(10_000);
+				const response = row.cloud ? await cloudCpFetch(url, { method: "HEAD", signal }, userId) : await fetch(url, { cache: "no-store", signal });
+				await response.body?.cancel().catch(() => undefined);
+				if ([401, 403, 404, 409, 410].includes(response.status)) {
+					if (row.cloud && response.status === 401) void access.refetch({ cancelRefetch: false });
+					return "denied";
+				}
+				if (!response.ok) return null;
+			}
+			return aoBridge.artifactSnapshot.paint(job, userId);
+		});
+	});
+	useEffect(() => {
+		if (denied) {
+			invalidatePaints((owner) => Boolean(owner.cloud) && owner.sessionId === row.sessionId);
+			return;
+		}
+		const element = container.current;
+		if (!element || !enabled) return;
+		let timer: ReturnType<typeof setTimeout>;
+		let generation = 0;
+		const observer = new IntersectionObserver(([entry]) => {
+			clearTimeout(timer);
+			const current = ++generation;
+			if (!entry?.isIntersecting) return;
+			let attempts = 0;
+			const attempt = async () => {
+				if (current !== generation || element.querySelector('[data-preview-state="unavailable"]')) return;
+				const result = await refresh();
+				if (result === "retry" && current === generation && ++attempts < MAX_REQUESTS) timer = setTimeout(attempt, 2_000 * attempts);
+			};
+			timer = setTimeout(attempt, readPaint(key) ? 0 : 150);
+		});
+		observer.observe(element);
+		return () => {
+			generation++;
+			clearTimeout(timer);
+			observer.disconnect();
+		};
+	}, [key, enabled, expiresAt, denied, row.sessionId]);
+
+	return (
+		<span ref={container} className="pointer-events-none absolute inset-0 block" aria-hidden="true">
+			{image ? <canvas ref={canvas} width={tileSize.width} height={tileSize.height} className="size-full" />
+				: signedOut || denied || paint === "denied" || (localPage && !live) ? <ArtifactIconPlaceholder row={row} />
+				: <ArtifactThumbnail key={key} row={row} pageHeight={tileSize.pageHeight} />}
+		</span>
+	);
 }

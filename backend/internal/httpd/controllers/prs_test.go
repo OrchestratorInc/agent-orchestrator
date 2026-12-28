@@ -34,6 +34,8 @@ type fakePRService struct {
 	accessResult  prsvc.AttachmentAccessResult
 	accessErr     error
 	accessCalls   []string
+	mergeAccess   prsvc.MergeAccessResult
+	mergeAccessN  []string
 	stackResult   prsvc.StackResult
 	stackMerge    prsvc.StackMergeResult
 	stackMergeReq prsvc.StackMergeRequest
@@ -54,6 +56,11 @@ func (f *fakePRService) Dequeue(_ context.Context, prID, prURL string) (prsvc.De
 func (f *fakePRService) AttachmentAccess(_ context.Context, prID, prURL string) (prsvc.AttachmentAccessResult, error) {
 	f.accessCalls = append(f.accessCalls, prID+" "+prURL)
 	return f.accessResult, f.accessErr
+}
+
+func (f *fakePRService) MergeAccess(_ context.Context, prID, prURL string) (prsvc.MergeAccessResult, error) {
+	f.mergeAccessN = append(f.mergeAccessN, prID+" "+prURL)
+	return f.mergeAccess, f.accessErr
 }
 
 func (f *fakePRService) Stack(_ context.Context, prID, prURL string) (prsvc.StackResult, error) {
@@ -157,6 +164,14 @@ func TestPRsRoutes_Merge_200(t *testing.T) {
 	}
 	withNoChecks := strings.Replace(validMergeBody, "{", `{"allowNoChecks":true,`, 1)
 	if _, status, _ := doRequest(t, srv, "POST", "/api/v1/prs/42/merge", withNoChecks); status != http.StatusOK || !svc.mergeRequest.AllowNoChecks {
+		t.Fatalf("status = %d, request = %#v", status, svc.mergeRequest)
+	}
+	// Only a merge that asks for it skips the readiness guard as an admin.
+	if svc.mergeRequest.Admin {
+		t.Fatal("a merge that doesn't ask must not be an admin merge")
+	}
+	asAdmin := strings.Replace(validMergeBody, "{", `{"admin":true,`, 1)
+	if _, status, _ := doRequest(t, srv, "POST", "/api/v1/prs/42/merge", asAdmin); status != http.StatusOK || !svc.mergeRequest.Admin {
 		t.Fatalf("status = %d, request = %#v", status, svc.mergeRequest)
 	}
 }

@@ -3,10 +3,14 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func TestPRMovedAwayNotifiesSource(t *testing.T) {
@@ -66,5 +70,89 @@ func TestPRMovedNoticeIsSentEvenIfTheResultCantBeRead(t *testing.T) {
 	}
 	if len(told) != 1 || told[0] != "mer-2" {
 		t.Fatalf("told = %v, want the previous owner", told)
+	}
+}
+
+// createdAtSCM reports a provider creation time and author for chosen PR numbers.
+type createdAtSCM struct {
+	claimTargetSCM
+	createdAt map[int]time.Time
+	author    map[int]string
+}
+
+func (f *createdAtSCM) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef) ([]ports.SCMObservation, error) {
+	batch, err := f.claimTargetSCM.FetchPullRequests(ctx, refs)
+	batch[0].PR.CreatedAtProvider = f.createdAt[refs[0].Number]
+	batch[0].PR.Author = f.author[refs[0].Number]
+	return batch, err
+}
+
+// The PRs a session opened are attached in one pass, whatever branch they are
+// on and beside the PR it already had. A PR another active session owns stays
+// with that session, a PR older than the session, authored by another account
+// or in another repository is refused, and the session's recorded branch is
+// left alone.
+func TestClaimCreatedPRsAttachesEachWithoutTakingOver(t *testing.T) {
+	st := sqlitetest.MustOpen(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "mer", Path: "/tmp/mer", RepoOriginURL: "https://github.com/acme/repo", RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	newWorker := func(branch string) domain.SessionID {
+		t.Helper()
+		rec, err := st.CreateSession(ctx, domain.SessionRecord{
+			ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+			Metadata:  domain.SessionMetadata{Branch: branch, WorkspacePath: "/ws"},
+			CreatedAt: now, UpdatedAt: now,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec.ID
+	}
+	pr := func(number int) string { return fmt.Sprintf("https://github.com/acme/repo/pull/%d", number) }
+	owned := func(id domain.SessionID) []string {
+		t.Helper()
+		prs, err := st.ListPRsBySession(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var urls []string
+		for _, pr := range prs {
+			urls = append(urls, pr.URL)
+		}
+		slices.Sort(urls)
+		return urls
+	}
+	worker, other := newWorker("orchestrator/mer-1/root"), newWorker("orchestrator/mer-2/root")
+	for number, owner := range map[int]domain.SessionID{1: worker, 4: other} {
+		if err := st.WriteSCMObservation(ctx, domain.PullRequest{URL: pr(number), SessionID: owner, Number: number, UpdatedAt: now, ObservedAt: now}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	scm := &createdAtSCM{
+		createdAt: map[int]time.Time{2: now.Add(time.Minute), 5: now.Add(-time.Hour)},
+		author:    map[int]string{2: "Operator", 6: "someone-else"},
+	}
+	svc := NewWithDeps(Deps{Store: st, SCM: scm, GithubIdentity: &signedIn{identity: ports.SCMIdentity{Login: "operator", Human: true}}})
+	svc.runBackground = runInline
+	// perf/* branches are outside the session namespace, so only the command's
+	// own output ties these PRs to the session.
+	svc.ClaimCreatedPRs(worker, []string{pr(2), pr(3), pr(5), pr(6), pr(1), "https://github.com/other/repo/pull/9", pr(4)})
+
+	if got, want := owned(worker), []string{pr(1), pr(2), pr(3)}; !slices.Equal(got, want) {
+		t.Fatalf("worker PRs = %v, want %v", got, want)
+	}
+	if got, want := owned(other), []string{pr(4)}; !slices.Equal(got, want) {
+		t.Fatalf("other session's PRs = %v, want %v: an active owner's PR was taken", got, want)
+	}
+	if len(scm.refs) != 1 || scm.refs[0].URL != pr(4) {
+		t.Fatalf("last provider read = %+v, want the refused %s: an owned or foreign PR must not be fetched", scm.refs, pr(4))
+	}
+	rec, _, err := st.GetSession(ctx, worker)
+	if err != nil || rec.Metadata.Branch != "orchestrator/mer-1/root" {
+		t.Fatalf("session branch = %q, err=%v, want it unchanged", rec.Metadata.Branch, err)
 	}
 }

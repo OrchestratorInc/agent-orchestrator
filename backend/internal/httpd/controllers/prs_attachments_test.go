@@ -129,6 +129,32 @@ func TestPRsRoutes_AttachmentAccess(t *testing.T) {
 	assertErrorCode(t, resp, status, http.StatusNotFound, "PR_NOT_FOUND")
 }
 
+func TestPRsRoutes_MergeAccess(t *testing.T) {
+	svc := &fakePRService{mergeAccess: prsvc.MergeAccessResult{CanMergeAsAdmin: true}}
+	srv := newPRTestServer(t, svc)
+	resp, status, headers := doRequest(t, srv, "GET", "/api/v1/prs/42/merge-access?prUrl="+prURLForTests, "")
+	assertJSON(t, headers)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body=%s", status, resp)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(resp, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["canMergeAsAdmin"] != true {
+		t.Fatalf("response = %v", out)
+	}
+	if len(svc.mergeAccessN) != 1 || svc.mergeAccessN[0] != "42 "+prURLForTests {
+		t.Fatalf("calls = %q", svc.mergeAccessN)
+	}
+
+	resp, status, _ = doRequest(t, srv, "GET", "/api/v1/prs/42/merge-access", "")
+	assertErrorCode(t, resp, status, http.StatusBadRequest, "INVALID_PR")
+	svc.accessErr = prsvc.ErrPRNotFound
+	resp, status, _ = doRequest(t, srv, "GET", "/api/v1/prs/42/merge-access?prUrl="+prURLForTests, "")
+	assertErrorCode(t, resp, status, http.StatusNotFound, "PR_NOT_FOUND")
+}
+
 func TestPRsRoutes_NilService_AttachmentAccessReturns501(t *testing.T) {
 	srv := newPRTestServer(t, nil)
 	body, status, _ := doRequest(t, srv, "GET", "/api/v1/prs/1/attachment-access?prUrl=x", "")

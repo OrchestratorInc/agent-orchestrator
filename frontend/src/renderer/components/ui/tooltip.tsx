@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { effectiveShortcutBindings, shortcutBindingKeys, type AppShortcutId } from "../../../shared/shortcuts";
 import { isMacPlatform } from "../../lib/platform";
@@ -29,6 +30,11 @@ function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipPrimiti
 	return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
 }
 
+/** `onFocus` for a trigger that gets focus back after a click: only keyboard focus opens its tooltip. */
+function openOnKeyboardFocusOnly(event: React.FocusEvent<HTMLElement>) {
+	if (!event.currentTarget.matches(":focus-visible")) event.preventDefault();
+}
+
 /** The user's current first binding for a command (honours custom keybindings), or undefined if unbound. */
 function useShortcutKeys(id: AppShortcutId | undefined): readonly string[] | undefined {
 	const overrides = useKeybindingsStore((state) => state.overrides);
@@ -38,24 +44,37 @@ function useShortcutKeys(id: AppShortcutId | undefined): readonly string[] | und
 	return binding ? shortcutBindingKeys(binding, isMac) : undefined;
 }
 
+function subscribeToFullscreen(onChange: () => void) {
+	document.addEventListener("fullscreenchange", onChange);
+	return () => document.removeEventListener("fullscreenchange", onChange);
+}
+
+function fullscreenElement() {
+	return document.fullscreenElement instanceof HTMLElement ? document.fullscreenElement : null;
+}
+
 function TooltipContent({
 	className,
 	sideOffset = 0,
 	children,
 	hideArrow = false,
 	shortcut,
+	keys: fixedKeys,
 	container,
 	...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content> & {
 	hideArrow?: boolean;
-	/** Where the tooltip portals to; `document.body` by default. A fullscreen element hides everything outside itself. */
+	/** Where the tooltip portals to. By default the fullscreen element when there is one, since it hides everything outside itself, else `document.body`. */
 	container?: HTMLElement | null;
 	/** Command whose keybinding is shown beside the label as muted glyphs (⌘ K), like the Cmd+K palette. */
 	shortcut?: AppShortcutId;
+	/** Keys that are not a command's (Enter in a box), shown the same way. */
+	keys?: readonly string[];
 }) {
-	const keys = useShortcutKeys(shortcut);
+	const keys = useShortcutKeys(shortcut) ?? fixedKeys;
+	const fullscreen = useSyncExternalStore(subscribeToFullscreen, fullscreenElement, () => null);
 	return (
-		<TooltipPrimitive.Portal container={container}>
+		<TooltipPrimitive.Portal container={container ?? fullscreen}>
 			<TooltipPrimitive.Content
 				data-slot="tooltip-content"
 				sideOffset={sideOffset}
@@ -73,11 +92,11 @@ function TooltipContent({
 					</span>
 				) : null}
 				{hideArrow ? null : (
-					<TooltipPrimitive.Arrow className="z-50 size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px] bg-overlay fill-overlay" />
+					<TooltipPrimitive.Arrow className="z-50 size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-(--radius-swatch) bg-overlay fill-overlay" />
 				)}
 			</TooltipPrimitive.Content>
 		</TooltipPrimitive.Portal>
 	);
 }
 
-export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, useShortcutKeys };
+export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, openOnKeyboardFocusOnly, useShortcutKeys };

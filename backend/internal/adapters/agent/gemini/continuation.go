@@ -7,8 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/importcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -227,7 +226,7 @@ func (*Plugin) RelocateImportedSession(ctx context.Context, r ports.ImportedSess
 		copied.Write(encoded)
 	}
 	if err := importcopy.WriteOnce(ctx, root, destination, copied.Bytes()); err != nil {
-		return fmt.Errorf("write gemini copy: %w", err)
+		return errors.Errorf("write gemini copy: %w", err)
 	}
 	return nil
 }

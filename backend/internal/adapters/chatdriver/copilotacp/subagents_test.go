@@ -12,9 +12,13 @@ import (
 // that reads it back.
 
 func taskCall(id, mode string) acpsdk.SessionUpdate {
+	input := map[string]any{"description": "List the files", "prompt": "List the files.",
+		"agent_type": "general-purpose", "name": "lister"}
+	if mode != "" {
+		input["mode"] = mode
+	}
 	return acpsdk.StartToolCall(acpsdk.ToolCallId(id), "List the files", acpsdk.WithStartStatus(acpsdk.ToolCallStatusPending),
-		acpsdk.WithStartRawInput(map[string]any{"description": "List the files", "prompt": "List the files.",
-			"agent_type": "general-purpose", "name": "lister", "mode": mode}))
+		acpsdk.WithStartRawInput(input))
 }
 
 func agentMeta(agent string) map[string]any {
@@ -113,6 +117,41 @@ func TestBackgroundChildIsNamedByItsLaunchAndReportsWhenReadBack(t *testing.T) {
 	rewrite(read)
 	if again := readBack(); len(again) != 1 {
 		t.Fatalf("a second read of the same turn must not report again, got %d updates", len(again))
+	}
+}
+
+// 1.0.123 sent these launches with no mode: the result alone says background.
+func TestLaunchWithNoModeIsBackgroundByItsResult(t *testing.T) {
+	rewrite := newSubagentRewriter()
+	launch := one(t, rewrite(taskCall("call_2", "")))
+	if claudeOf(launch.ToolCall.Meta)["background"] != nil {
+		t.Fatalf("launch meta = %v; nothing says background yet", launch.ToolCall.Meta)
+	}
+	started := one(t, rewrite(acpsdk.UpdateToolCall("call_2", acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted),
+		acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(
+			"Agent started in background with agent_id: agent-b. You'll be notified when it completes."))}))))
+	if claudeOf(started.ToolCallUpdate.Meta)["background"] != true {
+		t.Fatalf("launch result meta = %v; want it marked background", started.ToolCallUpdate.Meta)
+	}
+	rewrite(childSays("agent-b", "m1", "Only README.md."))
+	rewrite(acpsdk.StartToolCall("r1", "read_agent", acpsdk.WithStartRawInput(map[string]any{"agent_id": "agent-b"})))
+	out := rewrite(acpsdk.UpdateToolCall("r1", acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted),
+		acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(
+			"Agent is idle (waiting for messages). agent_id: agent-b, status: idle, total_turns: 1\n\n[Turn 0]\nOnly README.md."))})))
+	if len(out) != 2 || out[1].ToolCall == nil {
+		t.Fatalf("read-back = %+v; want the read and the child's report", out)
+	}
+	input, _ := out[1].ToolCall.RawInput.(map[string]any)
+	if claudeOf(out[1].ToolCall.Meta)["parentToolUseId"] != "call_2" || input["message"] != "Only README.md." {
+		t.Fatalf("report = %+v", out[1].ToolCall)
+	}
+
+	// A sync child's report that quotes an agent id is still its report.
+	rewrite(taskCall("call_3", ""))
+	done := one(t, rewrite(acpsdk.UpdateToolCall("call_3", acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted),
+		acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("Read back agent_id: agent-b."))}))))
+	if claudeOf(done.ToolCallUpdate.Meta)["background"] != nil {
+		t.Fatalf("sync result meta = %v; a report is not a background launch", done.ToolCallUpdate.Meta)
 	}
 }
 

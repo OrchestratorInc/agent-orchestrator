@@ -81,7 +81,7 @@ export type FileAttachmentOptions = {
 };
 
 /** A file still being read or staged. Its type is known from the start, so its placeholder can take the shape its tile will. */
-type PendingFileAttachment = Pick<FileAttachment, "id" | "name" | "mimeType">;
+type PendingFileAttachment = Pick<FileAttachment, "id" | "name" | "mimeType" | "file">;
 
 type SharedAttachmentUpdate = {
 	pending: number;
@@ -602,7 +602,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		if (batch.length === 0) return Promise.resolve([]);
 		const sharedKey = initialKey;
 		const generation = generationRef.current;
-		const pending = batch.map((file) => ({ id: ids?.get(file) ?? crypto.randomUUID(), name: file.name, mimeType: file.type }));
+		const pending = batch.map((file) => ({ id: ids?.get(file) ?? crypto.randomUUID(), name: file.name, mimeType: file.type, file }));
 		for (const file of pending) pendingFileControllers.set(file.id, new AbortController());
 		const entries = batch.map((file, index) => ({ file, id: pending[index]!.id }));
 		const sharedWork = sharedKey ? beginSharedAttachmentWork(sharedKey, pending) : undefined;
@@ -701,6 +701,13 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		setAttachments(next);
 	}, [initialKey]);
 
+	/** Puts back the files of a message that was handed back, over whatever the shared draft holds. */
+	const restoreAttachments = useCallback((restored: FileAttachment[]) => {
+		attachmentsRef.current = restored;
+		setAttachments(restored);
+		if (initialKey) notifySharedAttachmentEntry(initialKey, { attachments: restored, error: null }, listenerTokenRef.current);
+	}, [initialKey]);
+
 	const toPayload = useCallback(
 		(): FileAttachmentPayload[] =>
 			attachments.flatMap(({ mimeType, data, file }) => attachmentPayload({ mimeType, data, file })),
@@ -728,6 +735,10 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		() => pendingReadsRef.current.size > 0 || sharedAttachmentPending(initialKey),
 		[initialKey],
 	);
+	const hasPendingWork = useCallback(
+		() => queuedAddsRef.current > 0 || pendingReadsRef.current.size > 0 || sharedAttachmentPending(initialKey),
+		[initialKey],
+	);
 
 	return {
 		attachments,
@@ -740,10 +751,12 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		dismissError,
 		clear,
 		reconcilePersistedAttachments,
+		restoreAttachments,
 		getAttachments: () => attachmentsRef.current,
 		toPayload,
 		toSettledPayload,
 		attachmentSignature,
 		hasPendingReads,
+		hasPendingWork,
 	};
 }

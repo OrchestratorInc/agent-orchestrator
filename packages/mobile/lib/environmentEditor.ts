@@ -62,6 +62,9 @@ export function canSaveDraft(draft: EnvironmentMachineDraft, saved?: SavedRoute)
 	return Boolean(draft.machineName.trim()) && resolveManualAddress(draft.config.host, draft.config.httpPort, saved).ok;
 }
 
+/** A machine that is no longer saved, under any id. */
+export const MACHINE_CHANGED = "This machine changed since its page opened. Go back and open it again.";
+
 /** A save the machine refused, said against the field it is about. */
 export class MachineSaveError extends Error {
 	readonly code: string = "MACHINE_SAVE_ERROR";

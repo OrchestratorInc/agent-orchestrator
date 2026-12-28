@@ -10,11 +10,31 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 	},
 }));
 
-import { afterDraftWrites, attachmentFingerprint, clearPendingSend, failedSendBanner, needsAttachmentRecovery, pendingSendKey, readPendingSend, receivedAsSameMessage, reservePendingSend } from "./pendingSend";
+import { afterDraftWrites, attachmentFingerprint, clearPendingSend, failedSendBanner, needsAttachmentRecovery, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSend, receivedAsSameMessage, reservePendingSend, retriedDraft } from "./pendingSend";
 
 beforeEach(() => saved.clear());
 
 describe("pending Chat send", () => {
+	it("reserves a single message when a reopened chat sends during the first storage read", async () => {
+		const key = pendingSendKey("host", "reopening");
+		const storage = (await import("@react-native-async-storage/async-storage")).default;
+		let start!: () => void;
+		const started = new Promise<void>((resolve) => { start = resolve; });
+		let finish!: () => void;
+		const reading = new Promise<void>((resolve) => { finish = resolve; });
+		vi.mocked(storage.getItem).mockImplementationOnce(async () => { start(); await reading; return null; });
+		const first = { id: "first", draftText: "One", text: "One", hasAttachments: false };
+		const reservation = reservePendingSend(key, first);
+		await started;
+		const ready = Promise.allSettled([
+			reservation,
+			reservePendingSend(key, { id: "second", draftText: "Two", text: "Two", hasAttachments: false }),
+		]);
+		finish();
+		expect(await ready).toMatchObject([{ status: "fulfilled", value: first }, { status: "rejected" }]);
+		expect(await readPendingSend(key)).toEqual(first);
+	});
+
 	it("persists exact excerpt references through relaunch and reuses the original delivery", async () => {
 		const key = pendingSendKey("host", "session");
 		const excerpts = [{ conversationId: "conversation", messageId: "response", revision: 3, text: "Title\n• Bullet" }];
@@ -23,6 +43,14 @@ describe("pending Chat send", () => {
 		expect(await readPendingSend(key)).toEqual(candidate);
 		expect(await reservePendingSend(key, { ...candidate, id: "new" })).toEqual(candidate);
 		await expect(reservePendingSend(key, { ...candidate, draftText: "different reference" })).rejects.toThrow("previous message");
+	});
+
+	it("restores a saved send with more than eight excerpts", async () => {
+		const key = pendingSendKey("host", "many-excerpts");
+		const excerpts = Array.from({ length: 12 }, (_, index) => ({ conversationId: "conversation", messageId: "response", revision: 3, text: `Selection ${index}` }));
+		const candidate = { id: "many", draftText: JSON.stringify({ text: "Compare", excerpts }), text: "Compare", excerpts, hasAttachments: false };
+		await reservePendingSend(key, candidate);
+		expect(await readPendingSend(key)).toEqual(candidate);
 	});
 
 	it("reuses a host-scoped steer ID after acceptance, response loss, and app relaunch", async () => {
@@ -83,6 +111,20 @@ describe("pending Chat send", () => {
 		await expect(reservePendingSend(key, { ...plain, id: "running-agent" })).rejects.toThrow("different agent or model");
 		expect(await reservePendingSend(key, { ...toCodex, id: "same-pick" })).toEqual(toCodex);
 		expect(await readPendingSend(key)).toEqual(toCodex);
+	});
+
+	// A send with Ultracode's prefix keeps the draft as typed, through relaunch,
+	// for its retry's completion to match the composer against.
+	it("keeps the draft as typed beside what was sent", async () => {
+		const key = pendingSendKey("host", "typed");
+		const record = { id: "first", ...pendingDraft("Ultracode:\nfix it", "fix it"), text: "Ultracode:\nfix it", hasAttachments: false };
+		expect(record).toMatchObject({ draftText: "Ultracode:\nfix it", typedDraft: "fix it" });
+		await reservePendingSend(key, record);
+		const read = await readPendingSend(key);
+		expect(read && retriedDraft(read)).toBe("fix it");
+		expect(pendingDraft("fix it", "fix it")).toEqual({ draftText: "fix it" });
+		saved.set(key, JSON.stringify({ id: "x", draftText: "a", typedDraft: 3, text: "a", hasAttachments: false }));
+		await expect(readPendingSend(key)).rejects.toThrow("damaged");
 	});
 
 	// Every Resume sends the same prompt; an earlier one's record must not resume another turn.
@@ -194,6 +236,12 @@ describe("receivedAsSameMessage", () => {
 		const resume = (resumeTurnId: string) => ({ ...base, providerSwitch: { targetHarness: "codex", resumeTurnId } });
 		expect(receivedAsSameMessage(resume("turn-1"), resume("turn-2"))).toBe(false);
 		expect(receivedAsSameMessage(resume("turn-1"), resume("turn-1"))).toBe(true);
+	});
+	it("does not match, or resend as, a message that mentioned other orchestrators", () => {
+		const to = (...ids: string[]) => ({ ...base, botMentions: ids.map((projectId) => ({ projectId, name: projectId })) });
+		expect(receivedAsSameMessage(to("qa"), to("bo"))).toBe(false);
+		expect(pendingSendConflict(base, to("qa"))).toBeDefined();
+		expect(pendingSendConflict(to("qa", "bo"), to("bo", "qa"))).toBeUndefined();
 	});
 	it("does not match the same text sent to another agent or model", () => {
 		expect(receivedAsSameMessage({ ...base, providerSwitch: { targetHarness: "codex" } }, { ...base, providerSwitch: { targetHarness: "claude-code" } })).toBe(false);

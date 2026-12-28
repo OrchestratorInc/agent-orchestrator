@@ -9,7 +9,8 @@
 // are consumed as a unit. End-of-string is accepted because streamed chunks can
 // end halfway through a control sequence.
 const ESCAPE =
-	/\x1B(?:\[[0-?]*[ -/]*(?:[@-~]|$)|\][\s\S]*?(?:\x07|\x1B\\|$)|[P^_X][\s\S]*?(?:\x1B\\|\x07|$)|[@-Z\\-_]|[ -/]+[0-~])/g;
+	/\x1B(?:\[[0-?]*[ -/]*(?:[@-~]|$)|\][^\r\n]*?(?:\x07|\x1B\\|(?=\r|\n)|$)|[P^_X][\s\S]*?(?:\x1B\\|\x07|$)|[@-Z\\-_]|[ -/]+[0-~])/g;
+const ERASE_LINE = /\x1B\[[02]?K/;
 const LEFTOVER_CONTROLS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 
 export function stripAnsi(text: string): string {
@@ -19,37 +20,62 @@ export function stripAnsi(text: string): string {
 	) {
 		return text;
 	}
-	const withoutEscapes = text.replace(ESCAPE, "");
-	if (withoutEscapes.indexOf("\r") < 0 && withoutEscapes.indexOf("\b") < 0) {
-		return withoutEscapes.replace(LEFTOVER_CONTROLS, "");
+	if (text.indexOf("\r") < 0 && text.indexOf("\b") < 0 && !ERASE_LINE.test(text)) {
+		return text.replace(ESCAPE, "").replace(LEFTOVER_CONTROLS, "");
 	}
-	return withoutEscapes
-		.split("\n")
-		.map(overwrite)
-		.join("\n")
-		.replace(LEFTOVER_CONTROLS, "");
+	return applyControls(text).replace(LEFTOVER_CONTROLS, "");
 }
 
-function overwrite(line: string): string {
-	if (line.indexOf("\r") < 0 && line.indexOf("\b") < 0) return line;
-	let output = "";
+function applyControls(text: string): string {
+	const lines: string[] = [];
+	const line: string[] = [];
 	let column = 0;
-	for (const character of line) {
-		if (character === "\r") {
+
+	const writeChunk = (chunk: string) => {
+		for (const character of chunk) {
+			if (character === "\n") {
+				lines.push(line.join(""));
+				line.length = 0;
+				column = 0;
+				continue;
+			}
+			if (character === "\r") {
+				column = 0;
+				continue;
+			}
+			if (character === "\b") {
+				column = Math.max(0, column - 1);
+				continue;
+			}
+			if (column < line.length) {
+				line[column] = character;
+			} else {
+				line.push(character);
+			}
+			column += 1;
+		}
+	};
+
+	let lastIndex = 0;
+	for (const match of text.matchAll(ESCAPE)) {
+		const index = match.index ?? 0;
+		if (index > lastIndex) {
+			writeChunk(text.slice(lastIndex, index));
+		}
+		const sequence = match[0];
+		if (sequence === "\x1B[K" || sequence === "\x1B[0K") {
+			line.length = column;
+		} else if (sequence === "\x1B[2K") {
+			line.length = 0;
 			column = 0;
-			continue;
 		}
-		if (character === "\b") {
-			column = Math.max(0, column - 1);
-			continue;
-		}
-		output =
-			column < output.length
-				? output.slice(0, column) + character + output.slice(column + 1)
-				: output + character;
-		column += 1;
+		lastIndex = index + sequence.length;
 	}
-	return output;
+	if (lastIndex < text.length) {
+		writeChunk(text.slice(lastIndex));
+	}
+	lines.push(line.join(""));
+	return lines.join("\n");
 }
 
 /** Control characters spelled as a terminal displays input: ^C, ^M, ^[, etc. */

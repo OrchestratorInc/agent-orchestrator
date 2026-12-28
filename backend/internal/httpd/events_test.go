@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type fakeEventSource struct {
@@ -140,6 +142,329 @@ func TestEventsStreamForwardsReviewRunCDC(t *testing.T) {
 	events := readSSEEventTypes(t, resp.Body, 2)
 	if got, want := strings.Join(events, ","), "review_run_created,review_run_updated"; got != want {
 		t.Fatalf("event types = %s, want %s", got, want)
+	}
+}
+
+func TestTaskChangeDoesNotAdvanceEventCursor(t *testing.T) {
+	live := &fakeEventSubscriber{}
+	changes := make(chan domain.SessionID, 1)
+	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+		CDC: &fakeEventSource{live: live}, Events: live,
+		TaskChanges: func() (<-chan domain.SessionID, func()) { return changes, func() {} },
+	}, ControlDeps{})
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	scanner := bufio.NewScanner(resp.Body)
+	changes <- "chat"
+	var frame []string
+	for scanner.Scan() {
+		if scanner.Text() != "" {
+			frame = append(frame, scanner.Text())
+			continue
+		}
+		if strings.Contains(strings.Join(frame, " "), "background_tasks_changed") {
+			if got := strings.Join(frame, "\n"); got != "event: background_tasks_changed\ndata: \"chat\"" {
+				t.Fatal(got)
+			}
+			return
+		}
+		frame = nil
+	}
+	t.Fatalf("missing task change: %v", scanner.Err())
+}
+
+func TestClosedTaskChangesEndTheStream(t *testing.T) {
+	live := &fakeEventSubscriber{}
+	changes := make(chan domain.SessionID)
+	close(changes)
+	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+		CDC: &fakeEventSource{live: live}, Events: live,
+		TaskChanges: func() (<-chan domain.SessionID, func()) { return changes, func() {} },
+	}, ControlDeps{})
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Fatalf("stream did not end: %v", err)
+	}
+}
+
+func TestChatDeltaRequiresOptInQueryParamAndStreamsWithoutCursor(t *testing.T) {
+	live := &fakeEventSubscriber{}
+	deltas := make(chan domain.ChatDeltaEvent, 4)
+	var deltaSubCalls atomic.Int32
+	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+		CDC: &fakeEventSource{live: live}, Events: live,
+		ChatDeltas: func() (<-chan domain.ChatDeltaEvent, func()) {
+			deltaSubCalls.Add(1)
+			return deltas, func() {}
+		},
+	}, ControlDeps{})
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+
+	sent := domain.ChatDeltaEvent{
+		SessionID:      "s-1",
+		ConversationID: "conv-1",
+		BranchID:       "branch-1",
+		TurnID:         "turn-1",
+		MessageID:      "msg-1",
+		Sequence:       2,
+		Revision:       0,
+		Delta:          "Hello",
+		Streaming:      true,
+		CreatedAt:      time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC),
+	}
+
+	// Default /api/v1/events must neither subscribe nor deliver chat_delta frames.
+	deltas <- sent
+	defaultCtx, defaultCancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer defaultCancel()
+	defaultReq, err := http.NewRequestWithContext(defaultCtx, http.MethodGet, ts.URL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultResp, err := http.DefaultClient.Do(defaultReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer defaultResp.Body.Close()
+
+	defaultScanner := bufio.NewScanner(defaultResp.Body)
+	var defaultFrame []string
+	var sawCDC int
+	for defaultScanner.Scan() {
+		if defaultScanner.Text() != "" {
+			defaultFrame = append(defaultFrame, defaultScanner.Text())
+			continue
+		}
+		joined := strings.Join(defaultFrame, "\n")
+		if strings.HasPrefix(joined, "event: chat_delta") {
+			t.Fatalf("default /api/v1/events unexpectedly received chat_delta: %s", joined)
+		}
+		if strings.HasPrefix(joined, "id: ") {
+			sawCDC++
+			if sawCDC == 2 {
+				break
+			}
+		}
+		defaultFrame = nil
+	}
+	defaultCancel()
+	if sawCDC != 2 {
+		t.Fatalf("default stream saw %d CDC frames, want 2 (%v)", sawCDC, defaultScanner.Err())
+	}
+	if got := deltaSubCalls.Load(); got != 0 {
+		t.Fatalf("default /api/v1/events subscribed to ChatDeltas %d times, want 0", got)
+	}
+
+	// Opt-in /api/v1/events?deltas=1 receives the queued chat_delta without an SSE id.
+	optCtx, optCancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer optCancel()
+	optReq, err := http.NewRequestWithContext(optCtx, http.MethodGet, ts.URL+"/api/v1/events?deltas=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	optResp, err := http.DefaultClient.Do(optReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer optResp.Body.Close()
+
+	optScanner := bufio.NewScanner(optResp.Body)
+	var frame []string
+	for optScanner.Scan() {
+		if optScanner.Text() != "" {
+			frame = append(frame, optScanner.Text())
+			continue
+		}
+		joined := strings.Join(frame, "\n")
+		if strings.HasPrefix(joined, "event: chat_delta\n") {
+			if strings.Contains(joined, "\nid:") || strings.HasPrefix(joined, "id:") {
+				t.Fatalf("chat_delta unexpectedly included an SSE id: %s", joined)
+			}
+			var got domain.ChatDeltaEvent
+			dataLine := strings.TrimPrefix(frame[1], "data: ")
+			if err := json.Unmarshal([]byte(dataLine), &got); err != nil {
+				t.Fatalf("unmarshal chat_delta: %v (%s)", err, joined)
+			}
+			if got.SessionID != sent.SessionID || got.ConversationID != sent.ConversationID ||
+				got.BranchID != sent.BranchID || got.TurnID != sent.TurnID ||
+				got.MessageID != sent.MessageID || got.Sequence != sent.Sequence ||
+				got.Revision != sent.Revision || got.Delta != sent.Delta || !got.Streaming {
+				t.Fatalf("got = %+v, want %+v", got, sent)
+			}
+			if got := deltaSubCalls.Load(); got != 1 {
+				t.Fatalf("opt-in /api/v1/events?deltas=1 subscribed %d times, want 1", got)
+			}
+			return
+		}
+		frame = nil
+	}
+	t.Fatalf("missing chat_delta frame: %v", optScanner.Err())
+}
+
+type chatDeltaReplaySource struct {
+	replay []cdc.Event
+	live   *fakeEventSubscriber
+	onLive func()
+}
+
+func (s *chatDeltaReplaySource) EventsAfter(_ context.Context, after int64, _ int) ([]cdc.Event, error) {
+	var out []cdc.Event
+	for _, e := range s.replay {
+		if e.Seq > after {
+			out = append(out, e)
+		}
+	}
+	if s.onLive != nil {
+		s.onLive()
+	}
+	return out, nil
+}
+
+func (s *chatDeltaReplaySource) LatestSeq(context.Context) (int64, error) {
+	if len(s.replay) == 0 {
+		return 0, nil
+	}
+	return s.replay[len(s.replay)-1].Seq, nil
+}
+
+func TestChatDeltaOptInSuppressesLiveChatDeltaCDCOnly(t *testing.T) {
+	chatDeltaEvent := func(seq int64, payload string) cdc.Event {
+		return cdc.Event{
+			Seq:       seq,
+			ProjectID: "proj_1",
+			SessionID: "sess_1",
+			Type:      cdc.EventSessionUpdated,
+			Payload:   json.RawMessage(payload),
+			CreatedAt: time.Unix(seq, 0).UTC(),
+		}
+	}
+
+	t.Run("deltas=1 suppresses live chatDelta CDC but keeps replay, review, and non-delta CDC", func(t *testing.T) {
+		live := &fakeEventSubscriber{}
+		deltas := make(chan domain.ChatDeltaEvent, 4)
+		src := &chatDeltaReplaySource{
+			replay: []cdc.Event{
+				chatDeltaEvent(1, `{"id":"sess_1","sessionId":"sess_1","conversationId":"c1","chatDelta":true}`),
+			},
+			live: live,
+			onLive: func() {
+				live.publish(chatDeltaEvent(2, `{"id":"sess_1","sessionId":"sess_1","conversationId":"c1","chatDelta":true}`))
+				live.publish(chatDeltaEvent(3, `{"id":"sess_1","sessionId":"sess_1","reviewId":"rev-1","conversationId":"c2","chatDelta":true}`))
+				live.publish(chatDeltaEvent(4, `{"id":"sess_1","sessionId":"sess_1","conversationId":"c1","activity":"active"}`))
+			},
+		}
+		router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+			CDC: src, Events: live,
+			ChatDeltas: func() (<-chan domain.ChatDeltaEvent, func()) { return deltas, func() {} },
+		}, ControlDeps{})
+		ts := httptest.NewServer(router)
+		defer ts.Close()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/events?after=0&deltas=1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+
+		ids := readSSEIDs(t, resp.Body, 3)
+		if got, want := strings.Join(ids, ","), "1,3,4"; got != want {
+			t.Fatalf("deltas=1 SSE ids = %s, want %s (replay 1, review 3, non-delta 4; live chatDelta 2 suppressed)", got, want)
+		}
+	})
+
+	t.Run("default stream keeps live chatDelta CDC for non-delta clients", func(t *testing.T) {
+		live := &fakeEventSubscriber{}
+		deltas := make(chan domain.ChatDeltaEvent, 4)
+		src := &chatDeltaReplaySource{
+			replay: []cdc.Event{
+				chatDeltaEvent(1, `{"id":"sess_1","sessionId":"sess_1","conversationId":"c1","chatDelta":true}`),
+			},
+			live: live,
+			onLive: func() {
+				live.publish(chatDeltaEvent(2, `{"id":"sess_1","sessionId":"sess_1","conversationId":"c1","chatDelta":true}`))
+				live.publish(chatDeltaEvent(3, `{"id":"sess_1","sessionId":"sess_1","conversationId":"c1","activity":"active"}`))
+			},
+		}
+		router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+			CDC: src, Events: live,
+			ChatDeltas: func() (<-chan domain.ChatDeltaEvent, func()) { return deltas, func() {} },
+		}, ControlDeps{})
+		ts := httptest.NewServer(router)
+		defer ts.Close()
+
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/events?after=0", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+
+		ids := readSSEIDs(t, resp.Body, 3)
+		if got, want := strings.Join(ids, ","), "1,2,3"; got != want {
+			t.Fatalf("default stream SSE ids = %s, want %s", got, want)
+		}
+	})
+}
+
+func TestClosedChatDeltasEndTheStream(t *testing.T) {
+	live := &fakeEventSubscriber{}
+	deltas := make(chan domain.ChatDeltaEvent)
+	close(deltas)
+	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
+		CDC: &fakeEventSource{live: live}, Events: live,
+		ChatDeltas: func() (<-chan domain.ChatDeltaEvent, func()) { return deltas, func() {} },
+	}, ControlDeps{})
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/events?deltas=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Fatalf("stream did not end when chatDeltas closed: %v", err)
 	}
 }
 

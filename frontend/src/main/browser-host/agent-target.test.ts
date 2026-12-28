@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { BrowserEntry, BrowserSessionEntry } from "./types";
 import { agentCommandOnTab, liveAgentTargetTab } from "./utils";

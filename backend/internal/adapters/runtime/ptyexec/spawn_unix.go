@@ -1,19 +1,18 @@
 //go:build !windows
 
-// Package ptyexec spawns a local PTY around an attach CLI (tmux) and
-// exposes it as a ports.Stream. It is the shared spawn the terminal layer used
-// to own directly; extracting it lets each runtime adapter back its Attach with
-// the same creack/pty (unix) or go-pty ConPTY (windows) plumbing.
+// Package ptyexec spawns a local PTY around a command and exposes it as a
+// ports.Stream, with creack/pty (unix) or go-pty ConPTY (windows) plumbing.
 package ptyexec
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/creack/pty"
 

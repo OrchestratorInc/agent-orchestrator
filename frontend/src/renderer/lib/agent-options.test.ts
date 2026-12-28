@@ -16,9 +16,10 @@ describe("AGENT_OPTIONS", () => {
 		expect(agentLabel("deepseek-harness")).toBe("DeepSeek");
 	});
 
-	it("exposes OpenCode 2 as a distinct worker option", () => {
+	it("calls both OpenCode versions OpenCode", () => {
 		expect(AGENT_OPTIONS).toContain("opencode-v2");
-		expect(agentLabel("opencode-v2")).toBe("OpenCode 2");
+		expect(agentLabel("opencode-v2")).toBe("OpenCode");
+		expect(agentLabel("opencode")).toBe("OpenCode");
 		expect(agentLabel("opencode")).toBe("OpenCode");
 	});
 });

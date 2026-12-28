@@ -18,6 +18,8 @@ export type UpdateRiskSession = {
 	status: string;
 	isTerminated?: boolean;
 	chatProviderPreserved?: boolean;
+	hostId?: string;
+	cloud?: object;
 };
 
 /** The sessions a restart-to-update would cost an in-flight turn. */
@@ -25,6 +27,8 @@ export function sessionsAtRiskFromInstall<T extends UpdateRiskSession>(sessions:
 	return sessions.filter(
 		(session) =>
 			session.isTerminated !== true &&
+			session.hostId === undefined &&
+			session.cloud === undefined &&
 			session.mode === "chat" &&
 			session.chatProviderPreserved !== true &&
 			TURN_MAY_BE_IN_FLIGHT.has(session.status),
