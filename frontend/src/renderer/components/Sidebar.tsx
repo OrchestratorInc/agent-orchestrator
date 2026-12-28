@@ -1046,6 +1046,9 @@ export const Sidebar = memo(function Sidebar({
 		if (!pendingRemoteReveal.current || pendingRemoteReveal.current !== activeSessionKey) return;
 		if (openActiveRemoteProject()) pendingRemoteReveal.current = null;
 	}, [activeSessionKey, openActiveRemoteProject, remoteWorkspaces]);
+	useEffect(() => {
+		if (combined) openActiveRemoteProject();
+	}, [combined, openActiveRemoteProject]);
 
 	// agent-orchestrator's sidebar resize: drag the right edge (200-420px,
 	// persisted), double-click to reset to 240px. Drives --ao-sidebar-w on :root,
@@ -1124,9 +1127,10 @@ export const Sidebar = memo(function Sidebar({
 	// A pinned session lives under its project, so a project that holds one
 	// stays listed rather than hiding behind Show more.
 	const projectLimit = useMemo(() => Math.max(SIDEBAR_INITIAL_SECTION_LIMIT, projectWorkspaces.reduce(
-		(count, workspace, index) => workspace.sessions.some((session) => isPinnedWorker(session) && session.isTerminated !== true) ? index + 1 : count,
+		(count, workspace, index) => (machinesOf.get(workspace.id)?.flatMap((machine) => machine.workspace.sessions) ?? workspace.sessions)
+			.some((session) => isPinnedWorker(session) && session.isTerminated !== true) ? index + 1 : count,
 		0,
-	)), [projectWorkspaces]);
+	)), [machinesOf, projectWorkspaces]);
 	const {
 		listed: visibleWorkspaces,
 		hiddenCount: hiddenProjectCount,

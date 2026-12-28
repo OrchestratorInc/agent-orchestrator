@@ -284,7 +284,7 @@ export function buildSidebarSessionOrder({
 	const projects = workspaces.filter((workspace) => !scratchpads.includes(workspace));
 	const orderedProjects = orderedSidebarProjects(projects, projectOrder, pinnedProjectIds);
 	const everyProject = [...orderedProjects, ...remoteWorkspaces];
-	const byRowKey = new Map(everyProject.flatMap((workspace) => workspace.sessions.map((session) => [sessionUiKey(session.id, workspace.hostId), { session, workspace }] as const)));
+	const byRowKey = new Map(everyProject.flatMap((workspace) => workspace.sessions.filter((session) => session.isTerminated !== true).map((session) => [sessionUiKey(session.id, workspace.hostId), { session, workspace }] as const)));
 	for (const workspace of everyProject) {
 		// A combined row publishes one order over several computers' sessions.
 		const order = sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [];
