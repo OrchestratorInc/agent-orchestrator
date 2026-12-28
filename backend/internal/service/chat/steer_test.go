@@ -2062,6 +2062,15 @@ func TestSteerQueuedCIUncertainErrorTracksTurnEndWithoutResending(t *testing.T) 
 		t.Run(fmt.Sprintf("a controller stop re-arms via dropped hook, during the steer=%v", stopDuringSteer), func(t *testing.T) {
 			h, provider := steerHarness(t)
 			ctx := context.Background()
+			provider.emit(ports.ChatEvent{
+				Kind: ports.ChatEventActivityCompleted, ProviderTurnID: "provider-turn-1", ProviderItemID: "after-turn-start",
+				ActivityKind: domain.ActivityKindCommand, ActivityStatus: domain.ActivityStatusCompleted, Summary: "go test",
+			})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return slices.ContainsFunc(s.Activities, func(a domain.ConversationActivity) bool {
+					return a.ProviderItemID == "after-turn-start"
+				})
+			})
 			provider.failWith(errors.New("connection reset"))
 
 			droppedCh := make(chan string, 2)
