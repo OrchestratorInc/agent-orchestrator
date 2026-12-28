@@ -143,19 +143,26 @@ function errorMessage(error: unknown): string {
 /** Whether each control plane serves share links, as far as this run has found out. */
 const shareAvailability = new Map<string, boolean>();
 const shareAvailabilityChecks = new Map<string, Promise<boolean | null>>();
+type ShareAvailability = "checking" | "available" | "unavailable" | "unknown";
 
 /**
  * Whether the control plane serves share links. Its share routes exist only
  * while its share flag is on; until the main process has checked, and when
  * they are off, Publish is not offered. The answer is kept for this run.
  */
-export function useShareAvailable(): boolean {
+function useShareAvailability(): { status: ShareAvailability; retry: () => void } {
 	const { baseUrl } = useShareAccess();
-	const [available, setAvailable] = useState(() => shareAvailability.get(baseUrl) ?? false);
-	useEffect(() => {
-		if (!baseUrl) return setAvailable(false);
+	const [state, setState] = useState<{ baseUrl: string; status: ShareAvailability }>(() => {
 		const known = shareAvailability.get(baseUrl);
-		if (known !== undefined) return setAvailable(known);
+		return { baseUrl, status: known === undefined ? "checking" : known ? "available" : "unavailable" };
+	});
+	const [retryCount, setRetryCount] = useState(0);
+	const setStatus = (status: ShareAvailability) => setState({ baseUrl, status });
+	useEffect(() => {
+		if (!baseUrl) return setStatus("unknown");
+		const known = shareAvailability.get(baseUrl);
+		if (known !== undefined) return setStatus(known ? "available" : "unavailable");
+		setStatus("checking");
 		let cancelled = false;
 		let check = shareAvailabilityChecks.get(baseUrl);
 		if (!check) {
@@ -166,13 +173,22 @@ export function useShareAvailable(): boolean {
 			// An unreachable control plane is asked again next time.
 			if (result === null) shareAvailabilityChecks.delete(baseUrl);
 			else shareAvailability.set(baseUrl, result);
-			if (!cancelled) setAvailable(result === true);
+			if (!cancelled) setStatus(result === null ? "unknown" : result ? "available" : "unavailable");
 		});
 		return () => {
 			cancelled = true;
 		};
-	}, [baseUrl]);
-	return available;
+	}, [baseUrl, retryCount]);
+	const known = shareAvailability.get(baseUrl);
+	const status = known === undefined
+		? state.baseUrl === baseUrl ? state.status : "checking"
+		: known ? "available" : "unavailable";
+	return { status, retry: () => setRetryCount((count) => count + 1) };
+}
+
+/** Whether the control plane currently serves share links. */
+export function useShareAvailable(): boolean {
+	return useShareAvailability().status === "available";
 }
 
 /**
@@ -557,7 +573,8 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	// Checked again when the panel changes the link and when it closes.
 	const [checks, setChecks] = useState(0);
 	const recheck = useCallback(() => setChecks((count) => count + 1), []);
-	const available = useShareAvailable();
+	const shareAvailability = useShareAvailability();
+	const available = shareAvailability.status === "available";
 	const { baseUrl, signedIn, scope } = useShareAccess();
 	// A video browsers cannot play is never published. Any other video is
 	// offered: a control plane whose video CDN is off refuses it.
@@ -593,8 +610,35 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 			{open ? <SharePanel alreadyPublished={Boolean(share) || (!checked && published)} file={file} name={name} onClose={() => onOpenChange(false)} onChanged={recheck} republishOnOpen={republishOnOpen} revision={revision} /> : null}
 		</PopoverContent>
 	);
-	// Not offered where the control plane does not serve share links.
-	if (!available) return null;
+	if (shareAvailability.status === "unavailable") {
+		const shareLabel = t("share.button");
+		const unavailableLabel = t("settings.connectors.status.unavailable");
+		return (
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<span className="inline-flex" tabIndex={0}>
+						<Button aria-label={`${shareLabel}: ${unavailableLabel}: ${name}`} className={className} disabled size={iconOnly ? "icon-sm" : "sm"} type="button" variant="quiet">
+							<Share aria-hidden="true" className="size-icon-sm" />
+							{iconOnly ? null : <>{shareLabel} <span className="text-muted-foreground">{unavailableLabel}</span></>}
+						</Button>
+					</span>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{shareLabel}: {unavailableLabel}</TooltipContent>
+			</Tooltip>
+		);
+	}
+	if (shareAvailability.status === "checking") return null;
+	if (shareAvailability.status === "unknown") {
+		return (
+			<span className="inline-flex items-center gap-1.5">
+				<Button aria-label={t("share.button")} className={className} disabled size={iconOnly ? "icon-sm" : "sm"} type="button" variant="quiet">
+					<Share aria-hidden="true" className="size-icon-sm" />
+					{iconOnly ? null : t("share.button")}
+				</Button>
+				<Button onClick={shareAvailability.retry} size="xs" type="button" variant="secondary">{t("artifacts.share.retry")}</Button>
+			</span>
+		);
+	}
 	if (video) {
 		return (
 			<Tooltip>

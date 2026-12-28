@@ -991,16 +991,39 @@ describe("ShareArtifactButton states", () => {
 		expect(screen.queryByText(/free links left/)).toBeNull();
 	});
 
-	it("is not offered where the control plane does not serve share links", async () => {
+	it("shows sharing as unavailable only after the control plane confirms its share routes are off", async () => {
 		mocks.baseUrl = "https://no-shares.test";
 		const available = vi.spyOn(aoBridge.cloudShare, "available").mockResolvedValue(false);
 		renderButton(localFile);
 		await waitFor(() => expect(available).toHaveBeenCalledWith("https://no-shares.test"));
-		expect(screen.queryByRole("button", { name: /^Publish/ })).toBeNull();
+		const button = await screen.findByRole("button", { name: "Share: Unavailable: report.html" });
+		expect((button as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.getByText("Unavailable")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 		// The answer is kept: a second button does not ask again.
 		renderButton({ ...localFile, path: "b.html" }, "b.html");
 		expect(available).toHaveBeenCalledTimes(1);
-		expect(screen.queryByRole("button", { name: /^Publish/ })).toBeNull();
+		expect(screen.getByRole("button", { name: "Share: Unavailable: b.html" })).toBeTruthy();
+	});
+
+	it("keeps an unreachable availability check neutral and retries that check", async () => {
+		mocks.baseUrl = "https://unreachable-shares.test";
+		stub(inspection, links);
+		let finishCheck: (value: boolean | null) => void = () => undefined;
+		const available = vi.spyOn(aoBridge.cloudShare, "available")
+			.mockImplementationOnce(() => new Promise((resolve) => { finishCheck = resolve; }))
+			.mockResolvedValue(true);
+		renderButton(localFile);
+		await waitFor(() => expect(available).toHaveBeenCalledTimes(1));
+		expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+		await act(async () => finishCheck(null));
+		const shareButton = await screen.findByRole("button", { name: "Share" });
+		expect((shareButton as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.queryByText("Unavailable")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+		expect(await screen.findByRole("button", { name: "Publish: report.html" })).toBeTruthy();
+		expect(available).toHaveBeenCalledTimes(2);
 	});
 
 	it("shows a refusal's message, without Electron's IPC wrapper", async () => {
