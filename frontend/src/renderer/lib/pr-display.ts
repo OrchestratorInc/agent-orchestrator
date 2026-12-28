@@ -29,7 +29,7 @@ export {
 	prSummaryBlockReason,
 };
 export type { PRBlockReason, PRReviewer };
-import { LOCAL_HOST } from "./hosts";
+import { LOCAL_HOST, sessionUiKey } from "./hosts";
 import { isArchivedSession } from "./standalone-archive";
 import { isOrchestratorSession, type PRCheckCounts, type PRState, type PullRequestFacts, type SessionBranchState, type WorkspaceSession } from "../types/workspace";
 import { appI18n, type PluralMessageKey } from "../i18n";
@@ -207,23 +207,16 @@ export function sessionPRLookup(current?: WorkspaceSession, sessions: readonly W
 	return { prs, findPR };
 }
 
-/** The live sessions that have claimed each PR, by canonical URL, on the chat's own machine or Cloud org. */
-export function sessionPRClaimants(current?: WorkspaceSession, sessions: readonly WorkspaceSession[] = []): Map<string, WorkspaceSession[]> {
-	const byUrl = new Map<string, WorkspaceSession[]>();
-	if (!current) return byUrl;
+/** The live sessions that have claimed the PR, on any machine or Cloud org, in the order given after the chat's own. */
+export function sessionPRClaimants(url: string, current: WorkspaceSession, sessions: readonly WorkspaceSession[]): WorkspaceSession[] {
 	const seen = new Set<string>();
-	for (const session of [current, ...sessions]) {
-		if (seen.has(session.id) || isArchivedSession(session)) continue;
-		seen.add(session.id);
-		if (session !== current && isOrchestratorSession(session)) continue;
-		if (session.cloud?.orgId !== current.cloud?.orgId || (session.hostId ?? LOCAL_HOST) !== (current.hostId ?? LOCAL_HOST)) continue;
-		for (const pr of session.prs ?? []) {
-			const key = canonicalPRUrl(pr.url) ?? pr.url;
-			const claimants = byUrl.get(key) ?? [];
-			if (!claimants.includes(session)) byUrl.set(key, [...claimants, session]);
-		}
-	}
-	return byUrl;
+	return [current, ...sessions].filter((session) => {
+		const key = sessionUiKey(session.id, session.hostId);
+		if (seen.has(key)) return false;
+		seen.add(key);
+		if (isArchivedSession(session) || (session !== current && isOrchestratorSession(session))) return false;
+		return session.prs?.some((pr) => samePRUrl(pr.url, url));
+	});
 }
 
 // Workspace updates and the detailed SCM read arrive independently. Keep
