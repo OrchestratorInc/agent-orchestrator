@@ -13,6 +13,8 @@ import { deadline, type ElsewhereSession, fromHost, readCloudSessions, withElsew
 const YEAR = 2026;
 /** How long the background read waits for a machine to connect, and then for every source to answer. */
 const PATIENCE = 10_000;
+/** How long a read of the other machines and Orchestrator Cloud is kept before it is read again. */
+const FRESH = 60_000;
 /** Nothing was found, but somewhere could not be read, so the year may not be empty. */
 export const WRAPPED_UNREACHED = "WRAPPED_UNREACHED";
 
@@ -76,7 +78,7 @@ export function useWrapped() {
 		// Keyed by account, but not by what is connected: a machine that comes or goes is read next time.
 		queryKey: ["wrapped", "elsewhere", account],
 		enabled: account !== "" && (waited || !settling),
-		staleTime: 60_000,
+		staleTime: FRESH,
 		gcTime: Infinity,
 		retry: false,
 		refetchOnWindowFocus: false,
@@ -113,7 +115,7 @@ export function useWrapped() {
 	// Another account's year is never shown, so signing out or switching builds it again.
 	const shown = frozen?.account === account ? frozen : null;
 	const known = elsewhere.data;
-	const answered = elsewhere.isError || (known !== undefined && !elsewhere.isFetching && (!elsewhere.isStale || elsewhere.isFetchedAfterMount));
+	const answered = elsewhere.isError || (known !== undefined && !elsewhere.isFetching && (Date.now() - elsewhere.dataUpdatedAt < FRESH || elsewhere.isFetchedAfterMount));
 	// With nothing on this computer, the whole year is elsewhere, so it is worth waiting for.
 	const waitForElsewhere = local.data === null && account !== "" && !answered;
 	if (!shown && local.isSuccess && !local.isFetching && (account !== "" || !cloud.loading || waited) && !waitForElsewhere) {
