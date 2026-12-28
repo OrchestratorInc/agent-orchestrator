@@ -24,7 +24,7 @@ function heldBackWhilePaused({ queryKey, state }: Query): boolean {
 
 /** Shown reads with nothing cached wake a paused Cloud session, once per pause. `path` limits it to one open file. */
 export function CloudFilesWake({ path, session, shown }: { path?: string; session: WorkspaceSession; shown: boolean }) {
-	const { client } = useCloudCp();
+	const { baseUrl, client, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const orgId = session.cloud?.orgId;
 	const hostId = orgId ? cloudHostId(orgId) : undefined;
@@ -48,10 +48,10 @@ export function CloudFilesWake({ path, session, shown }: { path?: string; sessio
 		wokeRef.current = true;
 		setFailure(undefined);
 		const attempt = ++attemptRef.current;
-		void resumeCloudSession(client, orgId, session.id).catch((error: unknown) => {
+		void resumeCloudSession(client, orgId, session.id, { baseUrl, userId }).catch((error: unknown) => {
 			if (attempt === attemptRef.current) setFailure(error instanceof Error ? error.message : String(error));
 		});
-	}, [client, orgId, session.id]);
+	}, [baseUrl, client, orgId, session.id, userId]);
 	useEffect(() => {
 		if (needsFiles && !wokeRef.current) wake();
 	}, [needsFiles, wake]);
