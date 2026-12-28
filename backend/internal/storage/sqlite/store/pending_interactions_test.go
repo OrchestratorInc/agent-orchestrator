@@ -18,7 +18,7 @@ func TestPendingInteractionsFindsAnOrchestratorsQuestion(t *testing.T) {
 	for summary, in := range map[string]domain.ConversationRecord{"Session question?": conversation, "Orchestrator question?": project} {
 		if err := s.UpsertActivity(ctx, in.ID, "", domain.ConversationActivity{
 			ID: "ask-" + in.ID, Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending,
-			Summary: summary, RequestID: "request-" + in.ID, ProviderItemID: "item-" + in.ID,
+			Summary: summary, Detail: []byte(`{}`), RequestID: "request-" + in.ID, ProviderItemID: "item-" + in.ID,
 		}, testNow); err != nil {
 			t.Fatal(err)
 		}
