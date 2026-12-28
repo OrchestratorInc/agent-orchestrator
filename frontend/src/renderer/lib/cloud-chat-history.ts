@@ -98,9 +98,10 @@ export async function readBackToCloudChat(
 	}
 }
 
-/** Drops every Cloud chat's cached events, history window, side chats, step log, asides and unread sends: on sign-out or an account switch. */
+/** Clear each Cloud chat and its direct session lookup on sign-out or account switch.
+ * A second account can belong to the same organization without access to the same workers. */
 export function clearCloudChatCaches(queryClient: QueryClient): void {
-	for (const key of ["cloud-chat-events", "cloud-chat-history", "cloud-side-chats", "cloud-script-steps", "cloud-asides", "cloud-aside", "cloud-sent-messages"]) queryClient.removeQueries({ queryKey: [key] });
+	for (const key of ["cloud-session", "cloud-chat-events", "cloud-chat-history", "cloud-side-chats", "cloud-script-steps", "cloud-asides", "cloud-aside", "cloud-sent-messages"]) queryClient.removeQueries({ queryKey: [key] });
 }
 
 /** The cached list lacks the session's oldest events. */
