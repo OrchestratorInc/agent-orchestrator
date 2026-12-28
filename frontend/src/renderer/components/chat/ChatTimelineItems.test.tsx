@@ -1269,16 +1269,18 @@ describe("MCP tool rows", () => {
 	it("keeps image bytes out of expanded MCP output and preserves accompanying text", () => {
 		const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 		const image = { type: "image", mimeType: "image/png", data };
+		const blocks = [
+			image,
+			{ ...image, data: `data:image/png;base64,${data}` },
+			{ type: "content", content: { ...image, text: "Legend" } },
+			{ type: "image", mimeType: "image/jpeg", bytes: 2048 },
+			...content("Summary"),
+		];
 		const { container } = render(
 			<ActivityRow activity={{
 				...base, id: "chart", status: "completed", summary: "Chart",
 				detail: {
-					content: [
-						image,
-						{ type: "content", content: { ...image, text: "Legend" } },
-						{ type: "image", mimeType: "image/jpeg", bytes: 2048 },
-						...content("Summary"),
-					],
+					content: blocks,
 					result: { content: [{ source: { media_type: "image/png", data } }], page: 2 },
 				},
 			}} />,
@@ -1289,8 +1291,11 @@ describe("MCP tool rows", () => {
 		expect(screen.getByText("image/jpeg (2 KB)")).toBeInTheDocument();
 		expect(container.querySelector('[data-tool-box="output"] pre')?.textContent).toBe("Legend\nSummary");
 		const images = screen.getAllByRole("img");
-		expect(images).toHaveLength(3);
-		for (const image of images) expect(image).toHaveAttribute("src", `data:image/png;base64,${data}`);
+		expect(images).toHaveLength(4);
+		for (const image of images) {
+			expect(image).toHaveAttribute("src", `data:image/png;base64,${data}`);
+			expect(image).toHaveAttribute("alt", "image/png (68 B)");
+		}
 		fireEvent.error(images[0]!);
 		expect(screen.getByText("image/png (68 B)")).toBeInTheDocument();
 		expect(container.textContent).not.toContain("iVBOR");
@@ -1326,6 +1331,7 @@ describe("MCP tool rows", () => {
 		const asset = { type: "image", data: { width: 1024, height: 768, caption: "sample" } };
 		const references = [
 			{ type: "image", data: "https://cdn.example.com/photo.jpg" },
+			{ type: "image", mimeType: "image/png", data: "/api/images/42?size=small" },
 			{ type: "image", mimeType: "image/png", data: "screenshots/chart.png" },
 		];
 		const structuredContent = { preview: { type: "image", mimeType: "image/png", data, source }, asset, references };

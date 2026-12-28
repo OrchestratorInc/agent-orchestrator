@@ -4642,40 +4642,45 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	);
 }
 
-function inlineToolImageData(data: unknown): data is string {
-	if (typeof data !== "string") return false;
-	if (/^(?!data:)[a-z][a-z0-9+.-]*:/i.test(data) || /^(?:\.{1,2}|~)[/\\]/.test(data)) return false;
-	return !/\.[a-z0-9]{1,10}(?:[?#].*)?$/i.test(data);
+function inlineToolImageData(raw: unknown, structured: boolean) {
+	if (typeof raw !== "string") return undefined;
+	const prefix = /^data:(image\/[a-z0-9.+-]{1,64});base64,/i.exec(raw);
+	const data = raw.slice(prefix?.[0].length ?? 0).replace(/\s/g, "");
+	const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+	const valid = /^[a-z0-9+/]+={0,2}$/i.test(data) && (padding ? data.length % 4 === 0 : data.length % 4 !== 1);
+	if (structured && !prefix && !valid) return undefined;
+	const bytes = data ? Math.max(0, Math.floor(data.length * 3 / 4) - padding) : undefined;
+	return { mime: prefix?.[1], data: valid ? data : undefined, bytes };
 }
 
 function splitToolImages(value: unknown) {
 	const images: { src?: string; mime?: string; bytes?: number }[] = [];
 
-	function withoutImages(block: unknown): unknown {
+	function withoutImages(block: unknown, structuredResult = false): unknown {
 		if (!block || typeof block !== "object") return block;
 		if (Array.isArray(block)) {
 			const count = images.length;
-			const items = block.map(withoutImages);
+			const items = block.map((item) => withoutImages(item, structuredResult));
 			if (images.length === count) return block;
 			const kept = items.filter((item) => item !== undefined);
 			return kept.length ? kept : undefined;
 		}
 		const record = block as Record<string, unknown>;
 		const source = record.source && typeof record.source === "object" ? record.source as Record<string, unknown> : undefined;
-		const imageSource = typeof source?.media_type === "string" && /^image\//i.test(source.media_type)
-			&& (inlineToolImageData(source.data) || (record.type === "image" && source.type === "base64" && source.data == null));
-		const imageBlock = record.type === "image" && (inlineToolImageData(record.data)
+		const hasImageMime = typeof source?.media_type === "string" && /^image\//i.test(source.media_type);
+		const sourceData = hasImageMime ? inlineToolImageData(source.data, structuredResult) : undefined;
+		const directData = record.type === "image" ? inlineToolImageData(record.data, structuredResult) : undefined;
+		const imageSource = hasImageMime && (sourceData !== undefined || (record.type === "image" && source.type === "base64" && source.data == null));
+		const imageBlock = record.type === "image" && (directData !== undefined
 			|| (record.data == null && (imageSource || typeof record.mimeType === "string" || typeof record.bytes === "number")));
 		let rest: Record<string, unknown> | undefined;
 		if (imageBlock || imageSource) {
-			const mimeType = imageSource ? source.media_type : record.mimeType;
+			const payload = directData ?? sourceData;
+			const mimeType = payload?.mime ?? (imageSource ? source.media_type : record.mimeType);
 			const mime = typeof mimeType === "string" && /^image\/[a-z0-9.+-]{1,64}$/i.test(mimeType) ? mimeType : undefined;
-			const raw = imageSource ? source.data : record.data;
-			const data = typeof raw === "string" ? raw : "";
-			const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
-			const bytes = imageBlock && typeof record.bytes === "number" ? record.bytes
-				: data ? Math.max(0, Math.floor(data.length * 3 / 4) - padding) : undefined;
-			const src = mime && data && !record.truncated && !(imageSource && source.truncated) ? `data:${mime};base64,${data}` : undefined;
+			const bytes = imageBlock && typeof record.bytes === "number" ? record.bytes : payload?.bytes;
+			const src = mime && payload?.data && !record.truncated && !(imageSource && source.truncated)
+				? `data:${mime};base64,${payload.data}` : undefined;
 			images.push({ src, mime, bytes });
 			rest = { ...record };
 			if (imageBlock) {
@@ -4690,7 +4695,7 @@ function splitToolImages(value: unknown) {
 		}
 		for (const [key, child] of Object.entries(rest ?? record)) {
 			if (!child || typeof child !== "object") continue;
-			const kept = withoutImages(child);
+			const kept = withoutImages(child, structuredResult || (key !== "content" && key !== "output"));
 			if (child === kept) continue;
 			rest ??= { ...record };
 			if (kept === undefined) delete rest[key];
