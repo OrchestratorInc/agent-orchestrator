@@ -2943,12 +2943,13 @@ paths:
         started holds (every cookie, and the localStorage of the sites it showed
         and the sign-ins filled) replaces the caller's browser sign-ins, every
         few minutes and when the session stops, so the next session starts
-        signed in. That includes what people the session is shared with sign in
-        to. The response lists the caller's live sessions in the project, whose
-        workers learn the change when told to refresh. With a version, the
-        change applies only while the setting is still at that version; one
-        that a later change or a clear moved past answers 409 keep_changed. A
-        control plane that predates keeping answers 404.
+        signed in. Once anyone else opens a session's browser, nothing it holds
+        is saved from then on. Sign-ins kept this way are deleted 30 days after
+        they were last saved. The response lists the caller's live sessions in
+        the project, whose workers learn the change when told to refresh. With a
+        version, the change applies only while the setting is still at that
+        version; one that a later change or a clear moved past answers 409
+        keep_changed. A control plane that predates keeping answers 404.
       requestBody:
         required: true
         content:

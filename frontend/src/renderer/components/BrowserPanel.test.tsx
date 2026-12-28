@@ -932,7 +932,8 @@ describe("BrowserPanel", () => {
 		await openBrowserControls();
 		await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Keep sign-ins from sessions" }));
 		const confirm = await screen.findByRole("dialog", { name: "Keep sign-ins from Cloud sessions?" });
-		expect(within(confirm).getByText(/What they sign in to is kept as yours/)).toBeInTheDocument();
+		expect(within(confirm).getByText(/deleted from Cloud 30 days after they were last saved/)).toBeInTheDocument();
+		expect(within(confirm).getByText(/If someone else opens a session.s browser, nothing in that browser is saved/)).toBeInTheDocument();
 		expect(keep).not.toHaveBeenCalled();
 		await userEvent.click(within(confirm).getByRole("button", { name: "Keep sign-ins" }));
 		await waitFor(() => expect(keep).toHaveBeenCalledWith({ orgId: "org-1", projectId: "ws-1", keep: true }));
