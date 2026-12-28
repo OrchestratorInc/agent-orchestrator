@@ -16,7 +16,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -56,8 +55,10 @@ var (
 const transferStaleAfter = 7 * 24 * time.Hour
 
 var (
-	transferIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$`)
-	commitSHAPattern  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	// sessionFilePattern admits every session ID, which starts with its project's ID, and no path.
+	sessionFilePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	transferIDPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$`)
+	commitSHAPattern   = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 type sessionTransferStore interface {
@@ -200,18 +201,28 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if rec.Kind != domain.KindOrchestrator && m.isDefaultBranch(ctx, project, branch) {
 		return domain.SessionTransfer{}, ErrTransferDefaultBranch
 	}
-	if !stopTurn && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
-		return domain.SessionTransfer{}, ErrTransferAgentBusy
+	if !stopTurn {
+		if busy, err := m.midTurnForMove(ctx, rec); err != nil {
+			return domain.SessionTransfer{}, err
+		} else if busy {
+			return domain.SessionTransfer{}, ErrTransferAgentBusy
+		}
 	}
 	if err := store.RecordPendingTransfer(ctx, id, domain.SessionMovedTo{TransferID: transferID, HostID: dest.HostID, Label: dest.Label, ProjectID: dest.ProjectID}, m.clock()); err != nil {
 		return domain.SessionTransfer{}, err
 	}
+	reopen := func() {}
+	stopped := false
 	defer func() {
 		if err == nil {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
+		if !stopped {
+			defer m.returnMovedQueue(id)
+			defer reopen()
+		}
 		if retrying {
 			err = errors.Join(ErrTransferUnconfirmed, err)
 			return
@@ -222,8 +233,18 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 			err = errors.Errorf("%w: %v", ErrTransferPending, err)
 		}
 	}()
+	hold, err := m.holdChatForMove(ctx, rec, transferID, stopTurn)
+	if err != nil {
+		return domain.SessionTransfer{}, err
+	}
+	reopen = hold
 	if _, err := m.exitAgent(ctx, id, stopTurn, true); err != nil && !errors.Is(err, ErrAgentExited) {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: stop agent: %w", id, err)
+	}
+	stopped = true
+	queue, err := m.readMovedQueue(id)
+	if err != nil {
+		return domain.SessionTransfer{}, errors.Errorf("transfer %s: queued messages: %w", id, err)
 	}
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -309,6 +330,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		RequestedOutput:  rec.RequestedOutput,
 		BrowserTemporary: rec.BrowserTemporary,
 	}
+	t.QueuedMessages, t.OtherAgentMessages = queue.splitSendable()
 	if err := writeFileAtomic(filepath.Join(dir, "payload.json"), t); err != nil {
 		return domain.SessionTransfer{}, err
 	}
@@ -329,6 +351,7 @@ func (m *Manager) CancelTransfer(ctx context.Context, id domain.SessionID, trans
 	if err != nil {
 		return err
 	}
+	defer m.returnMovedQueue(id)
 	defer unlock()
 	if _, err := store.CancelPendingTransfer(ctx, id, transferID); err != nil {
 		return err
@@ -393,8 +416,8 @@ func transferable(rec domain.SessionRecord, project domain.ProjectRecord) error 
 		return errors.Errorf("%w: only workers and orchestrators can move", ErrTransferUnsupported)
 	case rec.ProjectID == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo:
 		return errors.Errorf("%w: only single-repository projects can move", ErrTransferUnsupported)
-	case box.Root(rec.Metadata.WorkspacePath) != "":
-		return errors.Errorf("%w: a session walled off from this computer's files cannot move", ErrTransferUnsupported)
+	case ports.InRemovedCloudSandbox(rec.Metadata.WorkspacePath):
+		return errors.Errorf("%w: %w", ErrTransferUnsupported, ports.ErrCloudSandboxRemoved)
 	case rec.Metadata.Branch == "" || rec.Metadata.WorkspacePath == "":
 		return errors.Errorf("%w: the session has no worktree branch", ErrTransferUnsupported)
 	}
@@ -529,7 +552,7 @@ func (m *Manager) receiptPath(transferID string) string {
 
 // ConfirmReceive records launch and each follow-up separately under the receive lock.
 func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, rec domain.SessionRecord, effects []ReceiveEffect) (bool, []string, error) {
-	if t.Native == nil && len(effects) == 0 {
+	if t.Native == nil && len(effects) == 0 && len(t.QueuedMessages) == 0 {
 		return false, nil, nil
 	}
 	unlock, err := m.lockTransfer(ctx, "receive "+t.TransferID)
@@ -597,6 +620,49 @@ func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, 
 			if err := writeFileAtomic(path, receipt); err != nil {
 				return false, nil, err
 			}
+		}
+	}
+	for i, message := range t.QueuedMessages {
+		key := fmt.Sprintf("queued:%d", i)
+		warning, done := receipt.Completed[key]
+		if !done {
+			current, err := m.getRecord(ctx, rec.ID)
+			if err != nil {
+				return false, nil, err
+			}
+			terminal := domain.NormalizeSessionMode(current.Mode) != domain.SessionModeChat
+			sendKey := fmt.Sprintf("transfer:%s:%s", t.TransferID, key)
+			// The chat may have taken it before the session became a terminal.
+			if chat, ok := m.chat.(ChatMover); ok && terminal {
+				taken, err := chat.HasChatMessage(ctx, rec.ID, sendKey)
+				if err != nil {
+					return false, nil, err
+				}
+				if taken {
+					receipt.Completed[key] = ""
+					continue
+				}
+			}
+			// A terminal cannot tell a repeated message apart, so an unsure send is reported, not repeated.
+			if terminal {
+				receipt.Completed[key] = fmt.Sprintf("Check that the queued message %q arrived; the move was interrupted while sending it.", message.Text)
+				if err := writeFileAtomic(path, receipt); err != nil {
+					return false, nil, err
+				}
+			}
+			if err := m.send(ctx, rec.ID, message.Text, sendKey, movedMessageOptions(message)); err != nil {
+				if ctx.Err() != nil {
+					return false, nil, ctx.Err()
+				}
+				warning = fmt.Sprintf("Could not deliver the queued message %q: %v", message.Text, err)
+			}
+			receipt.Completed[key] = warning
+			if err := writeFileAtomic(path, receipt); err != nil {
+				return false, nil, err
+			}
+		}
+		if warning != "" {
+			warnings = append(warnings, warning)
 		}
 	}
 	return receipt.Resumed, warnings, nil
@@ -916,7 +982,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 			}
 		}
 	}
-	if t.Native != nil || len(t.PullRequests) > 0 {
+	if t.Native != nil || len(t.PullRequests) > 0 || len(t.QueuedMessages) > 0 {
 		path := m.receiptPath(t.TransferID)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return domain.SessionRecord{}, err
@@ -1107,6 +1173,7 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
+	m.returnMovedQueue(id)
 	if dest.Resumed && rec.Harness == domain.HarnessClaudeCode {
 		if err := removeMovedConversation(dir); err != nil {
 			m.logger.Warn("transfer: kept the source conversation", "sessionID", id, "error", err)

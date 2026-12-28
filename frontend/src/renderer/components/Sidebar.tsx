@@ -1,9 +1,11 @@
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
+import { IS_DEV } from "../lib/is-dev";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
+import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -18,11 +20,11 @@ import {
 	type DragEndEvent,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import {
 	Archive,
 	ArrowRightLeft,
 	CalendarClock,
+	WandSparkles,
 	ChevronRight,
 	Copy,
 	LayoutGrid,
@@ -41,6 +43,7 @@ import {
 	Smartphone,
 	Trash2,
 	TriangleAlert,
+	User,
 	ArrowLeft,
 	Monitor,
 	MessagesSquare,
@@ -152,7 +155,7 @@ import { BuildInfoTooltip } from "./BuildInfoTooltip";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { menuFocusReturnTarget } from "./ui/menu-focus";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger, openOnKeyboardFocusOnly } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
 import { ProjectIcon } from "./ProjectIcon";
@@ -180,7 +183,6 @@ import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
 import { applyOrder, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { AccountAvatar, CloudAccountMenuHeader, useCloudAccountUser } from "./CloudAccount";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
@@ -202,6 +204,10 @@ import { labelForHost } from "../lib/host-clients";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { liftSidebarSession } from "../lib/reference-drag";
+import { focusShownSessionPane } from "../lib/session-pane-target";
+import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
+import { prefetchWrapped } from "./wrapped/prefetch";
+import { hideDropLine, showDropLine } from "@aoagents/product-ui";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -328,25 +334,9 @@ function usePostDragClickGuard() {
 
 type SortableRow = ReturnType<typeof useSortable>;
 
-const STATIC_SORTABLE_STYLE: CSSProperties = {
-	transition: "transform var(--duration-moderate) var(--ease-out)",
-};
 const SESSION_LIST_MEASURING = {
 	droppable: { strategy: MeasuringStrategy.BeforeDragging },
 };
-
-/** Session sorting stays vertical and never inherits dnd-kit's scale correction. */
-function sortableRowStyle({ transform, transition, isDragging, dropTransitionDisabled }: Pick<SortableRow, "transform" | "transition" | "isDragging"> & { dropTransitionDisabled?: boolean }): CSSProperties {
-	if (!transform && !isDragging && !dropTransitionDisabled && !transition) {
-		return STATIC_SORTABLE_STYLE;
-	}
-	return {
-		transform: transform ? CSS.Transform.toString({ ...transform, x: 0, scaleX: 1, scaleY: 1 }) : undefined,
-		// The active row must clear its drag transform immediately on drop; its
-		// siblings retain dnd-kit's smooth displacement while the pointer moves.
-		transition: isDragging || dropTransitionDisabled ? "none" : (transition ?? "transform var(--duration-moderate) var(--ease-out)"),
-	};
-}
 
 // Session drags use their owning list as the visual boundary.
 const restrictToListBounds: Modifier = ({ activeNodeRect, containerNodeRect, transform }) => {
@@ -531,6 +521,22 @@ function readExpandedProjectIds(): ReadonlySet<string> {
 	}
 }
 
+const collapsedRemoteProjectsStorageKey = "ao.sidebar.collapsed-remote-projects";
+
+function readCollapsedRemoteProjects(): ReadonlySet<string> {
+	if (typeof window === "undefined" || !window.localStorage) return new Set();
+	try {
+		const value: unknown = JSON.parse(window.localStorage.getItem(collapsedRemoteProjectsStorageKey) ?? "null");
+		return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
+	} catch {
+		return new Set();
+	}
+}
+
+function writeCollapsedRemoteProjects(keys: ReadonlySet<string>) {
+	window.localStorage?.setItem(collapsedRemoteProjectsStorageKey, JSON.stringify([...keys]));
+}
+
 const sectionsStorageKey = "ao.sidebar.sections";
 type SidebarSection = "projects" | "scratchpad";
 
@@ -601,6 +607,7 @@ function useSelection() {
 	const goHome = useCallback(() => void navigate({ to: "/" }), [navigate]);
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
+	const goWrapped = useCallback(() => void navigate({ to: "/wrapped" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
@@ -629,6 +636,7 @@ function useSelection() {
 		isHome: pathname === "/",
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
+		isWrapped: pathname === "/wrapped",
 		isThreads: pathname === "/threads",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
@@ -639,6 +647,7 @@ function useSelection() {
 		goHome,
 		goAutomations,
 		goArtifacts,
+		goWrapped,
 		goThreads,
 		goUsage,
 		goStandaloneBoard,
@@ -649,7 +658,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goWrapped, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -721,7 +730,7 @@ type SessionRowMutations = {
 	pinSession: (session: WorkspaceSession) => void;
 	unpinSession: (session: WorkspaceSession) => void;
 	terminateSession: (session: WorkspaceSession & { deleteArtifacts?: boolean }, onKilled?: (session: WorkspaceSession) => void) => void;
-	killingSessionId: string | null;
+	killingSessionKey: string | null;
 };
 
 const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
@@ -806,7 +815,7 @@ export const Sidebar = memo(function Sidebar({
 	// Disclosure state is persisted as the IDs of projects that were expanded.
 	// An empty/missing store intentionally means all projects start collapsed.
 	const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => readExpandedProjectIds());
-	const [collapsedRemoteProjects, setCollapsedRemoteProjects] = useState<ReadonlySet<string>>(() => new Set());
+	const [collapsedRemoteProjects, setCollapsedRemoteProjects] = useState<ReadonlySet<string>>(readCollapsedRemoteProjects);
 	// Remote rows get handlers with a permanent identity, so a row redraws only
 	// when its own project, host label or slice of the route changes. Built
 	// inline, they made every remote row and its sessions redraw on each sidebar
@@ -818,13 +827,16 @@ export const Sidebar = memo(function Sidebar({
 	const toggleRemoteProject = useCallback((projectKey: string) => setCollapsedRemoteProjects((previous) => {
 		const next = new Set(previous);
 		next.has(projectKey) ? next.delete(projectKey) : next.add(projectKey);
+		writeCollapsedRemoteProjects(next);
 		return next;
 	}), []);
+	const remoteAvatars = useProjectAvatars(remoteWorkspaces);
 	const renderRemoteProject = useCallback((host: RemoteHost, workspace: WorkspaceSummary) => (
 		<RemoteProjectItem
 			key={sessionUiKey(workspace.id, host.hostId)}
 			hostId={host.hostId}
 			hostLabel={host.label}
+			avatarUrl={remoteAvatars.get(projectAvatarKey(workspace))}
 			workspace={workspace}
 			selection={selection}
 			expanded={!collapsedRemoteProjects.has(sessionUiKey(workspace.id, host.hostId))}
@@ -835,7 +847,7 @@ export const Sidebar = memo(function Sidebar({
 			onRemoveProject={removeRemoteProject}
 			onToggle={toggleRemoteProject}
 		/>
-	), [collapsedRemoteProjects, configureRemoteProject, openRemoteOrchestrator, openRemoteProject, remoteNavigate, removeRemoteProject, selection, toggleRemoteProject]);
+	), [collapsedRemoteProjects, configureRemoteProject, openRemoteOrchestrator, openRemoteProject, remoteAvatars, remoteNavigate, removeRemoteProject, selection, toggleRemoteProject]);
 	const [dismissedInitialActiveProjectIds, setDismissedInitialActiveProjectIds] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
@@ -895,6 +907,28 @@ export const Sidebar = memo(function Sidebar({
 	const noteOrchestratorButtonOpen = useLatestCallback((sessionId: string) => {
 		orchestratorButtonSessionId.current = sessionId;
 	});
+	// A remote project keeps its own collapse state. Open it for a worker row;
+	// an orchestrator has no row, so its project stays as the user left it.
+	const openActiveRemoteProject = useLatestCallback(() => {
+		const remoteHostId = selection.activeRemoteHostId;
+		const remoteProjectId = selection.activeRemoteProjectId;
+		if (!remoteHostId || !remoteProjectId) return true;
+		const remoteSession = remoteWorkspaces
+			.find((workspace) => workspace.hostId === remoteHostId && workspace.id === remoteProjectId)
+			?.sessions.find((session) => session.id === selection.activeRemoteSessionId);
+		if (!remoteSession) return false;
+		if (isOrchestratorSession(remoteSession)) return true;
+		const remoteKey = sessionUiKey(remoteProjectId, remoteHostId);
+		setCollapsedRemoteProjects((prev) => {
+			if (!prev.has(remoteKey)) return prev;
+			const next = new Set(prev);
+			next.delete(remoteKey);
+			writeCollapsedRemoteProjects(next);
+			return next;
+		});
+		return true;
+	});
+	const pendingRemoteReveal = useRef<string | null>(null);
 	useEffect(() => {
 		const openedFromOrchestratorButton = orchestratorButtonSessionId.current === activeSessionKey;
 		orchestratorButtonSessionId.current = null;
@@ -908,24 +942,7 @@ export const Sidebar = memo(function Sidebar({
 				return next;
 			});
 		}
-		// A remote project keeps its own collapse state. Open it for a worker row;
-		// an orchestrator has no row, so its project stays as the user left it.
-		const remoteHostId = selection.activeRemoteHostId;
-		const remoteProjectId = selection.activeRemoteProjectId;
-		const remoteSession = remoteHostId && remoteProjectId
-			? remoteWorkspaces
-				.find((workspace) => workspace.hostId === remoteHostId && workspace.id === remoteProjectId)
-				?.sessions.find((session) => session.id === selection.activeRemoteSessionId)
-			: undefined;
-		if (remoteHostId && remoteProjectId && remoteSession && !isOrchestratorSession(remoteSession)) {
-			const remoteKey = sessionUiKey(remoteProjectId, remoteHostId);
-			setCollapsedRemoteProjects((prev) => {
-				if (!prev.has(remoteKey)) return prev;
-				const next = new Set(prev);
-				next.delete(remoteKey);
-				return next;
-			});
-		}
+		pendingRemoteReveal.current = openActiveRemoteProject() ? null : activeSessionKey;
 		let frame = 0;
 		let attempts = 0;
 		const reveal = () => {
@@ -952,6 +969,10 @@ export const Sidebar = memo(function Sidebar({
 		return () => cancelAnimationFrame(frame);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [activeSessionKey]);
+	useEffect(() => {
+		if (!pendingRemoteReveal.current || pendingRemoteReveal.current !== activeSessionKey) return;
+		if (openActiveRemoteProject()) pendingRemoteReveal.current = null;
+	}, [activeSessionKey, openActiveRemoteProject, remoteWorkspaces]);
 
 	// agent-orchestrator's sidebar resize: drag the right edge (200-420px,
 	// persisted), double-click to reset to 240px. Drives --ao-sidebar-w on :root,
@@ -1043,18 +1064,16 @@ export const Sidebar = memo(function Sidebar({
 		[projectWorkspaces],
 	);
 	const projectDragClickGuard = usePostDragClickGuard();
-	// Keep active drag state, dragged element, row geometry cache, and drop-line
-	// in refs so dragstart/dragover/dragend cause zero React re-renders of Sidebar.
+	// Keep active drag state, dragged element and row geometry cache in refs so
+	// dragstart/dragover/dragend cause zero React re-renders of Sidebar.
 	const draggingProjectIdRef = useRef<string | null>(null);
 	const draggingProjectRowRef = useRef<HTMLElement | null>(null);
 	const projectDropTargetRef = useRef<{ overId: string; placement: ProjectDropPlacement } | null>(null);
 	const projectMenuRef = useRef<HTMLUListElement | null>(null);
-	const dropLineRef = useRef<HTMLDivElement | null>(null);
-	const dropLineVisibleRef = useRef(false);
 	const projectDragGeometryRef = useRef<{
 		scroller: Element | null;
 		startScrollTop: number;
-		rows: Array<{ id: string; top: number; height: number; offsetTop: number; offsetHeight: number }>;
+		rows: Array<{ id: string; top: number; height: number }>;
 	} | null>(null);
 	const projectDragObserverRef = useRef<ResizeObserver | null>(null);
 
@@ -1070,8 +1089,6 @@ export const Sidebar = memo(function Sidebar({
 					id: el.dataset.projectId ?? "",
 					top: rect.top,
 					height: rect.height,
-					offsetTop: el.offsetTop,
-					offsetHeight: el.offsetHeight,
 				};
 			}),
 		};
@@ -1080,11 +1097,9 @@ export const Sidebar = memo(function Sidebar({
 	}, []);
 
 	const clearProjectDropIndicator = useCallback(() => {
+		if (!projectDropTargetRef.current) return;
 		projectDropTargetRef.current = null;
-		if (!dropLineVisibleRef.current) return;
-		dropLineVisibleRef.current = false;
-		const el = dropLineRef.current;
-		if (el) el.style.opacity = "0";
+		hideDropLine();
 	}, []);
 
 	const handleProjectDragStart = useCallback((event: ReactDragEvent<HTMLElement>, projectId: string) => {
@@ -1185,38 +1200,7 @@ export const Sidebar = memo(function Sidebar({
 		const target = projectDropTargetRef.current;
 		if (target?.overId === overId && target.placement === placement) return;
 		projectDropTargetRef.current = { overId, placement };
-		let top: number;
-		if (cache && cachedIdx >= 0 && cache.rows.length > 0) {
-			const rows = cache.rows;
-			const insertAt = placement === "before" ? cachedIdx : cachedIdx + 1;
-			const last = rows[rows.length - 1];
-			top =
-				insertAt <= 0
-					? rows[0].offsetTop
-					: insertAt >= rows.length
-						? last.offsetTop + last.offsetHeight
-						: (rows[insertAt - 1].offsetTop + rows[insertAt - 1].offsetHeight + rows[insertAt].offsetTop) / 2;
-		} else {
-			const row = event.currentTarget;
-			const rows = row.parentElement
-				? Array.from(row.parentElement.querySelectorAll<HTMLElement>(":scope > [data-project-drop-target]"))
-				: [row];
-			const index = rows.indexOf(row);
-			const insertAt = placement === "before" ? index : index + 1;
-			const last = rows[rows.length - 1];
-			top =
-				insertAt <= 0
-					? rows[0].offsetTop
-					: insertAt >= rows.length
-						? last.offsetTop + last.offsetHeight
-						: (rows[insertAt - 1].offsetTop + rows[insertAt - 1].offsetHeight + rows[insertAt].offsetTop) / 2;
-		}
-		dropLineVisibleRef.current = true;
-		const el = dropLineRef.current;
-		if (el) {
-			el.style.transform = `translate3d(0, ${top}px, 0)`;
-			el.style.opacity = "1";
-		}
+		showDropLine(event.currentTarget, placement);
 	}, [captureProjectDragGeometry, clearProjectDropIndicator, projectIds]);
 
 	const handleProjectDrop = useCallback((event: ReactDragEvent<HTMLElement>) => {
@@ -1255,7 +1239,7 @@ export const Sidebar = memo(function Sidebar({
 			pendingOnKilledRef.current?.(killed);
 		},
 	});
-	const killingSessionId = isTerminating ? (terminatingSession?.id ?? null) : null;
+	const killingSessionKey = isTerminating && terminatingSession ? sessionUiKey(terminatingSession.id, terminatingSession.hostId) : null;
 	const sessionRowMutations = useMemo<SessionRowMutations>(
 		() => ({
 			pinSession: pinSessionMutate,
@@ -1264,9 +1248,9 @@ export const Sidebar = memo(function Sidebar({
 				pendingOnKilledRef.current = onKilled;
 				terminateSessionMutate(target);
 			},
-			killingSessionId,
+			killingSessionKey,
 		}),
-		[killingSessionId, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
+		[killingSessionKey, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
 	);
 
 	return (
@@ -1374,6 +1358,18 @@ export const Sidebar = memo(function Sidebar({
 							trailing={artifactTotal > 0 ? String(artifactTotal) : undefined}
 						/>
 					</SidebarMenuItem>
+					{IS_DEV ? (
+						<SidebarMenuItem onFocus={prefetchWrapped} onPointerDown={prefetchWrapped} onPointerEnter={prefetchWrapped}>
+							<SidebarTopNavRow
+								active={selection.isWrapped}
+								icon={<WandSparkles aria-hidden="true" />}
+								label="Wrapped"
+								onClick={selection.goWrapped}
+								tooltip="Wrapped"
+								trailing="2026"
+							/>
+						</SidebarMenuItem>
+					) : null}
 					{/* The comment threads the person is in, once the control plane has the view. */}
 					{threads.supported ? (
 						<SidebarMenuItem>
@@ -1491,13 +1487,6 @@ export const Sidebar = memo(function Sidebar({
 											onRetry={onRetryRemoteHosts}
 										/>
 										{isIconRail && <CreateProjectListItem />}
-										<div
-											ref={dropLineRef}
-											aria-hidden="true"
-											data-project-drop-line=""
-											className="pointer-events-none absolute inset-x-0 top-0 z-[70] h-px rounded-full bg-foreground transition-opacity duration-fast will-change-transform"
-											style={{ opacity: 0 }}
-										/>
 									</SidebarMenu>
 								</SidebarSectionScroller>
 								{!isIconRail && hiddenProjectCount > 0 ? (
@@ -1637,7 +1626,7 @@ export const Sidebar = memo(function Sidebar({
 						</Tooltip>
 						{railBell}
 						<Tooltip>
-							<TooltipTrigger asChild>
+							<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
 								<Pressable
 									data-telemetry-id="sidebar.settings"
 									aria-label={t("shell.settings")}
@@ -2689,6 +2678,7 @@ const noProjectDrag = () => undefined;
 type RemoteProjectItemProps = {
 	hostId: string;
 	hostLabel: string;
+	avatarUrl?: string;
 	workspace: WorkspaceSummary;
 	selection: Selection;
 	expanded: boolean;
@@ -2704,6 +2694,7 @@ type RemoteProjectItemProps = {
 const RemoteProjectItem = memo(function RemoteProjectItem({
 	hostId,
 	hostLabel,
+	avatarUrl,
 	workspace,
 	selection,
 	expanded,
@@ -2733,6 +2724,7 @@ const RemoteProjectItem = memo(function RemoteProjectItem({
 	return <ProjectItem
 		workspace={workspace}
 		hostLabel={hostLabel}
+		avatarUrl={avatarUrl}
 		expanded={expanded}
 		selection={scopedSelection}
 		consumeDragClick={noDragClick}
@@ -3004,7 +2996,6 @@ const SortableSessionRow = memo(function SortableSessionRow({
 	tree = false,
 	stack,
 	isListDraggingRef,
-	dropTransitionDisabled,
 	cloud,
 	onKilled,
 	onOpen,
@@ -3017,11 +3008,10 @@ const SortableSessionRow = memo(function SortableSessionRow({
 	tree?: boolean;
 	stack?: SidebarStackPlacement;
 	isListDraggingRef: React.RefObject<boolean>;
-	dropTransitionDisabled: boolean;
 	onKilled?: (session: WorkspaceSession) => void;
 	onOpen: (sessionId: string) => void;
 }) {
-	const { isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
+	const { isDragging, listeners, setActivatorNodeRef, setNodeRef } = useSortable({
 		id: session.id,
 	});
 	// Keep sensor listeners behind a ref so the dragHandle object passed to the
@@ -3048,10 +3038,9 @@ const SortableSessionRow = memo(function SortableSessionRow({
 	);
 	return (
 		<SidebarMenuSubItem
-			className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", isDragging && "z-chrome cursor-grabbing opacity-60")}
+			className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", isDragging && "opacity-60")}
 			data-dragging={isDragging ? "true" : undefined}
 			ref={setNodeRef}
-			style={sortableRowStyle({ transform, transition, isDragging, dropTransitionDisabled })}
 		>
 			<SessionRow
 				session={session}
@@ -3139,7 +3128,6 @@ function SessionReorderList({
 	const dragClickGuard = usePostDragClickGuard();
 	const listRef = useRef<HTMLUListElement | null>(null);
 	const listDraggingRef = useRef(false);
-	const [dropTransitionDisabledId, setDropTransitionDisabledId] = useState<string | null>(null);
 
 	const endListDrag = useCallback(() => {
 		if (!listDraggingRef.current) return;
@@ -3156,37 +3144,22 @@ function SessionReorderList({
 		if (listRef.current) listRef.current.dataset.listDragging = "true";
 	}, []);
 
-	const onDragEnd = useCallback(({ active, over }: DragEndEvent) => {
-		const sessionId = String(active.id);
-		dragClickGuard.markDragEnded(sessionId);
-		endListDrag();
+	// No drop across the pin boundary; reorderById ignores ids from another list.
+	const dropOrder = useCallback<SortableDropOrder>((active, over) => {
 		const pinnedById = (id: string) => {
 			const session = sessions.find((candidate) => candidate.id === id);
 			return session ? isPinnedWorker(session) : false;
 		};
-		// Pins lead their group, so a drop across the pin boundary would land and
-		// then jump back. Treat it as a cancel and let the row glide home.
-		if (!over || pinnedById(sessionId) !== pinnedById(String(over.id))) {
-			setDropTransitionDisabledId(null);
-			return;
-		}
-		// reorderById rejects any id that is not in THIS list, so a stray
-		// cross-list drop leaves both lists' orders untouched.
-		const next = reorderById(sessionIds, sessionId, String(over.id), stackPlacement);
-		// Commit the destination DOM order before dnd-kit removes its live transform.
-		// Otherwise the row briefly snaps back to its derived (usually top) position
-		// for a frame before the persisted order moves it to the destination.
-		flushSync(() => {
-			onReorder(next);
-			setDropTransitionDisabledId(sessionId);
-		});
-		requestAnimationFrame(() => setDropTransitionDisabledId(null));
-	}, [dragClickGuard, endListDrag, onReorder, sessionIds, sessions, stackPlacement]);
+		if (pinnedById(String(active.id)) !== pinnedById(String(over.id))) return null;
+		return { ids: sessionIds, next: reorderById(sessionIds, String(active.id), String(over.id), stackPlacement) };
+	}, [sessionIds, sessions, stackPlacement]);
 
-	const onDragCancel = useCallback(() => {
+	const onDragEnd = useCallback(({ active, over }: DragEndEvent) => {
+		dragClickGuard.markDragEnded(String(active.id));
 		endListDrag();
-		setDropTransitionDisabledId(null);
-	}, [endListDrag]);
+		const plan = over ? dropOrder(active, over) : null;
+		if (plan) flushSync(() => onReorder(plan.next));
+	}, [dragClickGuard, dropOrder, endListDrag, onReorder]);
 
 	return (
 		<DndContext
@@ -3195,10 +3168,11 @@ function SessionReorderList({
 			modifiers={[restrictToListBounds]}
 			id={dndId}
 			onDragStart={onDragStart}
-			onDragCancel={onDragCancel}
+			onDragCancel={endListDrag}
 			onDragEnd={onDragEnd}
 			sensors={sensors}
 		>
+			<SortableDropLine order={dropOrder} />
 			<SortableContext items={sessionIds} strategy={verticalListSortingStrategy}>
 				<SidebarMenuSub ref={listRef} className={className} data-testid={testId}>
 					{sessions.map((session) => (
@@ -3212,7 +3186,6 @@ function SessionReorderList({
 							tree={tree}
 							stack={stackPlacement?.get(session.id)}
 							isListDraggingRef={listDraggingRef}
-							dropTransitionDisabled={dropTransitionDisabledId === session.id}
 							onKilled={onKilled}
 							onOpen={onOpen}
 						/>
@@ -3327,10 +3300,8 @@ const SessionRow = memo(function SessionRow({
 	}, [active]);
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	// A remote chat prefetches its page too; only a local agent can be woken from here.
 	const canPreload = !session.cloud && !active && !isDragging;
-	const canPrefetchChat = session.mode === "chat" && canPreload;
-	const canPrefetch = canPrefetchChat && !session.hostId;
+	const canPrefetch = session.mode === "chat" && canPreload;
 	useEffect(() => () => clearTimeout(hoverTimerRef.current), [canPrefetch]);
 	const resumeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	useEffect(() => () => clearTimeout(resumeTimerRef.current), [canPrefetch]);
@@ -3350,7 +3321,7 @@ const SessionRow = memo(function SessionRow({
 	const prefetchConversation = () => {
 		if (!canPreload || isListDraggingRef?.current || (!session.hostId && !hasTrustedApiBaseUrl())) return;
 		prefetchSessionCard(queryClient, session);
-		if (!canPrefetchChat) return;
+		if (!canPrefetch) return;
 		const cached = queryClient.getQueryState(conversationQueryKey(session.id, session.hostId));
 		if (cached?.data !== undefined) {
 			if (session.hostId) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
@@ -3369,12 +3340,12 @@ const SessionRow = memo(function SessionRow({
 	// A stopped agent takes seconds to come back. Start it while the pointer rests
 	// on the row so the chat is ready when it opens; opening joins this request.
 	const warmUpAgent = () => {
-		if (!canPrefetch || isListDraggingRef?.current || session.needsResume || !hasTrustedApiBaseUrl() || !canResumeAgent(session)) return;
-		void resumeAgentOnOpen(session.id)
+		if (!canPrefetch || isListDraggingRef?.current || session.needsResume || (!session.hostId && !hasTrustedApiBaseUrl()) || !canResumeAgent(session)) return;
+		void resumeAgentOnOpen(session.id, session.hostId)
 			.catch(() => {})
 			.finally(() => {
 				void refreshWorkspaces();
-				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id) });
+				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, session.hostId) });
 			});
 	};
 	// A session shared from another organization is the sharer's to name.
@@ -3398,7 +3369,7 @@ const SessionRow = memo(function SessionRow({
 					indent?.rename ?? (tree ? "pl-0.5" : "pl-1.5"),
 					active && "text-foreground",
 				)}
-				data-session-row=""
+				data-session-row={sessionUiKey(session.id, session.hostId)}
 			>
 				<NavRowHighlight active={active} />
 				<SessionStatusDot indicator={indicator} session={session} />
@@ -3441,7 +3412,7 @@ const SessionRow = memo(function SessionRow({
 				"hover:text-foreground",
 				active && "text-foreground",
 			)}
-			data-session-row=""
+			data-session-row={sessionUiKey(session.id, session.hostId)}
 			data-dragging={isDragging ? "true" : undefined}
 			data-preview-open={preview.open ? "" : undefined}
 			ref={preview.rowRef}
@@ -3518,6 +3489,7 @@ const SessionRow = memo(function SessionRow({
 							suppressTouchOpenRef.current = false;
 							return;
 						}
+						if (focusShownSessionPane(session)) return;
 						if (!active) markNavRowPending((pendingRowRef.current = event.currentTarget.closest<HTMLElement>("[data-session-row]")));
 						onOpen();
 					}}
@@ -3685,7 +3657,7 @@ const SessionActions = memo(function SessionActions({
 }) {
 	const { t } = useTranslation();
 	const mutations = useContext(SessionRowMutationsContext);
-	const isKilling = mutations?.killingSessionId === session.id;
+	const isKilling = mutations?.killingSessionKey === sessionUiKey(session.id, session.hostId);
 
 	// The row used to archive on the bare click while the session page asked
 	// first; both surfaces now open the same confirm before anything moves.
@@ -3923,7 +3895,7 @@ function FooterAccountRow({
 			{notifications}
 			{configured ? (
 				<Tooltip>
-					<TooltipTrigger asChild>
+					<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
 						<Button
 							data-telemetry-id="sidebar.settings"
 							aria-label={t("shell.settings")}
@@ -4024,13 +3996,35 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 
 /**
  * The signed-in account's menu; shared by the footer row and the icon rail.
- * The header (picture, first name, plan) opens the Profile page.
+ * The header carries the full name, email and plan, which the one-line footer
+ * row leaves out so nothing there has to truncate.
  */
 function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; onSignOut: () => void }) {
 	const { t } = useTranslation();
+	const { session } = useCloudSession();
+	// The plan badge is self-serve billing only; a contract org has no plan to show.
+	const billing = useCloudBilling();
+	const plan = billing.offering.selfServeBilling ? paidPlanBadge(billing.data) : null;
+	const name = accountName(session?.user);
+	const email = session?.user.email;
 	return (
 		<DropdownMenuContent side={side} align={side === "top" ? "start" : "end"} sideOffset={8} collisionPadding={8} className="w-56">
-			<CloudAccountMenuHeader />
+			<div className="flex items-center gap-2.5 px-2 py-1.5">
+				<AccountAvatar size="lg" user={session?.user} />
+				<div className="flex min-w-0 flex-1 flex-col leading-tight">
+					<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+						<span className="break-words">{name}</span>
+						{plan ? (
+							<span className="shrink-0 rounded-full bg-status-working px-1.5 text-caption font-medium leading-4 text-white">
+								{plan}
+							</span>
+						) : null}
+					</span>
+					{email && email !== name ? (
+						<span className="break-all text-caption text-muted-foreground">{email}</span>
+					) : null}
+				</div>
+			</div>
 			<DropdownMenuSeparator />
 			<DropdownMenuItem onSelect={onSignOut} variant="destructive">
 				<LogOut aria-hidden="true" />
@@ -4085,7 +4079,6 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 	const { t } = useTranslation();
 	const { configured, session, status } = useCloudSession();
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
-	const user = useCloudAccountUser();
 	if (!configured || status !== "authenticated") return null;
 	const email = session?.user.email;
 
@@ -4102,7 +4095,7 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 					tabIndex={tabIndex}
 					variant="quiet"
 				>
-					<AccountAvatar size="sm" user={user} />
+					<AccountAvatar size="sm" user={session?.user} />
 				</Button>
 			</DropdownMenuTrigger>
 			<CloudAccountMenuContent side="top" onSignOut={requestSignOut} />
@@ -4111,12 +4104,101 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 	);
 }
 
+/** The signed-in person's name, falling back to their email. */
+function accountName(user: { displayName?: string; email?: string } | undefined): string {
+	const display = user?.displayName?.trim();
+	if (display && display !== user?.email) return display;
+	return user?.email ?? "Orchestrator Cloud";
+}
+
+// Every account avatar shows the same picture, so one that loads tells the
+// others to retry a load that failed: the footer's avatar lives as long as the
+// window, and opening the account menu draws the picture again.
+const accountAvatarLoads = new EventTarget();
+
+/**
+ * The profile picture from the sign-in provider, over the person's initials,
+ * which stay while the picture loads and when it cannot. A failed load is
+ * retried when the network comes back or another copy of the picture loads.
+ */
+function AccountAvatar({
+	size = "md",
+	user,
+}: {
+	size?: "md" | "sm" | "lg";
+	user: { displayName?: string; email?: string; avatarUrl?: string } | undefined;
+}) {
+	const url = user?.avatarUrl;
+	const [loadedUrl, setLoadedUrl] = useState<string>();
+	const [failedUrl, setFailedUrl] = useState<string>();
+	useEffect(() => {
+		if (!failedUrl) return;
+		const retry = () => setFailedUrl(undefined);
+		window.addEventListener("online", retry);
+		accountAvatarLoads.addEventListener(failedUrl, retry);
+		return () => {
+			window.removeEventListener("online", retry);
+			accountAvatarLoads.removeEventListener(failedUrl, retry);
+		};
+	}, [failedUrl]);
+	const sizeClass = size === "lg" ? "size-6" : size === "sm" ? "size-5" : "size-icon-sm";
+	const showImage = Boolean(url) && failedUrl !== url;
+	const loaded = showImage && loadedUrl === url;
+	const markLoaded = (loadedSrc: string) => {
+		setLoadedUrl(loadedSrc);
+		accountAvatarLoads.dispatchEvent(new Event(loadedSrc));
+	};
+	const image = showImage && url ? (
+		<img
+			key={url}
+			src={url}
+			alt=""
+			aria-hidden="true"
+			referrerPolicy="no-referrer"
+			className={cn(sizeClass, "shrink-0 rounded-full object-cover", !loaded && "invisible absolute inset-0")}
+			onLoad={() => markLoaded(url)}
+			onError={() => {
+				setLoadedUrl(undefined);
+				setFailedUrl(url);
+			}}
+			// A cached picture can finish before React attaches onLoad.
+			ref={(node) => {
+				if (node?.complete && node.naturalWidth > 0 && loadedUrl !== url) markLoaded(url);
+			}}
+		/>
+	) : null;
+	return (
+		<span className="relative inline-grid shrink-0 place-items-center">
+			{loaded ? null : <AccountInitials sizeClass={sizeClass} size={size} user={user} />}
+			{image}
+		</span>
+	);
+}
+
+function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; sizeClass: string; user: { displayName?: string; email?: string } | undefined }) {
+	const source = accountName(user);
+	const initials = source.includes("@")
+		? source.charAt(0).toUpperCase()
+		: source.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("");
+	if (!initials) {
+		return size === "lg" ? (
+			<span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-raised text-settings-label [&_svg]:size-icon-sm">
+				<User />
+			</span>
+		) : <User aria-hidden="true" />;
+	}
+	return (
+		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-raised text-caption font-medium leading-none text-settings-label")}>
+			{initials}
+		</span>
+	);
+}
+
 // Icon-rail variant for collapsed sidebar.
 function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 	const { t } = useTranslation();
 	const { configured, session, status } = useCloudSession();
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
-	const user = useCloudAccountUser();
 	if (!configured || status !== "authenticated") return null;
 	const label = t("shell.signedInAs", {
 		email: session?.user.email ?? "Orchestrator Cloud",
@@ -4135,7 +4217,7 @@ function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 						>
 							<NavRowHighlight />
 							<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
-								<AccountAvatar user={user} />
+								<AccountAvatar user={session?.user} />
 							</span>
 						</Pressable>
 					</DropdownMenuTrigger>
@@ -4247,7 +4329,7 @@ function SectionDisclosure({
 				<Pressable
 					aria-expanded={open}
 					aria-label={label}
-					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 pl-2.5 pr-2 text-left"
+					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 rounded-lg pl-2.5 pr-2 text-left"
 					onClick={onToggle}
 					type="button"
 				>
@@ -4525,6 +4607,7 @@ function CreateProjectButton({
 	// openSignal for ⌘N on every shell route. The collapsed rail button below
 	// reuses this flow via requestCreateProject().
 	const createProjectNonce = useUiStore((state) => state.createProjectNonce);
+	const createProjectHostId = useUiStore((state) => state.createProjectHostId);
 	// Try Cloud (an in-app nudge) opens the same flow on its Cloud step.
 	const createCloudProjectNonce = useUiStore((state) => state.createCloudProjectNonce);
 	const cloudSourceSignal = useMemo(() => (createCloudProjectNonce > 0 ? { source: "cloud" as const, nonce: createCloudProjectNonce } : null), [createCloudProjectNonce]);
@@ -4547,6 +4630,11 @@ function CreateProjectButton({
 		() => (cloneElsewhere && cloneElsewhere.nonce === cloneNonce ? { source: "clone" as const, nonce: cloneElsewhere.nonce, remoteUrl: cloneElsewhere.remoteUrl } : null),
 		[cloneElsewhere, cloneNonce],
 	);
+	const [createSeen, setCreateSeen] = useState(createProjectNonce);
+	if (createProjectNonce !== createSeen) {
+		setCreateSeen(createProjectNonce);
+		if (orchestratorMode !== "v2") setHostId(createProjectHostId);
+	}
 	const host = remoteHosts?.find((candidate) => candidate.hostId === hostId);
 	return (
 		<>

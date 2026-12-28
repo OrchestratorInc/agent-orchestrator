@@ -19,6 +19,7 @@ import { Pressable } from "../../ui/pressable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
 import { SettingsRow } from "../SettingsRow";
+import { CursorLimitsNote } from "../../usage/CursorLimits";
 import { CloudAgentAccountsPanel } from "./CloudAgentAccountsPanel";
 import { CloudEndpointModels, CloudEndpointSavedRow } from "./CloudHarnessEndpoint";
 import { CloudHarnessModelsPanel } from "./CloudHarnessModelsPanel";
@@ -167,6 +168,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 					</Button>
 				</HarnessDetailRow>}
 			</HarnessDetailGroup>}
+		{agentId === "cursor" && selectedConnected ? <CursorLimitsNote className="-mt-3" /> : null}
 	</div>;
 
 	return (

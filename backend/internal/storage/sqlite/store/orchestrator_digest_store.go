@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // CreateOrchestratorDigestItem queues one digest line; false when its report is already queued.
@@ -129,15 +130,16 @@ func digestParams(item domain.OrchestratorDigestItem) gen.CreateOrchestratorDige
 // WakeTurnReply reports the state a turn ended in, or "" while it has not, and what a completed turn ended
 // by saying: its assistant text after its last tool call, or "" when it ended on a tool call, said nothing,
 // or was absorbed into another turn. A failed or stopped turn has no reply: its last text is narration it
-// never got to finish.
+// never got to finish. A turn stopped for the user's message and sent again ends with that later turn.
 func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnState, string, error) {
-	turn, err := s.qr.SelectConversationTurnByID(ctx, turnID)
+	turn, err := s.redeliveredTurn(ctx, turnID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil
 	}
 	if err != nil {
-		return "", "", errors.Errorf("read turn %s: %w", turnID, err)
+		return "", "", err
 	}
+	turnID = turn.ID
 	if !turn.State.Terminal() {
 		return "", "", nil
 	}
@@ -161,4 +163,95 @@ func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnSt
 		}
 	}
 	return turn.State, strings.Join(parts, "\n\n"), nil
+}
+
+// WakeTurnUser reports the turn a wake ended in, whether the user's own message joined it, and what the
+// orchestrator wrote after the latest one, over every turn its input was sent again in.
+func (s *Store) WakeTurnUser(ctx context.Context, turnID string) (endedIn string, joined bool, said []string, err error) {
+	turns, err := s.redeliveredTurns(ctx, turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return turnID, false, nil, nil
+	}
+	if err != nil {
+		return "", false, nil, err
+	}
+	for _, turn := range turns {
+		endedIn = turn.ID
+		after, err := s.qr.SelectTurnLastUserSteerSequence(ctx, nullableString(turn.ID))
+		if err != nil {
+			return "", false, nil, errors.Errorf("read user steer of turn %s: %w", turn.ID, err)
+		}
+		if after > 0 {
+			joined, said = true, nil
+		}
+		if !joined {
+			continue
+		}
+		texts, err := s.qr.SelectTurnAssistantTextsAfter(ctx, gen.SelectTurnAssistantTextsAfterParams{
+			TurnID: nullableString(turn.ID), AfterSequence: after,
+		})
+		if err != nil {
+			return "", false, nil, errors.Errorf("read replies of turn %s: %w", turn.ID, err)
+		}
+		said = append(said, texts...)
+	}
+	return endedIn, joined, said, nil
+}
+
+// TurnFromSubagent reports whether a turn brought an orchestrator its own subagents' results.
+func (s *Store) TurnFromSubagent(ctx context.Context, turnID string) (bool, error) {
+	var from bool
+	err := s.readDB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM conversation_messages
+		WHERE turn_id = ? AND role = 'user' AND origin = 'automation' AND authored_by_user = 0 AND instr(text, ?) > 0)`, turnID, orchestratorv2.SubagentNote).Scan(&from)
+	if err != nil {
+		return false, errors.Errorf("read what started turn %s: %w", turnID, err)
+	}
+	return from, nil
+}
+
+// OpenQuestionText is everything a turn's question cards the user has not answered say: questions, context and options.
+func (s *Store) OpenQuestionText(ctx context.Context, turnID string) (string, error) {
+	var text string
+	err := s.readDB.QueryRowContext(ctx, `SELECT COALESCE(group_concat(a.summary || char(10) || COALESCE((
+		SELECT group_concat(t.value, char(10)) FROM json_tree(CASE WHEN json_valid(a.detail_json) THEN a.detail_json ELSE '{}' END) t WHERE t.type = 'text'), ''), char(10)), '')
+		FROM conversation_activities a WHERE a.turn_id = ? AND a.kind = 'user_input' AND a.status = 'pending'`, turnID).Scan(&text)
+	if err != nil {
+		return "", errors.Errorf("read open question of turn %s: %w", turnID, err)
+	}
+	return text, nil
+}
+
+func (s *Store) redeliveredTurn(ctx context.Context, turnID string) (gen.ConversationTurn, error) {
+	turns, err := s.redeliveredTurns(ctx, turnID)
+	if err != nil {
+		return gen.ConversationTurn{}, err
+	}
+	return turns[len(turns)-1], nil
+}
+
+// redeliveredTurns follows a turn that was stopped or failed through the ones its input was sent again in.
+func (s *Store) redeliveredTurns(ctx context.Context, turnID string) ([]gen.ConversationTurn, error) {
+	var turns []gen.ConversationTurn
+	seen := map[string]bool{}
+	for next := turnID; !seen[next]; {
+		seen[next] = true
+		turn, err := s.qr.SelectConversationTurnByID(ctx, next)
+		if err != nil {
+			return nil, errors.Errorf("read turn %s: %w", next, err)
+		}
+		turns = append(turns, turn)
+		if turn.State != domain.TurnStateInterrupted && turn.State != domain.TurnStateFailed {
+			break
+		}
+		next, err = s.qr.SelectConversationRetryTurnIDBySource(ctx, gen.SelectConversationRetryTurnIDBySourceParams{
+			ConversationID: turn.ConversationID, RetryOfTurnID: nullableString(turn.ID),
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return nil, errors.Errorf("read redelivery of turn %s: %w", turn.ID, err)
+		}
+	}
+	return turns, nil
 }

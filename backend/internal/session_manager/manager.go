@@ -5,6 +5,7 @@ package sessionmanager
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,7 +32,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
-	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -46,6 +46,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // Sentinel errors returned by the Session Manager; callers match them with
@@ -512,6 +513,8 @@ type Manager struct {
 	accountOverrideMu           sync.Mutex
 	accountOverrides            map[domain.SessionID]string
 	attachments                 *attachmentstore.Store
+	activeFileSends             sync.Map // [session, client message ID] currently being written
+	attachmentReclaimMu         sync.Mutex
 	attachmentSuffix            func() (string, error)
 	dataDir                     string
 	runFilePath                 string
@@ -1633,20 +1636,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Harness == "" {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
 	}
-	if cfg.Walled {
-		if cfg.Harness != domain.HarnessClaudeCode {
-			return domain.SessionRecord{}, 0, 0, ports.ErrWalledHarness
-		}
-		if cfg.Kind != domain.KindWorker || projectKind != domain.ProjectKindSingleRepo {
-			return domain.SessionRecord{}, 0, 0, ports.ErrWalledUnsupported
-		}
-		if err := box.Check(ctx); err != nil {
-			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
-		}
-		cfg.RequestedMode = domain.SessionModeChat
-		cfg.AgentConfig.Permissions = domain.PermissionModeBypassPermissions
-		cfg.TaskPreparation, cfg.Fork = "", nil
-	}
 	releaseHarness, err := m.beginHarnessUse(cfg.Harness)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
@@ -1971,7 +1960,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	queuedPrompt := ""
 	if asyncChat {
-		queuedPrompt = appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments))
+		queuedPrompt = attachmentstore.AppendReferences(prompt, spawnAttachmentRefs(cfg.Attachments), ports.AttachmentNames(cfg.Attachments)...)
 	}
 	if prep != nil {
 		// A synchronous spawn can be promoted as ready only after the hidden
@@ -2176,11 +2165,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAttachments, err)
 		}
-		prompt = appendAttachmentReferences(prompt, refs)
+		prompt = attachmentstore.AppendReferences(prompt, refs, ports.AttachmentNames(cfg.Attachments)...)
 	}
 
 	if cfg.BeforeStart != nil {
-		cfg.BeforeStart(ctx, rec)
+		if err := cfg.BeforeStart(ctx, rec); err != nil {
+			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, err)
+		}
 	}
 
 	// Everything above is shared: project, harness, prompts, seed row, worktree,
@@ -3335,7 +3327,6 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			RequireNewBranch: cfg.RequireNewBranch,
 			BaseBranch:       baseBranch,
 			BaseRef:          baseRefs[filepath.Clean(project.Path)],
-			Walled:           cfg.Walled,
 		}
 		if cfg.Fork != nil {
 			return m.createForkWorkspace(ctx, cfg.Fork, workspaceCfg)
@@ -3991,6 +3982,18 @@ func (m *Manager) rollbackSpawn(ctx context.Context, id domain.SessionID) (delet
 // RollbackSpawn is the public surface of rollbackSpawn for service-layer callers.
 func (m *Manager) RollbackSpawn(ctx context.Context, id domain.SessionID) (deleted, killed bool, err error) {
 	return m.rollbackSpawn(ctx, id)
+}
+
+// StopUnrecordedAgent stops the agent of a spawn that a stopped daemon left
+// before the session's row named it, and fails unless it is gone. Both kinds of
+// host are found by the session's id, which they are recorded under on disk.
+func (m *Manager) StopUnrecordedAgent(ctx context.Context, id domain.SessionID) error {
+	if m.chat != nil {
+		if err := m.stopReceivedChat(ctx, id); err != nil {
+			return err
+		}
+	}
+	return m.destroySessionRuntime(ctx, ports.RuntimeHandle{ID: string(id)})
 }
 
 // expectedWorkspaceRefusal reports a teardown refusal AO already has a name
@@ -5050,6 +5053,7 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	open := ok && mover.HasChatView(id)
 	result, err := m.resumeAgentWithMode(ctx, id, false, nil)
 	if err == nil {
+		m.returnMovedQueue(id)
 		m.moveTerminalOrchestratorToChat(ctx, result.Session)
 	}
 	if !open || !errors.Is(err, ports.ErrChatUsageLimited) || !mover.MoveUsageLimitedSession(ctx, id) {
@@ -5064,6 +5068,7 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	if !m.chat.HasLiveChatController(id) {
 		return result, err
 	}
+	m.returnMovedQueue(id)
 	rec, err := m.getRecord(context.WithoutCancel(ctx), id)
 	return RestoreResult{Session: rec, Mode: RestoreModeNative}, err
 }
@@ -6269,6 +6274,7 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 		m.logger.Error("reconcile: transition-message delivery deferred for retry", "error", err)
 	}
 	m.wakeTransitionMessageDispatcher()
+	m.returnMovedQueues()
 	return nil
 }
 
@@ -7163,18 +7169,31 @@ func (m *Manager) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 // ports.MessageDeliveryState). It is empty only when the send failed.
 func (m *Manager) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
 	if attachment != nil {
-		// Reuses StageAttachments rather than a bespoke writer: it already owns the
-		// empty-workspace guard (refusing beats writing under the daemon's cwd),
-		// randomized naming safe for a session sent to repeatedly, directory
-		// creation, and the git-exclude step.
-		refs, err := m.StageAttachments(ctx, id, []ports.SpawnAttachment{*attachment})
+		file := *attachment
+		if handle := options.ClientMessageID; handle != "" {
+			// A retried inline attachment must name the same file before
+			// fileDelivery compares the complete message with its receipt.
+			unlock, err := m.attachments.LockDelivery(ctx, id, handle)
+			if err != nil {
+				return "", err
+			}
+			defer unlock()
+			digest := sha256.Sum256([]byte(fmt.Sprintf("inline:%q:%q:%q:%q:%x", id, handle, file.Ext, file.Upload, sha256.Sum256(file.Data))))
+			file.Fingerprint = fmt.Sprintf("%x", digest[:16])
+		}
+		refs, err := m.StageAttachments(ctx, id, []ports.SpawnAttachment{file})
 		if err != nil {
 			return "", errors.Errorf("send %s: attachment: %w", id, err)
+		}
+		if options.ClientMessageID != "" {
+			defer func() {
+				_, _ = m.UpdateAttachmentLeases(context.WithoutCancel(ctx), id, refs, nil)
+			}()
 		}
 		message = appendAttachmentReferences(message, refs)
 	}
 	options.InteractionAt = m.clock()
-	return m.sendWithConfirmationStop(ctx, id, message, "", options, nil)
+	return m.sendWithConfirmationStop(ctx, id, message, options.ClientMessageID, options, nil)
 }
 
 // SendWithClientMessageID delivers an automated message under a caller-chosen
@@ -7498,7 +7517,7 @@ func (m *Manager) sendWithConfirmationStop(
 	message, clientMessageID string,
 	options ports.MessageDeliveryOptions,
 	stop confirmationStopCheck,
-) (ports.MessageDeliveryState, error) {
+) (state ports.MessageDeliveryState, resultErr error) {
 	// A controller transition deliberately has a short interval with no writer.
 	// Queue internal/lifecycle sends durably instead of racing either controller
 	// or dropping coordination work; the transition worker drains this outbox
@@ -7508,16 +7527,39 @@ func (m *Manager) sendWithConfirmationStop(
 	} else if queued {
 		return ports.MessageDeliveryQueued, nil
 	}
-	// Chat mode has no pane to type into, so it does not go through the messenger
-	// at all. Without this branch the send reached the runtime guard and was
-	// refused as "missing runtime handles" — true of the handles, wrong about the
-	// session, and it left `ao send` and orchestrator-to-worker relay unable to
-	// reach a chat worker.
-	if _, handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options); handled {
-		return state, err
+	var receipt *attachmentstore.FileReceipt
+	if options.ClientMessageID != "" {
+		key := [2]string{string(id), options.ClientMessageID}
+		if _, active := m.activeFileSends.LoadOrStore(key, struct{}{}); active {
+			return "", ErrDeliveryUnconfirmed
+		}
+		defer m.activeFileSends.Delete(key)
+		var accepted bool
+		var err error
+		receipt, accepted, err = m.fileDelivery(ctx, id, message, options)
+		if err != nil {
+			return "", err
+		}
+		if accepted {
+			return ports.MessageDeliveryAccepted, nil
+		}
 	}
 
-	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
+	if receipt != nil && receipt.Chat {
+		return m.sendChatFile(ctx, id, message, options, receipt)
+	}
+	if receipt == nil {
+		if _, handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options); handled || err != nil {
+			return state, err
+		}
+	}
+
+	// The provider envelope may replace a long message with a pointer.
+	// Keep the original file references for the terminal acceptance check.
+	originalMessage := message
+	if receipt != nil && !options.AuthoredByUser {
+		message = domain.WrapSessionDelivery(receipt.DeliveryID, message)
+	} else if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
 		deliveryID := clientMessageID
 		if deliveryID == "" {
 			deliveryID = "session-send:" + m.newLaunchID()
@@ -7592,9 +7634,74 @@ func (m *Manager) sendWithConfirmationStop(
 	// wrote; confirmActive must not press Enter on them. Wall time, like the
 	// terminal gate's lastInputAt.
 	inputBaseline := time.Now()
-	outcome, err := m.messenger.DeliverWithComposerCheck(ctx, id, message, composerBusy, afterWrite)
+	var reserve func(context.Context, domain.SessionRecord) error
+	var terminalLeases chatAttachmentLeaseStore
+	var held []string
+	reserved := false
+	if receipt != nil {
+		reserve = func(writeCtx context.Context, rec domain.SessionRecord) error {
+			if rec.Mode == domain.SessionModeChat {
+				return ErrInterfaceTransitionInProgress
+			}
+			receipt.InteractionAt = options.InteractionAt
+			receipt.LaunchID = rec.Metadata.RuntimeLaunchID
+			receipt.NeedsConfirmation = m.harnessNudgeSafe(rec.Harness)
+			// A persisted reservation can survive a restart and suppress
+			// another paste. Protect the files before it becomes visible.
+			if leases, ok := m.chatAttachmentLeases(); ok {
+				terminalLeases = leases
+				names, err := leases.HoldChatAttachmentLeases(writeCtx, id, []string{originalMessage})
+				if err != nil {
+					return err
+				}
+				held = names
+			}
+			if err := receipt.Save(writeCtx, true); err != nil {
+				return errors.Errorf("reserve terminal file delivery: %w", err)
+			}
+			reserved = true
+			return nil
+		}
+		prompt := afterWrite
+		afterWrite = func(writeCtx context.Context) error {
+			receipt.Written = true
+			if err := receipt.Save(context.WithoutCancel(writeCtx), false); err != nil {
+				return errors.Errorf("record terminal file delivery: %w", err)
+			}
+			if prompt != nil {
+				return prompt(writeCtx)
+			}
+			return nil
+		}
+	}
+	outcome, err := m.messenger.DeliverWithReservation(ctx, id, message, reserve, composerBusy, afterWrite)
+	// On refusal remove the reservation before releasing its files.
+	if reserved && outcome != sessionguard.Sent {
+		if cancelErr := receipt.Cancel(context.WithoutCancel(ctx)); cancelErr != nil {
+			return "", errors.Join(err, errors.Errorf("release terminal file delivery: %w", cancelErr))
+		}
+	}
+	// A terminal has no conversation insert to commit its leases. Once
+	// the write was attempted its files must survive even a lost reply.
+	if len(held) > 0 {
+		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatAttachmentCleanupTimeout)
+		if settleErr := terminalLeases.SettleChatAttachmentHolds(settleCtx, id, held, outcome == sessionguard.Sent); settleErr != nil {
+			m.logger.Warn("could not settle terminal attachment holds", "sessionID", id, "error", settleErr)
+		}
+		cancel()
+	}
 	if err != nil {
 		return "", errors.Errorf("send %s: %w", id, err)
+	}
+	if receipt != nil && outcome == sessionguard.Sent {
+		defer func() {
+			if resultErr == nil {
+				receipt.Done = true
+				if err := receipt.Save(context.WithoutCancel(ctx), false); err != nil {
+					state, resultErr = "", errors.Errorf("complete terminal file delivery: %w", err)
+				}
+			}
+		}()
 	}
 	switch outcome {
 	case sessionguard.SuppressedComposerBusy:
@@ -7614,7 +7721,7 @@ func (m *Manager) sendWithConfirmationStop(
 	}
 	// Chat and transition queues persist interaction in their acceptance transaction.
 	// Only direct terminal sends need this separate fact; outbox replay already has it.
-	if options.SenderSessionID != "" && clientMessageID == "" {
+	if options.SenderSessionID != "" && (clientMessageID == "" || options.ClientMessageID != "") {
 		if recorder, ok := m.store.(ports.SessionInteractionRecorder); ok {
 			if err := recorder.RecordSessionInteraction(context.WithoutCancel(ctx), id, options.SenderSessionID, options.InteractionAt); err != nil {
 				return "", errors.Errorf("record interaction: %w", err)
@@ -7629,6 +7736,14 @@ func (m *Manager) sendWithConfirmationStop(
 	// satisfy both; every other harness opts out via EmitsBlockedActivity —
 	// see ports.BlockedActivitySignaler.
 	rec, ok, err := m.store.GetSession(ctx, id)
+	if receipt != nil {
+		if !receipt.NeedsConfirmation {
+			return ports.MessageDeliveryAccepted, nil
+		}
+		if err != nil || !ok || rec.Metadata.RuntimeLaunchID != receipt.LaunchID {
+			return "", ErrDeliveryUnconfirmed
+		}
+	}
 	if err != nil {
 		// This lookup only decides whether the harness is confirm-eligible; a
 		// failure here cannot tell, so confirmation is skipped and the already
@@ -7645,6 +7760,9 @@ func (m *Manager) sendWithConfirmationStop(
 		confirmed, err := m.confirmActiveWithStop(ctx, m.messenger, id, evidence, inputBaseline, stop)
 		if err != nil {
 			return "", errors.Errorf("send %s: %w", id, err)
+		}
+		if receipt != nil && !confirmed {
+			return "", ErrDeliveryUnconfirmed
 		}
 		// Observed activity alone cannot be attributed to this message: the
 		// session may already have been in a turn, or another send may have
@@ -8238,6 +8356,7 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		BrowserTemporary:    cfg.BrowserTemporary,
 		ClientRequestID:     cfg.ClientRequestID,
 		ClientRequestHash:   cfg.ClientRequestHash,
+		FileIn:              cfg.FileIn,
 		Kind:                cfg.Kind,
 		CreatedAt:           now,
 		UpdatedAt:           now,
@@ -8466,20 +8585,7 @@ func (m *Manager) cleanupAttachments(ctx context.Context, id domain.SessionID) {
 // appendAttachmentReferences appends a block listing the attached file paths so
 // the agent knows to read them. Placed after the human's brief.
 func appendAttachmentReferences(prompt string, refs []string) string {
-	if len(refs) == 0 {
-		return prompt
-	}
-	var b strings.Builder
-	b.WriteString(prompt)
-	if strings.TrimSpace(prompt) != "" {
-		b.WriteString("\n\n")
-	}
-	b.WriteString("Attached files (read these files in the workspace for context):")
-	for _, ref := range refs {
-		b.WriteString("\n- ")
-		b.WriteString(ref)
-	}
-	return b.String()
+	return attachmentstore.AppendReferences(prompt, refs)
 }
 
 // buildSpawnTexts returns the user-facing prompt and the system prompt to
@@ -8588,9 +8694,6 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.ProjectRules = rules
-		if rec.CloudOrigin != nil && rec.CloudOrigin.Walled {
-			return walledSystemPrompt(rules, userTimeZone(ctx, m.dataDir)), nil
-		}
 	default:
 		return "", nil
 	}
@@ -8936,7 +9039,7 @@ const routineWorkerPrompt = "## Routine Run\n\n" +
 	"You run one scheduled routine for this project's orchestrator. Nobody watches this session: the user does not see it, and it is removed about an hour after your result is delivered. " +
 	"Your workspace is a fresh checkout of the project's repositories on a throwaway branch. " +
 	"If this routine owns a PR/MR, its task requires CI to pass on the latest push before reporting done, because that report starts session cleanup. " +
-	"Do the routine's task, then run `ao report --done --note \"<result>\"` once. The note is your whole result: the user reads it as you wrote it, so put everything in it, up to 4000 characters, with what needs attention first. " +
+	"Do the routine's task, then run `ao report --done --note \"<result>\"` once. The note is your whole result, so include everything the task asks for, within 4000 characters, and leave out how you checked. The user reads it as you wrote it. " + orchestratorv2.ReplyRule + " " +
 	"Write a file or open a PR only when the routine's task asks for one. Then register the file with `ao artifact add <path>` and add `--artifact <path>`, or add `--pr-created <url>`, to the same report. " +
 	"The orchestrator can read this conversation for more detail until the session is removed. " +
 	"Do not push, open a PR/MR, or change anything outside this checkout unless the routine's task says to. " +
@@ -9364,8 +9467,7 @@ func HookPATH(executable func() (string, error), getenv func(string) string, pro
 // .worktreeinclude names, then run any post-create commands. Symlinks go first
 // so the explicit project setting wins over the repository's file. Any step
 // failing aborts the spawn so a half-provisioned workspace never launches an
-// agent. A walled session gets neither links nor copies, because it could push
-// a file such as .env.
+// agent.
 func (m *Manager) provisionWorkspace(ctx context.Context, project domain.ProjectRecord, sessionID domain.SessionID, workspacePath string) error {
 	return m.provisionWorkspaceWith(ctx, project, sessionID, workspacePath, attributionFromSettings, "")
 }
@@ -9384,6 +9486,9 @@ func (m *Manager) provisionSpawnWorkspace(ctx context.Context, project domain.Pr
 // made explicit: a recreated worktree of an existing session keeps the choice
 // that session started with.
 func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.ProjectRecord, sessionID domain.SessionID, workspacePath string, choice attributionChoice, decided string) error {
+	if ports.InRemovedCloudSandbox(workspacePath) {
+		return nil
+	}
 	// Before post-create commands, so commits they make are credited too.
 	var coAuthor string
 	if choice == attributionDecided {
@@ -9396,13 +9501,10 @@ func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.Pro
 	} else if _, statErr := os.Lstat(filepath.Join(project.Path, ".worktreeinclude")); !errors.Is(statErr, fs.ErrNotExist) {
 		filesnapshot.InvalidatePreparedClean(workspacePath)
 	}
-	walled := box.Root(workspacePath) != ""
-	if !walled {
-		if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
-			return err
-		}
+	if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
+		return err
 	}
-	if !walled && project.Kind.WithDefault() != domain.ProjectKindScratch {
+	if project.Kind.WithDefault() != domain.ProjectKindScratch {
 		if err := copyWorktreeInclude(ctx, project, workspacePath, m.workspace); err != nil {
 			return err
 		}

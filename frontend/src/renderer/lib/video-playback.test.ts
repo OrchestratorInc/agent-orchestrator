@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { bufferedRanges, dropQueuedSeek, sameRanges, seekTarget, seekVideo } from "./video-playback";
 
 /** A video element whose seeks land only when the test says so. */
-function seekableVideo() {
+function seekableVideo(bufferedUntil = 0) {
 	const video = document.createElement("video");
+	if (bufferedUntil) Object.defineProperty(video, "buffered", { value: { length: 1, start: () => 0, end: () => bufferedUntil } });
 	let seeking = false;
 	let time = 0;
 	const sets: number[] = [];
@@ -25,6 +26,10 @@ function seekableVideo() {
 }
 
 describe("seekVideo", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
 	it("keeps only the latest of a burst of seeks while one is decoding", () => {
 		const { video, sets, land } = seekableVideo();
 		seekVideo(video, 1);
@@ -41,6 +46,34 @@ describe("seekVideo", () => {
 		expect(seekTarget(video)).toBe(4);
 	});
 
+	it("returns to the latest buffered frame after a scrub without waiting for a stalled seek", () => {
+		vi.useFakeTimers();
+		const { video, sets, land } = seekableVideo(10);
+		seekVideo(video, 70);
+		for (let i = 0; i < 20; i++) {
+			seekVideo(video, i % 2 ? 80 : 2);
+			vi.advanceTimersByTime(10);
+		}
+		vi.advanceTimersByTime(200);
+		expect(sets).toEqual([70]);
+		seekVideo(video, 3);
+		vi.advanceTimersByTime(50);
+		seekVideo(video, 4);
+		vi.advanceTimersByTime(50);
+		expect(seekTarget(video)).toBe(4);
+		expect(sets).toEqual([70]);
+		vi.advanceTimersByTime(100);
+		expect(sets).toEqual([70, 4]);
+		seekVideo(video, 4.5);
+		video.dispatchEvent(new Event("seeked"));
+		expect(seekTarget(video)).toBe(4.5);
+		seekVideo(video, 5);
+		vi.advanceTimersByTime(200);
+		expect(sets).toEqual([70, 4]);
+		land();
+		expect(sets).toEqual([70, 4, 5]);
+	});
+
 	it("seeks at once when nothing is decoding, dropping a stale queued target", () => {
 		const { video, sets, land } = seekableVideo();
 		seekVideo(video, 1);
@@ -54,10 +87,12 @@ describe("seekVideo", () => {
 	});
 
 	it("drops a queued seek, so a reload or a direct jump isn't followed by an older target", () => {
-		const { video, sets, land } = seekableVideo();
+		vi.useFakeTimers();
+		const { video, sets, land } = seekableVideo(1);
 		seekVideo(video, 1);
-		seekVideo(video, 2);
+		seekVideo(video, 0);
 		dropQueuedSeek(video);
+		vi.advanceTimersByTime(200);
 		expect(seekTarget(video)).toBe(1);
 		land();
 		expect(sets).toEqual([1]);

@@ -54,6 +54,7 @@ type LaunchConfig struct {
 	Model          string
 	Permissions    ports.PermissionMode
 	SystemPrompt   string
+	Ephemeral      bool
 	DisableTools   bool
 	ReadOnly       bool // a review-owned session; see Config.ReadOnly
 	// NoFileEdits: see ports.ChatStartConfig.NoFileEdits.
@@ -883,6 +884,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
+		Ephemeral:         cfg.Ephemeral,
 		DisableTools:      cfg.DisableTools,
 		ReadOnly:          cfg.ReadOnly,
 		NoFileEdits:       cfg.NoFileEdits,

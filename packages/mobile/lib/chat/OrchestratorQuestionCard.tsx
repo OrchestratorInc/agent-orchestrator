@@ -122,13 +122,14 @@ export function OrchestratorQuestionRecord({ activity, harness }: { activity: Co
 	const answers = givenAnswers(activity);
 	if (questions) return <AnsweredQuestions questions={questions} answers={answers} ending={questionEnding(activity)} />;
 	const said = askedAndAnswered(activity, harness);
+	const labelled = Object.keys(activity.detail?.schema?.properties ?? {}).length > 1;
 	return (
 		<View style={styles.said}>
 			{said.map(({ key, asked, answered }, index) => (
 				<Fragment key={key}>
 					<ReplyBubble><ChatMarkdown text={asked} streaming={false} fitsText /></ReplyBubble>
-					{answered ? <View style={[styles.reply, tint ? { backgroundColor: tint } : undefined]}><Text selectable style={[styles.label, tint ? styles.onTint : undefined]}>{answered}</Text></View>
-						: index === said.length - 1 ? <ReplyBubble><Text style={[styles.label, styles.muted]}>{answers ? "No answer provided" : questionEnding(activity)}</Text></ReplyBubble> : null}
+					{answered.length ? <View style={[styles.reply, tint ? { backgroundColor: tint } : undefined]}><Text selectable style={[styles.label, tint ? styles.onTint : undefined]}>{answered.map(({ label, text }) => labelled && label ? `${label}: ${text}` : text).join("\n")}</Text></View>
+						: index === said.length - 1 ? <ReplyBubble><Text style={[styles.label, styles.muted]}>{questionEnding(activity)}</Text></ReplyBubble> : null}
 				</Fragment>
 			))}
 		</View>

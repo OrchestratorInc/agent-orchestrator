@@ -549,6 +549,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"state": {},
 	},
 	"ao.harnesses.updated": {
+		"failure_cause": {},
 		"harness":       {},
 		"level":         {},
 		"live_sessions": {},
