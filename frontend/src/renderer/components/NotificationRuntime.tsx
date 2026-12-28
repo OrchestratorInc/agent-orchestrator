@@ -6,7 +6,7 @@ import { useRemoteComputerUseAlerts } from "../hooks/useRemoteComputerUseAlerts"
 import { useDesktopAttentionReporter } from "../hooks/useDesktopAttentionReporter";
 import { aoBridge } from "../lib/bridge";
 import { LOCAL_HOST, parseRefKey, refKey, sessionUiKey, type HostId } from "../lib/hosts";
-import { createNotificationsTransport, getCachedNotifications, getCachedUnreadCount, type NotificationDTO, type NotificationsCache, type NotificationsPage, recentNotificationsQueryKey, unreadNotificationsQueryKey } from "../lib/notifications";
+import { createNotificationsTransport, fetchNotificationsPage, getCachedNotifications, getCachedUnreadCount, type NotificationDTO, type NotificationsCache, type NotificationsPage, recentNotificationsQueryKey, unreadNotificationsQueryKey } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { allowsEveryNotification, isShownInSession, isNotificationAllowed, remoteNotificationSource, type NotificationPreferences, type NotificationSource, withRevampKinds } from "../lib/notification-preferences";
@@ -17,9 +17,9 @@ import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useCloudNotifications } from "../hooks/useCloudNotifications";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
-import { connectRemoteNotificationStreams, markRemoteNotificationsRead, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "../hooks/useRemoteNotifications";
+import { connectRemoteNotificationStreams, fetchRemoteNotificationsPage, markRemoteNotificationsRead, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "../hooks/useRemoteNotifications";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
-import { ASIDE_REPLY, MENTIONED } from "../lib/cloud-notifications";
+import { ASIDE_REPLY, MENTIONED, ORCHESTRATOR_MESSAGE } from "../lib/cloud-notifications";
 import { CloudMentionRuntime } from "./CloudMentionRuntime";
 
 const REMOTE_NOTIFICATION_PREFIX = "remote-notification:";
@@ -27,7 +27,22 @@ const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
 
+const MAX_READ_ALL_PAGES = 20;
+
 let readAllHandler: (() => void) | undefined;
+
+/** Every unread row the settings let through, walking past pages of muted ones. */
+async function eligibleUnreadIds(fetchPage: (cursor: string) => Promise<NotificationsPage>, allowed: (type: string) => boolean): Promise<string[]> {
+	const ids: string[] = [];
+	let cursor = "";
+	for (let page = 0; page < MAX_READ_ALL_PAGES; page++) {
+		const { notifications, nextCursor } = await fetchPage(cursor);
+		for (const row of notifications) if (row.status === "unread" && allowed(row.type)) ids.push(row.id);
+		if (!nextCursor) break;
+		cursor = nextCursor;
+	}
+	return ids;
+}
 
 /** Marks every unread notification the person's settings let through as read, on every machine and Cloud. */
 export function readAllNotifications(): void {
@@ -318,7 +333,7 @@ export function NotificationRuntime() {
 			if (notification.status !== "unread" || notification.resolvedAt) continue;
 			// CloudMentionRuntime alerts mentions and aside replies, as the person's
 			// settings allow, and opens them at the message; one alert each.
-			if (notification.type === MENTIONED || notification.type === ASIDE_REPLY) continue;
+			if (notification.type === MENTIONED || notification.type === ASIDE_REPLY || notification.type === ORCHESTRATOR_MESSAGE) continue;
 			if (!shouldAlert(notification.type, "cloud")) continue;
 			const id = `${CLOUD_NOTIFICATION_PREFIX}${notification.id}`;
 			shownCloudNotifications.current.set(id, notification);
@@ -342,16 +357,15 @@ export function NotificationRuntime() {
 	useEffect(() => {
 		const readAll = () => {
 			const { markLocalRead: readLocal, markCloudRead, remoteHosts } = readersRef.current;
-			const unreadIds = (rows: readonly { id: string; type: string; status: string }[], source: NotificationSource) =>
-				rows.filter((row) => row.status === "unread" && shouldAlert(row.type, source)).map((row) => row.id);
-			const reads: Promise<unknown>[] = [];
-			const local = unreadIds(getCachedNotifications(queryClient.getQueryData<NotificationsCache>(unreadNotificationsQueryKey)), "local");
-			if (local.length > 0) reads.push(readLocal(local));
-			for (const host of remoteHosts) {
-				const ids = unreadIds(host.data?.notifications ?? [], remoteNotificationSource(host.hostId));
-				if (ids.length > 0) reads.push(markRemoteNotificationsRead(host.hostId, ids, queryClient));
-			}
-			const cloud = unreadIds(cloudItemsRef.current, "cloud");
+			const allowedFrom = (source: NotificationSource) => (type: string) => shouldAlert(type, source);
+			const reads: Promise<unknown>[] = [
+				eligibleUnreadIds((cursor) => fetchNotificationsPage("unread", cursor), allowedFrom("local"))
+					.then((ids) => (ids.length > 0 ? readLocal(ids) : undefined)),
+				...remoteHosts.map((host) =>
+					eligibleUnreadIds((cursor) => fetchRemoteNotificationsPage(host.hostId, "unread", cursor), allowedFrom(remoteNotificationSource(host.hostId)))
+						.then((ids) => (ids.length > 0 ? markRemoteNotificationsRead(host.hostId, ids, queryClient) : undefined))),
+			];
+			const cloud = cloudItemsRef.current.filter((row) => row.status === "unread" && shouldAlert(row.type, "cloud")).map((row) => row.id);
 			if (cloud.length > 0) reads.push(markCloudRead(cloud));
 			void Promise.allSettled(reads);
 			void captureRendererEvent("ao.notifications.read", { scope: "all" });

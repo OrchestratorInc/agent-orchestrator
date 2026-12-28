@@ -71,6 +71,9 @@ vi.mock("../hooks/useNotificationsQuery", () => ({
 vi.mock("../lib/notifications", async (importOriginal) => ({
 	...((await importOriginal()) as object),
 	createNotificationsTransport: () => ({ connect: () => undefined }),
+	fetchNotificationsPage: async (_status: string, cursor = "") => cursor === ""
+		? { ...unreadCache.pages[0], nextCursor: "older" }
+		: { notifications: [{ ...notifications[0], id: "ntf_old" }], nextCursor: undefined, unreadCount: 3, unresolvedCount: 3 },
 }));
 
 vi.mock("../lib/bridge", () => ({
@@ -143,7 +146,7 @@ function cloudNotification(id: string, overrides: Partial<CloudCpNotification> =
 }
 
 describe("NotificationRuntime Cloud notifications", () => {
-	it("reads a clicked desktop notification, and every unread one from Mark all notifications as read", () => {
+	it("reads a clicked desktop notification, and every unread page from Mark all notifications as read", async () => {
 		markLocalRead.mockClear();
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		queryClient.setQueryData(unreadNotificationsQueryKey, unreadCache);
@@ -156,7 +159,7 @@ describe("NotificationRuntime Cloud notifications", () => {
 		expect(markLocalRead).toHaveBeenCalledWith(["ntf_2"]);
 
 		readAllNotifications();
-		expect(markLocalRead).toHaveBeenLastCalledWith(["ntf_1", "ntf_2"]);
+		await waitFor(() => expect(markLocalRead).toHaveBeenLastCalledWith(["ntf_1", "ntf_2", "ntf_old"]));
 		view.unmount();
 	});
 
