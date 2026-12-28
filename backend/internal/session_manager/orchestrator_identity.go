@@ -264,6 +264,8 @@ func (m *Manager) MoveTerminalOrchestratorsToChat(ctx context.Context) error {
 	for _, rec := range recs {
 		if len(projects[rec.ProjectID]) == 1 {
 			m.moveTerminalOrchestratorToChat(ctx, rec)
+		} else if !rec.IsTerminated && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+			m.logger.Warn("V2 Chat conversion deferred until the next startup after resolving duplicate orchestrators", "project", rec.ProjectID, "session", rec.ID)
 		}
 	}
 	return nil

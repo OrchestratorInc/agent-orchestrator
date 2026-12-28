@@ -600,3 +600,40 @@ func TestStartupPreservesOrchestratorThatBecameActive(t *testing.T) {
 		t.Fatalf("changed session: err=%v stops=%d", err, rt.destroyed)
 	}
 }
+
+type startupTerminalAgent struct{ fakeAgent }
+
+func (startupTerminalAgent) ContinuouslyDetectTerminalActivity() bool { return true }
+
+func (startupTerminalAgent) DetectTerminalActivity(output string) (domain.ActivityState, bool) {
+	switch output {
+	case "working":
+		return domain.ActivityActive, true
+	case "ready":
+		return domain.ActivityIdle, true
+	default:
+		return "", false
+	}
+}
+
+func TestStartupChecksLiveActivityForContinuouslyObservedTerminals(t *testing.T) {
+	for _, output := range []string{"working", "unknown", "ready"} {
+		t.Run(output, func(t *testing.T) {
+			m, st, rt, _ := newLifecycleManager()
+			m.dataDir = t.TempDir()
+			m.agents = singleAgent{agent: startupTerminalAgent{}}
+			rec := mkLive("mer-1")
+			rec.Kind = domain.KindOrchestrator
+			rec.Metadata.RuntimeLaunchID = "launch"
+			rec.Activity.State = domain.ActivityIdle
+			st.sessions[rec.ID] = rec
+			rt.fencedResult.Liveness = ports.FencedAlive
+			rt.outputs = []string{output}
+			err := m.parkIdleOrchestrator(t.Context(), rec)
+			park := output == "ready"
+			if (err == nil) != park || (rt.destroyed == 1) != park || st.sessions[rec.ID].IsTerminated != park {
+				t.Fatalf("output=%q err=%v stops=%d", output, err, rt.destroyed)
+			}
+		})
+	}
+}

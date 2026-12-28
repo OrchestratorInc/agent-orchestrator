@@ -396,6 +396,17 @@ func (m *Manager) parkIdleOrchestrator(ctx context.Context, rec domain.SessionRe
 		if probe.Liveness != ports.FencedAlive && probe.Liveness != ports.FencedDead {
 			return errors.Errorf("runtime ownership uncertain: %s", probe.Reason)
 		}
+		// Some terminals accept a prompt without a hook. The last poll
+		// before shutdown cannot prove that the terminal is still idle.
+		if detector, ok := agent.(ports.ContinuousTerminalActivityDetector); probe.Liveness == ports.FencedAlive && ok && detector.ContinuouslyDetectTerminalActivity() {
+			output, err := m.terminalActivityOutput(ctx, detector, ref.Handle, interfaceTransitionOutputLines)
+			if err != nil {
+				return err
+			}
+			if state, known := detector.DetectTerminalActivity(output); !known || state != domain.ActivityIdle {
+				return ErrSessionTurnActive
+			}
+		}
 	}
 	// API input and terminal activity polling are still gated. Reject any
 	// change since the project read, including during another host's stop.
