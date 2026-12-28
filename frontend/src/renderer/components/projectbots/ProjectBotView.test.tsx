@@ -3,8 +3,9 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
+const { state, navigate, setBot, refetch, ensureEnabled, ensureSwitches } = vi.hoisted(() => ({
 	ensureEnabled: vi.fn(),
+	ensureSwitches: vi.fn(),
 	state: {
 		workspace: undefined as object | undefined,
 		ensure: { data: undefined as object | undefined, error: null as object | null, errorUpdateCount: 0 },
@@ -36,8 +37,9 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 }));
 vi.mock("../../hooks/useProjectBot", async (importOriginal) => ({
 	orchestratorTargetKey: (await importOriginal<typeof import("../../hooks/useProjectBot")>()).orchestratorTargetKey,
-	useEnsureChatOrchestrator: (_id: string, _target: object, enabled: boolean) => {
+	useEnsureChatOrchestrator: (_id: string, _target: object, enabled: boolean, switchToV2: boolean) => {
 		ensureEnabled(enabled);
+		ensureSwitches(switchToV2);
 		return { ...state.ensure, refetch };
 	},
 	useSetOrchestratorIdentity: () => ({ mutate: setBot, isPending: false, error: null }),
@@ -175,6 +177,18 @@ describe("ProjectBotView", () => {
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(setBot).toHaveBeenCalledTimes(1);
 		expect(setBot).toHaveBeenCalledWith({ setUp: true });
+	});
+
+	it("puts a self-hosted machine in V2 before its first orchestrator starts, but not to open one already in Chat", () => {
+		state.hosts = [{ hostId: "box", label: "Box", status: "connected" }];
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
+		show("box");
+		expect(ensureSwitches).toHaveBeenLastCalledWith(true);
+		show();
+		expect(ensureSwitches).toHaveBeenLastCalledWith(false);
+		state.workspace = { ...state.workspace, sessions: [{ id: "ao-orchestrator-1", kind: "orchestrator", mode: "chat", isTerminated: false }] };
+		show("box");
+		expect(ensureSwitches).toHaveBeenLastCalledWith(false);
 	});
 
 	it("tells the user to update a host whose daemon predates V2", () => {

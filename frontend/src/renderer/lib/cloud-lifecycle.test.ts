@@ -244,6 +244,20 @@ describe("resumeCloudSession", () => {
 		expect(resumeSession).toHaveBeenCalledTimes(3);
 	});
 
+	it("separates resume requests across accounts, endpoints and unbound callers", async () => {
+		const client = { resumeSession: vi.fn().mockResolvedValue({}) };
+		const owner = { baseUrl: "https://first.example", userId: "alice" };
+		const resume = (scope?: typeof owner) => resumeCloudSession(client, "org", "worker", scope);
+		const first = resume(owner);
+		const same = resume({ ...owner });
+		const other = resume({ ...owner, userId: "bob" });
+		const elsewhere = resume({ ...owner, baseUrl: "https://second.example" });
+		const unbound = resume();
+		await Promise.all([first, same, other, elsewhere, unbound]);
+		expect(same).toBe(first);
+		expect(client.resumeSession).toHaveBeenCalledTimes(4);
+	});
+
 	it("shares a refusal with every caller and asks again afterwards", async () => {
 		const resumeSession = vi.fn().mockRejectedValueOnce(new Error("terminated")).mockResolvedValue({});
 		const client = { resumeSession } as unknown as Parameters<typeof resumeCloudSession>[0];

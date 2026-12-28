@@ -126,6 +126,11 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 	return { controls, dialogs };
 }
 
+export function useCanRunCommand(language: string | undefined, command: string): boolean {
+	const controls = useContext(CommandRunsContext);
+	return Boolean(controls?.canRun && SHELL_LANGUAGES.has(language?.toLowerCase() ?? "") && command.trim() !== "");
+}
+
 export function useCommandSourceId(start: number | undefined, language: string | undefined): string | undefined {
 	const controls = useContext(CommandRunsContext);
 	const messageId = useContext(CommandSourceContext);

@@ -8197,6 +8197,8 @@ export interface components {
             sessionName?: string;
             sharedByEmail?: string;
             sharedByName?: string;
+            /** @description Profile photo from the sign-in provider. Omitted when unavailable. */
+            sharedByAvatarUrl?: string;
             /**
              * Format: uuid
              * @description The team this reaches the caller through, when not shared with them directly.
