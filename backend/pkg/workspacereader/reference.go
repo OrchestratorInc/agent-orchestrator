@@ -1,4 +1,4 @@
-// Package workspacereader matches captured code against host-provided revisions.
+// Package workspacereader reads Git comparisons and matches captured code against host-provided revisions.
 package workspacereader
 
 import (

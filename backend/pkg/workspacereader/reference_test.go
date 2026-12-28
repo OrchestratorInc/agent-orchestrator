@@ -1,6 +1,7 @@
 package workspacereader
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -246,4 +247,14 @@ func contextReference(side string, start, end int, lines []string) Reference {
 		ref.Lines = append(ref.Lines, ReferenceLine{Kind: "context", Side: side, OldNo: intPointer(n), NewNo: intPointer(n), Text: lines[n-1]})
 	}
 	return ref
+}
+
+func TestReplayRejectsParentlessLaterRun(t *testing.T) {
+	_, conflict, err := replayCommitRuns(context.Background(), nil, []commitRun{{first: "second", last: "second", base: "root"}, {first: "root", last: "root"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conflict == nil || conflict.Reason != CommitUnsupportedHistory || conflict.CommitSHA != "root" {
+		t.Fatalf("conflict = %+v, want unsupported history at the root commit", conflict)
+	}
 }

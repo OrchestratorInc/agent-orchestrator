@@ -4,10 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"math"
 	"os"
+	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,7 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/gitreview"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/workspacereader"
 )
 
 const (
@@ -340,22 +341,10 @@ func workspaceDiffGroup(ctx context.Context, targetGroup *workspaceDiffTargetGro
 		return group, nil
 	}
 
-	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--find-renames", fmt.Sprintf("--unified=%d", contextLines)}
-	if ignoreWhitespace {
-		args = append(args, "--ignore-all-space")
+	base := targetGroup.base
+	if scope == WorkspaceDiffUncommitted {
+		base = headRevOrEmptyTree(ctx, targetGroup.root)
 	}
-	switch scope {
-	case WorkspaceDiffStaged:
-		args = append(args, "--cached")
-	case WorkspaceDiffUnstaged:
-	case WorkspaceDiffUncommitted:
-		args = append(args, headRevOrEmptyTree(ctx, targetGroup.root))
-	case WorkspaceDiffCommitted:
-		args = append(args, targetGroup.base, "HEAD")
-	default:
-		args = append(args, targetGroup.base)
-	}
-	args = append(args, "--")
 	paths := map[string]struct{}{}
 	for _, target := range tracked {
 		paths[target.rel] = struct{}{}
@@ -368,15 +357,11 @@ func workspaceDiffGroup(ctx context.Context, targetGroup *workspaceDiffTargetGro
 		orderedPaths = append(orderedPaths, rel)
 	}
 	sort.Strings(orderedPaths)
-	args = append(args, orderedPaths...)
-	out, truncated, err := gitWorkspaceOutputCapped(ctx, targetGroup.root, maxWorkspaceDiffGroupBytes, args...)
+	patch, err := workspacereader.ReadGitPatch(ctx, workspaceGitReader(targetGroup.root), workspacereader.GitPatchOptions{Scope: string(scope), Base: base, Tip: "HEAD", Paths: orderedPaths, ContextLines: contextLines, IgnoreWhitespace: ignoreWhitespace, Limit: maxWorkspaceDiffGroupBytes, Added: untrackedPatch.String()})
 	if err != nil {
 		return WorkspaceDiffGroup{}, err
 	}
-	// git's own output stays first so the group cap still drops synthesized
-	// untracked content before anything git already reported.
-	group.Patch, group.Truncated = truncateUTF8(out+untrackedPatch.String(), maxWorkspaceDiffGroupBytes)
-	group.Truncated = group.Truncated || truncated
+	group.Patch, group.Truncated = patch.Text, patch.Truncated
 	return group, nil
 }
 
@@ -619,12 +604,13 @@ func readWorktreeRevision(ctx context.Context, root, rel string) ([]byte, int64,
 
 func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, bool, bool, error) {
 	commandFailed := false
-	execute := func(ctx context.Context, command gitreview.Command) error {
-		err := executeWorkspaceGit(ctx, root, command)
+	read := workspaceGitReader(root)
+	execute := func(ctx context.Context, command workspacereader.GitCommand) (workspacereader.GitCommandResult, error) {
+		result, err := read(ctx, command)
 		commandFailed = err != nil
-		return err
+		return result, err
 	}
-	result, err := gitreview.ReadRevision(ctx, execute, spec, gitreview.RevisionOptions{Limit: maxWorkspaceRevisionBytes})
+	result, err := workspacereader.ReadGitRevision(ctx, execute, spec, workspacereader.GitRevisionOptions{Limit: maxWorkspaceRevisionBytes})
 	if err != nil {
 		if commandFailed && !retryableGitRead(err) {
 			return nil, 0, false, false, nil
@@ -637,27 +623,39 @@ func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, boo
 type gitEntry struct{ kind, object, size string }
 
 func readGitEntry(ctx context.Context, root, spec string) (gitEntry, bool, error) {
-	entry, found, err := gitreview.ReadEntry(ctx, func(ctx context.Context, command gitreview.Command) error {
-		return executeWorkspaceGit(ctx, root, command)
-	}, spec)
+	entry, found, err := workspacereader.ReadGitEntry(ctx, workspaceGitReader(root), spec)
 	return gitEntry{kind: entry.Kind, object: entry.Object, size: entry.Size}, found, err
 }
 
-func executeWorkspaceGit(ctx context.Context, root string, request gitreview.Command) error {
-	cmd := workspaceGitCommand(ctx, root, request.Args...)
-	cmd.Env = append(cmd.Env, request.Env...)
-	cmd.Stdin = request.Stdin
-	cmd.Stdout = request.Stdout
-	stderr := &cappedWorkspaceOutput{limit: 64 * 1024}
-	cmd.Stderr = stderr
-	if err := cmd.Run(); err != nil {
-		if workspaceRepoUnavailable(root) {
-			return errors.Errorf("workspace git command: %w", ports.ErrWorkspaceRepoUnavailable)
+func workspaceGitReader(root string) workspacereader.GitExecutor {
+	return func(ctx context.Context, request workspacereader.GitCommand) (workspacereader.GitCommandResult, error) {
+		if slices.Equal(request.Args, []string{"hash-object", "-t", "tree", "--stdin"}) {
+			tree, err := workspaceEmptyTree(ctx, root)
+			if err == nil {
+				_, err = io.WriteString(request.Stdout, tree)
+			}
+			return workspacereader.GitCommandResult{}, err
 		}
-		return classifyWorkspaceGitError(ctx, root, strings.Join(request.Args, "\x00"), err, strings.TrimSpace(stderr.buffer.String()))
+
+		cmd := workspaceGitCommand(ctx, root, request.Args...)
+		cmd.Env = append(cmd.Env, request.Env...)
+		cmd.Stdin = request.Stdin
+		cmd.Stdout = request.Stdout
+		stderr := &cappedWorkspaceOutput{limit: 64 * 1024}
+		cmd.Stderr = stderr
+		err := cmd.Run()
+		result := workspacereader.GitCommandResult{Stderr: strings.TrimSpace(stderr.buffer.String())}
+		if err != nil {
+			var exitErr *exec.ExitError
+			result.Exited = errors.As(err, &exitErr)
+			if workspaceRepoUnavailable(root) {
+				return result, errors.Errorf("workspace git command: %w", ports.ErrWorkspaceRepoUnavailable)
+			}
+			return result, classifyWorkspaceGitError(ctx, root, strings.Join(request.Args, "\x00"), err, result.Stderr)
+		}
+		noteWorkspaceGitReadOK(root, strings.Join(request.Args, "\x00"))
+		return result, nil
 	}
-	noteWorkspaceGitReadOK(root, strings.Join(request.Args, "\x00"))
-	return nil
 }
 
 // worktreeGitlinkRevision is the pointer git diff prints for a submodule's working tree.
