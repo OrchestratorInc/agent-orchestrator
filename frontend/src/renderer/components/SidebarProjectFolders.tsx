@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Trash2 } from "@/components/app-icons";
 import { createFolder, deleteFolder, moveSessionToFolder, renameFolder, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover";
+import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { sessionUiKey } from "../lib/hosts";
 import type { SessionRowIndicator } from "../lib/session-presentation";
 import { cn } from "../lib/utils";
@@ -222,6 +223,7 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const refocusRef = useRef(false);
 	const lastToggleRef = useRef<{ at: number; x: number; y: number; collapsedBefore: boolean; nameClickAfterPause: boolean } | null>(null);
+	const { boxRef: nameRef, textRef: nameTrackRef } = useTitleMarquee();
 	useEffect(() => {
 		if (editing || !refocusRef.current) return;
 		refocusRef.current = false;
@@ -268,8 +270,9 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 		<ContextMenu>
 			<ContextMenuTrigger asChild>
 				<div
-					className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "group/folder flex h-8 w-full items-center rounded-lg text-sm hover:text-foreground", highlighted || signal?.urgent ? "text-foreground" : "text-muted-foreground")}
+					className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "group/folder group/session-row flex h-8 w-full items-center rounded-lg text-sm hover:text-foreground", highlighted || signal?.urgent ? "text-foreground" : "text-muted-foreground")}
 					data-folder-header=""
+					data-marquee-ready=""
 				>
 					<NavRowHighlight active={highlighted} />
 					{dropOver ? <DropOutline /> : null}
@@ -277,7 +280,7 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 						aria-expanded={!folder.collapsed}
 						aria-keyshortcuts="F2"
 						aria-label={[folder.name, folder.collapsed ? String(count) : "", signal?.label].filter(Boolean).join(", ")}
-						className="relative z-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 pr-2 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring [&_svg]:size-icon-sm"
+						className="relative z-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 pr-2 text-left outline-hidden group-hover/folder:pr-sidebar-project-actions-single group-has-[[data-state=open]]/folder:pr-sidebar-project-actions-single focus-visible:ring-2 focus-visible:ring-sidebar-ring [&_svg]:size-icon-sm"
 						data-telemetry-id="sidebar.folder_toggle"
 						onClick={(event) => {
 							const onName = event.target instanceof Element && event.target.closest("[data-folder-name]") !== null;
@@ -308,9 +311,11 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 						type="button"
 					>
 						<Icon aria-hidden="true" className="shrink-0" />
-						<span className="min-w-0 truncate" data-folder-name="">{folder.name}</span>
+						<span className="session-title min-w-0" data-folder-name="" ref={nameRef}>
+							<span className="session-title-track" ref={nameTrackRef}>{folder.name}</span>
+						</span>
 						{folder.collapsed ? (
-							<span className="ml-auto inline-flex shrink-0 items-center group-hover/folder:invisible" data-folder-summary="">
+							<span className="ml-auto inline-flex shrink-0 items-center group-hover/folder:hidden group-has-[[data-state=open]]/folder:hidden" data-folder-summary="">
 								{signal ? <SessionStatusDot indicator={signal.indicator} session={signal.session} /> : null}
 								<span className="text-caption tabular-nums text-muted-foreground">{count}</span>
 							</span>
