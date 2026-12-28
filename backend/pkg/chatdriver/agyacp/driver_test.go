@@ -357,6 +357,11 @@ func TestResolverLaunchesAgyACPFromANewEnoughCLI(t *testing.T) {
 }
 
 func TestLaunchStartsAgyACPWithTheChatDataFolder(t *testing.T) {
+	// Launch links sign-in files under agy's folder: keep it off the real one.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GEMINI_HOME", "")
 	cli := writeExecutable(t, filepath.Join(t.TempDir(), "agy"))
 	r := testResolver(t, nil)
 	r.agyCLI = func(context.Context) (string, error) { return cli, nil }
