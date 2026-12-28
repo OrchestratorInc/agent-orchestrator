@@ -1523,6 +1523,44 @@ describe("id-only session updates", () => {
 		}
 	});
 
+	it.each(["failure", "cancellation"])("retries a list covering a delayed row after %s", async (reason) => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const initial = [{ id: "p", name: "Project", sessions: [{ id: "a" }, { id: "b" }] }];
+		client.setQueryData(workspaceQueryKey, initial);
+		const queryFn = vi.fn().mockResolvedValue([{ ...initial[0], sessions: [{ id: "b", isTerminated: true }] }]);
+		if (reason === "failure") queryFn.mockRejectedValueOnce(new Error("list failed"));
+		else queryFn.mockImplementationOnce(() => new Promise(() => {}));
+		const observer = new QueryObserver(client, { queryKey: workspaceQueryKey, queryFn, retry: false, staleTime: Infinity });
+		const unsubscribe = observer.subscribe(() => undefined);
+		let finish!: () => void;
+		localGetMock.mockImplementation(() => new Promise((resolve) => {
+			finish = () => resolve({ data: { session: { id: "a", projectId: "p", displayName: "obsolete" } } });
+		}));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			idOnly("a");
+			await vi.advanceTimersByTimeAsync(160);
+			sessionRow("a", "waiting_input");
+			if (reason === "failure") finish();
+			await vi.advanceTimersByTimeAsync(200);
+			expect(queryFn).toHaveBeenCalledTimes(1);
+			if (reason === "cancellation") {
+				await markSessionArchived(client, "b");
+				finish();
+				await vi.advanceTimersByTimeAsync(0);
+			}
+			expect(client.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.[0].sessions[0]).toEqual({ id: "a" });
+			await vi.advanceTimersByTimeAsync(5_200);
+			expect(queryFn).toHaveBeenCalledTimes(2);
+			expect(observer.getCurrentResult().data).toMatchObject([{ sessions: [{ id: "b", isTerminated: true }] }]);
+		} finally {
+			unsubscribe();
+			disconnect();
+			client.clear();
+		}
+	});
+
 	it("limits slow rows to one catch-up and respects newer lists and confirmed archives", async () => {
 		vi.useFakeTimers();
 		const client = new QueryClient();

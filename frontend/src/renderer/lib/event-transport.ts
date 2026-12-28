@@ -170,7 +170,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// so a lifecycle refresh must cover whatever changed in the gap.
 			let allEventScopedCachesInvalidationPending = false;
 			const pendingRows = new Set<string>();
-			const rowReads = new Map<string, { dirty: boolean }>();
+			const rowReads = new Map<string, { dirty: boolean; generation: number }>();
+			let deferredRows = false;
 			let rowTimer: ReturnType<typeof setTimeout> | undefined;
 			let workspaceGeneration = 0;
 			let successfulLists = 0;
@@ -372,9 +373,17 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					void queryClient.cancelQueries({ queryKey, type: "inactive" });
 				}
 				refreshes.set(key, state);
+				const listsAtStart = successfulLists;
 				const settled = () => {
 					refreshes.delete(key);
-					if (state.dirty && !disposed) invalidate(queryKey);
+					if (disposed) return;
+					if (state.dirty) invalidate(queryKey);
+					else if (queryKey === workspaceQueryKey && deferredRows) {
+						deferredRows = false;
+						if (listsAtStart === successfulLists && queryClient.getQueryCache().find({ queryKey, type: "active" })) {
+							queueIdOnlyWorkspaceRefresh(true);
+						}
+					}
 				};
 				void queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }).then(settled, settled);
 			};
@@ -752,10 +761,15 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					}
 					if (workspaceInvalidationPending || summariesPending) {
 						if (workspaceInvalidationPending) {
+							deferredRows ||= pendingRows.size > 0;
 							pendingRows.clear();
 							if (rowTimer !== undefined) clearTimeout(rowTimer);
 							rowTimer = undefined;
-							for (const read of rowReads.values()) read.dirty = false;
+							for (const read of rowReads.values()) {
+								deferredRows ||= read.dirty || read.generation === workspaceGeneration;
+								read.dirty = false;
+							}
+							workspaceGeneration++;
 							invalidate(workspaceQueryKey);
 						}
 						invalidate(sessionUsageQueryRoot);
@@ -865,12 +879,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					running.dirty = true;
 					return;
 				}
-				const read = { dirty: false };
+				const read = { dirty: false, generation: workspaceGeneration };
 				rowReads.set(id, read);
 				const base = getApiBaseUrl();
-				const generation = workspaceGeneration;
 				let listsAtStart = successfulLists;
-				const current = () => !disposed && base === getApiBaseUrl() && generation === workspaceGeneration;
+				const current = () => !disposed && base === getApiBaseUrl() && read.generation === workspaceGeneration;
 				try {
 					const list = queryClient.getQueryCache().find({ queryKey: workspaceQueryKey });
 					if (list?.state.fetchStatus === "fetching") await list.promise;
@@ -880,7 +893,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					const previous = cachedRow(id);
 					const { session, readStartedAt } = await readLocalSession(id);
 					if (list?.state.fetchStatus === "fetching") await list.promise;
-					if (!current() || workspaceInvalidationPending || listsAtStart !== successfulLists) return;
+					if (!current() || listsAtStart !== successfulLists) return;
+					if (workspaceInvalidationPending) {
+						deferredRows = true;
+						return;
+					}
 					if (cachedRow(id) !== previous || session?.id !== id || !patchWorkspaceSession(queryClient, session, readStartedAt)) {
 						queueIdOnlyWorkspaceRefresh(true);
 					}
