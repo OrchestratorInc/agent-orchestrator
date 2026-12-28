@@ -257,7 +257,7 @@ async function fetchSessionWorkspaceFiles(sessionId: string, errorMessage: strin
 	const missing = knownMissingWorkspace(sessionId, hostId);
 	if (missing) throw missing;
 	const epoch = workspaceRecoveryEpoch(sessionId, hostId);
-	const { data, error, response: httpResponse } = await clientForSessionHost(hostId, reader).GET("/api/v1/sessions/{sessionId}/workspace/manifest", {
+	const { data, error, response: httpResponse } = await clientForSessionHost(hostId, reader ?? "files-browse").GET("/api/v1/sessions/{sessionId}/workspace/manifest", {
 		params: { path: { sessionId } },
 		signal,
 	});

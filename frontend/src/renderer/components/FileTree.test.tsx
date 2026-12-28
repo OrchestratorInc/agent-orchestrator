@@ -204,6 +204,26 @@ describe("FileTree", () => {
 		);
 	});
 
+	it("clears automatic search expansion without treating it as directory browsing", async () => {
+		const browse = vi.fn();
+		getMock.mockImplementation(async (path: string, options: { params: { query: { path?: string } } }) => {
+			if (path.endsWith("/search")) return { data: { results: [{ path: "src/target.ts", status: "unmodified", binary: false }] } };
+			if (options.params.query.path) return treeResponse("src", []);
+			return treeResponse("", [{ path: "src", name: "src", type: "dir" }]);
+		});
+		const tree = (filterText: string) => <FileTree sessionId="filter" changedOnly={false} changedOnlyData={[]} selectedPath={null} onSelectPath={vi.fn()} onBrowseDirectory={browse} filterText={filterText} />;
+		const view = renderWithQuery(tree(""));
+		await findTreeRow("workspace-file-tree", "src/");
+		view.rerender(<QueryClientProvider client={view.client}>{tree("target")}</QueryClientProvider>);
+		await findTreeRow("workspace-file-tree", "src/target.ts");
+		view.rerender(<QueryClientProvider client={view.client}>{tree("")}</QueryClientProvider>);
+		const folder = await findTreeRow("workspace-file-tree", "src/");
+		await waitFor(() => expect(folder).toHaveAttribute("aria-expanded", "false"));
+		expect(browse).not.toHaveBeenCalled();
+		await userEvent.click(folder);
+		expect(browse).toHaveBeenCalledTimes(1);
+	});
+
 	it("stays in Files after reopening a filtered directory while the Cloud manifest loads", async ({ onTestFinished }) => {
 		const host = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue(apiClient);
 		onTestFinished(() => host.mockRestore());

@@ -203,6 +203,26 @@ describe("a Cloud organization as a session host", () => {
 		expect(request).toHaveBeenCalledTimes(3);
 	});
 
+	it("shares the manifest timeout policy when the summary starts the read first", async () => {
+		vi.useFakeTimers();
+		const slow = Promise.withResolvers<ReturnType<typeof answer>>();
+		request.mockReturnValueOnce(slow.promise)
+			.mockResolvedValueOnce(answer(200, { path: "", entries: [] }))
+			.mockResolvedValueOnce(answer(200, { sessionId: "ses_1", files: [] }));
+		const read = (reader?: "files") => queryClient.fetchQuery(sessionWorkspaceFilesQueryOptions("ses_1", undefined, HOST, reader));
+		const summary = read();
+		await vi.advanceTimersByTimeAsync(1);
+		const files = read("files");
+		await sessionWorkspaceTreeQueryOptions("ses_1", "", undefined, HOST).queryFn({});
+		slow.resolve(answer(504, { code: "WORKER_TIMEOUT" }));
+		await vi.advanceTimersByTimeAsync(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect((await summary).sessionId).toBe("ses_1");
+		expect(await files).toEqual(await summary);
+		expect(request).toHaveBeenCalledTimes(3);
+	});
+
 	it("keeps a child directory timeout local without bypassing the connection wait", async () => {
 		vi.useFakeTimers();
 		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
