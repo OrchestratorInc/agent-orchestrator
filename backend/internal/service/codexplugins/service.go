@@ -81,7 +81,9 @@ func (s *Service) Overview(ctx context.Context) (Overview, error) {
 	if err != nil {
 		return Overview{}, err
 	}
-	out := Overview{LoadErrors: append([]string{}, local.LoadErrors...)}
+	loadErrors := append(append([]string{}, installed.LoadErrors...), local.LoadErrors...)
+	slices.Sort(loadErrors)
+	out := Overview{LoadErrors: slices.Compact(loadErrors)}
 	for _, marketplace := range installed.Marketplaces {
 		for _, plugin := range marketplace.Plugins {
 			if plugin.Installed {

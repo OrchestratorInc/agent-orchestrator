@@ -44,7 +44,7 @@ func (c *fakeClient) Installed(context.Context) (ports.CodexPluginCatalog, error
 		{Name: "bundled", Path: "/codex/bundled.json", Plugins: []ports.CodexPlugin{
 			{ID: "browser@bundled", Name: "browser", DisplayName: "Browser", Installed: true},
 		}},
-	}}, nil
+	}, LoadErrors: []string{"/codex/broken.json: bad JSON", "/codex/a.json: repaired since"}}, nil
 }
 
 func (c *fakeClient) LocalMarketplaces(context.Context) (ports.CodexPluginCatalog, error) {
@@ -123,8 +123,8 @@ func TestOverviewListsInstalledPluginsAndLocalMarketplaces(t *testing.T) {
 	if len(overview.Marketplaces) != 1 || overview.Marketplaces[0] != want {
 		t.Fatalf("marketplaces = %+v, want only %+v", overview.Marketplaces, want)
 	}
-	if len(overview.LoadErrors) != 1 {
-		t.Errorf("load errors = %v", overview.LoadErrors)
+	if want := []string{"/codex/a.json: repaired since", "/codex/broken.json: bad JSON"}; !slices.Equal(overview.LoadErrors, want) {
+		t.Errorf("load errors = %v, want %v", overview.LoadErrors, want)
 	}
 	if codex.opens != 1 || codex.closes != 1 {
 		t.Errorf("opened %d app-servers, closed %d, want 1 each", codex.opens, codex.closes)
