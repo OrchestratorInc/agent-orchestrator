@@ -282,7 +282,7 @@ export function useMobileConversation(
 		 * since nothing else on screen would say the chat is stuck. Without this
 		 * option every failed read reports its error, as the reviewer chat needs.
 		 */
-		quietUnanswered?: { machineAnswering: boolean };
+		quietUnanswered?: { machineAnswering: boolean; linkSlow?: boolean };
 	},
 ): MobileConversation {
 	const scope = options?.reviewId ? `review:${options.reviewId}` : sessionId;
@@ -569,9 +569,9 @@ export function useMobileConversation(
 					// No banner offers Retry, and no event may follow (the agent's last
 					// reply), so the next read is not left to one: it comes by itself.
 					scheduleQuietRetry();
-					// The board has lost the machine too: its status line says so, and
+					// The board has lost the machine, or the link is slow: its status line says so, and
 					// reads made then are not this chat's problem, so the count restarts.
-					if (!quiet.machineAnswering) {
+					if (!quiet.machineAnswering || quiet.linkSlow) {
 						quietFailures.current = 0;
 						// An error raised for unanswered reads the board could not explain
 						// is the status line's to show now. One the machine answered stays.

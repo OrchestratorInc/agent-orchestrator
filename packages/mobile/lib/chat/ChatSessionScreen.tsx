@@ -220,7 +220,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const conversation = useMobileConversation(config, machine, session.id, {
 		boardReplyAt: readRow?.replyAt,
 		waitForConnection,
-		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
+		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow", linkSlow: linkHealth === "slow" },
 	});
 	// When the conversation may draw during the push: one in memory mounts its
 	// timeline a frame after the push starts, one that arrives mid-slide is held

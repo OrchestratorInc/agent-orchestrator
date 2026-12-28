@@ -59,7 +59,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
 	const conversation = useMobileConversation(config, machine, session.id, {
 		waitForConnection,
-		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
+		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow", linkSlow: linkHealth === "slow" },
 	});
 	const { holdArrivingSnapshot, timelineMounted } = useChatPushTiming(session.id, conversation.snapshot);
 	const snapshot = conversation.snapshot;
