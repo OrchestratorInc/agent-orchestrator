@@ -194,7 +194,7 @@ type Store interface {
 	RecordSessionEngaged(ctx context.Context, id domain.SessionID, at time.Time) error
 	HasPendingConversationInteractions(ctx context.Context, conversationID string) (bool, error)
 	FailPendingApprovals(ctx context.Context, conversationID string, now time.Time) error
-	FailPendingInputs(ctx context.Context, conversationID string, now time.Time) error
+	FailPendingInputs(ctx context.Context, conversationID, keptPrefix string, now time.Time) error
 
 	ProjectProviderEvent(ctx context.Context, conversationID string, session domain.SessionID, generation, providerEventID, method, payloadJSON string, now time.Time, project func(context.Context) error) (bool, error)
 	ProjectReviewProviderEvent(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation, providerEventID, method, payloadJSON string, now time.Time, project func(context.Context) error) (bool, error)
@@ -376,8 +376,12 @@ type Controller struct {
 	// compared when it ends to record which artifacts it created or edited. Nil
 	// when no turn is being watched.
 	artifactBaseline    map[string]artifactStamp
+	artifactTurn        *artifactTurn
+	artifactTurns       *artifactTurns
 	freshEmptyArtifacts bool
 	snapshotReady       chan struct{}
+	steeredCITurns      map[string][]string
+	steeredCIEnded      bool
 	snapshotDone        chan struct{}
 	snapshotCancel      context.CancelFunc
 	state               ports.ChatControllerState
@@ -591,7 +595,7 @@ var ErrTurnAlreadyStopped = errors.New("turn already stopped")
 // ErrControllerHandoff reports a send attempted after a controller handoff has
 // closed source intake. The client should retain the draft and retry after the
 // session_updated event announces the target mode.
-var ErrControllerHandoff = errors.New("chat controller is switching interfaces")
+var ErrControllerHandoff = ports.ErrChatControllerHandoff
 
 // ErrForcedHandoffStoppedSource means a failed forced handoff stopped the source and kept its handoff latch; the caller restores the source, then calls AbortHandoff.
 var ErrForcedHandoffStoppedSource = errors.New("the forced handoff stopped the source")
@@ -2003,6 +2007,11 @@ func (c *Controller) sendLocked(
 			c.clearSendingTurn(turnID)
 		}
 	}()
+	// Queued messages may run on a different provider. Keep native input for
+	// that decision, while immediate file-only prompts stay readable on rollback.
+	if !shouldQueue {
+		msg = c.providerImages(msg)
+	}
 	deliveryContent := ""
 	if len(msg.Content) > 0 {
 		encoded, err := json.Marshal(msg.Content)
@@ -2103,7 +2112,7 @@ func (c *Controller) sendLocked(
 func (c *Controller) RetryTurn(ctx context.Context, turnID string) (domain.ConversationTurn, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	return c.retryTurnLocked(ctx, turnID, false, LimitResolvedRetried)
+	return c.retryTurnLocked(ctx, turnID, nil, LimitResolvedRetried)
 }
 
 // sendBlocked is why the provider cannot take a prompt now, such as a rollback
@@ -2148,7 +2157,7 @@ func (c *Controller) finishRecordedRollback(ctx context.Context, err error) bool
 	return true
 }
 
-func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoResume bool, resolution string) (domain.ConversationTurn, error) {
+func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVersion *int64, resolution string) (domain.ConversationTurn, error) {
 	if c.handoffActive() || c.endpointRefreshActive() {
 		return domain.ConversationTurn{}, ErrControllerHandoff
 	}
@@ -2242,12 +2251,12 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		AuthoredByUser:      prompt.AuthoredByUser,
 	}
 	var created bool
-	if autoResume {
+	if armVersion != nil {
 		store, ok := c.store.(usageLimitStore)
 		if !ok {
 			return domain.ConversationTurn{}, ErrUsageLimitAutoResumeInvalid
 		}
-		created, err = store.AppendAutoResumeRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, retryMessage, newTurnID, turnID, now)
+		created, err = store.AppendAutoResumeRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, retryMessage, newTurnID, turnID, *armVersion, now)
 	} else if c.reviewID == "" {
 		created, err = c.store.AppendRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, retryMessage, newTurnID, turnID, now)
 	} else {
@@ -2304,7 +2313,7 @@ func retryPromptContent(raw string, capabilities ports.ChatCapabilities) ([]port
 			if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
 				return nil, errors.Errorf("%w: image attachments require data and an image MIME type", ErrRetryContentInvalid)
 			}
-			if !capabilities.Has(ports.ChatCapabilityImages) {
+			if !item.StagedImage && !capabilities.Has(ports.ChatCapabilityImages) {
 				return nil, errors.Errorf("%w: image attachments are unsupported", ErrRetryUnsupported)
 			}
 		case "file_reference":
@@ -2336,7 +2345,7 @@ func retryPromptContent(raw string, capabilities ports.ChatCapabilities) ([]port
 			return nil, errors.Errorf("%w: unsupported attachment type %q", ErrRetryContentInvalid, item.Type)
 		}
 	}
-	return content, nil
+	return providerContent(content, capabilities), nil
 }
 
 // Settings reports the provider choices for the next turn.
@@ -2618,7 +2627,7 @@ func (c *Controller) dispatch(
 		}
 		c.activeTurnModel = ""
 		c.activeTurnEffort = ""
-		c.artifactBaseline = nil
+		c.dropArtifactTurnLocked()
 		c.mu.Unlock()
 		// The provider may or may not have accepted it. Settle the turn as failed
 		// rather than retrying: a duplicate turn would run the work twice. Settling
@@ -2670,7 +2679,7 @@ func (c *Controller) dispatch(
 		if c.dispatchingTurnID == turnID {
 			c.dispatchingTurnID = ""
 		}
-		c.artifactBaseline = nil
+		c.dropArtifactTurnLocked()
 		c.mu.Unlock()
 		if hasDeferredStart {
 			deferred.DiscardDeferredTurn(ref.ProviderTurnID)
@@ -2704,7 +2713,7 @@ func (c *Controller) dispatch(
 			c.pendingTurnID = ""
 			c.activeTurnModel = ""
 			c.activeTurnEffort = ""
-			c.artifactBaseline = nil
+			c.dropArtifactTurnLocked()
 			c.mu.Unlock()
 			c.reportActivityUnlessExited(context.WithoutCancel(ctx), domain.ActivityIdle, "chat.turn.start_failed")
 			if settleErr := c.store.SettleTurnByID(
@@ -4469,6 +4478,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	if !suppressStoppedActivity {
 		c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 	}
+	c.rearmSteeredCI()
 	if err := c.cleanupOwnedControllerWork(ctx, now); err != nil {
 		c.log.Error("failed to clean up stopped controller work", "session", c.sessionID, "error", err)
 	}
@@ -5375,6 +5385,18 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			}
 		}
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
+		if steeredCI := c.takeSteeredCITurn(event.ProviderTurnID); len(steeredCI) > 0 {
+			sessionID := c.sessionID
+			if !reauthRequired && settledTurnState(event) == domain.TurnStateCompleted {
+				if hook := c.queuedDeliveryCheck.getCISteerTurnEnded(); hook != nil {
+					c.bgWG.Go(func() {
+						hook(c.bgCtx, sessionID, steeredCI)
+					})
+				}
+			} else {
+				c.bgWG.Go(func() { c.dropSteeredCI(steeredCI) })
+			}
+		}
 		if c.onTurnFinished != nil && c.reviewID == "" && !reauthRequired && event.ProviderTurnID != "" &&
 			settledTurnState(event) == domain.TurnStateCompleted {
 			sessionID, conversationID, providerTurnID := c.sessionID, c.conversation.ID, event.ProviderTurnID

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_OPENED_ARTIFACTS, readOpenedArtifacts, recordArtifactOpened } from "./opened-artifacts";
+import { artifactKey, artifactOpenedAt } from "./artifacts";
+import { MAX_OPENED_ARTIFACTS, moveOpenedToArtifactIds, readOpenedArtifacts, recordArtifactOpened } from "./opened-artifacts";
 
 describe("opened artifacts", () => {
 	beforeEach(() => window.localStorage.clear());
@@ -11,6 +12,16 @@ describe("opened artifacts", () => {
 		const opened = readOpenedArtifacts();
 		expect(opened.get("a")).toBe(Date.parse("2026-12-03T00:00:00Z"));
 		expect(opened.get("b")).toBe(Date.parse("2026-12-02T00:00:00Z"));
+	});
+
+	it("moves an open saved by path to its artifact, so a new file at the old name does not take it", () => {
+		const file = { id: "a1", path: "plan.md", name: "plan.md", kind: "markdown" as const, updatedAt: "2026-10-01T00:00:00Z", sessionId: "ao-1", sessionTitle: "Session" };
+		recordArtifactOpened(artifactKey(file), new Date("2026-12-01T00:00:00Z"));
+		expect(moveOpenedToArtifactIds([file])).toBe(true);
+		expect(moveOpenedToArtifactIds([file])).toBe(false);
+		const opened = readOpenedArtifacts();
+		expect(artifactOpenedAt({ ...file, path: "final.md" }, opened)).toBe(Date.parse("2026-12-01T00:00:00Z"));
+		expect(artifactOpenedAt({ ...file, id: "b1" }, opened)).toBeUndefined();
 	});
 
 	it("keeps only the newest opens", () => {

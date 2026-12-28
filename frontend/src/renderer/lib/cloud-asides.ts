@@ -1,3 +1,4 @@
+export { fromAsideOf } from "../../../../packages/shared/cloud/conversation-content";
 import { useSyncExternalStore } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import type { CloudCpClient } from "./cloud-cp/client";
@@ -12,7 +13,6 @@ import type {
 	CloudCpClientEvent,
 	CloudCpCommentThread,
 	CloudCpCommentThreadPage,
-	CloudCpFromAside,
 } from "./cloud-cp/types";
 import { parseEventMentions } from "./cloud-mentions";
 
@@ -102,36 +102,7 @@ export function asideStateChangeOf(event: Pick<CloudCpClientEvent, "type" | "pay
 	return undefined;
 }
 
-/** The thread a user message carries when "Also send to agent" sent it, or undefined. */
-export function fromAsideOf(payload: Record<string, unknown> | null | undefined): CloudCpFromAside | undefined {
-	const value = payload?.fromAside;
-	if (!value || typeof value !== "object") return undefined;
-	const raw = value as Record<string, unknown>;
-	if (typeof raw.asideId !== "string" || !Array.isArray(raw.comments)) return undefined;
-	const comments = raw.comments.flatMap((comment) => {
-		if (!comment || typeof comment !== "object") return [];
-		const { authorUserId, authorName, text, createdAt } = comment as Record<string, unknown>;
-		return typeof authorName === "string" && typeof text === "string"
-			? [{ ...(typeof authorUserId === "string" ? { authorUserId } : {}), authorName, text, ...(typeof createdAt === "string" ? { createdAt } : {}) }]
-			: [];
-	});
-	const kind = raw.anchorKind;
-	const count = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined);
-	const commentCount = count(raw.commentCount);
-	const omittedComments = count(raw.omittedComments);
-	return {
-		asideId: raw.asideId,
-		...(typeof raw.quote === "string" && raw.quote !== "" ? { quote: raw.quote } : {}),
-		...(kind === "user_message" || kind === "steer" || kind === "agent_message" ? { anchorKind: kind } : {}),
-		...(typeof raw.anchorExcerpt === "string" && raw.anchorExcerpt !== "" ? { anchorExcerpt: raw.anchorExcerpt } : {}),
-		...(typeof raw.requestText === "string" && raw.requestText !== "" ? { requestText: raw.requestText } : {}),
-		...(raw.sinceSent === true ? { sinceSent: true } : {}),
-		...(typeof raw.previouslySentAt === "string" ? { previouslySentAt: raw.previouslySentAt } : {}),
-		...(commentCount !== undefined ? { commentCount } : {}),
-		...(omittedComments ? { omittedComments } : {}),
-		comments,
-	};
-}
+
 
 /** An open thread (not resolved) draws a marker and its highlight; a resolved one draws nothing. */
 export function asideIsOpen(aside: Pick<CloudCpAside, "resolvedAt">): boolean {

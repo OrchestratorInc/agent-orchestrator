@@ -326,7 +326,7 @@ func (c *commandContext) runDoctor(ctx context.Context) []doctorCheck {
 		if err != nil {
 			checks = append(checks, doctorCheck{
 				Level: doctorWarn, Section: doctorSectionAgents, Name: "agent-inventory",
-				Message: fmt.Sprintf("could not read the running daemon's agent list (%v); the lines below reflect this shell's PATH only", err),
+				Message: fmt.Sprintf("could not read the agent list from the running daemon (%v). The lines below reflect this shell's PATH only", err),
 			})
 		}
 		inventoryRead = err == nil

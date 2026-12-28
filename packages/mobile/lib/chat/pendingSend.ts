@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AoError } from "../../../shared/telemetry/ao-error";
 
 import type { BotMention } from "./botMentions";
 import type { ChatExcerpt } from "./types";
@@ -146,7 +147,7 @@ export function pendingSendConflict(
 export function reservePendingSend(key: string, candidate: PendingSendRecord, replace?: { id: string; stillHere(): void }, waitingWith?: string): Promise<PendingSendRecord> {
 	return afterDraftWrites(key, async () => {
 		const records = await loadPendingSends(key);
-		if (records.length > 1) throw new Error("Resolve the previous messages before sending another one.");
+		if (records.length > 1) throw new AoError("CHAT_PENDING_SENDS_UNRESOLVED", "Resolve the previous messages before sending another one.");
 		const existing = records[0]?.record;
 		const together = existing && existing.id === waitingWith && existing.id !== candidate.id && (existing.kind ?? "send") !== (candidate.kind ?? "send") && !replace;
 		if (existing && !together) {
@@ -155,7 +156,7 @@ export function reservePendingSend(key: string, candidate: PendingSendRecord, re
 				if (conflict) throw new Error(conflict);
 				return existing;
 			}
-			if (existing.id !== replace.id) throw new Error("Resolve the previous message before sending another one.");
+			if (existing.id !== replace.id) throw new AoError("CHAT_PENDING_SEND_UNRESOLVED", "Resolve the previous message before sending another one.");
 		}
 		replace?.stillHere();
 		try {
@@ -226,7 +227,7 @@ export function receivedAsSameMessage(
 export function savePendingPasteIds(key: string, id: string, fingerprint: string, pastedIds: string[]): Promise<void> {
 	return afterDraftWrites(key, async () => {
 		const entry = (await loadPendingSends(key)).find(({ record }) => record.id === id && record.attachmentsKey === fingerprint);
-		if (!entry) throw new Error("The saved message changed. Reopen this chat.");
+		if (!entry) throw new AoError("CHAT_PENDING_SEND_CHANGED", "The saved message changed. Reopen this chat.");
 		await AsyncStorage.setItem(entry.slot, JSON.stringify({ ...entry.record, pastedIds }));
 	});
 }

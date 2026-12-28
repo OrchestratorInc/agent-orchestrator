@@ -10,6 +10,7 @@
  * line the way a messaging app previews a chat: no routing marker, no
  * Markdown, HTML or link targets, only its first sentence.
  */
+import { withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
 import { daemonTurnIds, isDigestReply, isOrchestratorMessage, replacedBotNotices, shownWakeItems } from "../components/chat/background-turns";
 import { stagedAttachmentParts } from "../components/chat/messageAttachments";
 import { orchestratorMessageText, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
@@ -84,18 +85,6 @@ function oneLine(text: string): string {
 }
 
 /**
- * The orchestrator starts a reply with this to send it to the user's digest
- * (the daemon's `orchestratorevent.DigestMarker`, matched in any case).
- */
-const DIGEST_MARKER = "[digest]";
-
-/** The text after a leading digest marker, without the gap after it, which four spaces would make a code block. */
-function withoutDigestMarker(text: string): string {
-	const trimmed = text.trimStart();
-	return trimmed.slice(0, DIGEST_MARKER.length).toLowerCase() === DIGEST_MARKER ? trimmed.slice(DIGEST_MARKER.length).trimStart() : text;
-}
-
-/**
  * The text the daemon stores for a send that had attachments and no words
  * (`chatUserMessage` in the conversations controller). Only read as such
  * when the message does carry attachments.
@@ -145,7 +134,7 @@ function firstSentence(text: string): string {
  */
 export function messagePreviewText(text: string): string {
 	const blocks: string[] = [];
-	for (const block of findBlocks(withoutDigestMarker(text).slice(0, PREVIEW_SOURCE_LIMIT), true)) {
+	for (const block of findBlocks(withoutWakeTag(text).slice(0, PREVIEW_SOURCE_LIMIT), true)) {
 		const plain = plainBlock(block);
 		if (!HAS_WORDS.test(plain)) continue;
 		blocks.push(plain);

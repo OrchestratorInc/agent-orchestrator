@@ -152,9 +152,9 @@ export function holdArtifactsBackend(slot: LiveSlot<ArtifactsBackend>, first: Ar
 		...(first.stamp ? { stamp: (sessionId: string, path: string, signal?: AbortSignal) => on((live) => live.stamp?.(sessionId, path, signal) ?? Promise.resolve(undefined), signal) } : {}),
 		...(first.head ? { head: (sessionId: string, path: string, bytes: number, signal?: AbortSignal) => on((live) => live.head!(sessionId, path, bytes, signal), signal) } : {}),
 		...(first.textWithin ? { textWithin: (sessionId: string, path: string, maxBytes: number, signal?: AbortSignal) => on((live) => live.textWithin!(sessionId, path, maxBytes, signal), signal) } : {}),
-		assetLoader: (sessionId) => ({
-			text: (path) => on((live) => live.assetLoader(sessionId).text(path)),
-			asset: (path, maxBytes) => on((live) => live.assetLoader(sessionId).asset(path, maxBytes)),
+		assetLoader: (sessionId, signal) => ({
+			text: (path) => on((live) => live.assetLoader(sessionId, signal).text(path), signal),
+			asset: (path, maxBytes) => on((live) => live.assetLoader(sessionId, signal).asset(path, maxBytes), signal),
 		}),
 		remove: (sessionId, path) => on((live) => live.remove(sessionId, path)),
 		versions: (sessionId, path, signal) => on((live) => live.versions(sessionId, path, signal), signal),

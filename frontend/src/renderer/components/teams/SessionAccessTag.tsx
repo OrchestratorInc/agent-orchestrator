@@ -33,7 +33,7 @@ export function SessionAccessTag({ session }: { session: TaggedSession }) {
 function SharedSessionAccessTag({ session }: { session: TaggedSession }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const { baseUrl } = useCloudCp();
+	const { baseUrl, userId } = useCloudCp();
 	const live = useCloudSessionLive(session.cloud?.orgId, session.id, true);
 	const liveRole = live?.viewers.find((viewer) => viewer.userId === live.you)?.role;
 	const previousRole = useRef(liveRole);
@@ -41,7 +41,7 @@ function SharedSessionAccessTag({ session }: { session: TaggedSession }) {
 	// When the list was last read; re-renders on each read, even an unchanged one.
 	const listedAt = useSyncExternalStore(
 		useCallback((onChange: () => void) => queryClient.getQueryCache().subscribe(onChange), [queryClient]),
-		() => queryClient.getQueryState([...sharedCloudWorkspacesQueryKey, baseUrl])?.dataUpdatedAt ?? 0,
+		() => queryClient.getQueryState([...sharedCloudWorkspacesQueryKey, baseUrl, userId])?.dataUpdatedAt ?? 0,
 	);
 	useEffect(() => {
 		const before = previousRole.current;

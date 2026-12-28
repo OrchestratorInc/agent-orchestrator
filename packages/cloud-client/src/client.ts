@@ -56,6 +56,9 @@ import type {
   CreateSecretInput,
   Secret,
   SecretList,
+  SessionCommandRun,
+  SessionCommandRunList,
+  RunSessionCommandInput,
   UpdateSecretInput,
   ProjectIntakeStatus,
   Cue,
@@ -68,13 +71,8 @@ import type {
   AutomationSubscription,
   CreateAutomationInput,
   UpdateAutomationInput,
-  AccountDeletion,
-  AccountDeletionPreview,
   DataRetention,
   DataRetentionChange,
-  DeleteAccountInput,
-  Profile,
-  UpdateProfileInput,
   PutAgentProviderConnectionInput,
   PutDataRetentionInput,
   PutDefaultInterfaceInput,
@@ -206,49 +204,6 @@ export class CloudClient {
   putDataRetention(input: PutDataRetentionInput, options: RequestOptions = {}): Promise<DataRetentionChange> {
     return this.request("/api/cloud/v1/me/data-retention", {
       method: "PUT", body: input, signal: options.signal,
-    });
-  }
-
-  /** The signed-in user's profile: display name, picture and email. */
-  getProfile(options: RequestOptions = {}): Promise<Profile> {
-    return this.request("/api/cloud/v1/me/profile", options);
-  }
-
-  /** Changes the display name; null follows the sign-in provider's name again. */
-  updateProfile(input: UpdateProfileInput, options: RequestOptions = {}): Promise<Profile> {
-    return this.request("/api/cloud/v1/me/profile", {
-      method: "PATCH", body: input, signal: options.signal,
-    });
-  }
-
-  /** Uploads or replaces the profile picture: a PNG, JPEG or WebP image. */
-  async putProfileAvatar(image: Blob, options: RequestOptions = {}): Promise<Profile> {
-    const response = await this.authorizedFetch("/api/cloud/v1/me/profile/avatar", {
-      method: "PUT",
-      headers: new Headers({ Accept: "application/json", "Content-Type": image.type || "application/octet-stream" }),
-      body: image,
-      signal: options.signal,
-    });
-    await this.throwIfError(response);
-    return (await response.json()) as Profile;
-  }
-
-  /** Removes the profile picture, the sign-in provider's included. */
-  deleteProfileAvatar(options: RequestOptions = {}): Promise<Profile> {
-    return this.request("/api/cloud/v1/me/profile/avatar", {
-      method: "DELETE", signal: options.signal,
-    });
-  }
-
-  /** What deleting the account would do, changing nothing. */
-  getAccountDeletion(options: RequestOptions = {}): Promise<AccountDeletionPreview> {
-    return this.request("/api/cloud/v1/me/deletion", options);
-  }
-
-  /** Deletes the account for good; confirmation is the account's email. */
-  deleteAccount(input: DeleteAccountInput, options: RequestOptions = {}): Promise<AccountDeletion> {
-    return this.request("/api/cloud/v1/me/deletion", {
-      method: "POST", body: input, signal: options.signal,
     });
   }
 
@@ -418,6 +373,25 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/environment`), {
       method: "PUT", body: input, signal: options.signal,
     });
+  }
+
+  /** Commands people ran from a session's chat, and whether the caller may run one. */
+  listCommandRuns(orgId: string, sessionId: string, options: RequestOptions = {}): Promise<SessionCommandRunList> {
+    return this.request(this.orgPath(orgId, commandRunsPath(sessionId)), options);
+  }
+
+  runCommand(orgId: string, sessionId: string, input: RunSessionCommandInput, options: IdempotentRequestOptions): Promise<SessionCommandRun> {
+    return this.request(this.orgPath(orgId, commandRunsPath(sessionId)), {
+      method: "POST", body: input, idempotencyKey: options.idempotencyKey, signal: options.signal,
+    });
+  }
+
+  getCommandRun(orgId: string, sessionId: string, runId: string, options: RequestOptions = {}): Promise<SessionCommandRun> {
+    return this.request(this.orgPath(orgId, `${commandRunsPath(sessionId)}/${encodeURIComponent(runId)}`), options);
+  }
+
+  stopCommandRun(orgId: string, sessionId: string, runId: string, options: RequestOptions = {}): Promise<SessionCommandRun> {
+    return this.request(this.orgPath(orgId, `${commandRunsPath(sessionId)}/${encodeURIComponent(runId)}`), { method: "DELETE", signal: options.signal });
   }
 
   /** Secrets never come back with their values. scope is a project id, or "me" for the caller's own. */
@@ -2083,6 +2057,10 @@ async function readJSONResponse<T>(response: Response): Promise<T> {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function commandRunsPath(sessionId: string): string {
+  return `/sessions/${encodeURIComponent(sessionId)}/command-runs`;
 }
 
 /** Whose secrets: a project's, by id, or the caller's own. */
