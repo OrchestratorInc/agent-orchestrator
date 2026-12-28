@@ -580,6 +580,31 @@ func TestSendTurnForwardsImageContent(t *testing.T) {
 // The whole approval design in one test: the provider blocks on a server->client
 // request, AO surfaces it with the provider's own decision list, and the user's
 // choice is what unblocks the turn.
+func TestFileApprovalWithoutChoicesKeepsDeclineAvailable(t *testing.T) {
+	d, srv := newTestDriver(t)
+	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	srv.push(`{"id":0,"method":"item/fileChange/requestApproval","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"edit-1"}}`)
+	event := nextEvent(t, conv.Events(), ports.ChatEventApprovalRequested)
+	var ids []string
+	for _, choice := range event.Decisions {
+		ids = append(ids, choice.ID)
+	}
+	if strings.Join(ids, ",") != "accept,acceptForSession,decline" {
+		t.Fatalf("file choices = %v", ids)
+	}
+	if err := conv.ResolveRequest(context.Background(), event.RequestID, ports.ChatDecision{ID: "decline"}); err != nil {
+		t.Fatal(err)
+	}
+	reply := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == "0" && f.Method == "" })
+	if string(reply.Result) != `{"decision":"decline"}` {
+		t.Fatalf("file decision = %s", reply.Result)
+	}
+}
+
 func TestApprovalIsParkedUntilResolved(t *testing.T) {
 	d, srv := newTestDriver(t)
 	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})

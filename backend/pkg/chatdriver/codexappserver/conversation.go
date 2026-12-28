@@ -1664,6 +1664,9 @@ func parseApproval(method string, params json.RawMessage) ([]ports.ChatDecisionO
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, "Approval required", nil, ""
 	}
+	if method == "item/fileChange/requestApproval" && len(p.AvailableDecisions) == 0 {
+		p.AvailableDecisions = []json.RawMessage{json.RawMessage(`"accept"`), json.RawMessage(`"acceptForSession"`), json.RawMessage(`"decline"`)}
+	}
 
 	options := make([]ports.ChatDecisionOption, 0, len(p.AvailableDecisions))
 	for _, raw := range p.AvailableDecisions {
