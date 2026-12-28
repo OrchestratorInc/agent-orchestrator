@@ -162,6 +162,7 @@ describe("cloudCpFetch", () => {
 			const controller = new AbortController();
 			await cloudCpFetch(new Request(url, { method: "POST", body: "once", headers: { "Idempotency-Key": "key" }, signal: controller.signal }));
 			controller.abort();
+			await cloudCpFetch(new Request(url, { signal: controller.signal }), { signal: null });
 			expect(request).toHaveBeenNthCalledWith(1, expect.objectContaining({ method: "HEAD", requestId: expect.any(String) }));
 			expect(request).toHaveBeenNthCalledWith(2, expect.objectContaining({
 				baseUrl: "https://cp.test/mount", path: "/api/cloud/v1/orgs/o/sessions", method: "POST", body: "once",

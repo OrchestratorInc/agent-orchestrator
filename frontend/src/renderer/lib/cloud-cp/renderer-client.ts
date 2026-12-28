@@ -21,7 +21,7 @@ export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit,
 	if (!bridge?.request) return window.fetch(input, init);
 	const { request, cancelRequest } = bridge;
 	const source = input instanceof Request ? input : undefined;
-	const signal = init?.signal ?? source?.signal;
+	const signal = init?.signal === undefined ? source?.signal : init.signal;
 	const url = new URL(source ? source.url : String(input));
 	const prefixIndex = url.pathname.indexOf(API_PREFIX);
 	const mount = prefixIndex > 0 ? url.pathname.slice(0, prefixIndex) : "";

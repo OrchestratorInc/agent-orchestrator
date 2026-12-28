@@ -349,6 +349,10 @@ function buildHeaders(requested: Record<string, string> | undefined, token: stri
 	return headers;
 }
 
+function accountChangedResponse(): CloudCpProxyResponse {
+	return { status: 409, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: CLOUD_CP_BINARY_ACCOUNT_CHANGED, code: CLOUD_CP_BINARY_ACCOUNT_CHANGED, message: ACCOUNT_CHANGED_MESSAGE }) };
+}
+
 function unauthorizedResponse(): CloudCpProxyResponse {
 	return {
 		status: 401,
@@ -496,32 +500,49 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	}
 
 	let openRequests = 0;
-	let activeFallbacks = 0;
-	const waitingFallbacks = new Set<() => void>();
+	let rendererFallbacks = 0;
+	const activeFallbacks = new Map<number | undefined, number>();
+	const waitingFallbacks = new Map<() => void, number | undefined>();
 
-	function releaseFallback(): void {
-		const next = waitingFallbacks.values().next().value;
-		if (next) next();
-		else activeFallbacks--;
+	function hasFallbackSlot(senderId: number | undefined): boolean {
+		const active = activeFallbacks.get(senderId) ?? 0;
+		if (senderId === undefined) return active < MAIN_FALLBACK_SLOTS;
+		return rendererFallbacks < RENDERER_FALLBACK_SLOTS && active < FALLBACK_SLOTS_PER_WINDOW;
 	}
 
-	async function acquireFallback(signal: AbortSignal): Promise<void> {
-		if (signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: signal.reason });
-		if (activeFallbacks < MAX_ACTIVE_FALLBACKS) {
-			activeFallbacks++;
-			return;
+	function releaseFallback(senderId: number | undefined): void {
+		const remaining = (activeFallbacks.get(senderId) ?? 1) - 1;
+		if (remaining > 0) activeFallbacks.set(senderId, remaining);
+		else activeFallbacks.delete(senderId);
+		if (senderId !== undefined) rendererFallbacks--;
+		for (const [start, owner] of waitingFallbacks) {
+			if (!hasFallbackSlot(owner)) continue;
+			start();
+			break;
 		}
+	}
+
+	async function acquireFallback(senderId: number | undefined, signal: AbortSignal): Promise<void> {
+		if (signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: signal.reason });
 		await new Promise<void>((resolve, reject) => {
 			const start = () => {
 				waitingFallbacks.delete(start);
 				signal.removeEventListener("abort", cancel);
+				activeFallbacks.set(senderId, (activeFallbacks.get(senderId) ?? 0) + 1);
+				if (senderId !== undefined) rendererFallbacks++;
 				resolve();
 			};
 			const cancel = () => {
 				waitingFallbacks.delete(start);
 				reject(new ExpectedIpcError("fetch failed", { cause: signal.reason }));
 			};
-			waitingFallbacks.add(start);
+			if (hasFallbackSlot(senderId)) return start();
+			if (waitingFallbacks.size >= MAX_WAITING_FALLBACKS ||
+				Array.from(waitingFallbacks.values()).filter((owner) => owner === senderId).length >= MAX_WAITING_PER_SENDER) {
+				reject(new ExpectedIpcError("fetch failed"));
+				return;
+			}
+			waitingFallbacks.set(start, senderId);
 			signal.addEventListener("abort", cancel, { once: true });
 		});
 	}
@@ -561,7 +582,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			? AbortSignal.any([internal.signal, cancelled.signal])
 			: cancelled?.signal ?? internal?.signal;
 		try {
-			return await sendRequest(valid, internal?.hostTokens === true, signal, untrack);
+			return await sendRequest(valid, internal?.hostTokens === true, signal, untrack, sender?.id);
 		} catch (error) {
 			if (cancelled?.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
 			throw error;
@@ -570,7 +591,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		}
 	}
 
-	async function sendRequest(valid: CloudCpProxyRequestInit, hostTokens: boolean, signal?: AbortSignal, untrack?: () => void): Promise<CloudCpProxyResponse> {
+	async function sendRequest(valid: CloudCpProxyRequestInit, hostTokens: boolean, signal?: AbortSignal, untrack?: () => void, senderId?: number): Promise<CloudCpProxyResponse> {
 		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
 		signal?.throwIfAborted();
 		const redact = !hostTokens && isAccountHostsUrl(url);
@@ -578,12 +599,12 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		const publicRead = isPublicRead(url, valid.method);
 		const credential = publicRead ? null : await credentialFor(valid.account);
 		signal?.throwIfAborted();
-		const token = credential?.token;
+		let token = credential?.token;
 		// 401-shaped without touching the network, so the renderer client's
 		// standard auth-error path handles signed-out exactly like a server 401.
 		if (!publicRead && (token === null || token === undefined || token === "")) return unauthorizedResponse();
 		if (!publicRead && valid.account !== undefined && credential?.userId !== valid.account) {
-			return { status: 409, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: CLOUD_CP_BINARY_ACCOUNT_CHANGED, code: CLOUD_CP_BINARY_ACCOUNT_CHANGED, message: ACCOUNT_CHANGED_MESSAGE }) };
+			return accountChangedResponse();
 		}
 		const method = valid.method.toUpperCase();
 		const requestHeaders = buildHeaders(valid.headers, token ?? undefined);
@@ -612,8 +633,17 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 					route: cloudCpRouteTemplate(method, path()),
 					openRequests,
 				});
-				await acquireFallback(reqInit.signal);
+				await acquireFallback(senderId, reqInit.signal);
 				fallback = true;
+				if (reqInit.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: reqInit.signal.reason });
+				await pinnedTargetUrl(valid, options.controlPlaneUrl);
+				if (!publicRead && !reqInit.signal.aborted) {
+					const current = await credentialFor(valid.account);
+					if (!current?.token) return unauthorizedResponse();
+					if (valid.account === undefined ? current.token !== token : current.userId !== valid.account) return accountChangedResponse();
+					token = current.token;
+					requestHeaders.set("Authorization", `Bearer ${token}`);
+				}
 				if (reqInit.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: reqInit.signal.reason });
 				response = await doFetch(url, reqInit);
 			}
@@ -636,7 +666,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			if (response.status === 401 && token) signOutIfDeleted(token, body);
 			return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
 		} finally {
-			if (fallback) releaseFallback();
+			if (fallback) releaseFallback(senderId);
 			openRequests--;
 		}
 	}
@@ -681,6 +711,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 				body: valid.body === undefined ? undefined : new Uint8Array(valid.body).buffer,
 				signal: AbortSignal.any([cancelled.signal, timeout]),
 			});
+			if (response.status === 401) untrack();
 			const headers: Record<string, string> = {};
 			response.headers.forEach((value, key) => {
 				headers[key] = value;
@@ -766,7 +797,11 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 }
 
 const CHROMIUM_REQUEST_LIMIT_MS = 300_000;
-const MAX_ACTIVE_FALLBACKS = 32;
+const MAIN_FALLBACK_SLOTS = 4;
+const RENDERER_FALLBACK_SLOTS = 28;
+const FALLBACK_SLOTS_PER_WINDOW = 16;
+const MAX_WAITING_FALLBACKS = 128;
+const MAX_WAITING_PER_SENDER = 64;
 
 // Chromium keeps one HTTP/2 connection open for these; Node's fetch drops an idle
 // one after 4 s, so most requests paid for a new one. Chromium may resend a request
