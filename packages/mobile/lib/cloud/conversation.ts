@@ -132,7 +132,7 @@ function mobileItem(item: ConversationItem, session: CloudSession, events: reado
 			else {
 				delete raw.content;
 				const payload = events.find((event) => event.sequence === raw.sequence)?.payload as Payload | undefined;
-				raw.text = typeof payload?.displayText === "string" ? payload.displayText : typeof payload?.text === "string" ? payload.text : raw.text;
+				raw.text = typeof payload?.text === "string" ? payload.text : typeof payload?.displayText === "string" ? payload.displayText : raw.text;
 			}
 		}
 		if (raw.origin === "automation" && !raw.text) {
