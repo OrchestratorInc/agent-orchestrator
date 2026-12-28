@@ -187,6 +187,7 @@ export function buildSampleApiFixtures(now = new Date(), { sample = "v1" } = {})
 		"/api/v1/settings": {
 			accountHandoff: false,
 			archiveOnMerge: true,
+			backgroundCi: false,
 			canvas: false,
 			chatHarnesses: ["claude-code", "codex", "cursor"],
 			chatHibernationEnabled: false,
