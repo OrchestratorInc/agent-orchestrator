@@ -44,7 +44,7 @@
 2. **코딩 에이전트를 연결하세요.** 초기 설정의 **Harnesses** 또는 **Settings → Agents**에서 Claude Code나 Codex 같은 [지원 에이전트](#지원-에이전트)를 설치하고 로그인하세요. GitHub 프로젝트라면 [GitHub CLI](https://cli.github.com/)를 설치하고 `gh auth login`으로 로그인하세요.
 3. **저장소를 추가하세요.** 초기 설정 후 열리는 대화 상자를 사용하거나 **Projects** 또는 **Orchestrators** 옆의 **+** 버튼을 클릭하세요. **On this computer**가 보이면 선택하세요.
 
-   - **New project** — **Open a local folder**를 선택하고 로컬 복제본을 지정하세요. 메시지가 표시되면 **Create and start**를 클릭하세요.
+   - **New project** — **Open a local folder**(**로컬 저장소 열기**)를 선택하고 로컬 복제본을 지정하세요. 메시지가 표시되면 **Create and start**를 클릭하세요.
    - **New orchestrator** — **Start from scratch**가 보이면 선택한 뒤 이름과 목표 설정 단계를 거쳐 **Add a local folder**를 선택하세요. 보이지 않으면 **Create orchestrator**를 클릭한 뒤 **Open a local folder**를 클릭하세요. 로컬 복제본만 선택한 상태에서 **Continue**를 클릭하세요.
 
    **New orchestrator**에는 `origin`이라는 원격 저장소가 필요합니다. GitHub 저장소를 만들고 코드를 푸시하라는 메시지가 표시되면 **Pick another repo**를 선택해 코드가 게시되지 않도록 하세요.

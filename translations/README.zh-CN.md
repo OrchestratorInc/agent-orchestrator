@@ -44,7 +44,7 @@
 2. **连接编程智能体。** 在初始设置的 **Harnesses** 或 **Settings → Agents** 中安装并登录[支持的智能体](#支持的智能体)，例如 Claude Code 或 Codex。对于 GitHub 项目，请安装 [GitHub CLI](https://cli.github.com/)，然后运行 `gh auth login` 登录。
 3. **添加仓库。** 使用初始设置完成后弹出的对话框，或点击 **Projects** 或 **Orchestrators** 旁的 **+**。如果看到 **On this computer**，请选择它。
 
-   - **New project** — 选择 **Open a local folder**，然后选中克隆到本地的仓库。若有提示，点击 **Create and start**。
+   - **New project** — 选择 **Open a local folder**（**打开本地仓库**），然后选中克隆到本地的仓库。若有提示，点击 **Create and start**。
    - **New orchestrator** — 如果看到 **Start from scratch**，请选择它，完成名称和目标设置后选择 **Add a local folder**。否则，点击 **Create orchestrator**，再点击 **Open a local folder**。确保只选中了你克隆的仓库，然后点击 **Continue**。
 
    使用 **New orchestrator** 时，需要配置名为 `origin` 的远程仓库。如果系统提示你创建 GitHub 仓库并推送代码，请选择 **Pick another repo**，以免发布代码。

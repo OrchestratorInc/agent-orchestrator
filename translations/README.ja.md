@@ -44,7 +44,7 @@
 2. **コーディングエージェントを接続します。** 初期設定の **Harnesses** または **Settings → Agents** で、Claude Code や Codex などの[対応エージェント](#対応エージェント)をインストールし、サインインします。GitHub のプロジェクトでは、[GitHub CLI](https://cli.github.com/) をインストールし、`gh auth login` でサインインします。
 3. **リポジトリを追加します。** 初期設定後に開くダイアログを使うか、**Projects** または **Orchestrators** の横にある **+** をクリックします。**On this computer** が表示されたら選択します。
 
-   - **New project** — **Open a local folder** を選び、クローンしたフォルダーを指定します。必要に応じて **Create and start** をクリックします。
+   - **New project** — **Open a local folder**（**ローカルリポジトリを開く**）を選び、クローンしたフォルダーを指定します。必要に応じて **Create and start** をクリックします。
    - **New orchestrator** — **Start from scratch** が表示されたら選択し、名前と目標の設定画面を経て **Add a local folder** を選びます。表示されない場合は **Create orchestrator**、続いて **Open a local folder** をクリックします。クローンしたフォルダーだけを選択した状態で **Continue** をクリックします。
 
    **New orchestrator** には `origin` という名前のリモートが必要です。GitHub リポジトリを作成してコードをプッシュするよう求められたら、公開を避けるために **Pick another repo** を選びます。

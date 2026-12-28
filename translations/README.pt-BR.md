@@ -44,7 +44,7 @@ Inicie um worker local e confira o primeiro diff. Você precisa do Git 2.25 ou s
 2. **Conecte um agente de programação.** Instale um [agente compatível](#agentes-compatíveis) como Claude Code ou Codex e faça login em **Harnesses** durante a configuração ou em **Settings → Agents**. Para projetos do GitHub, instale a [CLI do GitHub](https://cli.github.com/) e faça login com `gh auth login`.
 3. **Adicione o repositório.** Use a janela que aparece após a configuração ou clique em **+** ao lado de **Projects** ou **Orchestrators**. Escolha **On this computer** se essa opção aparecer.
 
-   - **New project** — Escolha **Open a local folder** e selecione seu clone. Clique em **Create and start** se o aplicativo solicitar.
+   - **New project** — Escolha **Open a local folder** (**Abrir repositório local**) e selecione seu clone. Clique em **Create and start** se o aplicativo solicitar.
    - **New orchestrator** — Se aparecer **Start from scratch**, selecione essa opção, avance pela etapa de nome e objetivo e escolha **Add a local folder**. Caso contrário, clique em **Create orchestrator** e depois em **Open a local folder**. Deixe apenas seu clone selecionado e clique em **Continue**.
 
    **New orchestrator** exige um repositório remoto chamado `origin`. Se o aplicativo sugerir criar um repositório no GitHub e enviar seu código, escolha **Pick another repo** para evitar a publicação.
