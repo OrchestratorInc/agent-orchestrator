@@ -1126,14 +1126,22 @@ describe("ShareArtifactButton states", () => {
 
 		it("still offers Publish after a list read succeeds and the link is gone", async () => {
 			mocks.baseUrl = "https://recovers.test";
-			const { listSpy } = stub({ ...inspection, shareId: SHARE_ID }, { ...links, shares: [share] });
+			const { inspectSpy, listSpy } = stub({ ...inspection, shareId: SHARE_ID }, { ...links, shares: [share] });
 			listSpy.mockRejectedValueOnce(new Error("offline"));
+			const unpublish = vi.spyOn(aoBridge.cloudShare, "unpublish").mockImplementation(async () => {
+				inspectSpy.mockResolvedValue(inspection);
+				listSpy.mockResolvedValue({ ...links, used: 0, shares: [] });
+			});
 			vi.spyOn(aoBridge.cloudShare, "available").mockResolvedValue(null);
 			const view = renderPublished();
 			await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
 			expect(await screen.findByRole("button", { name: "Copy link" })).toBeTruthy();
+			await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
+			await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
+			await waitFor(() => expect(unpublish).toHaveBeenCalled());
+			// The artifact list drops the link; the same button stays mounted.
 			view.rerender(<QueryClientProvider client={new QueryClient()}><TooltipProvider><ShareArtifactButton file={localFile} name="report.html" /></TooltipProvider></QueryClientProvider>);
-			expect(screen.getByRole("button", { name: /: report\.html$/ })).toBeTruthy();
+			expect(await screen.findByRole("button", { name: "Publish: report.html" })).toBeTruthy();
 		});
 
 		it("stays on the page when Orchestrator Cloud can't be reached at all", async () => {

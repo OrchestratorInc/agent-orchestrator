@@ -323,6 +323,7 @@ function keptArtifactRows(set: KeptArtifactSet, projectId: string | undefined): 
 	return deliverableArtifacts(files).map((artifact): ArtifactRow => ({
 		...(artifact.id ? { id: artifact.id } : {}),
 		path: artifact.path,
+		...(artifact.previousPaths?.length ? { previousPaths: artifact.previousPaths } : {}),
 		name: artifact.name,
 		kind: artifact.kind,
 		previewUrl: artifact.previewUrl,

@@ -177,7 +177,8 @@ function useShareAvailability(): boolean | null | undefined {
 			// An unreachable control plane is asked again next time.
 			if (result === null) shareAvailabilityChecks.delete(baseUrl);
 			else shareAvailability.set(baseUrl, result);
-			if (!cancelled) setAvailable(result);
+			// A link list read meanwhile already answered.
+			if (!cancelled) setAvailable(shareAvailability.get(baseUrl) ?? result);
 		});
 		return () => {
 			cancelled = true;
