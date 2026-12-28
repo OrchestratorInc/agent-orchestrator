@@ -261,7 +261,7 @@ export type WorkspaceSession = {
 	/** The outside bot that drives this session through its Cloud key. */
 	ownerName?: string;
 	/** The Cloud session that started this one on this computer. */
-	cloudOrigin?: { sessionId: string; name: string; projectName: string; walled: boolean };
+	cloudOrigin?: { sessionId: string; name: string; projectName: string };
 	/** The session that started this one, if any. */
 	parentSessionId?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
@@ -273,6 +273,8 @@ export type WorkspaceSession = {
 	/** ISO timestamp of human direction or deliberate same-project orchestrator direction. */
 	lastInteractionAt?: string;
 	replyAt?: string;
+	/** The reply position any of the person's devices last read up to. */
+	readAt?: string;
 	unread?: boolean;
 	/** One plain line of the newest transcript text: the agent's latest reply, or the prompt before one. */
 	latestMessage?: string;
@@ -655,7 +657,7 @@ export type { AttentionZone } from "../lib/session-presentation";
  * share, or a team (absent from a control plane from before teams, which
  * had only links).
  */
-export type WorkspaceShareSource = { byName?: string; viaTeamName?: string; grantId?: string; source?: "link" | "direct" | "team" };
+export type WorkspaceShareSource = { byName?: string; byAvatarUrl?: string; viaTeamName?: string; grantId?: string; source?: "link" | "direct" | "team" };
 
 /**
  * A cloud project someone in another organization shared with this person:

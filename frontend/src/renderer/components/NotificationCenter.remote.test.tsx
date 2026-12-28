@@ -64,7 +64,7 @@ const query = (item: NotificationDTO) => ({
 
 // Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
 vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate, useParams: () => ({}) }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate, useParams: () => ({}), useSearch: () => ({}) }));
 vi.mock("../hooks/useNotificationsQuery", () => ({
 	useNotificationsQuery: (_status: NotificationListStatus) => query(local),
 	useMarkAllNotificationsReadMutation: () => ({ isPending: false, mutateAsync: mocks.markLocal }),

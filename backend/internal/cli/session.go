@@ -105,6 +105,8 @@ type sessionDTO struct {
 	StatusReadiness string `json:"statusReadiness,omitempty"`
 	// ParentSessionID is the session that started this one.
 	ParentSessionID string `json:"parentSessionId,omitempty"`
+	// StartedByUser marks, on a subagent, a chat the user opened in a tab.
+	StartedByUser bool `json:"startedByUser,omitempty"`
 	// LastTurnError is the error of the latest Chat turn when it failed, for
 	// example a model the agent's account cannot use. The session then reads
 	// idle although its request was never answered.
@@ -1197,9 +1199,17 @@ func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command,
 }
 
 func (c *commandContext) postRestore(ctx context.Context, id string, picks restorePicks) (restoreSessionResponse, error) {
-	var res restoreSessionResponse
-	err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", picks, &res)
-	return res, err
+	var res struct {
+		restoreSessionResponse
+		OK bool `json:"ok"`
+	}
+	if err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", picks, &res); err != nil {
+		return restoreSessionResponse{}, err
+	}
+	if !res.OK || res.SessionID != id || res.Session.ID != id || res.Session.IsTerminated || res.Session.ProvisionState == "failed" {
+		return restoreSessionResponse{}, fmt.Errorf("restore of session %s was not confirmed. Check %s before retrying", id, c.sessionGetCommand(id))
+	}
+	return res.restoreSessionResponse, nil
 }
 
 func (c *commandContext) exitSessionAgent(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {

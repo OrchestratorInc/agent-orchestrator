@@ -139,6 +139,7 @@ const fileExposedHeaders = "ETag, Content-Length, Content-Range, Accept-Ranges"
 var mediaContentTypes = map[string]string{
 	".aac":  "audio/aac",
 	".flac": "audio/flac",
+	".jfif": "image/jpeg",
 	".m4a":  "audio/mp4",
 	".m4v":  "video/mp4",
 	".mkv":  "video/x-matroska",
@@ -289,10 +290,20 @@ func (c *SessionsController) registerArtifacts(w http.ResponseWriter, r *http.Re
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_ARTIFACT_PATHS", fmt.Sprintf("paths must list 1 to %d paths", domain.MaxArtifactRegistrationPaths), nil))
 		return
 	}
-	result, err := c.Svc.RegisterArtifacts(r.Context(), sessionID(r), in.WorkingDir, in.Paths)
+	caller := sessionID(r)
+	owner, side := caller, false
+	if c.SideChats != nil {
+		if parent, ok := c.SideChats.SideArtifactSession(caller); ok {
+			owner, side = parent, true
+		}
+	}
+	result, err := c.Svc.RegisterArtifacts(r.Context(), owner, in.WorkingDir, in.Paths)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	if side {
+		c.SideChats.ClaimSideArtifacts(r.Context(), caller, result.Registered)
 	}
 	envelope.WriteJSON(w, http.StatusOK, RegisterArtifactsResponse{
 		Registered:     result.Registered,

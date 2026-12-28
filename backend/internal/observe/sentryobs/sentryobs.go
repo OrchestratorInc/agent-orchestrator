@@ -281,6 +281,7 @@ var safeErrorCodes = map[string]struct{}{
 	"APPROVAL_AUDIT_UNREADABLE":           {},
 	"APPROVAL_DECISION_FAILED":            {},
 	"APPROVAL_POLICY_UNWRITABLE":          {},
+	"ATTACHMENT_FAILED":                   {},
 	"ATTACHMENT_LEASE_FAILED":             {},
 	"AWAKE":                               {},
 	"BOT_CREATE_INCOMPLETE":               {},
@@ -305,6 +306,7 @@ var safeErrorCodes = map[string]struct{}{
 	"MOBILE_REGEN":                        {},
 	"MOBILE_REMOTE_ACCESS":                {},
 	"MOBILE_REQUIRE_DEVICE_CREDENTIALS":   {},
+	"MOBILE_VIEW_ONLY":                    {},
 	"MOBILE_SECURE_PAIRING":               {},
 	"MOBILE_TAILSCALE":                    {},
 	"MOVE_GIT_FAILED":                     {},
@@ -330,6 +332,7 @@ var safeErrorCodes = map[string]struct{}{
 	"TELEMETRY_IDENTITY_NOT_PERSISTED":    {},
 	"TRANSFER_FAILED":                     {},
 	"TRANSFER_UNAVAILABLE":                {},
+	"VIEW_ONLY_UNAVAILABLE":               {},
 }
 
 // Config configures the daemon Sentry client.

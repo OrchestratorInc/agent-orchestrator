@@ -687,7 +687,7 @@ test.describe("Add to chat from highlighted code", () => {
 	});
 
 	test("a redraw mid-drag keeps the selection when dragging continues", { tag: "@P0" }, async ({ page }) => {
-		const { sentToChat } = await openChatSession(page);
+		const { composer, sentToChat } = await openChatSession(page);
 		await selectText(page, row(page, REVIEW, 2), row(page, REVIEW, 4), { release: false });
 		// Replace every row with a fresh copy WHILE the button is still held, as
 		// the viewer does when a loaded highlighter re-tokenizes or a snapshot lands.
@@ -706,6 +706,7 @@ test.describe("Add to chat from highlighted code", () => {
 		await expect(askButton(page)).not.toHaveCSS("pointer-events", "none");
 		await page.keyboard.press("ControlOrMeta+L");
 		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+		await expect(composer).toBeFocused();
 		await page.keyboard.type("why these lines?");
 		await page.keyboard.press("Enter");
 		await expect.poll(() => sentToChat.length).toBe(1);

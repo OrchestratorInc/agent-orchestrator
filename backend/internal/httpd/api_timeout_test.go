@@ -160,8 +160,8 @@ func TestMoveTargetsRouteUsesExtendedTimeout(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("GET move/targets status = %d, want 200; body=%s", response.Code, response.Body.String())
 	}
-	if budget := <-mover.budget; budget < 9*time.Minute || budget > 10*time.Minute {
-		t.Fatalf("move/targets budget = %s, want about 10 minutes", budget)
+	if budget := <-mover.budget; budget < 29*time.Minute || budget > 30*time.Minute {
+		t.Fatalf("move/targets budget = %s, want about 30 minutes", budget)
 	}
 }
 

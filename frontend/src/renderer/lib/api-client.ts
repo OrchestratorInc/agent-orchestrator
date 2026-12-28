@@ -329,6 +329,9 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	"ATTENTION_REQUIRES_DESKTOP",
 	// The composer rereads background tasks every 5 s; the agent was busy or gone.
 	"BACKGROUND_TASKS_UNAVAILABLE",
+	// The person cancelled a move, or did so after its session had moved.
+	"MOVE_CANCELLED",
+	"MOVE_TOO_LATE",
 ]);
 
 // Codes that are an expected state only on one route.

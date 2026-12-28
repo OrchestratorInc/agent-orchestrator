@@ -67,7 +67,7 @@ type Watcher struct {
 	mu sync.Mutex
 	// due holds when to look at a session next.
 	due map[domain.SessionID]time.Time
-	// other holds sessions known not to be subagents.
+	// other holds sessions known not to be subagents, or to be tab chats, which report to nobody.
 	other map[domain.SessionID]bool
 	// stopped holds subagents stopped along with their parent, which want no report of it.
 	stopped map[domain.SessionID]bool
@@ -208,7 +208,7 @@ func (w *Watcher) check(ctx context.Context, id domain.SessionID) (time.Duration
 		w.lookAtParent(rec)
 		return 0, errors.Join(w.store.AbandonSubagentReports(ctx, id), w.sessions.EndSubagents(ctx, id))
 	}
-	if rec.Kind != domain.KindSubagent {
+	if rec.Kind != domain.KindSubagent || rec.IsTabChat() {
 		w.mu.Lock()
 		w.other[id] = true
 		w.mu.Unlock()
@@ -328,7 +328,7 @@ func (w *Watcher) Result(ctx context.Context, id, caller domain.SessionID) (Resu
 	if err != nil {
 		return Result{}, err
 	}
-	if !found || rec.Kind != domain.KindSubagent {
+	if !found || rec.Kind != domain.KindSubagent || rec.IsTabChat() {
 		return Result{}, ErrNotSubagent
 	}
 	finished := func(state, text, reportID string, file func() error) (Result, error) {
@@ -483,7 +483,7 @@ func (w *Watcher) StopTree(ctx context.Context, id domain.SessionID) (bool, erro
 	}
 	children := map[domain.SessionID][]domain.SessionRecord{}
 	for _, session := range sessions {
-		if session.Kind == domain.KindSubagent && !session.IsTerminated {
+		if session.Kind == domain.KindSubagent && !session.IsTerminated && !session.IsTabChat() {
 			children[session.ParentSessionID] = append(children[session.ParentSessionID], session)
 		}
 	}
