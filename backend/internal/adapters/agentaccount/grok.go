@@ -142,11 +142,11 @@ func readGrokUsage(ctx context.Context, bin string, unified bool, login grokagen
 	if err := grokLoginReadable(login); err != nil {
 		return domain.AgentAccountLimits{}, "", login, err
 	}
-	release, err := grokagent.HoldLogin()
+	lock, err := grokagent.HoldLogin()
 	if err != nil {
 		return domain.AgentAccountLimits{}, "", login, err
 	}
-	defer release()
+	defer lock.Release()
 	current, found, err := grokagent.ReadStoredLogin(unified)
 	if err != nil {
 		return domain.AgentAccountLimits{}, "", login, err
@@ -161,7 +161,7 @@ func readGrokUsage(ctx context.Context, bin string, unified bool, login grokagen
 	if unified {
 		read = readGrokUnifiedUsage
 	}
-	limits, plan, err := read(ctx, bin)
+	limits, plan, err := read(ctx, bin, lock)
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -218,8 +218,9 @@ func (o *grokOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func readGrokUnifiedUsage(ctx context.Context, bin string) (domain.AgentAccountLimits, string, error) {
+func readGrokUnifiedUsage(ctx context.Context, bin string, lock *grokagent.LoginLock) (domain.AgentAccountLimits, string, error) {
 	cmd := grokCommand(ctx, bin, "usage", "--json")
+	lock.ShareWith(cmd)
 	var stdout, stderr grokOutput
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -307,10 +308,11 @@ func parseGrokUnifiedUsage(raw []byte, now time.Time) (domain.AgentAccountLimits
 }
 
 // readGrokBilling reads Grok 1's usage over ACP, the only way that CLI reports it.
-func readGrokBilling(ctx context.Context, bin string) (domain.AgentAccountLimits, string, error) {
+func readGrokBilling(ctx context.Context, bin string, lock *grokagent.LoginLock) (domain.AgentAccountLimits, string, error) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	cmd := grokCommand(ctx, bin, "--no-auto-update", "agent", "stdio")
+	lock.ShareWith(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return domain.AgentAccountLimits{}, "", errGrokUsage

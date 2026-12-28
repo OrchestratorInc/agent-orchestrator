@@ -125,8 +125,17 @@ func loginKey(entries map[string]json.RawMessage, unified bool) string {
 	return ""
 }
 
+// LoginLock is Grok's own login lock, held.
+type LoginLock struct{ file *os.File }
+
+// Release lets other Grok processes renew the login again.
+func (l *LoginLock) Release() {
+	_ = unlockLoginFile(l.file)
+	_ = l.file.Close()
+}
+
 // HoldLogin takes Grok's own login lock, without which no Grok changes the saved login.
-func HoldLogin() (release func(), err error) {
+func HoldLogin() (*LoginLock, error) {
 	path, err := loginPath()
 	if err != nil {
 		return nil, err
@@ -159,7 +168,7 @@ func HoldLogin() (release func(), err error) {
 		_ = file.Close()
 		return nil, errors.New("the saved Grok login could not be locked")
 	}
-	return func() { _ = file.Close() }, nil
+	return &LoginLock{file: file}, nil
 }
 
 func loginPath() (string, error) {

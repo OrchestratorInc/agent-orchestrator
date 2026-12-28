@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -113,17 +114,17 @@ func TestGrokIsNotStartedNearLoginExpiry(t *testing.T) {
 }
 
 func TestGrokReadHoldsTheLoginLock(t *testing.T) {
-	grok := newFakeGrok(t, grokUnifiedBanner, `while [ ! -f go ]; do sleep 0.02; done; echo '{"status":"ok","period":"weekly","usedPercent":5}'`)
+	grok := newFakeGrok(t, grokUnifiedBanner, `while [ -f auth.json ] && [ ! -f go ]; do sleep 0.02; done; echo '{"status":"ok","period":"weekly","usedPercent":5}'`)
 	grok.signIn(t, grokUnifiedEntry, time.Hour, "refresh")
 
-	release, err := grokagent.HoldLogin()
+	lock, err := grokagent.HoldLogin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if probe := grok.ReadAccount(context.Background(), ""); !errors.Is(probe.LimitsErr, grokagent.ErrLoginBusy) || grok.started() {
 		t.Fatalf("error = %v, started = %v; want a busy login and no Grok", probe.LimitsErr, grok.started())
 	}
-	release()
+	lock.Release()
 
 	done := make(chan ports.AgentAccountProbe, 1)
 	go func() { done <- grok.ReadAccount(context.Background(), "") }()
@@ -141,11 +142,58 @@ func TestGrokReadHoldsTheLoginLock(t *testing.T) {
 	if probe := <-done; probe.LimitsErr != nil || len(probe.Limits.Windows) != 1 {
 		t.Fatalf("probe = %+v", probe)
 	}
-	release, err = grokagent.HoldLogin()
+	lock, err = grokagent.HoldLogin()
 	if err != nil {
 		t.Fatalf("login lock after a read: %v", err)
 	}
-	release()
+	lock.Release()
+}
+
+// The Grok a killed daemon leaves behind must not run beside one that renews the login.
+func TestGrokKeepsTheLoginLockWhenTheDaemonDies(t *testing.T) {
+	if bin := os.Getenv("AO_TEST_GROK_READER"); bin != "" {
+		(&Grok{Binary: func(context.Context) (string, error) { return bin, nil }}).ReadAccount(context.Background(), "")
+		return
+	}
+	for _, route := range []struct{ name, banner, entry string }{
+		{"unified", grokUnifiedBanner, grokUnifiedEntry},
+		{"shell", grokShellBanner, grokShellEntry},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			grok := newFakeGrok(t, route.banner, "while [ -f auth.json ] && [ ! -f go ]; do sleep 0.02; done")
+			grok.signIn(t, route.entry, time.Hour, "refresh")
+			daemon := exec.Command(os.Args[0], "-test.run=^TestGrokKeepsTheLoginLockWhenTheDaemonDies$") //nolint:gosec // this test binary
+			daemon.Env = append(os.Environ(), "AO_TEST_GROK_READER="+filepath.Join(grok.dir, "fake-grok"))
+			if err := daemon.Start(); err != nil {
+				t.Fatal(err)
+			}
+			await := func(what string, done func() bool) {
+				t.Helper()
+				for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("timed out waiting for " + what)
+					}
+				}
+			}
+			t.Cleanup(func() { _ = os.WriteFile(filepath.Join(grok.dir, "go"), nil, 0o600) })
+			await("Grok to start", grok.started)
+			_ = daemon.Process.Kill()
+			_ = daemon.Wait()
+			if _, err := grokagent.HoldLogin(); !errors.Is(err, grokagent.ErrLoginBusy) {
+				t.Fatalf("login lock while the left-behind Grok runs = %v, want busy", err)
+			}
+			if err := os.WriteFile(filepath.Join(grok.dir, "go"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			await("the login lock", func() bool {
+				lock, err := grokagent.HoldLogin()
+				if err == nil {
+					lock.Release()
+				}
+				return err == nil
+			})
+		})
+	}
 }
 
 func TestGrokUsageAnswers(t *testing.T) {
