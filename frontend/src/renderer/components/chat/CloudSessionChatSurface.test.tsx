@@ -1655,19 +1655,20 @@ describe("CloudSessionChatSurface", () => {
 			message(5, "thread", { text: "Comment thread on: x", authorUserId: "user-1", fromAside: { asideId: "c-1", comments: [{ authorName: "Mohak", text: "Do it" }] } }),
 			// A Continue: its words are the marker, and the agent also gets the hidden task context.
 			message(6, "continue", { text: "Continue from where you stopped.", continuation: true, authorUserId: "user-1" }),
+			message(7, "brief", { text: "## Task\nFix the build", authorUserId: "user-1", senderSessionId: "orch-1", senderProjectId: "proj-1" }),
 		];
-		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 6, hasOlder: false, nextBefore: 1 });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 7, hasOlder: false, nextBefore: 1 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		cloudMocks.chatProps.mockClear();
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
-		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(5));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(6));
 		const props = cloudMocks.chatProps.mock.lastCall?.[0];
 		expect(props.onEditQueuedTurn).toEqual(expect.any(Function));
 		const editable = Object.fromEntries(props.snapshot.items
 			.filter((item: { kind: string }) => item.kind === "message")
 			.map((item: { turnId: string }) => [item.turnId, props.canEditQueuedMessage(item)]));
-		expect(editable).toEqual({ plain: true, quoted: false, theirs: false, thread: false, continue: false });
+		expect(editable).toEqual({ plain: true, quoted: false, theirs: false, thread: false, continue: false, brief: false });
 	});
 
 	// Delete stops a queued message's turn before the agent starts on it
@@ -2137,12 +2138,12 @@ describe("CloudSessionChatSurface", () => {
 		expect(item?.kind === "message" ? item.editAvailable : undefined).toBeUndefined();
 	});
 
-	it("lets nobody edit a queued spawn brief, and credits an edit of one to its person", () => {
+	it("lets a queued spawn brief's person take it back, and credits an edit of one to them", () => {
 		const brief = {
 			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",
 			payload: { text: "## Task\nFix the build", turnId: "turn-b", authorUserId: "user-1", senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Juniper" },
 		} as CloudCpClientEvent;
-		expect(ownMessageTurns([brief], "user-1").has("turn-b")).toBe(false);
+		expect(ownMessageTurns([brief], "user-1").has("turn-b")).toBe(true);
 		const edited = toSnapshot(session, [brief, {
 			sessionId: session.id, sequence: 2, type: "chat.user_message_edited", createdAt: "2026-11-13T09:01:00Z",
 			payload: { turnId: "turn-b", messageSequence: 1, text: "my own words" },

@@ -620,16 +620,14 @@ function eventTurnID(event: CloudCpClientEvent): string | undefined {
 /**
  * The turns of the messages this viewer sent: the ones a queued edit
  * (editQueuedMessage) may change, which the control plane allows only their
- * author. A message an orchestrator or automation sent has no author, and
- * an orchestrator's spawn brief (which names its sender) is not theirs.
+ * author. A message an orchestrator or automation sent has no author.
  */
 export function ownMessageTurns(events: readonly CloudCpClientEvent[] | undefined, viewerUserId: string | undefined): Set<string> {
 	const turns = new Set<string>();
 	if (!viewerUserId) return turns;
 	for (const event of events ?? []) {
 		const turnID = eventTurnID(event);
-		const payload = eventPayload(event);
-		if (event.type === "chat.user_message" && turnID && payload.authorUserId === viewerUserId && !payload.senderSessionId) turns.add(turnID);
+		if (event.type === "chat.user_message" && turnID && eventPayload(event).authorUserId === viewerUserId) turns.add(turnID);
 	}
 	return turns;
 }
@@ -3202,7 +3200,7 @@ export function CloudSessionChatSurface({
 	// Nor does a thread "Also send to agent" sent: its text is the thread, drawn
 	// as the thread's card; to change it, comment in the thread.
 	const canEditQueuedMessage = useCallback(
-		(message: ConversationMessage) => Boolean(message.turnId && ownTurns.has(message.turnId) && !message.content?.length && !message.fromAside && !message.continuation),
+		(message: ConversationMessage) => Boolean(message.turnId && ownTurns.has(message.turnId) && !message.senderSessionId && !message.content?.length && !message.fromAside && !message.continuation),
 		[ownTurns],
 	);
 	// A queued message is taken back before the agent starts on it. Where the
