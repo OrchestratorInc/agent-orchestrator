@@ -3058,6 +3058,25 @@ describe("ChatWorkspace timeline", () => {
 		expect(onSteer).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps a quoted steer's id through a refused fallback send when Retry finds the turn gone", async () => {
+		const snapshot = { ...chatFixtureEmpty, sessionId: "steer-reply-recover", supportsSteerExcerpts: true, latestSequence: 1, turns: [{ id: "t", state: "running" as const, requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:00Z" }], items: [] };
+		writeChatExcerptReferences(snapshot.sessionId, [{ id: "bot-reply:assistant:1", conversationId: snapshot.conversationId, messageId: "source", revision: 1, role: "assistant", text: "use the cache" }]);
+		const onSteer = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+		const onSend = vi.fn().mockRejectedValueOnce(Object.assign(new Error("Invalid."), { code: "validation_error" })).mockResolvedValue(undefined);
+		const view = render(<ChatWorkspace snapshot={snapshot} onSend={onSend} onSteer={onSteer} />);
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "not that one");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: [] }} onSend={onSend} onSteer={undefined} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+		const id = onSteer.mock.calls[0]?.[2];
+		expect(onSend.mock.calls.map((call) => call[2])).toEqual([id, id]);
+		expect(onSend.mock.calls[1]?.[3]).toEqual([expect.objectContaining({ id: "bot-reply:assistant:1" })]);
+	});
+
 	it("keeps a steered /btw in the composer when its turn has ended, rather than opening a side chat", async () => {
 		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" });
 		const onSend = vi.fn().mockResolvedValue(undefined);
