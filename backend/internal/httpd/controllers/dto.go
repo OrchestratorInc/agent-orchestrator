@@ -898,6 +898,10 @@ type SpawnSessionRequest struct {
 	// other session, and cleared when the session ends. A profile the user picks
 	// for the session still wins.
 	BrowserTemporary bool `json:"browserTemporary,omitempty"`
+	// Folder files a worker in a sidebar folder as it is created: the id or name of a folder in the list that shows
+	// it (its orchestrator's project when an orchestrator starts it, else its own project or the standalone
+	// sessions). A name the list does not have makes the folder.
+	Folder string `json:"folder,omitempty" maxLength:"80"`
 
 	// DisplayName is the sidebar label for the session, capped at 100 characters.
 	// `ao spawn --name` always sets it; other clients (e.g. the desktop new-task
@@ -1802,6 +1806,9 @@ type DelegateTaskRequest struct {
 	// TaskPreparation is the opaque worktree token returned while the New Task
 	// dialog is open. Missing or expired tokens fall back to normal creation.
 	TaskPreparation string `json:"taskPreparation,omitempty"`
+	// Folder files the worker in one of the project's sidebar folders as it is
+	// created, by id or name. A name the project does not have makes the folder.
+	Folder string `json:"folder,omitempty" maxLength:"80"`
 }
 
 // SetTaskAgentRequest is the body of PUT /api/v1/task-preparations/{token}/agent:
@@ -6269,6 +6276,40 @@ type MoveTargetView struct {
 	Name      string       `json:"name"`
 	Path      string       `json:"path"`
 	Refusal   *MoveRefusal `json:"refusal,omitempty"`
+}
+
+// MoveCloneRequest clones a moving session's repositories and adds them as a project.
+type MoveCloneRequest struct {
+	MoveID              string   `json:"moveId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9._-]+$"`
+	RemoteURL           string   `json:"remoteUrl" minLength:"1"`
+	DestinationParent   string   `json:"destinationParent" minLength:"1" description:"The folder to clone into."`
+	WorkspaceRemoteURLs []string `json:"workspaceRemoteUrls,omitempty" description:"The other repositories of a session of several, which become one workspace project."`
+	Name                string   `json:"name,omitempty" description:"The workspace project's name; required with workspaceRemoteUrls."`
+}
+
+// MoveCloneResponse names the project, once it is there.
+type MoveCloneResponse struct {
+	ProjectID string `json:"projectId,omitempty" description:"Absent while the clone still runs: the same request asked again waits for that clone. It goes on when nobody asks."`
+}
+
+// MoveProgressQuery names the move.
+type MoveProgressQuery struct {
+	MoveID string `query:"moveId" required:"true" minLength:"1"`
+}
+
+// MoveProgressResponse is the git work a move has running on this computer.
+type MoveProgressResponse struct {
+	Repositories []MoveRepositoryProgress `json:"repositories" description:"The repositories being cloned, fetched or pushed; empty when none is."`
+}
+
+// MoveRepositoryProgress is how far a move is with one repository here.
+type MoveRepositoryProgress struct {
+	Repository string `json:"repository" description:"The repository as owner/name."`
+	Done       bool   `json:"done,omitempty"`
+	Phase      string `json:"phase,omitempty" enum:"enumerating_objects,counting_objects,compressing_objects,receiving_objects,writing_objects,resolving_deltas,updating_files,filtering_content,retrying" description:"What git does now; absent until its remote answers."`
+	Percent    *int   `json:"percent,omitempty" minimum:"0" maximum:"100"`
+	Bytes      int64  `json:"bytes,omitempty" minimum:"0" description:"What this step has moved so far, when git says."`
+	Attempt    int    `json:"attempt,omitempty" minimum:"1" description:"The try a clone is at."`
 }
 
 // MoveRefusal is why a move cannot happen, as the dialog shows it.
