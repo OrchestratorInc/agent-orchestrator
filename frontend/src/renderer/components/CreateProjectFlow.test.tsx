@@ -415,8 +415,8 @@ function useTimedUser(fakeInterval = false) {
 	vi.useFakeTimers({
 		shouldAdvanceTime: true,
 		toFake: fakeInterval
-			? ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "Date"]
-			: ["setTimeout", "clearTimeout", "Date"],
+			? ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "Date", "performance"]
+			: ["setTimeout", "clearTimeout", "Date", "performance"],
 	});
 	return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 }
@@ -425,6 +425,7 @@ afterEach(() => {
 	if (!vi.isFakeTimers()) return;
 	try {
 		cleanup();
+		vi.advanceTimersByTime(1_000);
 		for (let i = 0; i < 10 && vi.getTimerCount() > 0; i++) {
 			vi.runOnlyPendingTimers();
 		}
