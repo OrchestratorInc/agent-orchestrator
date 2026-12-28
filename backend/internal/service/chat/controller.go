@@ -38,7 +38,6 @@ const (
 	nativeHistorySettlePollMax = 2 * time.Second
 	nativeHistorySettleLimit   = 45 * time.Second
 	branchHandoffReportLimit   = 5 * time.Second
-	retryClientMessagePrefix   = chatflow.RetryClientMessagePrefix
 )
 
 // nativeHistoryLoadAttemptLimit bounds one provider re-observation inside the
@@ -572,7 +571,7 @@ func (c *Controller) finishEndpointRefresh(ctx context.Context) {
 var ErrNoActiveTurn = chatflow.ErrNoActiveTurn
 
 // ErrTurnAlreadyStopped reports a Stop for a turn an earlier Stop ended.
-var ErrTurnAlreadyStopped = errors.New("turn already stopped")
+var ErrTurnAlreadyStopped = chatflow.ErrTurnAlreadyStopped
 
 // ErrControllerHandoff reports a send attempted after a controller handoff has
 // closed source intake. The client should retain the draft and retry after the

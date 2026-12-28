@@ -9,7 +9,7 @@ import (
 )
 
 // ReleaseQueueAfterTurn applies desktop queue release rules to a settled turn.
-func ReleaseQueueAfterTurn(ctx context.Context, state domain.TurnState, stoppedInternally bool, cause error, authenticationRequired bool, waiting func(context.Context) bool, background func(context.Context) bool, release func(context.Context) error) bool {
+func ReleaseQueueAfterTurn(ctx context.Context, state domain.TurnState, stoppedInternally bool, cause error, authenticationRequired bool, waiting, background func(context.Context) bool, release func(context.Context) error) bool {
 	releaseQueue := state == domain.TurnStateCompleted ||
 		(stoppedInternally && state == domain.TurnStateInterrupted) ||
 		errors.Is(cause, ports.ErrChatPromptStalled)

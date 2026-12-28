@@ -290,22 +290,20 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 }
 
 func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, sessionID domain.SessionID) error {
-	return chatflow.ValidateUsageLimitSource(ctx, usageLimitRetryAdapter{Store: turns, usageLimitStore: store}, usageLimitRetryAdapter{Store: turns, usageLimitStore: store}, source, sessionID)
+	return chatflow.ValidateUsageLimitSource(ctx, turns, store, source, sessionID)
 }
 
 func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, events bool) error {
-	return chatflow.ValidateUsageLimitRetry(ctx, usageLimitRetryAdapter{Store: turns, usageLimitStore: store}, usageLimitRetryAdapter{Store: turns, usageLimitStore: store}, source, events)
-}
-
-type usageLimitRetryAdapter struct {
-	Store
-	usageLimitStore
+	return chatflow.ValidateUsageLimitRetry(ctx, turns, store, source, events)
 }
 
 func (c *Controller) userPriority() chatflow.UserPriority {
-	return chatflow.UserPriority{Scope: chatflow.Scope{ConversationID: c.conversation.ID, SessionID: c.sessionID}, Store: c.store, Logger: c.log, Operations: chatflow.UserPriorityOperations{
+	return chatflow.UserPriority{Scope: chatflow.Scope{ConversationID: c.conversation.ID, SessionID: c.sessionID, Generation: c.generation}, Store: c.store, Logger: c.log, Operations: chatflow.UserPriorityOperations{
 		Enabled: c.putsUserFirst, Send: c.sendLocked, PendingTarget: func() string { c.mu.Lock(); defer c.mu.Unlock(); return c.pendingTurnID },
-		Promote: c.promoteQueuedTurnLocked, CloseQuestions: c.closeAskQuestions, Watch: c.watchUserMessage, Preempt: c.preemptLocked, Now: c.now,
+		Promote: c.promoteQueuedTurnLocked, CloseQuestions: c.closeAskQuestions, Now: c.now, NewID: c.newID, HoldLimit: c.userHold,
+		Background: func(work func(context.Context)) { c.bgWG.Go(func() { work(c.bgCtx) }) },
+		Serialize:  func() func() { c.sendMu.Lock(); return c.sendMu.Unlock }, Interrupt: c.interruptTurn,
+		StopUndone: func() { c.mu.Lock(); c.daemonStoppedTurn = ""; c.mu.Unlock() },
 	}}
 }
 func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUserMessage) (domain.ConversationTurn, PromoteQueuedTurnResult, error) {
@@ -316,11 +314,5 @@ func (c *Controller) backgroundTurn(ctx context.Context, providerTurnID string) 
 }
 
 func (c *Controller) userWaits(ctx context.Context) bool { return c.userPriority().UserWaits(ctx) }
-func (c *Controller) usersTurn(ctx context.Context, lead domain.TurnStart) (bool, error) {
-	return c.userPriority().UsersTurn(ctx, lead)
-}
-func (c *Controller) keepsUserWaiting(ctx context.Context, turnID, messageTurnID string) (domain.SteerHold, bool) {
-	return c.userPriority().KeepsUserWaiting(ctx, turnID, messageTurnID)
-}
 
 func (c *Controller) orderUserFirst(ctx context.Context) { c.userPriority().OrderUserFirst(ctx) }

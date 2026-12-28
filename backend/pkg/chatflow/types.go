@@ -2,7 +2,9 @@ package chatflow
 
 import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"time"
 )
 
 // Message is the existing desktop chat type.
@@ -106,3 +108,41 @@ type TurnStart = domain.TurnStart
 
 // SteerHold is the existing desktop chat type.
 type SteerHold = domain.SteerHold
+
+// Provider steering outcomes retain their existing error identities.
+var (
+	ErrProviderNoSteerableTurn         = ports.ErrChatNoSteerableTurn
+	ErrProviderTurnNotSteerable        = ports.ErrChatTurnNotSteerable
+	ErrProviderSteerContentUnsupported = ports.ErrChatSteerContentUnsupported
+)
+
+// SteerDeliveryState is the durable state of a steering receipt.
+type SteerDeliveryState = domain.ConversationSteerDeliveryState
+
+// ExcerptContext retains a verified selection and its source reference.
+type ExcerptContext = ports.ChatExcerptContext
+
+// Receipt and controller states retain their existing identities.
+const (
+	SteerReserved        = domain.ConversationSteerReserved
+	SteerAccepted        = domain.ConversationSteerAccepted
+	SteerRejected        = domain.ConversationSteerRejected
+	ControllerConnecting = ports.ChatControllerConnecting
+	ControllerReady      = ports.ChatControllerReady
+	ControllerBusy       = ports.ChatControllerBusy
+	ControllerRecovering = ports.ChatControllerRecovering
+	ControllerHibernated = ports.ChatControllerHibernated
+	ControllerStopped    = ports.ChatControllerStopped
+)
+
+// ErrTurnAlreadyStopped reports a Stop for a turn an earlier Stop ended.
+var ErrTurnAlreadyStopped = errors.New("turn already stopped")
+
+// ErrStopNotWanted reports a turn left running because the user's message no longer waits, or a question opened.
+var ErrStopNotWanted = errors.New("the running turn no longer keeps the user's message waiting")
+
+// UserHoldLimit is long enough for most commands to end, and short enough that the user is not left waiting.
+const UserHoldLimit = 10 * time.Second
+
+// ErrAutoResumeNotDue refuses stale, unverified or premature resume attempts.
+var ErrAutoResumeNotDue = domain.ErrConversationAutoResumeNotDue

@@ -420,14 +420,8 @@ func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string, arm
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	if source.ConversationID != c.conversation.ID || source.UsageLimit == nil || !source.UsageLimit.AutoResume {
-		return domain.ConversationTurn{}, ErrUsageLimitAutoResumeInvalid
-	}
-	if err := validateUsageLimitSource(ctx, c.store, store, source, c.sessionID); err != nil {
+	if err := chatflow.ValidateUsageLimitDispatch(ctx, c.store, store, source, chatflow.Scope{ConversationID: c.conversation.ID, SessionID: c.sessionID}, armVersion, c.now); err != nil {
 		return domain.ConversationTurn{}, err
-	}
-	if source.UsageLimit.ArmVersion != armVersion || source.UsageLimit.RequiresVerification || source.UsageLimit.ResetsAt.After(c.now()) {
-		return domain.ConversationTurn{}, domain.ErrConversationAutoResumeNotDue
 	}
 	return c.retryTurnLocked(ctx, turnID, &armVersion, LimitResolvedAutoResumed)
 }
