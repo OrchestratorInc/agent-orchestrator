@@ -334,7 +334,7 @@
 		"src/renderer/components/ArtifactGalleryCard.tsx": 9,
 		"src/renderer/components/ArtifactHistory.tsx": 4,
 		"src/renderer/components/ArtifactPreviewModal.tsx": 6,
-		"src/renderer/components/ArtifactsView.tsx": 17,
+		"src/renderer/components/ArtifactsView.tsx": 14,
 		"src/renderer/components/AutomationsView.tsx": 17,
 		"src/renderer/components/BrowserImportStart.tsx": 4,
 		"src/renderer/components/BrowserPanel.tsx": 35,

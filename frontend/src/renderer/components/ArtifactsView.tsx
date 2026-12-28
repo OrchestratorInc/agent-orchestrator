@@ -1,8 +1,6 @@
 import { artifactFileIcon } from "./artifact-file-icon";
-import { ChevronDown, ChevronRight, File, Filter, List, Package, Pin, Plus, SelectMultiple, Trash2, X } from "@/components/app-icons";
+import { ChevronDown, ChevronRight, Filter, List, Package, Pin, SelectMultiple, Trash2, X } from "@/components/app-icons";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
-import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
-import { ProjectIcon } from "./ProjectIcon";
 import { ScrollArea } from "radix-ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useState, type ReactNode } from "react";
@@ -52,7 +50,7 @@ import { useNavigateToSession } from "../lib/navigate-to-session";
 import { cn } from "../lib/utils";
 import { useArtifactsViewStore, type ArtifactSort, type ArtifactViewMode } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
-import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 import { DeferredArtifactActionsMenu } from "./ArtifactActionsMenu";
 import { useArtifactShareFile, useShareAccess } from "./ShareArtifactPopover";
 import { combinePublishedChecks, deleteTargets, prepareUnpublish, publishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
@@ -86,6 +84,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useEdgeFadeRef } from "../hooks/useEdgeFade";
 import { GridSpacer, useVirtualGridRows } from "../hooks/useVirtualGridRows";
 import { artifactRenameContext, listArtifactPaths, type ListedArtifact, type ListedArtifactPaths } from "../lib/artifact-note-paths";
+import { ArtifactCreationMenu, ArtifactIntentDialog, type ArtifactCreationScope } from "./ArtifactCreationComponents";
 
 /** A row's session's files, all it lists, for which notes kept by path are a file's. */
 type SessionFilesOf = (row: ArtifactRow) => readonly (ListedArtifact & { name: string })[];
@@ -117,18 +116,6 @@ const NO_RECENT: never[] = [];
 
 /** Where the open preview came from, for Recently opened and its telemetry. */
 type PreviewSource = "page" | ArtifactRecentSource | "recently_opened";
-
-/**
- * A project's icon as the sidebar draws it: its repository owner's avatar or
- * colour-coded letter tile, or a folder with avatars off.
- */
-function ArtifactProjectIcon({ workspace, avatarUrl }: { workspace: Pick<WorkspaceSummary, "id" | "name" | "path">; avatarUrl?: string }) {
-	return (
-		<span aria-hidden="true" className="inline-flex size-icon-sm shrink-0 items-center justify-center">
-			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
-		</span>
-	);
-}
 
 /**
  * Every artifact agents have written, grouped by project: on this machine, and
@@ -235,6 +222,11 @@ export function ArtifactsView() {
 	const recentCount = useRecentlyOpenedStore((state) => state.entries.length);
 	const grid = useVirtualGridRows(cards.length, scrollElement, `${recentLayoutKey}:${recentCount}:${view}`);
 	const createArtifact = useCreateArtifactSession();
+	const [artifactCreationScope, setArtifactCreationScope] = useState<ArtifactCreationScope | null>(null);
+	const startArtifactSession = useCallback(async (intent: string) => {
+		if (!artifactCreationScope) return false;
+		return createArtifact.create(artifactCreationScope.projectId, artifactCreationScope.cloudOrgId, intent);
+	}, [artifactCreationScope, createArtifact.create]);
 	const clearFilters = () => {
 		setQuery("");
 		setProjectIds([]);
@@ -697,9 +689,9 @@ export function ArtifactsView() {
 										<TooltipContent side="bottom">{t("artifacts.select")}</TooltipContent>
 									</Tooltip>
 								) : null}
-								{emptyPage ? null : <CreateArtifactMenu
+								{emptyPage ? null : <ArtifactCreationMenu
 									workspaces={workspaces ?? []}
-									create={createArtifact.create}
+									onChoose={setArtifactCreationScope}
 									pending={createArtifact.pending}
 									label="new"
 									align="end"
@@ -761,7 +753,7 @@ export function ArtifactsView() {
 								<p role="alert" className="px-3 py-8 text-center text-sm text-destructive">{workspaceQuery.error.message}</p>
 							) : !hasArtifacts && !showRecent ? (
 								// A failed source keeps its error above; the drawing is for a truly empty list.
-								<EmptyArtifacts className="flex-1 justify-center pb-empty-offset-y" illustration={failedHosts.length === 0 && !(sharedQuery.isError && (location === undefined || location === "cloud"))} workspaces={workspaces ?? []} />
+								<EmptyArtifacts className="flex-1 justify-center pb-empty-offset-y" illustration={failedHosts.length === 0 && !(sharedQuery.isError && (location === undefined || location === "cloud"))} onChooseArtifactScope={setArtifactCreationScope} pending={createArtifact.pending} workspaces={workspaces ?? []} />
 							) : showSections && showRecent ? (
 								<>
 									<ArtifactsSection
@@ -812,6 +804,12 @@ export function ArtifactsView() {
 				onSharedViewed={recordSharedView}
 				onSharedFailed={sharedOpenFailed}
 				sharedUnavailableAction={unavailableAction}
+			/>
+			<ArtifactIntentDialog
+				open={artifactCreationScope !== null}
+				pending={createArtifact.pending}
+				onOpenChange={(open) => { if (!open) setArtifactCreationScope(null); }}
+				onCreate={startArtifactSession}
 			/>
 			<ConfirmDialog
 				confirmLabel={t("artifacts.recentlyOpened.clear")}
@@ -1094,10 +1092,10 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	);
 });
 
-function EmptyArtifacts({ workspaces, illustration = true, className }: { workspaces: readonly WorkspaceSummary[]; illustration?: boolean; className?: string }) {
+function EmptyArtifacts({ workspaces, illustration = true, className, onChooseArtifactScope, pending }: { workspaces: readonly WorkspaceSummary[]; illustration?: boolean; className?: string; onChooseArtifactScope: (scope: ArtifactCreationScope) => void; pending: boolean }) {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const { agentReady, create, pending } = useCreateArtifactSession();
+	const { agentReady } = useCreateArtifactSession();
 	const hasCloudProject = workspaces.some((workspace) => workspace.kind === CLOUD_PROJECT_KIND && Boolean(workspace.cloudOrgId));
 
 	// Without a local agent a cloud project, which runs its own, can still start one.
@@ -1114,12 +1112,12 @@ function EmptyArtifacts({ workspaces, illustration = true, className }: { worksp
 	return (
 		<EmptyState
 			actions={(
-				<CreateArtifactMenu
+				<ArtifactCreationMenu
 					workspaces={workspaces}
-					create={create}
+						onChoose={onChooseArtifactScope}
 					pending={pending}
 					align="center"
-					localDisabledReason={agentReady ? undefined : t("artifacts.noAgent.description")}
+						localDisabledReason={agentReady ? undefined : t("artifacts.noAgent.description")}
 				/>
 			)}
 			className={className}
@@ -1127,104 +1125,6 @@ function EmptyArtifacts({ workspaces, illustration = true, className }: { worksp
 			scene={illustration ? "artifacts" : undefined}
 			title={t("artifacts.empty.title")}
 		/>
-	);
-}
-
-/**
- * The Create artifact trigger and its Scratchpad / project menu. The empty
- * state and the list header share it so both start the same session.
- */
-function CreateArtifactMenu({
-	workspaces,
-	create,
-	pending,
-	label = "create",
-	align,
-	className,
-	localDisabledReason,
-}: {
-	workspaces: readonly WorkspaceSummary[];
-	create: (projectId?: string, cloudOrgId?: string) => Promise<void>;
-	pending: boolean;
-	label?: "create" | "new";
-	align: "center" | "end";
-	className?: string;
-	/** Why Scratchpad and local projects cannot start a session; cloud projects run their own agent. */
-	localDisabledReason?: string;
-}) {
-	const { t } = useTranslation();
-	const projectAvatars = useProjectAvatars(workspaces);
-	// Cloud workspaces are listed only when the control plane keeps artifacts.
-	const projects = workspaces.filter(
-		(workspace) =>
-			workspace.id !== STANDALONE_WORKSPACE_ID &&
-			!workspace.hostId &&
-			(workspace.kind !== CLOUD_PROJECT_KIND || Boolean(workspace.cloudOrgId)),
-	);
-	const localBlocked = Boolean(localDisabledReason);
-	const hasCloudProject = projects.some((project) => project.kind === CLOUD_PROJECT_KIND);
-	const disabledReason = localBlocked && !hasCloudProject ? localDisabledReason : undefined;
-	const disabled = pending || Boolean(disabledReason);
-	const trigger =
-		label === "new" ? (
-			<Button loading={pending} type="button" size="icon-sm"
-				variant="quiet"
-				className={className}
-				disabled={disabled}
-				aria-label={pending ? t("artifacts.creating") : t("artifacts.new")}
-			>
-				<Plus aria-hidden="true" className="size-icon-sm" />
-			</Button>
-		) : (
-			<Button loading={pending} loadingLabel={t("artifacts.creating")} size="sm" className={className} disabled={disabled}>
-				{t("artifacts.create")}
-				<ChevronDown aria-hidden="true" className="size-icon-sm" />
-			</Button>
-		);
-	if (disabledReason) {
-		return (
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<span tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
-						{trigger}
-					</span>
-				</TooltipTrigger>
-				<TooltipContent>{disabledReason}</TooltipContent>
-			</Tooltip>
-		);
-	}
-	return (
-		<DropdownMenu>
-			{label === "new" ? (
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-					</TooltipTrigger>
-					<TooltipContent side="bottom">{t("artifacts.new")}</TooltipContent>
-				</Tooltip>
-			) : (
-				<DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-			)}
-			<DropdownMenuContent align={align} className="min-w-56">
-				{/* Says why Scratchpad and local projects are disabled while cloud ones are not. */}
-				{localBlocked ? <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">{localDisabledReason}</DropdownMenuLabel> : null}
-				<DropdownMenuItem disabled={localBlocked} onSelect={() => void create()}>
-					<File aria-hidden="true" className="size-icon-sm" />
-					{t("standalone.workspaceName")}
-				</DropdownMenuItem>
-				{projects.length > 0 ? <DropdownMenuSeparator /> : null}
-				{projects.map((project) => (
-					<DropdownMenuItem
-						key={project.id}
-						disabled={localBlocked && project.kind !== CLOUD_PROJECT_KIND}
-						onSelect={() => void create(project.id, project.kind === CLOUD_PROJECT_KIND ? project.cloudOrgId : undefined)}
-					>
-						<ArtifactProjectIcon avatarUrl={projectAvatars.get(projectAvatarKey(project))} workspace={project} />
-						<span className="truncate">{project.name}</span>
-					</DropdownMenuItem>
-				))}
-			</DropdownMenuContent>
-		</DropdownMenu>
 	);
 }
 

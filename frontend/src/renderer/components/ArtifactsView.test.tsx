@@ -1969,10 +1969,15 @@ describe("ArtifactsView", () => {
 		await user.click(screen.getByRole("button", { name: "New artifact" }));
 		expectMenuItems(["Sessions", "agent-orchestrator"]);
 		await user.click(screen.getByRole("menuitem", { name: "Sessions" }));
+		const dialog = screen.getByRole("dialog", { name: "What should the agent create?" });
+		expect(mocks.post).not.toHaveBeenCalled();
+		const intent = within(dialog).getByRole("textbox", { name: "Describe what you want" });
+		await user.type(intent, "Create a launch plan for the editor refresh.");
+		await user.click(within(dialog).getByRole("button", { name: "Create artifact" }));
 
 		await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "standalone-7" } }));
 		expect(mocks.post).toHaveBeenCalledWith("/api/v1/sessions", {
-			body: { kind: "worker", requestedOutput: "artifact", displayName: "New artifact", harness: "codex" },
+			body: { kind: "worker", requestedOutput: "artifact", displayName: "New artifact", prompt: "Create a launch plan for the editor refresh.", harness: "codex" },
 		});
 	});
 
@@ -1996,6 +2001,22 @@ describe("ArtifactsView", () => {
 		expectMenuItems(["Sessions", "agent-orchestrator", "px0"]);
 	});
 
+	it("does not start an artifact session when the intent prompt is cancelled", async () => {
+		const user = userEvent.setup();
+		mocks.workspaces = withoutArtifacts;
+		renderView();
+
+		await user.click(screen.getByRole("button", { name: "Create artifact" }));
+		await user.click(screen.getByRole("menuitem", { name: "Sessions" }));
+		const dialog = screen.getByRole("dialog", { name: "What should the agent create?" });
+		const create = within(dialog).getByRole("button", { name: "Create artifact" });
+		expect(create).toBeDisabled();
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(mocks.post).not.toHaveBeenCalled();
+	});
+
 	it("gives each project the sidebar's icon in the New artifact menu", async () => {
 		const user = userEvent.setup();
 		renderView();
@@ -2015,10 +2036,13 @@ describe("ArtifactsView", () => {
 
 		await user.click(screen.getByRole("button", { name: "Create artifact" }));
 		await user.click(screen.getByRole("menuitem", { name: "Sessions" }));
+		const dialog = screen.getByRole("dialog", { name: "What should the agent create?" });
+		await user.type(within(dialog).getByRole("textbox", { name: "Describe what you want" }), "Compare caching options.");
+		await user.click(within(dialog).getByRole("button", { name: "Create artifact" }));
 
 		await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "standalone-9" } }));
 		expect(mocks.post).toHaveBeenCalledWith("/api/v1/sessions", {
-			body: { kind: "worker", requestedOutput: "artifact", displayName: "New artifact", harness: "codex" },
+			body: { kind: "worker", requestedOutput: "artifact", displayName: "New artifact", prompt: "Compare caching options.", harness: "codex" },
 		});
 		expect(mocks.capture).toHaveBeenCalledWith("ao.artifacts.session_started", { scope: "standalone" });
 	});
@@ -2032,10 +2056,13 @@ describe("ArtifactsView", () => {
 
 		await user.click(screen.getByRole("button", { name: "Create artifact" }));
 		await user.click(screen.getByRole("menuitem", { name: "px0" }));
+		const dialog = screen.getByRole("dialog", { name: "What should the agent create?" });
+		await user.type(within(dialog).getByRole("textbox", { name: "Describe what you want" }), "Draft an onboarding comparison.");
+		await user.click(within(dialog).getByRole("button", { name: "Create artifact" }));
 
 		await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "px0", sessionId: "px0-3" } }));
 		expect(mocks.post).toHaveBeenCalledWith("/api/v1/sessions", {
-			body: { kind: "worker", requestedOutput: "artifact", displayName: "New artifact", projectId: "px0", harness: "claude-code" },
+			body: { kind: "worker", requestedOutput: "artifact", displayName: "New artifact", prompt: "Draft an onboarding comparison.", projectId: "px0", harness: "claude-code" },
 		});
 		expect(mocks.capture).toHaveBeenCalledWith("ao.artifacts.session_started", { scope: "project" });
 	});
@@ -2048,6 +2075,9 @@ describe("ArtifactsView", () => {
 
 		await user.click(screen.getByRole("button", { name: "Create artifact" }));
 		await user.click(screen.getByRole("menuitem", { name: "Sessions" }));
+		const dialog = screen.getByRole("dialog", { name: "What should the agent create?" });
+		await user.type(within(dialog).getByRole("textbox", { name: "Describe what you want" }), "Prepare a rollout guide.");
+		await user.click(within(dialog).getByRole("button", { name: "Create artifact" }));
 
 		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({ title: "Agent is not ready" }));
 		expect(mocks.navigate).not.toHaveBeenCalled();

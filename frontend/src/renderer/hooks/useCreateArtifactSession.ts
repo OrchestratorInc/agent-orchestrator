@@ -43,7 +43,9 @@ export function useCreateArtifactSession() {
 	);
 
 	const create = useCallback(
-		async (projectId?: string, cloudOrgId?: string) => {
+		async (projectId: string | undefined, cloudOrgId: string | undefined, intent: string): Promise<boolean> => {
+			const prompt = intent.trim();
+			if (!prompt) return false;
 			const scope = cloudOrgId ? "cloud" : projectId ? "project" : "standalone";
 			// The daemon's answer to a refused start, for its telemetry.
 			let refusedStatus: number | undefined;
@@ -59,14 +61,14 @@ export function useCreateArtifactSession() {
 						kind: "worker",
 						harness: project.config?.worker?.agent || "claude-code",
 						displayName: t("artifacts.newSessionName"),
-						prompt: "",
+						prompt,
 						requestedOutput: "artifact",
 						defaultInterfaceMode: cloudDefaultInterfaceMode(settings),
 					});
 					void captureRendererEvent("ao.artifacts.session_started", { scope });
 					await queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 					navigateToSession(projectId, session.id);
-					return;
+					return true;
 				}
 				const harness = projectId ? (await projectWorkerAgent(queryClient, projectId)) || readyAgent : readyAgent;
 				const { data, error, response } = await apiClient.POST("/api/v1/sessions", {
@@ -74,6 +76,7 @@ export function useCreateArtifactSession() {
 						kind: "worker",
 						requestedOutput: "artifact",
 						displayName: t("artifacts.newSessionName"),
+						prompt,
 						...(projectId ? { projectId } : {}),
 						...(harness ? { harness: harness as Harness } : {}),
 					},
@@ -86,11 +89,13 @@ export function useCreateArtifactSession() {
 				void captureRendererEvent("ao.artifacts.session_started", { scope });
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
 				navigateToSession(projectId, data.session.id);
+					return true;
 			} catch (error) {
 				void captureRendererEvent("ao.artifacts.session_start_failed", { scope, ...startFailure(error, refusedStatus) });
 				useUiStore
 					.getState()
 					.showGlobalToast(error instanceof Error ? error.message : t("artifacts.createError"), undefined, "error");
+				return false;
 			} finally {
 				setPending(false);
 			}
