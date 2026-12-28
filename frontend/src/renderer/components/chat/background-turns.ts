@@ -1,5 +1,6 @@
-import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
+import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
 import { openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
+import { botEras } from "../../lib/bot-chat";
 import { automationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
@@ -148,7 +149,7 @@ const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_
  * wake turn read as the user's. A completed turn that brought subagents' results
  * and ended with a reply after its last step, as the daemon reads a wake's, is
  * not one: no wake owns it, so nothing tells that reply, and the turn shows as
- * the user's own do.
+ * the user's own do. Nor is one from a stretch in Orchestrator V1, which stays as V1 showed it.
  */
 export function daemonTurnIds({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">): ReadonlySet<string> {
 	const seen = new Set<string>();
@@ -156,13 +157,14 @@ export function daemonTurnIds({ items, turns }: Pick<ConversationSnapshot, "item
 	const results = new Set<string>();
 	const lastStep = new Map<string, number>();
 	const lastReply = new Map<string, number>();
-	for (const item of items) {
+	const eras = botEras(items, orchestratorModeMarker, true);
+	for (const [index, item] of items.entries()) {
 		if (!item.turnId) continue;
 		if (item.kind === "activity" && WORK_STEPS.has(item.activityKind)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
 		if (item.kind === "message" && item.role === "assistant" && item.text.trim() && !isDigestReply(item)) lastReply.set(item.turnId, Math.max(item.sequence, lastReply.get(item.turnId) ?? -1));
 		if (seen.has(item.turnId)) continue;
 		seen.add(item.turnId);
-		if (isDaemonLead(item)) daemon.add(item.turnId);
+		if (eras[index] && isDaemonLead(item)) daemon.add(item.turnId);
 		if (isSubagentResults(item)) results.add(item.turnId);
 	}
 	if (results.size === 0) return daemon;

@@ -2908,6 +2908,7 @@
 	"shell.openProjectOrchestrator": "打开 {{name}} 编排器",
 	"shell.toggleProject": "切换 {{name}} 会话",
 	"shell.openSession": "打开{{title}}",
+	"shell.earlierTerminalChat": "之前的终端聊天",
 	"shell.openOrchestrator": "打开编排器",
 	"shell.orchestrator": "编排器",
 	"shell.orchestratorPreview.more": "还有 {{count}} 个",

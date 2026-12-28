@@ -2926,6 +2926,7 @@
 	"shell.openProjectOrchestrator": "{{name}} のオーケストレーターを開く",
 	"shell.toggleProject": "{{name}} のセッションを切り替え",
 	"shell.openSession": "{{title}} を開く",
+	"shell.earlierTerminalChat": "以前のターミナルチャット",
 	"shell.openOrchestrator": "オーケストレーターを開く",
 	"shell.orchestrator": "オーケストレーター",
 	"shell.orchestratorPreview.more": "他 {{count}} 件",

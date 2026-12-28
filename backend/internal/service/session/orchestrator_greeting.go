@@ -71,15 +71,52 @@ func (s *Service) greetReturningOrchestrator(ctx context.Context, sess domain.Se
 	}
 }
 
+func (s *Service) greets(ctx context.Context, project domain.ProjectRecord, sess domain.Session) bool {
+	return sess.Mode == domain.SessionModeChat && project.Config.Identity != nil && project.Config.Identity.SetUp && !project.Config.Paused &&
+		s.orchestratorMode != nil && s.orchestratorMode(ctx) == domain.OrchestratorModeV2
+}
+
+// greetMovedOrchestrator opens the chat of an orchestrator that moved from V1:
+// as a new one when its chat is empty, else as one coming back to its history.
+func (s *Service) greetMovedOrchestrator(ctx context.Context, project domain.ProjectRecord, sess domain.Session, empty bool) {
+	if !s.greets(ctx, project, sess) {
+		return
+	}
+	if _, greeted := s.greetedInV2.LoadOrStore(project.ID, true); !greeted {
+		s.greetOrchestrator(ctx, project, sess, empty)
+	}
+}
+
+// GreetSetUpOrchestrator greets once the user answered or skipped the
+// first-open setup of an orchestrator that was already running by then.
+func (s *Service) GreetSetUpOrchestrator(ctx context.Context, projectID domain.ProjectID) {
+	marker, ok := s.store.(orchestratorV2Marker)
+	if !ok {
+		return
+	}
+	project, err := s.requireProject(ctx, projectID)
+	if err != nil {
+		return
+	}
+	existing, err := s.activeOrchestrators(ctx, projectID)
+	if err != nil || len(existing) == 0 {
+		return
+	}
+	home := newestSession(existing)
+	conversation, err := marker.ConversationForSession(ctx, home.ID)
+	if err != nil && !errors.Is(err, domain.ErrNoConversation) {
+		return
+	}
+	s.greetMovedOrchestrator(ctx, project, home, conversation.LatestSequence == 0)
+}
+
 // greetOrchestrator sends one hidden note per start. Retries share its id,
 // while a restored conversation must not deduplicate a later start.
 func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectRecord, sess domain.Session, first bool) {
-	if sess.Mode != domain.SessionModeChat || project.Config.Identity == nil || !project.Config.Identity.SetUp || project.Config.Paused {
+	if !s.greets(ctx, project, sess) {
 		return
 	}
-	if s.orchestratorMode == nil || s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
-		return
-	}
+	s.greetedInV2.Store(project.ID, true)
 	id := sess.ID
 	text := orchestratorStartupSummary(project)
 	clientMessageID := OrchestratorGreetingMessagePrefix + project.ID

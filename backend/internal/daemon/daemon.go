@@ -1099,7 +1099,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if githubRepos != nil {
 		sessionSvc.SetGitHubRepositoryResolver(githubRepos)
 	}
-	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent), PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg), Logger: log, GitHubRepos: githubRepos, DataDir: cfg.DataDir, ProjectFiles: sessMgr, SupportsChat: chatDrivers.SupportsChat, OrchestratorMode: settingsSvc.LoadOrchestratorMode})
+	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent), PreferredAgent: preferredProjectAgent(agentSvc), Telemetry: telemetrySink, Milestones: installMilestones(cfg), Logger: log, GitHubRepos: githubRepos, DataDir: cfg.DataDir, ProjectFiles: sessMgr, Greeter: sessionSvc, SupportsChat: chatDrivers.SupportsChat, OrchestratorMode: settingsSvc.LoadOrchestratorMode})
 	sessMgr.SetOwnedRootRepairer(projectSvc)
 	// Neither project creation nor session start saves an uninstalled fallback:
 	// when no launchable agent is found, empty roles stay empty so the next

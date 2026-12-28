@@ -3522,6 +3522,7 @@
 	"shell.openProjectOrchestrator": "Open {{name}} orchestrator",
 	"shell.toggleProject": "Toggle {{name}} sessions",
 	"shell.openSession": "Open {{title}}",
+	"shell.earlierTerminalChat": "Earlier terminal chat",
 	"shell.openOrchestrator": "Open orchestrator",
 	"shell.orchestrator": "Orchestrator",
 	"shell.orchestratorPreview.more": "{{count}} more",

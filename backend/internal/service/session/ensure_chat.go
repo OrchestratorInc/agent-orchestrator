@@ -111,7 +111,7 @@ func (s *Service) ensureOrchestratorID(ctx context.Context, projectID string) {
 func (s *Service) EnsureChatOrchestrator(ctx context.Context, projectID domain.ProjectID) (EnsureChatResult, error) {
 	result, err := s.ensureChatOrchestrator(ctx, projectID)
 	if err == nil && result.State == EnsureChatReady && result.Session != nil {
-		s.markOrchestratorV2(ctx, projectID, result.Session.ID)
+		s.markOrchestratorV2(ctx, projectID, *result.Session)
 	}
 	return result, err
 }
@@ -128,8 +128,8 @@ type orchestratorV2Marker interface {
 // orchestrator's conversation moved to V2: the first time its orchestrator is
 // ready in Chat here, a "V1 → V2" line follows the history before it. With no history there is
 // nothing to mark, and that is recorded too. A failure is retried on the next
-// call.
-func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.ProjectID, sessionID domain.SessionID) {
+// call. The orchestrator then greets the user.
+func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.ProjectID, sess domain.Session) {
 	marker, ok := s.store.(orchestratorV2Marker)
 	if !ok {
 		return
@@ -138,7 +138,11 @@ func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.Proje
 	if err != nil || (project.Config.Identity != nil && project.Config.Identity.V2Marked) {
 		return
 	}
-	conversation, err := marker.ConversationForSession(ctx, sessionID)
+	conversation, err := marker.ConversationForSession(ctx, sess.ID)
+	if err == nil || errors.Is(err, domain.ErrNoConversation) {
+		empty := conversation.LatestSequence == 0
+		defer func() { s.greetMovedOrchestrator(ctx, project, sess, empty) }()
+	}
 	if err != nil {
 		// Not written yet (the orchestrator is still starting); ask again next time.
 		return
@@ -181,6 +185,7 @@ type orchestratorV1Marker interface {
 // cleared so the next move to V2 is marked again. A project whose
 // orchestrator cannot be read is left as it is.
 func (s *Service) MarkOrchestratorsV1(ctx context.Context) {
+	s.greetedInV2.Clear()
 	marker, ok := s.store.(orchestratorV1Marker)
 	if !ok {
 		return

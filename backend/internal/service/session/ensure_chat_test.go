@@ -598,3 +598,49 @@ func TestEnsureChatMarksTheMoveToV2Once(t *testing.T) {
 		})
 	}
 }
+
+// An orchestrator that moves from V1 greets once per stay in V2, and only when
+// its first-open setup is done, whichever of the two comes last.
+func TestMoveToV2GreetsOnce(t *testing.T) {
+	ctx := t.Context()
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops"}}}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	store := &orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}
+	c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)}
+	svc := &Service{manager: c, store: store}
+	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+	open := func() {
+		t.Helper()
+		if got, err := svc.EnsureChatOrchestrator(ctx, "mer"); err != nil || got.State != EnsureChatReady {
+			t.Fatalf("EnsureChatOrchestrator = %+v, %v; want ready", got, err)
+		}
+	}
+	expect := func(when, want string) {
+		t.Helper()
+		select {
+		case note := <-c.notes:
+			if want == "" || !strings.Contains(note[0], want) {
+				t.Fatalf("%s: greeting = %q, want %q", when, note[0], want)
+			}
+		case <-time.After(100 * time.Millisecond):
+			if want != "" {
+				t.Fatalf("%s: no greeting", when)
+			}
+		}
+	}
+
+	open()
+	expect("before setup", "")
+	st.projects["mer"].Config.Identity.SetUp = true
+	svc.GreetSetUpOrchestrator(ctx, "mer")
+	expect("after setup", "only what they will get from you")
+	open()
+	svc.GreetSetUpOrchestrator(ctx, "mer")
+	expect("opened again", "")
+
+	svc.MarkOrchestratorsV1(ctx)
+	store.conversation = &domain.ConversationRecord{ID: "c2"}
+	open()
+	expect("back in V2 on an empty chat", "Hi, I'm Ops.")
+}

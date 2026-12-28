@@ -242,6 +242,8 @@ type terminalTitleSource interface {
 // assembly, including user-facing display status derivation.
 type Service struct {
 	orchestratorMode func(context.Context) domain.OrchestratorMode
+	// greetedInV2 holds the projects greeted since V2 was last turned on, so a move to V2 greets once.
+	greetedInV2 sync.Map
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness
 	// standaloneAgent is the Settings default agent for a session without a

@@ -1738,6 +1738,10 @@ describe("the V1 → V2 marker", () => {
 		expect(line.compareDocumentPosition(screen.getByText("Shipping the fix.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
+	it("keeps what automations opened before the move, and hides it after", () => {
+		expect([...daemonTurnIds({ items: items(), turns: [] })]).toEqual(["t2"]);
+	});
+
 	it("drops repeated empty round trips without changing the replies on either side", () => {
 		const back: ConversationActivity = { ...marker, id: "back", sequence: 13, detail: { event: "orchestrator.v1" } };
 		renderBotChat([

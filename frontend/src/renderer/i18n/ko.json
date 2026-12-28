@@ -2926,6 +2926,7 @@
 	"shell.openProjectOrchestrator": "{{name}} 오케스트레이터 열기",
 	"shell.toggleProject": "{{name}} 세션 전환",
 	"shell.openSession": "{{title}} 열기",
+	"shell.earlierTerminalChat": "이전 터미널 채팅",
 	"shell.openOrchestrator": "오케스트레이터 열기",
 	"shell.orchestrator": "오케스트레이터",
 	"shell.orchestratorPreview.more": "{{count}}개 더",

@@ -52,6 +52,7 @@ import {
 	toProjectKind,
 	toSessionActivity,
 	toSessionStatus,
+	earlierTerminalOrchestrator,
 	newestActiveOrchestrator,
 	attentionZone,
 	workerSessions,
@@ -1740,6 +1741,8 @@ export type WorkspaceScope = {
 	hasWorkerSessions: boolean;
 	session?: WorkspaceSession;
 	orchestrator?: WorkspaceSession;
+	/** The terminal orchestrator the routed Chat one took over from. */
+	terminalOrchestratorId?: string;
 };
 
 function selectWorkspaceScope(
@@ -1772,6 +1775,7 @@ function selectWorkspaceScope(
 		session,
 		hasWorkerSessions: workspace ? workerSessions(workspace.sessions).length > 0 : false,
 		orchestrator: workspace ? newestActiveOrchestrator(workspace.sessions) : undefined,
+		terminalOrchestratorId: workspace && session ? earlierTerminalOrchestrator(workspace.sessions, session)?.id : undefined,
 	};
 }
 

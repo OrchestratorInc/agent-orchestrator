@@ -2990,6 +2990,7 @@
 	"shell.openProjectOrchestrator": "Abrir orquestador de {{name}}",
 	"shell.toggleProject": "Alternar sesiones de {{name}}",
 	"shell.openSession": "Abrir {{title}}",
+	"shell.earlierTerminalChat": "Chat de terminal anterior",
 	"shell.openOrchestrator": "Abrir orquestador",
 	"shell.orchestrator": "Orquestador",
 	"shell.orchestratorPreview.more": "{{count}} más",

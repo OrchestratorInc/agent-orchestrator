@@ -223,7 +223,7 @@ describe("ProjectBotView", () => {
 			state.cloudUserId = "teammate";
 			show();
 			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-			expect(setBot.mock.calls.map(([body]) => body)).toEqual([{ setUp: true }]);
+			expect(setBot).not.toHaveBeenCalled();
 		});
 	});
 

@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { LayoutDashboard, Plus } from "@/components/app-icons";
+import { LayoutDashboard, Plus, SquareTerminal } from "@/components/app-icons";
 import { useState, type ReactNode } from "react";
 import type { OpenTargetId } from "../../shared/editor-handoff";
 import { useSettings } from "../hooks/useSettings";
@@ -79,6 +79,7 @@ export function SessionTopbarActions({
 	const project = workspaceScope?.project;
 	const { settings } = useSettings(undefined, false);
 	const orchestrator = workspaceScope?.orchestrator;
+	const terminalOrchestratorId = settings?.orchestratorMode === "v2" ? undefined : workspaceScope?.terminalOrchestratorId;
 	// A scratchpad session, local or a Cloud standalone agent, has no orchestrator or board.
 	const supportsProjectActions = !isScratchpadWorkspace(project) && projectId !== STANDALONE_WORKSPACE_ID;
 	const projectActions = useProjectOrchestratorAction({
@@ -201,6 +202,17 @@ export function SessionTopbarActions({
 						void navigate(projectNavigateTarget(workspaceId, hostId));
 					}}
 				/>
+			) : null}
+			{projectId && terminalOrchestratorId ? (
+				<Button type="button" size="sm"
+					aria-label={t("shell.earlierTerminalChat")}
+					data-priority="secondary"
+					onClick={() => void navigate(sessionNavigateTarget(projectId, terminalOrchestratorId, hostId))}
+					variant="quiet"
+				>
+					<SquareTerminal className="size-icon-sm" aria-hidden="true" />
+					<span data-compact-label>{t("shell.earlierTerminalChat")}</span>
+				</Button>
 			) : null}
 			{isOrchestrator ? (
 				<>

@@ -66,20 +66,19 @@ function usePageShown(): boolean {
 /**
  * The first time a project opens in V2, its owner is offered its orchestrator's
  * name and look; an answer or Skip marks it set up, so it is asked once.
- * Anyone else's is marked set up with nothing asked.
+ * Only the owner does that: a teammate's visit leaves it to them. With no known
+ * creator there is nobody to ask, so it is marked set up.
  */
 function useFirstOpenSetup(workspace: WorkspaceSummary | undefined, bot: OrchestratorIdentityView | undefined, projectId: string, target: OrchestratorTarget) {
 	const { mutate } = useSetOrchestratorIdentity(projectId, target);
 	const needed = Boolean(workspace && bot && !bot.setUp);
 	const cloudUserId = useCloudMeUserId(needed && Boolean(target.cloudOrgId));
 	const own = Boolean(workspace && isProjectBotWorkspace(workspace) && isOwnOrchestrator(workspace as BotWorkspace, cloudUserId));
-	// Until Cloud says who is signed in, a project with a creator may be theirs.
-	const ownerKnown = own || !workspace?.cloudCreatedByUserId || Boolean(cloudUserId);
 	// Keyed by host as well: a local and a host orchestrator can share a project id.
 	const key = `${orchestratorTargetKey(target)}:${projectId}`;
 	const [skipped, setSkipped] = useState<{ key: string; failed: boolean }>();
 	const skippedHere = skipped?.key === key;
-	const silent = needed && !own && ownerKnown;
+	const silent = needed && !own && !workspace?.cloudCreatedByUserId;
 	// Once per orchestrator: a failed save is asked again on its next open, not in a loop.
 	const marked = useRef("");
 	useEffect(() => {

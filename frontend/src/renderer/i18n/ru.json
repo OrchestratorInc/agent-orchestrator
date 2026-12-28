@@ -3500,6 +3500,7 @@
 	"shell.openProjectOrchestrator": "Открыть оркестратор {{name}}",
 	"shell.toggleProject": "Переключить сессии {{name}}",
 	"shell.openSession": "Открыть {{title}}",
+	"shell.earlierTerminalChat": "Прежний чат в терминале",
 	"shell.openOrchestrator": "Открыть оркестратор",
 	"shell.orchestrator": "Оркестратор",
 	"shell.orchestratorPreview.more": "Ещё {{count}}",
