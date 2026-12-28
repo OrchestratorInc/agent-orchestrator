@@ -250,7 +250,7 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 }) {
 	const { t } = useTranslation();
 	const ops = useProjectBotOps(workspace, target, homeId || undefined, hostLabel);
-	const repos = useProjectRepos(workspace.id, target, !workspace.shared).data ?? [];
+	const repos = useProjectRepos(workspace.id, target, !workspace.shared).data;
 	const view = projectBotView(workspace, bot, repos, homeId || undefined);
 	return (
 		<BotOpsProvider ops={ops}>

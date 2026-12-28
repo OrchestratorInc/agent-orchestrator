@@ -119,7 +119,9 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	// A chat someone wrote to is not new, whatever its last-message read finds.
 	const writtenTo = Boolean(home?.lastUserMessageAt);
 	const isNew = !readOnly && !writtenTo && bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
-	const setupActive = setupRecord && !readOnly ? !setupRecord.done : isNew;
+	// A project that came with its own repos has nothing to answer.
+	const asksRepos = !bot.reposPending && !bot.repos.some((repo) => repo.fixed);
+	const setupActive = asksRepos && (setupRecord && !readOnly ? !setupRecord.done : isNew);
 	const setupUnknown = !setupRecord && !writtenTo && lastMessage.isPending && Boolean(homeSessionId);
 	useEffect(() => {
 		if (setupActive && !setupRecord) setSetupRecord({});
