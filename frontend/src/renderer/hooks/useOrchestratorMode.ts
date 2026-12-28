@@ -15,6 +15,11 @@ export function useOrchestratorMode(enabled = true): OrchestratorMode {
 	return enabled && settings?.orchestratorMode === "v2" ? "v2" : "v1";
 }
 
+/** V2 from the settings already loaded, without a fetch of its own. */
+export function useOrchestratorV2Cached(): boolean {
+	return useSettings(undefined, false).settings?.orchestratorMode === "v2";
+}
+
 /** Whether this daemon knows the setting at all, so the switch can show. */
 export function useOrchestratorModeSupported(): boolean {
 	const { settings } = useSettings();

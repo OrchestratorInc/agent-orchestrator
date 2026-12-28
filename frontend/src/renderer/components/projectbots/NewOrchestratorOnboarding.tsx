@@ -19,6 +19,7 @@ import { projectBotViewId } from "../bots/bot-ops";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
+import { useNewOrchestratorAgent } from "./NewOrchestratorAgent";
 import { NewOrchestratorRepos, type PickedRepo, type RepoDraft } from "./NewOrchestratorRepos";
 import { OnboardingBack, OnboardingDialog, OnboardingPreviewMotion, type OnboardingStep, PreviewMascot } from "./OnboardingDialog";
 import { ORCHESTRATOR_OBJECTIVES, type OrchestratorObjective, type OrchestratorObjectiveId } from "./orchestrator-objectives";
@@ -169,7 +170,7 @@ export function NewOrchestratorOnboarding() {
 	const localProjects = useWorkspaceQuery().data ?? [];
 	const remoteProjects = useRemoteWorkspaces().data ?? [];
 	const projects = [...localProjects, ...remoteProjects];
-	const [repos, setRepos] = useState<RepoDraft>({ cloud: false, cloudPicked: [] });
+	const [repos, setRepos] = useState<RepoDraft>(() => ({ cloud: false, cloudPicked: [], hostId: useUiStore.getState().newOrchestratorHostId }));
 	// The self-hosted machine it is made on; unset for this computer and Cloud.
 	const hostId = repos.cloud ? undefined : repos.hostId;
 	const offering = useCloudOffering();
@@ -219,6 +220,8 @@ export function NewOrchestratorOnboarding() {
 	const [creating, setCreating] = useState(false);
 	const [error, setError] = useState<string>();
 	useEffect(() => setError(undefined), [step]);
+	const agent = useNewOrchestratorAgent({ cloud: repos.cloud, hostId, cloudOrgId, disabled: creating || Boolean(made) });
+	const agentPick = agent.pick;
 
 	const create = useCallback(async (cloud: boolean, picked: readonly PickedRepo[]) => {
 		setError(undefined);
@@ -232,6 +235,7 @@ export function NewOrchestratorOnboarding() {
 					color: look,
 					objective: objectiveText,
 					...(objective ? { objectiveTemplate: objective.id } : {}),
+					...(agentPick ? { agent: agentPick } : {}),
 				});
 				setMade({ id: projectId, cloud, name: shownName.trim() });
 				useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(projectId, hostId), Date.now(), { ensureListed: true });
@@ -250,7 +254,7 @@ export function NewOrchestratorOnboarding() {
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, t]);
+	}, [addRepos, agentPick, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, t]);
 
 	if (step === "repos") {
 		return (
@@ -262,6 +266,8 @@ export function NewOrchestratorOnboarding() {
 				creating={creating}
 				made={made}
 				error={error}
+				agent={agent.element}
+				agentPending={agent.pending}
 				onBack={() => setStep("character")}
 				onClose={close}
 				onCreate={create}
@@ -357,12 +363,13 @@ export function NewOrchestratorDialog() {
 export function useNewOrchestratorEntry(enabled: boolean): { open: () => void } {
 	const nonce = useUiStore((state) => state.createProjectNonce);
 	const openNewOrchestrator = useUiStore((state) => state.openNewOrchestrator);
+	const openNewOrchestratorOn = useUiStore((state) => state.openNewOrchestratorOn);
 	const seen = useRef(nonce);
 	const open = useCallback(() => openNewOrchestrator(), [openNewOrchestrator]);
 	useEffect(() => {
 		if (nonce === seen.current) return;
 		seen.current = nonce;
-		if (enabled) open();
-	}, [enabled, nonce, open]);
+		if (enabled) openNewOrchestratorOn(useUiStore.getState().createProjectHostId);
+	}, [enabled, nonce, openNewOrchestratorOn]);
 	return { open };
 }

@@ -29,6 +29,7 @@ import { ARCHIVE_CLOUD_SESSION_CONFIRM } from "./cloud/sessionMenu";
 import { isCloudHost } from "./cloud/mapping";
 import { ARCHIVE_SESSION_CONFIRM } from "./worker-action-model";
 import { WorkerListRow } from "./worker-list-row";
+import { useOrchestratorNames } from "./orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "./orchestrator/useWorkerOwners";
 import { filterWorkerSessions } from "./worker-search";
 import { archivedSessionHref, rememberArchivedRow } from "./session/sessionRoute";
@@ -228,9 +229,10 @@ function WorkerBoard({
 	// when nothing about the session itself has changed.
 	const nowBucket = Math.floor(Date.now() / 60_000);
 
+	const nameOf = useOrchestratorNames();
 	const projectNames = useMemo(
-		() => new Map([...extraProjects, ...projects, ...allProjects].map((project) => [hostedProjectKey(project), project.name])),
-		[extraProjects, projects, allProjects],
+		() => new Map([...extraProjects, ...projects, ...allProjects].map((project) => [hostedProjectKey(project), nameOf(project)])),
+		[extraProjects, projects, allProjects, nameOf],
 	);
 	const projectNameFor = useCallback((session: DashboardSession) => {
 		const hostId = sessionHostId(session);

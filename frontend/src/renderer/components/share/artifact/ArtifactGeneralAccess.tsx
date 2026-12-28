@@ -38,11 +38,12 @@ export function accessSentence(t: TFunction, access: ArtifactAudience, invited: 
  * (choosable false) it only says the link is public. The change applies to
  * the link at once; its URL stays the same.
  */
-export function ArtifactGeneralAccess({ access, invited, onChange, choosable = true, disabled = false, workspace }: {
+export function ArtifactGeneralAccess({ access, invited, recipientsUnknown = false, onChange, choosable = true, disabled = false, workspace }: {
 	access: ArtifactAudience;
 	/** How many people and teams the link is shared with. */
 	invited: number;
 	onChange: (access: ArtifactAudience) => void;
+	recipientsUnknown?: boolean;
 	choosable?: boolean;
 	disabled?: boolean;
 	/** The team workspace whose members the link can be shared with, by its name. */
@@ -54,7 +55,7 @@ export function ArtifactGeneralAccess({ access, invited, onChange, choosable = t
 	const PrivateIcon = shareAccessIcon("restricted");
 	const PublicIcon = shareAccessIcon("anyone");
 	const workspaceName = workspace?.name ?? "";
-	const name = accessName(t, access, invited, workspaceName);
+	const name = recipientsUnknown ? t("share.general.restricted") : accessName(t, access, invited, workspaceName);
 	return (
 		<section className="flex flex-col gap-2" aria-label={t("artifacts.share.access.title")} data-artifact-access={access}>
 			<p className="text-xs text-muted-foreground">{t("artifacts.share.access.title")}</p>
@@ -67,14 +68,14 @@ export function ArtifactGeneralAccess({ access, invited, onChange, choosable = t
 						<DropdownMenu modal={false}>
 							<DropdownMenuTrigger asChild disabled={disabled}>
 								<Button
-									aria-describedby={sentenceId}
+									aria-describedby={recipientsUnknown ? undefined : sentenceId}
 									className="-ml-2 h-7 self-start gap-1 px-2 text-control font-medium"
 									data-artifact-access-menu=""
 									size="none"
 									type="button"
 									variant="quiet"
 								>
-									{name}
+									<span aria-live="polite">{name}</span>
 									<ChevronDown aria-hidden="true" className="size-icon-xs shrink-0" />
 								</Button>
 							</DropdownMenuTrigger>
@@ -107,9 +108,11 @@ export function ArtifactGeneralAccess({ access, invited, onChange, choosable = t
 					) : (
 						<span className="flex min-h-7 items-center text-control font-medium text-foreground">{name}</span>
 					)}
-					<p id={sentenceId} className="pr-2 text-xs leading-5 text-muted-foreground" data-artifact-access-sentence="">
-						{accessSentence(t, access, invited, workspaceName)}
-					</p>
+					{!recipientsUnknown ? (
+						<p id={sentenceId} className="pr-2 text-xs leading-5 text-muted-foreground" data-artifact-access-sentence="">
+							{accessSentence(t, access, invited, workspaceName)}
+						</p>
+					) : null}
 				</div>
 			</div>
 		</section>

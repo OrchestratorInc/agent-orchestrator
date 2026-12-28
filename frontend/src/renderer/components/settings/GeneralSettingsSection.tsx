@@ -606,9 +606,7 @@ export function GeneralSettingsSection({
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
 				{developerMode && <CanvasRow />}
-				{developerMode && <PRViewRow />}
 				{developerMode && <NotificationsRevampRow />}
-				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
 				{developerMode && <OrchestratorModeRow />}
@@ -797,18 +795,6 @@ function SplitPanesRow() {
 	);
 }
 
-/** Developer Mode-only switch for the PR view: a PR's own tab, comments, stacks and actions. Off by default. */
-function PRViewRow() {
-	const { t } = useTranslation();
-	const prView = useUiStore((state) => state.prView);
-	const setPRView = useUiStore((state) => state.setPRView);
-	return (
-		<SettingsRow label={t("settings.prView")} description={t("settings.prViewHint")}>
-			<Switch aria-label={t("settings.prView")} checked={prView} onCheckedChange={setPRView} />
-		</SettingsRow>
-	);
-}
-
 /** Developer Mode-only switch for the reworked notifications (lib/notifications-revamp). Off by default. */
 function NotificationsRevampRow() {
 	const { t } = useTranslation();
@@ -817,18 +803,6 @@ function NotificationsRevampRow() {
 	return (
 		<SettingsRow label={t("settings.notificationsRevamp")} description={t("settings.notificationsRevampHint")}>
 			<Switch aria-label={t("settings.notificationsRevamp")} checked={notificationsRevamp} onCheckedChange={setNotificationsRevamp} />
-		</SettingsRow>
-	);
-}
-
-/** Developer Mode-only switch for the local Project Settings → Instructions page (worker and orchestrator rules). Off by default. */
-function ProjectInstructionsRow() {
-	const { t } = useTranslation();
-	const projectInstructions = useUiStore((state) => state.projectInstructions);
-	const setProjectInstructions = useUiStore((state) => state.setProjectInstructions);
-	return (
-		<SettingsRow label={t("settings.projectInstructions")} description={t("settings.projectInstructionsHint")}>
-			<Switch aria-label={t("settings.projectInstructions")} checked={projectInstructions} onCheckedChange={setProjectInstructions} />
 		</SettingsRow>
 	);
 }

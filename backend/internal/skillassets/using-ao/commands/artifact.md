@@ -10,9 +10,9 @@ share links.
 ao artifact add <path>...
 ao artifact ls <session> [--json]
 ao artifact get <session> <path> [-o FILE | -o -]
-ao artifact share <path> [--json]
-ao artifact unshare <path> [--json]
-ao artifact shares [--json]
+ao artifact share [<session>] <path> [--json]
+ao artifact unshare [<session>] <path> [--json]
+ao artifact shares [<session>] [--json]
 ```
 
 A path is absolute, or relative to the artifact directory. Run from a folder
@@ -104,6 +104,10 @@ with `ao render --artifact` or `artifact: true` in `html_render`: run
 
 ## Share links
 
+Inside a session, omit the session argument to use the current session.
+Outside a session, supply its ID. An explicit empty or whitespace-only session
+argument is a usage error (exit 2) for `share`, `unshare` and `shares`.
+
 Saving or attaching a file does not authorize publishing it. Publish an
 artifact only when the user asks for a link, or the project's rules require one
 (for example a proof page on every fix PR).
@@ -126,7 +130,13 @@ ao artifact share proof/index.html
   run it after each change you want the link to show. Once the user has made
   the link public or shared it with someone, `share` refuses (exit 5): only the
   user can change that link, from the app. Tell them the file changed.
-- `unshare` unpublishes the link: it stops opening at once.
+- `unshare` unpublishes the link: it stops opening at once. It takes the link's
+  `shareId` in place of the path, also once the session is deleted.
+- `ao session delete <id> --delete-artifacts` unpublishes the session's links
+  too. Exit 5 means nothing was deleted because a link can't be closed: tell the
+  user to sign in as the account that published it, or delete without the flag.
+  Exit 1 naming links that still open means the session is gone: give the user
+  the `unshare` commands it prints.
 - `shares` lists this session's links: path, link, who it opens for, and who it
   is shared with.
 
@@ -134,7 +144,8 @@ The links belong to the person signed in with `ao login` on this machine, and
 show in the desktop app's Share menu and in `ao session get` (not with `--host
 cloud`; there, list them with `ao artifact shares <session> --host cloud`). Without `ao login`
 these commands fail; then ask the user to publish with the desktop app's Share
-button. With `--host cloud`, Orchestrator must also be running on this machine. These commands act
+button. In an Orchestrator Cloud session they need no login: the links belong
+to the person who started the session. With `--host cloud`, Orchestrator must also be running on this machine. These commands act
 only on the links of this session's own artifacts. `--host NAME` shares another
 machine's session and `--host cloud` an Orchestrator Cloud session; name the
 session before the path, as in `ao artifact share <session> <path> --host

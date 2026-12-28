@@ -41,7 +41,6 @@ export const settingsIcons = {
 	usageWindow: { ios: "clock", android: "history" },
 	usageWeek: { ios: "calendar", android: "data_usage" },
 	runningSessions: { ios: "play.circle", android: "play_arrow" },
-	totalSessions: { ios: "square.3.layers.3d", android: "stacks" },
 	// The organization's usage credits, and running on them past the plan's limits.
 	credits: { ios: "bolt.circle", android: "bolt" },
 	creditOverflow: { ios: "arrow.up.forward.circle", android: "arrow_upward" },
@@ -56,6 +55,11 @@ export const settingsIcons = {
 	add: symbols.add,
 	cancel: symbols.close,
 	remove: symbols.delete,
+	// The kinds of notification, on the Notifications page.
+	chat: symbols.chat,
+	review: symbols.fileSearch,
+	edit: symbols.rename,
+	checkmark: symbols.checkmark,
 	// An artifact's share link: publishing it, who can open it, and a page's files.
 	share: symbols.share,
 	notPublished: symbols.globe,

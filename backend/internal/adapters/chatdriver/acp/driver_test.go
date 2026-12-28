@@ -881,14 +881,17 @@ type fakeAgent struct {
 	onCancel            func()
 	customPrompt        func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error)
 	// agentInfo, when set, is reported as the handshake's agentInfo.
-	agentInfo           *acpsdk.Implementation
-	mode                string
-	modeNotFound        bool // SetSessionMode returns -32601
-	autoRefusal         string
-	modeRequiresOption  SessionOption
-	configNotFound      bool // SetSessionConfigOption returns -32601
-	configErr           error
-	newSessionUpdates   []acpsdk.SessionUpdate
+	agentInfo          *acpsdk.Implementation
+	mode               string
+	modeNotFound       bool // SetSessionMode returns -32601
+	autoRefusal        string
+	modeRequiresOption SessionOption
+	configNotFound     bool // SetSessionConfigOption returns -32601
+	configErr          error
+	rejectOptionID     string
+	newSessionUpdates  []acpsdk.SessionUpdate
+	// afterNewSession sends notifications concurrently with the session/new response.
+	afterNewSession     func(conn *acpsdk.AgentSideConnection)
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
 	newModes            *acpsdk.SessionModeState
@@ -1177,6 +1180,9 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 			return acpsdk.NewSessionResponse{}, err
 		}
 	}
+	if a.afterNewSession != nil {
+		go a.afterNewSession(a.conn)
+	}
 	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig, Modes: a.newModes}, nil
 }
 func (a *fakeAgent) ResumeSession(ctx context.Context, params acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
@@ -1248,6 +1254,10 @@ func (a *fakeAgent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRe
 func (a *fakeAgent) SetSessionConfigOption(_ context.Context, params acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
 	a.mu.Lock()
 	a.setCalls++
+	if a.rejectOptionID != "" && params.ValueId != nil && string(params.ValueId.ConfigId) == a.rejectOptionID {
+		a.mu.Unlock()
+		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"error": "value not offered"})
+	}
 	if a.configErr != nil {
 		err := a.configErr
 		a.mu.Unlock()
@@ -1914,6 +1924,207 @@ func TestACPDriverNegotiatesRichClientCapabilitiesAndNativePromptContent(t *test
 	}
 	if promptMessageID == nil || *promptMessageID != "ao-client-message-1" {
 		t.Fatalf("ACP prompt message id = %v, want AO's durable client id", promptMessageID)
+	}
+}
+
+func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
+	resume := func(agent *fakeAgent) (ports.ChatConversation, error) {
+		driver := New(Config{
+			Harness:      domain.HarnessOpenCode,
+			Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+			Probe:        func(context.Context) error { return nil },
+			Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+			SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+				var options []SessionOption
+				if settings.Model != "" {
+					options = append(options, SessionOption{ID: "model", Value: settings.Model})
+				}
+				if settings.Effort != "" {
+					options = append(options, SessionOption{ID: "effort", Value: settings.Effort})
+				}
+				return options
+			},
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.useTestProcess(fakeSpawn(agent))
+		return driver.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID: "worker-1", ProviderConversationID: "provider-session-1", WorkspacePath: t.TempDir(),
+			Model: "bifrost/reasoning", Effort: "medium",
+		})
+	}
+
+	agent := &fakeAgent{rejectOptionID: "effort"}
+	conv, err := resume(agent)
+	if err != nil {
+		t.Fatalf("Resume with a rejected effort: %v", err)
+	}
+	defer conv.Close()
+	agent.mu.Lock()
+	model, effort := agent.options["model"], agent.options["effort"]
+	agent.mu.Unlock()
+	if model != "bifrost/reasoning" || effort != "" {
+		t.Fatalf("resumed options model=%q effort=%q, want the model and no effort", model, effort)
+	}
+	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text: "next", Settings: ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "medium"},
+	}); err != nil {
+		t.Fatalf("a turn with the rejected saved effort: %v", err)
+	}
+	agent.mu.Lock()
+	effort = agent.options["effort"]
+	agent.mu.Unlock()
+	if effort != "" {
+		t.Fatalf("turn set effort %q, want the agent's own left in place", effort)
+	}
+
+	effortAfterTurn := func(agent *fakeAgent, conv ports.ChatConversation, effort string) string {
+		t.Helper()
+		settings := ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: effort}
+		if err := conv.(*conversation).applyTurnSettings(context.Background(), settings); err != nil {
+			t.Fatalf("turn with effort %q: %v", effort, err)
+		}
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		return agent.options["effort"]
+	}
+	agent.mu.Lock()
+	agent.rejectOptionID = ""
+	agent.mu.Unlock()
+	c := conv.(*conversation)
+	c.mu.Lock()
+	c.configOptions = append(c.configOptions, ports.ChatConfigOption{
+		ID: "effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "high"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "medium"}, {Value: "high"}},
+	})
+	c.mu.Unlock()
+	if _, err := c.SetConfigOption(context.Background(), "effort", ports.ChatConfigOptionValue{Select: "low"}); err != nil {
+		t.Fatalf("pick effort low: %v", err)
+	}
+	if got := effortAfterTurn(agent, conv, "medium"); got != "medium" {
+		t.Fatalf("after an effort pick, a turn choosing medium set effort %q, want medium", got)
+	}
+	repicked := &fakeAgent{rejectOptionID: "effort"}
+	conv2, err := resume(repicked)
+	if err != nil {
+		t.Fatalf("Resume with a rejected effort: %v", err)
+	}
+	defer conv2.Close()
+	repicked.mu.Lock()
+	repicked.rejectOptionID = ""
+	repicked.mu.Unlock()
+	for _, want := range []string{"low", "medium"} {
+		if got := effortAfterTurn(repicked, conv2, want); got != want {
+			t.Fatalf("a turn choosing %s set effort %q", want, got)
+		}
+	}
+
+	reattached := &fakeAgent{}
+	conv3, err := resume(reattached)
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv3.Close()
+	reattached.mu.Lock()
+	reattached.rejectOptionID = "effort"
+	reattached.mu.Unlock()
+	c3 := conv3.(*conversation)
+	c3.mu.Lock()
+	c3.configOptions = append(c3.configOptions, ports.ChatConfigOption{
+		ID: "effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+		Current: ports.ChatConfigOptionValue{Select: "high"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "medium"}, {Value: "high"}},
+	})
+	c3.mu.Unlock()
+	saved := ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "medium"}
+	c3.markSettingsApplied(saved)
+	ref, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{Text: "after reattach", Settings: saved})
+	if err != nil {
+		t.Fatalf("first turn after a reattach with a rejected saved effort: %v", err)
+	}
+	c3.DiscardDeferredTurn(ref.ProviderTurnID)
+	c3.mu.Lock()
+	rejected := c3.rejectedEffort
+	c3.mu.Unlock()
+	if rejected != "medium" {
+		t.Fatalf("rejected effort after reattach = %q, want medium left out of later turns", rejected)
+	}
+	if current := c3.configOptionCurrent("effort"); current != "high" {
+		t.Fatalf("effort reported after the agent refused medium = %q, want the snapshot's high", current)
+	}
+	c3.markSettingsApplied(saved)
+	if _, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text: "low", Settings: ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "low"},
+	}); err == nil {
+		t.Fatal("an effort picked after a reattach was dropped instead of being checked")
+	}
+	if _, err := conv3.SendTurn(context.Background(), ports.ChatUserMessage{Text: "medium again", Settings: saved}); err == nil {
+		t.Fatal("choosing the restored effort again after another pick was dropped instead of being checked")
+	}
+	modelRejected := &fakeAgent{}
+	conv4, err := resume(modelRejected)
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv4.Close()
+	modelRejected.mu.Lock()
+	modelRejected.rejectOptionID = "model"
+	modelRejected.mu.Unlock()
+	c4 := conv4.(*conversation)
+	c4.markSettingsApplied(saved)
+	if _, err := conv4.SendTurn(context.Background(), ports.ChatUserMessage{Text: "model rejected", Settings: saved}); err == nil {
+		t.Fatal("first turn after a reattach with a rejected model succeeded")
+	}
+	c4.mu.Lock()
+	rejected = c4.rejectedEffort
+	c4.mu.Unlock()
+	if rejected != "" {
+		t.Fatalf("a rejected model recorded the saved effort %q as rejected", rejected)
+	}
+
+	for _, end := range []string{"turn refused before its settings", "accepted effort pick"} {
+		agent := &fakeAgent{}
+		conv, err := resume(agent)
+		if err != nil {
+			t.Fatalf("Resume: %v", err)
+		}
+		defer conv.Close()
+		c := conv.(*conversation)
+		c.mu.Lock()
+		c.configOptions = append(c.configOptions, ports.ChatConfigOption{
+			ID: "effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+			Current: ports.ChatConfigOptionValue{Select: "high"},
+			Choices: []ports.ChatConfigOptionChoice{{Value: "low"}, {Value: "medium"}, {Value: "high"}},
+		})
+		c.mu.Unlock()
+		c.markSettingsApplied(saved)
+		switch end {
+		case "turn refused before its settings":
+			c.mu.Lock()
+			c.validateModel = func(context.Context, string) error { return errors.New("model not usable") }
+			c.mu.Unlock()
+			if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{
+				Text: "low", Settings: ports.ChatTurnSettings{Model: "other-model", Effort: "low"},
+			}); err == nil {
+				t.Fatal("a turn on an unusable model succeeded")
+			}
+			c.mu.Lock()
+			c.validateModel = nil
+			c.mu.Unlock()
+		case "accepted effort pick":
+			if _, err := c.SetConfigOption(context.Background(), "effort", ports.ChatConfigOptionValue{Select: "low"}); err != nil {
+				t.Fatalf("pick effort low: %v", err)
+			}
+		}
+		agent.mu.Lock()
+		agent.rejectOptionID = "effort"
+		agent.mu.Unlock()
+		if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "medium again", Settings: saved}); err == nil {
+			t.Fatalf("after a %s, choosing the restored effort again was dropped instead of being checked", end)
+		}
+	}
+
+	if _, err := resume(&fakeAgent{rejectOptionID: "model"}); !errors.Is(err, ports.ErrChatResumeFailed) {
+		t.Fatalf("Resume with a rejected model: err = %v, want ErrChatResumeFailed", err)
 	}
 }
 
@@ -6038,7 +6249,7 @@ func TestACPDriverMapsAdvertisedSteeringOntoAO(t *testing.T) {
 	conv.mu.Unlock()
 
 	ref, err := conv.Steer(context.Background(), "turn-1", ports.ChatUserMessage{
-		Text: "focus on the API",
+		Text: "focus on the API", Origin: domain.MessageOriginHuman,
 		Content: []ports.ChatContent{{
 			Type: "image", Data: "aGVsbG8=", MIMEType: "image/png",
 		}},
@@ -6059,8 +6270,20 @@ func TestACPDriverMapsAdvertisedSteeringOntoAO(t *testing.T) {
 		t.Fatalf("steer prompt = %#v, want text and image", prompt)
 	}
 	steering, _ := meta["steering"].(map[string]any)
-	if steering["idleBehavior"] != "promptRequired" {
+	if steering["idleBehavior"] != "promptRequired" || meta["orchestrator.inc/interrupt"] != true {
 		t.Fatalf("steering meta = %#v", meta)
+	}
+
+	if _, err := conv.Steer(context.Background(), "turn-1", ports.ChatUserMessage{
+		Text: "CI finished", Origin: domain.MessageOriginAutomation,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	agent.mu.Lock()
+	_, interrupt := agent.steerMeta["orchestrator.inc/interrupt"]
+	agent.mu.Unlock()
+	if interrupt {
+		t.Fatal("automation interrupted Claude Code after a human steer")
 	}
 
 	agent.mu.Lock()
@@ -6175,7 +6398,7 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6209,7 +6432,7 @@ func TestProbeModelConfigOptionsSelectsTheRequestedModel(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6261,7 +6484,7 @@ func TestProbeModelConfigOptionsDeletesProbeSessionOverACP(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6296,7 +6519,7 @@ func TestProbeModelConfigOptionsRejectsUnadvertisedModel(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err == nil || !strings.Contains(err.Error(), "does not offer model") {
 		t.Fatalf("probe error = %v, want an unadvertised model refusal", err)
 	}
@@ -6333,7 +6556,7 @@ func TestDiscoverConfigOptionsDeletesProbeSessionOverACP(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return nil
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6366,7 +6589,7 @@ func TestDiscoverConfigOptionsFallsBackWithoutACPDelete(t *testing.T) {
 			fallback = append(fallback, sessionID)
 			return errors.New("cleanup failed")
 		},
-	})
+	}, ProbeSettle{})
 	if err != nil {
 		t.Fatalf("a failed cleanup must not fail discovery: %v", err)
 	}
@@ -6404,7 +6627,7 @@ func TestDiscoverConfigOptionsReadsLegacyModels(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -8955,7 +9178,7 @@ func TestLegacyModelDiscoveryStaysHermesOnly(t *testing.T) {
 				},
 			}, slog.New(slog.DiscardHandler))
 			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 			if err != nil {
 				t.Fatal(err)
 			}
