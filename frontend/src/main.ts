@@ -1965,6 +1965,7 @@ async function createWindowInternal(): Promise<void> {
 
 function createWindow(): Promise<void> {
 	if (createWindowPromise) return createWindowPromise;
+	if (mainWindow) return Promise.resolve();
 	// A background quit hid the Dock icon; bring it back with the window.
 	void app.dock?.show();
 	windowRequestedAt = Date.now();
@@ -5549,7 +5550,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 			// be the first window and take focus. A shell still loading shows
 			// itself once ready, so it is left hidden until then.
 			if (!mainWindow || !windowsAwaitingFirstShow.has(mainWindow)) focusMainWindow();
-		} else {
+		} else if (windowRequestedAt > 0) {
 			// A replacement shell shows itself, and so takes focus, once its
 			// renderer has loaded (showWhenRendererLoaded).
 			try {
@@ -5581,7 +5582,8 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// windows can linger, so the window list is not the test: recreate when
 	// there is no shell to deliver to. The queued links below flush once its
 	// fresh shell mounts. Windows and Linux with the tray stay alive the same way.
-	if (!getShellWebContents()) void createWindow();
+	// Before startup's own window, leave it to startup so only one shell opens.
+	if (!getShellWebContents() && windowRequestedAt > 0) void createWindow();
 	focusCloudWindow();
 	// A shared cloud session: the renderer redeems it and opens the session.
 	if (isShareDeepLink(url)) {
