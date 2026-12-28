@@ -6,7 +6,8 @@ A subagent is a helper for one session. It works in that session's folder,
 sees its uncommitted changes, and shows in that session's Subagents tab instead
 of the sidebar. It is held to that session's permission mode, ends with it, and
 can start subagents of its own. For work that needs its own branch and pull
-request, use [`ao spawn`](spawn.md).
+request, use [`ao spawn`](spawn.md). A chat the user opens in a tab beside a
+session is theirs, not its subagent, so these commands leave it out.
 
 In Orchestrator V2 an orchestrator's subagent does not share the orchestrator's
 limits: it may edit files and run any command, and it is held to the mode the

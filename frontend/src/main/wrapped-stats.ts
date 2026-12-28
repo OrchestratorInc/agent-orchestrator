@@ -22,6 +22,9 @@ export function parseStoredTime(value: unknown): Date | null {
 	return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+/** The migration that began counting how often an agent stopped to ask. */
+const QUESTION_COUNT_MIGRATION = 20261029072736970n;
+
 const two = (value: number) => String(value).padStart(2, "0");
 const isoDay = (date: Date) => `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 const dayNumber = (date: Date) => Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000);
@@ -98,12 +101,19 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 	const end = new Date(year + 1, 0, 1).getTime();
 	db.function("in_year", (value) => Number(inYear(parseStoredTime(value))));
 	const sessions = all(
-		`select id, kind, project_id, created_at from sessions where created_at < ?${sessionColumns.has("is_task_preparation") ? " and is_task_preparation = 0" : ""}`,
+		`select s.id, s.kind, s.project_id, s.created_at,
+			${sessionColumns.has("requested_output") ? "s.requested_output = 'routine'" : "0"} or s.kind = 'subagent' helper,
+			${sessionColumns.has("started_by_user") ? "s.started_by_user" : "0"} or coalesce(t.created_by, '') = 'user' mine
+		from sessions s left join session_telemetry t on t.session_id = s.id
+		where s.created_at < ?${sessionColumns.has("is_task_preparation") ? " and s.is_task_preparation = 0" : ""}`,
 		range[1],
 	);
 	const eligible = new Set(sessions.map((row) => String(row.id)));
-	const started = sessions
-		.map((row) => ({ id: String(row.id), kind: row.kind, project: row.project_id, at: parseStoredTime(row.created_at) }))
+	// The app never lists helpers as sessions, but their work still counts.
+	const listed = sessions.filter((row) => !row.helper);
+	const listedIds = new Set(listed.map((row) => String(row.id)));
+	const started = listed
+		.map((row) => ({ id: String(row.id), kind: row.kind, mine: Boolean(row.mine), project: row.project_id, at: parseStoredTime(row.created_at) }))
 		.filter((session): session is typeof session & { at: Date } => inYear(session.at))
 		.sort((a, b) => a.at.getTime() - b.at.getTime());
 	if (started.length === 0) return { stats: null, tally: previous };
@@ -123,6 +133,9 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 	const edges: { at: Date; step: 1 | -1; sid: string }[] = [];
 	let worked = 0;
 	let longest = 0;
+	const countingFrom = parseStoredTime(all("select tstamp from goose_db_version where version_id = ? and is_applied = 1 order by id desc limit 1", QUESTION_COUNT_MIGRATION)[0]?.tstamp);
+	const askedFrom = countingFrom?.getTime() ?? start;
+	let askedWorked = 0;
 	for (const turn of turns) {
 		const from = parseStoredTime(turn.a);
 		const to = parseStoredTime(turn.b);
@@ -133,6 +146,8 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 		if (finish <= begin) continue;
 		worked += finish - begin;
 		longest = Math.max(longest, finish - begin);
+		if (known.has(sid)) askedWorked += Math.max(0, finish - Math.max(begin, askedFrom));
+		if (!listedIds.has(sid)) continue;
 		edges.push({ at: new Date(begin), step: 1, sid }, { at: new Date(finish), step: -1, sid });
 	}
 	edges.sort((a, b) => a.at.getTime() - b.at.getTime() || a.step - b.step);
@@ -159,10 +174,17 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 	).filter((row) => eligible.has(String(row.sid)));
 	const commands = new Map(commandRows.map((row) => [String(row.sid), num(row.n)]));
 
+	// A merge made from the app stores only state_changed_at, as the provider is not read again.
+	const viewers = columns("scm_viewer_logins").has("login");
 	const prs = all(
-		`select session_id sid, in_year(merged_at_provider) merged, additions from pr
-		where in_year(created_at_provider) or in_year(merged_at_provider)`,
-	).filter((row) => eligible.has(String(row.sid)));
+		`select session_id sid, merged, additions, ${viewers ? `p.author <> '' and exists (select 1 from scm_viewer_logins v where v.scope = p.scope) known,
+			exists (select 1 from scm_viewer_logins v where v.scope = p.scope and v.login = p.author)` : "0 known, 0"} mine
+		from (
+			select *, is_merged and in_year(coalesce(merged_at_provider, state_changed_at)) merged,
+				case when provider = 'github' then 'github' else provider || '|' || host end scope
+			from pr
+		) p where in_year(created_at_provider) or merged`,
+	).filter((row) => (row.mine || !row.known) && eligible.has(String(row.sid)));
 	const prState = new Map<string, "m" | "o">();
 	for (const pr of prs) if (pr.merged || !prState.has(String(pr.sid))) prState.set(String(pr.sid), pr.merged ? "m" : "o");
 
@@ -180,20 +202,29 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 		from model_usage_events e join usage_bindings b on b.id = e.binding_id where e.created_at >= ? and e.created_at < ? and in_year(e.created_at) group by 1, 2`,
 		...range,
 	).filter((row) => eligible.has(String(row.sid)));
+	// Deleting a session keeps its tokens as daily totals.
+	const deleted = columns("deleted_session_account_usage").has("day")
+		? all(
+				"select model_id model, sum(input_tokens) i, sum(cached_input_tokens) c, sum(output_tokens) o, sum(estimated_cost_nanos) cost from deleted_session_account_usage where day >= ? and day < ? group by 1",
+				`${year}-01-01`,
+				`${year + 1}-01-01`,
+			)
+		: [];
 	const byModel = new Map<string, { tokens: number; cost: number }>();
 	const bySession = new Map<string, Map<string, number>>();
-	for (const row of usage) {
+	for (const row of [...usage, ...deleted]) {
 		const model = String(row.model || "");
 		const tokens = num(row.i) + num(row.o);
 		if (!model || tokens === 0) continue;
 		const total = byModel.get(model) ?? { tokens: 0, cost: 0 };
 		byModel.set(model, { tokens: total.tokens + tokens, cost: total.cost + num(row.cost) / 1e9 });
+		if (row.sid === undefined) continue;
 		const mine = bySession.get(String(row.sid)) ?? new Map<string, number>();
 		bySession.set(String(row.sid), mine.set(model, (mine.get(model) ?? 0) + tokens));
 	}
 	const models = [...byModel].sort((a, b) => b[1].tokens - a[1].tokens);
 	const modelIndex = new Map(models.map(([id], k) => [id, k]));
-	const input = sum(usage, (row) => num(row.i));
+	const input = sum([...usage, ...deleted], (row) => num(row.i));
 
 	const records = started.map((session): WrappedSession => {
 		const used = [...(bySession.get(session.id) ?? [])];
@@ -210,6 +241,7 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 			pk: peak.has(session.id) ? 1 : 0,
 			art: artifacts.get(session.id) ?? 0,
 			w: 0,
+			u: session.mine ? 1 : 0,
 		};
 	});
 
@@ -229,6 +261,7 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 		commands: sum(commandRows, (row) => num(row.n)),
 		prs: prs.length,
 		prs_merged: prs.filter((pr) => pr.merged).length,
+		prs_mine: prs.length > 0 && prs.every((pr) => pr.mine),
 		additions: sum(prs.filter((pr) => pr.merged), (pr) => num(pr.additions)),
 		artifacts: sum(artifactRows, (row) => num(row.n)),
 		models: models.map(([id, total], k) => ({
@@ -238,9 +271,11 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 			sessions: records.filter((record) => record.m === k).length,
 		})),
 		tokens: sum(byModel.values(), (total) => total.tokens),
-		cached_share: input ? Math.round((sum(usage, (row) => num(row.c)) / input) * 1000) / 1000 : 0,
+		cached_share: input ? Math.round((sum([...usage, ...deleted], (row) => num(row.c)) / input) * 1000) / 1000 : 0,
 		cost_usd: Math.round(sum(byModel.values(), (total) => total.cost) * 100) / 100,
 		asked_you: sum(asked.values(), (n) => n),
+		asked_hours: Math.round(askedWorked / 360_000) / 10,
+		asked_since: countingFrom && countingFrom > started[0].at ? isoDay(countingFrom) : null,
 		per_session: records,
 	};
 	return { stats, tally };

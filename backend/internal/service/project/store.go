@@ -29,4 +29,7 @@ type Store interface {
 	SetProjectIdentity(ctx context.Context, id string, identity domain.OrchestratorIdentity, morningBrief *bool) (bool, error)
 	EnsureProjectOrchestratorID(ctx context.Context, id string) (string, error)
 	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
+	AddMoveCloneFolder(ctx context.Context, path string, at time.Time) error
+	RemoveMoveCloneFolder(ctx context.Context, path string) error
+	ListMoveCloneFolders(ctx context.Context) ([]string, error)
 }

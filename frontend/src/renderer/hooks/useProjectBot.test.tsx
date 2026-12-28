@@ -3,7 +3,8 @@ import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudMeQueryKey } from "../lib/cloud-offering";
-import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "./useProjectBot";
+import type { WorkspaceSummary } from "../types/workspace";
+import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useOrchestratorRepoFolders } from "./useProjectBot";
 
 const { postMock, getMock, deleteMock, hostPost } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn() }));
 
@@ -208,4 +209,33 @@ it("adds one at a time again once a retry removes the Cloud orchestrator's only 
 	await vi.waitFor(() => expect([...pending.keys()]).toEqual(["b", "c"]));
 	pending.get("c")!();
 	await added;
+});
+
+it("lists the folders this computer's other orchestrators took as repos, never a scanned one or a plain project's", async () => {
+	let finishSecond = () => {};
+	const secondHeld = new Promise<void>((resolve) => { finishSecond = resolve; });
+	getMock.mockReset().mockImplementation(async (_route: string, { params }: { params: { path: { id: string } } }) => {
+		if (params.path.id === "second") await secondHeld;
+		return {
+			data: {
+				repos: params.path.id === "first"
+					? [{ name: "my-app", relativePath: "my-app", sourcePath: "/src/my-app", origin: "added" }, { name: "notes", relativePath: "notes", origin: "project" }]
+					: [{ name: "api", relativePath: "api", sourcePath: "/src/api", origin: "added" }],
+			},
+		};
+	});
+	const workspaces = [
+		{ id: "first", rootManaged: true },
+		{ id: "second", rootManaged: true },
+		{ id: "own", rootManaged: true },
+		{ id: "plain", path: "/src/plain" },
+		{ id: "remote", rootManaged: true, hostId: "box" },
+	] as WorkspaceSummary[];
+	const { result } = renderHook(() => useOrchestratorRepoFolders(workspaces, undefined, "own"), { wrapper });
+	await vi.waitFor(() => expect(getMock.mock.calls.map(([, options]) => options.params.path.id)).toEqual(["first", "second"]));
+	// Nothing shows while one orchestrator is still being read, so the list arrives once, in order.
+	await act(async () => {});
+	expect(result.current).toEqual([]);
+	await act(async () => finishSecond());
+	await vi.waitFor(() => expect(result.current).toEqual([{ path: "/src/my-app", name: "my-app" }, { path: "/src/api", name: "api" }]));
 });
