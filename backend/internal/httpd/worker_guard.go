@@ -58,12 +58,14 @@ var projectAdminRoutes = map[string]string{
 // permission defaults, the orchestrator mode, machine access and agent tokens.
 // In Orchestrator V2 only the user changes them.
 var userSettingRoutes = map[string]string{
-	"PATCH /api/v1/settings/harness-defaults/{agent}": "changing an agent's default permission mode",
-	"PATCH /api/v1/settings/orchestrator-mode":        "changing the orchestrator mode",
-	"PATCH /api/v1/settings/computer-use":             "changing computer use",
-	"PATCH /api/v1/settings/claude-in-chrome":         "changing browser access",
-	"POST /api/v1/access/tokens":                      "ao token create",
-	"DELETE /api/v1/access/tokens/{tokenId}":          "ao token revoke",
+	"PATCH /api/v1/settings/background-ci":                "changing Background CI",
+	"PATCH /api/v1/settings/harness-defaults/{agent}":     "changing an agent's default permission mode",
+	"PATCH /api/v1/settings/orchestrator-mode":            "changing the orchestrator mode",
+	"PATCH /api/v1/settings/computer-use":                 "changing computer use",
+	"PATCH /api/v1/settings/claude-in-chrome":             "changing browser access",
+	"POST /api/v1/cloud-access-requests/{cloudSessionId}": "letting a Cloud session use this computer",
+	"POST /api/v1/access/tokens":                          "ao token create",
+	"DELETE /api/v1/access/tokens/{tokenId}":              "ao token revoke",
 }
 
 // workerGuard refuses orchestrator-only commands from an orchestrator's worker in Orchestrator V2:

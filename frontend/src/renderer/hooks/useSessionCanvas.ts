@@ -4,25 +4,12 @@ import type { components } from "../../api/schema";
 import { apiClient, eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { computeSseRetryDelayMs } from "../lib/sse-backoff";
-import { useUiStore } from "../stores/ui-store";
-import { useSettings } from "./useSettings";
 
 export type SessionCanvas = components["schemas"]["CanvasResponse"];
 export type CanvasFrame = components["schemas"]["CanvasFrame"];
 export type CanvasComment = components["schemas"]["CanvasComment"];
 
 const EVENTSOURCE_CLOSED = 2;
-
-/**
- * Whether the design canvas is on: a Developer mode switch (Settings, General)
- * the daemon owns, since it decides which sessions get the canvas tools.
- */
-export function useCanvasEnabled(local = true): boolean {
-	const developerMode = useUiStore((state) => state.developerMode);
-	// The setting is this computer's: a session on another host never reads it.
-	const { settings } = useSettings(undefined, developerMode && local);
-	return developerMode && local && settings?.canvas === true;
-}
 
 export const sessionCanvasQueryKey = (sessionId: string) => ["session-canvas", sessionId] as const;
 
@@ -110,12 +97,33 @@ export function normalizeCanvas(data: Partial<SessionCanvas>): SessionCanvas {
 	};
 }
 
-/** Pins a comment on a frame; resolves to the canvas after the change. */
+const COMMENT_ANSWER_TIMEOUT_MS = 15_000;
+
+/**
+ * Pins a comment on a frame; resolves to the canvas after the change. A retry
+ * passes the comment ids known before the first try, whose answer may have been
+ * lost after the daemon saved it: a saved comment is never posted again.
+ */
 export async function addCanvasComment(
 	sessionId: string,
 	body: components["schemas"]["AddCanvasCommentRequest"],
+	knownIds?: ReadonlySet<string>,
 ): Promise<SessionCanvas> {
-	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/comments", { params: { path: { sessionId } }, body });
+	const signal = AbortSignal.timeout(COMMENT_ANSWER_TIMEOUT_MS);
+	if (knownIds) {
+		const current = await fetchCanvas(sessionId, signal);
+		const frame = current.frames.find((item) => item.id === body.frameId);
+		const text = body.text.trim();
+		// The daemon moves a pin outside its frame to the edge, and the frame may have been resized since.
+		const sameSpot = (at: number, sent: number, size: number) => at === sent || at === Math.min(Math.max(sent, 0), size);
+		const saved = frame && current.comments.some((comment) => !knownIds.has(comment.id)
+			&& comment.frameId === frame.id
+			&& comment.text === text
+			&& sameSpot(comment.x, body.x, frame.width)
+			&& sameSpot(comment.y, body.y, frame.height));
+		if (saved) return current;
+	}
+	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/comments", { params: { path: { sessionId } }, body, signal });
 	if (error || !data) throw apiErrorException(error, "couldn't add the comment");
 	return normalizeCanvas(data.canvas);
 }
@@ -203,18 +211,10 @@ const detachedQueryClient = new QueryClient();
 export function useComposerCanvas(sessionId: string | undefined, wanted: boolean) {
 	const appClient = useContext(QueryClientContext);
 	const client = appClient ?? detachedQueryClient;
-	const developerMode = useUiStore((state) => state.developerMode);
-	// The shell polls settings into the cache ("settings", useSettingsPolling).
-	// The composer reads that entry straight from the cache: an observer, even a
-	// disabled one, would hand the shared query its own fetch function.
-	const canvasOn = useSyncExternalStore(
-		useCallback((onChange) => client.getQueryCache().subscribe(onChange), [client]),
-		() => client.getQueryData<{ canvas?: boolean }>(["settings"])?.canvas === true,
-	);
 	const query = useQuery({
 		queryKey: sessionCanvasQueryKey(sessionId ?? ""),
 		queryFn: ({ signal }) => fetchCanvas(sessionId ?? "", signal),
-		enabled: Boolean(appClient) && developerMode && canvasOn && wanted && Boolean(sessionId),
+		enabled: Boolean(appClient) && wanted && Boolean(sessionId),
 		staleTime: 30_000,
 		retry: false,
 	}, client);

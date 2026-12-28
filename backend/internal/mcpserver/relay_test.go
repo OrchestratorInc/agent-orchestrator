@@ -374,12 +374,12 @@ func TestHTTPServiceAuthAndToolDispatch(t *testing.T) {
 	defer srv.Close()
 
 	sessions := map[string]SessionConfig{
-		"ao-1":  {SessionID: "ao-1", Canvas: true},
-		"btw-1": {SessionID: "btw-1", Canvas: true},
+		"ao-1":  {SessionID: "ao-1"},
+		"btw-1": {SessionID: "btw-1"},
 	}
 	sides := map[string]SessionConfig{
-		"btw-run1-side-42": {SessionID: "btw-run1-side-42", SideConversationID: "side-42", Canvas: true},
-		"btw-1":            {SessionID: "btw-1", SideConversationID: "side-colliding", Canvas: true},
+		"btw-run1-side-42": {SessionID: "btw-run1-side-42", SideConversationID: "side-42"},
+		"btw-1":            {SessionID: "btw-1", SideConversationID: "side-colliding"},
 	}
 	dataDir := t.TempDir()
 	httpSvc = NewHTTPService(HTTPServiceOptions{
@@ -747,7 +747,6 @@ func TestHTTPServiceConcurrentSessionsIsolated(t *testing.T) {
 		configs[sessionID] = SessionConfig{
 			SessionID:          sessionID,
 			SideConversationID: fmt.Sprintf("side-%d", i),
-			Canvas:             i%2 == 0,
 		}
 	}
 	httpSvc = NewHTTPService(HTTPServiceOptions{
@@ -764,7 +763,6 @@ func TestHTTPServiceConcurrentSessionsIsolated(t *testing.T) {
 	errs := make(chan error, workers)
 	for i := range workers {
 		sessionID := fmt.Sprintf("btw-run-%d", i)
-		wantCanvas := i%2 == 0
 		endpoint, headers, ok := httpSvc.ForSide(sessionID)
 		if !ok {
 			t.Fatalf("ForSide(%s) failed", sessionID)
@@ -788,8 +786,8 @@ func TestHTTPServiceConcurrentSessionsIsolated(t *testing.T) {
 				return
 			}
 			hasCanvas := slices.ContainsFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == "canvas_read" })
-			if hasCanvas != wantCanvas {
-				errs <- fmt.Errorf("%s canvas=%v want %v", sessionID, hasCanvas, wantCanvas)
+			if !hasCanvas {
+				errs <- fmt.Errorf("%s missing canvas_read tool", sessionID)
 				return
 			}
 			res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "project_list"})

@@ -25,13 +25,15 @@ A side chat uses the session's agent and starts from a copy of the main chat's h
 
 The side chat shares the session's worktree. It sees the same files and Git state as the main chat. The agent is told not to change files, Git state, or settings unless you ask it to in the side chat, but nothing on disk enforces that. Side chats do not use subagents.
 
+On this computer, an artifact made in a side chat is saved to the session: it is listed in the session's **Artifacts** tab, and its preview card shows under that side chat's reply, not in the main chat. The exception is a file the agent writes or changes with a shell command and does not add as an artifact: if another chat in the session is working at the same time, that file's card can show under the main chat's reply instead, or not at all.
+
 ## Quote a message
 
 Select text in any chat and choose **Add to chat**, or press **Cmd+L** (Ctrl+L on Windows and Linux), to quote it in that chat's next message. In a side chat, the quote goes into the side chat's own message, not the main chat. To use a side chat's answer in the main chat, copy it into the main chat's composer.
 
 ## Close a side chat
 
-Click the side chat tab's close button, then choose **Delete** in the **Delete side chat?** dialog. Deleting stops the side chat's running work and removes its messages and draft, so copy anything you want to keep first.
+Click the side chat tab's close button, then choose **Delete** in the **Delete side chat?** dialog. Deleting stops the side chat's running work and removes its messages and draft, so copy anything you want to keep first. Artifacts it made stay with the session.
 
 On this computer, side chats last for the current run of Orchestrator: restarting the app removes them. In a Cloud session, they stay until you delete them.
 

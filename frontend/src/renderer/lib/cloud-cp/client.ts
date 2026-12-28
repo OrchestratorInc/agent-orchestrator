@@ -81,11 +81,9 @@ import type { CloudCpCreditLedger,
 	CloudCpNotificationListQuery,
 	CloudCpNotificationListResponse,
 	CloudCpOrgCoderConfigResponse,
-	CloudCpAccountDeletionPreview,
 	CloudCpDataRetention,
 	CloudCpDataRetentionChange,
 	CloudCpPutDataRetentionRequest,
-	CloudCpProfile,
 	CloudCpPutDefaultInterfaceRequest,
 	CloudCpOrgMembersResponse,
 	CloudCpBillingInterval,
@@ -195,6 +193,7 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionForkOptions,
 	CloudCpRetrySessionStartupResponse,
 	CloudCpSessionResponse,
+	CloudCpSessionMoveCancelled,
 	CloudCpSessionStartResponse,
 	CloudCpSessionPinResponse,
 	CloudCpSessionAgentUsageLimitResponse,
@@ -456,10 +455,13 @@ export interface CloudCpClient {
 	 * Stops the session's agent, commits its uncommitted work and pushes its
 	 * branch, for an AO daemon's move/import. An export still running after
 	 * about 50 s answers running, with its moveId; moveId waits on that export.
+	 * newMoveId names the export this starts, so a cancel can name it too.
 	 */
-	exportSessionMove(orgId: string, sessionId: string, options?: CloudCpRequestOptions & CloudCpMoveRepositories & { moveId?: string; looseFilesId?: string }): Promise<CloudCpMoveExportResult>;
+	exportSessionMove(orgId: string, sessionId: string, options?: CloudCpRequestOptions & CloudCpMoveRepositories & { moveId?: string; newMoveId?: string; looseFilesId?: string }): Promise<CloudCpMoveExportResult>;
 	/** Waits on an export exportSessionMove started and answers as it does. */
 	getSessionMoveExport(orgId: string, sessionId: string, moveId: string, options?: CloudCpRequestOptions & CloudCpMoveRepositories): Promise<CloudCpMoveExportResult>;
+	/** Ends the move moveId names: a running export stops, and the agent it stopped starts again. */
+	cancelSessionMove(orgId: string, sessionId: string, moveId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionMoveCancelled>;
 	getSessionStart(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionStartResponse>;
 	/** Chat messages across the organization's sessions the caller can see that contain query. */
 	searchChats(orgId: string, query: { query: string; limit?: number }, options?: CloudCpRequestOptions): Promise<CloudCpChatSearchResponse>;
@@ -598,10 +600,6 @@ export interface CloudCpClient {
 	 * `dryRun` nothing changes; both modes count the sessions the period deletes.
 	 */
 	putDataRetention(body: CloudCpPutDataRetentionRequest, options?: CloudCpRequestOptions): Promise<CloudCpDataRetentionChange>;
-	/** The signed-in person's profile. An older control plane answers 404 or 405. */
-	getProfile(options?: CloudCpRequestOptions): Promise<CloudCpProfile>;
-	/** What deleting the person's account deletes, and the organizations that block it. */
-	getAccountDeletion(options?: CloudCpRequestOptions): Promise<CloudCpAccountDeletionPreview>;
 	/**
 	 * Records the user's current default worker session interface, which the
 	 * workers their orchestrators spawn start in. An older control plane
@@ -1553,9 +1551,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		previewSessionMove: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/preview`, { query: { repositories: o?.repositories ? "true" : undefined, looseFiles: o?.looseFiles ? "true" : undefined }, signal: o?.signal }),
 		exportSessionMove: (orgId, sessionId, o) =>
-			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, repositories: o?.repositories ? "true" : undefined, looseFilesId: o?.looseFilesId, copyArtifacts: "true" }, signal: o?.signal })),
+			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, newMoveId: o?.newMoveId, repositories: o?.repositories ? "true" : undefined, looseFilesId: o?.looseFilesId, copyArtifacts: "true" }, signal: o?.signal })),
 		getSessionMoveExport: (orgId, sessionId, moveId, o) =>
 			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { query: { repositories: o?.repositories ? "true" : undefined, copyArtifacts: "true" }, signal: o?.signal })),
+		cancelSessionMove: (orgId, sessionId, moveId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/cancel`, { query: { moveId }, signal: o?.signal }),
 		getSessionStart: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/start`, { signal: o?.signal }),
 		searchChats: (orgId, query, o) =>
@@ -1649,8 +1649,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/orgs/${seg(orgId)}/sandbox-provider`, { body: { defaultProvider: "byo", computeConnectionId }, signal: o?.signal, resourceForbidden: true }),
 		getDataRetention: (o) => requestJson("GET", "/me/data-retention", { signal: o?.signal }),
 		putDataRetention: (body, o) => requestJson("PUT", "/me/data-retention", { body, signal: o?.signal }),
-		getProfile: (o) => requestJson("GET", "/me/profile", { signal: o?.signal }),
-		getAccountDeletion: (o) => requestJson("GET", "/me/deletion", { signal: o?.signal }),
 		putDefaultInterface: (body, o) => requestJson("PUT", "/me/default-interface", { body, signal: o?.signal }),
 		putOrgCoderConfig: (orgId, body, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/coder-config`, { body, signal: o?.signal }),

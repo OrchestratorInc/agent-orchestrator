@@ -726,7 +726,7 @@ function FormField({
 	const { t } = useTranslation();
 	const label = propertyLabel([name, property]);
 	const description = typeof property.description === "string" ? property.description : undefined;
-	const id = `elicitation-${name}`;
+	const id = `${useId()}-${name}`;
 	const errorId = `${id}-error`;
 	const options = enumOptions(property);
 	const multi = property.type === "array";

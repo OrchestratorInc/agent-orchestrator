@@ -99,7 +99,7 @@ func (s *Service) placeMovedArtifacts(ctx context.Context, rec domain.SessionRec
 	// when all its files were.
 	partly := map[string]bool{}
 	for _, file := range in.Artifacts {
-		if bundle := bundleOf(file.Path); bundle != "" && !file.Registered {
+		if bundle := sessionartifacts.BundleOf(file.Path); bundle != "" && !file.Registered {
 			partly[bundle] = true
 		}
 	}
@@ -113,7 +113,7 @@ func (s *Service) placeMovedArtifacts(ctx context.Context, rec domain.SessionRec
 			continue
 		}
 		name := file.Path
-		if bundle := bundleOf(name); bundle != "" && !partly[bundle] {
+		if bundle := sessionartifacts.BundleOf(name); bundle != "" && !partly[bundle] {
 			name = bundle
 		}
 		if !file.Registered || registered[name] {
@@ -302,16 +302,6 @@ func (c contextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return c.r.Read(p)
-}
-
-// bundleOf is the bundle directory around the file at rel, or "".
-func bundleOf(rel string) string {
-	for i, r := range rel {
-		if r == '/' && sessionartifacts.IsBundleDir(path.Base(rel[:i])) {
-			return rel[:i]
-		}
-	}
-	return ""
 }
 
 func artifactPaths(files []MoveImportArtifact) []string {

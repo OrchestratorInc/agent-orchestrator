@@ -12,7 +12,7 @@ import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useTranslation } from "react-i18next";
 import { useCreateArtifactSession } from "../hooks/useCreateArtifactSession";
 import { deleteSessionArtifactFile } from "../hooks/useSessionWorkspaceFiles";
-import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cloudProjectsQueryKey, cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { useStartSessionFromArtifact } from "../hooks/useStartSessionFromArtifact";
 import { useAllArtifacts } from "../hooks/useAllArtifacts";
@@ -27,17 +27,18 @@ import {
 	artifactKey,
 	artifactLocation,
 	artifactLocationCounts,
+	artifactOpenedAt,
 	artifactOwner,
 	canChangeSessionArtifacts,
 	filterArtifactGroups,
 	hostArtifactLocation,
+	pinsByArtifactId,
+	savedArtifactKey,
 	sharedArtifactRow,
 	type ArtifactGroup,
 	type ArtifactLocation,
 	type ArtifactOwner,
 	type ArtifactRow,
-	type ArtifactSharing,
-	type ArtifactType,
 } from "../lib/artifacts";
 import { fileMediaKind } from "../lib/file-media";
 import { formatTimeCompact } from "../lib/format-time";
@@ -45,13 +46,13 @@ import type { ArtifactRecentSource } from "../lib/artifact-telemetry";
 import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
 import { recentFromView, recentStorageKey } from "../lib/recently-opened-artifacts";
 import { captureRendererEvent } from "../lib/telemetry";
-import { recordArtifactOpened } from "../lib/opened-artifacts";
+import { readOpenedArtifacts, recordArtifactOpened } from "../lib/opened-artifacts";
 import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
 import type { SharedViewAccount } from "./SharedArtifactFrame";
 import { LOCAL_HOST } from "../lib/hosts";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { cn } from "../lib/utils";
-import { useArtifactsViewStore, type ArtifactSort, type ArtifactViewMode } from "../stores/artifacts-view-store";
+import { NO_ARTIFACT_FILTERS, useArtifactsViewStore, type ArtifactSort, type ArtifactViewMode } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { DeferredArtifactActionsMenu } from "./ArtifactActionsMenu";
@@ -143,24 +144,25 @@ export function ArtifactsView() {
 		setScrollElement(node);
 	}, [edgeFadeRef]);
 	const { t } = useTranslation();
-	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, sharedQuery, cloudArtifacts, sessionFiles } = useAllArtifacts();
+	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, keptQuery, sharedQuery, cloudArtifacts, sessionFiles, savedFiles, openedMoves } = useAllArtifacts();
 	// A row's session's files: as its session lists them, or, for one no session lists, its group's rows.
 	const sessionFilesOf = useCallback<SessionFilesOf>((row) => sessionFiles.get(`${row.hostId ?? ""}\u0000${row.sessionId}`)
 		?? groups.flatMap((group) => group.rows).filter((other) => other.sessionId === row.sessionId && (other.hostId ?? "") === (row.hostId ?? "")), [groups, sessionFiles]);
-	const [query, setQuery] = useState("");
-	// Each filter keeps several values at once; an empty list shows every artifact.
-	const [projectIds, setProjectIds] = useState<readonly string[]>([]);
-	const [location, setLocation] = useState<ArtifactLocation | undefined>();
-	const [types, setTypes] = useState<readonly ArtifactType[]>([]);
-	const [sharings, setSharings] = useState<readonly ArtifactSharing[]>([]);
-	const [owner, setOwner] = useState<ArtifactOwner | undefined>();
-	const [pinnedOnly, setPinnedOnly] = useState(false);
+	const { query, projectIds, location, types, sharings, owner, pinnedOnly } = useArtifactsViewStore((state) => state.filters);
+	const setFilters = useArtifactsViewStore((state) => state.setFilters);
 	const [preview, setPreview] = useState<{ row: ArtifactRow; projectName: string; source: PreviewSource } | null>(null);
 	// Each preview opened counts as an open, for the composer's and palette's Recently opened.
-	const previewKey = preview ? artifactKey(preview.row) : undefined;
+	const previewKey = preview ? savedArtifactKey(preview.row) : undefined;
+	const [openedArtifacts, setOpenedArtifacts] = useState(readOpenedArtifacts);
 	useEffect(() => {
-		if (previewKey) recordArtifactOpened(previewKey);
+		if (!previewKey) return;
+		recordArtifactOpened(previewKey);
+		// Read again once the preview closes, so the cards do not move behind it.
+		return () => setOpenedArtifacts(readOpenedArtifacts());
 	}, [previewKey]);
+	useEffect(() => {
+		if (openedMoves > 0) setOpenedArtifacts(readOpenedArtifacts());
+	}, [openedMoves]);
 	// Someone else's link opened from the list came through Shared with me.
 	const openPreview = useCallback((row: ArtifactRow, projectName: string) => setPreview({ row, projectName, source: row.shared ? "shared_with_me" : "page" }), []);
 	// An artifact picked in the command palette opens here once.
@@ -193,7 +195,11 @@ export function ArtifactsView() {
 	const previewSessionFiles = useMemo(() => (previewRow && !previewRow.kept ? sessionFilesOf(previewRow) : undefined), [previewRow, sessionFilesOf]);
 	const view = useArtifactsViewStore((state) => state.view);
 	const setView = useArtifactsViewStore((state) => state.setView);
-	const pinnedArtifactIds = useArtifactsViewStore((state) => state.pinnedArtifactIds);
+	const savedPins = useArtifactsViewStore((state) => state.pinnedArtifactIds);
+	const pinnedArtifactIds = useMemo(() => pinsByArtifactId(savedPins, savedFiles), [savedPins, savedFiles]);
+	useEffect(() => {
+		if (pinnedArtifactIds !== savedPins) useArtifactsViewStore.getState().setPinnedArtifacts(pinnedArtifactIds);
+	}, [pinnedArtifactIds, savedPins]);
 	const sort = useArtifactsViewStore((state) => state.sort);
 	const setSort = useArtifactsViewStore((state) => state.setSort);
 	const scratchpadName = t("standalone.workspaceName");
@@ -222,7 +228,7 @@ export function ArtifactsView() {
 						: place === "local" ? t("artifacts.locationLocal")
 						: (row.hostId && hostLabels.get(row.hostId)) || t("artifacts.locationRemote"),
 					owner: artifactOwner(row, cloudUserId),
-					pinned: pinned.has(artifactKey(row)),
+					pinned: pinned.has(savedArtifactKey(row)),
 				};
 			}))
 			.sort((left, right) => Number(right.pinned) - Number(left.pinned)
@@ -230,21 +236,8 @@ export function ArtifactsView() {
 					? left.row.name.localeCompare(right.row.name)
 					: (Date.parse(right.row.updatedAt) || 0) - (Date.parse(left.row.updatedAt) || 0)));
 	}, [visibleGroups, pinnedArtifactIds, hostLabels, cloudUserId, sort, t]);
-	// Only the cards on screen and near it are built; a long list would otherwise build every card at once.
-	// Recently opened sits above the list under All; when it folds or grows the list moves.
-	const recentLayoutKey = useArtifactsViewStore((state) => String(state.collapsedSections.includes(RECENT_SECTION_ID)));
-	const recentCount = useRecentlyOpenedStore((state) => state.entries.length);
-	const grid = useVirtualGridRows(cards.length, scrollElement, `${recentLayoutKey}:${recentCount}:${view}`);
 	const createArtifact = useCreateArtifactSession();
-	const clearFilters = () => {
-		setQuery("");
-		setProjectIds([]);
-		setLocation(undefined);
-		setTypes([]);
-		setSharings([]);
-		setOwner(undefined);
-		setPinnedOnly(false);
-	};
+	const clearFilters = () => setFilters(NO_ARTIFACT_FILTERS);
 	const locationOptions: { value: ArtifactLocation | undefined; label: string }[] = [
 		{ value: undefined, label: t("artifacts.locationAll") },
 		{ value: "local", label: t("artifacts.locationLocal") },
@@ -257,6 +250,8 @@ export function ArtifactsView() {
 	// leaving their artifacts silently missing.
 	const failedHosts = (remoteHosts ?? []).filter((host) => remote.failedHostIds.includes(host.hostId)
 		&& (location === undefined || location === hostArtifactLocation(host.hostId)));
+	const localFailed = Boolean(workspaceQuery.error || keptQuery.isError) && (!hasArtifacts || location === undefined || location === "local");
+	const cloudFailed = Boolean(workspaceQuery.cloudError) && (!hasArtifacts || location === undefined || location === "cloud");
 	const projectName = (group: ArtifactGroup) => withHostLabel(group.isScratchpad ? scratchpadName : group.name, group.hostId && hostLabels.get(group.hostId));
 	const selectedProjects = groups.filter((group) => projectIds.includes(group.id));
 	const filtering = projectIds.length > 0 || types.length > 0 || sharings.length > 0 || owner !== undefined || pinnedOnly;
@@ -266,6 +261,13 @@ export function ArtifactsView() {
 		: values.length <= 2 ? values.join(", ") : t("artifacts.selectedCount", { count: values.length });
 	const ownerLabel = (value: ArtifactOwner) => t(`artifacts.ownerFilter.${value}`);
 	const queryClient = useQueryClient();
+	const retryLocal = () => {
+		if (workspaceQuery.error) void workspaceQuery.refetch();
+		if (keptQuery.isError) void keptQuery.refetch();
+	};
+	const retryCloud = () => {
+		for (const queryKey of [cloudProjectsQueryKey, cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey]) void queryClient.invalidateQueries({ queryKey });
+	};
 	// Another member's cloud session files are view only, so they cannot be selected.
 	// A bundle row stands for one of its files, so deleting it would leave the
 	// rest of the bundle behind; it has no Delete in its menu either.
@@ -326,7 +328,7 @@ export function ArtifactsView() {
 	const bulkDelete = useMutation({
 		mutationFn: async (rows: readonly ArtifactRow[]) => {
 			const links = await Promise.all(rows.map(async (row) => prepareUnpublish(shareBaseUrl, await deleteTargets(shareBaseUrl, rowSession(row), [row]), {
-				deleting: [{ hostId: row.hostId, sessionId: row.sessionId, path: row.path }],
+				deleting: [{ hostId: row.hostId, sessionId: row.sessionId, path: row.path, id: row.id }],
 			})));
 			const results = await Promise.allSettled(rows.map((row) => row.cloud
 				? cloudClient.deleteSessionArtifact(row.cloud.orgId, row.sessionId, row.path).catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); })
@@ -341,7 +343,9 @@ export function ArtifactsView() {
 			const deleted = rows.filter((_, index) => results[index]?.status === "fulfilled").map(artifactKey);
 			const failures = results.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
 			const { unpinArtifact } = useArtifactsViewStore.getState();
-			for (const id of deleted) unpinArtifact(id);
+			rows.forEach((row, index) => {
+				if (results[index]?.status === "fulfilled") unpinArtifact(savedArtifactKey(row));
+			});
 			setSelectedIds((current) => new Set([...current].filter((id) => !deleted.includes(id))));
 			const hostIds = new Set(rows.flatMap((row) => row.hostId && !row.cloud ? [row.hostId] : []));
 			await Promise.all([
@@ -415,7 +419,7 @@ export function ArtifactsView() {
 	};
 
 	// Recently opened: other people's links this person opened here, kept per
-	// account, with their own artifacts that changed lately.
+	// account, with their own artifacts they opened here.
 	const sharedCp = useCloudCp();
 	const recentKey = sharedCp.ready ? recentStorageKey(sharedCp.baseUrl, sharedCp.userId) : null;
 	useEffect(() => {
@@ -450,11 +454,17 @@ export function ArtifactsView() {
 		}));
 		const own = cards
 			.filter((card) => card.owner === "mine" && !card.row.shared)
-			.map((card) => ({ card, time: Date.parse(card.row.updatedAt) || 0 }));
+			.flatMap((card) => {
+				const time = artifactOpenedAt(card.row, openedArtifacts);
+				return time === undefined ? [] : [{ card, time }];
+			});
 		return [...others, ...own]
 			.sort((left, right) => right.time - left.time)
 			.slice(0, view === "gallery" ? MAX_RECENT_GALLERY : MAX_RECENT_LIST);
-	}, [showSections, recentOthers, cards, view, untitled]);
+	}, [showSections, recentOthers, cards, openedArtifacts, view, untitled]);
+	// Only the cards on screen and near it are built; a long list would otherwise build every card at once.
+	// Recently opened sits above the list under All; when it folds or grows the list moves.
+	const grid = useVirtualGridRows(cards.length, scrollElement, `${recentFolded}:${recentCards.length}:${view}`);
 	// Only the first few pages, PDFs and local videos render live; the rest show their thumbnail.
 	// Someone else's page in the first two Recently opened cards (shown at every
 	// width) comes first: it has no snapshot to fall back on.
@@ -519,7 +529,7 @@ export function ArtifactsView() {
 		</Button>
 	) : undefined;
 	const showRecent = recentCards.length > 0;
-	const emptyPage = !workspaceQuery.isLoading && !workspaceQuery.error && !hasArtifacts && !showRecent;
+	const emptyPage = !workspaceQuery.isLoading && !localFailed && !cloudFailed && !hasArtifacts && !showRecent;
 	const listClass = view === "gallery" ? ARTIFACT_GRID_CLASS : "grid grid-cols-[minmax(0,1fr)] gap-1.5";
 	const libraryList = (
 		<ul ref={grid.listRef} aria-label={t("artifacts.title")} className={listClass}>
@@ -570,6 +580,7 @@ export function ArtifactsView() {
 						previewLive={false}
 						onPreview={openRecentOwn}
 						selection={selectionFor(card.row, card.projectName)}
+						openedAt={new Date(item.time).toISOString()}
 					/>
 				);
 			})}
@@ -591,7 +602,7 @@ export function ArtifactsView() {
 									size="sm"
 									variant="ghost"
 									aria-pressed={location === option.value}
-									onClick={() => setLocation(option.value)}
+									onClick={() => setFilters({ location: option.value })}
 								>
 									{option.label}
 									<span aria-hidden="true" className="tabular-nums text-passive">{locationCounts.get(option.value ?? "all") ?? 0}</span>
@@ -602,7 +613,7 @@ export function ArtifactsView() {
 					<div className="ms-auto flex shrink-0 items-center gap-0.5">
 						{hasArtifacts ? (
 							<>
-								<ToolbarSearch label={t("artifacts.search")} query={query} onQueryChange={setQuery} />
+								<ToolbarSearch label={t("artifacts.search")} query={query} onQueryChange={(value) => setFilters({ query: value })} />
 								<DropdownMenu>
 									<Tooltip>
 										<TooltipTrigger asChild>
@@ -629,7 +640,7 @@ export function ArtifactsView() {
 										<DropdownMenuSub>
 											<FilterMenuRow label={t("artifacts.filterOwner")} value={owner ? ownerLabel(owner) : t("artifacts.ownerAny")} />
 											<DropdownMenuSubContent className="min-w-44" data-browser-native-overlay="true">
-												<DropdownMenuRadioGroup value={owner ?? "any"} onValueChange={(value) => setOwner(value === "any" ? undefined : value as ArtifactOwner)}>
+												<DropdownMenuRadioGroup value={owner ?? "any"} onValueChange={(value) => setFilters({ owner: value === "any" ? undefined : value as ArtifactOwner })}>
 													<DropdownMenuRadioItem value="any">{t("artifacts.ownerAny")}</DropdownMenuRadioItem>
 													{ARTIFACT_OWNERS.map((value) => (
 														<DropdownMenuRadioItem key={value} value={value}>{ownerLabel(value)}</DropdownMenuRadioItem>
@@ -640,12 +651,12 @@ export function ArtifactsView() {
 										<DropdownMenuSub>
 											<FilterMenuRow label={t("artifacts.filterProject")} value={chosen(selectedProjects.map(projectName), t("artifacts.allProjects"))} />
 											<DropdownMenuSubContent className="max-h-[min(30rem,70vh)] min-w-52 overflow-y-auto" data-browser-native-overlay="true">
-												<FilterOption checked={projectIds.length === 0} onToggle={() => setProjectIds([])}>{t("artifacts.allProjects")}</FilterOption>
+												<FilterOption checked={projectIds.length === 0} onToggle={() => setFilters({ projectIds: [] })}>{t("artifacts.allProjects")}</FilterOption>
 												<DropdownMenuSeparator />
 												{groups
 													.filter((group) => !location || group.rows.some((row) => artifactLocation(row, group) === location))
 													.map((group) => (
-														<FilterOption key={group.id} checked={projectIds.includes(group.id)} onToggle={() => setProjectIds(toggled(projectIds, group.id))}>
+														<FilterOption key={group.id} checked={projectIds.includes(group.id)} onToggle={() => setFilters({ projectIds: toggled(projectIds, group.id) })}>
 															<span className="truncate">{projectName(group)}</span>
 														</FilterOption>
 													))}
@@ -654,25 +665,25 @@ export function ArtifactsView() {
 										<DropdownMenuSub>
 											<FilterMenuRow label={t("artifacts.filterType")} value={chosen(types.map((value) => t(`artifacts.type.${value}`)), t("artifacts.allTypes"))} />
 											<DropdownMenuSubContent className="min-w-48" data-browser-native-overlay="true">
-												<FilterOption checked={types.length === 0} onToggle={() => setTypes([])}>{t("artifacts.allTypes")}</FilterOption>
+												<FilterOption checked={types.length === 0} onToggle={() => setFilters({ types: [] })}>{t("artifacts.allTypes")}</FilterOption>
 												<DropdownMenuSeparator />
 												{ARTIFACT_TYPES.map((value) => (
-													<FilterOption key={value} checked={types.includes(value)} onToggle={() => setTypes(toggled(types, value))}>{t(`artifacts.type.${value}`)}</FilterOption>
+													<FilterOption key={value} checked={types.includes(value)} onToggle={() => setFilters({ types: toggled(types, value) })}>{t(`artifacts.type.${value}`)}</FilterOption>
 												))}
 											</DropdownMenuSubContent>
 										</DropdownMenuSub>
 										<DropdownMenuSub>
 											<FilterMenuRow label={t("artifacts.filterSharing")} value={chosen(sharings.map((value) => t(`artifacts.sharing.${value}`)), t("artifacts.allSharing"))} />
 											<DropdownMenuSubContent className="min-w-48" data-browser-native-overlay="true">
-												<FilterOption checked={sharings.length === 0} onToggle={() => setSharings([])}>{t("artifacts.allSharing")}</FilterOption>
+												<FilterOption checked={sharings.length === 0} onToggle={() => setFilters({ sharings: [] })}>{t("artifacts.allSharing")}</FilterOption>
 												<DropdownMenuSeparator />
 												{ARTIFACT_SHARINGS.map((value) => (
-													<FilterOption key={value} checked={sharings.includes(value)} onToggle={() => setSharings(toggled(sharings, value))}>{t(`artifacts.sharing.${value}`)}</FilterOption>
+													<FilterOption key={value} checked={sharings.includes(value)} onToggle={() => setFilters({ sharings: toggled(sharings, value) })}>{t(`artifacts.sharing.${value}`)}</FilterOption>
 												))}
 											</DropdownMenuSubContent>
 										</DropdownMenuSub>
 										<DropdownMenuSeparator />
-										<FilterOption checked={pinnedOnly} onToggle={() => setPinnedOnly(!pinnedOnly)}>{t("artifacts.pinned")}</FilterOption>
+										<FilterOption checked={pinnedOnly} onToggle={() => setFilters({ pinnedOnly: !pinnedOnly })}>{t("artifacts.pinned")}</FilterOption>
 										{filtering ? (
 											<>
 												<DropdownMenuSeparator />
@@ -738,6 +749,18 @@ export function ArtifactsView() {
 						)}
 					</div>
 				</div>
+				{localFailed ? (
+					<div role="alert" className="mt-2 flex items-center gap-2 text-xs text-destructive">
+						<span className="min-w-0 truncate">{t("artifacts.localLoadFailed")}</span>
+						<Button type="button" size="sm" variant="quiet" onClick={retryLocal}>{t("artifacts.hostLoadRetry")}</Button>
+					</div>
+				) : null}
+				{cloudFailed ? (
+					<div role="alert" className="mt-2 flex items-center gap-2 text-xs text-destructive">
+						<span className="min-w-0 truncate">{t("artifacts.cloudLoadFailed")}</span>
+						<Button type="button" size="sm" variant="quiet" onClick={retryCloud}>{t("artifacts.hostLoadRetry")}</Button>
+					</div>
+				) : null}
 				{failedHosts.map((host) => (
 					<div key={host.hostId} role="alert" className="mt-2 flex items-center gap-2 text-xs text-destructive">
 						<span className="min-w-0 truncate">{t("artifacts.hostLoadFailed", { host: host.label })}</span>
@@ -754,10 +777,10 @@ export function ArtifactsView() {
 				{hasArtifacts && filtering ? (
 					<div className="mt-2 flex flex-wrap items-center gap-1.5">
 						{([
-							[t("artifacts.filterOwner"), owner ? [ownerLabel(owner)] : [], () => setOwner(undefined)],
-							[t("artifacts.filterProject"), selectedProjects.map(projectName), () => setProjectIds([])],
-							[t("artifacts.filterType"), types.map((value) => t(`artifacts.type.${value}`)), () => setTypes([])],
-							[t("artifacts.filterSharing"), sharings.map((value) => t(`artifacts.sharing.${value}`)), () => setSharings([])],
+							[t("artifacts.filterOwner"), owner ? [ownerLabel(owner)] : [], () => setFilters({ owner: undefined })],
+							[t("artifacts.filterProject"), selectedProjects.map(projectName), () => setFilters({ projectIds: [] })],
+							[t("artifacts.filterType"), types.map((value) => t(`artifacts.type.${value}`)), () => setFilters({ types: [] })],
+							[t("artifacts.filterSharing"), sharings.map((value) => t(`artifacts.sharing.${value}`)), () => setFilters({ sharings: [] })],
 						] as const).map(([label, values, clear]) => values.length > 0 ? (
 							<FilterChip
 								key={label}
@@ -771,7 +794,7 @@ export function ArtifactsView() {
 							<FilterChip
 								label={t("artifacts.pinned")}
 								removeLabel={t("artifacts.removeFilter", { filter: t("artifacts.pinned") })}
-								onRemove={() => setPinnedOnly(false)}
+								onRemove={() => setFilters({ pinnedOnly: false })}
 							/>
 						) : null}
 					</div>
@@ -786,28 +809,28 @@ export function ArtifactsView() {
 						<div className={cn("@container pt-3 pr-4 pb-4 pl-(--space-4_5)", emptyPage && "flex h-full flex-col")}>
 							{workspaceQuery.isLoading ? (
 								<p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">{t("artifacts.loading")}</p>
-							) : workspaceQuery.error ? (
-								<p role="alert" className="px-3 py-8 text-center text-sm text-destructive">{workspaceQuery.error.message}</p>
-							) : !hasArtifacts && !showRecent ? (
+							) : !hasArtifacts && !showRecent && (localFailed || cloudFailed) ? null : !hasArtifacts && !showRecent ? (
 								// A failed source keeps its error above; the drawing is for a truly empty list.
 								<EmptyArtifacts className="flex-1 justify-center pb-empty-offset-y" illustration={failedHosts.length === 0 && !(sharedQuery.isError && (location === undefined || location === "cloud"))} triggerRef={createButtonRef} workspaces={workspaces ?? []} />
-							) : showSections && showRecent ? (
+							) : showSections ? (
 								<>
-									<ArtifactsSection
-										title={t("artifacts.recentlyOpened.title")}
-										collapsed={recentFolded}
-										onToggle={() => toggleSection(RECENT_SECTION_ID)}
-										action={recentOthers.length > 0 ? (
-											<Button type="button" size="sm" variant="quiet" onClick={() => setConfirmingRecentClear(true)}>
-												{t("artifacts.recentlyOpened.clear")}
-											</Button>
-										) : null}
-									>
-										{recentList}
-									</ArtifactsSection>
+									{showRecent ? (
+										<ArtifactsSection
+											title={t("artifacts.recentlyOpened.title")}
+											collapsed={recentFolded}
+											onToggle={() => toggleSection(RECENT_SECTION_ID)}
+											action={recentOthers.length > 0 ? (
+												<Button type="button" size="sm" variant="quiet" onClick={() => setConfirmingRecentClear(true)}>
+													{t("artifacts.recentlyOpened.clear")}
+												</Button>
+											) : null}
+										>
+											{recentList}
+										</ArtifactsSection>
+									) : null}
 									{cards.length > 0 ? (
 										<ArtifactsSection
-											className="mt-6"
+											className={showRecent ? "mt-6" : undefined}
 											title={t("artifacts.library.title")}
 											collapsed={collapsedSections.includes(LIBRARY_SECTION_ID)}
 											onToggle={() => toggleSection(LIBRARY_SECTION_ID)}
@@ -816,7 +839,7 @@ export function ArtifactsView() {
 										</ArtifactsSection>
 									) : null}
 								</>
-							) : visibleGroups.length === 0 && location !== undefined && failedHosts.length > 0 ? null : visibleGroups.length === 0 ? (
+							) : visibleGroups.length === 0 && location !== undefined && (localFailed || cloudFailed || failedHosts.length > 0) ? null : visibleGroups.length === 0 ? (
 								<div className="flex flex-col items-center gap-1 py-16 text-center">
 									<p className="text-control font-medium text-foreground">{t("artifacts.noMatches")}</p>
 									<Button variant="quiet" size="sm" onClick={clearFilters}>
@@ -961,7 +984,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	onPreview: (row: ArtifactRow, projectName: string) => void;
 	selection?: ArtifactCardSelection;
 	className?: string;
-	/** Someone else's link under Recently opened: when it was last opened here, shown instead of its last change. */
+	/** Under Recently opened: when it was last opened here, shown instead of its last change. */
 	openedAt?: string;
 	/** Takes someone else's link off Recently opened, by its link ID. */
 	onRemove?: (linkId: string) => void;
@@ -969,7 +992,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	sharedPreview?: boolean;
 }) {
 	const { t } = useTranslation();
-	const id = artifactKey(row);
+	const id = savedArtifactKey(row);
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
 	const share = useArtifactShareFile(row);
 	const sessionFilesOf = useContext(SessionFilesContext);

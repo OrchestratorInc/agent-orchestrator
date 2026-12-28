@@ -303,7 +303,8 @@ type Manager struct {
 	telemetry ports.EventSink
 	delivery  *deliverytelemetry.Recorder
 	// fb holds the SCM feedback latency facts (see feedback_telemetry.go).
-	fb feedbackTelemetry
+	fb      feedbackTelemetry
+	ciSteer ciSteerState
 	// flights tracks, per session, the in-flight tool executions and the
 	// pending permission dialog's identity (see toolFlight). Guarded by mu.
 	flights map[domain.SessionID]*toolFlight
@@ -1412,6 +1413,9 @@ func (m *Manager) mergeTeardownReady(ctx context.Context, id domain.SessionID, o
 	done, err := m.sessionComplete(ctx, id)
 	if err != nil || !done {
 		return false, err != nil, err
+	}
+	if held, err := m.awaitingOwnerWatch(ctx, id); err != nil || held {
+		return false, true, err
 	}
 	inUse, err := m.inUseSinceMerge(ctx, rec)
 	return err == nil && !inUse, err != nil, err

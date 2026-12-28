@@ -531,8 +531,8 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		serverEnv[envComputerUse] = "1"
 		serverEnv[envComputerUseTarget] = target
 	}
-	if m.canvasEnabled(ctx) {
-		serverEnv[envCanvas] = "1"
+	if m.backgroundCIEnabled(ctx) {
+		serverEnv[envBackgroundCI] = "1"
 	}
 	command, args := mcpServerCommand(executable)
 	stdio := ports.ChatMCPServerConfig{
@@ -739,6 +739,9 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	if m.chat == nil {
 		return RestoreResult{}, errors.Errorf("%s %s: %w: chat mode is not available in this build",
 			operation, rec.ID, ports.ErrChatUnsupported)
+	}
+	if ports.InRemovedCloudSandbox(ws.Path) {
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ports.ErrCloudSandboxRemoved)
 	}
 	if !reconnectOnly {
 		moved, releaseMove, err := m.moveToOpenCode2(ctx, operation, rec, project, ws.Path)

@@ -12,7 +12,7 @@ import { Chat, CheckWaves, Folder, Frame, List, Monitor, MousePointerClick, Pack
 import { CloudDesktopPanel } from "./CloudDesktopPanel";
 import { useCloudDesktopStats } from "./CloudDesktopRevealWatcher";
 import { SessionCanvasView } from "./SessionCanvasView";
-import { type CanvasFrame, useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { type CanvasFrame, useSessionCanvas } from "../hooks/useSessionCanvas";
 import { useCanvasDrawing } from "../hooks/usePendingCanvasDraws";
 import { ComputerUsePanel } from "./ComputerUsePanel";
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
@@ -84,7 +84,7 @@ import { SessionPullRequestsList } from "./PullRequestsView";
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { activatePRTab, closePRTab, deactivatePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs } from "../lib/pr-tabs";
+import { activatePRTab, closePRTab, deactivatePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
 import { CopyButton } from "./chat/CopyButton";
 import type { SubagentEntry, SubagentState } from "./chat/subagent-team";
@@ -158,6 +158,8 @@ import type { AgentInfo } from "../lib/agent-select-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { HoverCard, HoverCardContent, HoverCardTrigger, useHoverCardDismiss } from "./ui/hover-card";
+import { SessionPreviewCardAdapter } from "./SessionsBoardAdapters";
 import { appI18n } from "../i18n";
 import type { MessageKey } from "../i18n";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
@@ -248,6 +250,7 @@ export const SessionInspector = memo(function SessionInspector({
 	hostId: hostIdProp,
 	onOpenReviewerTerminal,
 	browserPoppedOut = false,
+	filesMaximized = false,
 	browserAnnotationQueue,
 	isInspectorVisible: isInspectorVisibleProp,
 	onToggleBrowserPopOut,
@@ -291,6 +294,8 @@ export const SessionInspector = memo(function SessionInspector({
 	hostId?: string;
 	onOpenReviewerTerminal?: OpenReviewerTerminal;
 	browserPoppedOut?: boolean;
+	/** The maximized Files view covers the panels docked beside the chat. */
+	filesMaximized?: boolean;
 	browserAnnotationQueue?: BrowserAnnotationQueueModel;
 	/** Overrides InspectorPanelVisibleContext. */
 	isInspectorVisible?: boolean;
@@ -343,8 +348,7 @@ export const SessionInspector = memo(function SessionInspector({
 		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen) : false,
 	);
 	// The design canvas is served by this computer's daemon, so only local sessions have one.
-	const canvasEnabled = useCanvasEnabled(!hostId);
-	const canvasAvailable = canvasEnabled && session !== undefined && !session.cloud && !hostId;
+	const canvasAvailable = session !== undefined && !session.cloud && !hostId;
 	const canvasQuery = useSessionCanvas(session?.id, canvasAvailable);
 	const canvas = canvasAvailable ? canvasQuery.data : undefined;
 	const canvasFrameCount = canvas?.frames.length ?? 0;
@@ -989,6 +993,17 @@ export const SessionInspector = memo(function SessionInspector({
 			id,
 			label: tabSession.title || tabSession.id,
 			statusDotClassName: getSessionStatusDotView(tabSession, t).className,
+			wrap: (tab) => (
+				<SessionTabPreview
+					onOpenPR={(url, section) => {
+						openPR(sessionUiKey(tabSession.id, tabSession.hostId), url, section);
+						openSessionTabPage(tabSession);
+					}}
+					session={tabSession}
+				>
+					{tab}
+				</SessionTabPreview>
+			),
 			trailingAction: (
 				<Pressable
 					aria-label={openLabel}
@@ -1382,7 +1397,7 @@ export const SessionInspector = memo(function SessionInspector({
 				const host = dockHosts.get(docked);
 				if (!host || !isDockableView(docked)) return null;
 				return createPortal(
-					<InspectorPanelVisibleContext.Provider value={prTabState.active === panelTabId(docked)}>
+					<InspectorPanelVisibleContext.Provider value={prTabState.active === panelTabId(docked) && !filesMaximized}>
 						<div
 							className={cn(
 								"min-h-0 flex-1",
@@ -1393,7 +1408,7 @@ export const SessionInspector = memo(function SessionInspector({
 							data-testid={`docked-panel-${docked}`}
 						>
 							{docked === "reviews"
-								? <div className="mx-auto w-full max-w-[720px] pt-2 pb-6">{panelNodes[docked]}</div>
+								? <div className="mx-auto flex min-h-full w-full max-w-[720px] flex-col pt-2 pb-6">{panelNodes[docked]}</div>
 								: panelNodes[docked]}
 						</div>
 					</InspectorPanelVisibleContext.Provider>,
@@ -1428,6 +1443,44 @@ export const subagentTabId = (view: InspectorView | undefined): string | undefin
 
 const browserTabIdFromView = (view: InspectorView | undefined | null): string | undefined =>
 	view?.startsWith(BROWSER_TAB_PREFIX) ? view.slice(BROWSER_TAB_PREFIX.length) : undefined;
+
+function SessionTabPreviewTrigger({ children }: { children: ReactNode }) {
+	const close = useHoverCardDismiss();
+	return (
+		<HoverCardTrigger
+			asChild
+			onPointerDownCapture={close}
+			onPointerEnter={(event) => {
+				if (event.buttons !== 0) event.preventDefault();
+			}}
+			onFocus={(event) => {
+				if (!event.target.matches(":focus-visible")) event.preventDefault();
+			}}
+		>
+			{children}
+		</HoverCardTrigger>
+	);
+}
+
+function SessionTabPreview({
+	children,
+	onOpenPR,
+	session,
+}: {
+	children: ReactNode;
+	onOpenPR: (url: string, section?: PRTabSection) => void;
+	session: WorkspaceSession;
+}) {
+	return (
+		<HoverCard>
+			<SessionTabPreviewTrigger>{children}</SessionTabPreviewTrigger>
+			{/* oxlint-disable-next-line shadcn/no-restyle -- the session card inside draws its own frame, as on the sidebar rows */}
+			<HoverCardContent className="w-68 border-0 bg-transparent p-0" collisionPadding={8} data-browser-native-overlay="true">
+				<SessionPreviewCardAdapter onOpenPR={onOpenPR} session={session} />
+			</HoverCardContent>
+		</HoverCard>
+	);
+}
 
 function reviewsTabVisible(session: WorkspaceSession | undefined): boolean {
 	if (!session) return true;
@@ -1670,7 +1723,7 @@ const ReviewsView = memo(function ReviewsView({
 	onWorkerMessageSent?: () => void;
 }) {
 	return (
-		<div role="tabpanel">
+		<div className="flex min-h-full flex-1 flex-col" role="tabpanel">
 			<ReviewsSection hostId={hostId} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} />
 		</div>
 	);

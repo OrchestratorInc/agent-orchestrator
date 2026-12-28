@@ -38,14 +38,22 @@ type chatQueue interface {
 	HasComposerDraft(id domain.SessionID) bool
 }
 
+type chatCISteerer interface {
+	CanSteerCI(ctx context.Context, id domain.SessionID) bool
+	SteerQueuedCI(ctx context.Context, id domain.SessionID, before func([]string) bool) (bool, error)
+}
+
 // batchState is the PR feedback each session still owes its agent.
 type batchState struct {
 	mu       sync.Mutex
 	sessions map[domain.SessionID]*sessionBatch
 	// window is how long a session's flush waits after a PR check, so PRs
 	// checked in the same pass go together. Zero flushes inline (tests).
-	window time.Duration
-	chat   chatQueue
+	window        time.Duration
+	ciSteerWindow time.Duration
+	chat          chatQueue
+	backgroundCI  func(context.Context) bool
+	refreshPR     func(prURL string)
 }
 
 type sessionBatch struct {
@@ -55,12 +63,14 @@ type sessionBatch struct {
 	// parked is set while Chat items wait in the queue for a release: the
 	// user's draft or a question held it, or the release failed. conflict
 	// keeps a parked merge conflict's right to go to a waiting agent.
-	parked, conflict bool
+	parked, conflict, ciCoalesce bool
+	ciCandidates                 []steeredCICandidate
 }
 
 type prBatch struct {
 	url, ident string
 	nudges     []pendingNudge
+	ciOnly     bool
 }
 
 // SetChatQueue wires the Chat queue PR feedback parks in.
@@ -78,10 +88,78 @@ func (m *Manager) SetBatchWindow(d time.Duration) {
 	m.batch.window = d
 }
 
+// SetBackgroundCIEnabled wires the Background CI setting read before steering.
+func (m *Manager) SetBackgroundCIEnabled(enabled func(context.Context) bool) {
+	m.batch.mu.Lock()
+	defer m.batch.mu.Unlock()
+	m.batch.backgroundCI = enabled
+}
+
+func (m *Manager) backgroundCIEnabled(ctx context.Context) bool {
+	m.batch.mu.Lock()
+	enabled := m.batch.backgroundCI
+	m.batch.mu.Unlock()
+	return enabled != nil && enabled(ctx)
+}
+
+// usesBackgroundCI reports whether a message carries a PR watch or Background CI is on; other messages keep the plain
+// delivery rules.
+func (m *Manager) usesBackgroundCI(ctx context.Context, clientMessageID string) bool {
+	return strings.HasSuffix(clientMessageID, ".watch") || m.backgroundCIEnabled(ctx)
+}
+
+func (m *Manager) dueCIOnly(ctx context.Context, url string, nudges []pendingNudge) bool {
+	hasCI := false
+	for _, n := range nudges {
+		if failureWatch(n) {
+			continue
+		}
+		due, _, err := m.nudgeDue(ctx, url, n.key, n.sig, n.maxAttempts)
+		if err != nil {
+			return false
+		}
+		if due {
+			if !strings.HasPrefix(n.key, "ci:") || len(n.ciChecks) == 0 {
+				return false
+			}
+			hasCI = true
+		}
+	}
+	return hasCI
+}
+
+// SetCISteerWindow sets how long busy Chat sessions coalesce CI failures before steering.
+func (m *Manager) SetCISteerWindow(d time.Duration) {
+	m.batch.mu.Lock()
+	defer m.batch.mu.Unlock()
+	m.batch.ciSteerWindow = d
+}
+
+func (m *Manager) batchChat() chatQueue {
+	m.batch.mu.Lock()
+	defer m.batch.mu.Unlock()
+	return m.batch.chat
+}
+
 // queueFeedback replaces prURL's items in id's batch with nudges (none removes
 // the PR) and schedules the session's flush. Inline, the flush's error is the
 // caller's.
 func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL, ident string, nudges []pendingNudge) error {
+	m.batch.mu.Lock()
+	window := m.batch.window
+	ciWindow := m.batch.ciSteerWindow
+	m.batch.mu.Unlock()
+
+	activeChat := false
+	steerer, supportsSteer := m.batchChat().(chatCISteerer)
+	if window > 0 && ciWindow > window && supportsSteer && m.dueCIOnly(ctx, prURL, nudges) && m.backgroundCIEnabled(ctx) {
+		if rec, ok, err := m.store.GetSession(ctx, id); err == nil && ok &&
+			rec.Activity.State == domain.ActivityActive &&
+			domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && steerer.CanSteerCI(ctx, id) {
+			activeChat = true
+		}
+	}
+
 	m.batch.mu.Lock()
 	if m.batch.sessions == nil {
 		m.batch.sessions = map[domain.SessionID]*sessionBatch{}
@@ -96,16 +174,25 @@ func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL,
 	case len(nudges) == 0 && i >= 0:
 		sb.prs = slices.Delete(sb.prs, i, i+1)
 	case len(nudges) > 0 && i >= 0:
-		sb.prs[i].nudges, sb.prs[i].ident = nudges, ident
+		sb.prs[i].nudges, sb.prs[i].ident, sb.prs[i].ciOnly = nudges, ident, activeChat
 	case len(nudges) > 0:
-		sb.prs = append(sb.prs, prBatch{url: prURL, ident: ident, nudges: nudges})
+		sb.prs = append(sb.prs, prBatch{url: prURL, ident: ident, nudges: nudges, ciOnly: activeChat})
 	}
-	window := m.batch.window
-	m.batch.mu.Unlock()
+	window = m.batch.window
+	ciWindow = m.batch.ciSteerWindow
 	if window <= 0 {
+		sb.ciCoalesce = false
+		m.batch.mu.Unlock()
 		return m.flushFeedback(ctx, id)
 	}
-	m.scheduleFlush(id, window)
+	delay := window
+	coalesce := ciWindow > window && activeChat && !sb.parked && !slices.ContainsFunc(sb.prs, func(p prBatch) bool { return !p.ciOnly })
+	if coalesce {
+		delay = ciWindow
+	}
+	sb.ciCoalesce = coalesce
+	m.scheduleFlushLocked(id, sb, delay)
+	m.batch.mu.Unlock()
 	return nil
 }
 
@@ -118,6 +205,10 @@ func (m *Manager) scheduleFlush(id domain.SessionID, delay time.Duration) {
 	if sb == nil {
 		return
 	}
+	m.scheduleFlushLocked(id, sb, delay)
+}
+
+func (m *Manager) scheduleFlushLocked(id domain.SessionID, sb *sessionBatch, delay time.Duration) {
 	at := time.Now().Add(delay)
 	if !sb.due.IsZero() && !at.Before(sb.due) {
 		return
@@ -148,11 +239,24 @@ func (m *Manager) KickFeedback(id domain.SessionID) {
 	m.batch.mu.Lock()
 	sb := m.batch.sessions[id]
 	waiting := sb != nil && (len(sb.prs) > 0 || sb.parked)
+	coalescing := sb != nil && sb.ciCoalesce && !sb.parked
 	window := m.batch.window
 	m.batch.mu.Unlock()
-	if waiting {
-		m.scheduleFlush(id, window)
+	if !waiting {
+		return
 	}
+	if coalescing {
+		if rec, ok, err := m.store.GetSession(context.Background(), id); err == nil && ok &&
+			rec.Activity.State == domain.ActivityActive {
+			return
+		}
+		m.batch.mu.Lock()
+		if cur := m.batch.sessions[id]; cur != nil {
+			cur.ciCoalesce = false
+		}
+		m.batch.mu.Unlock()
+	}
+	m.scheduleFlush(id, window)
 }
 
 // flushFeedback sends what id's batch still owes. Items that went out leave the
@@ -191,6 +295,7 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 		m.batch.mu.Unlock()
 		return nil
 	}
+	m.prepareSubscriptions(ctx, id, prs, parked, parkedConflict)
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && chat != nil {
 		return m.flushChat(ctx, rec, prs, parked || len(prs) > 0, parkedConflict, chat)
 	}
@@ -226,7 +331,7 @@ func (m *Manager) forget(id domain.SessionID, prs []prBatch, sent map[string]str
 		sb = &sessionBatch{}
 		m.batch.sessions[id] = sb
 	}
-	sb.parked, sb.conflict = parked, parked && conflict
+	sb.parked, sb.conflict, sb.ciCoalesce = parked, parked && conflict, false
 	for _, flushed := range prs {
 		i := slices.IndexFunc(sb.prs, func(p prBatch) bool { return p.url == flushed.url })
 		if i < 0 {
@@ -255,6 +360,7 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 	id := rec.ID
 	parkedCtx := ports.WithParked(ctx)
 	sent := map[string]string{}
+	defer m.releaseUnsentSubscriptions(ctx, id, prs, sent)
 	due := map[string]bool{}
 	for _, pr := range prs {
 		for _, n := range pr.nudges {
@@ -274,13 +380,32 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 		return false
 	}
 	refused := false
+	var ciTracked []steeredCICandidate
+	m.batch.mu.Lock()
+	if sb := m.batch.sessions[id]; sb != nil {
+		ciTracked = sb.ciCandidates
+		sb.ciCandidates = nil
+	}
+	m.batch.mu.Unlock()
 	for _, pr := range conflictPRsFirst(prs, due) {
 		for _, n := range conflictsFirst(pr.nudges) {
 			msg := n.msg
 			if n.urgent && due[n.key] && others(n.key) {
 				msg = conflictFirst + "\n\n" + n.msg
 			}
-			outcome, err := m.sendOnce(parkedCtx, id, pr.url, n.key, n.sig, msg, n.maxAttempts, false, n.fb)
+			sendCtx := parkedCtx
+			if n.clientID != "" {
+				sendCtx = ports.WithClientMessageID(parkedCtx, n.clientID)
+			}
+			var ciClientID string
+			if due[n.key] && strings.HasPrefix(n.key, "ci:") {
+				ciClientID = n.clientID
+				if ciClientID == "" {
+					ciClientID = sendOnceNudgeClientID(n.key, n.sig)
+				}
+				sendCtx = ports.WithClientMessageID(parkedCtx, ciClientID)
+			}
+			outcome, err := m.sendOnce(sendCtx, id, pr.url, n.key, n.sig, msg, n.maxAttempts, false, n.fb)
 			if err != nil {
 				m.forget(id, prs, sent, true, conflict)
 				m.retryLater(id)
@@ -288,8 +413,19 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 			}
 			if outcome == sendOnceAccounted {
 				sent[n.key] = n.sig
+				recordCombinedWatches(n, sent)
 				// Only a conflict that went out now may reach a waiting agent.
 				conflict = conflict || (n.urgent && due[n.key])
+				if ciClientID != "" {
+					ciTracked = append(ciTracked, steeredCICandidate{
+						clientID: ciClientID,
+						prURL:    pr.url,
+						key:      n.key,
+						sig:      n.sig,
+						msg:      msg,
+						checks:   n.ciChecks,
+					})
+				}
 			} else {
 				refused = true
 			}
@@ -300,6 +436,13 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 	}
 	// A conflict goes even while the user types or the agent waits on them.
 	hold := !conflict && (chat.HasComposerDraft(id) || rec.Activity.State.NeedsInput())
+	if hold && len(ciTracked) > 0 {
+		m.batch.mu.Lock()
+		if sb := m.batch.sessions[id]; sb != nil {
+			sb.ciCandidates = ciTracked
+		}
+		m.batch.mu.Unlock()
+	}
 	m.forget(id, prs, sent, hold, conflict)
 	if refused && !rec.Activity.State.NeedsInput() {
 		m.retryLater(id)
@@ -307,6 +450,41 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 	if !release || hold {
 		return nil
 	}
+	if !conflict && rec.Activity.State == domain.ActivityActive && len(ciTracked) > 0 && m.backgroundCIEnabled(ctx) {
+		if steerer, ok := chat.(chatCISteerer); ok {
+			steered, steerErr := steerer.SteerQueuedCI(ctx, id, func(claimed []string) bool {
+				if !m.backgroundCIEnabled(ctx) {
+					return false
+				}
+				ciTracked = slices.DeleteFunc(ciTracked, func(c steeredCICandidate) bool {
+					return !slices.Contains(claimed, c.clientID)
+				})
+				if len(ciTracked) != len(claimed) || len(claimed) == 0 {
+					return false
+				}
+				if slices.ContainsFunc(ciTracked, func(c steeredCICandidate) bool { return !m.ciStillSteerable(ctx, id, c) }) {
+					return false
+				}
+				m.recordPreSteerCISnapshots(ctx, rec, ciTracked)
+				m.setCoveredSteersUnverified(ctx, ciTracked, true)
+				return m.backgroundCIEnabled(ctx)
+			})
+			if steered {
+				if steerErr != nil {
+					slog.Default().WarnContext(ctx, "lifecycle: steered CI feedback outcome uncertain; relying on post-turn verification", "session", id, "err", steerErr)
+					m.rearmUncoveredCISteers(ctx, id, ciTracked)
+				} else {
+					m.setCoveredSteersUnverified(ctx, ciTracked, false)
+				}
+				return nil
+			}
+			if steerErr != nil {
+				slog.Default().WarnContext(ctx, "lifecycle: steer queued CI feedback failed; falling back to queue", "session", id, "err", steerErr)
+			}
+		}
+	}
+	m.dropPreSteerCISnapshots(ciTracked)
+	m.setCoveredSteersUnverified(ctx, ciTracked, false)
 	if err := chat.ReleaseQueued(ctx, id); err != nil {
 		m.forget(id, nil, nil, true, conflict) // keep the release owed for the next flush
 		m.retryLater(id)
@@ -366,6 +544,7 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	}
 	var due []item
 	sent := map[string]string{}
+	defer m.releaseUnsentSubscriptions(ctx, id, prs, sent)
 	dueKeys := map[string]bool{}
 	for _, pr := range prs {
 		for _, n := range pr.nudges {
@@ -427,6 +606,8 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 		outcome, err := m.sendOnce(ctx, id, d.pr.url, d.n.key, d.n.sig, msg, d.n.maxAttempts, d.n.urgent, d.n.fb)
 		if err == nil && outcome == sendOnceAccounted {
 			sent[d.n.key] = d.n.sig
+			recordCombinedWatches(d.n, sent)
+			m.ackSubscription(ctx, id, d.n.clientID)
 		}
 		m.forget(id, prs, sent, false, false)
 		// The guard refuses a waiting-on-the-user session for good until it
@@ -542,6 +723,8 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	}
 	m.react.mu.Unlock()
 	for _, d := range due {
+		recordCombinedWatches(d.n, sent)
+		m.ackSubscription(ctx, id, d.n.clientID)
 		m.feedbackDelivered(ctx, rec, d.n.key, d.n.sig, d.n.fb)
 	}
 	if store, ok := m.store.(reviewNoticeStore); ok {
