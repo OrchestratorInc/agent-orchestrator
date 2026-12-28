@@ -4210,7 +4210,7 @@ func (m *Manager) kill(
 	if err != nil {
 		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
-	if !ok {
+	if !ok || (rec.Kind == domain.KindOrchestrator && rec.IsTerminated) {
 		return KillResult{}, nil
 	}
 	var releaseChatFence func()
@@ -6322,6 +6322,7 @@ func (m *Manager) ReconcileStartupSafety(ctx context.Context) error {
 	if err != nil {
 		m.logger.Warn("reconcile: interrupted startup work could not be listed", "error", err)
 	} else {
+		m.reconcileDuplicateOrchestrators(ctx, recs)
 		for _, rec := range recs {
 			if rec.IsTaskPreparation {
 				m.startupTaskPreparations = append(m.startupTaskPreparations, rec)

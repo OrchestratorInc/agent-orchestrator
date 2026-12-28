@@ -387,3 +387,101 @@ func TestStartupHealthCleansOnlyUncommittedSetup(t *testing.T) {
 		})
 	}
 }
+
+type startupConversationStore struct {
+	*fakeStore
+	owner domain.SessionID
+	err   error
+}
+
+func (s *startupConversationStore) ProjectConversation(context.Context, domain.ProjectID) (domain.ConversationRecord, error) {
+	return domain.ConversationRecord{ID: "history", Scope: domain.ConversationScopeProject, ProjectID: "mer", SessionID: s.owner}, s.err
+}
+
+func TestStartupDuplicateOrchestrators(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		owner                domain.SessionID
+		readErr, stopErr     error
+		park, unknownRuntime bool
+	}{
+		{name: "older Chat owns project", owner: "chat", park: true},
+		{name: "missing owner", owner: "archived"},
+		{name: "ownership unavailable", owner: "chat", readErr: errors.New("read failed")},
+		{name: "runtime ownership unknown", owner: "chat", unknownRuntime: true},
+		{name: "stop failed", owner: "chat", stopErr: errors.New("stop failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			m, st, rt, ws := newLifecycleManager()
+			m.dataDir = t.TempDir()
+			m.store = &startupConversationStore{st, tc.owner, tc.readErr}
+			launcher := &recordingLauncher{live: true}
+			m.chat = launcher
+			rt.aliveByHandle = map[string]bool{"pane": true}
+			rt.destroyErr = tc.stopErr
+			if tc.unknownRuntime {
+				rt.fencedResult.Liveness = ports.FencedUnknown
+			}
+			path := t.TempDir()
+			chat := domain.SessionRecord{ID: "chat", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+				Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now().Add(-time.Hour),
+				Metadata: domain.SessionMetadata{Branch: "main", WorkspacePath: path, ProviderConversationID: "original"}}
+			tui := chat
+			tui.ID, tui.Mode, tui.CreatedAt = "tui", domain.SessionModeTUI, time.Now().Add(-time.Minute)
+			tui.Metadata = domain.SessionMetadata{Branch: "main", WorkspacePath: path, RuntimeHandleID: "pane", RuntimeLaunchID: "generation", AgentSessionID: "replacement"}
+			st.sessions[chat.ID], st.sessions[tui.ID] = chat, tui
+			st.worktrees[tui.ID] = []domain.SessionWorktreeRecord{{SessionID: tui.ID, RepoName: "repo", WorktreePath: path, State: "active"}}
+			for pass := 1; pass <= 2; pass++ {
+				if err := m.NoteInterruptedWork(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.Reconcile(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.ResumeAfterQuit(ctx); err != nil {
+					t.Fatal(err)
+				}
+				got, other := st.sessions[chat.ID], st.sessions[tui.ID]
+				t.Logf("pass %d: Chat archived=%t, TUI archived=%t, rows=%d, workspace restores=%d", pass, got.IsTerminated, other.IsTerminated, len(st.sessions), len(ws.restoreConfigs))
+				if got.IsTerminated || other.IsTerminated != tc.park || rt.aliveByHandle["pane"] == tc.park || len(launcher.stopped) != 0 || len(st.sessions) != 2 {
+					t.Fatal("unexpected project ownership or controller stop")
+				}
+				if got.Metadata.ProviderConversationID != "original" || other.Metadata.AgentSessionID != "replacement" || other.Metadata.WorkspacePath != path || len(st.worktrees[tui.ID]) != 1 || len(ws.calls) != 0 || len(ws.restoreConfigs) != 0 || rt.created != 0 || len(launcher.started) != 0 {
+					t.Fatal("startup changed identity, workspace or launched a controller")
+				}
+			}
+			if tc.park {
+				if freed, err := m.Kill(ctx, tui.ID); err != nil || freed || len(ws.calls) != 0 || len(st.worktrees[tui.ID]) != 1 {
+					t.Fatalf("repeated kill touched parked workspace: freed=%t err=%v", freed, err)
+				}
+			}
+			if tc.park && rt.destroyed != 1 {
+				t.Fatalf("controller stops = %d, want one", rt.destroyed)
+			}
+		})
+	}
+}
+
+func TestRestartLeavesUnresolvedOrchestratorsStopped(t *testing.T) {
+	for _, state := range []domain.ActivityState{domain.ActivityIdle, domain.ActivityActive} {
+		m, st, _ := crashedResumeManager(t, func(rec *domain.SessionRecord) {
+			rec.Kind = domain.KindOrchestrator
+			rec.Activity = domain.Activity{State: state, LastActivityAt: time.Now()}
+		})
+		other := st.sessions["mer-1"]
+		other.ID = "mer-2"
+		other.Activity.State = domain.ActivityExited
+		st.sessions[other.ID] = other
+		if err := m.NoteInterruptedWork(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		agentsFoundGone(st)
+		if err := m.ResumeAfterQuit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if st.sessions["mer-1"].Activity.State != domain.ActivityExited {
+			t.Fatalf("restarted %s orchestrator despite unresolved ownership", state)
+		}
+	}
+}

@@ -79,6 +79,9 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 // rather than leave the orchestrator stopped until the user resumes it, the old
 // host is stopped and the orchestrator starts again once this check ends.
 func (m *Manager) relaunchChangedOrchestrator(ctx context.Context, rec domain.SessionRecord) error {
+	if !m.canRestartOrchestrator(ctx, rec) {
+		return ErrOperationInProgress
+	}
 	if err := persistenthost.Shutdown(ctx, m.dataDir, string(rec.ID)); err != nil {
 		return errors.Errorf("stop orchestrator %s launched with an old configuration: %w", rec.ID, err)
 	}
@@ -273,4 +276,106 @@ func (m *Manager) rollbackLegacyClientSetup(ctx context.Context, rec domain.Sess
 	m.clearProvisionedWorkspace(ctx, current.ID, current.Metadata.WorkspacePath)
 	m.rollbackSeedSpawnWorkspace(ctx, current, workspaceInfo(current), info, false, false)
 	return true, current, nil
+}
+
+func projectOrchestrators(recs []domain.SessionRecord) map[domain.ProjectID][]domain.SessionID {
+	projects := make(map[domain.ProjectID][]domain.SessionID)
+	for _, rec := range recs {
+		if rec.Kind == domain.KindOrchestrator && rec.ProjectID != "" && !rec.IsTerminated {
+			projects[rec.ProjectID] = append(projects[rec.ProjectID], rec.ID)
+		}
+	}
+	return projects
+}
+
+func (m *Manager) reconcileDuplicateOrchestrators(ctx context.Context, recs []domain.SessionRecord) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for project, ids := range projectOrchestrators(recs) {
+		if len(ids) > 1 {
+			if err := m.parkDuplicateOrchestrators(ctx, project, ids); err != nil {
+				m.logger.Warn("startup: project orchestrators need review", "project", project, "error", err)
+			}
+		}
+	}
+}
+
+func (m *Manager) parkDuplicateOrchestrators(ctx context.Context, project domain.ProjectID, ids []domain.SessionID) error {
+	store, ok := m.store.(interface {
+		ProjectConversation(context.Context, domain.ProjectID) (domain.ConversationRecord, error)
+	})
+	if !ok {
+		return domain.ErrNoConversation
+	}
+	held, err := m.beginAgentOperations(ctx, ids, agentOperationReconcile)
+	if err != nil {
+		return err
+	}
+	for _, id := range held {
+		defer m.endAgentOperation(id, agentOperationReconcile)
+	}
+	if len(held) != len(ids) {
+		return ErrOperationInProgress
+	}
+	recs, err := m.store.ListSessions(ctx, project)
+	if err != nil {
+		return err
+	}
+	var candidates []domain.SessionRecord
+	for _, rec := range recs {
+		if rec.Kind != domain.KindOrchestrator || rec.IsTerminated {
+			continue
+		}
+		if rec.ProjectID != project || !slices.Contains(held, rec.ID) || rec.IsTaskPreparation ||
+			rec.MoveStarted != "" || rec.MovedTo != nil || rec.ProvisionState.WithDefault() != domain.SessionProvisionReady ||
+			rec.Metadata.WorkspacePath == "" || rec.Metadata.Branch == "" {
+			return ErrOperationInProgress
+		}
+		if active, err := m.hasActiveInterfaceTransition(ctx, rec.ID); err != nil {
+			return err
+		} else if active {
+			return ErrInterfaceTransitionInProgress
+		}
+		candidates = append(candidates, rec)
+	}
+	if len(candidates) != len(held) {
+		return ErrOperationInProgress
+	}
+	conversation, err := store.ProjectConversation(ctx, project)
+	if err != nil {
+		return err
+	}
+	if conversation.ID == "" || conversation.Scope != domain.ConversationScopeProject ||
+		conversation.ProjectID != project || !slices.Contains(held, conversation.SessionID) {
+		return domain.ErrNoConversation
+	}
+	for _, rec := range candidates {
+		if rec.ID == conversation.SessionID {
+			continue
+		}
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+			ref := ports.FencedRuntimeRef{Handle: runtimeHandle(rec.Metadata), SessionID: rec.ID, Generation: rec.Metadata.RuntimeLaunchID}
+			probe := m.runtime.ProbeFencedRuntime(ctx, ref)
+			if probe.Liveness != ports.FencedAlive && probe.Liveness != ports.FencedDead {
+				return errors.Errorf("duplicate %s runtime ownership uncertain: %s", rec.ID, probe.Reason)
+			}
+		}
+		if err := m.stopAgentController(ctx, rec); err != nil {
+			return errors.Errorf("stop duplicate %s: %w", rec.ID, err)
+		}
+		if err := m.lcm.MarkTerminated(ctx, rec.ID); err != nil {
+			return errors.Errorf("archive duplicate %s: %w", rec.ID, err)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) canRestartOrchestrator(ctx context.Context, rec domain.SessionRecord) bool {
+	recs, err := m.store.ListSessions(ctx, rec.ProjectID)
+	if err != nil {
+		m.logger.Warn("startup: cannot check project orchestrators", "project", rec.ProjectID, "error", err)
+		return false
+	}
+	ids := projectOrchestrators(recs)[rec.ProjectID]
+	return len(ids) == 1 && ids[0] == rec.ID
 }

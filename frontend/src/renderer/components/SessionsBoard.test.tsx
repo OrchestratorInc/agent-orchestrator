@@ -654,6 +654,20 @@ describe("SessionsBoard", () => {
 		expect(indicator).toBeNull();
 	});
 
+	it("warns about duplicate orchestrators without offering a destructive restart", () => {
+		const sessions = ["older", "newer"].map((id) => ({
+			id, kind: "orchestrator", workspaceId: "p1", provider: "codex", status: "working", prs: [],
+			updatedAt: "2026-01-01T00:00:00Z",
+		}));
+		workspaceQueryMock.mockReturnValue({
+			data: [{ id: "p1", name: "Sample", path: "/demo", sessions }],
+			isSuccess: true,
+		});
+		renderBoard("p1");
+		expect(screen.getByText(appI18n.t("shell.duplicateOrchestrators"))).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
+	});
+
 	it("shows the Board crumb on the root board when actions live in the panel", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
