@@ -344,8 +344,14 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		(interfaceSwitch.starting && target === "tui") ||
 		(interfaceSwitch.transition?.targetMode === "tui" && (activeTransition || settling))
 	));
-	const dialogOpen = Boolean(dialogScope && session && dialogScope.owner === owner && dialogScope.targetMode === target);
-	useEffect(() => setDialogScope(undefined), [owner, target]);
+	const cloudSwitchBlocked = isCloud && (activeTransition || awaitingCloudMode || interfaceSwitch.transition?.phase === "recovery_required");
+	const dialogOpen = Boolean(!cloudSwitchBlocked && dialogScope && session && dialogScope.owner === owner && dialogScope.targetMode === target);
+	// A policy choice or draft confirmation can outlive the status it opened on.
+	const cloudSwitchBlockedRef = useRef(cloudSwitchBlocked);
+	useEffect(() => {
+		cloudSwitchBlockedRef.current = cloudSwitchBlocked;
+		setDialogScope(undefined);
+	}, [cloudSwitchBlocked, owner, target]);
 	const selectedWork = conversationWork.owner === owner ? conversationWork : undefined;
 	const chatToTerminalNeedsPolicy = Boolean(session?.mode === "chat" && target === "tui" && (
 		!selectedWork || selectedWork.controllerBusy || selectedWork.hasRunningTurn || selectedWork.queuedTurnCount
@@ -374,7 +380,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		const decision = chatToTerminal && getChatDraftBoundaries(owner).length > 0
 			? await confirmUnsafeDraftLeave()
 			: ({ kind: "safe" } satisfies DraftDecision);
-		if (decision.kind === "cancelled") return;
+		if (decision.kind === "cancelled" || cloudSwitchBlockedRef.current) return;
 		// The destination shows on the click itself, not once the daemon answers.
 		if (!isCloud && !(policy === "drain" && sourceBusy)) setSwitchIntent({ owner, target: targetMode });
 		const requestId = chatToTerminal ? (chatLeaveRequestIdRef.current += 1) : undefined;
@@ -488,8 +494,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		? "Checking whether this agent can switch interfaces…"
 		: blockedReason || interfaceSwitch.status?.reason || interfaceSwitch.statusError;
 	// Keep startup Retry available while Cloud recovers the first switch.
-	const switchBusy = interfaceSwitch.starting || activeTransition || chatLeaveLocked || awaitingCloudMode ||
-		(isCloud && interfaceSwitch.transition?.phase === "recovery_required");
+	const switchBusy = interfaceSwitch.starting || activeTransition || chatLeaveLocked || cloudSwitchBlocked;
 	// While a switch runs, the control is its status, with cancel on hover. Only
 	// a Cloud session's creator may cancel its agent switch or its move to
 	// another account, both of which run on the creator's logins; anyone else

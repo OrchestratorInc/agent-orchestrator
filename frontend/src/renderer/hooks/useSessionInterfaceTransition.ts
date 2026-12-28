@@ -198,7 +198,11 @@ function sessionGone(error: unknown): boolean {
  * clears the failure count, and a new phase or reason opens a fresh readiness
  * window, so a newly started transition never inherits a spent budget.
  */
-export function interfaceTransitionRefetchInterval(query: InterfaceTransitionPollQuery, cloud = false): number | false {
+export function interfaceTransitionRefetchInterval(
+	query: InterfaceTransitionPollQuery,
+	cloud = false,
+	workspaceMode?: SessionInterfaceMode,
+): number | false {
 	const { state } = query;
 	const status = state.data;
 	const readinessKey = `${status?.transition?.phase ?? ""}|${status?.reasonCode ?? ""}`;
@@ -218,7 +222,10 @@ export function interfaceTransitionRefetchInterval(query: InterfaceTransitionPol
 	const consecutiveFailures = state.errorUpdateCount - budget.failureBase;
 	// Sign-in-required failures cannot recover through timer retries.
 	if (state.error instanceof CloudCpAuthError) return false;
-	const recovering = cloud && status?.transition?.phase === "recovery_required";
+	// A second client can switch back before the workspace ever sees the
+	// destination. Revalidate the inferred completion until that view catches up.
+	const recovering = cloud && (status?.transition?.phase === "recovery_required" ||
+		(status?.transition?.phase === "completed" && workspaceMode !== undefined && workspaceMode !== status.transition.targetMode));
 	const delay = interfaceTransitionPollDelay({
 		blocked: interfaceTransitionNeedsRestart(status?.transition),
 		live: recovering || interfaceTransitionIsActive(status?.transition),
@@ -293,6 +300,7 @@ function useSessionInterfaceTransitionStatusQuery(
 	cloudCp: ReturnType<typeof useCloudCp>,
 	context?: SessionInterfaceContext,
 	hasSessionContext = false,
+	workspaceMode?: SessionInterfaceMode,
 ) {
 	const queryClient = useQueryClient();
 	const hostId = typeof context === "string" ? context : undefined;
@@ -313,6 +321,13 @@ function useSessionInterfaceTransitionStatusQuery(
 				);
 				const previousTransition = previous?.transition;
 				const wasPending = interfaceTransitionIsActive(previousTransition) || previousTransition?.phase === "recovery_required";
+				// Status offers the opposite of the committed mode. Equal modes mean
+				// the parallel reads straddled a switch. Keep polling until they agree
+				// before inferring completion or cancellation from a missing row.
+				if (!transitionStatus.transition && previous && previousTransition &&
+					(wasPending || previousTransition.phase === "completed") &&
+					previousTransition.sourceMode !== previousTransition.targetMode &&
+					transitionStatus.targetMode === sessionResponse.session.interfaceMode) return previous;
 				const endedAccountMove = transitionStatus.transition ? undefined
 					: previousTransition?.targetAccountId && wasPending
 						? previousTransition : previous?.endedAccountMove;
@@ -341,7 +356,7 @@ function useSessionInterfaceTransitionStatusQuery(
 			if (error) throw error;
 			return data as SessionInterfaceTransitionStatus;
 		},
-		refetchInterval: (query) => interfaceTransitionRefetchInterval(query, isCloud),
+		refetchInterval: (query) => interfaceTransitionRefetchInterval(query, isCloud, workspaceMode),
 		// The poll schedule owns retries; a per-fetch retry would double every
 		// attempt the failure budget counts.
 		retry: false,
@@ -390,6 +405,7 @@ export function useSessionInterfaceTransition(
 		cloudCp,
 		context,
 		hasSessionContext,
+		workspaceMode,
 	);
 
 	const start = useMutation({
