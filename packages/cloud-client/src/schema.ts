@@ -3129,6 +3129,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Send the session's agent a message. While it works, the message waits; waiting messages run in the order they show in the chat, each with its sender's access. In a session with shared composers (SessionLiveState.collaboration) someone it was shared with may have 5 waiting; another answers 409 `WAITING_MESSAGE_LIMIT`. */
         post: operations["sendMessage"];
         delete?: never;
         options?: never;
@@ -3430,6 +3431,129 @@ export interface paths {
         put?: never;
         /** @description Stop a turn. Allowed for the person whose message started it, the composer lease holder, the session's creator, and the organization's owners and admins; anyone else gets 403. A running turn is stopped by its worker (chat.interrupt_requested, then chat.turn_interrupted). A turn still queued is deleted: it ends at once with chat.turn_interrupted of attempt 0 and reason deleted, and stopping it again answers 202. 409 TURN_FINISHED once the turn ended otherwise. */
         post: operations["cancelTurn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Share what the caller is writing in a session with shared composers (SessionLiveState.collaboration), as it is now. Everyone who has the session open sees that they are typing; only people who can write may read the text (sessionReadDraft). An empty text removes the draft. One not refreshed for a minute is removed, and sending a message removes the sender's. Viewers are refused with 403. Offered when offering.features lists shared-composers. */
+        put: operations["sessionPublishDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/drafts/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                userId: string;
+            };
+            cookie?: never;
+        };
+        /** @description What someone in the session is writing now. With after, the answer waits until the draft differs from that revision, at most 20 seconds, and then returns it as it is, so a client looking at a draft asks again with each revision it gets. Only people who can write may read drafts; viewers are refused with 403. */
+        get: operations["sessionReadDraft"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Show the others in the session the text the caller has selected in one of its artifacts (SessionCollaborator.selection), for as long as it is selected. A request without a selection clears it, as does closing the session. Anyone who can open the session may. Offered when offering.features lists shared-composers. */
+        put: operations["sessionPublishSelection"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/write-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Ask the session's owner for write access, for someone who can only view it. The owner is notified (write_access_requested) and sees the request in the session. Asking again while a request is pending returns that request. */
+        post: operations["sessionAskToWrite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/write-requests/{requestId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The id of a request for write access (SessionCollaboration.writeRequests). */
+                requestId: components["parameters"]["WriteRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Let the person who asked write in that session only, with Standard agent permissions. The session's creator and the organization's owners and admins may; anyone else gets 403. The access is a share like any other and is changed or removed as one (updateShareEntry). */
+        post: operations["approveWriteRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/write-requests/{requestId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The id of a request for write access (SessionCollaboration.writeRequests). */
+                requestId: components["parameters"]["WriteRequestId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Decline a request for write access. Allowed as approveWriteRequest is. The person may ask again after a day. */
+        post: operations["declineWriteRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3924,6 +4048,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Add guidance to a running turn. It acts with that turn's permissions, so someone whose share allows less than the turn may do gets 403. In a session with shared composers (SessionLiveState.collaboration) it also takes steer own or any there; anyone else gets 403 `STEER_NOT_ALLOWED` and sends a message, which waits its turn. */
         post: operations["steerTurn"];
         delete?: never;
         options?: never;
@@ -6811,7 +6936,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. saved-sign-ins when the person who started a session with a Cloud Desktop can sign in for its agent in a private window and save the sign-in (listSessionSignIns, listSavedSignIns; the window's stream is outside this contract, like the desktop's); without it a client shows no sign-in card, and lists saved sign-ins only for the person to remove. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. saved-sign-ins when the person who started a session with a Cloud Desktop can sign in for its agent in a private window and save the sign-in (listSessionSignIns, listSavedSignIns; the window's stream is outside this contract, like the desktop's); without it a client shows no sign-in card, and lists saved sign-ins only for the person to remove. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -11230,6 +11355,87 @@ export interface components {
             composer: components["schemas"]["ComposerLeaseState"];
             /** @description Work the session's agent left running in the background, plus tasks that failed moments ago, oldest first. Absent while there is none, while the session is paused, and from a control plane or worker that does not report it. */
             backgroundTasks?: components["schemas"]["SessionBackgroundTask"][];
+            collaboration?: components["schemas"]["SessionCollaboration"];
+        };
+        /** @description How people write together in this session. Present for a Chat session on a control plane that lists shared-composers in offering.features: everyone who can write then sends whenever they like, messages wait their turn in the order they show in the chat, and nobody needs the composer lease (the composer operations grant it to whoever asks). Absent, and in a terminal session, the composer lease applies. */
+        SessionCollaboration: {
+            /**
+             * @description Whose messages the person reading this stream may put into the running turn (steerTurn, steerQueuedMessage): none; own, for someone trusted; or any, for whoever manages the session.
+             * @enum {string}
+             */
+            steer: "none" | "own" | "any";
+            /** @description Everyone in viewers, in the same order. */
+            people: components["schemas"]["SessionCollaborator"][];
+            /** @description The last request for write access of the person reading this stream, while they can only view. */
+            writeRequest?: components["schemas"]["WriteRequest"];
+            /** @description Pending requests for write access, oldest first, for whoever may decide them. Absent for anyone else and while there are none. */
+            writeRequests?: components["schemas"]["WriteRequest"][];
+        };
+        SessionCollaborator: {
+            /** Format: uuid */
+            userId: string;
+            /** @description The color that stands for them in this session, for as long as it lasts: orange, amber, green, teal, blue, violet or pink. People in a session have different ones until all are taken. Always shown with a name; clients show one they do not know as neutral. */
+            color: string;
+            canWrite: boolean;
+            /** @description Whether they are writing a message right now. */
+            typing: boolean;
+            /**
+             * @description Whether they have a draft, and whether they let others read it. Absent without one, and for anyone who can only view.
+             * @enum {string}
+             */
+            draft?: "visible" | "hidden";
+            selection?: components["schemas"]["ArtifactSelection"];
+        };
+        /** @description Text selected in one of the session's artifacts. */
+        ArtifactSelection: {
+            /** @description The artifact's path, as listed. */
+            path: string;
+            /** @description The selected text, with every run of white space as one space. */
+            quote: string;
+            /** @description Which occurrence of quote in the artifact's text it is, from 0. */
+            occurrence: number;
+        };
+        SessionDraftInput: {
+            /** @description The draft as others may read it. A client leaves out what was pasted and puts one U+FFFC in its place. */
+            text: string;
+            /** @description The caret's offset into text, in UTF-16 code units. */
+            cursor: number;
+            /** @description Whether the caller typed in the last few seconds. */
+            typing: boolean;
+            /** @description Keep the text to the caller. It is then not stored, and others see only that they are typing. */
+            hidden?: boolean;
+        };
+        SessionDraft: {
+            /** Format: uuid */
+            userId: string;
+            /** Format: int64 */
+            revision: number;
+            /** @description Each U+FFFC stands for something the writer pasted, which stays with them until they send. */
+            text: string;
+            cursor: number;
+            hidden: boolean;
+        };
+        WriteRequestAnswer: {
+            writeRequest: components["schemas"]["WriteRequest"];
+        };
+        /** @description Someone who can only view a session asking to write in it. */
+        WriteRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            sessionId: string;
+            requestedBy: components["schemas"]["MergeRequestPerson"];
+            /** @enum {string} */
+            status: "pending" | "approved" | "declined";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt?: string;
+            /**
+             * Format: date-time
+             * @description When someone whose request was declined may ask again. Present only on a declined request.
+             */
+            canAskAgainAt?: string;
         };
         /** @description One background task of a session's agent. */
         SessionBackgroundTask: {
@@ -12699,6 +12905,8 @@ export interface components {
         TurnId: string;
         /** @description The id of a SessionSignIn. */
         SignInId: string;
+        /** @description The id of a request for write access (SessionCollaboration.writeRequests). */
+        WriteRequestId: string;
         /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
         AsideId: string;
         WorkerRequestId: string;
@@ -19678,6 +19886,174 @@ export interface operations {
                     "application/json": components["schemas"]["WorkerOKResponse"];
                 };
             };
+            default: components["responses"]["Error"];
+        };
+    };
+    sessionPublishDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionDraftInput"];
+            };
+        };
+        responses: {
+            /** @description The draft was shared, or removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller can't open the session, or it has no shared composers. */
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    sessionReadDraft: {
+        parameters: {
+            query?: {
+                /** @description The revision the caller already has. */
+                after?: number;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person's draft. Its text is empty when they have none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        draft: components["schemas"]["SessionDraft"];
+                    };
+                };
+            };
+            /** @description The caller can't open the session, or it has no shared composers. */
+            404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    sessionPublishSelection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    selection?: components["schemas"]["ArtifactSelection"];
+                };
+            };
+        };
+        responses: {
+            /** @description The selection was shared, or cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sessionAskToWrite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pending request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteRequestAnswer"];
+                };
+            };
+            /** @description `WRITE_REQUEST_DECLINED`: the owner declined less than a day ago. `ALREADY_CAN_WRITE`: the caller can write. `SESSION_TERMINATED`: the session ended. `WRITE_REQUEST_UNAVAILABLE`: the session may only be viewed. */
+            409: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    approveWriteRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The id of a request for write access (SessionCollaboration.writeRequests). */
+                requestId: components["parameters"]["WriteRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The approved request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteRequestAnswer"];
+                };
+            };
+            /** @description The request was already decided. */
+            409: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    declineWriteRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The id of a request for write access (SessionCollaboration.writeRequests). */
+                requestId: components["parameters"]["WriteRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The declined request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteRequestAnswer"];
+                };
+            };
+            /** @description The request was already decided. */
+            409: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
