@@ -191,7 +191,7 @@ function resolveStaticBoolean(node) {
 }
 
 function emptyCollected() {
-	return { always: new Set(), any: new Set(), refs: new Set() };
+	return { always: new Set(), any: new Set(), refs: new Set(), hasConditionalNonNestedRadius: false, mayEmitNonNestedRadius: false };
 }
 
 function clearAllCornerRadiusTokens(tokenSet) {
@@ -204,11 +204,16 @@ function addTokens(target, text, unconditional) {
 	for (const token of classTokens(text)) {
 		target.any.add(token);
 		if (isUnconditionalToken(token, isAllCornerRadiusUtility)) {
+			const isNested = isUnconditionalToken(token, (utility) => isNestedRadiusUtility(utility, { allowSidebarAction: false }));
 			if (unconditional) {
 				clearAllCornerRadiusTokens(target.always);
 				target.always.add(token);
-			} else if (!isUnconditionalToken(token, (utility) => isNestedRadiusUtility(utility, { allowSidebarAction: false }))) {
+				target.hasConditionalNonNestedRadius = false;
+				target.mayEmitNonNestedRadius = !isNested;
+			} else if (!isNested) {
 				clearAllCornerRadiusTokens(target.always);
+				target.hasConditionalNonNestedRadius = true;
+				target.mayEmitNonNestedRadius = true;
 			}
 		} else if (unconditional) {
 			target.always.add(token);
@@ -219,29 +224,25 @@ function addTokens(target, text, unconditional) {
 function mergeCollected(target, child, unconditional) {
 	for (const token of child.any) target.any.add(token);
 	for (const ref of child.refs) target.refs.add(ref);
-	let childHasConditionalNonNestedRadius = false;
-	for (const token of child.any) {
-		if (
-			!child.always.has(token) &&
-			isUnconditionalToken(token, (utility) => isAllCornerRadiusUtility(utility) && !isNestedRadiusUtility(utility))
-		) {
-			childHasConditionalNonNestedRadius = true;
-			break;
-		}
-	}
 	if (unconditional) {
 		for (const token of child.always) {
-			if (isUnconditionalToken(token, isAllCornerRadiusUtility)) clearAllCornerRadiusTokens(target.always);
+			if (isUnconditionalToken(token, isAllCornerRadiusUtility)) {
+				const isNested = isUnconditionalToken(token, (utility) => isNestedRadiusUtility(utility, { allowSidebarAction: false }));
+				clearAllCornerRadiusTokens(target.always);
+				target.hasConditionalNonNestedRadius = false;
+				target.mayEmitNonNestedRadius = !isNested;
+			}
 			target.always.add(token);
 		}
-		if (childHasConditionalNonNestedRadius) clearAllCornerRadiusTokens(target.always);
-	} else {
-		for (const token of child.any) {
-			if (isUnconditionalToken(token, (utility) => isAllCornerRadiusUtility(utility) && !isNestedRadiusUtility(utility))) {
-				clearAllCornerRadiusTokens(target.always);
-				break;
-			}
+		if (child.hasConditionalNonNestedRadius) {
+			clearAllCornerRadiusTokens(target.always);
+			target.hasConditionalNonNestedRadius = true;
+			target.mayEmitNonNestedRadius = true;
 		}
+	} else if (child.mayEmitNonNestedRadius) {
+		clearAllCornerRadiusTokens(target.always);
+		target.hasConditionalNonNestedRadius = true;
+		target.mayEmitNonNestedRadius = true;
 	}
 }
 
