@@ -1,3 +1,5 @@
+import { attachComposerImages } from "./composerImages";
+import { forgetMachineComposerAttachments, readComposerAttachments, removeComposerAttachment } from "./composerAttachments";
 import { act, create } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
 
@@ -185,5 +187,67 @@ it.each(["disabled", "reconnected", "detached"])("settles only the original past
 		}
 	} finally {
 		act(() => renderer.unmount());
+	}
+});
+
+it.each(["chat", "reviewer", "remove", "logout", "failure"])("routes delayed native results to the originating draft across unmount (%s)", async (mode) => {
+	const origin = mode === "reviewer" ? "reviewer.host.thread" : "host.chat";
+	const other = "other.chat";
+	const emit = (event: Partial<PasteEvent>) => [...listeners].forEach(listener => listener({ tag: 51, batch: "origin", ...event }));
+	let renderer!: ReturnType<typeof create>;
+	const mount = (key: string) => {
+		act(() => { renderer = create(<Composer onPaste={(assets) => { attachComposerImages(key, assets); }} />); });
+		act(() => renderer.root.findByType(NativeInput).props.onLayout({ currentTarget: { tag: 51 } }));
+	};
+	const start = { pending: true, images: [{ mimeType: "image/png" }] };
+	mount(origin);
+	emit(start);
+	const slot = readComposerAttachments(origin).items[0];
+	act(() => renderer.unmount());
+	mount(other); // Fabric may reuse the same tag for the next field.
+	try {
+		emit({ ...start, batch: "other" });
+		if (mode === "remove") removeComposerAttachment(origin, slot.id);
+		if (mode === "logout") {
+			forgetMachineComposerAttachments("host");
+			attachComposerImages(origin, [{ uri: "replacement", base64: "Qg==" }]);
+		}
+		await act(async () => {
+			emit({ index: 0, thumbnail: "data:image/jpeg;base64,QQ==" });
+			emit({ images: [mode === "failure" ? {} : { data: "QQ==", bytes: 1 }] });
+			emit({ images: [{ data: "duplicate" }] });
+		});
+		expect(readComposerAttachments(other).items).toMatchObject([{ kind: "preparing" }]);
+		await act(async () => emit({ batch: "other", images: [{ data: "Qw==" }] }));
+		expect(readComposerAttachments(other).items).toMatchObject([{ image: { data: "Qw==" } }]);
+		const result = readComposerAttachments(origin);
+		if (mode === "failure") expect(result.notice).toMatch(/couldn't be read/);
+		else expect(result.notice).toBeUndefined();
+		if (mode === "remove" || mode === "failure") expect(result.items).toEqual([]);
+		else if (mode === "logout") expect(result.items).toMatchObject([{ image: { data: "Qg==" } }]);
+		else expect(result.items).toMatchObject([{ id: slot.id, kind: "image", image: { data: "QQ==" } }]);
+	} finally {
+		act(() => renderer.unmount());
+		forgetMachineComposerAttachments("host");
+		forgetMachineComposerAttachments("other");
+	}
+	expect(listeners.size).toBe(0);
+});
+
+it("releases a detached listener when the only reserved tile is removed without a native result", () => {
+	const key = "limited.chat";
+	attachComposerImages(key, Array.from({ length: 7 }, (_, index) => ({ uri: String(index), base64: "QQ==" })));
+	let renderer!: ReturnType<typeof create>;
+	act(() => { renderer = create(<Composer onPaste={assets => { attachComposerImages(key, assets); }} />); });
+	act(() => renderer.root.findByType(NativeInput).props.onLayout({ currentTarget: { tag: 52 } }));
+	for (const listener of listeners) listener({ tag: 52, batch: "slow", pending: true, images: [{}, {}] });
+	act(() => renderer.unmount());
+	try {
+		expect(listeners.size).toBe(1);
+		removeComposerAttachment(key, readComposerAttachments(key).items[7].id);
+		expect(listeners.size).toBe(0);
+		expect(readComposerAttachments(key).items).toHaveLength(7);
+	} finally {
+		forgetMachineComposerAttachments("limited");
 	}
 });

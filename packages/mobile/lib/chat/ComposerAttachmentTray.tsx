@@ -38,10 +38,9 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 	const items = usePreviewItems(sources);
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	// The photo covers the tile's own background, so Android's ripple is drawn
-	// over it rather than behind it.
-	const openFeedback = usePressFeedback("button", { foreground: true });
-	const removeFeedback = usePressFeedback("icon");
+	// A foreground ripple leaves the dark remove disc intact on Android
+	// and stays visible over the thumbnail.
+	const buttonFeedback = usePressFeedback("button", { foreground: true });
 	// The photo open full screen, by key, and only while it is still attached: a
 	// send can land meanwhile and take it, and the tray stays mounted, so a kept
 	// selection would reopen on the next pick.
@@ -62,9 +61,9 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 							hitSlop={removeSlop}
 							accessibilityRole="button"
 							accessibilityLabel={`Remove ${item.name}`}
-							android_ripple={removeFeedback.android_ripple}
+							android_ripple={buttonFeedback.android_ripple}
 							onPress={() => { haptics.tap(); onRemove(item.key); }}
-							style={({ pressed }) => [styles.remove, pressed && removeFeedback.pressed]}
+							style={({ pressed }) => [styles.remove, pressed && buttonFeedback.pressed]}
 						>
 							<AppSymbol name="close" size={iconSize.xs} color={onImage.mark} weight="bold" />
 						</Pressable>
@@ -76,9 +75,9 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 							<Pressable
 								accessibilityRole="imagebutton"
 								accessibilityLabel={`Open ${item.name}`}
-								android_ripple={openFeedback.android_ripple}
+								android_ripple={buttonFeedback.android_ripple}
 								onPress={() => setViewingKey(item.key)}
-								style={({ pressed }) => [styles.thumbOpen, pressed && openFeedback.pressed]}
+								style={({ pressed }) => [styles.thumbOpen, pressed && buttonFeedback.pressed]}
 							>
 								<Image accessibilityIgnoresInvertColors source={{ uri: preview }} contentFit="cover" cachePolicy="none" enforceEarlyResizing recyclingKey={item.key} style={styles.thumbImage} />
 							</Pressable>

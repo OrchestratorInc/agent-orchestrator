@@ -29,15 +29,17 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 	const enabled = Boolean(onPaste);
 	useEffect(() => {
 		const native = NativeModules.AOImagePaste;
-		// Native preparation outlives a temporary loss of paste eligibility.
-		// Keep the event listener for this field until the actual tag changes.
 		if (!native || !tag) return;
-		const batches = new Map<string, { finish(images: ComposerImageAsset[]): void; preview(index: number, uri: string): void }>();
+		let field: typeof callback | undefined = callback;
+		const batches = new Map<string, { retained: Set<number>; finish(images: ComposerImageAsset[]): void; preview(index: number, uri: string): void }>();
 		const subscription = new NativeEventEmitter<{ AOImagePaste: [PasteEvent] }>(native).addListener("AOImagePaste", (event) => {
 			// Native stops at the composer's batch limits and says which one it hit.
 			const overflow = event.overflow === "count" || event.overflow === "size" ? event.overflow : undefined;
 			if (event.tag !== tag) return;
 			const { batch, images } = event;
+			// A recycled field tag may receive new pastes. Only finish batches
+			// already claimed by this field's stored Chat or Reviewer draft.
+			if (!field && (!batch || event.pending || !batches.has(batch))) return;
 			if (batch && event.index !== undefined) {
 				const source = checkedThumbnail(event.thumbnail) ?? event.uri;
 				if (source) batches.get(batch)?.preview(event.index, source);
@@ -48,20 +50,22 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 				return;
 			}
 			const assets = pastedImageAssets(tag, images);
-			if (!batch) return callback.current?.(assets, overflow);
+			if (!batch) return field?.current?.(assets, overflow);
 			if (!event.pending) {
 				if (overflow) assets[0].overflow = overflow;
 				return batches.get(batch)?.finish(assets);
 			}
-			if (!callback.current || batches.has(batch)) return;
+			if (!field?.current || batches.has(batch)) return;
 			let complete!: (images: ComposerImageAsset[]) => void;
 			const result = new Promise<ComposerImageAsset[]>((resolve) => { complete = resolve; });
 			const previews: ((uri: string) => void)[] = [];
-			// A slow provider stays eligible until the last tile is removed or the field detaches.
 			const remaining = new Set(assets.keys());
+			const retained = new Set<number>();
 			batches.set(batch, {
+				retained,
 				finish(ready) {
 					batches.delete(batch);
+					if (!field && !batches.size) subscription.remove();
 					complete(ready);
 				},
 				preview(index, uri) {
@@ -69,10 +73,12 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 					if (safe) previews[index]?.(safe);
 				},
 			});
-			callback.current?.(assets.map((asset, index) => ({
+			field.current(assets.map((asset, index) => ({
 				...asset, uri: images[index].uri ?? asset.uri,
+				retainForDraft: () => { retained.add(index); },
 				cancel: () => {
-					if (remaining.delete(index) && !remaining.size) batches.get(batch)?.finish([]);
+					const lastSlot = retained.delete(index) && !retained.size;
+					if (remaining.delete(index) && (lastSlot || !remaining.size)) batches.get(batch)?.finish([]);
 				},
 				preview: new Promise<string>((resolve) => { previews.push(resolve); }),
 				prepare: async () => {
@@ -83,8 +89,11 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 			})), overflow);
 		});
 		return () => {
-			subscription.remove();
-			batches.forEach((batch) => batch.finish([]));
+			field = undefined;
+			if (!batches.size) subscription.remove();
+			// Screen-local pastes still settle on teardown. Stored drafts have
+			// their own removal and account invalidation paths.
+			for (const batch of batches.values()) if (!batch.retained.size) batch.finish([]);
 		};
 	}, [tag]);
 	useEffect(() => {

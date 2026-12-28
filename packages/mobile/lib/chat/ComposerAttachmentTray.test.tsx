@@ -24,7 +24,7 @@ vi.mock("react-native", async () => {
 		NativeModules: { AOImagePaste: { thumbnailForContent: fixtures.thumbnail } },
 		ActivityIndicator: host("ActivityIndicator"),
 		Image: host("Image"),
-		Platform: { OS: "ios" },
+		Platform: { OS: "android" },
 		Pressable: host("Pressable"),
 		ScrollView: host("ScrollView"),
 		StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
@@ -117,6 +117,7 @@ describe("ComposerAttachmentTray", () => {
 		expect(removes).toHaveLength(2);
 		for (const remove of removes) {
 			const disc = remove.props.style({ pressed: false })[0];
+			expect(remove.props.android_ripple).toMatchObject({ foreground: true, borderless: false });
 			expect(remove.props.hitSlop).toBe(removeSlop);
 			expect(disc.width).toBe(iconSize.xl);
 			expect(disc.width + remove.props.hitSlop * 2).toBe(touchTarget);
