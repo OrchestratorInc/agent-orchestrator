@@ -8724,6 +8724,11 @@ export interface components {
             /** @description Continue the session's latest turn after a person's Stop, as a new turn in the same conversation, not an exact execution checkpoint. `text` is the prompt the transcript shows ("Continue from where you stopped."). The control plane adds, for the agent only, the interrupted task's original request and the tail of the agent's partial reply, and records the message with continuation true. Refused with 409 CONTINUATION_UNAVAILABLE, appending nothing, unless the session is in Chat and its latest turn that ran was interrupted and nothing came after it. Messages deleted from the queue or steered into another turn, and messages a Stop or a switch ended before any worker took them, do not count; a queued or running message does, so it blocks a Continue. A retry with the same Idempotency-Key returns the message. It carries no attachments or mentions. Send it only when offering.features lists turn-continue. */
             continuation?: boolean;
         };
+        /** @description The first part is named request and contains JSON with request (the operation's normal JSON body) and files (one name, size in bytes and lowercase hex sha256 per file). Follow it with one raw file part per entry in order. Never mix with attachmentIds. The same idempotency key and files address the same delivery. */
+        MessageFileUpload: {
+            request: string;
+            file: string[];
+        };
         MessageAttachment: {
             /** Format: uuid */
             id: string;
@@ -18793,6 +18798,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ChatMessageInput"];
+                "multipart/form-data": components["schemas"]["MessageFileUpload"];
             };
         };
         responses: {
@@ -22082,6 +22088,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CreateWorkerChildInput"];
+                "multipart/form-data": components["schemas"]["MessageFileUpload"];
             };
         };
         responses: {
@@ -22164,6 +22171,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SendMessageInput"];
+                "multipart/form-data": components["schemas"]["MessageFileUpload"];
             };
         };
         responses: {
@@ -22200,6 +22208,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SendMessageInput"];
+                "multipart/form-data": components["schemas"]["MessageFileUpload"];
             };
         };
         responses: {

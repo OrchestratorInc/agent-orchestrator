@@ -278,6 +278,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open the fixed command that connects this computer for one agent */
+        post: operations["connectAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent}/endpoint": {
         parameters: {
             query?: never;
@@ -8426,6 +8443,7 @@ export interface components {
             action: string;
             agentId: string;
             available: boolean;
+            connectCommand?: string;
             customEndpoint?: components["schemas"]["AgentEndpointStatus"];
             displayCommand?: string;
             documentationUrl: string;
@@ -12804,6 +12822,7 @@ export interface components {
             hint?: string;
             label: string;
             name: string;
+            revision?: string;
             withdrawFailed?: boolean;
         };
         ProviderKeyCheck: {
@@ -13431,6 +13450,7 @@ export interface components {
         };
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
+            clientMessageId?: string;
             message: string;
             senderHost?: components["schemas"]["MessageSenderHost"];
             senderName?: string;
@@ -13974,6 +13994,8 @@ export interface components {
             highlights?: components["schemas"]["SessionSearchHighlight"][];
             /** @enum {string} */
             kind: "title" | "user" | "assistant" | "tool" | "command" | "path";
+            /** Format: date-time */
+            lastUsedAt?: string;
             messageId?: string;
             namedForQuery?: boolean;
             projectId: string;
@@ -16551,6 +16573,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrewarmChatAgentResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    connectAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent adapter identifier. */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartAgentAuthResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Implemented */
@@ -20138,7 +20219,10 @@ export interface operations {
     };
     removeProviderKey: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Observed credential revision from GET /api/v1/agents/provider-keys. When set, removal fails with 409 if the stored key changed. */
+                revision?: string;
+            };
             header?: never;
             path: {
                 /** @description Provider environment variable, such as ANTHROPIC_API_KEY. */
@@ -20159,6 +20243,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21566,9 +21659,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CloudSpawnRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {
@@ -30577,9 +30672,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SpawnSessionRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {
@@ -35637,9 +35734,11 @@ export interface operations {
             };
             cookie?: never;
         };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SteerConversationRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {
@@ -41900,9 +41999,11 @@ export interface operations {
             };
             cookie?: never;
         };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SendSessionMessageRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {

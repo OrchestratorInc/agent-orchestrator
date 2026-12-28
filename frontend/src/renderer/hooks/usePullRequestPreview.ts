@@ -40,7 +40,7 @@ export function pullRequestPreviewQueryKey(url: string) {
 	return ["pr-preview", canonicalPRUrl(url) ?? url] as const;
 }
 
-function pullRequestPreviewQueryOptions(url: string) {
+export function pullRequestPreviewQueryOptions(url: string) {
 	const queryKey = pullRequestPreviewQueryKey(url);
 	return {
 		queryKey,

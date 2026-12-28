@@ -1240,6 +1240,152 @@ describe("ChatWorkspace steering", () => {
 		expect(screen.queryByText("git status")).not.toBeInTheDocument();
 	});
 
+	it("clubs consecutive steering messages together without a stale Worked for row between them", () => {
+		const turnId = "turn-consecutive-steers";
+		const at = (seconds: number) => new Date(Date.parse("2026-12-25T13:00:00Z") + seconds * 1_000).toISOString();
+		render(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					turns: [{ id: turnId, state: "running" as const, requestedAt: at(0), startedAt: at(0) }],
+					items: [
+						{
+							kind: "message" as const, id: "u-1", turnId, sequence: 1, revision: 0,
+							role: "user" as const, origin: "human" as const, text: "Investigate the failure.",
+							streaming: false, createdAt: at(0),
+						},
+						{
+							kind: "activity" as const, id: "c-1", turnId, sequence: 2, revision: 0,
+							activityKind: "command" as const, status: "completed" as const,
+							summary: "Ran checks", detail: { command: "git status" }, createdAt: at(4),
+						},
+						{
+							kind: "activity" as const, id: "steer-1", turnId, sequence: 3, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "Focus on the renderer.",
+							detail: { event: "steer" as const, text: "Focus on the renderer.", origin: "human" },
+							createdAt: at(10),
+						},
+						{
+							kind: "activity" as const, id: "steer-2", turnId, sequence: 4, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "Skip the mobile package.",
+							detail: { event: "steer" as const, text: "Skip the mobile package.", origin: "human" },
+							createdAt: at(12),
+						},
+						{
+							kind: "activity" as const, id: "steer-3", turnId, sequence: 5, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "Keep tests minimal.",
+							detail: { event: "steer" as const, text: "Keep tests minimal.", origin: "human" },
+							createdAt: at(15),
+						},
+					],
+				}}
+				onSteer={vi.fn()}
+			/>,
+		);
+
+		expect(document.querySelectorAll("[data-chat-turn]")).toHaveLength(2);
+		expect(document.querySelectorAll("[data-turn-worked]")).toHaveLength(1);
+		expect(document.querySelectorAll("[data-turn-live-row]")).toHaveLength(1);
+		expect(screen.getAllByText("Steered")).toHaveLength(1);
+		const turns = [...document.querySelectorAll("[data-chat-turn]")];
+		expect(within(turns[1] as HTMLElement).getByText("Focus on the renderer.")).toBeVisible();
+		expect(within(turns[1] as HTMLElement).getByText("Skip the mobile package.")).toBeVisible();
+		expect(within(turns[1] as HTMLElement).getByText("Keep tests minimal.")).toBeVisible();
+	});
+
+	it("keeps steers sent before any agent work in the opening turn without a stale Worked for row", () => {
+		const turnId = "turn-early-steers";
+		const at = (seconds: number) => new Date(Date.parse("2026-12-25T13:00:00Z") + seconds * 1_000).toISOString();
+		render(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					turns: [{ id: turnId, state: "running" as const, requestedAt: at(0), startedAt: at(0) }],
+					items: [
+						{
+							kind: "message" as const, id: "u-1", turnId, sequence: 1, revision: 0,
+							role: "user" as const, origin: "human" as const, text: "Fix the login flow.",
+							streaming: false, createdAt: at(0),
+						},
+						{
+							kind: "activity" as const, id: "steer-1", turnId, sequence: 2, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "Check signup too.",
+							detail: { event: "steer" as const, text: "Check signup too.", origin: "human" },
+							createdAt: at(3),
+						},
+						{
+							kind: "activity" as const, id: "steer-2", turnId, sequence: 3, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "Ignore legacy routes.",
+							detail: { event: "steer" as const, text: "Ignore legacy routes.", origin: "human" },
+							createdAt: at(5),
+						},
+					],
+				}}
+				onSteer={vi.fn()}
+			/>,
+		);
+
+		expect(document.querySelectorAll("[data-chat-turn]")).toHaveLength(1);
+		expect(document.querySelectorAll("[data-turn-worked]")).toHaveLength(0);
+		expect(document.querySelectorAll("[data-turn-live-row]")).toHaveLength(1);
+		expect(screen.getAllByText("Steered")).toHaveLength(1);
+	});
+
+	it("clubs consecutive steers across an empty assistant placeholder while a turn is running", () => {
+		const turnId = "turn-steer-empty-placeholder";
+		const at = (seconds: number) => new Date(Date.parse("2026-12-25T13:00:00Z") + seconds * 1_000).toISOString();
+		render(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					turns: [{ id: turnId, state: "running" as const, requestedAt: at(0), startedAt: at(0) }],
+					items: [
+						{
+							kind: "message" as const, id: "u-1", turnId, sequence: 1, revision: 0,
+							role: "user" as const, origin: "human" as const, text: "Investigate the failure.",
+							streaming: false, createdAt: at(0),
+						},
+						{
+							kind: "activity" as const, id: "c-1", turnId, sequence: 2, revision: 0,
+							activityKind: "command" as const, status: "completed" as const,
+							summary: "Ran checks", detail: { command: "git status" }, createdAt: at(4),
+						},
+						{
+							kind: "activity" as const, id: "steer-1", turnId, sequence: 3, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "Focus on the renderer.",
+							detail: { event: "steer" as const, text: "Focus on the renderer.", origin: "human" },
+							createdAt: at(10),
+						},
+						{
+							kind: "message" as const, id: "a-empty", turnId, sequence: 4, revision: 0,
+							role: "assistant" as const, origin: "provider" as const, text: "   ",
+							streaming: true, createdAt: at(11),
+						},
+						{
+							kind: "activity" as const, id: "steer-2", turnId, sequence: 5, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "Skip the mobile package.",
+							detail: { event: "steer" as const, text: "Skip the mobile package.", origin: "human" },
+							createdAt: at(12),
+						},
+					],
+				}}
+				onSteer={vi.fn()}
+			/>,
+		);
+
+		expect(document.querySelectorAll("[data-chat-turn]")).toHaveLength(2);
+		expect(document.querySelectorAll("[data-turn-worked]")).toHaveLength(1);
+		expect(document.querySelectorAll("[data-turn-live-row]")).toHaveLength(1);
+		expect(screen.getAllByText("Steered")).toHaveLength(1);
+	});
+
 	it("shows the queued dock while messages are still queued between turns", () => {
 		const snapshot = {
 			...withQueuedMessages(),

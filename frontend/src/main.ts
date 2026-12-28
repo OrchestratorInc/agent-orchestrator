@@ -1,4 +1,6 @@
 import { desktopPostHogEnabled } from "./main/posthog-policy";
+import { Worker } from "node:worker_threads";
+import type { WrappedStats } from "./shared/wrapped";
 import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
@@ -3822,6 +3824,21 @@ ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
 	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());
+if (isDev) {
+	ipcMain.handle("wrapped:stats", (event) => {
+		if (event.sender !== getShellWebContents()) throw new AoError("WRAPPED_UNTRUSTED_IPC", "Untrusted wrapped stats request.");
+		return new Promise<WrappedStats | null>((resolve, reject) => {
+			const worker = new Worker(path.join(__dirname, "wrapped-worker.js"));
+			const onExit = (code: number) => reject(new AoError("WRAPPED_WORKER_EXITED", `Wrapped worker exited without a result (${code}).`));
+			worker.once("exit", onExit);
+			worker.once("error", reject);
+			worker.once("message", (stats: WrappedStats | null) => {
+				worker.off("exit", onExit);
+				resolve(stats);
+			});
+		});
+	});
+}
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();
 	const env = process.platform === "win32"
@@ -4824,7 +4841,7 @@ const artifactSnapshotStore = createArtifactSnapshotStore({
 	directory: path.join(desktopDataDir, "artifact-previews"),
 	render: artifactSnapshotRenderer.render,
 });
-registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore });
+registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore, trusted: (id) => trustedShellWebContents.has(id) });
 registerCloudArtifactIpc({
 	ipcMain,
 	viewSharedArtifact: async (linkId) => {
@@ -5000,6 +5017,7 @@ ipcMain.handle("keybindings:set", async (_event, overrides: KeybindingOverrides)
 	keybindingOverrides = await writeKeybindingOverrides(path.dirname(runFile), overrides);
 	// Menu items show the user's own bindings.
 	if (process.platform === "darwin" && getShellWebContents()) installMacAppMenu();
+	trayController?.refreshMenu();
 	return keybindingOverrides;
 });
 ipcMain.handle("keybindings:setRecording", (event, active: unknown): void => {
@@ -5958,10 +5976,17 @@ void app.whenReady().then(async () => {
 	soundNotificationsEnabled = initialUiSettings.soundNotificationsEnabled;
 	terminalShellPreference = initialUiSettings.terminalShell;
 	if (browserQuitRequested) return;
+	let awakeTray: ReturnType<typeof createAwakeTrayMonitor> | undefined;
 	if (isTrayEnabled(process.platform)) {
 		trayController = createTrayController({
 			focusWindow: focusMainWindow,
-			openSession: trayLifecycle.openSession,
+			openOrchestrator: trayLifecycle.openOrchestrator,
+			openSettings: trayLifecycle.openSettings,
+			settingsAccelerator: () => {
+				const binding = effectiveShortcutBindings("open-settings", process.platform === "darwin", keybindingOverrides)[0];
+				return binding ? shortcutBindingAccelerator(binding) : undefined;
+			},
+			setStayAwake: (on) => void awakeTray?.setOn(on),
 			quitCompletely: () => {
 				quitTelemetry.begin("tray_quit_completely");
 				desktopQuit.quitCompletely();
@@ -5971,10 +5996,11 @@ void app.whenReady().then(async () => {
 		});
 	}
 	if (trayController) {
-		const awakeTray = createAwakeTrayMonitor({
+		awakeTray = createAwakeTrayMonitor({
 			baseURL: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
 			request: (url, init) => fetch(url, init),
 			setState: (active) => trayController?.setAwakeState(active),
+			setToggle: (state) => trayController?.setAwakeToggle(state),
 			pollIntervalMs: 15_000,
 			idlePollIntervalMs: 60_000,
 			// Every shell window shows Stay Awake in its sidebar and gets each change.
@@ -5983,7 +6009,7 @@ void app.whenReady().then(async () => {
 				for (const shellContents of trustedShellWebContents.values()) if (!shellContents.isDestroyed()) shellContents.send("awake:state", state);
 			},
 		});
-		app.once("will-quit", () => awakeTray.dispose());
+		app.once("will-quit", () => awakeTray?.dispose());
 	}
 	// macOS and Linux shutdown, reboot or log out: never hold that quit.
 	powerMonitor.on("shutdown", () => {

@@ -86,6 +86,37 @@ function matchesPathSuffix(normalized: string, candidate: string): boolean {
 	return isValidPathPrefix(normalized, prefix);
 }
 
+/** Equal spellings apart from case, without letting a case fold change the length. */
+function sameIgnoringCase(left: string, right: string): boolean {
+	return left === right || (left.length === right.length && left.toLowerCase() === right.toLowerCase());
+}
+
+function endsWithPathIgnoringCase(path: string, suffix: string): boolean {
+	if (path.length <= suffix.length || path[path.length - suffix.length - 1] !== "/") return false;
+	return sameIgnoringCase(path.slice(path.length - suffix.length), suffix);
+}
+
+function matchesPathSuffixIgnoringCase(normalized: string, candidate: string): boolean {
+	if (endsWithPathIgnoringCase(candidate, normalized)) return true;
+	if (!endsWithPathIgnoringCase(normalized, candidate)) return false;
+	const prefix = normalized.slice(0, normalized.length - candidate.length);
+	return isValidPathPrefix(normalized, prefix);
+}
+
+/** A workspace root on a Windows host: a drive path (C:/repo) or a UNC share (//host/share). */
+export function isWindowsWorkspacePath(path: string | undefined): boolean {
+	return Boolean(path && /^(?:[A-Za-z]:[\\/]|\\\\|[/]{2})/.test(path));
+}
+
+export function isWindowsFileSystemPlatform(platform: string | undefined): boolean {
+	return platform?.toLowerCase() === "windows" || platform?.toLowerCase() === "win32";
+}
+
+export type WorkspaceFileMatchOptions = {
+	/** Resolve a unique match that differs from the reference only in case (a Windows workspace). */
+	caseInsensitive?: boolean;
+};
+
 function allowsBasenameFallback(normalized: string): boolean {
 	const slash = normalized.lastIndexOf("/");
 	return slash < 0 || isValidPathPrefix(normalized, normalized.slice(0, slash + 1));
@@ -95,6 +126,7 @@ function allowsBasenameFallback(normalized: string): boolean {
 export function findWorkspaceFilePath(
 	rawPath: string,
 	paths: readonly string[],
+	{ caseInsensitive = false }: WorkspaceFileMatchOptions = {},
 ): string | undefined {
 	if (hasNonFileScheme(rawPath)) return undefined;
 	const normalized = normalizeWorkspaceFileReference(rawPath);
@@ -103,31 +135,53 @@ export function findWorkspaceFilePath(
 	const exact = paths.find((path) => normalizeWorkspacePath(path) === normalized);
 	if (exact) return exact;
 
+	if (caseInsensitive) {
+		const whole = paths.filter((path) => sameIgnoringCase(normalized, normalizeWorkspacePath(path)));
+		if (whole.length > 0) return whole.length === 1 ? whole[0] : undefined;
+	}
+
 	const suffixes = paths.filter((path) => matchesPathSuffix(normalized, normalizeWorkspacePath(path)));
 	if (suffixes.length === 1) return suffixes[0];
+
+	if (caseInsensitive) {
+		const folded = paths.filter((path) => matchesPathSuffixIgnoringCase(normalized, normalizeWorkspacePath(path)));
+		if (folded.length === 1) return folded[0];
+		// An ambiguous case-folded suffix stays ambiguous: the basename cannot
+		// tell which of the matches the link meant.
+		if (folded.length > 1) return undefined;
+	}
 
 	if (!allowsBasenameFallback(normalized)) return undefined;
 
 	const base = fileBasename(normalized);
 	const byBase = paths.filter((path) => fileBasename(normalizeWorkspacePath(path)) === base);
-	return byBase.length === 1 ? byBase[0] : undefined;
+	if (byBase.length === 1) return byBase[0];
+	if (!caseInsensitive) return undefined;
+
+	const byBaseFolded = paths.filter((path) => sameIgnoringCase(fileBasename(normalizeWorkspacePath(path)), base));
+	return byBaseFolded.length === 1 ? byBaseFolded[0] : undefined;
 }
 
 /** Reuse hits and misses for one immutable workspace catalog. */
-export function createWorkspaceFileLookup(paths: readonly string[]): (reference: string) => string | undefined {
+export function createWorkspaceFileLookup(
+	paths: readonly string[],
+	{ caseInsensitive = false }: WorkspaceFileMatchOptions = {},
+): (reference: string, inlineCode?: boolean) => string | undefined {
 	const results = new Map<string, string | undefined>();
 	let index: {
 		exact: Map<string, string>;
 		byBasename: Map<string, { path: string; normalized: string }[]>;
+		byBasenameFolded: Map<string, { path: string; normalized: string }[]>;
 	} | undefined;
-	const resolve = (reference: string): string | undefined => {
+	const resolve = (reference: string, inlineCode: boolean): string | undefined => {
 		if (hasNonFileScheme(reference)) return undefined;
 		const normalized = normalizeWorkspaceFileReference(reference);
 		if (!normalized) return undefined;
+		const fold = caseInsensitive && (!inlineCode || /[/.]/.test(normalized) || reference.trimStart().startsWith("./"));
 		// Build on the first file reference, not for chats without any. A fresh
 		// session mount must not normalize the whole catalog for every snippet.
 		if (!index) {
-			index = { exact: new Map(), byBasename: new Map() };
+			index = { exact: new Map(), byBasename: new Map(), byBasenameFolded: new Map() };
 			for (const path of paths) {
 				const candidate = normalizeWorkspacePath(path);
 				if (!index.exact.has(candidate)) index.exact.set(candidate, path);
@@ -135,24 +189,42 @@ export function createWorkspaceFileLookup(paths: readonly string[]): (reference:
 				const entries = index.byBasename.get(base) ?? [];
 				entries.push({ path, normalized: candidate });
 				index.byBasename.set(base, entries);
+				const foldedBase = base.toLowerCase();
+				const foldedEntries = index.byBasenameFolded.get(foldedBase) ?? [];
+				foldedEntries.push({ path, normalized: candidate });
+				index.byBasenameFolded.set(foldedBase, foldedEntries);
 			}
 		}
 		const exact = index.exact.get(normalized);
 		if (exact) return exact;
 		// Every suffix match shares the final path segment. Keep duplicates in
 		// the bucket: they must remain ambiguous, just as in the linear lookup.
-		const candidates = index.byBasename.get(fileBasename(normalized)) ?? [];
+		const base = fileBasename(normalized);
+		const candidates = index.byBasename.get(base) ?? [];
+		const foldedCandidates = fold ? index.byBasenameFolded.get(base.toLowerCase()) ?? [] : [];
+		if (foldedCandidates.length > 0) {
+			const whole = foldedCandidates.filter(({ normalized: candidate }) => sameIgnoringCase(normalized, candidate));
+			if (whole.length > 0) return whole.length === 1 ? whole[0]?.path : undefined;
+		}
 		const suffixes = candidates.filter(({ normalized: candidate }) => matchesPathSuffix(normalized, candidate));
 		if (suffixes.length === 1) return suffixes[0]?.path;
+		if (foldedCandidates.length > 0) {
+			const folded = foldedCandidates.filter(({ normalized: candidate }) => matchesPathSuffixIgnoringCase(normalized, candidate));
+			if (folded.length === 1) return folded[0]?.path;
+			if (folded.length > 1) return undefined;
+		}
 		if (!allowsBasenameFallback(normalized)) return undefined;
-		return candidates.length === 1 ? candidates[0]?.path : undefined;
+		if (candidates.length === 1) return candidates[0]?.path;
+		const foldedBase = foldedCandidates.filter(({ normalized: candidate }) => sameIgnoringCase(fileBasename(candidate), base));
+		return foldedBase.length === 1 ? foldedBase[0]?.path : undefined;
 	};
-	return (reference) => {
-		if (results.has(reference)) return results.get(reference);
-		const result = resolve(reference);
+	return (reference, inlineCode = false) => {
+		const key = inlineCode && caseInsensitive ? `inline:${reference}` : `path:${reference}`;
+		if (results.has(key)) return results.get(key);
+		const result = resolve(reference, inlineCode);
 		// Streaming can produce arbitrarily many incomplete references.
 		if (results.size >= 1024) results.clear();
-		results.set(reference, result);
+		results.set(key, result);
 		return result;
 	};
 }

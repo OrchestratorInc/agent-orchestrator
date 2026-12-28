@@ -272,7 +272,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	const agentSwitchTo = activeTransition || interfaceSwitch.settling ? agentSwitchTarget(interfaceSwitch.transition) : undefined;
 	// An account move keeps the mode and the agent: the conversation or terminal
 	// stays on screen with its status in the header, as a local move does.
-	const accountMove = Boolean(interfaceSwitch.transition?.targetAccountId);
+	const accountMove = Boolean(interfaceSwitch.transition?.targetAccountId || interfaceSwitch.status?.endedAccountMove);
 	const accountMoveOwnsHandoff = accountMove && !interfaceSwitch.starting && (activeTransition || interfaceSwitch.settling);
 	const cloudLoader = Boolean(isCloud && !cloudDrainWaiting && !accountMoveOwnsHandoff && !(agentSwitchTo && session?.mode === "chat") && (
 		interfaceSwitch.starting || activeTransition || interfaceSwitch.settling ||

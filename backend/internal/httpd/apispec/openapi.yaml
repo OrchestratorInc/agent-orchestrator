@@ -733,6 +733,51 @@ paths:
         to it skips it
       tags:
       - conversations
+  /api/v1/agents/{agent}/connect:
+    post:
+      operationId: connectAgent
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartAgentAuthResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Open the fixed command that connects this computer for one agent
+      tags:
+      - agents
   /api/v1/agents/{agent}/endpoint:
     delete:
       operationId: clearAgentEndpoint
@@ -3518,6 +3563,14 @@ paths:
         schema:
           description: Provider environment variable, such as ANTHROPIC_API_KEY.
           type: string
+      - description: Observed credential revision from GET /api/v1/agents/provider-keys.
+          When set, removal fails with 409 if the stored key changed.
+        in: query
+        name: revision
+        schema:
+          description: Observed credential revision from GET /api/v1/agents/provider-keys.
+            When set, removal fails with 409 if the stored key changed.
+          type: string
       responses:
         "200":
           content:
@@ -3531,6 +3584,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "501":
           content:
             application/json:
@@ -4618,6 +4677,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CloudSpawnRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "201":
@@ -11653,6 +11716,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SpawnSessionRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "201":
@@ -15973,6 +16040,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SteerConversationRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "202":
@@ -21164,6 +21235,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SendSessionMessageRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "200":
@@ -25850,6 +25925,8 @@ components:
           type: string
         available:
           type: boolean
+        connectCommand:
+          type: string
         customEndpoint:
           $ref: '#/components/schemas/AgentEndpointStatus'
         displayCommand:
@@ -36903,6 +36980,8 @@ components:
           type: string
         name:
           type: string
+        revision:
+          type: string
         withdrawFailed:
           type: boolean
       required:
@@ -38460,6 +38539,9 @@ components:
       properties:
         attachment:
           $ref: '#/components/schemas/AttachmentInput'
+        clientMessageId:
+          maxLength: 128
+          type: string
         message:
           maxLength: 4096
           minLength: 1
@@ -39948,6 +40030,9 @@ components:
           - tool
           - command
           - path
+          type: string
+        lastUsedAt:
+          format: date-time
           type: string
         messageId:
           type: string

@@ -191,9 +191,94 @@ it("edits the worker and orchestrator instructions", async () => {
 it("blocks instructions over 16 KB", async () => {
 	mocks.get.mockResolvedValue({ project: project({}) });
 	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
-	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "x".repeat(16 * 1024 + 1) } });
+	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "é".repeat(8 * 1024 + 1) } });
 	expect(screen.getByText("Instructions must be at most 16 KB.")).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	expect(mocks.patch).not.toHaveBeenCalled();
+});
+
+it("keeps Cloud instructions read-only for members even on form submission", async () => {
+	mocks.org = { id: "org-1", role: "member" };
+	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
+	const worker = await screen.findByLabelText("Worker instructions");
+	expect(worker).toBeDisabled();
+	expect(screen.getByLabelText("Orchestrator instructions")).toBeDisabled();
+	expect(screen.getByRole("note")).toHaveTextContent("Only organization owners and admins");
+	fireEvent.change(worker, { target: { value: "Changed instructions." } });
+	fireEvent.submit(document.getElementById("project-settings-form")!);
+	expect(mocks.patch).not.toHaveBeenCalled();
+});
+
+it("reports a dirty instructions draft as unsaveable when the member loses admin rights", async () => {
+	const onSaveState = vi.fn();
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const view = render(<QueryClientProvider client={client}><CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>);
+	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "Unsaved worker." } });
+	mocks.org = { id: "org-1", role: "member" };
+	view.rerender(<QueryClientProvider client={client}><CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>);
+	await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: true, unsaveable: true })));
+	expect(screen.getByLabelText("Worker instructions")).toBeDisabled();
+});
+
+it("omits a whitespace-only worker edit when saving changed orchestrator instructions", async () => {
+	mocks.get.mockResolvedValue({ project: project({}) });
+	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
+	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "   " } });
+	fireEvent.change(screen.getByLabelText("Orchestrator instructions"), { target: { value: "Updated orchestrator." } });
+	await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledOnce());
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { orchestratorRules: "Updated orchestrator." } });
+});
+
+it("preserves instruction drafts when a refresh fails and retries without replacing them", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	mocks.get.mockResolvedValue({ project: project({ agentRules: "Saved worker." }) });
+	render(<QueryClientProvider client={client}><CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>);
+	const worker = await screen.findByLabelText("Worker instructions");
+	fireEvent.change(worker, { target: { value: "Unsaved worker." } });
+	mocks.get.mockRejectedValueOnce(new Error("Refresh unavailable"));
+	await act(() => client.invalidateQueries({ queryKey: ["cloud-project-settings"] }));
+	expect(await screen.findByRole("alert")).toHaveTextContent("Refresh unavailable");
+	expect(worker).toHaveValue("Unsaved worker.");
+	await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+	await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+	expect(screen.getByLabelText("Worker instructions")).toBe(worker);
+	expect(worker).toHaveValue("Unsaved worker.");
+});
+
+it("adopts untouched instructions returned by a save before the next edit", async () => {
+	mocks.get.mockResolvedValue({ project: project({ agentRules: "Saved worker.", orchestratorRules: "Saved orchestrator." }) });
+	mocks.patch.mockResolvedValueOnce({ project: project({ agentRules: "New worker.", orchestratorRules: "Updated elsewhere." }) });
+	renderWith(<CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" />);
+	fireEvent.change(await screen.findByLabelText("Worker instructions"), { target: { value: "New worker." } });
+	await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	await waitFor(() => expect(screen.getByLabelText("Orchestrator instructions")).toHaveValue("Updated elsewhere."));
+	expect(mocks.patch.mock.calls[0][2]).toEqual({ config: { agentRules: "New worker." } });
+	fireEvent.change(screen.getByLabelText("Orchestrator instructions"), { target: { value: "Next orchestrator." } });
+	await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(2));
+	expect(mocks.patch.mock.calls[1][2]).toEqual({ config: { orchestratorRules: "Next orchestrator." } });
+});
+
+it("keeps saved Cloud instructions when an older refresh finishes after the save", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	mocks.get.mockResolvedValue({ project: project({ agentRules: "Saved worker." }) });
+	render(<QueryClientProvider client={client}><CloudProjectInstructionsSettings projectId="p" cloudOrgId="org-1" /></QueryClientProvider>);
+	const worker = await screen.findByLabelText("Worker instructions");
+	fireEvent.change(worker, { target: { value: "New worker." } });
+	let finishRefresh!: (value: unknown) => void;
+	mocks.get.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+	const refresh = client.invalidateQueries({ queryKey: ["cloud-project-settings"] });
+	await waitFor(() => expect(finishRefresh).toBeDefined());
+	await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+	await waitFor(() => expect(client.getQueryData(["cloud-project-settings", "https://cloud.test", "org-1", "p"])).toMatchObject({ config: { agentRules: "New worker." } }));
+	await act(async () => {
+		finishRefresh({ project: project({ agentRules: "Stale worker." }) });
+		await refresh;
+	});
+	expect(worker).toHaveValue("New worker.");
+	expect(client.getQueryData(["cloud-project-settings", "https://cloud.test", "org-1", "p"])).toMatchObject({ config: { agentRules: "New worker." } });
 });
 
 it("describes the working folder as the workspace user's until the control plane checks ao-worker sessions out there", async () => {

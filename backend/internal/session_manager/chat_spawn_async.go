@@ -117,7 +117,14 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	m.asyncChatSpawnsMu.Lock()
 	m.asyncChatSpawns[id] = run
 	m.asyncChatSpawnsMu.Unlock()
+	var releaseSpace func()
+	if retain := in.cfg.RetainAttachmentSpace; retain != nil {
+		releaseSpace = retain()
+	}
 	m.runInBackground(func() {
+		if releaseSpace != nil {
+			defer releaseSpace()
+		}
 		if in.retry {
 			defer m.endAgentResume(id)
 		}
