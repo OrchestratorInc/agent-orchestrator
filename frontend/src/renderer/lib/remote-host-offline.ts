@@ -8,10 +8,7 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
  */
 export const RETRY_FEEDBACK_MS = 700;
 
-/**
- * connecting: not connected yet since the app started. reconnecting: it was, and its checks started
- * failing. unreachable: they kept failing, and it is still retried. failed: refused for another reason.
- */
+/** connecting: not connected since the app started. reconnecting: it was. unreachable: checks kept failing. failed: refused for another reason. */
 export type HostConnectionState = "connected" | "connecting" | "reconnecting" | "unreachable" | "unauthorized" | "incompatible" | "localNotReady" | "failed";
 
 export function hostConnectionState(host: RemoteHost | undefined, listSettled: boolean): HostConnectionState {
@@ -29,6 +26,7 @@ export function isHostPending(state: HostConnectionState): boolean {
 	return state === "connecting" || state === "reconnecting" || state === "localNotReady";
 }
 
+/** Without a label, a short status to show beside the host's own name. */
 export function hostStatusText(state: HostConnectionState, label: string, t: TFunction): string {
 	switch (state) {
 		case "connecting": return label ? t("remote.connecting", { label }) : t("remote.connectingUnnamed");
@@ -36,7 +34,7 @@ export function hostStatusText(state: HostConnectionState, label: string, t: TFu
 		case "unreachable": return label ? t("remote.cantReach", { label }) : t("remote.cantReachUnnamed");
 		case "unauthorized": return t("remote.passwordRejected");
 		case "incompatible": return t("remote.updateAO");
-		case "localNotReady": return t("remote.localNotReady");
+		case "localNotReady": return label ? t("remote.localNotReady") : t("remote.connectingUnnamed");
 		case "failed": return t("remote.notConnected");
 		case "connected": return "";
 	}

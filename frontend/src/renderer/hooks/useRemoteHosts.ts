@@ -164,10 +164,7 @@ export type RemoteHost = {
 	unreachable?: boolean;
 	/** Why the last connect failed, when it failed for another reason. */
 	error?: string;
-	/**
-	 * Still connected, but its last check went unanswered: it is checked again before the connection is dropped.
-	 * answering: the connection itself carried traffic lately. silent: it did not.
-	 */
+	/** Still connected, but its last check went unanswered. answering: the connection carried traffic lately. silent: it did not. */
 	missedCheck?: "answering" | "silent";
 	/** Not connected, and its checks went unanswered for long enough to say it can't be reached. It is still retried. */
 	cantReach?: true;

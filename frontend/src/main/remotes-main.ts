@@ -72,8 +72,7 @@ export type RemotesIpcDeps = {
 	hostUpdate?: { read: (entry: RemoteEntry) => Promise<HostUpdateView | null>; start: (entry: RemoteEntry, version?: string) => Promise<HostUpdateView | null>; check: (entry: RemoteEntry) => Promise<string> };
 };
 
-// A live connection is pinged every 10 s, so one heard from within this long is carrying traffic
-// and a check that timed out beside it says nothing about the host.
+// Pings run every 10 s, so a connection heard from this recently still works even if a check timed out.
 const ANSWERING_WITHIN_MS = 15_000;
 
 export type LendKind = "browser" | "screen";
@@ -204,9 +203,7 @@ export function registerRemotesIpc(
 			after: <T>(operation: () => Promise<T>): Promise<T> => tail.then(operation),
 		};
 	};
-	// Work that waits on a remote host is ordered only per address, so a silent host delays no other.
-	// What it learned is saved and applied through `commits`, which never waits on a remote host.
-	// A commit may land while a check runs, so each check confirms its saved host again before it applies.
+	// Checks queue per address; `commits` never waits on a remote host, so a check confirms its saved host again before it commits.
 	const commits = inOrder();
 	const localTarget = inOrder();
 	const hostTails = new Map<string, Promise<void>>();
@@ -520,8 +517,7 @@ export function registerRemotesIpc(
 			throw error;
 		}
 	};
-	// Electron prints every rejected handler with its message, so the renderer asks for an
-	// expected failure as a value: a retry then logs nothing, and no address reaches the log.
+	// Electron prints every rejection with its message, so an expected failure is a value and no address is logged.
 	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string, failureAsValue?: true) => {
 		try {
 			return await orderedForHosts([url], () => connectSaved(url, hostId));

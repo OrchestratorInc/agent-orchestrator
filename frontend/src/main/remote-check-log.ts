@@ -17,10 +17,7 @@ export class RemoteCheckLog {
 		this.line(hostId, `connected attempt=${(outage?.failed.checks ?? 0) + 1} durationMs=${durationMs}${outage ? ` afterMs=${Date.now() - outage.failed.since}` : ""}`);
 	}
 
-	/**
-	 * silent: nothing answered, which in time makes the host unreachable. answering: the check
-	 * failed while the live connection still carried traffic. refused: the check ended for another reason.
-	 */
+	/** silent: nothing answered. answering: the live connection still carried traffic. refused: it failed for another reason. */
 	failed(hostId: string, code: string, durationMs: number, kind: "silent" | "answering" | "refused"): void {
 		const outage = this.outages.get(hostId) ?? { failed: { since: Date.now(), checks: 0 }, codes: new Set<string>(), unreachable: false };
 		this.outages.set(hostId, outage);
