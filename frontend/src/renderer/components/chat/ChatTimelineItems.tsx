@@ -4657,7 +4657,7 @@ function inlineToolImageData(raw: unknown, structured: boolean) {
 	const previewable = raster || webp || avif;
 	if (!prefix && !previewable) {
 		const reference = /^(?:[a-z][a-z0-9+.-]*:|[.~\\])/i.test(data) || /\.[a-z0-9]+(?:[?#].*)?$/i.test(data);
-		const path = !padding && /^[\w-]*(?:\/[\w-]+)+$/.test(data);
+		const path = !padding && data.includes("/") && /^[\w/-]+$/.test(data);
 		if (reference || path || (structured && !valid)) return undefined;
 	}
 	const bytes = data ? Math.max(0, Math.floor(data.length * 3 / 4) - padding) : undefined;

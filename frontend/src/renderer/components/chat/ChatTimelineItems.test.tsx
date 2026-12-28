@@ -1338,6 +1338,8 @@ describe("MCP tool rows", () => {
 			{ type: "image", mimeType: "image/png", data: "/api/images/42?size=small" },
 			{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
 			{ type: "image", mimeType: "image/png", data: "assets/chart" },
+			{ type: "image", mimeType: "image/png", data: "/api/images/" },
+			{ type: "image", mimeType: "image/png", data: "//server/share" },
 			{ type: "image", mimeType: "image/png", data: "screenshots/chart.png" },
 		];
 		const deep = JSON.parse("[".repeat(510) + "0" + "]".repeat(510));
@@ -1357,7 +1359,7 @@ describe("MCP tool rows", () => {
 		expect(kept.content[2]).toEqual({ type: "text", text: "Summary" });
 	});
 
-	it("keeps deeply nested results bounded and unsupported image bytes out of the result", () => {
+	it("preserves deeply nested fields and omits unsupported image bytes", () => {
 		const tiff = btoa("II\x2a\x00" + "\x00".repeat(119));
 		const svg = btoa("<svg></svg>");
 		const deep = JSON.parse("[".repeat(1500) + '"retained"' + "]".repeat(1500));
