@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Camera, ChartBar, CircleAlert, GripVertical, Hand, LoaderCircle, Monitor, MoreHorizontal, MousePointer2, Play, RefreshCw, ScanSearch, Send, VolumeX, X } from "@/components/app-icons";
 import { aoBridge } from "../lib/bridge";
 import { useAddDesktopAnnotationToChat } from "../lib/chat-context-bus";
-import { DesktopKeys, desktopPoint, readDesktopFrame } from "../lib/desktop-stream";
+import { DEAD_LINK_MS, DesktopKeys, desktopPoint, readDesktopFrame, RETRY_BASE_MS, RETRY_MAX_MS } from "../lib/desktop-stream";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -61,10 +61,6 @@ export type CloudDesktopPanelProps = {
 
 /** A stream hidden this long (tab not shown, or window minimized) is closed. */
 export const HIDDEN_DISCONNECT_MS = 60_000;
-export const RETRY_BASE_MS = 1_000;
-export const RETRY_MAX_MS = 60_000;
-/** A stream with no message (frame, state or pong) for this long is dead. */
-export const DEAD_LINK_MS = 10_000;
 
 /** Whether a failed desktop request can succeed later on its own. */
 export function desktopFailureRetryable(status: number, code?: string): boolean {
@@ -402,11 +398,13 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 				return;
 			}
 			if (!res.ok) {
+				const code = res.status === 403 ? await controlPlaneErrorCode(res) : undefined;
+				if (opIdRef.current !== opId) return;
 				const retry = desktopFailureRetryable(res.status);
 				retryRef.current.notBefore = Date.now() + retryAfterMs(res);
 				setRetryToken(retry ? ++retrySeqRef.current : 0);
 				setStatus(retry ? "unavailable" : "error");
-				setErrorText(t("cloudDesktop.error.statusFailed", { status: res.status }));
+				setErrorText(code === "SIGN_INS_ON_DESKTOP" ? t("cloudDesktop.error.signInsOnDesktop") : t("cloudDesktop.error.statusFailed", { status: res.status }));
 				return;
 			}
 			const stats = (await res.json()) as DesktopStats;
@@ -447,7 +445,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 				setStatus("error");
 				setErrorText(
 					res.status === 403
-						? t("cloudDesktop.error.editorsOnly")
+						? t(code === "SIGN_INS_ON_DESKTOP" ? "cloudDesktop.error.signInsOnDesktop" : "cloudDesktop.error.editorsOnly")
 						: code === "SESSION_PAUSED"
 							? t("cloudDesktop.error.paused")
 							: code === "CLOUD_DESKTOP_UNAVAILABLE"

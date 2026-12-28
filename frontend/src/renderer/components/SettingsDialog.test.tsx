@@ -144,7 +144,7 @@ vi.mock("../hooks/useSavedSignIns", () => ({
 		signIns.asked ||= enabled;
 		const kept = enabled ? signIns.kept : undefined;
 		return {
-			client: { deleteSavedSignIns: signIns.remove }, ready: true, userId: "user-1", queryKey: ["cloud-saved-sign-ins"],
+			client: { deleteSavedSignIn: signIns.remove }, ready: true, userId: "user-1", queryKey: ["cloud-saved-sign-ins"],
 			list: { isLoading: false, isPending: false, isError: kept === undefined, data: kept && { signIns: kept.map((one) => ({ kind: "website", expiresAt: "2026-02-01T00:00:00Z", sessions: [], ...one })) } },
 		};
 	},

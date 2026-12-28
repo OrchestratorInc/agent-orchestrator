@@ -30,7 +30,7 @@ export function SavedSignInsSection({ orgId, projectId, off = false }: { orgId: 
 	const removing = asked?.userId === userId ? asked.what : undefined;
 	const setRemoving = (what?: CloudCpSavedSignIn | "all") => setAsked(what && { userId, what });
 	const remove = useMutation({
-		mutationFn: (what: CloudCpSavedSignIn | "all") => client.deleteSavedSignIns(orgId, projectId, what === "all" ? undefined : what.id),
+		mutationFn: (what: CloudCpSavedSignIn | "all") => what === "all" ? client.deleteSavedSignIns(orgId, projectId) : client.deleteSavedSignIn(orgId, projectId, what.id),
 		onSuccess: async (left) => {
 			await queryClient.cancelQueries({ queryKey });
 			queryClient.setQueryData(queryKey, left);

@@ -4,6 +4,8 @@ import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
 
 const MAX_RETRIES = 6;
+/** The offering feature of a control plane where a session can ask its person to sign in to something. */
+export const SAVED_SIGN_INS_FEATURE = "saved-sign-ins";
 
 export function SignInNeededBanner({ client, orgId, sessionId, version }: { client: CloudClient; orgId: string; sessionId: string; version: string }) {
 	const [name, setName] = useState<string>();

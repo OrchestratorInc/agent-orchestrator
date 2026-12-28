@@ -1,6 +1,10 @@
 import { isMacPlatform } from "./platform";
 
 const FRAME_HEADER_BYTES = 20;
+export const RETRY_BASE_MS = 1_000;
+export const RETRY_MAX_MS = 60_000;
+/** A stream with no message (frame, state or pong) for this long is dead. */
+export const DEAD_LINK_MS = 10_000;
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Fn"]);
 
 export type DesktopFrame = {
@@ -64,11 +68,16 @@ export class DesktopKeys {
 		if (event.key === "CapsLock") return true;
 		if ([...event.key].length !== 1 || event.metaKey) return false;
 		if (!event.getModifierState("AltGraph") && (event.ctrlKey || (event.altKey && !isMacPlatform()))) return false;
+		this.text(event.key, send);
+		return true;
+	}
+
+	/** Types text with the held modifiers up, so they don't change it. */
+	text(text: string, send: SendInput): void {
 		const held = [...this.pressed.values()].filter((key) => MODIFIER_KEYS.has(key));
 		for (const key of held) send({ type: "key", key, down: false });
-		send({ type: "paste", text: event.key });
+		send({ type: "paste", text });
 		for (const key of held) send({ type: "key", key, down: true });
-		return true;
 	}
 
 	up(event: KeyPress, send: SendInput): void {

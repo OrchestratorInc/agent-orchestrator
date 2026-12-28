@@ -159,9 +159,9 @@ function AccountSignIns({ userId, orgId, sessionId, version }: { userId: string;
 	);
 }
 
-function SignInWarnings({ signIn }: { signIn: CloudCpSessionSignIn }) {
+function SignInWarnings({ warnings }: { warnings: string[] }) {
 	const { t } = useTranslation();
-	return signIn.warnings.filter((warning) => Object.hasOwn(WARNINGS, warning)).map((warning) => (
+	return warnings.filter((warning) => Object.hasOwn(WARNINGS, warning)).map((warning) => (
 		<p key={warning} className="flex min-w-0 items-start gap-1.5 text-foreground">
 			<TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-caution" />
 			<span className="min-w-0 text-pretty">{t(WARNINGS[warning]!)}</span>
@@ -196,7 +196,7 @@ function SignInCard({ signIn, busy, failure, onContinue, onDecline, onOpen }: {
 				{started || canSignIn(signIn) ? (
 					<>
 						<p className="text-pretty text-muted-foreground">{started ? t("signIns.card.started") : t("signIns.card.note", { name: shortName(signIn) })}</p>
-						<SignInWarnings signIn={signIn} />
+						<SignInWarnings warnings={signIn.warnings} />
 					</>
 				) : null}
 				{failure ? <p role="alert" className="text-destructive">{failure}</p> : null}
@@ -236,6 +236,10 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 	const name = shortName(signIn);
 	const windowId = signIn.windowId ?? "";
 	const handedOver = signIn.state === "loading";
+	const untrusted = signIn.warnings.includes("untrusted_program");
+	const [accepted, setAccepted] = useState(false);
+	const held = live && untrusted && !accepted;
+	const caution = live && untrusted && (held || view === "window");
 	const giveUp = () => {
 		if (view !== "notSaved" && view !== "problem" && !handedOver) onStep({ action: "close" });
 		onHide();
@@ -245,8 +249,10 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 	);
 	const words = {
 		waiting: { title: t("signIns.window.title", { name }), about: t(WAITING[signIn.state] ?? "signIns.window.opening") },
-		window: { title: t("signIns.window.title", { name }), about: t("signIns.window.private") },
-		check: { title: t("signIns.check.title"), about: t("signIns.check.about", { name }) },
+		window: { title: t("signIns.window.title", { name }), about: t(untrusted ? "signIns.warning.untrustedProgram" : "signIns.window.private") },
+		check: held
+			? { title: t("signIns.window.title", { name }), about: t("signIns.warning.untrustedProgram") }
+			: { title: t("signIns.check.title"), about: t("signIns.check.about", { name }) },
 		keepsPassword: { title: t("signIns.keepsPassword.title", { name }), about: t("signIns.keepsPassword.about") },
 		notSaved: { title: t("signIns.notSaved.title"), about: `${t(NOT_SAVED[signIn.notSaved ?? ""] ?? "signIns.notSaved.failed")} ${t("signIns.notSaved.nextTime")}` },
 		problem: { title: t("signIns.problem.title", { name }), about: failure ?? problemText(signIn.problem ?? "", t) },
@@ -255,9 +261,9 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 	return (
 		<Dialog open onOpenChange={(next) => { if (!next) giveUp(); }}>
 			<DialogContent
-				size={live ? "artifact" : "default"}
+				size={live && !held ? "artifact" : "default"}
 				// oxlint-disable-next-line shadcn/require-static-classes -- the shared frame every section dialog uses
-				className={live ? undefined : settingsDialogContentClass}
+				className={live && !held ? undefined : settingsDialogContentClass}
 				data-testid="sign-in-dialog"
 				showCloseButton={false}
 				onEscapeKeyDown={(event) => { if (live) event.preventDefault(); }}
@@ -268,12 +274,12 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 					<DialogDescription>
 						<span className="flex items-center gap-1.5 text-pretty">
 							{view === "waiting" ? <LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin motion-reduce:animate-none" /> : null}
-							{view === "window" ? <Lock aria-hidden="true" className="size-icon-sm shrink-0" /> : null}
+							{caution ? <TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-caution" /> : view === "window" ? <Lock aria-hidden="true" className="size-icon-sm shrink-0" /> : null}
 							<span>{words.about}</span>
 						</span>
 					</DialogDescription>
 				</header>
-				{live ? (
+				{live && !held ? (
 					<>
 						<div className="flex min-w-0 shrink-0 items-baseline gap-2 border-b border-border px-(--size-modal-padding) py-2 text-xs text-muted-foreground">
 							{page ? (
@@ -287,7 +293,7 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 						{screen({ hintId, onLeave: leaveScreen, onPage: setPage, onShown: setShown })}
 					</>
 				) : null}
-				{view === "window" ? (
+				{view === "window" && !held ? (
 					<div className={cn(settingsDialogBodyClass, "shrink-0 gap-2 border-t border-border text-xs text-muted-foreground")}>
 						<div className="flex items-start gap-2">
 							<Checkbox id={saveId} checked={save} onCheckedChange={(checked) => setSave(checked === true)} />
@@ -298,7 +304,7 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 						</div>
 						<p>{t("signIns.window.actsAsYou", { name })} {t("signIns.window.passwordHint")}</p>
 						{signIn.kind === "website" ? <p>{t("signIns.window.passkeys")}</p> : null}
-						<SignInWarnings signIn={signIn} />
+						<SignInWarnings warnings={signIn.warnings.filter((warning) => warning !== "untrusted_program")} />
 						{signIn.problem && !busy ? (
 							<p role="alert" className="flex min-w-0 items-start gap-1.5 text-foreground">
 								<TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-caution" />
@@ -309,8 +315,9 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 				) : null}
 				<div ref={footerRef} className={settingsDialogFooterClass}>
 					{view === "waiting" ? button(t(handedOver ? "common.close" : "confirm.cancel"), "secondary", giveUp) : null}
-					{view === "window" ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.window.done"), "accent", () => onStep({ action: "finish", windowId, save }))}</> : null}
-					{view === "check" ? <>{button(t("signIns.check.no"), "secondary", () => onStep({ action: "check", windowId, signedIn: false }))}{button(t("signIns.check.yes"), "accent", () => onStep({ action: "check", windowId, signedIn: true }), shown)}</> : null}
+					{held ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.card.continue"), "accent", () => setAccepted(true))}</> : null}
+					{view === "window" && !held ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.window.done"), "accent", () => onStep({ action: "finish", windowId, save }))}</> : null}
+					{view === "check" && !held ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.check.no"), "secondary", () => onStep({ action: "check", windowId, signedIn: false }))}{button(t("signIns.check.yes"), "accent", () => onStep({ action: "check", windowId, signedIn: true }), shown)}</> : null}
 					{view === "keepsPassword" ? <>{button(t("signIns.keepsPassword.no"), "secondary", giveUp)}{button(t("signIns.keepsPassword.yes"), "accent", () => onStep({ action: "allow", windowId }))}</> : null}
 					{view === "notSaved" ? button(t("signIns.notSaved.ok"), "accent", onHide) : null}
 					{view === "problem" ? <>{button(t("common.close"), "secondary", onHide)}{canSignIn(signIn) ? button(t("signIns.problem.again"), "accent", onAgain) : null}</> : null}

@@ -119,6 +119,26 @@ describe("SessionSignIns", () => {
 		await waitFor(() => expect(steps()).toEqual([{ action: "check", windowId: "window-1", signedIn: true }]));
 	});
 
+	it("lets the person keep nothing at the check", async () => {
+		renderSignIns({ state: "checking" }, { close: { state: "asked" } });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+		expect(steps()).toEqual([{ action: "close" }]);
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	});
+
+	it("never calls the window of a program the agent could change private, and shows it only after a yes", async () => {
+		renderSignIns({ state: "open", kind: "app", warnings: ["untrusted_program"] });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog).toHaveTextContent("it can read what you type into it");
+		expect(screen.queryByTestId("sign-in-screen")).toBeNull();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+		expect(await screen.findByTestId("sign-in-screen")).toBeVisible();
+		expect(dialog).toHaveTextContent("it can read what you type into it");
+		expect(dialog).not.toHaveTextContent("Private.");
+	});
+
 	it("says at once that a sign-in can't be saved", async () => {
 		renderSignIns({ state: "checking" }, { check: { state: "signed_in", notSaved: "signed_out" } });
 		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));

@@ -11,7 +11,7 @@ import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, SAVED_SIGN_INS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
@@ -4332,7 +4332,7 @@ export function CloudSessionChatSurface({
 				<>
 					<CloudBackgroundTasks client={client} orgId={cloud?.orgId} sessionId={session.id} live={live} />
 					<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} readOnly={readOnly} />
-					{cloud && !session.isTerminated ? <SessionSignIns key={`sign-ins-${session.id}`} orgId={cloud.orgId} sessionId={session.id} version={live?.signInsVersion} /> : null}
+					{cloud && !session.isTerminated && offering.features.includes(SAVED_SIGN_INS_FEATURE) ? <SessionSignIns key={`sign-ins-${session.id}`} orgId={cloud.orgId} sessionId={session.id} version={live?.signInsVersion} /> : null}
 					{switchError ? (
 						<ComposerErrorNotice
 							title={appI18n.t("agentSwitch.couldNotSwitch")}
