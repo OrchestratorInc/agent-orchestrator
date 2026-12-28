@@ -19,8 +19,9 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machin
 		connected: true,
 		authorizationRequired: false,
 		anotherAccountWorks: false,
+		orchestratorFolders: [] as { path: string; name: string }[],
 		remote: [] as { id: string; hostId: string; name: string; path: string; sessions: never[] }[],
-		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; identity?: { name: string; color: string } }[],
+		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; rootManaged?: boolean; identity?: { name: string; color: string } }[],
 		readiness: {} as Record<string, object[] | "pending" | undefined>,
 		settings: {} as Record<string, object | "pending" | undefined>,
 		permissionModes: undefined as { modes: Map<string, string[]>; unavailable: Map<string, string> } | undefined,
@@ -49,6 +50,7 @@ vi.mock("../../hooks/useProjectBot", () => ({
 	// `machine` records which machine each call goes to.
 	useCreateOrchestratorProject: (hostId?: string) => ({ mutateAsync: (input: object) => (machine("create", hostId), create(input)) }),
 	useCreateCloudOrchestrator: () => ({ mutateAsync: createCloud }),
+	useOrchestratorRepoFolders: () => state.orchestratorFolders,
 	useAddNewOrchestratorRepos: (_org?: string, hostId?: string) => (...args: unknown[]) => (machine("repos", hostId), addRepos(...args)),
 }));
 vi.mock("../../hooks/useCloudOffering", () => ({
@@ -153,6 +155,7 @@ describe("NewOrchestratorOnboarding", () => {
 		state.authorizationRequired = false;
 		state.anotherAccountWorks = false;
 		state.remote = [];
+		state.orchestratorFolders = [];
 		state.readiness = {};
 		state.settings = {};
 		state.permissionModes = undefined;
@@ -199,6 +202,17 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web"]);
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { names: ["web-app"], paths: ["/src/web"] }, done: true, starting: true });
 		expect(navigate).toHaveBeenCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "orchestrator-3" } });
+	});
+
+	it("suggests the repos of the orchestrators already made, whose own folders are never offered", async () => {
+		state.workspaces = [{ id: "first", name: "First", path: "/home/.ao/data/projects/first", rootManaged: true, sessions: [], identity: { name: "First", color: "blue" } }];
+		state.orchestratorFolders = [{ path: "/src/my-app", name: "my-app" }];
+		await start();
+		await next();
+		await next();
+		expect(screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual(["my-app"]);
+		await next();
+		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/my-app"]);
 	});
 
 	it("starts from scratch, takes an objective written on the next step, and names it Orchestrator N", async () => {

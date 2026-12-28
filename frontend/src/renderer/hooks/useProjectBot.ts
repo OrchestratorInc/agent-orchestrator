@@ -1,5 +1,5 @@
-import { useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useRef } from "react";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
@@ -12,6 +12,7 @@ import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useSwitchOpenedCloudProjectToV2 } from "./useCloudOrchestratorMode";
+import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 export type OrchestratorIdentityView = components["schemas"]["OrchestratorIdentityView"];
@@ -75,11 +76,37 @@ export function useProjectRepos(projectId: string, target: OrchestratorTarget = 
 				const { repositories } = await client.listProjectRepositories(target.cloudOrgId, projectId);
 				return repositories.map(cloudProjectRepo);
 			}
-			const { data, error } = await clientForSessionHost(target.hostId).GET("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } } });
-			if (error) throw error;
-			return data.repos ?? [];
+			return daemonProjectRepos(projectId, target.hostId);
 		},
 		enabled: enabled && Boolean(projectId),
+	});
+}
+
+async function daemonProjectRepos(projectId: string, hostId?: string): Promise<ProjectRepo[]> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}/repos", { params: { path: { id: projectId } } });
+	if (error) throw error;
+	return data.repos ?? [];
+}
+
+export type RepoFolder = { path: string; name: string };
+
+const NO_REPO_FOLDERS: RepoFolder[] = [];
+
+function addedRepoFolders(results: readonly { data?: ProjectRepo[]; isPending: boolean }[]): RepoFolder[] {
+	// All at once, so a row never moves or changes the default under the person.
+	if (results.some((result) => result.isPending)) return NO_REPO_FOLDERS;
+	return results.flatMap((result) => (result.data ?? []).flatMap((repo) => (repo.origin === "added" && repo.sourcePath ? [{ path: repo.sourcePath, name: repo.name }] : [])));
+}
+
+/** The folders a machine's V2-made orchestrators took as repos: their own project folder is Orchestrator's. */
+export function useOrchestratorRepoFolders(workspaces: readonly WorkspaceSummary[], hostId?: string, exceptProjectId?: string): RepoFolder[] {
+	const ids = useMemo(
+		() => workspaces.filter((workspace) => workspace.rootManaged && workspace.hostId === hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== exceptProjectId).map((workspace) => workspace.id),
+		[workspaces, hostId, exceptProjectId],
+	);
+	return useQueries({
+		queries: ids.map((id) => ({ queryKey: projectReposQueryKey(id, { hostId }), queryFn: () => daemonProjectRepos(id, hostId) })),
+		combine: addedRepoFolders,
 	});
 }
 
