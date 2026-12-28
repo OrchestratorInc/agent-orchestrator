@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { EventEmitter } from "node:events";
 import semver from "semver";
@@ -3738,7 +3738,7 @@ describe("quitAndInstallUpdate", () => {
     }
   });
 
-  it.skipIf(hostPlatform.value !== "linux").each(["removed", "not executable"])("protects the running image when the confirmed AppImage is %s during draft flush", async (fault) => {
+  it.skipIf(hostPlatform.value !== "linux").each(["removed", "not executable", "replaced", "truncated"])("protects the running image when the confirmed AppImage is %s during draft flush", async (fault) => {
     const image = nodePath.join(stateDir, "Orchestrator.AppImage");
     const installer = nodePath.join(stateDir, "new.AppImage");
     const restore = stubProcess("linux", "/tmp/.mount_ao/ao");
@@ -3756,7 +3756,8 @@ describe("quitAndInstallUpdate", () => {
       expect(module.isUpdateRestartRequested()).toBe(false);
       rmSync(markerDir);
       const confirming = new Promise<void>((resolve) => appEvents.once("before-quit", resolve));
-      const remote = module.quitAndInstallUpdate("2.0.0", "remote");
+      const origin = fault === "removed" ? "remote" : "local";
+      const handoff = module.quitAndInstallUpdate("2.0.0", origin);
       await confirming;
       autoUpdater.checkForUpdates.mockClear().mockImplementationOnce(async () => {
         rmSync(installer);
@@ -3768,9 +3769,14 @@ describe("quitAndInstallUpdate", () => {
       const flag = nodePath.join(stateDir, "update-restart", "relaunch-flag.json");
       expect(existsSync(flag)).toBe(true);
       if (fault === "removed") rmSync(installer);
-      else chmodSync(installer, 0o644);
+      else if (fault === "not executable") chmodSync(installer, 0o644);
+      else if (fault === "truncated") writeFileSync(installer, "n");
+      else {
+        writeFileSync(installer + ".tmp", "bad", { mode: 0o755 });
+        renameSync(installer + ".tmp", installer);
+      }
       expect(module.installPendingAppImageUpdate()).toBe(false);
-      await expect(remote).rejects.toMatchObject({ code: "REMOTE_APP_UPDATE_FAILED" });
+      await expect(handoff).rejects.toMatchObject({ code: origin === "remote" ? "REMOTE_APP_UPDATE_FAILED" : "UPDATE_NOT_READY" });
       expect(autoUpdater.downloadedUpdateHelper.clear).toHaveBeenCalledOnce();
       expect(existsSync(flag)).toBe(false);
       expect(module.isUpdateRestartRequested()).toBe(false);
@@ -3800,10 +3806,13 @@ describe("quitAndInstallUpdate", () => {
       await module.quitAndInstallUpdate("2.0.0");
       expect(readFileSync(image, "utf8")).toBe("old");
       expect(module.isUpdateRestartRequested()).toBe(false);
-      await module.quitAndInstallUpdate("2.0.0");
+      const confirming = new Promise<void>((resolve) => appEvents.once("before-quit", resolve));
+      const handoff = module.quitAndInstallUpdate("2.0.0");
+      await confirming;
       updaterEvents.get("error")?.(new Error("background check failed during draft flush"));
       expect(module.isUpdateRestartRequested()).toBe(true);
       expect(module.installPendingAppImageUpdate()).toBe(true);
+      await handoff;
       updaterEvents.get("error")?.(new Error("background check failed during teardown"));
       expect(module.isUpdateRestartRequested()).toBe(true);
       expect(module.installPendingAppImageUpdate()).toBe(true);

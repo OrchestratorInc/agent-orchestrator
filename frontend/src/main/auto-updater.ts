@@ -283,14 +283,16 @@ let stagedInCurrentProcess = false;
 let macRestartPreparation: Promise<UpdateInstallResult> | undefined;
 let suppressFallbackCheckError: { emitted: boolean } | undefined;
 let updateRestartRequested = false;
+type AppImageOutcome = "installed" | "cancelled" | "failed";
+let stagedAppImage: string | undefined;
 let appImageCacheReset: Promise<void> | undefined;
 let appImageInstall: {
   image: string;
-  installer: string;
+  installerIdentity: string;
   version: string;
   marker: RelaunchMarker;
   phase: "confirming" | "installing" | "installed";
-  finish?: (installed: boolean) => void;
+  finish?: (outcome: AppImageOutcome) => void;
 } | undefined;
 let restartFailureHandler: (() => void) | undefined;
 let macRestartProgress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
@@ -1493,6 +1495,7 @@ let awaitingStagedReplacement = false;
 
 function discardStagedBuild(): void {
   timedOutNativePreparation = undefined;
+  stagedAppImage = undefined;
   // Nothing valid is installable until the replacement lands: the only build in
   // the cache belongs to a channel the user has left.
   awaitingStagedReplacement = true;
@@ -2276,7 +2279,7 @@ function wireUpdaterEvents(): void {
   if (appImagePath() !== undefined) {
     app.once("quit", () => {
       const image = appImagePath();
-      if (!image || getAppImageInstallBlocker(image) || !appImageInstaller(image)) autoUpdater.autoInstallOnAppQuit = false;
+      if (!image || getAppImageInstallBlocker(image) || !stagedAppImage || appImageInstallerIdentity(image) !== stagedAppImage) autoUpdater.autoInstallOnAppQuit = false;
     });
   }
   if (process.platform === "darwin") {
@@ -2481,6 +2484,8 @@ function wireUpdaterEvents(): void {
     // could never fire, because the clock is only ever minutes old.
     const restaged = stagedAtMs !== undefined && info?.version === stagedVersion;
     const previousStagedReleaseNotes = stagedReleaseNotes;
+    const image = appImagePath();
+    if (image && (!restaged || !stagedInCurrentProcess)) stagedAppImage = appImageInstallerIdentity(image);
     stagedVersion = info?.version;
     stagedInCurrentProcess = true;
     if (process.platform === "darwin" && stagedVersion) {
@@ -2531,7 +2536,7 @@ function wireUpdaterEvents(): void {
   });
   autoUpdater.on("error", (err) => {
     if (process.platform !== "darwin" && updateRestartRequested && (!appImageInstall || appImageInstall.phase === "installing")) {
-      clearUpdateRestartRequest();
+      clearUpdateRestartRequest("failed");
       restartFailureHandler?.();
     }
     recordUpdateDiagnostic("electron-updater-error", {}, err);
@@ -3325,22 +3330,21 @@ function appImagePath(): string | undefined {
 }
 
 // AppImageUpdater unlinks the current image before moving this file into place.
-function appImageInstaller(image: string): string | undefined {
+function appImageInstallerIdentity(image: string): string | undefined {
   const installer = (autoUpdater as unknown as { installerPath?: string | null }).installerPath;
   if (!installer || !path.isAbsolute(installer) || path.resolve(installer) === path.resolve(image)) return;
   try {
-    const file = lstatSync(installer);
-    if (!file.isFile() || !file.size || !(file.mode & 0o100)) return;
+    const file = lstatSync(installer, { bigint: true });
+    if (!file.isFile() || !file.size || !(file.mode & 0o100n)) return;
     accessSync(installer, fsConstants.R_OK);
-    return installer;
+    return [installer, file.dev, file.ino, file.size, file.ctimeNs].join(":");
   } catch {
     return undefined;
   }
 }
 
-function requireAppImageInstaller(image: string, expected?: string): string {
-  const installer = appImageInstaller(image);
-  if (installer && (!expected || installer === expected)) return installer;
+function requireAppImageInstaller(image: string, expected = stagedAppImage): string {
+  if (expected && appImageInstallerIdentity(image) === expected) return expected;
   discardStagedBuild();
   autoUpdater.autoInstallOnAppQuit = false;
   appImageCacheReset = clearPendingUpdateCache();
@@ -3430,7 +3434,7 @@ export function setUpdateRestartFailureHandler(handler: () => void): void { rest
 
 export function isUpdateRestartRequested(): boolean { return updateRestartRequested; }
 
-export function clearUpdateRestartRequest(): void {
+export function clearUpdateRestartRequest(outcome: "cancelled" | "failed" = "cancelled"): void {
   if (!updateRestartRequested) return;
   const marker = appImageInstall?.marker;
   if (marker && appImageInstall?.phase !== "installed") {
@@ -3440,7 +3444,7 @@ export function clearUpdateRestartRequest(): void {
       console.warn("Could not clear the cancelled AppImage restart marker", error);
     }
   }
-  appImageInstall?.finish?.(false);
+  appImageInstall?.finish?.(outcome);
   appImageInstall = undefined;
   updateRestartRequested = false;
   macRestartPreparation = undefined;
@@ -3454,7 +3458,7 @@ export function installPendingAppImageUpdate(): boolean {
   try {
     const blocker = getAppImageInstallBlocker(pending.image);
     if (blocker) throw new Error(blocker);
-    requireAppImageInstaller(pending.image, pending.installer);
+    requireAppImageInstaller(pending.image, pending.installerIdentity);
     if (appImagePath() !== pending.image || !stagedInCurrentProcess || stagedVersion !== pending.version ||
         (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) ||
         (configuredFeedSettings && stagedBuildIsStale(configuredFeedSettings))) {
@@ -3469,10 +3473,10 @@ export function installPendingAppImageUpdate(): boolean {
     autoUpdater.autoInstallOnAppQuit = false;
     discardStagedBuild();
     watchAppImageRelaunch(installed, pending.marker);
-    pending.finish?.(true);
+    pending.finish?.("installed");
     return true;
   } catch (error) {
-    clearUpdateRestartRequest();
+    clearUpdateRestartRequest("failed");
     broadcast({ state: "error", ...updateErrorFields(error, "install") });
     return false;
   } finally {
@@ -3525,7 +3529,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string, origin: "l
         // Signal the next boot that it is a post-update relaunch so the startup loader
         // shows "Updating / Restarting" copy. Kept inside manual-install so no
         // channel write or check can interleave before quitAndInstall below.
-        const installer = image && requireAppImageInstaller(image);
+        const installerIdentity = image && requireAppImageInstaller(image);
         let marker: RelaunchMarker | undefined;
         if (escalationStateDir && stagedVersion) {
           const write = image ? new AbortController() : undefined;
@@ -3543,9 +3547,9 @@ export async function quitAndInstallUpdate(confirmedVersion?: string, origin: "l
         if (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) {
           throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
         }
-        if (image && installer) {
+        if (image && installerIdentity) {
           if (!marker) throw new AoError("UPDATE_NOT_READY", appImageMessage("settings.updates.appImage.marker"));
-          appImageInstall = { image, installer, version: stagedVersion, marker, phase: "confirming" };
+          appImageInstall = { image, installerIdentity, version: stagedVersion, marker, phase: "confirming" };
         }
       });
     } catch (err) {
@@ -3562,12 +3566,17 @@ export async function quitAndInstallUpdate(confirmedVersion?: string, origin: "l
     try {
       if (image) {
         const pending = appImageInstall;
-        const handoff = pending && origin === "remote"
-          ? new Promise<boolean>((resolve) => { pending.finish = resolve; })
-          : undefined;
+        if (!pending) throw new AoError("UPDATE_NOT_READY", appImageMessage("settings.updates.appImage.missing"));
+        const handoff = new Promise<AppImageOutcome>((resolve) => { pending.finish = resolve; });
         app.quit();
-        if (handoff && !await handoff) {
-          throw new AoError("REMOTE_APP_UPDATE_FAILED", lastStatus.message || "The update was cancelled on that computer.");
+        const outcome = await handoff;
+        if (outcome === "cancelled" && origin === "remote") {
+          throw new AoError("REMOTE_APP_UPDATE_FAILED", "The update was cancelled on that computer.");
+        }
+        if (outcome === "failed") {
+          const message = lastStatus.state === "error" ? lastStatus.message : undefined;
+          throw new AoError(origin === "remote" ? "REMOTE_APP_UPDATE_FAILED" : "UPDATE_NOT_READY",
+            message || appImageMessage("settings.updates.appImage.missing"));
         }
       } else {
         recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
