@@ -109,14 +109,17 @@ export function useWrapped() {
 		},
 	});
 
-	const [shown, setShown] = useState<{ year: WrappedStats | null } | null>(null);
+	const [frozen, setShown] = useState<{ account: string; year: WrappedStats | null } | null>(null);
+	// Another account's year is never shown, so signing out or switching builds it again.
+	const shown = frozen?.account === account ? frozen : null;
 	const known = elsewhere.data;
+	const answered = elsewhere.isError || (known !== undefined && !elsewhere.isFetching && (!elsewhere.isStale || elsewhere.isFetchedAfterMount));
 	// With nothing on this computer, the whole year is elsewhere, so it is worth waiting for.
-	const waitForElsewhere = local.data === null && account !== "" && ((known === undefined && !elsewhere.isError) || elsewhere.isFetching);
-	if (!shown && local.isSuccess && !local.isFetching && (!cloud.loading || waited) && !waitForElsewhere) {
+	const waitForElsewhere = local.data === null && account !== "" && !answered;
+	if (!shown && local.isSuccess && !local.isFetching && (account !== "" || !cloud.loading || waited) && !waitForElsewhere) {
 		const moved = new Map([...(local.data?.links?.moved ?? []), ...(known?.moved ?? [])]);
 		const unreached = account !== "" && (known?.unreached ?? true);
-		setShown({ year: withElsewhere(local.data, known?.sessions ?? [], YEAR, unreached, moved) });
+		setShown({ account, year: withElsewhere(local.data, known?.sessions ?? [], YEAR, unreached, moved) });
 	}
 
 	const unreachedEmpty = shown !== null && !shown.year && Boolean(account) && (known?.unreached ?? true);

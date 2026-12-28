@@ -15,7 +15,9 @@ export function wrappedDatabasePath(env: NodeJS.ProcessEnv = process.env, home: 
 function isTally(value: unknown, year: number): value is WrappedTally {
 	const tally = value as Partial<WrappedTally> | null;
 	return typeof tally === "object" && tally !== null && tally.year === year && typeof tally.zone === "string"
-		&& Number.isFinite(tally.upTo) && typeof tally.upToId === "string" && Array.isArray(tally.conversations);
+		&& Number.isFinite(tally.upTo) && typeof tally.upToId === "string" && Array.isArray(tally.conversations)
+		&& tally.conversations.every((entry) => Array.isArray(entry) && typeof entry[0] === "string" && Number.isFinite(entry[1]) && Array.isArray(entry[2])
+			&& entry[2].every((turn) => Array.isArray(turn) && (turn[0] === null || typeof turn[0] === "string") && Number.isFinite(turn[1])));
 }
 
 export type WrappedStatsCache = {
@@ -44,7 +46,7 @@ export function createWrappedStatsCache(options: {
 		if (saved || parsed?.db !== db || parsed.year !== year) return;
 		const record = (value: unknown) => value === null || (typeof value === "object" && !Array.isArray(value));
 		const tallyKept = (parsed.tallyVersion ?? 1) === 1;
-		if (parsed.version === 3 && tallyKept && Number.isFinite(parsed.at) && record(parsed.stats) && record(parsed.tally)) saved = parsed as Saved;
+		if (parsed.version === 3 && tallyKept && Number.isFinite(parsed.at) && record(parsed.stats) && (parsed.tally === null || isTally(parsed.tally, year))) saved = parsed as Saved;
 		// Stats saved in an older shape are read again, but their command tally, the slow part, still holds.
 		else if (tallyKept && isTally(parsed.tally, year)) carried = parsed.tally;
 	}).catch(() => undefined);
