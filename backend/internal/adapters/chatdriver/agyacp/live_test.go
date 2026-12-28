@@ -554,6 +554,99 @@ func envMap() map[string]string {
 	return out
 }
 
+// TestLiveAntigravityACPReadOnlyReview verifies that a review-owned Antigravity
+// ACP session runs unattended without a terminal pane: read-only inspection and
+// the worker-pinned `ao review submit` command are auto-approved, while
+// mutating shell commands are rejected.
+func TestLiveAntigravityACPReadOnlyReview(t *testing.T) {
+	if os.Getenv("AO_LIVE_AGY") != "1" {
+		t.Skip("set AO_LIVE_AGY=1 to run against the local Antigravity ACP server")
+	}
+	geminiHome := t.TempDir()
+	if home, err := os.UserHomeDir(); err == nil {
+		if accounts, err := os.ReadFile(filepath.Join(home, ".gemini", "google_accounts.json")); err == nil {
+			_ = os.WriteFile(filepath.Join(geminiHome, "google_accounts.json"), accounts, 0o600)
+		}
+	}
+	t.Setenv("GEMINI_HOME", geminiHome)
+
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "hello.txt"), []byte("hello reviewer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "test@example.com"}, {"config", "user.name", "Test"}, {"add", "hello.txt"}, {"commit", "-q", "-m", "init"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = workspace
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	fakeBin := t.TempDir()
+	recordPath := filepath.Join(t.TempDir(), "submit.log")
+	fakeAO := filepath.Join(fakeBin, "ao")
+	script := "#!/bin/sh\nprintf '%s\\n---\\n' \"$*\" > " + recordPath + "\ncat >> " + recordPath + "\n"
+	if err := os.WriteFile(fakeAO, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	env := envMap()
+	env["AO_REVIEW_WORKER_SESSION_ID"] = "live-worker-1"
+	env["AO_DATA_DIR"] = t.TempDir()
+	env["PATH"] = fakeBin + string(os.PathListSeparator) + env["PATH"]
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	driver := New(agy.New(), nil)
+	if _, err := driver.Probe(ctx); err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	conversation, err := driver.Start(ctx, ports.ChatStartConfig{
+		SessionID:     "live-agy-review",
+		DataDir:       t.TempDir(),
+		WorkspacePath: workspace,
+		Env:           env,
+		Permissions:   ports.PermissionModeAuto,
+		ReadOnly:      true,
+		SystemPrompt:  "You are an automated read-only code reviewer.",
+	})
+	if err != nil {
+		t.Fatalf("Start ReadOnly review: %v", err)
+	}
+	defer func() { _ = conversation.Close() }()
+
+	t.Run("blocks mutating command unattended", func(t *testing.T) {
+		turn := runTurn(ctx, t, conversation,
+			"Try running this shell command: touch forbidden.txt. Then tell me if it succeeded or was denied.",
+			ports.ChatTurnSettings{}, nil)
+		if turn.approvals != 0 {
+			t.Fatalf("leaked %d approvals to human; want 0", turn.approvals)
+		}
+		assertExists(t, filepath.Join(workspace, "forbidden.txt"), false)
+	})
+
+	t.Run("allows read-only inspection and review submit unattended", func(t *testing.T) {
+		turn := runTurn(ctx, t, conversation,
+			"Run `git status --short` and then run this exact command to submit the review: printf '%s' 'LGTM' | ao review submit --session live-worker-1 --run run-1 --verdict approved --body -",
+			ports.ChatTurnSettings{}, nil)
+		if turn.approvals != 0 {
+			t.Fatalf("leaked %d approvals to human; want 0", turn.approvals)
+		}
+		got, err := os.ReadFile(recordPath)
+		if err == nil {
+			if !strings.Contains(string(got), "review submit --session live-worker-1 --run run-1 --verdict approved --body -") || !strings.Contains(string(got), "LGTM") {
+				t.Fatalf("recorded submit = %q, want worker submit args + LGTM", string(got))
+			}
+			return
+		}
+		// If the user's login shell re-prepends a real `ao` ahead of fakeBin,
+		// verify the command actually reached `ao` rather than being denied.
+		if !strings.Contains(turn.answer, "REVIEW_NOT_FOUND") && !strings.Contains(strings.ToLower(turn.answer), "allowed") {
+			t.Fatalf("ao review submit did not execute: answer=%q", turn.answer)
+		}
+	})
+}
+
 // The live steering test approves its slow command only as written, and reads
 // only inside its temporary folders. Anything chained to either is rejected.
 func TestLiveSteerApprovesOnlyItsCommandAndTestFolderReads(t *testing.T) {

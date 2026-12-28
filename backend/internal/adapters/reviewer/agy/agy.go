@@ -70,6 +70,13 @@ func (*Reviewer) Harness() domain.ReviewerHarness { return HarnessID }
 var _ ports.Reviewer = (*Reviewer)(nil)
 var _ ports.ReviewerCanceller = (*Reviewer)(nil)
 var _ ports.ReviewerPolicyVersion = (*Reviewer)(nil)
+var _ ports.ReviewerChatProfile = (*Reviewer)(nil)
+
+// ReviewChatHarness runs review passes in Antigravity's typed ACP Chat. The
+// review conversation is read-only: AO pins ACP to default mode and answers
+// every permission request so read-only inspection and review submission
+// proceed unattended without needing a terminal pane.
+func (*Reviewer) ReviewChatHarness() domain.AgentHarness { return domain.HarnessAgy }
 
 // ReviewPolicyVersion identifies the settings applied at launch.
 func (*Reviewer) ReviewPolicyVersion() string { return "agy-settings-v1" }
