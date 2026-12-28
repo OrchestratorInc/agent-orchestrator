@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentAccountsQueryKey, useAgentAccountActions, useAgentAccounts } from "./useAgentAccounts";
 import { CloudCpError } from "../lib/cloud-cp";
 import { providerConnectionsKey } from "./useProviderConnections";
-import { cloudAgentAccountsListKey, cloudSessionAccountKey, cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits } from "./useCloudAgentAccounts";
+import { refreshCloudAgentAccounts, cloudAgentAccountsListKey, cloudSessionAccountKey, cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits } from "./useCloudAgentAccounts";
 
 const mocks = vi.hoisted(() => ({ listAgentAccountLimits: vi.fn(), local: vi.fn(), login: vi.fn(), userId: "user", baseUrl: "https://cloud.test", ready: true }));
 
@@ -37,6 +37,24 @@ beforeEach(() => {
 });
 
 describe("useCloudAgentAccountLimits", () => {
+	it("drops only the replaced login while reloading and ignores a late refresh from its old credential", async () => {
+		const client = new QueryClient();
+		const key = cloudAgentAccountLimitsQueryKey(mocks.baseUrl, mocks.userId);
+		const other = { ...reading, accountId: "other" };
+		client.setQueryData(key, [reading, other]);
+		const late = Promise.withResolvers<{ agentAccountLimits: typeof reading[] }>();
+		mocks.listAgentAccountLimits.mockReturnValueOnce(late.promise);
+		const { result } = renderHook(() => useCloudAgentAccountActions(), { wrapper: wrapper(client) });
+		const oldRefresh = result.current.refreshLimits();
+		await refreshCloudAgentAccounts(client, mocks.baseUrl, mocks.userId, {
+			replaced: { agent: reading.agent, accountId: reading.accountId },
+		});
+		expect(client.getQueryData(key)).toEqual([other]);
+		late.resolve({ agentAccountLimits: [reading] });
+		await oldRefresh;
+		expect(client.getQueryData(key)).toEqual([other]);
+	});
+
 	it("reads the accounts' limits", async () => {
 		mocks.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [reading] });
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

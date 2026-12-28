@@ -193,7 +193,9 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 	// On success the panel closes; the row's status line shows the connection.
 	// A panel that already left closes nothing, so a newer panel stays open.
 	const finish = async () => {
-		await refreshCloudAgentAccounts(queryClient, baseUrl, userId);
+		await refreshCloudAgentAccounts(queryClient, baseUrl, userId, {
+			replaced: account?.id === "new" ? undefined : { agent, accountId: account?.id },
+		});
 		if (!unmountedRef.current) onClose();
 	};
 

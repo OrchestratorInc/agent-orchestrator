@@ -107,8 +107,20 @@ export function hasCloudPlanLimits(account: Pick<CloudCpAgentAccount, "credentia
 /** How long Refresh waits for fresh readings before giving up. */
 const CLOUD_LIMITS_REFRESH_TIMEOUT_MS = 30_000;
 
-export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUrl: string, userId: string, includeLimits = true) {
-	if (includeLimits) cancelAccountLimitsRefresh(queryClient, cloudAgentAccountLimitsQueryKey(baseUrl, userId));
+export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUrl: string, userId: string, {
+	includeLimits = true, replaced,
+}: { includeLimits?: boolean; replaced?: { agent: string; accountId?: string } } = {}) {
+	const limitsKey = cloudAgentAccountLimitsQueryKey(baseUrl, userId);
+	if (includeLimits) cancelAccountLimitsRefresh(queryClient, limitsKey);
+	if (replaced) {
+		// Invalidation keeps old data while the new query is pending or fails.
+		// Drop the replaced credential's reading before the accounts can reload.
+		const id = replaced.accountId ?? queryClient.getQueryData<CloudCpAgentAccount[]>(cloudAgentAccountsListKey(baseUrl, userId))
+			?.find((row) => row.agent === replaced.agent && row.isDefault)?.id;
+		await queryClient.cancelQueries({ queryKey: limitsKey, exact: true });
+		queryClient.setQueryData<CloudCpAgentAccountLimits[] | null>(limitsKey, (previous) =>
+			previous?.filter((item) => item.agent !== replaced.agent || (id && item.accountId !== id)) ?? previous);
+	}
 	void queryClient.invalidateQueries({ queryKey: [...cloudAgentAccountsQueryKey, "tokens", baseUrl, userId] });
 	const connections = { queryKey: providerConnectionsKey(baseUrl, userId), exact: true };
 	const accounts = {
@@ -155,7 +167,7 @@ export function useCloudAgentAccountActions({ askVendor = true } = {}) {
 				clearTimeout(timer);
 			}
 		},
-		() => refreshCloudAgentAccounts(queryClient, baseUrl, userId, false),
+		() => refreshCloudAgentAccounts(queryClient, baseUrl, userId, { includeLimits: false }),
 	);
 	return {
 		refresh,
