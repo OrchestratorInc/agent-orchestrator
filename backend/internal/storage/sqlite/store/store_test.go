@@ -1113,11 +1113,12 @@ func TestArchiveScansLeaveRoomForPointReads(t *testing.T) {
 		s := store.NewStore(nil, db)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		results := make(chan error, 4)
+		results := make(chan error, 5)
 		for range 2 {
 			go func() { _, err := s.ListAllSessions(ctx); results <- err }()
 		}
 		go func() { _, err := s.ListSessions(ctx, "project"); results <- err }()
+		go func() { _, err := s.ListReleasedArchivedSessions(ctx); results <- err }()
 		synctest.Wait()
 		if got := db.Stats().WaitCount; got != 1 {
 			t.Errorf("%d archive scans waiting on the pool, want 1", got)
@@ -1128,7 +1129,7 @@ func TestArchiveScansLeaveRoomForPointReads(t *testing.T) {
 			t.Errorf("%d pool waiters, want one archive scan and one point read", got)
 		}
 		cancel()
-		for range 4 {
+		for range cap(results) {
 			if err := <-results; !errors.Is(err, context.Canceled) {
 				t.Errorf("cancelled read returned %v", err)
 			}

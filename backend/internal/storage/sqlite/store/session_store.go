@@ -1443,7 +1443,11 @@ func (s *Store) ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, e
 // ListReleasedArchivedSessions returns the archived sessions retention may
 // delete, each with when it was archived.
 func (s *Store) ListReleasedArchivedSessions(ctx context.Context) ([]domain.ArchivedSession, error) {
+	if err := s.acquireArchiveScan(ctx); err != nil {
+		return nil, err
+	}
 	rows, err := s.qr.ListReleasedArchivedSessions(ctx)
+	s.archiveScan.Release(1)
 	if err != nil {
 		return nil, errors.Errorf("list released archived sessions: %w", err)
 	}
