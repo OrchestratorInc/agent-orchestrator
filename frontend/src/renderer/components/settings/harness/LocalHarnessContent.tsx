@@ -660,7 +660,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 	startAuthRef.current = startAuth;
 
-	const checkAuth = useCallback((agentId: AgentId, purpose: "login" | "display" = "display") => {
+	const checkAuth = useCallback((agentId: AgentId, purpose: "login" | "display" | "override" = "display") => {
 		const checks = authChecksInFlight.current;
 		const existing = checks.get(agentId);
 		setCheckingAuth((current) => current.includes(agentId) ? current : [...current, agentId]);
@@ -683,10 +683,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			void invalidateAgentModelCatalogs(queryClient, agentId, hostId);
 			const readiness = await ensureAgentReadiness([agentId], "display", hostId);
 			if (!current()) return undefined;
+			if (purpose === "override" && !readiness.agents.some((row) => row.id === agentId)) return undefined;
 			// A merge may reorder the host list. Only a change to this agent supersedes its display result.
-			if (purpose !== "login" || replaceEqualDeep(before, cachedAgent()) === before) {
-				cacheAgentReadiness(queryClient, readiness, hostId);
-			}
+			if (purpose !== "display" && replaceEqualDeep(before, cachedAgent()) !== before) return undefined;
+			cacheAgentReadiness(queryClient, readiness, hostId);
 			if (mountedRef.current) setAuthCheckErrors((current) => ({ ...current, [agentId]: undefined }));
 			return result;
 		}).catch(failed).finally(() => {
@@ -694,12 +694,14 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			checks.delete(agentId);
 			if (mountedRef.current) setCheckingAuth((current) => current.filter((id) => id !== agentId));
 		});
+		if (purpose === "override") return probe.then((result) => result?.agent?.authStatus === "configured" ? display : result);
 		return purpose === "login" ? probe : display;
 	}, [hostId, queryClient, readinessKey]);
 
 	checkAuthRef.current = checkAuth;
 
-	const verifyCliAuth = useCallback(async (agentId: AgentId, current: () => boolean, confirmed: (status?: string) => boolean, signingIn = true, attempts = AUTH_VERIFY_ATTEMPTS) => {
+	const verifyCliAuth = useCallback(async (agentId: AgentId, current: () => boolean, confirmed: (status?: string) => boolean, terminal?: { signingIn: boolean; attempts: number }) => {
+		const { signingIn = true, attempts = AUTH_VERIFY_ATTEMPTS } = terminal ?? {};
 		const provider = agentAccountProviderFor(agentId);
 		const key = agentAccountsQueryKeyFor(hostId);
 		const device = (account: AgentAccount) => account.provider === provider && account.device;
@@ -707,11 +709,12 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		const readAccounts = () => fetchAgentAccounts(true, hostId).catch(() => undefined);
 		if (provider && signingIn) void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
 
-		const check = async () => {
+		const check = async (lastAttempt: boolean) => {
 			const ownRow = cliLoginOnOwnRow(agentId);
 			const before = queryClient.getQueryState(key);
 			const unchanged = () => mountedRef.current && before === queryClient.getQueryState(key) && before?.fetchStatus !== "fetching";
-			const auth = checkAuth(agentId, signingIn ? "login" : "display");
+			const checkOverride = terminal && lastAttempt && !confirmed("configured");
+			const auth = checkAuth(agentId, !signingIn ? "display" : checkOverride ? "override" : "login");
 			const [probe, accounts] = await Promise.all([
 				signingIn && ownRow ? undefined : auth,
 				provider && (signingIn || ownRow) ? readAccounts() : undefined,
@@ -743,7 +746,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		for (let attempt = 0; attempt < attempts; attempt++) {
 			if (attempt) await new Promise((resolve) => window.setTimeout(resolve, AUTH_VERIFY_RETRY_MS));
 			if (!current()) return undefined;
-			status = await check();
+			status = await check(attempt === attempts - 1);
 			if (!current()) return undefined;
 			if (confirmed(status)) {
 				if (agentId === "grok") void refreshAgentAccounts(queryClient, hostId).catch(() => undefined);
@@ -809,22 +812,25 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			} : current);
 			return;
 		}
-		const status = await verifyCliAuth(workflow.agentId, current, (value) => authWorkflowSucceeded(workflow, value), signingIn, attempts);
+		const status = await verifyCliAuth(workflow.agentId, current, (value) => authWorkflowSucceeded(workflow, value), { signingIn, attempts });
 		if (!current()) return;
 		const signedOut = status === "unauthorized";
 		if (authWorkflowSucceeded(workflow, status)) return closeVerified();
 		const clearedKeyName = options.clearedKeyName;
-		const authAccount = queryClient.getQueryData<AgentReadiness>(readinessKey)?.agents
-			.find((agent) => agent.id === workflow.agentId)?.authentication.account;
-		const activeEnvKey = authAccount?.sourceKind === "environment" ? authAccount.source?.trim() : undefined;
+		const activeOverride = () => {
+			const auth = queryClient.getQueryData<AgentReadiness>(readinessKey)?.agents
+				.find((agent) => agent.id === workflow.agentId)?.authentication;
+			return auth?.state === "configured" && auth.account?.sourceKind === "environment" ? auth.account.source?.trim() : undefined;
+		};
+		const activeEnvKey = signingIn && status === "configured" ? activeOverride() : undefined;
 		let storedKey: ProviderKey | undefined;
-		if (signingIn && status === "configured" && activeEnvKey) {
+		if (activeEnvKey) {
 			const keys = await queryClient.fetchQuery({
 				queryKey: providerKeysQueryKey(hostId),
 				queryFn: () => fetchProviderKeys(hostId),
 				staleTime: 0,
 			}).catch(() => undefined);
-			if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
+			if (!current()) return;
 			// Only offer one-click removal when the probe evidenced this exact
 			// environment variable, AO holds a revision-bound copy, and no other
 			// harness shares it.
@@ -836,9 +842,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				&& key.agents[0] === workflow.agentId,
 			);
 		}
-		const overrideKey = storedKey?.revision
+		const overrideKey = !activeEnvKey || activeEnvKey !== activeOverride() ? undefined : storedKey?.revision
 			? { name: storedKey.name, clearable: true, revision: storedKey.revision }
-			: clearedKeyName && status === "configured" && activeEnvKey === clearedKeyName
+			: activeEnvKey === clearedKeyName
 				? { name: clearedKeyName, clearable: false }
 				: undefined;
 		setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {

@@ -3046,10 +3046,12 @@ describe("HarnessSettingsSection", () => {
 	const mockCommandCodeOverride = ({
 		agents,
 		withdrawFailed = false,
+		readinessFailed = false,
 		account = { sourceKind: "environment", source: "COMMAND_CODE_API_KEY", method: "api_key" },
 	}: {
 		agents: string[];
 		withdrawFailed?: boolean;
+		readinessFailed?: boolean;
 		account?: AgentReadiness["agents"][number]["authentication"]["account"];
 	}) => {
 		const initial = { agents: [agentReadiness("command-code", "Command Code", { authentication: "configured" })] };
@@ -3081,7 +3083,10 @@ describe("HarnessSettingsSection", () => {
 			if (path === "/api/v1/agents/{agent}/probe") {
 				return { data: { agent: { id: "command-code", authStatus: keyCleared ? "authorized" : "configured" }, installed: true } } as never;
 			}
-			if (path === "/api/v1/agents/readiness/ensure") return { data: keyCleared ? authorized : initial } as never;
+			if (path === "/api/v1/agents/readiness/ensure") {
+				if (readinessFailed) throw new Error("Readiness unavailable");
+				return { data: keyCleared ? authorized : initial } as never;
+			}
 			return { data: undefined } as never;
 		});
 		return vi.spyOn(apiClient, "DELETE").mockImplementation(async (path) => {
@@ -3109,6 +3114,15 @@ describe("HarnessSettingsSection", () => {
 		await waitFor(() => expect(within(within(row).getByTestId("harness-auth-terminal")).getByText("Login status unavailable")).toBeInTheDocument(), { timeout: 8_000 });
 		expect(within(row).queryByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" })).not.toBeInTheDocument();
 		expect(del).not.toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", expect.anything());
+	}, 15_000);
+
+	it("does not offer to clear a cached override when terminal readiness fails", async () => {
+		mockCommandCodeOverride({ agents: ["command-code"], readinessFailed: true });
+		const row = await completeCommandCodeTerminalLogin();
+
+		const terminal = within(row).getByTestId("harness-auth-terminal");
+		expect(await within(terminal).findByText("Login status unavailable", {}, { timeout: 8_000 })).toBeInTheDocument();
+		expect(within(row).queryByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" })).not.toBeInTheDocument();
 	}, 15_000);
 
 	it("does not offer to clear an exclusive saved key when the probe lacks environment evidence", async () => {
