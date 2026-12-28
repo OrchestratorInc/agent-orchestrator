@@ -847,6 +847,8 @@ func TestForkRegistersTheArtifactsItsOriginalHad(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.store = store
+	capturer := artifactversions.New(store, m.dataDir, nil)
+	m.SetArtifactScanner(capturer)
 	now := time.Now().UTC()
 	session := func() domain.SessionRecord {
 		t.Helper()
@@ -858,7 +860,6 @@ func TestForkRegistersTheArtifactsItsOriginalHad(t *testing.T) {
 	}
 	source := session()
 	src := m.artifactDir(source.ID)
-	capturer := artifactversions.New(store, m.dataDir, nil)
 	rows := func(id domain.SessionID) []domain.SessionArtifactRecord {
 		t.Helper()
 		rows, err := store.ListSessionArtifacts(ctx, id)
@@ -898,7 +899,7 @@ func TestForkRegistersTheArtifactsItsOriginalHad(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	track()
+	// Left for the fork to notice: no scan runs after the swap.
 	register("chart.png", cutoff.Add(time.Minute))
 
 	sourceIDs := map[string]bool{}

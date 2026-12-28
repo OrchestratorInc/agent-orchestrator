@@ -163,7 +163,9 @@ func (m *Manager) copyForkFiles(ctx context.Context, fork *ports.SpawnFork, id d
 	if artifactDir != "" {
 		var err error
 		if fork.ArtifactsAsOf.IsZero() && fork.ArtifactsTurnID == "" {
-			err = m.copyForkArtifacts(ctx, fork.SourceSessionID, artifactDir)
+			if err = m.scanForkSource(ctx, fork.SourceSessionID); err == nil {
+				err = m.copyForkArtifacts(ctx, fork.SourceSessionID, artifactDir)
+			}
 		} else {
 			err = m.copyForkArtifactsAsOf(ctx, fork.SourceSessionID, artifactDir, fork.ArtifactsAsOf, fork.ArtifactsTurnID)
 		}
@@ -175,6 +177,25 @@ func (m *Manager) copyForkFiles(ctx context.Context, fork *ports.SpawnFork, id d
 		}
 	}
 	return m.copyForkAttachments(ctx, fork, id)
+}
+
+// ArtifactScanner brings a session's artifact rows up to date with its files.
+type ArtifactScanner interface {
+	Scan(ctx context.Context, sess domain.SessionRecord) error
+}
+
+// SetArtifactScanner lets a fork notice a file its original just renamed.
+func (m *Manager) SetArtifactScanner(scanner ArtifactScanner) { m.artifactScanner = scanner }
+
+func (m *Manager) scanForkSource(ctx context.Context, source domain.SessionID) error {
+	if m.artifactScanner == nil || source == "" {
+		return nil
+	}
+	rec, ok, err := m.store.GetSession(ctx, source)
+	if err != nil || !ok {
+		return err
+	}
+	return m.artifactScanner.Scan(ctx, rec)
 }
 
 type artifactRegistrar interface {
