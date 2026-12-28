@@ -4539,7 +4539,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 			) : null}
 			{present(args) ? <JsonPayload label="Arguments" value={args} /> : null}
 			{present(detail?.result) ? (
-				<JsonPayload label="Result" value={detail?.result} />
+				<ToolContent result value={detail?.result} />
 			) : null}
 			{present(detail?.content) ? <ToolContent value={detail?.content} /> : null}
 			{detail?.progress ? (
@@ -4642,7 +4642,67 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	);
 }
 
-function ToolContent({ value }: { value: unknown }) {
+function splitToolImages(value: unknown) {
+	const images: { src?: string; mime?: string; bytes: number }[] = [];
+
+	function withoutImages(block: unknown): unknown {
+		if (!block || typeof block !== "object") return block;
+		if (Array.isArray(block)) {
+			const count = images.length;
+			const items = block.map(withoutImages);
+			if (images.length === count) return block;
+			const kept = items.filter((item) => item !== undefined);
+			return kept.length ? kept : undefined;
+		}
+		const record = block as Record<string, unknown>;
+		const source = record.source as Record<string, unknown> | undefined;
+		const raw = record.data ?? source?.data;
+		const imageBlock = record.type === "image" && (raw !== undefined || record.bytes !== undefined || record.mimeType !== undefined);
+		const imageSource = typeof source?.media_type === "string" && /^image\//i.test(source.media_type);
+		if (imageBlock || imageSource) {
+			const mimeType = record.mimeType ?? source?.media_type;
+			const mime = typeof mimeType === "string" && /^image\/[a-z0-9.+-]{1,64}$/i.test(mimeType) ? mimeType : undefined;
+			const data = typeof raw === "string" ? raw : "";
+			const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+			const bytes = typeof record.bytes === "number" ? record.bytes : Math.max(0, Math.floor(data.length * 3 / 4) - padding);
+			const src = mime && data && !record.truncated && !source?.truncated ? `data:${mime};base64,${data}` : undefined;
+			images.push({ src, mime, bytes });
+			return record.text;
+		}
+		let rest: Record<string, unknown> | undefined;
+		for (const key of ["text", "content", "output", "data"]) {
+			const child = record[key];
+			if (!child || typeof child !== "object") continue;
+			const kept = withoutImages(child);
+			if (child === kept) continue;
+			rest ??= { ...record };
+			if (kept === undefined) delete rest[key];
+			else rest[key] = kept;
+		}
+		if (!rest) return record;
+		return Object.keys(rest).some((key) => key !== "type") ? rest : undefined;
+	}
+
+	const kept = withoutImages(value);
+	return { images, kept };
+}
+
+function ToolContent({ value, result = false }: { value: unknown; result?: boolean }) {
+	const { t } = useTranslation();
+	const { images, kept } = useMemo(() => splitToolImages(value), [value]);
+	return (
+		<>
+			{images.map(({ src, mime, bytes }, index) => (
+				<div key={index} className="min-w-0 text-xs text-muted-foreground">
+					<ChatImage src={src} alt={`${mime ?? t("chat.image.untitled")} (${formatBytes(bytes)})`} />
+				</div>
+			))}
+			{!present(kept) ? null : result ? <JsonPayload label="Result" value={kept} /> : <ToolOutput value={kept} />}
+		</>
+	);
+}
+
+function ToolOutput({ value }: { value: unknown }) {
 	const text = normalizeToolCode(toolContentText(value));
 	if (text && looksLikeUnifiedDiff(text)) return <ToolDiffCode text={text} />;
 	// A payload past the daemon's cap is a note about it, not the tool's answer: said

@@ -1266,6 +1266,49 @@ describe("MCP tool rows", () => {
 	const base = { kind: "activity", sequence: 1, revision: 1, createdAt: "2026-11-08T00:00:00Z", activityKind: "mcp_tool" } as const;
 	const content = (text: string) => [{ type: "content", content: { type: "text", text } }];
 
+	it("keeps image bytes out of expanded MCP output and preserves accompanying text", () => {
+		const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+		const image = { type: "image", mimeType: "image/png", data };
+		const { container } = render(
+			<ActivityRow activity={{
+				...base, id: "chart", status: "completed", summary: "Chart",
+				detail: {
+					content: [
+						image,
+						{ type: "content", content: { ...image, text: "Legend" } },
+						{ type: "image", mimeType: "image/jpeg", bytes: 2048 },
+						...content("Summary"),
+					],
+					result: { content: [{ source: { media_type: "image/png", data } }], page: 2 },
+				},
+			}} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Chart/ }));
+		expect(container.textContent).not.toContain("iVBOR");
+		expect(container.textContent).toContain('"page": 2');
+		expect(screen.getByText("image/jpeg (2 KB)")).toBeInTheDocument();
+		expect(container.querySelector('[data-tool-box="output"] pre')?.textContent).toBe("Legend\nSummary");
+		const images = screen.getAllByRole("img");
+		expect(images).toHaveLength(3);
+		for (const image of images) expect(image).toHaveAttribute("src", `data:image/png;base64,${data}`);
+		fireEvent.error(images[0]!);
+		expect(screen.getByText("image/png (68 B)")).toBeInTheDocument();
+		expect(container.textContent).not.toContain("iVBOR");
+	});
+
+	it("keeps text and unified diffs in their respective output views", () => {
+		const { container } = render(
+			<>
+				<ActivityRow activity={{ ...base, id: "text", status: "completed", summary: "Summary", detail: { content: content("Done") } }} />
+				<ActivityRow activity={{ ...base, id: "diff", status: "completed", summary: "Patch", detail: { content: content("@@ -1 +1 @@\n-old\n+new") } }} />
+			</>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+		fireEvent.click(screen.getByRole("button", { name: /Patch/ }));
+		expect(container.querySelector("pre code")?.textContent).toBe("Done");
+		expect([...container.querySelectorAll("[data-tool-diff-row]")].map((row) => row.textContent?.trim())).toEqual(["@@ -1 +1 @@", "-old", "+new"]);
+	});
+
 	it("names a Claude Code page preview in plain words and opens onto its console errors", () => {
 		const report = JSON.stringify({ width: 720, contentHeight: 87, consoleMessages: [{ level: "error", text: "test error" }] });
 		render(
