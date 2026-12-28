@@ -184,6 +184,20 @@ describe("CloudAgentAccountsPanel", () => {
 		});
 	});
 
+	it("mounts the reauthentication panel beside its login without reusing the row key", async () => {
+		const user = userEvent.setup();
+		const errors = vi.spyOn(console, "error");
+		try {
+			renderPanel();
+			await screen.findByText("work@example.com");
+			await user.click(within(row("a-2")).getByRole("button", { name: "Sign in again" }));
+			expect(await screen.findByTestId("cloud-harness-login")).toBe(row("a-2").nextElementSibling);
+			expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/i);
+		} finally {
+			errors.mockRestore();
+		}
+	});
+
 	it("leaves the login closed when the agent already has an account", async () => {
 		renderPanel(true);
 		await screen.findByText("work@example.com");

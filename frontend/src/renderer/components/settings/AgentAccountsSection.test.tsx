@@ -90,6 +90,21 @@ it("names Windows Developer Mode, not Orchestrator's, when Windows refused an ac
 	expect(await screen.findByRole("tooltip")).toHaveTextContent("System > Advanced");
 });
 
+it("clears Windows Developer Mode help when a retry signs in to the wrong account", async () => {
+	postMock.mockResolvedValueOnce({ error: { code: "AGENT_ACCOUNT_UNSHARED", details: { windowsDeveloperMode: true } } });
+	const user = userEvent.setup();
+	renderPanel();
+	const signIn = await screen.findByRole("button", { name: "Sign in again" });
+	await user.click(signIn);
+	expect(await screen.findByRole("alert")).toHaveClass("text-warning");
+	await user.click(signIn);
+	await user.click(await screen.findByRole("button", { name: "Check sign-in" }));
+	const alert = await screen.findByRole("alert");
+	expect(alert).toHaveTextContent("Sign in again with that login.");
+	expect(alert).toHaveClass("text-error");
+	expect(within(alert).queryByRole("button")).toBeNull();
+});
+
 it("keeps any other failed account link an error without the Developer Mode help", async () => {
 	postMock.mockImplementation(() => Promise.resolve({ error: { code: "AGENT_ACCOUNT_UNSHARED", message: "server text" } }));
 	const user = userEvent.setup();

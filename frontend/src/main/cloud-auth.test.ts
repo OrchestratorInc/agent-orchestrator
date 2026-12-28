@@ -566,6 +566,55 @@ describe("native WorkOS authentication", () => {
       expect(JSON.parse(String(save.mock.calls.at(-1)?.[1]?.body))).not.toHaveProperty("account");
     });
 
+    const namedClaudeLogin = {
+      provider: "claude-code", credentialType: "oauth_token", secret: "test-token",
+      account: { accountUuid: "11111111-1111-4111-8111-111111111111", email: "demo@example.test" },
+    };
+    const legacyRejection = { code: "invalid_request", message: "The request body is invalid." };
+
+    it.each(["new", "33333333-3333-4333-8333-333333333333", undefined])("retries a strict older Cloud save without metadata for %s", async (account) => {
+      mocks.providerAuthenticate.mockResolvedValueOnce(namedClaudeLogin);
+      const save = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(Response.json(legacyRejection, { status: 400 }))
+        .mockResolvedValueOnce(Response.json({ agentAccount: { isDefault: false } }));
+      await (account ? connectAccount(account) : connect());
+      expect(save).toHaveBeenCalledTimes(2);
+      const [[target, first], [retryTarget, retry]] = save.mock.calls;
+      expect(retryTarget).toEqual(target);
+      expect(retry?.method).toEqual(first?.method);
+      const body = JSON.parse(String(retry?.body));
+      expect(body).not.toHaveProperty("account");
+      expect(body.secret).toBe(namedClaudeLogin.secret);
+      expect(JSON.parse(String(first?.body))).toStrictEqual({ ...body, account: namedClaudeLogin.account });
+      if (account) await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      else await expect(readFile(tokenFile(), "utf8")).resolves.toBe(namedClaudeLogin.secret);
+    });
+
+    it.each([
+      [400, { ...legacyRejection, message: "The coding agent or the account name is invalid." }],
+      [409, { code: "AGENT_ACCOUNT_MISMATCH", message: "Different account" }],
+      [422, { code: "validation_error", message: "Invalid identity" }],
+      [500, legacyRejection],
+    ] as const)("never drops identity to bypass a %i refusal", async (status, error) => {
+      mocks.providerAuthenticate.mockResolvedValueOnce(namedClaudeLogin);
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(error, { status }));
+      await expect(connect()).rejects.toThrow();
+      expect(save).toHaveBeenCalledTimes(1);
+      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("does not retry a cancelled login after an older Cloud server refuses metadata", async () => {
+      mocks.providerAuthenticate.mockResolvedValueOnce(namedClaudeLogin);
+      const response = Response.json(legacyRejection, { status: 400 });
+      vi.spyOn(response, "json").mockImplementation(async () => {
+        await cancelLogin();
+        return legacyRejection;
+      });
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response);
+      await expect(connect()).rejects.toThrow("cancelled");
+      expect(save).toHaveBeenCalledTimes(1);
+    });
+
     it("keeps an added account's token only when the control plane made it the default", async () => {
       const answer = (isDefault: boolean) => new Response(JSON.stringify({ agentAccount: { id: "a", isDefault } }), { status: 201 });
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer(false));

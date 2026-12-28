@@ -104,7 +104,7 @@ function HostAccountsPanel({ provider, cliLogin: cliLoginControls, cliLoginPanel
 		const developerMode = error instanceof Error && apiErrorDetails(error.cause)?.windowsDeveloperMode === true;
 		setNeedsDeveloperMode(developerMode);
 		return developerMode ? t("settings.agentAccounts.unshared") : error instanceof Error ? error.message : String(error);
-	});
+	}, () => setNeedsDeveloperMode(false));
 	const { busy, run, error, setError } = operation;
 	// The in-app sign-in: adding an account, or signing one in again. The
 	// account's own sign-in it started is kept to save or cancel it.
@@ -197,8 +197,7 @@ function HostAccountsPanel({ provider, cliLogin: cliLoginControls, cliLoginPanel
 			if (!panelOnly(account)) void startLogin(account?.id);
 			return;
 		}
-		setError("");
-		setNeedsDeveloperMode(false);
+		operation.clear();
 		if (hasTerminal(login)) closeLogin(login);
 		// Another account's sign-in still pending is stopped, never verified as this one.
 		signInGeneration.current += 1;
@@ -226,8 +225,7 @@ function HostAccountsPanel({ provider, cliLogin: cliLoginControls, cliLoginPanel
 		// belongs to a panel that is gone: it never writes the newer one's refs.
 		const generation = signInGeneration.current;
 		const current = () => generation === signInGeneration.current;
-		setError("");
-		setNeedsDeveloperMode(false);
+		operation.clear();
 		try {
 			if (method === API_KEY_METHOD) {
 				if (target) await actions.replaceApiKey(target.id, secret);

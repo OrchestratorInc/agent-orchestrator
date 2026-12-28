@@ -29,7 +29,7 @@ export function accountBadges<T extends Identity>(accounts: T[], provider: strin
 	};
 }
 
-export function useAccountOperation(onError?: (error: unknown) => string) {
+export function useAccountOperation(onError?: (error: unknown) => string, onClear?: () => void) {
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState("");
 	const [notice, setNotice] = useState("");
@@ -39,6 +39,7 @@ export function useAccountOperation(onError?: (error: unknown) => string) {
 		return () => clearTimeout(timeout);
 	}, [notice]);
 	const clear = () => {
+		onClear?.();
 		setError("");
 		setNotice("");
 	};

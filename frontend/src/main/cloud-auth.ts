@@ -1121,6 +1121,18 @@ export function registerCloudProtocol(): void {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Before the account field was supported, strict decoders rejected it before
+// any write. Only that specific refusal allows a token-only retry.
+async function rejectedLoginBody(response: Response): Promise<boolean> {
+  if (response.status !== 400) return false;
+  try {
+    const envelope = (await response.json()) as { code?: unknown; message?: unknown };
+    return envelope.code === "invalid_request" && envelope.message === "The request body is invalid.";
+  } catch {
+    return false;
+  }
+}
+
 // The control plane's reason for refusing an account login (the same login is
 // already saved, or a sign-in again used another login), from its error
 // envelope's message. Never the response body itself.
@@ -1286,25 +1298,29 @@ export function installCloudIPC(
 
       // Cloud agent credentials are always personal: the caller's own connection,
       // usable in every org they belong to.
-      const login = {
-        credentialType: credential.credentialType,
-        secret: credential.secret,
-        ...(provider === "claude-code" && credential.credentialType === "oauth_token" && credential.account && { account: credential.account }),
-      };
+      const login = { credentialType: credential.credentialType, secret: credential.secret };
+      const identity = provider === "claude-code" && login.credentialType === "oauth_token" ? credential.account : undefined;
       const save = account === "new"
         ? { method: "POST", path: "/me/agent-accounts", body: { agent: credential.provider, ...login } }
         : typeof account === "string"
           ? { method: "PUT", path: `/me/agent-accounts/${account}/credential`, body: login }
           : { method: "PUT", path: `/me/providers/${encodeURIComponent(credential.provider)}`, body: login };
       const target = new URL(`${base.origin}${basePath}/api/cloud/v1${save.path}`);
-      const response = await fetch(target, {
+      const write = (loginAccount?: typeof credential.account) => fetch(target, {
         method: save.method,
         redirect: "error",
         signal,
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(save.body),
+        body: JSON.stringify({ ...save.body, account: loginAccount }),
       });
+      let response = await write(identity);
       checkOwner();
+      if (identity && await rejectedLoginBody(response)) {
+        signal.throwIfAborted();
+        checkOwner();
+        response = await write();
+        checkOwner();
+      }
       if (!response.ok) {
         signal.throwIfAborted();
         throw new Error(await controlPlaneRefusal(response) ?? "Orchestrator Cloud could not save the provider credential.");

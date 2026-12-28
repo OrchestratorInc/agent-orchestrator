@@ -60,7 +60,7 @@ function CloudAccounts({ agent, addFirst = false, withdrawn = false, endpoint = 
 	}, [accounts.isSuccess, addFirst, empty, withdrawn]);
 
 	const loginPanel = (id: string) => login === id
-		? <CloudHarnessLoginPanel key={id} agent={agent} account={{ id, credentialType: rows.find((row) => row.id === id)?.credentialType }}
+		? <CloudHarnessLoginPanel key={`panel:login:${id}`} agent={agent} account={{ id, credentialType: rows.find((row) => row.id === id)?.credentialType }}
 			// Only a new sign-in offers it: signing an account in again keeps to that account.
 			endpoint={endpoint && id === "new" ? { initiallyOpen: editEndpoint } : undefined}
 			onClose={() => setLogin(null)} onPendingChange={onLoginPendingChange} />
