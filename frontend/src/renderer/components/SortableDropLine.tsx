@@ -5,8 +5,8 @@ import { dropSlot, endRowDrag, hideDropLine, setRowDragCursor, showDropLine, typ
 /** The order the list's own drop would commit for `over`, or null where it does not take the drop. */
 export type SortableDropOrder = (active: Active, over: Over) => { ids: readonly string[]; next: string[] | null } | null;
 
-/** Draws the drop line and drag cursor for the dnd-kit list it is rendered in. */
-export function SortableDropLine({ order, axis = "y" }: { order: SortableDropOrder; axis?: DropAxis }) {
+/** Draws the drop line and drag cursor for the dnd-kit list it is rendered in. `indented` starts it past the row's tree indent. */
+export function SortableDropLine({ order, axis = "y", indented = false }: { order: SortableDropOrder; axis?: DropAxis; indented?: boolean }) {
 	const { active, activatorEvent, droppableContainers, over } = useDndContext();
 	const orderRef = useRef(order);
 	orderRef.current = order;
@@ -29,9 +29,9 @@ export function SortableDropLine({ order, axis = "y" }: { order: SortableDropOrd
 		if (pointer) setRowDragCursor(plan || !overSeenRef.current ? "grabbing" : "none");
 		const slot = plan ? dropSlot(plan.ids, plan.next, String(active.id)) : null;
 		const node = slot ? containersRef.current.getNodeFor(slot.id) : undefined;
-		if (slot && node) showDropLine(node, slot.edge, axis);
+		if (slot && node) showDropLine(node, slot.edge, axis, indented ? Number.parseFloat(getComputedStyle(node).paddingLeft) || 0 : 0);
 		else hideDropLine();
-	}, [active, axis, over, pointer]);
+	}, [active, axis, indented, over, pointer]);
 
 	return null;
 }

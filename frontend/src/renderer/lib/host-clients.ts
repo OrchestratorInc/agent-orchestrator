@@ -69,6 +69,11 @@ export function adoptHostLabel(hostId: HostId, label: string): void {
 	showHostLabel(hostId);
 }
 
+export function backgroundCIClient(hostId?: HostId) {
+	if (cloudHostOrg(hostId) !== undefined) throw new Error("Background CI is unavailable on Orchestrator Cloud");
+	return clientForSessionHost(hostId);
+}
+
 export function clientForHost(hostId: HostId) {
 	if (hostId === LOCAL_HOST) throw new Error("local is not a remote host");
 	const orgId = cloudHostOrg(hostId);

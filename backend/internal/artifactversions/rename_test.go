@@ -3,13 +3,16 @@ package artifactversions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -121,6 +124,105 @@ func TestRenameJustBeforeASaveKeepsTheArtifact(t *testing.T) {
 	}
 }
 
+// An agent that renames a file and registers its new name in one command keeps
+// the artifact, and so its history, comments and published link.
+func TestRenameJustBeforeRegisteringKeepsTheArtifact(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("draft.html", "one")
+	h.tick()
+	h.tick()
+	before := h.register("draft.html")
+	h.rename("draft.html", "report.html")
+
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.store, DataDir: h.cap.dataDir, ArtifactTracker: h.cap})
+	if _, err := svc.RegisterArtifacts(h.ctx, h.sess.ID, "", []string{"report.html"}); err != nil {
+		t.Fatal(err)
+	}
+	if after := h.row("report.html"); after.ID != before.ID || !slices.Equal(after.PreviousPaths, []string{"draft.html"}) {
+		t.Fatalf("artifact after registering = %+v, want %+v", after, before)
+	}
+	if gone := h.row("draft.html"); gone.ID != "" {
+		t.Fatalf("a second artifact stayed at the old name: %+v", gone)
+	}
+	if got := h.bodies("report.html"); !slices.Equal(got, []string{"one"}) {
+		t.Fatalf("history = %q", got)
+	}
+}
+
+// Only a published file confirmed gone from disk counts as missing: closing a
+// link is final, and the listing leaves files out past its limit.
+func TestMissingSharedFilesAreConfirmedOnDisk(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	for _, rel := range []string{"gone.html", "report.html", "draft.html"} {
+		h.write(rel, rel)
+	}
+	h.tick()
+	key := func(rel string) string {
+		return sessionartifacts.ArtifactRecordKey("https://cp.test", string(h.sess.ID), h.row(rel).ID)
+	}
+	gone, report, renamed := key("gone.html"), key("report.html"), key("draft.html")
+	oldGone := sessionartifacts.ShareRecordKey("https://cp.test", string(h.sess.ID), "old-gone.html")
+	oldReport := sessionartifacts.ShareRecordKey("https://cp.test", string(h.sess.ID), "report.html")
+
+	h.rename("draft.html", "a.html")
+	if err := os.Remove(filepath.Join(h.dir, "gone.html")); err != nil {
+		t.Fatal(err)
+	}
+	for i := range sessionartifacts.MaxFiles {
+		h.write(fmt.Sprintf("assets/%04d.txt", i), "x")
+	}
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.store, DataDir: h.cap.dataDir, ArtifactTracker: h.cap})
+	missing, err := svc.MissingSharedFiles(h.ctx, h.sess.ID, []string{gone, report, renamed, oldGone, oldReport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{gone, oldGone}
+	slices.Sort(want)
+	if !slices.Equal(missing, want) {
+		t.Fatalf("missing = %v, want %v", missing, want)
+	}
+}
+
+func TestMissingSharedFilesStopsAtAnUnreadableFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("folder permissions do not stop this user")
+	}
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("report.html", "one")
+	h.write("private/notes.md", "x")
+	h.tick()
+	before := h.register("report.html")
+	key := sessionartifacts.ArtifactRecordKey("https://cp.test", string(h.sess.ID), before.ID)
+	h.rename("report.html", "private/report.html")
+	private := filepath.Join(h.dir, "private")
+	if err := os.Chmod(private, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(private, 0o700) })
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.store, DataDir: h.cap.dataDir, ArtifactTracker: h.cap})
+	if missing, err := svc.MissingSharedFiles(h.ctx, h.sess.ID, []string{key}); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("missing = %v, %v; want a permission error", missing, err)
+	}
+	h.write("new.md", "x")
+	h.tick()
+	if h.row("new.md").ID == "" {
+		t.Fatal("an unreadable folder stopped a new file from being tracked")
+	}
+
+	if err := os.Chmod(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if missing, err := svc.MissingSharedFiles(h.ctx, h.sess.ID, []string{key}); err != nil || len(missing) != 0 {
+		t.Fatalf("missing once readable = %v, %v; want none", missing, err)
+	}
+	if after := h.row("private/report.html"); after.ID != before.ID || after.RegisteredAt == nil {
+		t.Fatalf("artifact once readable = %+v, want %+v", after, before)
+	}
+}
+
 func TestSwappedNamesJustBeforeASaveKeepTheirArtifacts(t *testing.T) {
 	h := newHarness(t)
 	h.needsFileIdentity()
@@ -192,6 +294,37 @@ func TestSaveScansAgainWhenTheRowsChangedAndSavesNothingUnscanned(t *testing.T) 
 	}
 	if got := h.bodies("report.html"); !slices.Equal(got, []string{"one"}) {
 		t.Fatalf("history = %q", got)
+	}
+}
+
+// Registering, or telling which shared files are gone, must not go by rows
+// that miss a rename because another scan changed them first.
+func TestRegisteringAndMissingFilesScanAgainWhenTheRowsChanged(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("draft.html", "one")
+	h.tick()
+	before := h.register("draft.html")
+	key := sessionartifacts.ArtifactRecordKey("https://cp.test", string(h.sess.ID), before.ID)
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.store, DataDir: h.cap.dataDir, ArtifactTracker: h.cap})
+	h.rename("draft.html", "report.html")
+
+	h.cap.store = &busyStore{versionStore: h.store, conflicts: 2 * maxScans}
+	if _, err := svc.RegisterArtifacts(h.ctx, h.sess.ID, "", []string{"report.html"}); !errors.Is(err, ErrScanFailed) {
+		t.Fatalf("register without a scan err = %v", err)
+	}
+	if missing, err := svc.MissingSharedFiles(h.ctx, h.sess.ID, []string{key}); !errors.Is(err, ErrScanFailed) {
+		t.Fatalf("missing without a scan = %v, %v", missing, err)
+	}
+	h.cap.store = &busyStore{versionStore: h.store, conflicts: 1}
+	if missing, err := svc.MissingSharedFiles(h.ctx, h.sess.ID, []string{key}); err != nil || len(missing) != 0 {
+		t.Fatalf("missing after a retried scan = %v, %v", missing, err)
+	}
+	if _, err := svc.RegisterArtifacts(h.ctx, h.sess.ID, "", []string{"report.html"}); err != nil {
+		t.Fatal(err)
+	}
+	if after := h.row("report.html"); after.ID != before.ID {
+		t.Fatalf("artifact = %+v, want %+v", after, before)
 	}
 }
 
