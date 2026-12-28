@@ -1609,7 +1609,7 @@ export function CloudSessionChatSurface({
 	if (catalogSyncRef.current.key !== settingsKey) catalogSyncRef.current = { key: settingsKey, version: 0 };
 	// The owner's choice becomes the session's, so everyone in it sees it.
 	// An older control plane refuses fastMode and lists no model with supportsFast.
-	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean; approvalModes?: ApprovalMode[] }[]; pendingModel?: string }>({ models: [] });
+	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean; approvalModes?: ApprovalMode[] }[]; pendingModel?: string; unavailable?: boolean; selectionError?: string; bindingPending?: boolean }>({ models: [] });
 	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	// The settings Cloud took from this window, until the live state is read again.
 	const [taken, setTaken] = useState<{ live: typeof live; settings: CloudCpSessionChatSettings }>();
@@ -1647,12 +1647,14 @@ export function CloudSessionChatSurface({
 				if (agentsRef.current.get(session.id) !== agent) return;
 				// The mode as it stands now: another device may have changed it since the pick.
 				const shown = settingsRef.current.key === settingsKey;
+				const catalog = shown ? listedModelsRef.current : listedAtPick;
+				if (catalog.bindingPending || catalog.unavailable) return;
 				const next = shown ? { ...picked, approvalMode: settingsRef.current.settings.approvalMode } : picked;
 				const held = shown ? liveStateRef.current : undefined;
 				// The save before it got no answer: what Cloud holds is read again first.
 				if (!held?.live && unanswered(failed)) throw failed;
 				const saved = approvalOnly && !modelUnsavedRef.current.has(settingsKey) && held?.settings && Object.keys(held.settings).length > 0 ? held.settings : undefined;
-				const { models: listed, pendingModel: pending } = shown ? listedModelsRef.current : listedAtPick;
+				const { models: listed, pendingModel: pending } = catalog;
 				const model = cloudCatalogModel(listed, next.model ?? pending) ?? listed.find((item) => item.default);
 				const leftOut = !saved && next.fastMode && !model?.supportsFast;
 				if (leftOut) setFastLeftOut(settingsKey);
@@ -1745,6 +1747,10 @@ export function CloudSessionChatSurface({
 	liveRef.current = { connected: workerConnected, terminated: session.isTerminated === true };
 	const { catalogAccountId, boundAccountId, bindingRevision, legacyCatalogAccount, modelCatalogRevision, accountBindingReady } = accountSwitch;
 	const accountRevision = legacyCatalogAccount?.updatedAt;
+	const agentMismatch = accountSwitch.agentMismatch;
+	useEffect(() => {
+		if (agentMismatch) void refreshCloudSessionLifecycle(queryClient);
+	}, [agentMismatch, queryClient, settingsKey]);
 	const bindingKey = JSON.stringify([baseUrl, userId, settingsKey, boundAccountId, bindingRevision, modelCatalogRevision, accountBindingReady]);
 	const revision = accountRevision ?? (boundAccountId ? bindingRevision : "default");
 	const observed = { bindingKey, catalogAccountId, accountRevision, legacyCatalogAccount };
@@ -1771,7 +1777,7 @@ export function CloudSessionChatSurface({
 		baseUrl, userId, catalogScope.queryAccountId, catalogScope.revision, bindingRevision, modelCatalogRevision ?? "",
 		...(accountBindingReady ? [] : ["pending-binding"]),
 	] as const;
-	const canListModels = Boolean(cloud && ready && workspaceReady && !session.isTerminated &&
+	const canListModels = Boolean(cloud && ready && workspaceReady && !agentMismatch && !session.isTerminated &&
 		(session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy"));
 	const [expiredBinding, setExpiredBinding] = useState<string>();
 	useEffect(() => {
@@ -1941,7 +1947,7 @@ export function CloudSessionChatSurface({
 		refetchOnWindowFocus: false,
 	});
 	const fallbackCatalog = allowFallback ? catalogQuery.data : undefined;
-	const modelChoicesUnavailable = replacingCatalog && (!modelsQuery.isFetchedAfterMount || modelsQuery.isError);
+	const modelChoicesUnavailable = agentMismatch || (replacingCatalog && (!modelsQuery.isFetchedAfterMount || modelsQuery.isError));
 	const modelsRefreshing = modelChoicesUnavailable && !modelsQuery.isError;
 	// A turn sent without a pick runs the session's own model: the last one its
 	// messages were sent with, else the agent's default (lastChosenChatSettings).
@@ -2011,31 +2017,51 @@ export function CloudSessionChatSurface({
 	const seededSettingsRef = useRef("");
 	const approvalUnsaved = liveCanConfigure && (Boolean(unsavedApproval) || (!liveSettingsEmpty && !live?.chatSettings?.approvalMode && !cloudApproval && Boolean(ownApproval)));
 	const { isPending: sharing, isError: shareFailed } = shareSettings;
-	useEffect(() => {
-		if (!liveCanConfigure || oldAgentLive || !historyRead || settingsRef.current.key !== settingsKey) return;
-		const seeds = liveSettingsEmpty && seededSettingsRef.current !== settingsKey && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0;
-		seededSettingsRef.current = settingsKey;
-		if (seeds) shareSettingsNow(settingsRef.current.settings);
-		if (seeds || !approvalUnsaved || sharing) return;
-		const retry = setTimeout(() => shareSettingsNow({ ...settingsRef.current.settings, approvalOnly: true }), shareFailed ? CLOUD_SETTINGS_SHARE_RETRY_MS : 0);
-		return () => clearTimeout(retry);
-	}, [approvalUnsaved, historyRead, liveCanConfigure, oldAgentLive, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
 	const awaitingAgyCatalog = allowFallback && session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	// The agent's own model is never "unavailable": it is what the session runs.
 	const unavailablePick = modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
 		settings.model !== modelsQuery.data.model && !cloudCatalogOffers(listedModels, settings.model) ? settings.model : undefined;
 	const unavailablePickReason = unavailablePick && appI18n.t("newTask.cloudModelUnavailable", { model: unavailablePick, agent: agentLabel(session.provider) });
+	const canSeedSettings = accountBindingReady && !modelChoicesUnavailable && !unavailablePick &&
+		(!accountSwitch.boundAccountId || !workerCatalogEnabled || modelsQuery.isSuccess);
+	useEffect(() => {
+		if (!canSeedSettings || !liveCanConfigure || oldAgentLive || !historyRead || settingsRef.current.key !== settingsKey) return;
+		const seeds = liveSettingsEmpty && seededSettingsRef.current !== settingsKey && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0;
+		seededSettingsRef.current = settingsKey;
+		if (seeds) shareSettingsNow(settingsRef.current.settings);
+		if (seeds || !approvalUnsaved || sharing) return;
+		const retry = setTimeout(() => shareSettingsNow({ ...settingsRef.current.settings, approvalOnly: true }), shareFailed ? CLOUD_SETTINGS_SHARE_RETRY_MS : 0);
+		return () => clearTimeout(retry);
+	}, [approvalUnsaved, canSeedSettings, historyRead, liveCanConfigure, oldAgentLive, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
+	// A send can inherit omitted fields from the owner's saved settings.
+	const savingPick = shareSettings.isPending && !shareSettings.variables.approvalOnly && liveCanConfigure &&
+		(cloudSettings?.model !== settings.model || cloudSettings?.fastMode !== settings.fastMode ||
+			cloudSettings?.reasoningEffort !== settings.reasoningEffort);
+	const saved = savingPick ? toSessionChatSettings(settings) : cloudSettings;
+	const inheritedModel = settings.model ?? saved?.model;
+	const inheritedEntry = cloudCatalogModel(listedModels, inheritedModel ?? pendingModel) ??
+		(!inheritedModel ? listedModels.find((model) => model.default) : undefined);
+	const inheritedEffort = settings.reasoningEffort ?? saved?.reasoningEffort;
+	const invalidSavedPick = modelsQuery.isSuccess && !awaitingAgyCatalog && (
+		(inheritedModel && listedModels.length > 0 && inheritedModel !== modelsQuery.data.model && !cloudCatalogOffers(listedModels, inheritedModel)) ||
+		(inheritedEffort && inheritedEntry?.efforts?.length && !inheritedEntry.efforts.includes(inheritedEffort)) ||
+		(saved?.fastMode && inheritedEntry && !inheritedEntry.supportsFast)
+	);
+	const mayInheritPick = !live || saved?.model || saved?.reasoningEffort || saved?.fastMode || shareSettings.isPending;
+	const selectionBlocked = agentMismatch || (modelChoicesUnavailable && mayInheritPick) || invalidSavedPick;
+	const selectionError = unavailablePickReason || (selectionBlocked
+		? appI18n.t("newTask.modelCheckUnavailable", { agent: agentLabel(session.provider) }) : undefined);
 	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model ? settings : {
 		...settings,
 		model: pendingModel,
 		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
 	}, [pendingEffort, pendingModel, settings]);
-	listedModelsRef.current = { models: listedModels, pendingModel };
+	listedModelsRef.current = { models: listedModels, pendingModel, unavailable: modelChoicesUnavailable, selectionError, bindingPending: !accountBindingReady };
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
 		? (cloudCatalogModel(listedModels, settings.model ?? pendingModel) ?? listedModels.find((model) => model.default))
 		: undefined;
-	const fastShareKey = fastModel?.supportsFast ? `${settingsKey}:${fastModel.id}` : undefined;
+	const fastShareKey = canSeedSettings && fastModel?.supportsFast ? `${settingsKey}:${fastModel.id}` : undefined;
 	const fastSharedRef = useRef<string | undefined>(undefined);
 	const [fastShareAttempt, setFastShareAttempt] = useState(0);
 	useEffect(() => {
@@ -2328,6 +2354,8 @@ export function CloudSessionChatSurface({
 			// starts on the model and effort the switch named: the old agent's
 			// picks are not its.
 			const ownEpoch = leaseRef.current.epoch;
+			// A previous effort or Fast choice can still be inherited until Cloud accepts the new pick.
+			if (shown && !afterSwitch && savingPick) await sharingRef.current;
 			const sent: CloudTurnSettings = shown && !afterSwitch && (!settingsLocked || unrecognised) ? await settingsToSend() : {};
 			// The lock may have lifted while the message waited.
 			const lock = settingsLockRef.current.key === settingsKey ? settingsLockRef.current : { settingsLocked, unrecognised };
@@ -2339,16 +2367,17 @@ export function CloudSessionChatSurface({
 			const picked = selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
 				? selectedSettings.approvalMode : undefined;
 			// The list may have been read again while the message waited.
-			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel };
-			const turnModel = modelChoicesUnavailable ? undefined : cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
+			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel, unavailable: modelChoicesUnavailable, selectionError };
+			if (shown && !afterSwitch && listed.selectionError) throw new Error(listed.selectionError);
+			const turnModel = listed.unavailable ? undefined : cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
 			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" ? "read-only" : lock.settingsLocked ? undefined : cloud.permissionMode;
 			const composerEpoch = !shown ? undefined : settingsRef.current.key === settingsKey ? leaseRef.current.epoch : ownEpoch;
 			const request = {
 				text,
 				...(attachmentIds?.length ? { attachmentIds } : {}),
-				...(!modelChoicesUnavailable && selectedSettings.model ? { model: selectedSettings.model } : {}),
-				...(!modelChoicesUnavailable && selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
+				...(!listed.unavailable && selectedSettings.model ? { model: selectedSettings.model } : {}),
+				...(!listed.unavailable && selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
 				...(selectedSettings.fastMode && turnModel?.supportsFast ? { fastMode: true } : {}),
 				...(mode ? { mode } : {}),
 				...(approvalMode && mode !== "read-only" ? { approvalMode } : {}),
@@ -3171,7 +3200,7 @@ export function CloudSessionChatSurface({
 	const { models: choiceModels, configOptions: choiceOptions } = useChatModelChoices(session.provider, pickerModels,
 		providerOptions.length ? providerOptions : undefined, modelChoicesUnavailable ? undefined : shownSettings.model, undefined, true, false);
 	const models = useMemo(() => modelChoicesUnavailable ? [] : choiceModels, [modelChoicesUnavailable, choiceModels]);
-	const configOptions = modelChoicesUnavailable ? undefined : choiceOptions;
+	const configOptions = modelChoicesUnavailable ? planOptions : choiceOptions;
 	const reportSubagents = useCallback(
 		(available: boolean) => useUiStore.getState().setSubagentsAvailable(sessionUiKey(session.id), available),
 		[session.id],
@@ -3597,7 +3626,7 @@ export function CloudSessionChatSurface({
 			}}
 			// A turn held at the agent's own usage limit resumes; any other failed turn retries.
 			retryControl={heldLimitControl ?? chatControls.retryControl}
-			sendBlockedReason={botPlanHeld ? appI18n.t("projectBots.chat.limitComposer") : undefined}
+			sendBlockedReason={botPlanHeld ? appI18n.t("projectBots.chat.limitComposer") : pendingSwitch ? undefined : selectionError}
 			onEditMessage={chatControls.onEditMessage}
 			editMessagePending={chatControls.editMessagePending}
 			editMessageError={chatControls.editMessageError}
@@ -3825,6 +3854,7 @@ export function CloudSessionChatSurface({
 			onStageAttachments={stageAttachments}
 			cloudAttachments={stageAttachments ? cloudAttachments : undefined}
 			onSend={async (text, _attachments, sendId, excerpts, fileReferences, displayText, mentions) => {
+				if (!pendingSwitch && selectionError) throw new Error(selectionError);
 				const clientMessageId = sendId ?? crypto.randomUUID();
 				// /btw opens a side chat and asks it there; the main chat keeps its place.
 				if (sideAvailable && sideBackend && !sideChatsHosted && /^\/btw(?:\s+|$)/i.test(displayText ?? text)) {

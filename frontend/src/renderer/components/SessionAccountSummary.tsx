@@ -318,6 +318,7 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 		() => (accounts.data ?? []).filter((account) => account.agent === session.provider),
 		[accounts.data, session.provider],
 	);
+	const agentMismatch = Boolean(catalogBinding && current.data?.agent && current.data.agent !== session.provider);
 	const catalog = catalogBinding && current.data?.agent === session.provider ? current.data : undefined;
 	const boundAccountId = catalog?.accountId;
 	const effectiveAccount = !shown ? undefined : boundAccountId
@@ -367,7 +368,8 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 		legacyCatalogAccount: catalog?.modelCatalogRevision ? undefined : effectiveAccount,
 		bindingRevision: catalog?.boundAt ?? "",
 		modelCatalogRevision: catalog?.modelCatalogRevision,
-		accountBindingReady: catalogBinding ? current.isFetched : !(catalogProvider && offeringLoading),
+		agentMismatch,
+		accountBindingReady: catalogBinding ? current.isFetched && !agentMismatch : !(catalogProvider && offeringLoading),
 		legacySharedCatalog: sharedCatalog && current.isSuccess && !catalog?.modelCatalogRevision,
 	};
 }
