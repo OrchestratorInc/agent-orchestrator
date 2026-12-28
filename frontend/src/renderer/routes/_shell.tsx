@@ -1714,23 +1714,26 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		const rows = queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey, exact: true, type: "active", fetchStatus: "idle" })[0]?.[1];
 		return rows?.some(found);
 	}, [cloudBaseUrl, cloudUserId, queryClient]);
-	// A share can be revoked while Chat holds an external open. Defer the
-	// check itself, including if Chat started during the read.
-	const confirmShare = useCallback((delivery: LinkDelivery, found: (entry: WorkspaceSummary) => boolean, answer: (shared: boolean | undefined) => void) => {
+	// An external Cloud result can expire while a newer Chat link takes
+	// priority. Recheck on release, before retaining data or navigating.
+	const readForLink = useCallback(<T,>(delivery: LinkDelivery, request: () => Promise<T>, answer: (value: T) => void, failed?: (error: unknown) => void) => {
+		const current = () => externalLink.current === delivery || chatLink.current === delivery;
 		const held = () => externalLink.current === delivery && chatLink.current !== null;
 		const read = () => {
 			const started = chatSequence.current;
-			void sharedListHas(found).then((shared) => {
-				if (externalLink.current !== delivery && chatLink.current !== delivery) return;
+			void request().then((value) => {
+				if (!current()) return;
 				if (held()) delivery.deferred = read;
 				// Chat may have both started and finished during this read.
 				else if (started !== chatSequence.current) read();
-				else answer(shared);
+				else answer(value);
+			}, (error: unknown) => {
+				if (current()) failed?.(error);
 			});
 		};
 		if (held()) delivery.deferred = read;
 		else read();
-	}, [sharedListHas]);
+	}, []);
 	// A plain project link: it opens a project this person owns or was given, and says so to anyone else.
 	const handleProjectDeepLink = useCallback(
 		(projectId: string, delivery: LinkDelivery, finish: (action: () => void) => void) => {
@@ -1743,7 +1746,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					? projectNavigateTarget(projectId, destination.hostId)
 					: { to: "/projects/$projectId", params: { projectId }, search: { cloud: destination === "cloud" } });
 			});
-			const checkShare = () => confirmShare(delivery, (entry) => entry.id === projectId, (shared) => {
+			const checkShare = () => readForLink(delivery, () => sharedListHas((entry) => entry.id === projectId), (shared) => {
 				if (shared === undefined) return finish(() => useUiStore.getState().showGlobalToast(t("profile.offline")));
 				if (shared) open("cloud");
 				else finish(() => setLinkNoAccess({ kind: "project", signedOut: false, email: cloudAccount?.user.email }));
@@ -1765,17 +1768,15 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			const orgId = cloudOrg.id;
 			delivery.destination = "cloud";
 			delivery.projectLookup = true;
-			void cloudClient.getProject(orgId, projectId).then(({ project }) => {
-				if (externalLink.current !== delivery) return;
+			readForLink(delivery, () => cloudClient.getProject(orgId, projectId), ({ project }) => {
 				retainLinkedCloudProject(queryClient, cloudBaseUrl, cloudUserId, orgId, project);
 				open("cloud");
 			}, (error: unknown) => {
-				if (externalLink.current !== delivery) return;
 				if (!isNoAccess(error)) return showMiss();
 				checkShare();
 			});
 		},
-		[cloudAccount, cloudBaseUrl, cloudClient, cloudEnabled, cloudUserId, cloudLookupPending, cloudOrg, cloudReady, confirmShare, navigate, queryClient, t],
+		[cloudAccount, cloudBaseUrl, cloudClient, cloudEnabled, cloudUserId, cloudLookupPending, cloudOrg, cloudReady, navigate, queryClient, readForLink, sharedListHas, t],
 	);
 	const cancelSessionLink = useCallback(() => {
 		chatLink.current = null;
@@ -1899,9 +1900,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			if (delivery.destination && delivery.destination !== "cloud") return open(target.projectId, target.sessionId, delivery.destination.hostId);
 			const workspace = delivery.destination === "cloud" ? undefined : local[0]?.entry ?? remote.sort((a, b) => b.lastUsed - a.lastUsed)[0]?.entry;
 			const checkShare = () => {
-				confirmShare(delivery, (entry) => entry.id === target.projectId
+				readForLink(delivery, () => sharedListHas((entry) => entry.id === target.projectId
 					&& (!workspace?.cloudOrgId || entry.cloudOrgId === workspace.cloudOrgId)
-					&& entry.sessions.some((session) => session.id === target.sessionId), (shared) => {
+					&& entry.sessions.some((session) => session.id === target.sessionId)), (shared) => {
 					if (shared === undefined) return finish(() => useUiStore.getState().showGlobalToast(t("profile.offline")));
 					if (shared) open(target.projectId, target.sessionId);
 					else finish(() => setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email }));
@@ -1930,11 +1931,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				if (!cloudReady) return showMiss(missOnFailedHost);
 				if (!cloudOrg) return showMiss(true);
 				delivery.destination = "cloud";
-				void cloudClient.getSession(cloudOrg.id, target.sessionId).then(({ session }) => {
+				readForLink(delivery, () => cloudClient.getSession(cloudOrg.id, target.sessionId), ({ session }) => {
 					if (session.id === target.sessionId && session.projectId === target.projectId && session.orgId === cloudOrg.id) open(session.projectId, session.id);
 					else showMiss(missOnFailedHost);
 				}, (error: unknown) => {
-					if (slot.current !== delivery) return;
 					if (missOnFailedHost || !isNoAccess(error)) return showMiss(true);
 					checkShare();
 				});
@@ -1943,7 +1943,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			if (!fromChat && chatLink.current) delivery.destination = workspace.kind === CLOUD_PROJECT_KIND ? "cloud" : { hostId: workspace.hostId, path: workspace.path };
 			open(target.projectId, target.sessionId, workspace.hostId);
 		},
-		[cancelSessionLink, cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, confirmShare, handleProjectDeepLink, machineStillHas, navigate, remoteFailedHostIds, remoteHosts, sessionDeepLinksReady, t],
+		[cancelSessionLink, cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, machineStillHas, navigate, readForLink, remoteFailedHostIds, remoteHosts, sessionDeepLinksReady, sharedListHas, t],
 	);
 	const openSessionLinkFallback = useLatestCallback((url: string) => handleSessionDeepLink(url, "chat"));
 	const sessionLinkFallback = useMemo(() => ({ open: openSessionLinkFallback, cancel: cancelSessionLink }), [openSessionLinkFallback, cancelSessionLink]);

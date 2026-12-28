@@ -2455,6 +2455,29 @@ describe("shell session deep links", () => {
 		}
 	});
 
+	it.each(["project", "session"])("rechecks a direct Cloud %s removed while Chat held it", async (kind) => {
+		const url = "ao://sessions/proj-cloud/chat";
+		let refuse!: () => void;
+		const read = vi.fn()
+			.mockResolvedValueOnce({ project: { id: "target", orgId: "org-1" }, session: { id: "worker", projectId: "target", orgId: "org-1" } })
+			.mockRejectedValueOnce(new CloudCpError("not found", { status: 404 }));
+		const getSession = (_orgId: string, id: string) => id === "chat"
+			? new Promise((_resolve, reject) => { refuse = () => reject(new CloudCpError("offline", { status: 503 })); })
+			: read();
+		setupCloudChat({ getSession, getProject: read }, url);
+		await renderShellWithReadyDaemon();
+		await act(async () => {
+			emitSessionDeepLink(kind === "project" ? "ao-app://projects/target" : "ao-app://sessions/target/worker");
+			fireEvent.click(screen.getByRole("link", { name: url }));
+		});
+		expect(read).toHaveBeenCalledTimes(1);
+		expect(shellMocks.navigate).not.toHaveBeenCalled();
+		await act(async () => { refuse(); });
+		expect(read).toHaveBeenCalledTimes(2);
+		expect(shellMocks.navigate).not.toHaveBeenCalled();
+		expect(screen.getByRole("dialog", { name: `You don't have access to this ${kind}` })).toBeInTheDocument();
+	});
+
 	it("rechecks a share when Chat starts and fails during the external read", async () => {
 		const url = "ao://sessions/proj-cloud/chat";
 		const getSession = vi.fn(async (_orgId: string, id: string) => {
