@@ -7828,6 +7828,7 @@
 	"bots.setup.clone.hostCredentialsHint": "プライベートリポジトリでは、{{host}} の Git に設定済みの認証情報を使用します。",
 	"followUps.pr.ciFinished": "CI が終わるまで",
 	"followUps.pr.closed": "マージまたはクローズされるまで",
+	"followUps.pr.needsUser": "あなたの対応が必要になるまで",
 	"followUps.pr.newCommits": "新しいコミットを",
 	"followUps.pr.reviewRequested": "レビューを依頼されるまで",
 	"followUps.pr.addressed": "コメントに対応されるまで",

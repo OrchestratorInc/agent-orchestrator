@@ -7811,6 +7811,7 @@
 	"bots.setup.clone.hostCredentialsHint": "Özel depolar {{host}} üzerinde Git için yapılandırılmış kimlik bilgilerini kullanır.",
 	"followUps.pr.ciFinished": "CI bitene kadar",
 	"followUps.pr.closed": "birleştirilene veya kapanana kadar",
+	"followUps.pr.needsUser": "sana ihtiyaç duyana kadar",
 	"followUps.pr.newCommits": "yeni commit'ler için",
 	"followUps.pr.reviewRequested": "incelemen istenene kadar",
 	"followUps.pr.addressed": "yorumların ele alınana kadar",
