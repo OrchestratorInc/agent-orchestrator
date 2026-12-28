@@ -5323,7 +5323,7 @@
 	"remote.cloudAgents.start": "先询问",
 	"remote.cloudAgents.recommended": "推荐",
 	"remote.cloudAgents.startDescription": "每个云端会话只需允许一次；如果有其他人在其拉取请求中发表评论，会再次询问。在你答复之前，它会等待。",
-	"remote.cloudAgents.needsMac": "仅适用于 Mac。",
+	"remote.cloudAgents.needsApp": "你需要在那台电脑的桌面应用中答复。不适用于没有桌面应用的服务器。",
 	"remote.cloudAgents.full": "始终允许",
 	"remote.cloudAgents.fullDescription": "从不询问，即使你不在。",
 	"remote.cloudAgents.fullWarning": "以你的身份操作：被诱骗的云端智能体可能读取你的文件和密码。",

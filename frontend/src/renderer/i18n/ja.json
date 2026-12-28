@@ -5341,7 +5341,7 @@
 	"remote.cloudAgents.start": "最初に確認",
 	"remote.cloudAgents.recommended": "推奨",
 	"remote.cloudAgents.startDescription": "クラウドセッションごとに一度許可します。ほかの人がプルリクエストにコメントすると、もう一度確認します。回答するまで待機します。",
-	"remote.cloudAgents.needsMac": "Mac でのみ動作します。",
+	"remote.cloudAgents.needsApp": "そのコンピューターのデスクトップアプリで回答します。デスクトップアプリのないサーバーでは使えません。",
 	"remote.cloudAgents.full": "常に許可",
 	"remote.cloudAgents.fullDescription": "離席中でも確認しません。",
 	"remote.cloudAgents.fullWarning": "あなたとして動作します。だまされたクラウドエージェントがファイルやパスワードを読む可能性があります。",

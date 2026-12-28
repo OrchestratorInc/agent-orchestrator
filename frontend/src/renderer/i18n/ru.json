@@ -5505,7 +5505,7 @@
 	"remote.cloudAgents.start": "Сначала спрашивать",
 	"remote.cloudAgents.recommended": "Рекомендуется",
 	"remote.cloudAgents.startDescription": "Вы разрешаете каждый облачный сеанс один раз и ещё раз, если кто-то другой прокомментирует его pull request. Пока вы не ответите, он ждёт.",
-	"remote.cloudAgents.needsMac": "Работает только на Mac.",
+	"remote.cloudAgents.needsApp": "Вы отвечаете в настольном приложении на том компьютере. Не работает на сервере без него.",
 	"remote.cloudAgents.full": "Разрешать всегда",
 	"remote.cloudAgents.fullDescription": "Никогда не спрашивает, даже когда вас нет.",
 	"remote.cloudAgents.fullWarning": "Действует от вашего имени: обманутый облачный агент может прочитать ваши файлы и пароли.",

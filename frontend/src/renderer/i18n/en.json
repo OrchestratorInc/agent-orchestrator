@@ -5400,7 +5400,7 @@
 	"remote.cloudAgents.start": "Ask first",
 	"remote.cloudAgents.recommended": "Recommended",
 	"remote.cloudAgents.startDescription": "You allow each Cloud session once, and again if someone else comments on its pull request. Until you answer, it waits.",
-	"remote.cloudAgents.needsMac": "Works only on a Mac.",
+	"remote.cloudAgents.needsApp": "You answer in the desktop app on that computer. Doesn't work on a server without it.",
 	"remote.cloudAgents.full": "Always allow",
 	"remote.cloudAgents.fullDescription": "Never asks, even when you're away.",
 	"remote.cloudAgents.fullWarning": "Acts as you: a tricked Cloud agent could read your files and passwords.",

@@ -33,7 +33,7 @@ import { isDeliveredSteer } from "./background-turns";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { useSettings } from "../../hooks/useSettings";
 import { useLoopbackReach } from "../../hooks/useHostLoopback";
-import { useHostPlatform } from "../../hooks/useHostPlatform";
+import { useHostConnection } from "../../hooks/useHostConnection";
 import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
@@ -356,9 +356,21 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const orchestratorProject = session.kind === "orchestrator" ? cachedProjects?.find((project) => project.id === session.workspaceId) : undefined;
 	// A remote standalone session has no project path, so use its daemon platform.
 	const workspaceRootPath = cachedProjects?.find((project) => project.id === session.workspaceId)?.path;
-	const remotePlatform = useHostPlatform(session.cloud ? undefined : hostId);
+	const remoteHostConnection = useHostConnection(hostId);
+	const remotePlatform = useQuery({
+		queryKey: ["remote-host-platform", hostId],
+		enabled: Boolean(hostId && !session.cloud && remoteHostConnection.baseUrl),
+		staleTime: Infinity,
+		retry: false,
+		queryFn: async () => {
+			const response = await fetch(`${remoteHostConnection.baseUrl}/healthz`);
+			if (!response.ok) return undefined;
+			const body: unknown = await response.json();
+			return typeof body === "object" && body !== null && "platform" in body && typeof body.platform === "string" ? body.platform : undefined;
+		},
+	});
 	const caseInsensitiveFilePaths = !session.cloud && (hostId
-		? isWindowsFileSystemPlatform(remotePlatform)
+		? isWindowsFileSystemPlatform(remotePlatform.data)
 		: isWindowsWorkspacePath(workspaceRootPath) || isWindowsPlatform());
 	const orchestratorHeading = session.kind === "orchestrator" && !(orchestratorProject && workerSessions(orchestratorProject.sessions).length > 0)
 		? t("chat.welcome.orchestratorFirstHeading")

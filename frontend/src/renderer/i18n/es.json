@@ -5491,7 +5491,7 @@
 	"remote.cloudAgents.start": "Preguntar antes",
 	"remote.cloudAgents.recommended": "Recomendado",
 	"remote.cloudAgents.startDescription": "Permites cada sesión de la nube una vez, y de nuevo si otra persona comenta en su pull request. Hasta que respondas, espera.",
-	"remote.cloudAgents.needsMac": "Solo funciona en un Mac.",
+	"remote.cloudAgents.needsApp": "Respondes en la aplicación de escritorio de ese equipo. No funciona en un servidor sin ella.",
 	"remote.cloudAgents.full": "Permitir siempre",
 	"remote.cloudAgents.fullDescription": "Nunca pregunta, ni siquiera cuando no estás.",
 	"remote.cloudAgents.fullWarning": "Actúa como tú: un agente de la nube engañado podría leer tus archivos y contraseñas.",

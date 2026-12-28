@@ -5491,7 +5491,7 @@
 	"remote.cloudAgents.start": "Demander d’abord",
 	"remote.cloudAgents.recommended": "Recommandé",
 	"remote.cloudAgents.startDescription": "Vous autorisez chaque session cloud une fois, puis à nouveau si quelqu'un d'autre commente sa pull request. Elle attend votre réponse.",
-	"remote.cloudAgents.needsMac": "Fonctionne uniquement sur un Mac.",
+	"remote.cloudAgents.needsApp": "Vous répondez dans l’application de bureau sur cet ordinateur-là. Ne fonctionne pas sur un serveur sans cette application.",
 	"remote.cloudAgents.full": "Toujours autoriser",
 	"remote.cloudAgents.fullDescription": "Ne demande jamais, même en votre absence.",
 	"remote.cloudAgents.fullWarning": "Agit en votre nom : un agent cloud trompé pourrait lire vos fichiers et vos mots de passe.",
