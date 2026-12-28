@@ -54,12 +54,11 @@ type RetryStore interface {
 	TurnByID(context.Context, string) (Turn, error)
 	RetryPrompt(context.Context, string, string) (RetryPrompt, error)
 	RetryTurnIDForSource(context.Context, string, string) (string, bool, error)
-	AppendRetryUserMessage(context.Context, string, SessionID, string, StoredMessage, string, string, time.Time) (bool, error)
-	AppendReviewRetryUserMessage(context.Context, string, SessionID, string, string, StoredMessage, string, string, time.Time) (bool, error)
 }
 
 // RetryOperations supplies current settings, content and dispatch effects.
 type RetryOperations struct {
+	Record          func(context.Context, StoredMessage, string, string, time.Time) (bool, error)
 	State           func() Readiness
 	Blocked         func(context.Context) error
 	Continuation    func(context.Context, Turn) (RetryPrompt, error)
@@ -179,11 +178,10 @@ func (r Retrier) Retry(ctx context.Context, turnID string, armVersion *int64, re
 			return domain.ConversationTurn{}, ErrUsageLimitAutoResumeInvalid
 		}
 		created, err = r.Operations.AutoResume(ctx, retryMessage, newTurnID, turnID, *armVersion, now)
-	} else if r.Scope.ReviewID == "" {
-		created, err = r.Store.AppendRetryUserMessage(ctx, r.Scope.ConversationID, r.Scope.SessionID, r.Scope.Generation, retryMessage, newTurnID, turnID, now)
 	} else {
-		created, err = r.Store.AppendReviewRetryUserMessage(ctx, r.Scope.ConversationID, r.Scope.SessionID, r.Scope.ReviewID, r.Scope.Generation, retryMessage, newTurnID, turnID, now)
+		created, err = r.Operations.Record(ctx, retryMessage, newTurnID, turnID, now)
 	}
+
 	if err != nil {
 		return domain.ConversationTurn{}, errors.Errorf("record retried message: %w", err)
 	}

@@ -56,12 +56,11 @@ type SteerDelivery = domain.ConversationSteerDelivery
 // SteerRejectionKind is the existing desktop chat type.
 type SteerRejectionKind = domain.ConversationSteerRejectionKind
 
-// Scope identifies the conversation and its current writer.
+// Scope identifies the conversation and its recipient.
 type Scope struct {
 	ConversationID string
 	SessionID      SessionID
 	ReviewID       string
-	Generation     string
 }
 
 // Desktop chat values retain their existing identities.

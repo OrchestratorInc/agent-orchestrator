@@ -15,28 +15,28 @@ import (
 func (c *Controller) CancelQueuedTurn(ctx context.Context, turnID string) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	return (chatflow.Queue{Store: c.store, ConversationID: c.conversation.ID, Handoff: c.handoffActive, Now: c.now}).CancelQueuedTurn(ctx, turnID)
+	return (chatflow.Queue{Store: c.store, Cancel: c.store.CancelQueuedTurnByID, Reorder: c.store.ReorderQueuedTurns, ConversationID: c.conversation.ID, Handoff: c.handoffActive, Now: c.now}).CancelQueuedTurn(ctx, turnID)
 }
 
 // EditQueuedTurn retains the desktop chat contract.
 func (c *Controller) EditQueuedTurn(ctx context.Context, turnID string, edit chatflow.QueuedMessageEdit) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	return (chatflow.Queue{Store: c.store, ConversationID: c.conversation.ID, Handoff: c.handoffActive, Now: c.now}).EditQueuedTurn(ctx, turnID, edit)
+	return (chatflow.Queue{Store: c.store, Cancel: c.store.CancelQueuedTurnByID, Reorder: c.store.ReorderQueuedTurns, ConversationID: c.conversation.ID, Handoff: c.handoffActive, Now: c.now}).EditQueuedTurn(ctx, turnID, edit)
 }
 
 // ReorderQueuedTurns retains the desktop chat contract.
 func (c *Controller) ReorderQueuedTurns(ctx context.Context, turnIDs []string) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	return (chatflow.Queue{Store: c.store, ConversationID: c.conversation.ID, Handoff: c.handoffActive, Now: c.now}).ReorderQueuedTurns(ctx, turnIDs)
+	return (chatflow.Queue{Store: c.store, Cancel: c.store.CancelQueuedTurnByID, Reorder: c.store.ReorderQueuedTurns, ConversationID: c.conversation.ID, Handoff: c.handoffActive, Now: c.now}).ReorderQueuedTurns(ctx, turnIDs)
 }
 
 func (c *Controller) sendLocked(ctx context.Context, msg ports.ChatUserMessage, queueWhenBusy bool, providerOverride *ports.ChatUserMessage, followers, followerClientIDs []string) (domain.ConversationTurn, error) {
 	sender := chatflow.Sender{
-		Scope: chatflow.Scope{ConversationID: c.conversation.ID, SessionID: c.sessionID, ReviewID: c.reviewID, Generation: c.generation},
+		Scope: chatflow.Scope{ConversationID: c.conversation.ID, SessionID: c.sessionID, ReviewID: c.reviewID},
 		Store: c.store, Logger: c.log,
-		Operations: chatflow.SendOperations{
+		Operations: chatflow.SendOperations{Record: c.recordMessage,
 			State:            c.deliveryState,
 			WaitingForResume: c.waitingForResume, Blocked: c.sendBlocked, PrepareContinuation: c.prepareContinuation,
 			Now: c.now, NewID: c.newID, QueueHeld: c.queueHeld, NeedsRefresh: c.needsEndpointRefresh,
@@ -104,7 +104,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 			return store.AppendAutoResumeRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, msg, newID, sourceID, version, now)
 		}
 	}
-	retry := chatflow.Retrier{Scope: chatflow.Scope{ConversationID: c.conversation.ID, SessionID: c.sessionID, ReviewID: c.reviewID, Generation: c.generation}, Store: c.store, Operations: chatflow.RetryOperations{
+	retry := chatflow.Retrier{Scope: chatflow.Scope{ConversationID: c.conversation.ID, SessionID: c.sessionID, ReviewID: c.reviewID}, Store: c.store, Operations: chatflow.RetryOperations{Record: c.recordRetry,
 		State: c.deliveryState, Blocked: c.sendBlocked, Continuation: c.usageLimitEventContinuation,
 		Content: func(raw string) ([]chatflow.Content, error) { return retryPromptContent(raw, c.Capabilities()) }, RestoreOverflow: c.restoreOverflow, Now: c.now, NewID: c.newID, AutoResume: autoResume, Dispatch: c.dispatch, Resolved: c.reportLimitResolved,
 	}}
@@ -166,7 +166,9 @@ func (c *Controller) promoter() chatflow.Promoter {
 }
 
 func (c *Controller) userPriority() chatflow.UserPriority {
-	return chatflow.UserPriority{Scope: chatflow.Scope{ConversationID: c.conversation.ID, SessionID: c.sessionID, Generation: c.generation}, Store: c.store, Logger: c.log, Operations: chatflow.UserPriorityOperations{
+	return chatflow.UserPriority{Scope: chatflow.Scope{ConversationID: c.conversation.ID, SessionID: c.sessionID}, Store: c.store, Logger: c.log, Operations: chatflow.UserPriorityOperations{Record: func(ctx context.Context, msg chatflow.StoredMessage, id, source string, now time.Time) (bool, error) {
+		return c.store.AppendRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, msg, id, source, now)
+	},
 		Enabled: c.putsUserFirst, Send: c.sendLocked, PendingTarget: func() string { c.mu.Lock(); defer c.mu.Unlock(); return c.pendingTurnID },
 		Promote: c.promoter().Promote, CloseQuestions: c.closeAskQuestions, Now: c.now, NewID: c.newID, HoldLimit: c.userHold,
 		Background: func(work func(context.Context)) { c.bgWG.Go(func() { work(c.bgCtx) }) },
@@ -179,4 +181,18 @@ func (c *Controller) deliveryState() chatflow.Readiness {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return chatflow.Readiness{Handoff: c.handoff != controllerHandoffNone, PauseDrain: c.pauseDrainForSwitch, Busy: c.pendingTurnID != "" || c.compactionPending, Refreshing: c.endpointRefreshInFlight}
+}
+
+func (c *Controller) recordMessage(ctx context.Context, msg chatflow.StoredMessage, id string, now time.Time) (bool, error) {
+	if c.reviewID != "" {
+		return c.store.AppendReviewUserMessage(ctx, c.conversation.ID, c.sessionID, c.reviewID, c.generation, msg, id, now)
+	}
+	return c.store.AppendUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, msg, id, now)
+}
+
+func (c *Controller) recordRetry(ctx context.Context, msg chatflow.StoredMessage, id, source string, now time.Time) (bool, error) {
+	if c.reviewID != "" {
+		return c.store.AppendReviewRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.reviewID, c.generation, msg, id, source, now)
+	}
+	return c.store.AppendRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, msg, id, source, now)
 }

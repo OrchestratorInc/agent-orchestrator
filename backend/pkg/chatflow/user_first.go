@@ -18,7 +18,6 @@ import (
 type UserPriorityStore interface {
 	HoldUntakenSteers(ctx context.Context, conversationID, turnID string, now time.Time) error
 	RunningTurnPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error)
-	AppendRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	UndoTurnStop(ctx context.Context, conversationID, turnID string, now time.Time) (bool, error)
 	TurnByID(ctx context.Context, turnID string) (domain.ConversationTurn, error)
 	TurnStart(ctx context.Context, conversationID, providerTurnID string) (domain.TurnStart, bool, error)
@@ -34,6 +33,7 @@ type UserPriorityStore interface {
 
 // UserPriorityOperations supplies controller facts and interruption effects.
 type UserPriorityOperations struct {
+	Record         func(context.Context, StoredMessage, string, string, time.Time) (bool, error)
 	Background     func(func(context.Context))
 	Serialize      func() func()
 	Interrupt      func(context.Context, string, bool, func() bool) error
@@ -316,7 +316,7 @@ func (p UserPriority) Preempt(ctx context.Context, lead domain.TurnStart, messag
 	if users {
 		again.Text, again.Origin, again.SenderSessionID, again.Continuation = text+Resumed, domain.MessageOriginAutomation, "", true
 	}
-	if _, err := p.Store.AppendRetryUserMessage(ctx, p.Scope.ConversationID, p.Scope.SessionID, p.Scope.Generation, again, turnID, lead.TurnID, p.Operations.Now()); err != nil {
+	if _, err := p.Operations.Record(ctx, again, turnID, lead.TurnID, p.Operations.Now()); err != nil {
 		p.UndoStop(ctx, lead)
 		return fail(err)
 	}

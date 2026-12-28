@@ -15,8 +15,6 @@ import (
 type SendStore interface {
 	IntakeReceiptStore
 	NextQueuedTurn(context.Context, string) (QueuedTurn, error)
-	AppendUserMessage(context.Context, string, SessionID, string, StoredMessage, string, time.Time) (bool, error)
-	AppendReviewUserMessage(context.Context, string, SessionID, string, string, StoredMessage, string, time.Time) (bool, error)
 }
 
 // Readiness contains the live controller gates checked during delivery.
@@ -24,6 +22,7 @@ type Readiness struct{ Handoff, PauseDrain, Busy, Refreshing bool }
 
 // SendOperations supplies readiness facts and delivery effects.
 type SendOperations struct {
+	Record              func(context.Context, StoredMessage, string, time.Time) (bool, error)
 	State               func() Readiness
 	WaitingForResume    func(context.Context) bool
 	Blocked             func(context.Context) error
@@ -161,12 +160,7 @@ func (s Sender) Send(
 		record.ProviderSwitchJSON = msg.QueuedProviderSwitch
 	}
 
-	var created bool
-	if s.Scope.ReviewID == "" {
-		created, err = s.Store.AppendUserMessage(ctx, s.Scope.ConversationID, s.Scope.SessionID, s.Scope.Generation, record, turnID, now)
-	} else {
-		created, err = s.Store.AppendReviewUserMessage(ctx, s.Scope.ConversationID, s.Scope.SessionID, s.Scope.ReviewID, s.Scope.Generation, record, turnID, now)
-	}
+	created, err := s.Operations.Record(ctx, record, turnID, now)
 	if err != nil {
 		return domain.ConversationTurn{}, errors.Errorf("record user message: %w", err)
 	}

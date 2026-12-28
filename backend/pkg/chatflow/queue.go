@@ -37,17 +37,17 @@ type QueuedMessageEdit struct {
 	ExpectedRevision *int64
 }
 
-// QueueStore persists queued content, revisions and order atomically.
+// QueueStore persists queued content and edit revisions atomically.
 type QueueStore interface {
 	QueuedEditDelivery(context.Context, string, string) (string, bool, error)
 	QueuedTurnMessage(context.Context, string, string) (StoredMessage, error)
 	UpdateQueuedTurnMessage(context.Context, string, string, string, string, int64, time.Time, EditDelivery) error
-	CancelQueuedTurnByID(context.Context, string, string, time.Time) error
-	ReorderQueuedTurns(context.Context, string, []string) error
 }
 
 // Queue applies queued-message commands within the caller’s serialization boundary.
 type Queue struct {
+	Cancel         func(context.Context, string, string, time.Time) error
+	Reorder        func(context.Context, string, []string) error
 	Store          QueueStore
 	ConversationID string
 	Handoff        func() bool
@@ -67,7 +67,7 @@ func (q Queue) CancelQueuedTurn(ctx context.Context, turnID string) error {
 	if q.handoffActive() {
 		return ErrControllerHandoff
 	}
-	return q.Store.CancelQueuedTurnByID(ctx, q.ConversationID, turnID, q.now())
+	return q.Cancel(ctx, q.ConversationID, turnID, q.now())
 }
 
 // EditQueuedTurn rewrites the durable human prompt for a queued turn.
@@ -166,7 +166,7 @@ func (q Queue) ReorderQueuedTurns(ctx context.Context, turnIDs []string) error {
 	if q.handoffActive() {
 		return ErrControllerHandoff
 	}
-	if err := q.Store.ReorderQueuedTurns(ctx, q.ConversationID, turnIDs); err != nil {
+	if err := q.Reorder(ctx, q.ConversationID, turnIDs); err != nil {
 		if errors.Is(err, domain.ErrInvalidQueuedTurnOrder) {
 			return ErrInvalidQueuedTurnOrder
 		}
