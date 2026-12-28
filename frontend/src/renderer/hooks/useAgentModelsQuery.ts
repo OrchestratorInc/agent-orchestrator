@@ -173,7 +173,16 @@ export async function invalidateAgentModelCatalogs(queryClient: QueryClient, age
 		}
 	}
 	clearCachedAgentModels(agentId, hostId);
-	await queryClient.cancelQueries(filters);
+	const cancelled = queryClient.cancelQueries(filters);
+	// Cancellation reverts to the previous credential's data. Clear it before
+	// New Task can seed itself from Settings. resetQueries would restore the
+	// snapshot captured by initialData when the query was created.
+	for (const query of queryClient.getQueryCache().findAll(filters)) {
+		if (query.queryKey[0] === "agent-models" && query.state.data !== undefined) {
+			query.setState({ data: undefined, dataUpdatedAt: 0, error: null, status: "pending" });
+		}
+	}
+	await cancelled;
 	await queryClient.invalidateQueries(filters, { cancelRefetch: false });
 }
 

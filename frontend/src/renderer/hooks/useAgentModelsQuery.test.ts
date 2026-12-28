@@ -335,7 +335,15 @@ describe("cached model loading", () => {
 		cacheAgentModels(catalog, "codex", "project-two");
 		cacheAgentModels(catalog, "codex", "", "box-a");
 		const client = new QueryClient();
+		const task = agentModelsQueryOptions("codex", "");
+		const remote = agentModelsQueryOptions("codex", "", "box-a");
+		// Inactive tasks can already have captured the previous login's snapshot.
+		new QueryObserver(client, task);
+		new QueryObserver(client, remote);
+		expect(client.getQueryData(task.queryKey)?.models).toEqual(catalog.models);
 		await invalidateAgentModelCatalogs(client, "codex");
+		expect(client.getQueryData(task.queryKey)).toBeUndefined();
+		expect(client.getQueryData(remote.queryKey)?.models).toEqual(catalog.models);
 		expect(readCachedAgentModels("codex", "")).toBeUndefined();
 		expect(readCachedAgentModels("codex", "project-two")).toBeUndefined();
 		expect(readCachedAgentModels("codex", "", "box-a")?.models).toEqual(catalog.models);

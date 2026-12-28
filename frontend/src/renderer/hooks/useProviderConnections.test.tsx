@@ -7,7 +7,7 @@ import { useCloudAgentAccountActions } from "./useCloudAgentAccounts";
 import { useCloudAgentCatalogOptions, useCloudModelCatalog } from "./useCloudModelCatalog";
 import { invalidateProviderConnections, providerConnectionsKey, providerConnectionsQueryKey, useProviderConnections } from "./useProviderConnections";
 
-const cp = vi.hoisted(() => ({ userId: "a", baseUrl: "https://one.test", ready: true, client: { makeAgentAccountDefault: vi.fn(), listUserProviderConnections: vi.fn(), listUserAgentModels: vi.fn() } }));
+const cp = vi.hoisted(() => ({ userId: "a", baseUrl: "https://one.test", ready: true, client: { makeAgentAccountDefault: vi.fn(), removeAgentAccount: vi.fn(), listUserProviderConnections: vi.fn(), listUserAgentModels: vi.fn() } }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => cp }));
 
 const connections = (id: string) => ({ providerConnections: [{ id, provider: "codex" }] });
@@ -94,6 +94,34 @@ it("replaces a pending first read on login without cancelling another user's rea
 	await waitFor(() => expect(view.container.textContent).toBe("after-login"));
 	expect(list).toHaveBeenCalledTimes(2);
 	view.unmount();
+	client.clear();
+});
+
+it("discards a delayed Codex list after removing the Cloud login, including for a new task", async () => {
+	const list = cp.client.listUserProviderConnections.mockResolvedValueOnce({
+		providerConnections: [{ id: "old", provider: "codex", label: "default", validationState: "valid", updatedAt: "1" }],
+	}).mockResolvedValue({ providerConnections: [] });
+	const old = Promise.withResolvers<unknown>();
+	const models = cp.client.listUserAgentModels.mockReturnValueOnce(old.promise)
+		.mockResolvedValue({ source: "release", models: [{ id: "public" }] });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+	const page = renderHook(() => ({
+		actions: useCloudAgentAccountActions(),
+		picker: useQuery(useCloudAgentCatalogOptions("org", true)("codex")!),
+	}), { wrapper });
+	await waitFor(() => expect(models).toHaveBeenCalledTimes(1));
+	await act(() => page.result.current.actions.remove("old"));
+	await waitFor(() => expect(page.result.current.picker.data?.models[0]?.id).toBe("public"));
+	expect(models.mock.calls[0][2].signal.aborted).toBe(true);
+	await act(async () => old.resolve({ source: "worker", models: [{ id: "late" }] }));
+	const task = renderHook(() => useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true }), { wrapper });
+	expect(task.result.current.catalog?.models[0]?.id).toBe("public");
+	expect(page.result.current.picker.data?.models[0]?.id).toBe("public");
+	expect(list).toHaveBeenCalledTimes(2);
+	expect(models).toHaveBeenCalledTimes(2);
+	task.unmount();
+	page.unmount();
 	client.clear();
 });
 
