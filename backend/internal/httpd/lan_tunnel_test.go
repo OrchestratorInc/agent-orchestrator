@@ -49,7 +49,8 @@ func TestLANTunnelAuthorizesTheUpgradeAndEveryRequestInside(t *testing.T) {
 	protocols.SetUnencryptedHTTP2(true)
 	dialed := false
 	client := &http.Client{Transport: &http.Transport{
-		Protocols: protocols,
+		Protocols:       protocols,
+		MaxConnsPerHost: 1,
 		DialContext: func(context.Context, string, string) (net.Conn, error) {
 			if dialed {
 				return nil, fmt.Errorf("tunnel already in use")
@@ -106,8 +107,9 @@ func TestLANTunnelLocksOutTheTunnelsClient(t *testing.T) {
 		protocols := new(http.Protocols)
 		protocols.SetUnencryptedHTTP2(true)
 		client := &http.Client{Transport: &http.Transport{
-			Protocols:   protocols,
-			DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil },
+			Protocols:       protocols,
+			MaxConnsPerHost: 1,
+			DialContext:     func(context.Context, string, string) (net.Conn, error) { return conn, nil },
 		}}
 		return func(password, claimed string) int {
 			req, _ := http.NewRequest(http.MethodGet, "http://tunnel/anything", nil)
