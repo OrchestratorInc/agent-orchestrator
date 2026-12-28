@@ -2988,6 +2988,56 @@ export interface CloudCpSessionLive {
 	repositoryRequestsVersion?: string;
 	/** Work the agent left running, and tasks that just failed; absent while there is none and from an older control plane. */
 	backgroundTasks?: CloudCpBackgroundTask[];
+	/** How people write together. Absent, the composer lease applies: a terminal session, or a control plane without shared composers. */
+	collaboration?: CloudCpCollaboration;
+}
+
+/** Everyone who can write in the session sends whenever they like; messages wait their turn in the chat. */
+export interface CloudCpCollaboration {
+	/** Whose messages the person reading the stream may put into the running turn. */
+	steer: "none" | "own" | "any";
+	/** Everyone in `viewers`, in the same order. */
+	people: CloudCpCollaborator[];
+	/** The reader's own last request for write access, while they can only view. */
+	writeRequest?: CloudCpWriteRequest;
+	/** Pending requests, for whoever may decide them. */
+	writeRequests?: CloudCpWriteRequest[];
+}
+
+export interface CloudCpCollaborator {
+	userId: string;
+	/** Stands for them in this session; a name of the app's identity palette. */
+	color: string;
+	canWrite: boolean;
+	typing: boolean;
+	draft?: "visible" | "hidden";
+	selection?: CloudCpArtifactSelection;
+}
+
+/** Text selected in an artifact: which occurrence of quote (white space folded) in the artifact's text. */
+export interface CloudCpArtifactSelection {
+	path: string;
+	quote: string;
+	occurrence: number;
+}
+
+/** What someone is writing now. `revision` moves with every change. */
+export interface CloudCpSessionDraft {
+	userId: string;
+	revision: number;
+	text: string;
+	cursor: number;
+	hidden: boolean;
+}
+
+export interface CloudCpWriteRequest {
+	id: string;
+	sessionId: string;
+	requestedBy: CloudCpPersonRef;
+	status: "pending" | "approved" | "declined";
+	createdAt: string;
+	decidedAt?: string;
+	canAskAgainAt?: string;
 }
 
 /** One background task of the session's agent, shaped as the local daemon reports one. */

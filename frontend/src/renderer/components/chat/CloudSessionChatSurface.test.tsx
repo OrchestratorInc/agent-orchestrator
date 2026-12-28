@@ -26,7 +26,7 @@ import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationIte
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { CLOUD_SETTINGS_WAIT_MS } from "../../../../../packages/shared/chat/cloud-approval";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
-import { workerUpdatesOf } from "./WorkerUpdates";
+import { isOpeningBrief, relayedVia, workerUpdatesOf } from "./WorkerUpdates";
 import { SendsDirectly } from "./chatBubble";
 import { CLOUD_SETTINGS_SHARE_RETRY_MS, recordCloudTerminalSelection, cloudSteerOutcomes, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
 import { isSubagentSpawn, launchedSession } from "./subagent-team";
@@ -911,7 +911,8 @@ describe("CloudSessionChatSurface", () => {
 
 		it("keeps explicit guidance on the active turn without consuming the next agent", async () => {
 			const client = new QueryClient();
-			render(<QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+			const surface = () => <QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>;
+			const view = render(surface());
 			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
 			const pick = { harness: "claude-code", model: claudeModel, effort: "high" };
 			act(() => chat().agentSwitch.onPendingChange(pick));
@@ -922,6 +923,12 @@ describe("CloudSessionChatSurface", () => {
 			cloudMocks.steerTurn.mockReset().mockResolvedValue({ event: { sequence: 4 } });
 			act(() => client.setQueryData(["cloud-chat-events", "org-1", session.id], events));
 			await waitFor(() => expect(chat().onSteer).toBeTypeOf("function"));
+			cloudLive.current = { ...cloudLive.current!, collaboration: { steer: "none", people: [] } };
+			view.rerender(surface());
+			expect(chat().onSteer).toBeUndefined();
+			expect(chat().agentSwitch.pending).toEqual(pick);
+			cloudLive.current = { ...cloudLive.current, collaboration: { steer: "any", people: [] } };
+			view.rerender(surface());
 			await act(async () => { await chat().onSteer("Check tests", undefined, "guide"); });
 			expect(cloudMocks.steerTurn).toHaveBeenCalledWith("org-1", session.id, "active", { text: "Check tests" }, { idempotencyKey: "guide" });
 			expect(chat().agentSwitch.pending).toEqual(pick);
@@ -2322,19 +2329,20 @@ describe("CloudSessionChatSurface", () => {
 			message(5, "thread", { text: "Comment thread on: x", authorUserId: "user-1", fromAside: { asideId: "c-1", comments: [{ authorName: "Mohak", text: "Do it" }] } }),
 			// A Continue: its words are the marker, and the agent also gets the hidden task context.
 			message(6, "continue", { text: "Continue from where you stopped.", continuation: true, authorUserId: "user-1" }),
+			message(7, "brief", { text: "## Task\nFix the build", authorUserId: "user-1", senderSessionId: "orch-1", senderProjectId: "proj-1" }),
 		];
-		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 6, hasOlder: false, nextBefore: 1 });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 7, hasOlder: false, nextBefore: 1 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		cloudMocks.chatProps.mockClear();
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
-		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(5));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items.filter((item: { kind: string }) => item.kind === "message")).toHaveLength(6));
 		const props = cloudMocks.chatProps.mock.lastCall?.[0];
 		expect(props.onEditQueuedTurn).toEqual(expect.any(Function));
 		const editable = Object.fromEntries(props.snapshot.items
 			.filter((item: { kind: string }) => item.kind === "message")
 			.map((item: { turnId: string }) => [item.turnId, props.canEditQueuedMessage(item)]));
-		expect(editable).toEqual({ plain: true, quoted: false, theirs: false, thread: false, continue: false });
+		expect(editable).toEqual({ plain: true, quoted: false, theirs: false, thread: false, continue: false, brief: false });
 	});
 
 	// Delete stops a queued message's turn before the agent starts on it
@@ -2791,6 +2799,39 @@ describe("CloudSessionChatSurface", () => {
 		expect(updates).toHaveLength(1);
 		expect(updates[0]).toMatchObject({ sessionId: "child-1", name: "Builder" });
 		expect(updates.some((update) => update.sessionId === "other")).toBe(false);
+	});
+
+	it("keeps the orchestrator on the spawn brief its person's task opened with, so it draws as the orchestrator's brief", () => {
+		const item = toSnapshot(session, [{
+			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",
+			payload: { text: "## Task\nFix the build", turnId: "turn-b", authorUserId: "user-1", authorName: "Ada",
+				senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Juniper" },
+		}], "user-1", { editable: true }).items.find((entry) => entry.kind === "message");
+		expect(item).toMatchObject({ origin: "human", senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Juniper" });
+		expect(item?.kind === "message" && isOpeningBrief(item)).toBe(true);
+		expect(item?.kind === "message" ? item.editAvailable : undefined).toBeUndefined();
+	});
+
+	it("lets a queued spawn brief's person take it back, and credits an edit of one to them", () => {
+		const brief = {
+			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",
+			payload: { text: "## Task\nFix the build", turnId: "turn-b", authorUserId: "user-1", senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Juniper" },
+		} as CloudCpClientEvent;
+		expect(ownMessageTurns([brief], "user-1").has("turn-b")).toBe(true);
+		const edited = toSnapshot(session, [brief, {
+			sessionId: session.id, sequence: 2, type: "chat.user_message_edited", createdAt: "2026-11-13T09:01:00Z",
+			payload: { turnId: "turn-b", messageSequence: 1, text: "my own words" },
+		} as CloudCpClientEvent]).items.find((entry) => entry.kind === "message");
+		expect(edited).toMatchObject({ text: "my own words", origin: "human" });
+		expect(edited?.kind === "message" && isOpeningBrief(edited)).toBe(false);
+	});
+
+	it("names the automation behind an AO Cloud run's opening prompt", () => {
+		const item = toSnapshot(session, [{
+			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",
+			payload: { text: "List the debt.", turnId: "turn-a", origin: "automation", senderLabel: "Daily debt", clientMessageId: "automation-run-run-1" },
+		}]).items.find((entry) => entry.kind === "message");
+		expect(relayedVia(item!)).toEqual({ name: "Daily debt", body: "List the debt.", automation: true });
 	});
 
 	it("keeps the orchestrator's session on its steered message, so the steer draws as the orchestrator's row", () => {
