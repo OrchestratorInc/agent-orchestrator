@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -657,6 +658,19 @@ func TestSettlingKeepsWhatTheMoveDidNotTake(t *testing.T) {
 			if err := SettlePushed(t.Context(), f.src); err == nil {
 				t.Fatalf("settled without knowing what %s says", ref)
 			}
+		}
+	})
+	t.Run("with git killed as it looks for the pushed commit", func(t *testing.T) {
+		f, _ := edited(t)
+		git, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin := t.TempDir()
+		writeFile(t, filepath.Join(bin, "git"), "#!/bin/sh\ncase \"$*\" in *'rev-parse -q --verify refs/ao/moved/'*) kill -KILL $$ ;; esac\nexec '"+git+"' \"$@\"\n", 0o755)
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if err := SettlePushed(t.Context(), f.src); err == nil {
+			t.Fatal("settled without knowing what was pushed")
 		}
 	})
 	t.Run("with a repository git cannot read", func(t *testing.T) {

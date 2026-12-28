@@ -224,7 +224,10 @@ func TestMovePlacementsStayUntilTheirBranchIsSettled(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("m-4")
-	want("m-5", "/cli")
+	newer := domain.MovePlacement{MoveID: "m-5", Repo: "/cli", Branch: "feat/x", Tip: "m-5", Was: "before"}
+	if placed, err := s.ListMovePlacements(ctx, "m-5"); err != nil || !slices.Equal(placed, []domain.MovePlacement{newer}) {
+		t.Fatalf("kept for the newer move: %+v, %v, want %+v", placed, err, newer)
+	}
 	if err := s.ForgetMovePlacement(ctx, domain.MovePlacement{MoveID: "m-1", Repo: "/api", Branch: "feat/x", Tip: "tip", Was: "before"}, true); err != nil {
 		t.Fatal(err)
 	}

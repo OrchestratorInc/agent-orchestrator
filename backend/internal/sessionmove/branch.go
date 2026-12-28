@@ -83,11 +83,13 @@ func resolveRef(ctx context.Context, repo, ref string) (string, bool) {
 // readRef returns the commit ref names, or "" when it does not exist. One that
 // git cannot read is an error.
 func readRef(ctx context.Context, repo, ref string) (string, error) {
-	if id, ok := resolveRef(ctx, repo, ref); ok {
-		return id, nil
+	id, err := gitLine(ctx, repo, "rev-parse", "-q", "--verify", ref)
+	if saysNo(err) {
+		// Git says the same of a ref that is broken.
+		_, err = symbolicRef(ctx, repo, ref)
+		return "", err
 	}
-	_, err := symbolicRef(ctx, repo, ref)
-	return "", err
+	return id, err
 }
 
 // symbolicRef returns the ref that name points to, or "" when name does not
