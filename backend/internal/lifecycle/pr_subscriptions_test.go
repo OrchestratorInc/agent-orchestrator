@@ -561,7 +561,7 @@ func TestUncertainSteerWhoseCheckCannotFinishIsSentAgain(t *testing.T) {
 	}
 }
 
-func TestDroppedNudgeWhoseRecordFailedIsRecordedByARetry(t *testing.T) {
+func TestDroppedNudgeWhoseRecordFailedIsRecordedByTheNextObservation(t *testing.T) {
 	m, st, msg := watchingChat(domain.ActivityActive)
 	m.SetChatQueue(&fakeChatQueue{})
 	st.observe(t, m, "mer-1", watchedObservation(domain.CIFailing, "c1"))
@@ -571,9 +571,9 @@ func TestDroppedNudgeWhoseRecordFailedIsRecordedByARetry(t *testing.T) {
 		t.Fatal("want the failed write reported")
 	}
 	st.signatureWriteErr = nil
-	if err := m.QueuedNudgeDropped(ctx, "mer-1", clientID); err != nil {
-		t.Fatal(err)
-	}
+	pending := watchedObservation(domain.CIPending, "c1")
+	pending.Mergeability.State = string(domain.MergeUnstable)
+	st.observe(t, m, "mer-1", pending)
 	restarted := New(st, msg)
 	restarted.SetChatQueue(&fakeChatQueue{})
 	st.observe(t, restarted, "mer-1", watchedObservation(domain.CIFailing, "c1"))

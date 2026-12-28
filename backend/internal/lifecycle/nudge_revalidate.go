@@ -127,15 +127,14 @@ func (m *Manager) dropQueuedNudge(ctx context.Context, id domain.SessionID, clie
 		m.react.loaded[target.prURL] = true
 	}
 	seen, ok := m.react.seen[key]
-	if ok && nudgeSigTag(seen) == tag {
-		delete(m.react.seen, key)
-		delete(m.react.attempts, key)
-		delete(m.react.unverified, key)
-	} else if !m.react.pendingRearm[target.prURL] {
+	if !ok || nudgeSigTag(seen) != tag {
 		return released, nil
 	}
+	delete(m.react.seen, key)
+	delete(m.react.attempts, key)
+	delete(m.react.unverified, key)
 	if err := m.persistPRSignaturesLocked(ctx, target.prURL); err != nil {
-		m.react.pendingRearm[target.prURL] = true
+		m.react.pendingRearm[target.prURL] = true // rearmMergeConflict retries the write on the next observation
 		return released, errors.Errorf("re-arm dropped nudge %s: %w", key, err)
 	}
 	delete(m.react.pendingRearm, target.prURL)

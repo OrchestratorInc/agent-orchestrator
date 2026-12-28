@@ -2064,12 +2064,7 @@ func TestSteerQueuedCIUncertainErrorTracksTurnEndWithoutResending(t *testing.T) 
 			provider.failWith(errors.New("connection reset"))
 
 			droppedCh := make(chan string, 2)
-			failed := false
 			h.svc.SetQueuedDeliveryCheck(nil, func(ctx context.Context, _ domain.SessionID, clientID string) error {
-				if !failed {
-					failed = true
-					return errors.New("database is locked")
-				}
 				droppedCh <- clientID
 				return ctx.Err()
 			})
