@@ -325,16 +325,14 @@ type PRPromptFacts = {
  * summary are at hand. An ended PR stays ended: the row's merged wins, then its
  * closed, unless this same PR's summary saw it merge; otherwise the summary's
  * richer state (it knows drafts), else the row's. Summaries are found by number,
- * which two repositories can share, so a merged one must name this very PR.
+ * which two repositories can share, so one for another PR is ignored.
  * Its icon and its status both read this, so a merged icon never sits beside
  * "Mergeable".
  */
 export function prResolvedLifecycle(pr: DashboardPR, summary?: SessionPRSummary): PRLifecycle {
 	const own = prLifecycle(pr);
-	if (own === "merged") return own;
-	if (summary?.state === "merged") return summarizesPR(summary, pr) ? "merged" : own;
-	if (own === "closed") return own;
-	return summary?.state ?? own;
+	if (own === "merged" || !summary || !summarizesPR(summary, pr)) return own;
+	return own === "closed" && summary.state !== "merged" ? own : summary.state;
 }
 
 function summarizesPR(summary: SessionPRSummary, pr: DashboardPR): boolean {
