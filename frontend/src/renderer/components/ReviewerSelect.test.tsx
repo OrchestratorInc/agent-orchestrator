@@ -86,7 +86,7 @@ describe("ReviewerPicker", () => {
 		expect(onConfigChange).toHaveBeenCalledWith({});
 	});
 
-	it("saves nothing once a review locks the open menu", async () => {
+	it.each([["model", true, 0], ["agent", true, 0], ["agent", false, 1]])("a %s picked in the open menu, locked %s, saves %i times", async (picked, locked, saves) => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 		client.setQueryData(["agent-models", "codex", ""], { agentId: "codex", selectionMode: "catalog", models: [{ id: "gpt-5", label: "GPT-5", isDefault: true }, { id: "gpt-6", label: "GPT-6" }] });
 		client.setQueryData(["settings"], {});
@@ -97,11 +97,13 @@ describe("ReviewerPicker", () => {
 		/></QueryClientProvider>;
 		const { rerender } = render(picker(false));
 		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
-		rerender(picker(true));
-		expect(screen.getByRole("menuitem", { name: /^Use default reviewer/ })).toHaveAttribute("data-disabled");
-		await userEvent.click(screen.getByRole("menuitemradio", { name: /GPT-6/ }));
+		if (picked === "agent") await userEvent.click(screen.getByRole("radio", { name: "Claude Code" }));
+		rerender(picker(locked));
+		expect(screen.getByRole("menuitem", { name: /^Use default reviewer/ }).hasAttribute("data-disabled")).toBe(locked);
+		if (picked === "model") await userEvent.click(screen.getByRole("menuitemradio", { name: /GPT-6/ }));
 		await userEvent.keyboard("{Escape}");
-		expect(onChange).not.toHaveBeenCalled();
+		await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+		expect(onChange).toHaveBeenCalledTimes(saves);
 	});
 
 	it("disables a locked family and offers only runnable levels of an unlocked family", async () => {
