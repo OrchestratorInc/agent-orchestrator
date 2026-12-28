@@ -711,19 +711,21 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		expect(within(popover).queryByText("Couldn't load who this link is shared with.")).toBeNull();
 	});
 
-	it("never lets an older list of who it is shared with replace an invite's answer", async () => {
+	it("keeps an unverified pick editable until the owner explicitly sends it", async () => {
 		const { grantsSpy } = stub({ ...inspection, shareId: SHARE_ID }, { ...links, shares: [share] });
 		let answerRead: (grants: CloudShareGrants) => void = () => undefined;
 		grantsSpy.mockImplementation(() => new Promise((resolve) => { answerRead = resolve; }));
 		const dev = { ...maya, id: "7f1c3a1e-2b4d-4c5e-8f7a-9b0c1d2e3f40", email: "dev@acme.co" };
-		vi.spyOn(aoBridge.cloudShare, "invite").mockResolvedValue({ people: [maya, dev], teams: [], workspaces: [] });
+		const invite = vi.spyOn(aoBridge.cloudShare, "invite").mockResolvedValue({ people: [maya, dev], teams: [], workspaces: [] });
 		const popover = await openPopover(cloudFile, "report.html", "Published");
 		await userEvent.type(await within(popover).findByRole("combobox", { name: "Add people by email" }), "dev@acme.co{Enter}");
 		expect(await within(popover).findByText("dev@acme.co")).toBeTruthy();
-		// The read started on opening lands last, without dev.
-		act(() => answerRead({ people: [maya], teams: [], workspaces: [] }));
-		await new Promise((resolve) => setTimeout(resolve, 10));
-		expect(within(popover).getByText("dev@acme.co")).toBeTruthy();
+		expect(within(popover).getByRole("button", { name: "Send invitations" })).toBeDisabled();
+		await act(async () => answerRead({ people: [maya], teams: [], workspaces: [] }));
+		expect(invite).not.toHaveBeenCalled();
+		await userEvent.click(within(popover).getByRole("button", { name: "Send invitations" }));
+		expect(invite).toHaveBeenCalledExactlyOnceWith("https://cp.test", SHARE_ID, { emails: [dev.email] });
+		expect(within(popover).getByRole("combobox")).toHaveFocus();
 	});
 
 	it("opens a published file from the artifact menu without publishing again", async () => {

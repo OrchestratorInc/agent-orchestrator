@@ -115,6 +115,7 @@ var lanControlBlockedPrefixes = []string{
 	"/mcp/s",
 	"/mcp/side",
 	"/api/v1/connectors/import",
+	"/api/v1/cloud-access-requests",
 	"/api/v1/storage",
 }
 

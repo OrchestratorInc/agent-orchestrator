@@ -2305,6 +2305,61 @@ describe("ChatWorkspace timeline", () => {
 		expect(onSend).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps the reaction picker open through a missed host check and sends nothing until the host answers", async () => {
+		const turnId = "bot-away";
+		const createdAt = "2026-08-11T10:01:00Z";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 1,
+			turns: [{ id: turnId, state: "completed", requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt }],
+			items: [{ kind: "message", id: "answer", turnId, sequence: 1, revision: 0, role: "assistant", origin: "provider", text: "Ready", streaming: false, createdAt }],
+		};
+		const onSend = vi.fn();
+		const chat = (away: boolean) => (
+			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} excerptsEnabled onSend={onSend} hostAway={away} sendBlockedReason={away ? "Held" : undefined} />
+				</BubbleReplies.Provider>
+			</ChatBotIdentity.Provider>
+		);
+		const { rerender } = render(chat(false));
+		await userEvent.click(screen.getByRole("button", { name: "Add reaction" }));
+		const thumb = await screen.findByRole("button", { name: "👍" });
+		rerender(chat(true));
+		expect(thumb).toBeInTheDocument();
+		await userEvent.click(thumb);
+		expect(onSend).not.toHaveBeenCalled();
+		expect(screen.getByText("Not connected")).toBeVisible();
+		rerender(chat(false));
+		expect(screen.queryByText("Not connected")).toBeNull();
+	});
+
+	it.each([
+		["a wake's tell", { kind: "activity", id: "answer", turnId: "wake", sequence: 1, revision: 2, activityKind: "system", status: "completed", summary: "Dark mode is done.", createdAt: "2026-08-11T10:01:00Z", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Dark mode is done." } } }],
+		["a reply with a wake tag", { kind: "message", id: "answer", turnId: "wake", sequence: 1, revision: 2, role: "assistant", origin: "provider", text: "[now] Dark mode is done.", streaming: false, createdAt: "2026-08-11T10:01:00Z" }],
+	] as [string, ConversationSnapshot["items"][number]][])("replies and reacts to %s", async (name, item) => {
+		const at = "2026-08-11T10:01:00Z";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty, sessionId: `reply-${name}`, latestSequence: 1, items: [item],
+			turns: [{ id: "wake", state: "completed", requestedAt: at, startedAt: at, completedAt: at }],
+		};
+		const onSend = vi.fn();
+		render(
+			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} sessionRole="orchestrator" orchestratorV2 wakeTurnIds={new Set()} excerptsEnabled onSend={onSend} />
+				</BubbleReplies.Provider>
+			</ChatBotIdentity.Provider>,
+		);
+		const row = within(screen.getByText("Dark mode is done.").closest<HTMLElement>("[data-bubble-row]")!);
+		await userEvent.click(row.getByRole("button", { name: "Reply" }));
+		const target = expect.objectContaining({ messageId: "answer", revision: 2, text: "Dark mode is done." });
+		expect(readChatSessionDraft(snapshot.sessionId).composer.excerpts).toEqual([target]);
+		await userEvent.click(row.getByRole("button", { name: "Add reaction" }));
+		await userEvent.click(await screen.findByRole("button", { name: "👍" }));
+		expect(onSend).toHaveBeenCalledWith("👍", undefined, expect.any(String), [target]);
+	});
+
 	it("keeps a saved bot reaction on the original bubble when worker reports follow the emoji", async () => {
 		const turnId = "reaction-history";
 		const createdAt = "2026-08-11T10:01:00Z";
@@ -3732,6 +3787,14 @@ describe("ChatWorkspace timeline", () => {
 			// The wait behind sizes.mjs is not run.sh's time.
 			view.rerender(<ChatWorkspace snapshot={snapshot("completed")} />);
 			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running run\.sh·\ds$/);
+			const moved = snapshot("completed");
+			view.rerender(<ChatWorkspace snapshot={{ ...moved, latestSequence: 99, items: [...moved.items, {
+				kind: "activity", id: "loose", sequence: 99, revision: 0, activityKind: "ao_action", status: "completed", summary: "Spawned an agent", createdAt: ago(0),
+				detail: { action: "session.spawned", operationId: "s-1", targetSessionId: "s-1" },
+			}] }} />);
+			const label = screen.getByTestId("live-working-label");
+			expect(label.closest("[data-chat-turn]")?.getAttribute("data-chat-turn")).toMatch(/:live-row$/);
+			expect(label).toHaveTextContent(/^Running run\.sh·\ds$/);
 			view.unmount();
 
 			// One update can carry both changes.
@@ -5893,6 +5956,50 @@ describe("ChatWorkspace timeline", () => {
 		view.rerender(renderChat("ready", "ready"));
 		expect(approval()).toBeEnabled();
 		expect(onChooseSettings).not.toHaveBeenCalled();
+	});
+
+	it("shows someone who may not change a session's settings what they are and why, with nothing to open", async () => {
+		const reason = "You can view this session but not write to the agent";
+		const onChooseSettings = vi.fn();
+		render(
+			<ChatWorkspace
+				snapshot={{ ...chatFixtureSettled, harness: "codex", capabilities: ["send", "plan_mode"], settings: { model: "gpt-5.5", reasoningEffort: "high", approvalMode: "auto" } }}
+				session={chatSession}
+				models={[{ id: "gpt-5.4", displayName: "GPT-5.4", default: true }, { id: "gpt-5.5", displayName: "GPT-5.5", default: false, efforts: ["low", "high"] }]}
+				agentSwitch={{ projectId: "project-1", agents: [{ id: "codex", label: "Codex" }], onPendingChange: vi.fn(), disabled: true }}
+				configOptions={[{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "plan", choices: [{ value: "plan", name: "Plan" }] }]}
+				onChooseConfigOption={vi.fn()}
+				onChooseSettings={onChooseSettings}
+				onStageAttachments={vi.fn(async () => [])}
+				settingsLocked
+				settingsLockedReason={reason}
+			/>,
+		);
+		const model = screen.getByRole("button", { name: appI18n.t("agentSwitch.pickerLabel") });
+		expect(model).toHaveTextContent("GPT-5.5");
+		const controls = [model, screen.getByRole("button", { name: "Approval policy for the next turn" }), screen.getByRole("button", { name: "Model mode for the next turn" })];
+		for (const control of controls) {
+			expect(control).toBeDisabled();
+			expect(control).toHaveAttribute("title", reason);
+			fireEvent.pointerDown(control, { button: 0, ctrlKey: false });
+			expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+		}
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		const plan = await screen.findByRole("menuitem", { name: /Plan mode/ });
+		expect(plan).toHaveAttribute("aria-disabled", "true");
+		expect(plan).toHaveTextContent(reason);
+		expect(plan).toHaveAttribute("title", reason);
+		expect(onChooseSettings).not.toHaveBeenCalled();
+	});
+
+	it("leaves someone who may only watch no answer to press on a pending approval", () => {
+		const reason = "You can view this session but not write to the agent";
+		render(<ChatWorkspace snapshot={chatFixture} session={chatSession} composerLockedPlaceholder={reason} />);
+		const approval = screen.getByTitle(reason);
+		expect(approval).toHaveAccessibleDescription(expect.stringContaining(reason));
+		const answers = within(approval).getAllByRole("button").filter((button) => button.getAttribute("aria-label") !== "Copy command");
+		expect(answers.length).toBeGreaterThan(1);
+		for (const answer of answers) expect(answer).toBeDisabled();
 	});
 
 	it("shimmers the entire centered composer until the orchestrator is ready", async () => {

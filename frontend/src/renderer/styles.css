@@ -1104,6 +1104,42 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	background-color: var(--project-surface);
 }
 
+/* A stuck orchestrator row has no fill over the translucent window, so its
+ * workers scroll inside a window whose top holds at the row's bottom edge: the
+ * window slides down as they slide up, a scroll-driven transform the compositor
+ * runs with the scroll itself, so no scroll speed shows them through the row. */
+html[data-window-translucent="true"] [data-orchestrator-workers-window] {
+	--orchestrator-row-height: calc(var(--spacing) * 8);
+	view-timeline: --orchestrator-workers block;
+	view-timeline-inset: var(--orchestrator-row-height) 0px;
+	clip-path: inset(0 -100vw -100vh);
+	pointer-events: none;
+	animation: orchestrator-workers-window linear both;
+	animation-timeline: --orchestrator-workers;
+	animation-range: exit-crossing 0% exit-crossing 100%;
+}
+
+html[data-window-translucent="true"] [data-orchestrator-workers-window="detailed"] {
+	--orchestrator-row-height: calc(var(--spacing) * 12);
+}
+
+html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-orchestrator-workers] {
+	pointer-events: auto;
+	animation: orchestrator-workers-list linear both;
+	animation-timeline: --orchestrator-workers;
+	animation-range: exit-crossing 0% exit-crossing 100%;
+}
+
+@keyframes orchestrator-workers-window {
+	from { transform: translateY(0); }
+	to { transform: translateY(100%); }
+}
+
+@keyframes orchestrator-workers-list {
+	from { transform: translateY(0); }
+	to { transform: translateY(-100%); }
+}
+
 .sidebar-v2-projects [data-project-at-end] ~ .edge-fade-cap--end,
 .sidebar-v2-projects [data-fade-start-offset] ~ .edge-fade-cap--start {
 	--edge-fade-surface: var(--project-surface);
@@ -1445,7 +1481,12 @@ button.settings-row-bar {
 /* Project and orchestrator settings dialog: a dialog's solid surfaces make
  * the card colour equal the dialog's own, so its groups take a faint tint of
  * the text colour, and the same tint for the lines between their rows. */
+[data-project-settings] {
+	--settings-row-inset: 0px;
+}
+
 [data-project-settings] .settings-grouped-rows {
+	--settings-row-inset: var(--space-4);
 	background-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
 }
 
@@ -5111,6 +5152,10 @@ html [data-bubble-turn] .chat-reply-bubble.chat-bubble:not([data-bubble-part="ta
 html [data-bubble-turn] .cursor-chat-human-message.cursor-chat-human-message,
 html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	padding: 5.5px 11px 5px;
+
+	& .chat-human-fold + button:last-child {
+		margin-bottom: -2px;
+	}
 }
 
 /* The bot's bubbles, within one reply (marked on the bubble) and from one reply
@@ -5325,9 +5370,13 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	& del,
 	& li::marker,
 	& [data-pr-chip] > span.text-muted-foreground,
-	& .bg-chat-file > code,
-	& .chat-human-fold + button {
+	& .bg-chat-file > code {
 		color: inherit;
+	}
+
+	& .chat-human-fold + button {
+		--bridge-interactive-hover: color-mix(in oklch, var(--bot-bubble) 72%, black);
+		--bridge-interactive-active: color-mix(in oklch, var(--bot-bubble) 64%, black);
 	}
 
 	& :is([data-message-token], [data-image-chip], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
@@ -5630,6 +5679,18 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) [data-pr-chip] > svg,
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised [data-pr-chip] > svg {
 	stroke: color-mix(in oklch, currentColor 60%, var(--color-chat-user-bubble-foreground));
+}
+
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) li::marker,
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised li::marker {
+	color: inherit;
+}
+
+:root:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) .chat-human-fold + button,
+:root:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised .chat-human-fold + button {
+	--bridge-interactive-hover: color-mix(in oklch, currentColor 5%, transparent);
+	--bridge-interactive-active: color-mix(in oklch, currentColor 8%, transparent);
+	color: inherit;
 }
 
 :root[data-theme="light"] .cursor-chat-activity-panel {

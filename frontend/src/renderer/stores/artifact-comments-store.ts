@@ -458,7 +458,7 @@ export function threadNoteText(thread: LocalArtifactThread, commentId?: string):
 		.join("\n\n");
 }
 
-/** Threads a Send N that did not finish got to the agent, with the text it has: the next one skips them. */
+/** The last text delivered for each thread during this app session. */
 export const deliveredThreads = new Map<string, string>();
 
 /** Threads that moved to a link since the app started, by their id here: a message may have been taking one then. */
@@ -492,16 +492,15 @@ export function forgetLinkThreads(key: string): void {
 	linkThreadsByKey.delete(key);
 }
 
-/** Counts notes sent any way toward their file's unfinished Send N, which ends once every open thread went. */
+/** Only a whole, unchanged thread is covered by the accepted message. */
 function countDelivered(pending: Record<string, PendingArtifact>, ids: readonly string[]): void {
 	for (const [key, { comments, threads = [] }] of Object.entries(pending)) {
 		const open = [...(linkThreadsByKey.get(key)?.threads ?? []), ...threads].filter((thread) => !thread.resolvedAt);
 		const sent = comments.filter((note) => note.threadId && ids.includes(note.id));
-		if (sent.length === 0 || !open.some((thread) => deliveredThreads.has(thread.id))) continue;
+		if (sent.length === 0) continue;
 		for (const thread of open) {
 			if (sent.some((note) => note.threadId === thread.id && note.feedback === threadNoteText(thread))) deliveredThreads.set(thread.id, threadNoteText(thread));
 		}
-		if (open.every((thread) => deliveredThreads.get(thread.id) === threadNoteText(thread))) for (const thread of open) deliveredThreads.delete(thread.id);
 	}
 }
 
@@ -613,6 +612,7 @@ function withoutComments(pending: Record<string, PendingArtifact>, ids: readonly
 function pruned(state: ArtifactCommentsState, gone: (entry: PendingArtifact) => boolean): ArtifactCommentsState | Partial<ArtifactCommentsState> {
 	const goneKeys = new Set(Object.entries(state.pending).filter(([, entry]) => gone(entry)).map(([key]) => key));
 	if (goneKeys.size === 0) return state;
+	for (const key of goneKeys) forgetDelivered((state.pending[key]!.threads ?? []).map((thread) => thread.id));
 	const goneIds = new Set([...goneKeys].flatMap((key) => state.pending[key]!.comments.map((comment) => comment.id)));
 	const pending = Object.fromEntries(Object.entries(state.pending).filter(([key]) => !goneKeys.has(key)));
 	savePending(pending);
@@ -766,6 +766,7 @@ export const useArtifactCommentsStore = create<ArtifactCommentsState>((set, get)
 		const thread = state.pending[key]?.threads?.find((item) => item.id === threadId);
 		if (!thread?.comments.some((comment) => comment.id === commentId)) return state;
 		const first = thread.comments[0]!.id === commentId;
+		if (first) deliveredThreads.delete(threadId);
 		return {
 			...changeThreads(state, key, (threads) => (first ? threads.filter((item) => item !== thread)
 				: threads.map((item) => (item === thread ? { ...item, comments: item.comments.filter((comment) => comment.id !== commentId) } : item)))),

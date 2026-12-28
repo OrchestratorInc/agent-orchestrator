@@ -3392,29 +3392,47 @@ func TestPRObservation_CISwitchOffSilencesMergeConflict(t *testing.T) {
 // never cleared. A PR rebased clean and then made conflicting again by a
 // base-branch advance was silently swallowed as a duplicate.
 func TestPRObservation_MergeConflictReArmsAfterConflictClears(t *testing.T) {
-	// Every state that definitively rules a conflict out must re-arm; `blocked`
-	// is deliberately excluded because the observer synthesizes it from
-	// draft/CI/review facts even while provider mergeability is unknown.
-	for _, clear := range []domain.Mergeability{domain.MergeMergeable, domain.MergeUnstable} {
-		t.Run(string(clear), func(t *testing.T) {
+	cases := []struct {
+		name               string
+		state              domain.Mergeability
+		providerMergeable  string
+		providerMergeState string
+	}{
+		{name: string(domain.MergeMergeable), state: domain.MergeMergeable},
+		{name: string(domain.MergeUnstable), state: domain.MergeUnstable},
+		{name: "blocked_github_mergeable", state: domain.MergeBlocked, providerMergeable: "MERGEABLE", providerMergeState: "BLOCKED"},
+		{name: "blocked_gitlab_can_be_merged", state: domain.MergeBlocked, providerMergeable: "can_be_merged", providerMergeState: "not_approved"},
+		{name: "blocked_gitlab_detailed_mergeable", state: domain.MergeBlocked, providerMergeState: "mergeable"},
+		{name: "unknown_github_behind_mergeable", state: domain.MergeUnknown, providerMergeable: "MERGEABLE", providerMergeState: "BEHIND"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			m, st, msg := newManager()
 			st.sessions["mer-1"] = working("mer-1")
-			apply := func(state domain.Mergeability) {
+			apply := func(o ports.PRObservation) {
 				t.Helper()
-				if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: state}); err != nil {
+				if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 					t.Fatal(err)
 				}
 			}
+			cleared := ports.PRObservation{
+				Fetched:                  true,
+				URL:                      "pr1",
+				Mergeability:             tc.state,
+				ProviderMergeable:        tc.providerMergeable,
+				ProviderMergeStateStatus: tc.providerMergeState,
+			}
+			conflicting := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
 
-			apply(clear)
-			apply(domain.MergeConflicting)
+			apply(cleared)
+			apply(conflicting)
 			if len(msg.msgs) != 1 {
 				t.Fatalf("first conflict should nudge once, got %v", msg.msgs)
 			}
-			apply(clear)
-			apply(domain.MergeConflicting)
+			apply(cleared)
+			apply(conflicting)
 			if len(msg.msgs) != 2 {
-				t.Fatalf("conflict returning after %s should nudge again, got %d nudges: %v", clear, len(msg.msgs), msg.msgs)
+				t.Fatalf("conflict returning after %s should nudge again, got %d nudges: %v", tc.name, len(msg.msgs), msg.msgs)
 			}
 		})
 	}
@@ -3441,17 +3459,38 @@ func TestPRObservation_ConsecutiveMergeConflictsStayDeduplicated(t *testing.T) {
 // retarget. Treating unknown as "conflict resolved" would re-nudge on every
 // unknown → conflicting flap of a conflict that never went away.
 func TestPRObservation_UnknownMergeabilityDoesNotReArm(t *testing.T) {
-	for _, transient := range []domain.Mergeability{domain.MergeUnknown, domain.MergeBlocked, ""} {
-		t.Run(string(transient), func(t *testing.T) {
+	cases := []struct {
+		name               string
+		state              domain.Mergeability
+		providerMergeable  string
+		providerMergeState string
+	}{
+		{name: "unknown", state: domain.MergeUnknown},
+		{name: "blocked_without_provider_signal", state: domain.MergeBlocked},
+		{name: "blocked_github_unknown", state: domain.MergeBlocked, providerMergeable: "UNKNOWN", providerMergeState: "BLOCKED"},
+		{name: "blocked_gitlab_checking", state: domain.MergeBlocked, providerMergeable: "checking", providerMergeState: "checking"},
+		{name: "conflicting_even_with_stale_mergeable", state: domain.MergeConflicting, providerMergeable: "MERGEABLE", providerMergeState: "DIRTY"},
+		{name: "empty", state: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			m, st, msg := newManager()
 			st.sessions["mer-1"] = working("mer-1")
-			for _, state := range []domain.Mergeability{domain.MergeConflicting, transient, domain.MergeConflicting} {
-				if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: state}); err != nil {
+			conflicting := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
+			middle := ports.PRObservation{
+				Fetched:                  true,
+				URL:                      "pr1",
+				Mergeability:             tc.state,
+				ProviderMergeable:        tc.providerMergeable,
+				ProviderMergeStateStatus: tc.providerMergeState,
+			}
+			for _, obs := range []ports.PRObservation{conflicting, middle, conflicting} {
+				if err := m.ApplyPRObservation(ctx, "mer-1", obs); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if len(msg.msgs) != 1 {
-				t.Fatalf("%q must not re-arm the conflict nudge, got %d nudges: %v", transient, len(msg.msgs), msg.msgs)
+				t.Fatalf("%q must not re-arm the conflict nudge, got %d nudges: %v", tc.name, len(msg.msgs), msg.msgs)
 			}
 		})
 	}
