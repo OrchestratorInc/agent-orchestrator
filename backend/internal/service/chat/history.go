@@ -10,10 +10,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 const nativeEditHandoffLimit = 45 * time.Second
@@ -48,7 +48,7 @@ var (
 	ErrOrchestratorRename = errors.New("the project orchestrator cannot be renamed")
 	// ErrTurnRunning refuses a rollback while the agent is working. Retryable once
 	// the turn ends, which is why it is separate from every other refusal here.
-	ErrTurnRunning = errors.New("cannot roll back while a turn is running")
+	ErrTurnRunning = chatflow.ErrTurnRunning
 	// ErrTurnNotRollbackable reports a turn the provider never accepted. There is
 	// no provider history to discard, so an undo would only hide AO's own rows and
 	// leave the agent remembering more than the timeline shows.
@@ -69,7 +69,7 @@ var (
 	// ErrProviderRefused reports something the provider declined on its own terms
 	// while the conversation stayed healthy. It is a conflict, never an internal
 	// failure: the message it carries is the provider's own explanation.
-	ErrProviderRefused = errors.New("the agent refused the request")
+	ErrProviderRefused = chatflow.ErrProviderRefused
 	// ErrEditTurnInvalid reports a prompt that cannot be safely reconstructed from
 	// durable history, including malformed legacy structured content.
 	ErrEditTurnInvalid = errors.New("conversation turn cannot be edited")
@@ -87,28 +87,6 @@ var (
 	// conversation id belongs to an earlier agent ownership epoch.
 	ErrBranchProviderMismatch = errors.New("conversation branch belongs to a different agent provider")
 )
-
-// providerRefusal is satisfied by driver errors that mean "the provider said no"
-// rather than "the call did not get through".
-//
-// Declared here and satisfied structurally, so this package needs no import of any
-// adapter and no adapter needs to know this package's vocabulary. Without the
-// distinction every ordinary refusal would surface as a 500.
-type providerRefusal interface {
-	ChatRefusal() bool
-}
-
-// classify folds a driver error into the typed vocabulary above.
-func classify(err error) error {
-	if err == nil {
-		return nil
-	}
-	var refusal providerRefusal
-	if errors.As(err, &refusal) && refusal.ChatRefusal() {
-		return errors.Errorf("%w: %w", ErrProviderRefused, err)
-	}
-	return err
-}
 
 // maxTitleRunes bounds a thread title, matching the automatic-semantic-task-titles
 // design's contract. Longer output is treated as generation failure rather than

@@ -6,9 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -270,9 +269,4 @@ func withUnansweredRequest(ctx context.Context, store Store, reader SnapshotRead
 	}
 	msg.Content = append(msg.Content, ports.ChatContent{Type: "text", Text: unansweredRequestNote + request, Internal: true})
 	return msg
-}
-
-func messageAlreadyRecorded(ctx context.Context, store Store, conversationID, clientMessageID string) bool {
-	_, found, err := store.ConversationMessageByClientID(ctx, conversationID, clientMessageID)
-	return err == nil && found
 }

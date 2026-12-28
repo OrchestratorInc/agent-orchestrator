@@ -19,16 +19,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"log/slog"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 const (
@@ -36,7 +38,7 @@ const (
 	nativeHistorySettlePollMax = 2 * time.Second
 	nativeHistorySettleLimit   = 45 * time.Second
 	branchHandoffReportLimit   = 5 * time.Second
-	retryClientMessagePrefix   = "retry-attempt/"
+	retryClientMessagePrefix   = chatflow.RetryClientMessagePrefix
 )
 
 // nativeHistoryLoadAttemptLimit bounds one provider re-observation inside the
@@ -217,19 +219,6 @@ type IDFactory func() string
 
 // Clock is injected so tests do not depend on wall time.
 type Clock func() time.Time
-
-// controllerHandoff is the controller's dispatch gate. Keeping the lifecycle in
-// one state avoids invalid combinations such as "handoff=true, drain=false"
-// meaning either an interrupt transition or an idle branch mutation.
-type controllerHandoff uint8
-
-const (
-	controllerHandoffNone controllerHandoff = iota
-	controllerHandoffInterfaceDrain
-	controllerHandoffInterfaceInterrupt
-	controllerHandoffIdleBranch
-	controllerHandoffHibernate
-)
 
 func interfaceHandoff(policy domain.SessionInterfaceTransitionPolicy) controllerHandoff {
 	if policy == domain.SessionInterfaceTransitionDrain {
@@ -580,7 +569,7 @@ func (c *Controller) finishEndpointRefresh(ctx context.Context) {
 }
 
 // ErrNoActiveTurn reports an interrupt with nothing to cancel.
-var ErrNoActiveTurn = errors.New("no active turn")
+var ErrNoActiveTurn = chatflow.ErrNoActiveTurn
 
 // ErrTurnAlreadyStopped reports a Stop for a turn an earlier Stop ended.
 var ErrTurnAlreadyStopped = errors.New("turn already stopped")
@@ -592,33 +581,6 @@ var ErrControllerHandoff = ports.ErrChatControllerHandoff
 
 // ErrForcedHandoffStoppedSource means a failed forced handoff stopped the source and kept its handoff latch; the caller restores the source, then calls AbortHandoff.
 var ErrForcedHandoffStoppedSource = errors.New("the forced handoff stopped the source")
-
-// ErrTurnNotRetryable reports a turn that cannot be retried: it is not part of
-// this conversation, not failed, was rolled back, or carries no durable human or
-// event prompt to send again.
-var ErrTurnNotRetryable = errors.New("turn is not retryable")
-
-// ErrRetryStaleBranch reports a durable failed turn that is no longer visible
-// on the conversation's active branch. Retrying it would inject abandoned
-// history into the provider thread the user is currently viewing.
-var ErrRetryStaleBranch = errors.New("turn is not on the active conversation branch")
-
-// ErrRetryDeliveryUncertain reports a failed turn whose dispatch was never
-// acknowledged by the provider. Settling it failed was AO's safe guess rather
-// than a fact about delivery: the provider may have accepted the work. Because
-// a retry re-sends the prompt as a new turn, an uncertain source could execute
-// it twice, so these turns are refused until delivery is confirmed.
-var ErrRetryDeliveryUncertain = errors.New("turn was never confirmed as delivered to the provider")
-
-// ErrRetryContentInvalid reports durable structured prompt content that can no
-// longer be reconstructed safely. Retrying must fail clearly rather than drop
-// an attachment or hand corrupt data to the provider.
-var ErrRetryContentInvalid = errors.New("stored retry content is invalid")
-
-// ErrRetryUnsupported reports structured prompt content the current provider
-// cannot accept. This can happen after an in-place agent switch: the failed
-// prompt remains visible, but the new provider may negotiate fewer capabilities.
-var ErrRetryUnsupported = errors.New("current agent cannot retry this prompt content")
 
 func newController(
 	sessionID domain.SessionID,
@@ -2771,15 +2733,6 @@ func (c *Controller) claimSteerBatch(ctx context.Context) ([]domain.QueuedTurn, 
 	return c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
 }
 
-// queuedClientIDs returns the client message ids of a claimed queued batch.
-func queuedClientIDs(batch []domain.QueuedTurn) []string {
-	ids := make([]string, 0, len(batch)+1)
-	for _, q := range batch {
-		ids = append(ids, q.ClientMessageID)
-	}
-	return ids
-}
-
 // reportDispatched tells Options.TurnsDispatched which client messages the
 // provider just accepted: a dispatched turn, a drained queue, or a steer.
 func (c *Controller) reportDispatched(clientMessageIDs ...string) {
@@ -2787,10 +2740,6 @@ func (c *Controller) reportDispatched(clientMessageIDs ...string) {
 		c.turnsDispatched(c.sessionID, clientMessageIDs)
 	}
 }
-
-// queuedSwitchInterrupted is why a message sent to another agent failed when the
-// chat moved to another interface before its switch could run.
-const queuedSwitchInterrupted = "The chat moved before this message could switch agents. Send it again."
 
 // ArmHandoff is the linearization point for an interface transition. It closes
 // source intake and queue dispatch synchronously while sendMu makes promotion
@@ -3415,11 +3364,6 @@ func (c *Controller) HandoffInterruptedTurn() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.handoffInterrupted
-}
-
-type queueStop struct {
-	cutoff  time.Time
-	harness domain.AgentHarness
 }
 
 func (c *Controller) removeQueueStop(stop *queueStop) {
@@ -5419,16 +5363,6 @@ func mergeApprovalDetail(event ports.ChatEvent) []byte {
 		return event.Detail
 	}
 	return encoded
-}
-
-func normalizeOrigin(origin domain.MessageOrigin) domain.MessageOrigin {
-	switch origin {
-	case domain.MessageOriginHuman, domain.MessageOriginAutomation,
-		domain.MessageOriginDaemon, domain.MessageOriginProvider:
-		return origin
-	default:
-		return domain.MessageOriginHuman
-	}
 }
 
 // compactionDetail stamps the driver's reclaim figures with what kind of system

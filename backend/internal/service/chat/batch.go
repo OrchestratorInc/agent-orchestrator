@@ -4,30 +4,15 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
+	"slices"
+	"strings"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"slices"
-	"strings"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
-
-type batchInputError struct {
-	turnID string
-	cause  error
-}
-
-func (e batchInputError) Error() string { return fmt.Sprintf("queued turn %s: %v", e.turnID, e.cause) }
-func (e batchInputError) Unwrap() error { return e.cause }
-
-func invalidBatchTurn(err error) (string, bool) {
-	var target batchInputError
-	if errors.As(err, &target) {
-		return target.turnID, true
-	}
-	return "", false
-}
 
 type batchInputItem struct {
 	Kind              string               `json:"kind"`
@@ -64,7 +49,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 		}
 		if queued.DeliveryContentJSON != "" {
 			if err := json.Unmarshal([]byte(queued.DeliveryContentJSON), &msg.Content); err != nil {
-				return ports.ChatUserMessage{}, batchInputError{queued.TurnID, err}
+				return ports.ChatUserMessage{}, chatflow.InvalidBatchInput(queued.TurnID, err)
 			}
 		}
 		for _, content := range msg.Content {
@@ -81,7 +66,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 			}
 			msg.Content = filtered
 			if err := hydrateExcerptReferences(ctx, c, &msg); err != nil {
-				return ports.ChatUserMessage{}, batchInputError{queued.TurnID, err}
+				return ports.ChatUserMessage{}, chatflow.InvalidBatchInput(queued.TurnID, err)
 			}
 		}
 		msg = c.providerImages(msg)

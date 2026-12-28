@@ -9,14 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-// ErrUsageLimitAutoResumeInvalid rejects a source that cannot safely resume.
-var ErrUsageLimitAutoResumeInvalid = errors.New("usage-limit auto-resume is unavailable")
 
 // ErrUsageLimitResetUnknown refuses scheduling without a known reset deadline.
 var ErrUsageLimitResetUnknown = errors.New("the provider did not report a known usage-limit reset time")

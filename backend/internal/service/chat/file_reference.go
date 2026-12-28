@@ -11,17 +11,12 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // ErrFileReferenceInvalid rejects invalid or foreign-session captured context.
 var ErrFileReferenceInvalid = errors.New("invalid captured file reference")
-
-// FileReferenceQuotedPath marks the prompt format in the existing content text
-// field, not in the public reference DTO.
-// Empty text identifies receipts dispatched by older daemons.
-const FileReferenceQuotedPath = "ao_file_reference_quoted_path_v1"
 
 // ValidateFileReference bounds captured context without trusting its source hints.
 func ValidateFileReference(ref ports.ChatFileReference) error {
@@ -209,3 +204,5 @@ func replayFileReferences(raw string) ([]ports.ChatContent, bool) {
 	sort.SliceStable(captures, func(i, j int) bool { return captures[i].FileReference.Order < captures[j].FileReference.Order })
 	return captures, incomplete
 }
+
+const FileReferenceQuotedPath = chatflow.FileReferenceQuotedPath

@@ -3,18 +3,20 @@ package chat
 import (
 	"cmp"
 	"context"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 const (
 	redelivered = "\n\n" + orchestratorv2.RedeliveredNote
-	resumed     = "\n\n" + orchestratorv2.ResumeNote
+	resumed     = chatflow.Resumed
 )
 
 const undeliveredReason = "The agent may not have received this message. If it does not answer, send it again."

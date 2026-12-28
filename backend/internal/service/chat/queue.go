@@ -2,33 +2,9 @@ package chat
 
 import (
 	"context"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-// ErrQueuedTurnTextRequired refuses an empty rewrite of a queued prompt.
-var ErrQueuedTurnTextRequired = errors.New("queued message text is required")
-
-// ErrQueuedContentInvalid refuses invalid retained indices or oversized content.
-var ErrQueuedContentInvalid = errors.New("queued message attachments are invalid")
-
-// ErrQueuedEditConflict refuses an edit based on an outdated message revision.
-var ErrQueuedEditConflict = errors.New("queued message changed during editing")
-
-// QueuedMessageEdit retains server-owned content by public summary index and
-// appends newly uploaded blocks. Nil RetainedContent preserves existing content.
-type QueuedMessageEdit struct {
-	ClientMessageID  string
-	Text             string
-	Content          []ports.ChatContent
-	RetainedContent  *[]int
-	ExpectedRevision *int64
-}
-
-// ErrInvalidQueuedTurnOrder refuses a queue reorder that does not match the
-// current undispatched queue exactly.
-var ErrInvalidQueuedTurnOrder = errors.New("invalid queued turn order")
 
 // CancelQueuedTurn removes one undispatched queue item without stopping the
 // running turn or cancelling later queue items.

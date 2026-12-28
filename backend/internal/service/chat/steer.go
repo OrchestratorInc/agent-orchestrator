@@ -3,12 +3,12 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"strings"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
-	"strings"
-	"time"
 )
 
 // Steering: guidance delivered into a turn that is already running.
@@ -28,65 +28,6 @@ import (
 // Typed outcomes for steering. Each distinguishes advice a client can act on:
 // "this agent cannot do it", "send it as a new message instead", "wait, then try
 // again".
-var (
-	// ErrSteerUnsupported reports a driver whose provider cannot take guidance into
-	// a running turn. Permanent for that harness — a client should stop offering the
-	// control rather than retry.
-	ErrSteerUnsupported = errors.New("chat driver cannot steer a running turn")
-	// ErrTurnNotSteerable reports a turn that is running but cannot absorb guidance.
-	// Codex refuses a compaction or review turn this way. Retryable once that turn
-	// finishes, which is what separates it from ErrSteerUnsupported.
-	ErrTurnNotSteerable = errors.New("the running turn cannot take guidance")
-	// ErrSteerTextRequired refuses an empty steer. There is no keystroke concept in
-	// Chat mode: an empty body is a caller bug, not a way to nudge the agent.
-	ErrSteerTextRequired = errors.New("steer text is required")
-	// ErrTurnNotQueued reports a selected source that has already dispatched,
-	// settled, or been claimed by another promotion.
-	ErrTurnNotQueued = errors.New("turn is not queued")
-	// ErrTurnNotNextQueued refuses to send a queued turn now while an earlier one
-	// still waits: starting the queue sends the earliest first.
-	ErrTurnNotNextQueued = errors.New("an earlier queued turn goes first")
-	// ErrPromotionUncertain prevents automatic redelivery after the provider may
-	// have accepted guidance but AO could not durably record the result.
-	ErrPromotionUncertain = errors.New("queued turn promotion delivery is uncertain")
-	// ErrSteerDeliveryUncertain means AO reserved an idempotency handle but cannot
-	// prove whether the provider accepted it. Reusing the handle is safe and must
-	// never contact the provider again; inventing a fresh handle is not.
-	ErrSteerDeliveryUncertain = errors.New("steer delivery is uncertain")
-	// ErrMessageNotReceived answers a recovery that found neither a message nor a
-	// steer under its handle. It is checked under the send lock, so nothing under
-	// that handle is in progress either: sending it again cannot deliver it twice.
-	ErrMessageNotReceived = errors.New("no message was received under this delivery handle")
-	// ErrSteerIdempotencyConflict refuses reuse of one handle for different
-	// guidance. Dispatching either request would make the handle lie about identity.
-	ErrSteerIdempotencyConflict = errors.New("steer idempotency handle belongs to different guidance")
-	// ErrSteerContentUnsupported means the provider cannot accept every structured
-	// block. The whole queued message stays undelivered.
-	ErrSteerContentUnsupported = errors.New("steer content is unsupported")
-)
-
-// SteerResult is what a steer did, for a client that has to attribute it.
-type SteerResult struct {
-	// ProviderTurnID is the turn that absorbed the guidance. Reported rather than
-	// assumed to be the one asked for: the provider names it in its own response,
-	// and a client matches it against the snapshot's turns.
-	ProviderTurnID string
-	// ActivityID is the timeline row recording the guidance, so a client can
-	// reconcile an optimistic bubble with the durable one instead of showing both.
-	ActivityID string
-	// Replayed is a retry of an already accepted client message id answered
-	// from its stored receipt, without contacting the provider again.
-	Replayed bool
-}
-
-// SteerOrSendResult identifies whether one atomic request joined an active turn
-// or opened a normal turn while the conversation was idle.
-type SteerOrSendResult struct {
-	Steered   bool
-	Duplicate bool
-	Steer     SteerResult
-	Turn      domain.ConversationTurn
-}
 
 // resolveSteerSender enriches CLI-originated steering with the source session's
 // current durable identity. A missing source is tolerated so older workers and
@@ -111,11 +52,6 @@ type PromoteQueuedTurnResult struct {
 	ProviderTurnID string
 	ActivityID     string
 }
-
-// maxSteerSummaryRunes bounds the one-line label a steer lands on the timeline
-// with. The full text is always kept in the activity's detail payload; this is only
-// what a collapsed row shows.
-const maxSteerSummaryRunes = 120
 
 // Steer sends guidance into this session's running turn.
 //
@@ -917,23 +853,6 @@ func steerOrSendReceipt(
 	return SteerOrSendResult{}, false, nil
 }
 
-type steerDeliveryRequest struct {
-	Text            string                       `json:"text"`
-	Content         []ports.ChatContent          `json:"content,omitempty"`
-	Excerpts        []ports.ChatExcerptReference `json:"excerpts,omitempty"`
-	Origin          domain.MessageOrigin         `json:"origin"`
-	SenderSessionID string                       `json:"senderSessionId,omitempty"`
-	Settings        deliveryRequestSettings      `json:"settings"`
-}
-
-type storedSteerRejection struct {
-	message string
-	cause   error
-}
-
-func (e storedSteerRejection) Error() string { return e.message }
-func (e storedSteerRejection) Unwrap() error { return e.cause }
-
 // recordSteer writes the guidance onto the turn that took it.
 //
 // It lands as an activity, not as a message, and the reason is structural rather
@@ -966,17 +885,6 @@ func (c *Controller) recordSteer(
 		return "", errors.Errorf("record steer on turn %s: %w", providerTurnID, err)
 	}
 	return id, nil
-}
-
-type steerProviderInput struct {
-	Text          string
-	Content       []ports.ChatContent
-	SourceTurnIDs []string
-	StoredOnTurn  bool
-	// SentAt is when it went to the provider, which may answer before the steer is recorded.
-	SentAt       time.Time
-	Taken        bool
-	AnswerEdited bool
 }
 
 // answerEdited reports a question's answer the user edited in the queue: the
