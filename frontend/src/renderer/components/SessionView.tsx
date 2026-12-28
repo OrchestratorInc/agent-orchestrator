@@ -4616,7 +4616,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										} as CSSProperties}
 									>
 										<Activity mode={visible ? "visible" : "hidden"}>
-											<SessionPane daemonReady={paneDaemonReady} focusRequested={focusedPaneKey === key && caretPaneKey === key} session={paneSession} theme={theme} />
+											<SessionPane daemonReady={paneDaemonReady} focusRequested={focusedPaneKey === key && caretPaneKey === key} projectSessions={localWorkspaces?.find((workspace) => workspace.id === paneSession.workspaceId)?.sessions} session={paneSession} theme={theme} />
 										</Activity>
 									</div>
 								);
