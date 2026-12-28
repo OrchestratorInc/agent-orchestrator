@@ -12,7 +12,7 @@ Notifications are a daemon and desktop capability, not a configurable plugin slo
 - an Orchestrator reviewer approved a pull request or asked for changes;
 - an Orchestrator V2 orchestrator sent you a message.
 
-The desktop app shows each one as a system notification; click it to open its session or pull request. The app icon's badge shows unread alerts. Opening a session marks its alerts as read (for a Cloud session, only its mentions and comment replies), and **Mark all notifications as read** in the command palette reads the rest, except kinds you muted.
+The desktop app shows each one as a system notification; click it to open its session or pull request. The app icon's badge shows unread alerts where the platform supports it, opening a session marks its alerts as read, and **Mark all notifications as read** in the command palette reads others. See [desktop notifications](/plugins/notifiers/dashboard) for platform support and the limits of each.
 
 The legacy Slack, Discord, OpenClaw, and standalone desktop notifier plugins are not in the rewrite. To forward notifications to another service, set the [notification webhook](/plugins/notifiers/webhook) on each Orchestrator instance (each data directory has its own). Delivery is best effort, so it is not a complete notification history.
 
