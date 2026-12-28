@@ -32933,6 +32933,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         timeoutSeconds:
           description: 'Watch only: wake the orchestrator if it has not fired this
@@ -33140,6 +33141,9 @@ components:
           - string
         fastMode:
           type: boolean
+        folder:
+          maxLength: 80
+          type: string
         mode:
           enum:
           - tui
@@ -34073,6 +34077,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         fireMode:
           enum:
@@ -41568,6 +41573,9 @@ components:
           type: string
         fastMode:
           type: boolean
+        folder:
+          maxLength: 80
+          type: string
         harness:
           enum:
           - claude-code

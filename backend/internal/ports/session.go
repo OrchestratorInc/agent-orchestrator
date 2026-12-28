@@ -149,6 +149,10 @@ type SpawnConfig struct {
 	CloudOrigin *domain.CloudOrigin
 	// BrowserTemporary opens the session's browser signed out, with its own data.
 	BrowserTemporary bool
+	// Folder is the id or name of the folder a new worker is filed in, in the list that shows it. A new name makes
+	// the folder. The session service resolves it into FileIn.
+	Folder string
+	FileIn *domain.SessionFolder
 	// Transfer, when set, continues a session moved from another machine
 	// instead of starting a new conversation.
 	Transfer *SpawnTransfer
