@@ -89,15 +89,18 @@ func (m *Manager) assignClaudeHistoryDir(ctx context.Context, rec *domain.Sessio
 	return nil
 }
 
-func (m *Manager) sessionClaudeHistoryDir(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) string {
+func (m *Manager) sessionClaudeHistoryDir(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (string, error) {
 	if m.store == nil || id == "" || (harness != "" && harness != domain.HarnessClaudeCode) {
-		return ""
+		return "", nil
 	}
 	rec, found, err := m.store.GetSession(ctx, id)
-	if err != nil || !found {
-		return ""
+	if err != nil {
+		return "", err
 	}
-	return strings.TrimSpace(rec.Metadata.ClaudeHistoryDir)
+	if !found {
+		return "", nil
+	}
+	return strings.TrimSpace(rec.Metadata.ClaudeHistoryDir), nil
 }
 
 func (m *Manager) refreshClaudeAutoMemoryForWorkspace(ctx context.Context, rec domain.SessionRecord, workspacePath string, env map[string]string) {
@@ -106,7 +109,9 @@ func (m *Manager) refreshClaudeAutoMemoryForWorkspace(ctx context.Context, rec d
 	}
 	historyDir := strings.TrimSpace(rec.Metadata.ClaudeHistoryDir)
 	if historyDir == "" {
-		historyDir = m.sessionClaudeHistoryDir(ctx, rec.ID, rec.Harness)
+		if dir, err := m.sessionClaudeHistoryDir(ctx, rec.ID, rec.Harness); err == nil {
+			historyDir = dir
+		}
 	}
 	m.applyClaudeAutoMemoryEnv(ctx, rec.ID, rec.ProjectID, workspacePath, historyDir, env)
 }

@@ -9296,11 +9296,11 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 	if m.agentBrowserURL != "" {
 		env[EnvAgentBrowserURL] = m.agentBrowserURL
 	}
-	historyDir, accountErr := m.applyAgentAccountEnv(id, harness, accountID, env, caseInsensitive, projectSets("CODEX_SQLITE_HOME"))
+	historyDir, historyFatal, accountErr := m.applyAgentAccountEnv(id, harness, accountID, env, caseInsensitive, projectSets("CODEX_SQLITE_HOME"))
+	if historyFatal && accountErr != nil {
+		return nil, accountErr
+	}
 	if historyDir != "" && (harness == "" || harness == domain.HarnessClaudeCode) {
-		if errors.Is(accountErr, ports.ErrAgentAccountUnshared) {
-			return nil, accountErr
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		m.applyClaudeAutoMemoryEnv(ctx, id, project, "", historyDir, env)
 		cancel()
@@ -9339,17 +9339,19 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 // shown by the session. The SQLite directory can be set by the project. A nonempty
 // accountID replaces the session's binding. An error means the env may lack an
 // account's variables.
-func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.AgentHarness, accountID string, env map[string]string, caseInsensitive, projectSQLiteHome bool) (string, error) {
+func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.AgentHarness, accountID string, env map[string]string, caseInsensitive, projectSQLiteHome bool) (string, bool, error) {
 	// A session without an ID is a Chat admission check before the session
 	// exists: resolving an account would bind the provider default to "".
 	if m.agentAccounts == nil || id == "" {
-		return "", nil
+		return "", false, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	historyDir := m.sessionClaudeHistoryDir(ctx, id, harness)
+	historyDir, err := m.sessionClaudeHistoryDir(ctx, id, harness)
+	if err != nil {
+		return "", true, err
+	}
 	var accountEnv map[string]string
-	var err error
 	if support, ok := m.agentAccounts.(claudeHistoryAccountSupport); ok && historyDir != "" {
 		if accountID != "" {
 			accountEnv, err = support.SessionLaunchEnvWithForHistory(ctx, id, harness, accountID, historyDir)
@@ -9367,7 +9369,7 @@ func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.Agent
 		}
 		setProtectedEnv(env, key, value, caseInsensitive)
 	}
-	return historyDir, err
+	return historyDir, historyDir != "" && (harness == "" || harness == domain.HarnessClaudeCode), err
 }
 
 func deleteProtectedEnv(env map[string]string, key string, caseInsensitive bool) {

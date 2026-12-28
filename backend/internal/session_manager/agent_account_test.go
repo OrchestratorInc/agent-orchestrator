@@ -1034,4 +1034,25 @@ func TestAssignClaudeHistoryDirAndRefuseDeviceMove(t *testing.T) {
 	if env, envErr := manager.runtimeEnvForHarness(created.ID, created.ProjectID, "", nil, domain.HarnessClaudeCode); env != nil || !errors.Is(envErr, ports.ErrAgentAccountUnshared) {
 		t.Fatalf("isolated session with ErrAgentAccountUnshared = (%v, %v), want (nil, ErrAgentAccountUnshared)", env, envErr)
 	}
+	accounts.historyErr = ports.ErrAgentAccountUnknown
+	if env, envErr := manager.runtimeEnvForHarness(created.ID, created.ProjectID, "", nil, domain.HarnessClaudeCode); env != nil || !errors.Is(envErr, ports.ErrAgentAccountUnknown) {
+		t.Fatalf("isolated session with ErrAgentAccountUnknown = (%v, %v), want (nil, ErrAgentAccountUnknown)", env, envErr)
+	}
+	accounts.historyErr = nil
+	lookupErr := errors.New("sqlite busy")
+	origStore := manager.store
+	manager.store = &failingGetSessionStore{Store: origStore, err: lookupErr}
+	if env, envErr := manager.runtimeEnvForHarness(created.ID, created.ProjectID, "", nil, domain.HarnessClaudeCode); env != nil || !errors.Is(envErr, lookupErr) {
+		t.Fatalf("history lookup error = (%v, %v), want (nil, %v)", env, envErr, lookupErr)
+	}
+	manager.store = origStore
+}
+
+type failingGetSessionStore struct {
+	Store
+	err error
+}
+
+func (s *failingGetSessionStore) GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) {
+	return domain.SessionRecord{}, false, s.err
 }
