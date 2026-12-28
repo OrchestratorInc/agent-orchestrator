@@ -546,6 +546,7 @@ function InspectorToggleButton({ uiSessionId, showBrowserUnseen, onToggle }: { u
 }
 
 type SessionViewProps = {
+	linkScope?: "cloud" | "local";
 	sessionId: string;
 	cloudOrgId?: string;
 	projectId?: string;
@@ -795,7 +796,7 @@ function splitSessionPaneBeside(groups: TabGroup[], anchor: string, key: string,
 	);
 }
 
-export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: SessionViewProps) {
+export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScope }: SessionViewProps) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const uiSessionId = sessionUiKey(sessionId, hostId);
@@ -816,11 +817,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		? routedWorkspaces.find((workspace) => listedSession && workspace.sessions.includes(listedSession)) ??
 			(routedWorkspaces.length === 1 ? routedWorkspaces[0] : undefined)
 		: undefined;
-	const ambiguousRoute = listedMatches.length > 1 || Boolean(projectId && routedWorkspaces.length > 1 && !listedSession);
+	// A confirmation can outlive the listing used to resolve a link.
+	// Keep the chosen host even if only its same-ID twin is listed now.
 	const isCloudRoute = routedWorkspace?.kind === "cloud";
+	const ambiguousRoute = listedMatches.length > 1 || Boolean(projectId && routedWorkspaces.length > 1 && !listedSession)
+		|| Boolean(linkScope && routedWorkspace && (linkScope === "cloud") !== isCloudRoute);
 	// The unscoped /sessions/:id route is local; Cloud sessions have project routes.
 	// Newly-created Cloud sessions can be routed before the list cache refreshes.
-	const cloudLookupEnabled = Boolean(cloudOrgId && projectId && !ambiguousRoute && (isCloudRoute || (!routedWorkspace && !listedSession)));
+	const cloudLookupEnabled = Boolean(linkScope !== "local" && cloudOrgId && projectId && !ambiguousRoute && (isCloudRoute || (!routedWorkspace && !listedSession)));
 	// A project shared from another organization is looked up in that one.
 	const routeCloudOrgId = routedWorkspace?.cloudOrgId ?? cloudOrgId;
 	const cloudRouteSession = useCloudSessionQuery(
@@ -828,12 +832,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		sessionId,
 		cloudLookupEnabled,
 		!listedSession,
+		linkScope === "cloud",
 	);
 	// The person's own workspace: a missing session in another one was shared
 	// with them, so it is gone because it no longer is.
 	const { org: ownCloudOrg } = useCloudOrg(Boolean(routeCloudOrgId) && !hostId);
-	const localLookupEnabled = !ambiguousRoute && !isCloudRoute && !(listedSession && !listedSession.cloud) && (
-		!cloudOrgId || !projectId ||
+	const localLookupEnabled = linkScope !== "cloud" && !ambiguousRoute && !isCloudRoute && !(listedSession && !listedSession.cloud) && (
+		linkScope === "local" || !cloudOrgId || !projectId ||
 		Boolean(routedWorkspace) || cloudRouteSession.isError ||
 		Boolean(projectId && cloudRouteSession.data && cloudRouteSession.data.projectId !== projectId)
 	);
@@ -842,8 +847,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		? workspaces.find((workspace) => workspace.kind === "cloud" && workspace.id === cloudRouteSession.data?.projectId)
 		: undefined;
 	const cloudSessionWorkspace = directCloudWorkspace ?? (isCloudRoute ? routedWorkspace : undefined);
-	const directCloudSession = routeCloudOrgId && cloudRouteSession.data && (!routedWorkspace || isCloudRoute) &&
-		projectId === cloudRouteSession.data.projectId
+	const directCloudSession = linkScope !== "local" && routeCloudOrgId && cloudRouteSession.data && (!routedWorkspace || isCloudRoute) &&
+		projectId === cloudRouteSession.data.projectId &&
+		(linkScope !== "cloud" || (!cloudRouteSession.isError && cloudRouteSession.data.id === sessionId && cloudRouteSession.data.orgId === routeCloudOrgId))
 		? withOptimisticSessionTitle(toCloudWorkspaceSession(cloudRouteSession.data, {
 			id: cloudSessionWorkspace?.id ?? cloudRouteSession.data.projectId,
 			displayName: cloudSessionWorkspace?.name ?? "Cloud project",
@@ -852,7 +858,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		: undefined;
 	const fallbackSession = !projectId || workspaceSessionQuery.data?.workspaceId === projectId
 		? workspaceSessionQuery.data : undefined;
-	const scopedFallback = routedWorkspace && fallbackSession && Boolean(fallbackSession.cloud) !== isCloudRoute
+	// useWorkspaceSession can return a Cloud result even without a listed project.
+	const scopedFallback = linkScope === "cloud"
+		|| (linkScope === "local" && fallbackSession?.cloud)
+		|| (routedWorkspace && fallbackSession && Boolean(fallbackSession.cloud) !== isCloudRoute)
 		? undefined : fallbackSession;
 	// What a host showed last stays until a read replaces it, also across a failed
 	// read or a reconnect; only a host that refuses this device takes it away.
@@ -897,7 +906,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 		[sessionId, uiSessionId],
 	);
-	const { client: cloudCpClient, ready: cloudCpReady, baseUrl: cloudCpBaseUrl, userId: cloudCpUserId } = useCloudCp();
+	const { client: cloudCpClient, ready: cloudCpReady, baseUrl: cloudCpBaseUrl, userId: cloudCpUserId } = useCloudCp(true, { bindAccount: true });
 	// The session's own organization decides whether it can be shared (feature=share).
 	const sessionOffering = useCloudOffering(Boolean(session?.cloud), session?.cloud?.orgId);
 	const theme = useResolvedTheme();
@@ -947,7 +956,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const setBrowserUnseen = useUiStore((state) => state.setBrowserUnseen);
 	const setComputerUseUnseen = useUiStore((state) => state.setComputerUseUnseen);
 	const setArtifactsUnseen = useUiStore((state) => state.setArtifactsUnseen);
-	const { daemonStatus } = useShell();
+	const { daemonStatus, linkedTerminal } = useShell();
 	const refusingHost = useShellMaybe()?.remoteHosts?.some((host) => host.hostId === hostId && host.status === "offline" && host.failureReason);
 	const resumeStatus = useSessionInterfaceTransitionStatus(canResumeAgent(session) ? session?.id : undefined, hostId);
 	const canResume = canResumeAgent(session, resumeStatus.transition) && !resumeStatus.isLoading && !resumeStatus.statusError;
@@ -1296,7 +1305,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const cloudResumeRef = useRef("");
 	const requestCloudResume = useCallback(async (prepareWorkspace: boolean) => {
 		if (!session?.cloud) return;
-		await resumeCloudSession(cloudCpClient, session.cloud.orgId, session.id);
+		await resumeCloudSession(cloudCpClient, session.cloud.orgId, session.id, { baseUrl: cloudCpBaseUrl, userId: cloudCpUserId });
 		// A worker that just said it is still preparing the workspace is already
 		// doing what this asks; the request would only wait on it. A recorded
 		// startup failure (a checkout or conversation restore) is not being
@@ -1306,7 +1315,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			await requestCloudWorkspaceCheckout(cloudCpClient, session.cloud.orgId, session.id);
 		}
 		await refreshWorkspaces();
-	}, [cloudCpClient, refreshWorkspaces, session]);
+	}, [cloudCpBaseUrl, cloudCpClient, cloudCpUserId, refreshWorkspaces, session]);
 	useEffect(() => {
 		if (!session?.cloud || cloudResumeRef.current === session.id) return;
 		// The plan holds it paused for its usage window or week: a wake would only
@@ -1742,6 +1751,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		uiSessionId,
 	]);
 	const addShellTerminal = useCallback(() => openShellTab(), [openShellTab]);
+	useLayoutEffect(() => {
+		if (!linkedTerminal || linkScope !== "cloud" || !cloudCpReady || !projectId || !session?.cloud || listedSession) return;
+		const action = { projectId, sessionId, open: addShellTerminal };
+		linkedTerminal.current = action;
+		return () => {
+			if (linkedTerminal.current === action) linkedTerminal.current = null;
+		};
+	}, [linkedTerminal, linkScope, cloudCpReady, projectId, sessionId, session?.cloud, listedSession, addShellTerminal]);
 
 	const activateAuxiliaryTab = useCallback(
 		(key?: string) => {
