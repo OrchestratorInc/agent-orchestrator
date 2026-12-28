@@ -112,6 +112,31 @@ describe("useFileAttachments", () => {
 		expect(settled?.every((attachment) => attachment.mimeType === "text/plain")).toBe(true);
 	});
 
+	it("queues through a composer remount and leaves a cancelled upload behind even if it resolves late", async () => {
+		let finish!: () => void;
+		const prepareAttachments = vi.fn(async (files: FileAttachment[]) => {
+			if (files[0]?.name === "stalled.png") await new Promise<void>((resolve) => { finish = resolve; });
+			return files;
+		});
+		const useDraft = () => useFileAttachments({ initialKey: "remount-queue", prepareAttachments, prepareEach: true });
+		const first = renderHook(useDraft);
+		let stalled!: Promise<FileAttachment[]>;
+		act(() => {
+			stalled = first.result.current.addFiles([file("stalled.png")]);
+			void first.result.current.addFiles([file("queued.png")]);
+		});
+		await waitFor(() => expect(prepareAttachments).toHaveBeenCalledOnce());
+		first.unmount();
+		const next = renderHook(useDraft);
+		act(() => { void next.result.current.addFiles([file("next.png")]); });
+		expect(next.result.current.pendingAttachments.map(({ name }) => name)).toEqual(["stalled.png", "queued.png", "next.png"]);
+		act(() => next.result.current.cancelPending(next.result.current.pendingAttachments[0]!.id));
+		await waitFor(() => expect(next.result.current.preparing).toBe(false));
+		expect(next.result.current.attachments.map(({ name }) => name)).toEqual(["queued.png", "next.png"]);
+		await act(async () => { finish(); await stalled; });
+		expect(next.result.current.attachments.map(({ name }) => name)).toEqual(["queued.png", "next.png"]);
+	});
+
 	it("does not resurrect pending attachments after their session is explicitly discarded", async () => {
 		const sessionId = "discard-pending-attachments";
 		let finishStaging!: (attachments: FileAttachment[]) => void;

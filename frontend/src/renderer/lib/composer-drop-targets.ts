@@ -11,7 +11,7 @@ export interface ComposerDropTarget {
 	element: () => HTMLElement | null;
 	/** Whether the composer takes files at all; one that does not is never a file drop's target. Default true. */
 	takesFiles?: () => boolean;
-	/** Whether the composer can take files right now (no send or staging in flight). */
+	/** Whether the composer can take files right now. */
 	accepts: () => boolean;
 	/** Attaches the files; false when the composer cannot take them right now. */
 	attach: (files: File[]) => boolean;

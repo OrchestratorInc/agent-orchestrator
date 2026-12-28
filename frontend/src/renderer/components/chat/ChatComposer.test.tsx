@@ -3619,6 +3619,70 @@ describe("attachments", () => {
 			vi.unstubAllGlobals();
 		});
 
+		it.each(["local", "cloud"])("keeps a drop and a picker selection behind a held paste in %s chat", async (mode) => {
+			const finish = deferred<string[]>();
+			const path = (letter: string) => mode === "cloud"
+				? `ao-cloud-attachment:6f1c2a8e-0b1d-4c3e-9f5a-2d7e8b9c0a1${letter}/${letter}.png`
+				: `.ao/attachments/image-${letter}.png`;
+			const stage = vi.fn().mockReturnValueOnce(finish.promise)
+				.mockResolvedValueOnce([path("b")])
+				.mockResolvedValueOnce([path("c")]);
+			const { field, onSend } = renderComposer({
+				draftSessionId: `intake-${mode}`,
+				onStageAttachments: stage,
+				cloudAttachments: mode === "cloud" ? { maxBytes: 1024 } : undefined,
+			});
+			const files = ["a.png", "b.png", "c.png"].map(png);
+			const read = FileReader.prototype.readAsDataURL;
+			let release!: () => void;
+			const hold = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementationOnce(function (this: FileReader, blob) {
+				release = () => read.call(this, blob);
+			});
+			try {
+				fireEvent.paste(field, { clipboardData: clipboardData(files.slice(0, 1)) });
+				fireEvent.drop(field, { dataTransfer: clipboardData(files.slice(1, 2)) });
+				fireEvent.change(field.closest("form")!.querySelector('input[type="file"]')!, { target: { files: files.slice(2) } });
+				const strip = screen.getByLabelText("Attached files");
+				const sources = () => Array.from(strip.querySelectorAll("img"), (img) => img.src);
+				const pending = sources();
+				expect(pending).toHaveLength(3);
+				pending.forEach((url, index) => expect(blobs.get(url)).toBe(files[index]));
+				expect(stage).not.toHaveBeenCalled();
+				release();
+				await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+				expect(screen.getByLabelText("Send message")).toBeDisabled();
+				finish.resolve([path("a")]);
+				await screen.findByLabelText("Remove c.png");
+				expect(sources()).toEqual(pending);
+				expect(stage.mock.calls.map(([batch]) => batch[0].name)).toEqual(["a.png", "b.png", "c.png"]);
+				fireEvent.keyDown(field, { key: "Enter" });
+				await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+				expect(onSend.mock.calls[0]![0]).toMatch(/a\.png[\s\S]*b\.png[\s\S]*c\.png/);
+			} finally {
+				hold.mockRestore();
+			}
+		});
+
+		it("keeps the failed drop alert and stops a waiting send when the queued selection succeeds", async () => {
+			const finish = deferred<string[]>();
+			const stage = vi.fn().mockReturnValueOnce(finish.promise)
+				.mockRejectedValueOnce(new Error("offline"))
+				.mockResolvedValueOnce([".ao/attachments/image-c.png"]);
+			const { field, onSend } = renderComposer({ onStageAttachments: stage, cloudAttachments: { maxBytes: 1024 } });
+			await typeInComposer(field, "inspect");
+			fireEvent.paste(field, { clipboardData: clipboardData([png("a.png")]) });
+			await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+			fireEvent.drop(field, { dataTransfer: clipboardData([png("b.png")]) });
+			fireEvent.change(field.closest("form")!.querySelector('input[type="file"]')!, { target: { files: [png("c.png")] } });
+			fireEvent.keyDown(field, { key: "Enter" });
+			finish.resolve([".ao/attachments/image-a.png"]);
+			await screen.findByLabelText("Remove c.png");
+			await waitFor(() => expect(screen.getByLabelText("Send message")).toBeEnabled());
+			expect(screen.getByRole("alert")).toHaveTextContent("b.png: offline");
+			expect(screen.getByLabelText("Remove a.png")).toBeInTheDocument();
+			expect(onSend).not.toHaveBeenCalled();
+		});
+
 		it("shows both pasted images before the first read, keeps the survivor through staging and drops a cancelled file", async () => {
 			const finish = deferred<string[]>();
 			const stage = vi.fn(() => finish.promise);

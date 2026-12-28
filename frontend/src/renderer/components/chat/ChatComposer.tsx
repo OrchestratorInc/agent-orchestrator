@@ -134,6 +134,7 @@ import {
 	useFileAttachments,
 	type FileAttachment,
 	MAX_ATTACHMENTS,
+	ATTACHMENT_LIMIT_MESSAGE,
 	type FileAttachmentPayload,
 } from "../../hooks/useFileAttachments";
 import type { ChatSkill, ChatSteerOutcome } from "../../types/conversation";
@@ -1404,6 +1405,7 @@ export const ChatComposer = memo(function ChatComposer({
 			// A file too large to inline goes as its handle on disk; the stager
 			// streams it to the daemon (toWireAttachments).
 			const paths = await onStageAttachments(attachments.flatMap(attachmentPayload), signal);
+			signal.throwIfAborted();
 			if (paths.length !== attachments.length) {
 				throw new AoError("ATTACHMENT_STAGING_INCOMPLETE", "Attachment staging returned an incomplete result");
 			}
@@ -1534,7 +1536,8 @@ export const ChatComposer = memo(function ChatComposer({
 		}, () => undefined);
 		return () => { current = false; };
 	}, [attachmentScopeKey, onUpdateAttachmentLeases]);
-	const canAttach = (Boolean(onStageAttachments) || Boolean(holdAttachments)) && !queuedEditRecovery;
+	const takesFiles = Boolean(onStageAttachments || holdAttachments);
+	const canAttach = takesFiles && !queuedEditRecovery;
 	useEffect(() => {
 		if (!holdAttachments || !onHeldAttachmentsChange) return;
 		onHeldAttachmentsChange(fileAttachments.attachments.flatMap((attachment) =>
@@ -1907,7 +1910,9 @@ export const ChatComposer = memo(function ChatComposer({
 	const draftMutationPending =
 		submitting || composerMutation.pending || acceptedMutationWaiting || Boolean(durableDelivery);
 	const editorDisabled = Boolean(dictating || disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)));
-	const attachBlocked = !takesNextFiles && (fileAttachments.preparing || draftMutationPending);
+	const attachBlocked = Boolean(disabled) || (!takesNextFiles && draftMutationPending);
+	const attachmentRoom = MAX_ATTACHMENTS - fileAttachments.attachments.length - pendingAttachments.length;
+	const artifactRoom = Math.max(0, attachmentRoom - visibleRetainedAttachments.length - artifactReads);
 	const canRecoverDelivery = Boolean(
 		durableDelivery &&
 			(!busy || durableDelivery.state === "accepted") &&
@@ -2782,8 +2787,7 @@ export const ChatComposer = memo(function ChatComposer({
 		attach: attachFiles,
 		remove: fileAttachments.remove,
 		accepts: acceptsFiles,
-		hasRoom: () =>
-			Math.max(0, MAX_ATTACHMENTS - visibleRetainedAttachments.length - fileAttachments.attachments.length - pendingAttachments.length - artifactReads) > 0,
+		hasRoom: () => artifactRoom > 0,
 	};
 	useEffect(() => {
 		if (!draftSessionId || !draftScope) return;
@@ -3322,7 +3326,8 @@ export const ChatComposer = memo(function ChatComposer({
 				}
 			}
 			await fileAttachments.toSettledPayload();
-			if (preparedSend.current && fileAttachments.getAttachments().length < files.length) return;
+			const ready = new Set(fileAttachments.getAttachments().map(({ id }) => id));
+			if (files.some(({ id }) => !ready.has(id))) return;
 		}
 		// A replacement hook can still have staging work owned by the old surface.
 		if (fileAttachments.hasPendingReads()) return;
@@ -4033,7 +4038,19 @@ export const ChatComposer = memo(function ChatComposer({
 	}
 
 	function acceptsFiles(): boolean {
-		return canAttach && !attachBlocked && (takesNextFiles || !submitInFlight.current);
+		return canAttach && !attachBlocked && (takesNextFiles || (!submitInFlight.current && !fileAttachments.preparing));
+	}
+
+	function acceptsFileInput(): boolean {
+		return canAttach && !attachBlocked && (takesNextFiles || !submitInFlight.current) && attachmentRoom > 0;
+	}
+
+	function takeFileInput(): boolean {
+		if (acceptsFileInput()) return true;
+		useUiStore.getState().showGlobalToast(attachmentRoom <= 0
+			? ATTACHMENT_LIMIT_MESSAGE
+			: t("cloudDesktop.annotate.errorBusy"), undefined, "error");
+		return false;
 	}
 
 	/**
@@ -4095,9 +4112,13 @@ export const ChatComposer = memo(function ChatComposer({
 		plainPasteShortcut.current = false;
 		const clipboard = event.clipboardData;
 		const notePaste = () => { if (typeof clipboard?.getData === "function") onDraftPaste?.(clipboard.getData("text/plain")); };
-		if (!acceptsFiles()) return notePaste();
+		if (!takesFiles) return notePaste();
 		const files = clipboardFiles(clipboard);
 		const text = typeof clipboard?.getData === "function" ? clipboard.getData("text/plain") : "";
+		if (files.length ? !takeFileInput() : !acceptsFileInput()) {
+			if (files.length && !text) event.preventDefault();
+			return notePaste();
+		}
 		const taken = [...visibleRetainedAttachments, ...fileAttachments.attachments, ...pendingAttachments, ...files].map((file) => file.name);
 		const textAsFile = !asText && !holdAttachments && !historyBrowse.current && !heldSubmitRef.current && !heldDuringSubmit.current && text.length >= PASTED_TEXT_ATTACHMENT_CHARS && taken.length < MAX_ATTACHMENTS;
 		if (textAsFile) files.push(new globalThis.File([text], pastedTextFileName(text, taken), { type: "text/plain" }));
@@ -4131,7 +4152,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const stableEditorPaste = useLatestCallback(onPaste);
 
 	function acceptDroppedFiles(files: File[]): boolean {
-		if (!acceptsFiles() || files.length === 0) return false;
+		if (files.length === 0 || !takeFileInput()) return false;
 		uiUsage.attachmentAdded("drop");
 		void attachFiles(files);
 		return true;
@@ -4141,8 +4162,13 @@ export const ChatComposer = memo(function ChatComposer({
 		setDragging(false);
 		// No stopPropagation: the shell's window listener must still see the drop
 		// to reset its drag tracking. preventDefault tells it the drop is taken.
-		if (acceptDroppedFiles(Array.from(event.dataTransfer?.files ?? []))) event.preventDefault();
-		else if (typeof event.dataTransfer?.getData === "function") onDraftPaste?.(event.dataTransfer.getData("text/plain"));
+		const files = Array.from(event.dataTransfer?.files ?? []);
+		if (!files.length || !takesFiles) {
+			if (typeof event.dataTransfer?.getData === "function") onDraftPaste?.(event.dataTransfer.getData("text/plain"));
+			return;
+		}
+		event.preventDefault();
+		acceptDroppedFiles(files);
 	}
 
 	/**
@@ -4225,8 +4251,8 @@ export const ChatComposer = memo(function ChatComposer({
 
 	// Files dropped anywhere in the window, outside any drop zone of their own,
 	// land here when this is the nearest composer (see composer-drop-targets).
-	const dropHandlersRef = useRef({ takesFiles: canAttach, accepts: acceptsFiles, attach: acceptDroppedFiles, acceptsReference, addReference });
-	dropHandlersRef.current = { takesFiles: canAttach, accepts: acceptsFiles, attach: acceptDroppedFiles, acceptsReference, addReference };
+	const dropHandlersRef = useRef({ takesFiles, accepts: acceptsFileInput, attach: acceptDroppedFiles, acceptsReference, addReference });
+	dropHandlersRef.current = { takesFiles, accepts: acceptsFileInput, attach: acceptDroppedFiles, acceptsReference, addReference };
 	const dropTarget = useMemo<ComposerDropTarget>(() => ({
 		element: () => formRef.current,
 		takesFiles: () => dropHandlersRef.current.takesFiles,
@@ -4424,7 +4450,7 @@ export const ChatComposer = memo(function ChatComposer({
 			}}
 			data-telemetry-surface="composer"
 				onDragOver={(event) => {
-					if (!canAttach || (submitInFlight.current && !takesNextFiles)) return;
+					if (!acceptsFileInput()) return;
 					event.preventDefault();
 					setDragging(true);
 				}}
@@ -4434,7 +4460,7 @@ export const ChatComposer = memo(function ChatComposer({
 				// The border colors for rest, hover, focus and drag are one set of states
 				// on one surface, so they are declared together in CSS rather than half
 				// here and half there.
-				data-dragging={dragging || undefined}
+				data-dragging={(dragging && acceptsFileInput()) || undefined}
 				data-starting={starting || undefined}
 				aria-busy={starting || undefined}
 				onMouseDown={(e) => {
@@ -4776,10 +4802,10 @@ export const ChatComposer = memo(function ChatComposer({
 									type="file"
 									multiple
 									hidden
-									disabled={Boolean(disabled || (submitting && !takesNextFiles))}
+									disabled={!acceptsFileInput()}
 									onChange={(event) => {
-										if (!disabled && acceptsFiles()) {
-											if (event.target.files?.length) uiUsage.attachmentAdded("picker");
+										if (event.target.files?.length && takeFileInput()) {
+											uiUsage.attachmentAdded("picker");
 											void attachFiles(Array.from(event.target.files ?? []));
 										}
 										// Cleared so picking the same file twice still fires a change.
@@ -4794,7 +4820,7 @@ export const ChatComposer = memo(function ChatComposer({
 										onOpenChange={setArtifactBrowseOpen}
 										sessionId={artifactSessionId}
 										projectId={artifactProjectId}
-										room={Math.max(0, MAX_ATTACHMENTS - visibleRetainedAttachments.length - fileAttachments.attachments.length - pendingAttachments.length - artifactReads)}
+										room={artifactRoom}
 										onAdd={attachArtifacts}
 									/>
 									</Suspense>
@@ -4862,12 +4888,12 @@ export const ChatComposer = memo(function ChatComposer({
 														icon={Paperclip}
 														title="Files"
 														description="Attach files to this message"
-														disabled={queuedEditRecovery || attachBlocked}
+														disabled={!acceptsFileInput()}
 														onSelect={() => filePicker.current?.click()}
 													/>
 													{artifactPicker ? (
 														<ArtifactMenuEntry
-															disabled={queuedEditRecovery || attachBlocked}
+															disabled={!acceptsFiles()}
 															onOpen={() => setAddMenuView("artifacts")}
 														/>
 													) : null}
@@ -4894,7 +4920,7 @@ export const ChatComposer = memo(function ChatComposer({
 										variant="quiet"
 										size="icon-sm"
 										shape="pill"
-										disabled={Boolean(disabled) || queuedEditRecovery || attachBlocked}
+										disabled={!acceptsFileInput()}
 										onClick={() => filePicker.current?.click()}
 										data-telemetry-id="composer.attach"
 										aria-label="Attach a file"
