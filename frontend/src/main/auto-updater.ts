@@ -283,7 +283,7 @@ let stagedInCurrentProcess = false;
 let macRestartPreparation: Promise<UpdateInstallResult> | undefined;
 let suppressFallbackCheckError: { emitted: boolean } | undefined;
 let updateRestartRequested = false;
-let pendingAppImageInstall: { image: string; version: string; marker?: RelaunchMarker } | undefined;
+let appImageInstall: { image: string; version: string; marker?: RelaunchMarker; phase: "confirming" | "installing" | "installed" } | undefined;
 let restartFailureHandler: (() => void) | undefined;
 let macRestartProgress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
 let nativeReadyVersion: string | undefined;
@@ -2513,7 +2513,7 @@ function wireUpdaterEvents(): void {
     }
   });
   autoUpdater.on("error", (err) => {
-    if (process.platform !== "darwin" && updateRestartRequested) {
+    if (process.platform !== "darwin" && updateRestartRequested && (!appImageInstall || appImageInstall.phase === "installing")) {
       clearUpdateRestartRequest();
       restartFailureHandler?.();
     }
@@ -3370,7 +3370,7 @@ function getMacInstallBlocker(): string | undefined {
 // the staged build wait for a location it can actually install from.
 function applyInstallOnQuitPolicy(): void {
   const blocker = getInstallBlocker();
-  autoUpdater.autoInstallOnAppQuit = blocker === undefined && !awaitingStagedReplacement && !nativePreparationBlocked && !stagingDiskShortfall;
+  autoUpdater.autoInstallOnAppQuit = blocker === undefined && appImageInstall?.phase !== "installed" && !awaitingStagedReplacement && !nativePreparationBlocked && !stagingDiskShortfall;
   if (awaitingStagedReplacement) {
     console.info(
       "install-on-quit disabled until the replacement build is staged; the cached one belongs to a channel the user left",
@@ -3392,15 +3392,14 @@ export function isUpdateRestartRequested(): boolean { return updateRestartReques
 
 export function clearUpdateRestartRequest(): void {
   if (!updateRestartRequested) return;
-  pendingAppImageInstall = undefined;
+  appImageInstall = undefined;
   updateRestartRequested = false;
   macRestartPreparation = undefined;
 }
 
 export function installPendingAppImageUpdate(): boolean {
-  const pending = pendingAppImageInstall;
-  if (!pending) return true;
-  pendingAppImageInstall = undefined;
+  const pending = appImageInstall;
+  if (pending?.phase !== "confirming") return true;
   let installed = pending.image;
   const renamed = (destination: string) => { installed = destination; };
   try {
@@ -3412,9 +3411,11 @@ export function installPendingAppImageUpdate(): boolean {
       throw new Error("The update is no longer ready to install. Check for updates again.");
     }
     autoUpdater.on("appimage-filename-updated", renamed);
+    pending.phase = "installing";
     recordUpdateDiagnostic("quit-and-install", { version: pending.version });
     autoUpdater.quitAndInstall(false, true);
     if (!updateRestartRequested) return false;
+    pending.phase = "installed";
     autoUpdater.autoInstallOnAppQuit = false;
     discardStagedBuild();
     if (pending.marker) watchAppImageRelaunch(installed, pending.marker);
@@ -3470,7 +3471,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
         // channel write or check can interleave before quitAndInstall below.
         if (escalationStateDir && stagedVersion) {
           prepared.marker = await Promise.race([
-            markUpdateRelaunch({ stateDir: escalationStateDir, version: stagedVersion }).catch((err) => {
+            markUpdateRelaunch({ stateDir: escalationStateDir, version: stagedVersion, appImage: !!appImagePath() }).catch((err) => {
               console.warn("failed to write post-update relaunch marker:", err);
               return undefined;
             }),
@@ -3496,7 +3497,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     try {
       if (image) {
         if (!stagedVersion) throw new Error("The update is no longer ready to install. Check for updates again.");
-        pendingAppImageInstall = { image, version: stagedVersion, marker: prepared.marker };
+        appImageInstall = { image, version: stagedVersion, marker: prepared.marker, phase: "confirming" };
         app.quit();
       } else {
         recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });

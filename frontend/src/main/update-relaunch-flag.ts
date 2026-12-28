@@ -15,9 +15,7 @@ import path from "node:path";
 // Correctness: the flag is true only for a genuine post-update relaunch of THIS
 // version and never sticks. The marker records the version being installed; after
 // the swap the relaunched process reports that same version, so a mismatch (the
-// update failed and the old build relaunched) reads as false. It is consumed
-// (deleted) on the first read, and a stale marker older than its lifetime is
-// ignored, so a later normal launch never sees it.
+// update failed and the old build relaunched) reads as false. A watched AppImage waits for the matching boot.
 
 const RELAUNCH_FLAG_FILE = "relaunch-flag.json";
 const FLAG_LIFETIME_MS = 30 * 60_000;
@@ -28,6 +26,7 @@ type RelaunchFlag = {
 	version: string;
 	fromPID: number;
 	startedAt: number;
+	appImage?: boolean;
 };
 
 function flagDir(stateDir: string): string {
@@ -47,6 +46,7 @@ export async function markUpdateRelaunch(options: {
 	stateDir: string;
 	version: string;
 	pid?: number;
+	appImage?: boolean;
 	now?: number;
 }): Promise<RelaunchMarker> {
 	const dir = flagDir(options.stateDir);
@@ -57,14 +57,14 @@ export async function markUpdateRelaunch(options: {
 		version: options.version,
 		fromPID: options.pid ?? process.pid,
 		startedAt: options.now ?? Date.now(),
+		...(options.appImage ? { appImage: true } : {}),
 	};
 	return atomicJSON(path.join(dir, RELAUNCH_FLAG_FILE), flag);
 }
 
 /**
  * Read + validate + consume the marker. Returns true exactly once, only when the
- * current boot is a genuine post-update relaunch of the running version. Always
- * deletes the marker so a subsequent normal launch reads false.
+ * current boot is a genuine post-update relaunch of the running version.
  */
 export async function consumeUpdateRelaunchFlag(options: {
 	stateDir: string;
@@ -80,36 +80,18 @@ export async function consumeUpdateRelaunchFlag(options: {
 		// No marker is the normal case.
 		return false;
 	}
-	// Consume unconditionally: a valid, stale, or corrupt marker is one-shot.
-	await rm(file, { force: true }).catch(() => undefined);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(contents);
 	} catch {
-		// A corrupt marker must never block startup or survive into later boots.
-		return false;
+		parsed = null;
 	}
-	// A marker that is not a JSON object (null, a bare number, a truncated write)
-	// must read as "not an update", never throw and block startup.
-	if (typeof parsed !== "object" || parsed === null) {
-		return false;
-	}
-	const flag = parsed as Partial<RelaunchFlag>;
-	if (typeof flag.startedAt !== "number") {
-		return false;
-	}
-	const age = (options.now ?? Date.now()) - flag.startedAt;
-	if (
-		typeof flag.version !== "string" ||
-		typeof flag.fromPID !== "number" ||
-		!Number.isInteger(flag.fromPID) ||
-		flag.fromPID <= 0 ||
-		!Number.isFinite(age) ||
-		age < 0 ||
-		age > FLAG_LIFETIME_MS ||
-		flag.version !== options.version
-	) {
-		return false;
-	}
-	return true;
+	const flag = typeof parsed === "object" && parsed !== null ? parsed as Partial<RelaunchFlag> : {};
+	const age = typeof flag.startedAt === "number" ? (options.now ?? Date.now()) - flag.startedAt : NaN;
+	const valid = typeof flag.version === "string" &&
+		typeof flag.fromPID === "number" && Number.isInteger(flag.fromPID) && flag.fromPID > 0 &&
+		Number.isFinite(age) && age >= 0 && age <= FLAG_LIFETIME_MS;
+	if (valid && flag.appImage === true && flag.version !== options.version) return false;
+	await rm(file, { force: true }).catch(() => undefined);
+	return valid && flag.version === options.version;
 }
