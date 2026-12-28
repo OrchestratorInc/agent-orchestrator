@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -225,7 +224,12 @@ func continueConfigWithoutKey(data []byte, name string, ours func(string) bool) 
 	keyOrSecret := func(value string) bool { return value == secret || ours(value) }
 	hideAPIKeys(before, keyOrSecret)
 	hideAPIKeys(after, keyOrSecret)
-	if left, err := continueKeyHolders(edited, ours); err != nil || len(left) > 0 || !reflect.DeepEqual(before, after) {
+	beforeText, beforeErr := yaml.Marshal(before)
+	afterText, afterErr := yaml.Marshal(after)
+	if beforeErr != nil || afterErr != nil || !bytes.Equal(beforeText, afterText) {
+		return nil, unsafe
+	}
+	if left, err := continueKeyHolders(edited, ours); err != nil || len(left) > 0 {
 		return nil, unsafe
 	}
 	return edited, nil

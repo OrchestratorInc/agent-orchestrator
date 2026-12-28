@@ -140,6 +140,7 @@ func TestContinueConfigWithoutKeyEditsOnlyTheKeyOrRefuses(t *testing.T) {
 		"merged defaults":           {"base: &b {apiKey: app-key}\nmodels: [{name: m, <<: *b}]\n", "base: &b {apiKey: \"" + ref + "\"}\nmodels: [{name: m, <<: *b}]\n"},
 		"long key after an alias":   {"models: [{apiKey: &k " + long + "}, {apiKey: " + long + "}, {apiKey: *k}]\n", "models: [{apiKey: &k \"" + ref + "\"}, {apiKey: \"" + ref + "\"}, {apiKey: *k}]\n"},
 		"before Continue 1.5.47":    {"models:\n  - uses: anthropic/m\n    with:\n      K: app-key # mine\n      OTHER: user-key\n", "models:\n  - uses: anthropic/m\n    with:\n      K: \"" + ref + "\" # mine\n      OTHER: user-key\n"},
+		"NaN elsewhere":             {"custom: .nan\nmodels: [{apiKey: app-key}]\n", "custom: .nan\nmodels: [{apiKey: \"" + ref + "\"}]\n"},
 		"wide characters":           {"models: [{name: éééééééé app-key, apiKey: app-key}]\n", "models: [{name: éééééééé app-key, apiKey: \"" + ref + "\"}]\n"},
 		"escaped":                   {"models:\n  - apiKey: \"app\\x2dkey\"\n", ""},
 		"unusual line breaks":       {"# a\u2028# b\u2028# c\nmodels:\n  - apiKey: app-key\n", ""},
