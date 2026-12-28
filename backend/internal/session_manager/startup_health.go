@@ -397,6 +397,15 @@ func (m *Manager) parkIdleOrchestrator(ctx context.Context, rec domain.SessionRe
 			return errors.Errorf("runtime ownership uncertain: %s", probe.Reason)
 		}
 	}
+	// API input and terminal activity polling are still gated. Reject any
+	// change since the project read, including during another host's stop.
+	current, found, err := m.store.GetSession(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	if !found || current.Revision != rec.Revision || current.Activity.State != rec.Activity.State || current.ControllerOwner() != rec.ControllerOwner() {
+		return ErrOperationInProgress
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

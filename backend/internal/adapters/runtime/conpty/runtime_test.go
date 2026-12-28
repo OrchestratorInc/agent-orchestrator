@@ -98,7 +98,14 @@ func TestCreateAndDestroyPassCallerContextToRegistryMutations(t *testing.T) {
 	rt := New(Options{Spawner: func(context.Context, string, string, []string, map[string]string, HostOptions) (string, int, error) {
 		return "127.0.0.1:1", livePID(), nil
 	}})
-	rt.killHost = func(context.Context, string) error { return nil }
+	killCalls := 0
+	rt.killHost = func(got context.Context, _ string) error {
+		killCalls++
+		if got.Value(contextKey{}) != "registry-mutation" {
+			t.Fatalf("killHost context value = %v, want caller context", got.Value(contextKey{}))
+		}
+		return nil
+	}
 	rt.pidIsAlive = func(int) bool { return false }
 	registerCalls := 0
 	rt.registerHost = func(got context.Context, _ ptyregistry.Entry) error {
@@ -127,6 +134,9 @@ func TestCreateAndDestroyPassCallerContextToRegistryMutations(t *testing.T) {
 	}
 	if err := rt.Destroy(ctx, handle); err != nil {
 		t.Fatalf("Destroy: %v", err)
+	}
+	if killCalls != 1 {
+		t.Fatalf("killHost calls = %d, want one", killCalls)
 	}
 }
 

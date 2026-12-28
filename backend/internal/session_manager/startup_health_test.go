@@ -584,3 +584,19 @@ func TestStartupPreservesOrchestratorWithLiveSubagent(t *testing.T) {
 		t.Fatalf("borrowed workspace: path=%q err=%v stops=%d", ws.Path, err, rt.destroyed)
 	}
 }
+
+func TestStartupPreservesOrchestratorThatBecameActive(t *testing.T) {
+	m, st, rt, _ := newLifecycleManager()
+	m.dataDir = t.TempDir()
+	rec := mkLive("mer-1")
+	rec.Kind = domain.KindOrchestrator
+	rec.Metadata.RuntimeLaunchID = "launch"
+	rec.Activity.State = domain.ActivityIdle
+	current := rec
+	current.Revision++
+	current.Activity.State = domain.ActivityActive
+	st.sessions[rec.ID] = current
+	if err := m.parkIdleOrchestrator(t.Context(), rec); err == nil || rt.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+		t.Fatalf("changed session: err=%v stops=%d", err, rt.destroyed)
+	}
+}
