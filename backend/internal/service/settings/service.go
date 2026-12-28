@@ -36,6 +36,7 @@ type Store interface {
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
+	SetIsolateClaudeHistory(ctx context.Context, enabled bool, now time.Time) error
 	SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault, now time.Time) error
 }
 
@@ -86,7 +87,10 @@ type Snapshot struct {
 	// ArchiveOnMerge archives a worker session once all its pull requests
 	// merge (Settings, General). On by default; off keeps sessions open.
 	ArchiveOnMerge bool
-	UpdatedAt      time.Time
+	// IsolateClaudeHistory stores new saved-account Claude sessions under AO's
+	// own history folder (Settings, Agents, Claude Code). Off by default.
+	IsolateClaudeHistory bool
+	UpdatedAt            time.Time
 }
 
 // Offering reports which AO offerings this daemon exposes to clients. It is
@@ -227,6 +231,21 @@ func (s *Service) AccountHandoffEnabled(ctx context.Context) bool {
 // SetAccountHandoff turns the usage-limit account handoff on or off.
 func (s *Service) SetAccountHandoff(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetAccountHandoff(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// IsolateClaudeHistoryEnabled reports whether new saved-account Claude sessions
+// use AO's isolated history folder.
+func (s *Service) IsolateClaudeHistoryEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.IsolateClaudeHistory
+}
+
+// SetIsolateClaudeHistory turns isolated Claude history for saved accounts on or off.
+func (s *Service) SetIsolateClaudeHistory(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetIsolateClaudeHistory(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

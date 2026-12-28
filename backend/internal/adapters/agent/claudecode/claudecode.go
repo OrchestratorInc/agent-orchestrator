@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -196,7 +197,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		Binary:           binary,
 		SessionID:        cfg.SessionID,
 		NativeSessionID:  nativeSessionID,
-		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(permissions)),
+		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(permissions), cfg.Env),
 		Model:            cfg.Config.Model,
 		Effort:           cfg.Config.Effort,
 		Prompt:           cfg.Prompt,
@@ -212,7 +213,67 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 // settings: Ultracode, and the token count at which it compacts on its own.
 // They share one --settings flag with the auto-mode dialog guard (see
 // autoDefaultNudgeGuardArgs) and the bypass-permissions dialog guard.
-func claudeLaunchSettingsArgs(options domain.AgentLaunchOptions, policy agentruntime.PermissionPolicy) []string {
+const AutoMemoryDirEnv = "AO_CLAUDE_AUTO_MEMORY_DIR"
+
+var claudeProjectKeyNonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
+
+func ResolveAutoMemoryDir(deviceHome, configDir, projectPath, workspacePath string) string {
+	deviceHome = strings.TrimSpace(deviceHome)
+	if deviceHome == "" {
+		return ""
+	}
+	target := strings.TrimSpace(projectPath)
+	if target == "" {
+		target = strings.TrimSpace(workspacePath)
+	}
+	if target == "" {
+		return ""
+	}
+	candidates := []string{filepath.Join(deviceHome, "settings.json")}
+	if cfg := strings.TrimSpace(configDir); cfg != "" && filepath.Clean(cfg) != filepath.Clean(deviceHome) {
+		candidates = append(candidates, filepath.Join(cfg, "settings.json"))
+	}
+	if p := strings.TrimSpace(projectPath); p != "" {
+		candidates = append(candidates,
+			filepath.Join(p, ".claude", "settings.json"),
+			filepath.Join(p, ".claude", "settings.local.json"),
+		)
+	}
+	if w := strings.TrimSpace(workspacePath); w != "" && filepath.Clean(w) != filepath.Clean(projectPath) {
+		candidates = append(candidates,
+			filepath.Join(w, ".claude", "settings.json"),
+			filepath.Join(w, ".claude", "settings.local.json"),
+		)
+	}
+	for _, path := range candidates {
+		if setsAutoMemoryDirectory(path) {
+			return ""
+		}
+	}
+	key := claudeProjectKeyNonAlnum.ReplaceAllString(filepath.Clean(target), "-")
+	return filepath.Join(deviceHome, "projects", key, "memory")
+}
+
+func setsAutoMemoryDirectory(path string) bool {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &doc); err != nil {
+		return true
+	}
+	raw, ok := doc["autoMemoryDirectory"]
+	if !ok {
+		return false
+	}
+	return !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+func claudeLaunchSettingsArgs(options domain.AgentLaunchOptions, policy agentruntime.PermissionPolicy, env map[string]string) []string {
 	settings := autoDefaultNudgeGuardSettings(policy)
 	if settings == nil {
 		settings = map[string]any{}
@@ -230,6 +291,9 @@ func claudeLaunchSettingsArgs(options domain.AgentLaunchOptions, policy agentrun
 	if tokens := domain.AutoCompactTokens[options.AutoCompactWindow]; tokens > 0 {
 		settings["autoCompactEnabled"] = true
 		settings["autoCompactWindow"] = tokens
+	}
+	if dir := strings.TrimSpace(env[AutoMemoryDirEnv]); dir != "" {
+		settings["autoMemoryDirectory"] = dir
 	}
 	if len(settings) == 0 {
 		return nil
@@ -249,7 +313,7 @@ func (p *Plugin) freshLaunchNativeSessionID(ctx context.Context, cfg ports.Launc
 	if cfg.NativeSessionID != "" || cfg.SessionID == "" {
 		return cfg.NativeSessionID, nil
 	}
-	taken, err := p.NativeConversationExists(ctx, ports.SessionRef{}, claudeSessionUUID(cfg.SessionID), nil)
+	taken, err := p.NativeConversationExists(ctx, ports.SessionRef{}, claudeSessionUUID(cfg.SessionID), cfg.Env)
 	if err != nil {
 		return "", err
 	}
@@ -574,7 +638,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		Binary:           binary,
 		SessionID:        cfg.Session.ID,
 		Metadata:         cfg.Session.Metadata,
-		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(cfg.Permissions)),
+		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(cfg.Permissions), cfg.Env),
 		Model:            cfg.Config.Model,
 		Effort:           cfg.Config.Effort,
 		Prompt:           cfg.Prompt,

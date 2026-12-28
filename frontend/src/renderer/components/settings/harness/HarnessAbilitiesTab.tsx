@@ -5,11 +5,12 @@ import { apiClient, apiErrorMessage } from "../../../lib/api-client";
 import { apiErrorException } from "../../../lib/api-error-exception";
 import { aoBridge } from "../../../lib/bridge";
 import { usesPreviewWorkspaceData } from "../../../lib/preview-mode";
-import { type ClaudeInChromeMode, useSettings, useUpdateClaudeInChrome, useUpdateHarnessDefault } from "../../../hooks/useSettings";
+import { type ClaudeInChromeMode, useSettings, useUpdateClaudeInChrome, useUpdateHarnessDefault, useUpdateIsolateClaudeHistory } from "../../../hooks/useSettings";
 import { useUiStore } from "../../../stores/ui-store";
 import type { ApprovalMode } from "../../../types/conversation";
 import { Loader2 } from "@/components/app-icons";
 import { Button } from "../../ui/button";
+import { Switch } from "../../ui/switch";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import { HarnessDetailGroup, HarnessDetailRow, HarnessStateText } from "./harness-ui";
 
@@ -59,6 +60,7 @@ export function HarnessAbilitiesTab() {
 
 	return <div className="flex min-w-0 flex-col gap-5">
 		<DefaultPermissions />
+		<IsolateClaudeHistory />
 		<HarnessDetailGroup title={t("settings.claudeInChrome.title")}>
 			<HarnessDetailRow
 				label={label}
@@ -130,6 +132,28 @@ function DefaultPermissions() {
 				onChange={(permissions) => void update({ agentId: "claude-code", permissions }).catch(() => undefined)}
 				disabled={!settings || saving}
 				triggerClassName="h-8 w-fit"
+			/>
+		</HarnessDetailRow>
+	</HarnessDetailGroup>;
+}
+
+function IsolateClaudeHistory() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateIsolateClaudeHistory();
+	if (settings?.isolateClaudeHistory === undefined) return null;
+	const label = t("settings.isolateClaudeHistory.label");
+	return <HarnessDetailGroup title={t("settings.isolateClaudeHistory.title")}>
+		<HarnessDetailRow
+			label={label}
+			description={t("settings.isolateClaudeHistory.description")}
+			secondary={error ? <span role="alert" className="w-full text-xs leading-4 text-error">{error}</span> : undefined}
+		>
+			<Switch
+				aria-label={label}
+				checked={settings.isolateClaudeHistory}
+				disabled={saving}
+				onCheckedChange={update}
 			/>
 		</HarnessDetailRow>
 	</HarnessDetailGroup>;

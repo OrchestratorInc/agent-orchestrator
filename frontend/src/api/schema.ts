@@ -7272,6 +7272,23 @@ export interface paths {
         patch: operations["updateHarnessDefault"];
         trace?: never;
     };
+    "/api/v1/settings/isolate-claude-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Choose whether new saved-account Claude Code sessions store history under Orchestrator's own folder */
+        patch: operations["updateIsolateClaudeHistory"];
+        trace?: never;
+    };
     "/api/v1/settings/notifications-revamp": {
         parameters: {
             query?: never;
@@ -13869,6 +13886,8 @@ export interface components {
             harnessDefaults?: {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
+            /** @description Store new Claude Code sessions on saved accounts under Orchestrator's own history folder instead of ~/.claude/projects. Sessions on This computer and imported chats stay in ~/.claude; existing sessions keep the folder they started in. */
+            isolateClaudeHistory: boolean;
             localEnabled: boolean;
             /** @description Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user. */
             notificationsRevamp: boolean;
@@ -14559,6 +14578,9 @@ export interface components {
             disabledModels?: null | string[];
             /** @enum {null|string} */
             permissions?: "" | "default" | "accept-edits" | "auto" | "bypass-permissions" | null;
+        };
+        UpdateIsolateClaudeHistoryRequest: {
+            enabled: null | boolean;
         };
         UpdateMemoryFileRequest: {
             content: string;
@@ -43359,6 +43381,57 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateIsolateClaudeHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateIsolateClaudeHistoryRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

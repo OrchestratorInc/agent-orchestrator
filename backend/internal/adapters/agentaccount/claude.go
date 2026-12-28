@@ -22,15 +22,19 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
-// claudeShared are the parts of the computer's own Claude folder every account
-// links to: conversation history, so `claude --resume` finds a session started
-// under any account, and the user's own skills, plugins and commands. Anything
-// else stays private to the account.
-var claudeSharedDirs = []string{
+// claudeHistoryDirs hold conversation history and session state; claudeAssetDirs
+// hold the user's own skills, plugins, and commands. Together they are linked
+// into every account folder so `claude --resume` works across accounts.
+var claudeHistoryDirs = []string{
 	"projects", "sessions", "session-env", "file-history", "shell-snapshots", "todos",
 	"paste-cache", "tasks", "plans", "transcripts",
+}
+
+var claudeAssetDirs = []string{
 	"skills", "plugins", "agents", "commands", "output-styles", "hooks",
 }
+
+var claudeSharedDirs = slices.Concat(claudeHistoryDirs, claudeAssetDirs)
 
 // claudeSettingsDropped are settings.json keys that pick a login or a key, so an
 // account's copy of the user's settings never carries them.
@@ -58,6 +62,7 @@ type Claude struct {
 }
 
 var _ ports.AgentAccountProviderCLI = (*Claude)(nil)
+var _ ports.AgentAccountHistoryIsolator = (*Claude)(nil)
 
 // Provider names Claude.
 func (*Claude) Provider() domain.AgentAccountProvider { return domain.AgentAccountProviderClaude }
@@ -78,6 +83,27 @@ func (*Claude) LaunchEnv(home string) map[string]string {
 		return nil
 	}
 	env := map[string]string{"CLAUDE_CONFIG_DIR": home, "CLAUDE_SECURESTORAGE_CONFIG_DIR": home}
+	neutralize(env, claudeCredentialEnv...)
+	if token, err := readSetupToken(home); err == nil {
+		env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+	}
+	return env
+}
+
+func isolatedHome(home, historyRoot string) string {
+	return filepath.Join(filepath.Clean(historyRoot), "accounts", filepath.Base(filepath.Clean(home)))
+}
+
+// IsolatedLaunchEnv points CLAUDE_CONFIG_DIR at a sibling folder under
+// historyRoot while keeping CLAUDE_SECURESTORAGE_CONFIG_DIR on home verbatim.
+func (c *Claude) IsolatedLaunchEnv(home, historyRoot string) map[string]string {
+	if home == "" || strings.TrimSpace(historyRoot) == "" {
+		return c.LaunchEnv(home)
+	}
+	env := map[string]string{
+		"CLAUDE_CONFIG_DIR":               isolatedHome(home, historyRoot),
+		"CLAUDE_SECURESTORAGE_CONFIG_DIR": home,
+	}
 	neutralize(env, claudeCredentialEnv...)
 	if token, err := readSetupToken(home); err == nil {
 		env["CLAUDE_CODE_OAUTH_TOKEN"] = token
@@ -463,6 +489,48 @@ func (c *Claude) Prepare(home string) error {
 	return errors.Join(errs...)
 }
 
+// PrepareIsolated links history entries to historyRoot and user assets/config
+// to DeviceHome inside a sibling folder so existing account links stay intact.
+func (c *Claude) PrepareIsolated(home, historyRoot string) error {
+	if home == "" || strings.TrimSpace(historyRoot) == "" {
+		return c.Prepare(home)
+	}
+	historyRoot = filepath.Clean(historyRoot)
+	iso := isolatedHome(home, historyRoot)
+	if err := os.MkdirAll(historyRoot, 0o700); err != nil {
+		return errors.Errorf("%w: create history root: %w", ports.ErrAgentAccountUnshared, err)
+	}
+	if err := os.MkdirAll(iso, 0o700); err != nil {
+		return err
+	}
+	keepHistory := map[string]bool{"history.jsonl": true}
+	for _, dir := range claudeHistoryDirs {
+		keepHistory[dir] = true
+	}
+	keepAssets := map[string]bool{}
+	for _, dir := range claudeAssetDirs {
+		keepAssets[dir] = true
+	}
+	pruneDangling(iso, historyRoot, keepHistory)
+	pruneDangling(iso, c.DeviceHome, keepAssets)
+	var errs []error
+	for _, dir := range claudeHistoryDirs {
+		errs = append(errs, linkShared(iso, historyRoot, dir, false, false))
+	}
+	errs = append(errs, linkShared(iso, historyRoot, "history.jsonl", true, false))
+	for _, dir := range claudeAssetDirs {
+		errs = append(errs, linkShared(iso, c.DeviceHome, dir, false, false))
+	}
+	if matches, err := filepath.Glob(filepath.Join(c.DeviceHome, "*.md")); err == nil {
+		for _, match := range matches {
+			errs = append(errs, linkShared(iso, c.DeviceHome, filepath.Base(match), true, false))
+		}
+	}
+	l := readLedger(iso)
+	errs = append(errs, c.shareSettings(iso, l), c.shareGlobalConfigFrom(iso, home, l), l.save())
+	return errors.Join(errs...)
+}
+
 // shareSettings shares the user's settings.json into home, key by key and
 // env entry by env entry, without the keys that would pick another login.
 func (c *Claude) shareSettings(home string, l *ledger) error {
@@ -517,6 +585,10 @@ var claudeConfigMu sync.Mutex
 // home's .claude.json, the file that also holds the account's own sign-in, so
 // no other key is touched.
 func (c *Claude) shareGlobalConfig(home string, l *ledger) error {
+	return c.shareGlobalConfigFrom(home, "", l)
+}
+
+func (c *Claude) shareGlobalConfigFrom(home, accountHome string, l *ledger) error {
 	claudeConfigMu.Lock()
 	defer claudeConfigMu.Unlock()
 	path := filepath.Join(home, ".claude.json")
@@ -536,6 +608,17 @@ func (c *Claude) shareGlobalConfig(home string, l *ledger) error {
 			}
 		}
 		changed = shareKeys(account, source, l.keys(".claude.json", account, source), map[string]bool{"mcpServers": true})
+	}
+	if accountHome != "" {
+		if origin, err := readObject(filepath.Join(accountHome, ".claude.json")); err == nil {
+			for _, key := range []string{"oauthAccount", "customApiKeyResponses"} {
+				if _, exists := account[key]; !exists {
+					if value, ok := origin[key]; ok {
+						account[key], changed = value, true
+					}
+				}
+			}
+		}
 	}
 	if _, ok := account["hasCompletedOnboarding"]; !ok {
 		account["hasCompletedOnboarding"], changed = json.RawMessage("true"), true

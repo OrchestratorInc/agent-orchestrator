@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -937,5 +938,75 @@ func TestAccountTransitionKeepsTheStepLimitForTerminalStarts(t *testing.T) {
 		if budget > interfaceTransitionStepLimit {
 			t.Fatalf("terminal start %d had %s, want at most %s", i, budget.Round(time.Second), interfaceTransitionStepLimit)
 		}
+	}
+}
+
+type fakeHistoryAccounts struct {
+	*transitionAccounts
+	prepared map[domain.SessionID]string
+}
+
+func (a *fakeHistoryAccounts) IsSavedClaudeAccount(_ context.Context, id domain.SessionID) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.homes[a.bound[id]] != "", nil
+}
+
+func (a *fakeHistoryAccounts) PrepareClaudeHistory(_ context.Context, id domain.SessionID, dir string) error {
+	a.prepared[id] = dir
+	return nil
+}
+
+func (a *fakeHistoryAccounts) SessionLaunchEnvForHistory(ctx context.Context, id domain.SessionID, h domain.AgentHarness, _ string) (map[string]string, error) {
+	return a.SessionLaunchEnv(ctx, id, h)
+}
+
+func (a *fakeHistoryAccounts) SessionLaunchEnvWithForHistory(ctx context.Context, id domain.SessionID, h domain.AgentHarness, accountID, _ string) (map[string]string, error) {
+	return a.SessionLaunchEnvWith(ctx, id, h, accountID)
+}
+
+func TestAssignClaudeHistoryDirAndRefuseDeviceMove(t *testing.T) {
+	manager, store, _, _, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	ctx := context.Background()
+	historyRoot := filepath.Join(t.TempDir(), "claude-history")
+	base := manager.agentAccounts.(*transitionAccounts)
+	accounts := &fakeHistoryAccounts{transitionAccounts: base, prepared: map[domain.SessionID]string{}}
+	manager.agentAccounts = accounts
+	manager.SetClaudeHistory(historyRoot, func(context.Context) bool { return true })
+
+	deviceRec := domain.SessionRecord{ID: "dev-1", Harness: domain.HarnessClaudeCode}
+	base.bound["dev-1"] = "device-claude"
+	if err := manager.assignClaudeHistoryDir(ctx, &deviceRec, ""); err != nil || deviceRec.Metadata.ClaudeHistoryDir != "" {
+		t.Fatalf("device login isolated: dir=%q err=%v", deviceRec.Metadata.ClaudeHistoryDir, err)
+	}
+
+	importedRec := domain.SessionRecord{ID: "imp-1", Harness: domain.HarnessClaudeCode, Metadata: domain.SessionMetadata{ImportSource: &domain.SessionImportSource{}}}
+	base.bound["imp-1"] = "acct-b"
+	if err := manager.assignClaudeHistoryDir(ctx, &importedRec, ""); err != nil || importedRec.Metadata.ClaudeHistoryDir != "" {
+		t.Fatalf("imported chat isolated: dir=%q err=%v", importedRec.Metadata.ClaudeHistoryDir, err)
+	}
+
+	savedRec := domain.SessionRecord{ID: "saved-1", Harness: domain.HarnessClaudeCode}
+	base.bound["saved-1"] = "acct-b"
+	if err := manager.assignClaudeHistoryDir(ctx, &savedRec, ""); err != nil || savedRec.Metadata.ClaudeHistoryDir != historyRoot || accounts.prepared["saved-1"] != historyRoot {
+		t.Fatalf("saved account not isolated: dir=%q prepared=%q err=%v", savedRec.Metadata.ClaudeHistoryDir, accounts.prepared["saved-1"], err)
+	}
+
+	savedRec.ProjectID = "proj-1"
+	savedRec.Metadata.WorkspacePath = t.TempDir()
+	savedRec.Mode = domain.SessionModeChat
+	created, err := store.CreateSession(ctx, savedRec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.SetClaudeHistory(historyRoot, func(context.Context) bool { return false })
+	forkRec := domain.SessionRecord{ID: "fork-1", Harness: domain.HarnessClaudeCode}
+	if err := manager.assignClaudeHistoryDir(ctx, &forkRec, created.ID); err != nil || forkRec.Metadata.ClaudeHistoryDir != historyRoot {
+		t.Fatalf("fork did not inherit history dir: dir=%q err=%v", forkRec.Metadata.ClaudeHistoryDir, err)
+	}
+
+	err = manager.preflightAccountTarget(ctx, created, domain.SessionInterfaceTransition{TargetAccountID: "device-claude"})
+	if !errors.Is(err, ErrNativeConversationMissing) {
+		t.Fatalf("move isolated session to device account err = %v, want ErrNativeConversationMissing", err)
 	}
 }

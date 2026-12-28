@@ -603,7 +603,13 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// Also per session, so a choice made after the adapter started still applies.
 	// Remote Control stays off in AO chats: the flag settings layer outranks the
 	// user's settings and /config, so claude-agent-acp never starts it on a wake.
-	options := map[string]any{"settings": map[string]any{"remoteControlAtStartup": false}}
+	sessionSettings := map[string]any{"remoteControlAtStartup": false}
+	if !cfg.DisableTools {
+		if dir := strings.TrimSpace(cfg.Env[claudecode.AutoMemoryDirEnv]); dir != "" {
+			sessionSettings["autoMemoryDirectory"] = dir
+		}
+	}
+	options := map[string]any{"settings": sessionSettings}
 	if cfg.PromptSuggestions && !cfg.DisableTools {
 		// Claude Code writes the suggestion after each turn but the first, on the turn's prompt cache;
 		// the adapter drops it unless it is forwarded raw.

@@ -2003,3 +2003,58 @@ func TestClaudeInChromeArgsCacheInvalidatesOnFileEdit(t *testing.T) {
 		t.Fatalf("after remove: got %#v, want nil", got)
 	}
 }
+
+func TestResolveAutoMemoryDirRespectsUserSettings(t *testing.T) {
+	base := t.TempDir()
+	device := filepath.Join(base, "claude-device")
+	cfg := filepath.Join(base, "claude-iso")
+	proj := filepath.Join(base, "repo")
+	ws := filepath.Join(base, "worktree")
+	for _, d := range []string{device, cfg, proj, ws} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := filepath.Join(device, "projects", claudeProjectKeyNonAlnum.ReplaceAllString(filepath.Clean(proj), "-"), "memory")
+	if got := ResolveAutoMemoryDir(device, cfg, proj, ws); got != want {
+		t.Fatalf("default auto memory dir = %q, want %q", got, want)
+	}
+	args := claudeLaunchSettingsArgs(domain.AgentLaunchOptions{}, "", map[string]string{AutoMemoryDirEnv: want})
+	if len(args) != 2 || args[0] != "--settings" || !strings.Contains(args[1], `"autoMemoryDirectory"`) {
+		t.Fatalf("claudeLaunchSettingsArgs = %#v, want autoMemoryDirectory setting", args)
+	}
+
+	if err := os.WriteFile(filepath.Join(device, "settings.json"), []byte(`{"autoMemoryDirectory":null}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveAutoMemoryDir(device, cfg, proj, ws); got != want {
+		t.Fatalf("null autoMemoryDirectory suppressed default: got %q, want %q", got, want)
+	}
+
+	for _, settingPath := range []string{
+		filepath.Join(device, "settings.json"),
+		filepath.Join(cfg, "settings.json"),
+		filepath.Join(proj, ".claude", "settings.local.json"),
+		filepath.Join(ws, ".claude", "settings.json"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(settingPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(settingPath, []byte(`{"autoMemoryDirectory":"/custom/mem"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := ResolveAutoMemoryDir(device, cfg, proj, ws); got != "" {
+			t.Fatalf("%s did not suppress override: got %q", settingPath, got)
+		}
+		if err := os.Remove(settingPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(cfg, "settings.json"), []byte(`{invalid`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveAutoMemoryDir(device, cfg, proj, ws); got != "" {
+		t.Fatalf("malformed settings should suppress override, got %q", got)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -89,18 +90,20 @@ type Launcher interface {
 
 // LaunchSpec is the engine's request to (re)launch a reviewer for one pass.
 type LaunchSpec struct {
-	RunID           string
-	BatchID         string
-	ReviewSessionID string
-	LaunchID        string
-	WorkerID        domain.SessionID
-	ProjectID       domain.ProjectID
-	ProjectEnv      map[string]string
-	ReviewerRules   string
-	Harness         domain.ReviewerHarness
-	AgentConfig     domain.AgentConfig
-	WorkspacePath   string
-	AgentSessionID  string
+	RunID            string
+	BatchID          string
+	ReviewSessionID  string
+	LaunchID         string
+	WorkerID         domain.SessionID
+	ProjectID        domain.ProjectID
+	ProjectEnv       map[string]string
+	ProjectPath      string
+	ClaudeHistoryDir string
+	ReviewerRules    string
+	Harness          domain.ReviewerHarness
+	AgentConfig      domain.AgentConfig
+	WorkspacePath    string
+	AgentSessionID   string
 	// ProviderConversationID is the typed Chat driver's stable conversation id.
 	// Terminal reviewers continue to use AgentSessionID.
 	ProviderConversationID string
@@ -211,6 +214,10 @@ type agentLauncher struct {
 // change the worker session's account.
 type ReviewerAccountEnv interface {
 	ReviewerLaunchEnv(context.Context, domain.SessionID, domain.AgentHarness) (map[string]string, error)
+}
+
+type historyAwareReviewerAccountEnv interface {
+	ReviewerLaunchEnvForHistory(context.Context, domain.SessionID, domain.AgentHarness, string) (map[string]string, error)
 }
 
 // deliveryFailureReporter lets the engine fail the runs whose task a
@@ -1300,9 +1307,32 @@ func (l *agentLauncher) workerAccountEnv(ctx context.Context, spec LaunchSpec) (
 	if l.accountEnv == nil || spec.WorkerID == "" {
 		return nil, nil
 	}
-	env, err := l.accountEnv.ReviewerLaunchEnv(ctx, spec.WorkerID, domain.AgentHarness(spec.Harness))
+	var (
+		env map[string]string
+		err error
+	)
+	if spec.ClaudeHistoryDir != "" && spec.Harness == domain.ReviewerClaudeCode {
+		if ha, ok := l.accountEnv.(historyAwareReviewerAccountEnv); ok {
+			env, err = ha.ReviewerLaunchEnvForHistory(ctx, spec.WorkerID, domain.AgentHarness(spec.Harness), spec.ClaudeHistoryDir)
+		} else {
+			env, err = l.accountEnv.ReviewerLaunchEnv(ctx, spec.WorkerID, domain.AgentHarness(spec.Harness))
+		}
+	} else {
+		env, err = l.accountEnv.ReviewerLaunchEnv(ctx, spec.WorkerID, domain.AgentHarness(spec.Harness))
+	}
 	if err != nil {
 		return nil, errors.Errorf("read worker account for %s reviewer: %w", spec.Harness, err)
+	}
+	if spec.ClaudeHistoryDir != "" && spec.Harness == domain.ReviewerClaudeCode && strings.TrimSpace(env["CLAUDE_CONFIG_DIR"]) != "" {
+		deviceHome := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+		if deviceHome == "" {
+			if home, homeErr := os.UserHomeDir(); homeErr == nil && home != "" {
+				deviceHome = filepath.Join(home, ".claude")
+			}
+		}
+		if dir := claudecodeagent.ResolveAutoMemoryDir(deviceHome, env["CLAUDE_CONFIG_DIR"], spec.ProjectPath, spec.WorkspacePath); dir != "" {
+			env[claudecodeagent.AutoMemoryDirEnv] = dir
+		}
 	}
 	return env, nil
 }

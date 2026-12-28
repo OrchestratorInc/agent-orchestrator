@@ -162,6 +162,9 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		if err := m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID); err != nil {
 			return rollback(ErrSpawnAgentAccount, err)
 		}
+		if err := m.assignClaudeHistoryDir(ctx, &rec, ""); err != nil {
+			return rollback(ErrSpawnAgentAccount, err)
+		}
 	}
 	systemPrompt, err := m.subagentSystemPrompt(ctx, project, cfg.ProjectID, id, cfg.IsolateSubagent)
 	if err != nil {

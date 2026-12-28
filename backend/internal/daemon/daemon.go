@@ -1053,6 +1053,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return claudecodeagent.ClaudeInChromeEnabled(env, workDir)
 	}
 	sessMgr.SetClaudeInChrome(settingsSvc.ClaudeInChromeMode, claudeInChromeEnabled)
+	claudeHistoryRoot := filepath.Join(cfg.StateDir, "claude-history")
+	sessMgr.SetClaudeHistory(claudeHistoryRoot, settingsSvc.IsolateClaudeHistoryEnabled)
 	chromeStatus := claudeInChromeStatus{
 		mode: settingsSvc.ClaudeInChromeMode, enabled: claudeInChromeEnabled,
 		progress: sessMgr.ClaudeInChromeProgress, projects: store.ListProjects, signIn: claudeSignIn,
@@ -1414,6 +1416,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if roots, rootsErr := usagesvc.DefaultSourceRoots(ctx, cfg.DataDir); rootsErr != nil {
 		log.Warn("usage collection disabled", "err", rootsErr)
 	} else {
+		roots.ExtraClaudeProjects = append(roots.ExtraClaudeProjects, filepath.Join(claudeHistoryRoot, "projects"))
 		usageCollector = usagesvc.NewCollector(store, roots, func(reconcile bool) {
 			if usagePipeline == nil {
 				return
@@ -2514,7 +2517,7 @@ func invalidateHarnessBinary(readiness ports.AgentReadinessProvider, harness str
 }
 
 func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
-	return []string{
+	out := []string{
 		roots.ClaudeProjects,
 		roots.CodexSessions,
 		roots.CodexArchived,
@@ -2533,6 +2536,7 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 		roots.AgyCLIConversations,
 		roots.AgyACPConversations,
 	}
+	return append(out, roots.ExtraClaudeProjects...)
 }
 
 // newDaemonLogger returns the daemon's slog logger. It writes to stderr so

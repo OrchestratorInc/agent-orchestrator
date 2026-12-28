@@ -456,3 +456,46 @@ func TestClaudeChecksLeaveAnExpiredRenewableLoginAlone(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudePrepareIsolatedSplitsHistoryAndKeepsOriginalAccountIntact(t *testing.T) {
+	device, home, historyRoot := t.TempDir(), filepath.Join(t.TempDir(), "acct-1"), filepath.Join(t.TempDir(), "claude-history")
+	write(t, filepath.Join(device, "projects", "-repo", "legacy.jsonl"), "{}\n")
+	write(t, filepath.Join(device, "skills", "mine", "SKILL.md"), "skill\n")
+	write(t, filepath.Join(device, "CLAUDE.md"), "rules\n")
+	write(t, filepath.Join(device, "settings.json"), `{"model":"opus","apiKeyHelper":"x"}`)
+	config := filepath.Join(t.TempDir(), ".claude.json")
+	write(t, config, `{"mcpServers":{"m":{"command":"x"}},"theme":"light"}`)
+	write(t, filepath.Join(home, ".credentials.json"), `{"secret":true}`)
+	write(t, filepath.Join(home, ".claude.json"), `{"oauthAccount":{"emailAddress":"saved@example.com"},"customApiKeyResponses":{"approved":["k1"]}}`)
+
+	c := &Claude{DeviceHome: device, DeviceConfig: config}
+	if err := c.Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PrepareIsolated(home, historyRoot); err != nil {
+		t.Fatal(err)
+	}
+	iso := isolatedHome(home, historyRoot)
+	linksTo(t, filepath.Join(home, "projects"), filepath.Join(device, "projects"))
+	linksTo(t, filepath.Join(iso, "projects"), filepath.Join(historyRoot, "projects"))
+	linksTo(t, filepath.Join(iso, "history.jsonl"), filepath.Join(historyRoot, "history.jsonl"))
+	linksTo(t, filepath.Join(iso, "skills"), filepath.Join(device, "skills"))
+	linksTo(t, filepath.Join(iso, "CLAUDE.md"), filepath.Join(device, "CLAUDE.md"))
+	absent(t, filepath.Join(iso, ".credentials.json"))
+
+	var global map[string]any
+	data, err := os.ReadFile(filepath.Join(iso, ".claude.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &global); err != nil {
+		t.Fatal(err)
+	}
+	if global["oauthAccount"] == nil || global["customApiKeyResponses"] == nil || global["mcpServers"] == nil {
+		t.Fatalf("isolated global config = %s", data)
+	}
+	env := c.IsolatedLaunchEnv(home, historyRoot)
+	if env["CLAUDE_CONFIG_DIR"] != iso || env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] != home {
+		t.Fatalf("IsolatedLaunchEnv = %v, want config=%q secure=%q", env, iso, home)
+	}
+}

@@ -493,7 +493,8 @@ func (s *Service) recordMissingTranscript(ctx context.Context, sourceKey string,
 func (s *Service) transcriptRootsFor(harness domain.AgentHarness) []string {
 	switch harness {
 	case domain.HarnessClaudeCode:
-		return []string{s.roots.ClaudeProjects}
+		roots := []string{s.roots.ClaudeProjects}
+		return append(roots, s.roots.ExtraClaudeProjects...)
 	case domain.HarnessCodex:
 		return []string{s.roots.CodexSessions, s.roots.CodexArchived}
 	default:
@@ -579,24 +580,30 @@ func (s *Service) recordedTranscript(target domain.SessionSearchTarget) (string,
 // Claude names the project key from the workspace path, so the session's own
 // workspace narrows the search before any glob runs.
 func (s *Service) locateClaudeTranscript(nativeID, workspacePath string) (string, error) {
-	root := strings.TrimSpace(s.roots.ClaudeProjects)
-	if root == "" || nativeID == "" {
+	if nativeID == "" {
 		return "", nil
 	}
-	candidates := make([]string, 0, 2)
-	if workspacePath != "" {
-		key := claudeProjectKey(workspacePath)
-		candidates = append(candidates, filepath.Join(root, key, nativeID+".jsonl"))
-	}
-	matches, err := filepath.Glob(filepath.Join(root, "*", nativeID+".jsonl"))
-	if err != nil {
-		return "", err
-	}
-	candidates = append(candidates, matches...)
-	for _, candidate := range candidates {
-		if safe, ok := withinRoot(root, candidate); ok {
-			if info, statErr := os.Stat(safe); statErr == nil && info.Mode().IsRegular() {
-				return safe, nil
+	roots := append([]string{s.roots.ClaudeProjects}, s.roots.ExtraClaudeProjects...)
+	for _, rawRoot := range roots {
+		root := strings.TrimSpace(rawRoot)
+		if root == "" {
+			continue
+		}
+		candidates := make([]string, 0, 2)
+		if workspacePath != "" {
+			key := claudeProjectKey(workspacePath)
+			candidates = append(candidates, filepath.Join(root, key, nativeID+".jsonl"))
+		}
+		matches, err := filepath.Glob(filepath.Join(root, "*", nativeID+".jsonl"))
+		if err != nil {
+			return "", err
+		}
+		candidates = append(candidates, matches...)
+		for _, candidate := range candidates {
+			if safe, ok := withinRoot(root, candidate); ok {
+				if info, statErr := os.Stat(safe); statErr == nil && info.Mode().IsRegular() {
+					return safe, nil
+				}
 			}
 		}
 	}

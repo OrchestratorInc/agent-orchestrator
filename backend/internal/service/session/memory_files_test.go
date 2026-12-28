@@ -207,3 +207,37 @@ func TestResolveWorkspacePathRejectsSymlinkedMemoryRoot(t *testing.T) {
 	_, err = svc.GetMemoryFile(context.Background(), "ao-1", "secret.md", "")
 	assertAPIErrorCode(t, err, "MEMORY_FILE_NOT_FOUND")
 }
+
+func TestResolveWorkspacePathAcceptsSessionClaudeHistoryDir(t *testing.T) {
+	base := t.TempDir()
+	projectRepo := filepath.Join(base, "repo")
+	workspace := filepath.Join(base, "worktrees", "s")
+	deviceConfig := filepath.Join(base, "claude-device")
+	isolatedConfig := filepath.Join(base, "claude-history")
+	isoMemory := filepath.Join(isolatedConfig, "projects", claudeProjectKey(projectRepo), "memory")
+	for _, dir := range []string{projectRepo, workspace, deviceConfig, isoMemory} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note := filepath.Join(isoMemory, "isolated-note.md")
+	if err := os.WriteFile(note, []byte("from isolated history\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", deviceConfig)
+	st := newFakeStore()
+	st.projects["proj-1"] = domain.ProjectRecord{ID: "proj-1", Path: projectRepo}
+	st.sessions["ao-1"] = domain.SessionRecord{
+		ID:        "ao-1",
+		ProjectID: "proj-1",
+		Metadata:  domain.SessionMetadata{WorkspacePath: workspace, ClaudeHistoryDir: isolatedConfig},
+	}
+	svc := &Service{store: st}
+	got, err := svc.ResolveWorkspacePath(context.Background(), "ao-1", note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != WorkspacePathKindMemory || got.Path != "isolated-note.md" {
+		t.Fatalf("ResolveWorkspacePath(isolated note) = {%s %q}, want {memory isolated-note.md}", got.Kind, got.Path)
+	}
+}

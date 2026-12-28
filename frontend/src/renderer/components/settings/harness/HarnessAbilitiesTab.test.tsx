@@ -15,11 +15,12 @@ vi.mock("../../../lib/api-client", () => ({
 
 vi.mock("../../../lib/bridge", () => ({ aoBridge: { app: bridgeMocks } }));
 
-const settingsMocks = vi.hoisted(() => ({ update: vi.fn(), updateHarness: vi.fn(async () => undefined), harnessDefaults: {} as Record<string, unknown> }));
+const settingsMocks = vi.hoisted(() => ({ update: vi.fn(), updateHarness: vi.fn(async () => undefined), updateIsolateHistory: vi.fn(), harnessDefaults: {} as Record<string, unknown>, isolateClaudeHistory: undefined as boolean | undefined }));
 
 vi.mock("../../../hooks/useSettings", () => ({
-	useSettings: () => ({ settings: { harnessDefaults: settingsMocks.harnessDefaults } }),
+	useSettings: () => ({ settings: { harnessDefaults: settingsMocks.harnessDefaults, isolateClaudeHistory: settingsMocks.isolateClaudeHistory } }),
 	useUpdateHarnessDefault: () => ({ update: settingsMocks.updateHarness, saving: false, error: undefined }),
+	useUpdateIsolateClaudeHistory: () => ({ update: settingsMocks.updateIsolateHistory, saving: false, error: undefined }),
 	useUpdateClaudeInChrome: () => ({ update: settingsMocks.update, saving: false, error: undefined }),
 }));
 
@@ -55,7 +56,9 @@ beforeEach(() => {
 	bridgeMocks.openExternal.mockReset();
 	settingsMocks.update.mockReset();
 	settingsMocks.updateHarness.mockClear();
+	settingsMocks.updateIsolateHistory.mockReset();
 	settingsMocks.harnessDefaults = {};
+	settingsMocks.isolateClaudeHistory = undefined;
 	useUiStore.setState({ settingsModal: null });
 });
 

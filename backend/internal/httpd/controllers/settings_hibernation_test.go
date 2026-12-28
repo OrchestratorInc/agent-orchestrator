@@ -419,3 +419,32 @@ func TestSettingsCommitAttributionRequiresBoolean(t *testing.T) {
 		t.Fatalf("status=%d response=%+v err=%v", w.Code, got, err)
 	}
 }
+
+type isolateClaudeHistorySettingsService struct {
+	hibernationSettingsService
+	isolated bool
+}
+
+func (s *isolateClaudeHistorySettingsService) SetIsolateClaudeHistory(_ context.Context, enabled bool) (settingssvc.Snapshot, error) {
+	s.isolated = enabled
+	s.calls++
+	return settingssvc.Snapshot{IsolateClaudeHistory: enabled}, nil
+}
+
+func TestSettingsIsolateClaudeHistoryRequiresBoolean(t *testing.T) {
+	svc := &isolateClaudeHistorySettingsService{}
+	c := &SettingsController{Svc: svc}
+	for _, body := range []string{`{}`, `{"enabled":null}`, `{"enabled":"true"}`} {
+		w := httptest.NewRecorder()
+		c.setIsolateClaudeHistory(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/isolate-claude-history", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest || svc.calls != 0 {
+			t.Fatalf("body=%s status=%d calls=%d", body, w.Code, svc.calls)
+		}
+	}
+	w := httptest.NewRecorder()
+	c.setIsolateClaudeHistory(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/isolate-claude-history", strings.NewReader(`{"enabled":true}`)))
+	var got SettingsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || !got.IsolateClaudeHistory || !svc.isolated {
+		t.Fatalf("status=%d response=%+v err=%v", w.Code, got, err)
+	}
+}

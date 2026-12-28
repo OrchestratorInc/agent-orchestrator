@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
@@ -71,13 +72,18 @@ func sessionSearchRoots(stateDir string) (sessionsearch.TranscriptRoots, error) 
 	if err != nil {
 		return sessionsearch.TranscriptRoots{}, err
 	}
+	var extraClaude []string
+	if strings.TrimSpace(stateDir) != "" {
+		extraClaude = []string{filepath.Join(stateDir, "claude-history", "projects")}
+	}
 	return sessionsearch.TranscriptRoots{
-		ClaudeProjects: filepath.Join(claudeHome, "projects"),
-		CodexSessions:  filepath.Join(codexHome, "sessions"),
-		CodexArchived:  filepath.Join(codexHome, "archived_sessions"),
-		OpenCodeData:   dataHome,
-		OpenCodeV2Data: filepath.Join(dataHome, "opencode-v2-home"),
-		AOStateDir:     stateDir,
+		ClaudeProjects:      filepath.Join(claudeHome, "projects"),
+		ExtraClaudeProjects: extraClaude,
+		CodexSessions:       filepath.Join(codexHome, "sessions"),
+		CodexArchived:       filepath.Join(codexHome, "archived_sessions"),
+		OpenCodeData:        dataHome,
+		OpenCodeV2Data:      filepath.Join(dataHome, "opencode-v2-home"),
+		AOStateDir:          stateDir,
 	}, nil
 }
 

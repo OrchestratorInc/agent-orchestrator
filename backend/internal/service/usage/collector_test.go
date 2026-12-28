@@ -2609,3 +2609,34 @@ func TestCollectorRecordChatRoutePersistsProviderHintWithoutHooks(t *testing.T) 
 		t.Fatalf("sources = %d, want 1 discovered transcript without hooks", len(sources))
 	}
 }
+
+func TestCollectorDiscoversExtraClaudeProjectsRoot(t *testing.T) {
+	ctx := context.Background()
+	store := collectorTestStore(t)
+	defaultRoot := filepath.Join(t.TempDir(), "default-projects")
+	extraRoot := filepath.Join(t.TempDir(), "isolated-projects")
+	workspace := t.TempDir()
+	const nativeID = "native-iso-usage"
+	session := collectorTestSession(t, store, domain.HarnessClaudeCode, nativeID, false)
+	session.Metadata.WorkspacePath = workspace
+	mustNoError(t, store.UpdateSession(ctx, session))
+
+	resolvedWorkspace := canonicalUsagePath(t, workspace)
+	transcriptPath := filepath.Join(extraRoot, claudeProjectDirName(resolvedWorkspace), nativeID+".jsonl")
+	writeUsageFixture(t, transcriptPath,
+		`{"type":"assistant","timestamp":"2026-12-18T12:00:00Z","uuid":"u1","requestId":"req-1","message":{"id":"msg-1","model":"claude-sonnet-4-5","usage":{"input_tokens":10,"output_tokens":5}}}`+"\n")
+
+	collector := NewCollector(store, SourceRoots{
+		ClaudeProjects:      defaultRoot,
+		ExtraClaudeProjects: []string{extraRoot},
+	}, nil)
+	got, err := collector.discoverPath(ctx, domain.HarnessClaudeCode, nativeID, session.ID, workspace, true)
+	mustNoError(t, err)
+	if got != transcriptPath {
+		t.Fatalf("discoverPath = %q, want %q", got, transcriptPath)
+	}
+	roots := collector.allowedRoots(domain.HarnessClaudeCode)
+	if len(roots) != 2 || roots[0] != defaultRoot || roots[1] != extraRoot {
+		t.Fatalf("allowedRoots = %#v, want [%q %q]", roots, defaultRoot, extraRoot)
+	}
+}

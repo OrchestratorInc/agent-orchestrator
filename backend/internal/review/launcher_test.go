@@ -163,10 +163,11 @@ func TestLauncherSpawnWithholdsKeysTheReviewerHarnessNeverReceives(t *testing.T)
 }
 
 type fakeReviewerAccounts struct {
-	accountID  string
-	env        map[string]string
-	gotSession domain.SessionID
-	gotHarness domain.AgentHarness
+	accountID     string
+	env           map[string]string
+	gotSession    domain.SessionID
+	gotHarness    domain.AgentHarness
+	gotHistoryDir string
 }
 
 func (f *fakeReviewerAccounts) ReviewerLaunchEnv(_ context.Context, id domain.SessionID, h domain.AgentHarness) (map[string]string, error) {
@@ -175,6 +176,47 @@ func (f *fakeReviewerAccounts) ReviewerLaunchEnv(_ context.Context, id domain.Se
 		return nil, nil
 	}
 	return f.env, nil
+}
+
+func (f *fakeReviewerAccounts) ReviewerLaunchEnvForHistory(_ context.Context, id domain.SessionID, h domain.AgentHarness, historyDir string) (map[string]string, error) {
+	f.gotSession, f.gotHarness, f.gotHistoryDir = id, h, historyDir
+	if f.accountID == "" {
+		return nil, nil
+	}
+	out := make(map[string]string, len(f.env))
+	for k, v := range f.env {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func TestLauncherSpawnUsesHistoryAwareAccountEnvAndAutoMemoryDir(t *testing.T) {
+	deviceHome := t.TempDir()
+	projectPath := filepath.Join(t.TempDir(), "repo")
+	historyDir := filepath.Join(t.TempDir(), "claude-history")
+	isoHome := filepath.Join(historyDir, "accounts", "acct-1")
+	t.Setenv("CLAUDE_CONFIG_DIR", deviceHome)
+	reviewer := &fakeReviewer{}
+	rt := &fakeRuntime{}
+	accounts := &fakeReviewerAccounts{accountID: "acct-1", env: map[string]string{"CLAUDE_CONFIG_DIR": isoHome, "CLAUDE_SECURESTORAGE_CONFIG_DIR": "/accounts/acct-1"}}
+	l := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, t.TempDir(), WithAccountEnv(accounts))
+
+	spec := launchSpec()
+	spec.Harness = domain.ReviewerClaudeCode
+	spec.ProjectPath = projectPath
+	spec.ClaudeHistoryDir = historyDir
+	if _, err := l.Spawn(context.Background(), spec); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	if accounts.gotHistoryDir != historyDir {
+		t.Fatalf("historyDir = %q, want %q", accounts.gotHistoryDir, historyDir)
+	}
+	if rt.createCfg.Env["CLAUDE_CONFIG_DIR"] != isoHome {
+		t.Fatalf("CLAUDE_CONFIG_DIR = %q, want %q", rt.createCfg.Env["CLAUDE_CONFIG_DIR"], isoHome)
+	}
+	if got := rt.createCfg.Env["AO_CLAUDE_AUTO_MEMORY_DIR"]; !strings.HasPrefix(got, filepath.Join(deviceHome, "projects")) {
+		t.Fatalf("AO_CLAUDE_AUTO_MEMORY_DIR = %q, want path under %q", got, filepath.Join(deviceHome, "projects"))
+	}
 }
 
 // #11139: a native review must run under the worker session's saved account,

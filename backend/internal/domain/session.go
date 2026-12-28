@@ -403,6 +403,9 @@ type SessionMetadata struct {
 	// active native agent session when its provider exposes one. Retained
 	// provider-specific paths also live on AgentNativeSession records.
 	NativeTranscriptPath string `json:"nativeTranscriptPath,omitempty"`
+	// ClaudeHistoryDir pins the isolated Claude history root chosen at creation
+	// time; empty keeps the session on ~/.claude.
+	ClaudeHistoryDir string `json:"-"`
 	// ClaudeActivityFacts records parent-turn and subagent hook facts for the
 	// current runtime launch. It is internal native evidence, not display status.
 	ClaudeActivityFacts string `json:"-"`

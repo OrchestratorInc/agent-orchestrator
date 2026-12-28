@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default, isolate_claude_history FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -43,6 +43,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.OrchestratorNeedsYouNotifications,
 		&i.OrchestratorRoutineNotifications,
 		&i.StandaloneDefault,
+		&i.IsolateClaudeHistory,
 	)
 	return i, err
 }
@@ -188,6 +189,20 @@ type SetHarnessDefaultParams struct {
 
 func (q *Queries) SetHarnessDefault(ctx context.Context, arg SetHarnessDefaultParams) error {
 	_, err := q.db.ExecContext(ctx, setHarnessDefault, arg.HarnessPath, arg.Config, arg.UpdatedAt)
+	return err
+}
+
+const setIsolateClaudeHistory = `-- name: SetIsolateClaudeHistory :exec
+UPDATE app_settings SET isolate_claude_history = ?, updated_at = ? WHERE id = 1
+`
+
+type SetIsolateClaudeHistoryParams struct {
+	IsolateClaudeHistory bool
+	UpdatedAt            time.Time
+}
+
+func (q *Queries) SetIsolateClaudeHistory(ctx context.Context, arg SetIsolateClaudeHistoryParams) error {
+	_, err := q.db.ExecContext(ctx, setIsolateClaudeHistory, arg.IsolateClaudeHistory, arg.UpdatedAt)
 	return err
 }
 

@@ -681,7 +681,11 @@ type Manager struct {
 	canvas   func(context.Context) bool
 	// claudeInChrome applies the app's Claude in Chrome choice; see
 	// claude_in_chrome.go.
-	claudeInChrome claudeInChromeState
+	claudeInChrome  claudeInChromeState
+	claudeHistoryMu sync.Mutex
+	// claudeHistoryRoot is the isolated root for new saved-account Claude sessions.
+	claudeHistoryRoot    string
+	isolateClaudeHistory func(context.Context) bool
 	// skillSharing reports the skill sharing setting; nil is off.
 	skillSharingMu sync.Mutex
 	skillSharing   func(context.Context) bool
@@ -1885,6 +1889,20 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			err = m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID)
 		}
 		if err != nil {
+			if prep != nil {
+				cleanupCtx, cancel := spawnRollbackContext(ctx)
+				m.discardClaimedTaskPreparation(cleanupCtx, prep)
+				cancel()
+			} else {
+				m.rollbackSpawnSeedRow(ctx, id)
+			}
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
+		}
+		var forkSource domain.SessionID
+		if cfg.Fork != nil {
+			forkSource = cfg.Fork.SourceSessionID
+		}
+		if err := m.assignClaudeHistoryDir(ctx, &rec, forkSource); err != nil {
 			if prep != nil {
 				cleanupCtx, cancel := spawnRollbackContext(ctx)
 				m.discardClaimedTaskPreparation(cleanupCtx, prep)
@@ -9137,7 +9155,12 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 	if m.agentBrowserURL != "" {
 		env[EnvAgentBrowserURL] = m.agentBrowserURL
 	}
-	accountErr := m.applyAgentAccountEnv(id, harness, accountID, env, caseInsensitive, projectSets("CODEX_SQLITE_HOME"))
+	historyDir, accountErr := m.applyAgentAccountEnv(id, harness, accountID, env, caseInsensitive, projectSets("CODEX_SQLITE_HOME"))
+	if historyDir != "" && (harness == "" || harness == domain.HarnessClaudeCode) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		m.applyClaudeAutoMemoryEnv(ctx, id, project, historyDir, env)
+		cancel()
+	}
 	// The custom endpoint replaces any stored or account credential. It is
 	// applied as ProjectEnv resolved it, with the project's endpoint values
 	// already folded in and validated, and never looked up again here: the
@@ -9172,17 +9195,24 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 // shown by the session. The SQLite directory can be set by the project. A nonempty
 // accountID replaces the session's binding. An error means the env may lack an
 // account's variables.
-func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.AgentHarness, accountID string, env map[string]string, caseInsensitive, projectSQLiteHome bool) error {
+func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.AgentHarness, accountID string, env map[string]string, caseInsensitive, projectSQLiteHome bool) (string, error) {
 	// A session without an ID is a Chat admission check before the session
 	// exists: resolving an account would bind the provider default to "".
 	if m.agentAccounts == nil || id == "" {
-		return nil
+		return "", nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	historyDir := m.sessionClaudeHistoryDir(ctx, id, harness)
 	var accountEnv map[string]string
 	var err error
-	if accountID != "" {
+	if support, ok := m.agentAccounts.(claudeHistoryAccountSupport); ok && historyDir != "" {
+		if accountID != "" {
+			accountEnv, err = support.SessionLaunchEnvWithForHistory(ctx, id, harness, accountID, historyDir)
+		} else {
+			accountEnv, err = support.SessionLaunchEnvForHistory(ctx, id, harness, historyDir)
+		}
+	} else if accountID != "" {
 		accountEnv, err = m.agentAccounts.SessionLaunchEnvWith(ctx, id, harness, accountID)
 	} else {
 		accountEnv, err = m.agentAccounts.SessionLaunchEnv(ctx, id, harness)
@@ -9193,7 +9223,7 @@ func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.Agent
 		}
 		setProtectedEnv(env, key, value, caseInsensitive)
 	}
-	return err
+	return historyDir, err
 }
 
 func deleteProtectedEnv(env map[string]string, key string, caseInsensitive bool) {

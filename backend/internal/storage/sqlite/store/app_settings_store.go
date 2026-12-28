@@ -54,6 +54,9 @@ type AppSettings struct {
 	AccountHandoff       bool
 	// ArchiveOnMerge archives a worker session once all its pull requests merge.
 	ArchiveOnMerge bool
+	// IsolateClaudeHistory stores new saved-account Claude sessions under AO's
+	// own history folder instead of ~/.claude/projects.
+	IsolateClaudeHistory bool
 	// StandaloneDefault is what a session without a project starts with when
 	// its spawn names no agent or model.
 	StandaloneDefault domain.StandaloneDefault
@@ -94,6 +97,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
 		ArchiveOnMerge:       row.ArchiveOnMerge,
+		IsolateClaudeHistory: row.IsolateClaudeHistory,
 		StandaloneDefault:    standalone,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
@@ -286,6 +290,20 @@ func (s *Store) SetAccountHandoff(ctx context.Context, enabled bool, now time.Ti
 		UpdatedAt:      now,
 	}); err != nil {
 		return errors.Errorf("set account handoff: %w", err)
+	}
+	return nil
+}
+
+// SetIsolateClaudeHistory persists whether new saved-account Claude sessions
+// store history under AO's isolated folder.
+func (s *Store) SetIsolateClaudeHistory(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetIsolateClaudeHistory(ctx, gen.SetIsolateClaudeHistoryParams{
+		IsolateClaudeHistory: enabled,
+		UpdatedAt:            now,
+	}); err != nil {
+		return errors.Errorf("set isolate claude history: %w", err)
 	}
 	return nil
 }

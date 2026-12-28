@@ -388,6 +388,58 @@ func TestReviewRestoreCommandEmitsResumeWithPolicySystemPromptAndTask(t *testing
 	}
 }
 
+func TestReviewCommandAndRestoreForwardAccountEnvAutoMemoryDir(t *testing.T) {
+	home := t.TempDir()
+	binDir := t.TempDir()
+	binaryName := "claude"
+	if runtime.GOOS == "windows" {
+		binaryName = "claude.exe"
+	}
+	if err := os.WriteFile(filepath.Join(binDir, binaryName), []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	memDir := filepath.Join(home, ".claude", "projects", "repo", "memory")
+	persistedID := workeragent.SessionUUID("review-w1")
+	transcript := filepath.Join(home, ".claude", "projects", "workspace", persistedID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(transcript, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	systemPromptFile := filepath.Join(t.TempDir(), "system.md")
+	if err := os.WriteFile(systemPromptFile, []byte("review read-only"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv := ports.ReviewInvocation{
+		ReviewerID:       "review-w1",
+		RunID:            "run-1",
+		AgentSessionID:   persistedID,
+		Prompt:           "read task",
+		SystemPromptFile: systemPromptFile,
+		AccountEnv: map[string]string{
+			"CLAUDE_CONFIG_DIR":          filepath.Join(home, ".claude"),
+			workeragent.AutoMemoryDirEnv: memDir,
+		},
+	}
+	wantSetting := `"autoMemoryDirectory":"` + strings.ReplaceAll(memDir, `\`, `\\`) + `"`
+	fresh, err := New().ReviewCommand(context.Background(), inv)
+	if err != nil {
+		t.Fatalf("ReviewCommand: %v", err)
+	}
+	if !strings.Contains(strings.Join(fresh.Argv, " "), wantSetting) {
+		t.Fatalf("ReviewCommand argv %#v missing %s", fresh.Argv, wantSetting)
+	}
+	restored, ok, err := New().ReviewRestoreCommand(context.Background(), inv)
+	if err != nil || !ok {
+		t.Fatalf("ReviewRestoreCommand = (ok=%v, err=%v)", ok, err)
+	}
+	if !strings.Contains(strings.Join(restored.Argv, " "), wantSetting) {
+		t.Fatalf("ReviewRestoreCommand argv %#v missing %s", restored.Argv, wantSetting)
+	}
+}
+
 func TestReviewRestoreCommandPropagatesTranscriptProbeError(t *testing.T) {
 	persistedID := workeragent.SessionUUID("review-w1")
 	agent := &captureHistoryAgent{existing: map[string]bool{}, err: os.ErrPermission}

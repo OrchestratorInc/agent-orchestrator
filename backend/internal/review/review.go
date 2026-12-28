@@ -882,6 +882,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		launchSpec := reviewLaunchSpec(worker, harness, config, reviewerRules, launchRun, queue, 0, launchAgentSessionID, launchID)
 		launchSpec.ProjectEnv = projectEnv
+		launchSpec.ProjectPath = e.projectPath(ctx, worker.ProjectID)
 		launchSpec.InterfaceMode = selectedMode
 		launchSpec.DeferInitialMessage = deferInitialMessage
 		if staleLaunchPolicy && !modeChanging && reviewerHandleName(previousHandleID) == reviewerHandleID(workerID) {
@@ -1462,7 +1463,7 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 		return RestoreReviewerResult{}, err
 	}
 	defer releaseHarness()
-	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, WorkspacePath: checkout, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
+	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, ProjectPath: e.projectPath(ctx, worker.ProjectID), ClaudeHistoryDir: worker.Metadata.ClaudeHistoryDir, Harness: review.Harness, WorkspacePath: checkout, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
 	if err != nil {
 		return RestoreReviewerResult{}, errors.Join(errors.Errorf("restore reviewer: %w", err), e.destroyFailedLaunch(ctx, launch.HandleID))
 	}
@@ -1597,6 +1598,8 @@ func (e *Engine) restoreReviewerLocked(
 		WorkerID:               worker.ID,
 		ProjectID:              worker.ProjectID,
 		ProjectEnv:             projectEnv,
+		ProjectPath:            e.projectPath(ctx, worker.ProjectID),
+		ClaudeHistoryDir:       worker.Metadata.ClaudeHistoryDir,
 		Harness:                harness,
 		AgentConfig:            config,
 		WorkspacePath:          checkout,
@@ -1736,22 +1739,23 @@ func reviewLaunchSpec(
 	launchID string,
 ) LaunchSpec {
 	return LaunchSpec{
-		RunID:           run.ID,
-		BatchID:         run.BatchID,
-		ReviewSessionID: run.ReviewID,
-		LaunchID:        launchID,
-		WorkerID:        worker.ID,
-		ProjectID:       worker.ProjectID,
-		ReviewerRules:   reviewerRules,
-		Harness:         harness,
-		AgentConfig:     config,
-		WorkspacePath:   worker.Metadata.WorkspacePath,
-		AgentSessionID:  agentSessionID,
-		PreviousRuns:    nil,
-		PRURL:           run.PRURL,
-		TargetSHA:       run.TargetSHA,
-		ReviewQueue:     queue,
-		ReviewIndex:     index,
+		RunID:            run.ID,
+		BatchID:          run.BatchID,
+		ReviewSessionID:  run.ReviewID,
+		LaunchID:         launchID,
+		WorkerID:         worker.ID,
+		ProjectID:        worker.ProjectID,
+		ClaudeHistoryDir: worker.Metadata.ClaudeHistoryDir,
+		ReviewerRules:    reviewerRules,
+		Harness:          harness,
+		AgentConfig:      config,
+		WorkspacePath:    worker.Metadata.WorkspacePath,
+		AgentSessionID:   agentSessionID,
+		PreviousRuns:     nil,
+		PRURL:            run.PRURL,
+		TargetSHA:        run.TargetSHA,
+		ReviewQueue:      queue,
+		ReviewIndex:      index,
 	}
 }
 
@@ -2332,6 +2336,17 @@ func (e *Engine) projectEnv(ctx stdctx.Context, id domain.ProjectID) (map[string
 		return nil, err
 	}
 	return project.Config.Env, nil
+}
+
+func (e *Engine) projectPath(ctx stdctx.Context, id domain.ProjectID) string {
+	if e.projects == nil || id == "" {
+		return ""
+	}
+	project, ok, err := e.projects.GetProject(ctx, string(id))
+	if err != nil || !ok {
+		return ""
+	}
+	return project.Path
 }
 
 // reviewerRules reads the file from the default branch so a pull request cannot change the rules it is reviewed against.

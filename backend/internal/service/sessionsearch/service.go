@@ -119,6 +119,9 @@ type PRResolver interface {
 type TranscriptRoots struct {
 	// ClaudeProjects is <claude config dir>/projects.
 	ClaudeProjects string
+	// ExtraClaudeProjects lists additional Claude projects roots, such as AO's
+	// isolated history folder.
+	ExtraClaudeProjects []string
 	// CodexSessions is <codex home>/sessions.
 	CodexSessions string
 	// CodexArchived is <codex home>/archived_sessions.

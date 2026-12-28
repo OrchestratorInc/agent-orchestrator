@@ -73,6 +73,7 @@ func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionReco
 	if hasProject && project.Config.Env != nil {
 		addConfigDir(project.Config.Env["CLAUDE_CONFIG_DIR"])
 	}
+	addConfigDir(rec.Metadata.ClaudeHistoryDir)
 	addConfigDir(os.Getenv("CLAUDE_CONFIG_DIR"))
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		addConfigDir(filepath.Join(home, ".claude"))

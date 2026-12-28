@@ -44,6 +44,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		SessionRetentionDays:      row.SessionRetentionDays,
 		AccountHandoff:            row.AccountHandoff,
 		ArchiveOnMerge:            row.ArchiveOnMerge,
+		IsolateClaudeHistory:      row.IsolateClaudeHistory,
 		StandaloneDefault:         row.StandaloneDefault,
 		UpdatedAt:                 row.UpdatedAt,
 	}, nil
@@ -75,6 +76,10 @@ func (s settingsStore) SetCommitAttribution(ctx context.Context, enabled bool, n
 
 func (s settingsStore) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {
 	return s.store.SetArchiveOnMerge(ctx, enabled, now)
+}
+
+func (s settingsStore) SetIsolateClaudeHistory(ctx context.Context, enabled bool, now time.Time) error {
+	return s.store.SetIsolateClaudeHistory(ctx, enabled, now)
 }
 
 func (s settingsStore) SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error {

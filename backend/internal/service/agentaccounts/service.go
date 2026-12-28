@@ -1954,6 +1954,10 @@ func (s *Service) SessionAccounts(ctx context.Context, id domain.SessionID) (map
 }
 
 func (s *Service) ReviewerLaunchEnv(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (map[string]string, error) {
+	return s.ReviewerLaunchEnvForHistory(ctx, id, harness, "")
+}
+
+func (s *Service) ReviewerLaunchEnvForHistory(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, historyDir string) (map[string]string, error) {
 	p, ok := domain.AgentAccountProviderFor(harness)
 	provider := s.providers[p]
 	if !ok || provider == nil {
@@ -1966,20 +1970,33 @@ func (s *Service) ReviewerLaunchEnv(ctx context.Context, id domain.SessionID, ha
 	if s.beingRemoved(account.ID) || account.Provider != p {
 		return nil, ports.ErrAgentAccountChanged
 	}
-	return s.accountLaunchEnv(provider, account)
+	if historyDir != "" && p == domain.AgentAccountProviderClaude {
+		if err := s.prepareForHistory(provider, account.Home, historyDir); err != nil {
+			return nil, err
+		}
+	}
+	return s.accountLaunchEnvForHistory(provider, account, historyDir)
 }
 
 // SessionLaunchEnv is the environment that runs each provider's CLI under the
 // session's account. A session with no account for a provider yet is bound to
 // that provider's default here, so a later default change does not move it.
 func (s *Service) SessionLaunchEnv(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (map[string]string, error) {
-	return s.launchEnv(ctx, id, harness, domain.AgentAccount{})
+	return s.launchEnv(ctx, id, harness, domain.AgentAccount{}, "")
+}
+
+func (s *Service) SessionLaunchEnvForHistory(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, historyDir string) (map[string]string, error) {
+	return s.launchEnv(ctx, id, harness, domain.AgentAccount{}, historyDir)
 }
 
 // SessionLaunchEnvWith is SessionLaunchEnv with accountID in place of the
 // session's account for its provider, for starting an agent on an account the
 // session moves to. The session's binding is not changed.
 func (s *Service) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) (map[string]string, error) {
+	return s.SessionLaunchEnvWithForHistory(ctx, id, harness, accountID, "")
+}
+
+func (s *Service) SessionLaunchEnvWithForHistory(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID, historyDir string) (map[string]string, error) {
 	account, err := s.find(ctx, accountID)
 	if err != nil {
 		return nil, err
@@ -1987,10 +2004,49 @@ func (s *Service) SessionLaunchEnvWith(ctx context.Context, id domain.SessionID,
 	if s.beingRemoved(account.ID) {
 		return nil, ports.ErrAgentAccountUnknown
 	}
-	return s.launchEnv(ctx, id, harness, account)
+	return s.launchEnv(ctx, id, harness, account, historyDir)
 }
 
-func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, override domain.AgentAccount) (map[string]string, error) {
+func (s *Service) IsSavedClaudeAccount(ctx context.Context, id domain.SessionID) (bool, error) {
+	account, _, err := s.SessionAccount(ctx, id, domain.AgentAccountProviderClaude)
+	if err != nil {
+		return false, err
+	}
+	return !account.Device(), nil
+}
+
+func (s *Service) PrepareClaudeHistory(ctx context.Context, id domain.SessionID, historyDir string) error {
+	provider := s.providers[domain.AgentAccountProviderClaude]
+	if provider == nil || strings.TrimSpace(historyDir) == "" {
+		return nil
+	}
+	account, _, err := s.SessionAccount(ctx, id, domain.AgentAccountProviderClaude)
+	if err != nil || account.Device() {
+		return err
+	}
+	return s.prepareForHistory(provider, account.Home, historyDir)
+}
+
+func (s *Service) prepareForHistory(provider ports.AgentAccountProviderCLI, home, historyDir string) error {
+	if home == "" {
+		return nil
+	}
+	if historyDir != "" {
+		if isolator, ok := provider.(ports.AgentAccountHistoryIsolator); ok {
+			err := isolator.PrepareIsolated(home, historyDir)
+			if errors.Is(err, ports.ErrAgentAccountUnshared) {
+				return err
+			}
+			if err != nil {
+				s.log.Warn("prepare isolated account folder", "home", home, "historyDir", historyDir, "error", err)
+			}
+			return nil
+		}
+	}
+	return s.prepare(provider, home)
+}
+
+func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, override domain.AgentAccount, historyDir string) (map[string]string, error) {
 	env := map[string]string{}
 	var errs []error
 	for _, p := range domain.AgentAccountProviders {
@@ -2026,10 +2082,14 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, harness do
 		}
 		// ponytail: a later link failure is only logged here, as this path cannot
 		// refuse the launch; binding and moves already refused it.
-		if err := s.prepare(provider, account.Home); err != nil {
+		history := ""
+		if p == domain.AgentAccountProviderClaude {
+			history = historyDir
+		}
+		if err := s.prepareForHistory(provider, account.Home, history); err != nil {
 			errs = append(errs, err)
 		}
-		accountEnv, err := s.accountLaunchEnv(provider, account)
+		accountEnv, err := s.accountLaunchEnvForHistory(provider, account, history)
 		if err != nil {
 			errs = append(errs, err)
 		}

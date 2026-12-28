@@ -312,7 +312,19 @@ func usable(account domain.AgentAccount, r *reading) bool {
 
 // accountLaunchEnv is the environment that runs provider's CLI as account.
 func (s *Service) accountLaunchEnv(provider ports.AgentAccountProviderCLI, account domain.AgentAccount) (map[string]string, error) {
-	env := provider.LaunchEnv(account.Home)
+	return s.accountLaunchEnvForHistory(provider, account, "")
+}
+
+func (s *Service) accountLaunchEnvForHistory(provider ports.AgentAccountProviderCLI, account domain.AgentAccount, historyDir string) (map[string]string, error) {
+	var env map[string]string
+	if historyDir != "" && account.Provider == domain.AgentAccountProviderClaude {
+		if isolator, ok := provider.(ports.AgentAccountHistoryIsolator); ok {
+			env = isolator.IsolatedLaunchEnv(account.Home, historyDir)
+		}
+	}
+	if env == nil {
+		env = provider.LaunchEnv(account.Home)
+	}
 	if !account.APIKey() {
 		return env, nil
 	}

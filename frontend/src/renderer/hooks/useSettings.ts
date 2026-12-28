@@ -67,6 +67,8 @@ export interface Settings {
 	orchestratorNotifications?: { needsYou: boolean; routines: boolean };
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
+	/** New Claude Code sessions on saved accounts keep their history under Orchestrator's folder. */
+	isolateClaudeHistory?: boolean;
 	accountHandoff?: boolean;
 }
 
@@ -131,6 +133,8 @@ export function settingsQueryOptions(hostId?: string) {
 				orchestratorNotifications: data?.orchestratorNotifications,
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
+				// Absent on a daemon that predates isolated Claude history, which hides the row.
+				isolateClaudeHistory: data?.isolateClaudeHistory,
 				accountHandoff: data?.accountHandoff ?? false,
 			};
 		},
@@ -272,6 +276,26 @@ export function useUpdateSessionRetention() {
 
 	return {
 		update: (days: number) => mutation.mutate(days),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+export function useUpdateIsolateClaudeHistory() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (enabled: boolean) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/isolate-claude-history", {
+				body: { enabled },
+			});
+			if (error) throw error;
+			return data;
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (enabled: boolean) => mutation.mutate(enabled),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

@@ -203,6 +203,7 @@ type AppSetting struct {
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
+	IsolateClaudeHistory              bool
 }
 
 type Automation struct {
@@ -966,6 +967,7 @@ type Session struct {
 	EngagedAt                        sql.NullTime
 	StartedByUser                    int64
 	CloudOrigin                      string
+	ClaudeHistoryDir                 string
 }
 
 type SessionAgentAccount struct {

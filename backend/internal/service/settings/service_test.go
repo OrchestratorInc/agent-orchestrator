@@ -52,6 +52,10 @@ func (*hibernationSettingsStore) SetCommitAttribution(context.Context, bool, tim
 	return nil
 }
 
+func (*hibernationSettingsStore) SetIsolateClaudeHistory(context.Context, bool, time.Time) error {
+	return nil
+}
+
 func TestChatHibernationGateResetsOnDaemonBoot(t *testing.T) {
 	ctx := context.Background()
 	store := &hibernationSettingsStore{}
@@ -385,5 +389,41 @@ func TestSetArchiveOnMergeTellsTheObserverOnlyWhenTurnedOn(t *testing.T) {
 	}
 	if turnedOn != 1 {
 		t.Fatalf("observer calls = %d, want 1 (on only)", turnedOn)
+	}
+}
+
+type isolateClaudeHistoryStore struct {
+	hibernationSettingsStore
+	enabled bool
+	err     error
+}
+
+func (s *isolateClaudeHistoryStore) GetAppSettings(context.Context) (Snapshot, error) {
+	return Snapshot{IsolateClaudeHistory: s.enabled}, s.err
+}
+
+func (s *isolateClaudeHistoryStore) SetIsolateClaudeHistory(_ context.Context, enabled bool, _ time.Time) error {
+	s.enabled = enabled
+	return nil
+}
+
+func TestIsolateClaudeHistoryToggle(t *testing.T) {
+	ctx := context.Background()
+	store := &isolateClaudeHistoryStore{}
+	svc := New(store, nil, Offering{}, nil)
+	if svc.IsolateClaudeHistoryEnabled(ctx) {
+		t.Fatal("isolated Claude history is on by default")
+	}
+	snapshot, err := svc.SetIsolateClaudeHistory(ctx, true)
+	if err != nil || !snapshot.IsolateClaudeHistory || !svc.IsolateClaudeHistoryEnabled(ctx) {
+		t.Fatalf("after enabling: snapshot=%+v err=%v", snapshot, err)
+	}
+	store.err = errors.New("database is locked")
+	if svc.IsolateClaudeHistoryEnabled(ctx) {
+		t.Fatal("unreadable store reported isolated Claude history on")
+	}
+	store.err = nil
+	if snapshot, err := svc.SetIsolateClaudeHistory(ctx, false); err != nil || snapshot.IsolateClaudeHistory || svc.IsolateClaudeHistoryEnabled(ctx) {
+		t.Fatalf("after disabling: snapshot=%+v err=%v", snapshot, err)
 	}
 }

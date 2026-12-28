@@ -72,6 +72,7 @@ type HookSignal struct {
 // transcripts.
 type SourceRoots struct {
 	ClaudeProjects      string
+	ExtraClaudeProjects []string
 	CodexSessions       string
 	CodexArchived       string
 	KimiHome            string
@@ -831,9 +832,17 @@ func (c *Collector) RecordBackgroundTask(
 	if err != nil {
 		return err
 	}
-	paths, err := filepath.Glob(filepath.Join(c.roots.ClaudeProjects, claudeProjectDirName(resolved), "*.jsonl"))
-	if err != nil || len(paths) == 0 {
-		return err
+	var paths []string
+	dirName := claudeProjectDirName(resolved)
+	for _, root := range c.roots.claudeProjectsRoots() {
+		matches, globErr := filepath.Glob(filepath.Join(root, dirName, "*.jsonl"))
+		if globErr != nil {
+			return globErr
+		}
+		paths = append(paths, matches...)
+	}
+	if len(paths) == 0 {
+		return nil
 	}
 	bindings, err := c.store.ListUsageBindingsForSession(ctx, sessionID)
 	if err != nil {
@@ -2823,10 +2832,23 @@ func (c *Collector) validateSourceAttribution(
 	return nil
 }
 
+func (r SourceRoots) claudeProjectsRoots() []string {
+	roots := make([]string, 0, 1+len(r.ExtraClaudeProjects))
+	if strings.TrimSpace(r.ClaudeProjects) != "" {
+		roots = append(roots, r.ClaudeProjects)
+	}
+	for _, root := range r.ExtraClaudeProjects {
+		if strings.TrimSpace(root) != "" {
+			roots = append(roots, root)
+		}
+	}
+	return roots
+}
+
 func (c *Collector) allowedRoots(harness domain.AgentHarness) []string {
 	switch harness {
 	case domain.HarnessClaudeCode:
-		return []string{c.roots.ClaudeProjects}
+		return c.roots.claudeProjectsRoots()
 	case domain.HarnessCodex:
 		return []string{c.roots.CodexSessions, c.roots.CodexArchived}
 	case domain.HarnessKimi:
@@ -2927,18 +2949,22 @@ func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarnes
 	var patterns []string
 	switch harness {
 	case domain.HarnessClaudeCode:
-		// Claude keeps the transcript in the workspace's project directory. Checking
-		// that file first avoids reading every project directory.
+		claudeRoots := c.roots.claudeProjectsRoots()
 		if resolved, err := filepath.EvalSymlinks(workspace); workspace != "" && err == nil {
-			path := filepath.Join(c.roots.ClaudeProjects, claudeProjectDirName(resolved), nativeID+".jsonl")
-			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-				return path, nil
+			dirName := claudeProjectDirName(resolved)
+			for _, root := range claudeRoots {
+				path := filepath.Join(root, dirName, nativeID+".jsonl")
+				if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+					return path, nil
+				}
 			}
 		}
 		if direct {
 			return "", nil
 		}
-		patterns = []string{filepath.Join(c.roots.ClaudeProjects, "*", nativeID+".jsonl")}
+		for _, root := range claudeRoots {
+			patterns = append(patterns, filepath.Join(root, "*", nativeID+".jsonl"))
+		}
 	case domain.HarnessCodex:
 		return c.discoverCodexPath(ctx, nativeID, "")
 	case domain.HarnessKimi:

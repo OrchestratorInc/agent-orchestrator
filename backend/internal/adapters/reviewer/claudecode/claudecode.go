@@ -67,6 +67,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		return ports.ReviewCommandSpec{}, err
 	}
 	argv, err := r.agent.GetLaunchCommand(ctx, ports.LaunchConfig{
+		Env:    inv.AccountEnv,
 		Config: inv.Config,
 		// Pin the same reviewer-native id we persist. Hooks can later replace
 		// it with Claude's reported id, but restore must never start from an id
@@ -196,6 +197,7 @@ func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInv
 		inv.AgentSessionID = migratedID
 	}
 	cmd, ok, err := agentrestore.Command(ctx, r.agent, inv, agentrestore.Options{
+		Env:             inv.AccountEnv,
 		Permissions:     ports.PermissionModeDefault,
 		AllowedTools:    workeragent.ReviewerAllowedTools,
 		DisallowedTools: workeragent.ReviewerDisallowedTools,

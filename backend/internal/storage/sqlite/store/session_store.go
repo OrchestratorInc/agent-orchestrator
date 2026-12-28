@@ -1562,6 +1562,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 			NativeCheckpointEvidence:         row.NativeCheckpointEvidence,
 			ConversationCheckpointUnsettled:  row.ConversationCheckpointUnsettled,
 			NativeTranscriptPath:             row.NativeTranscriptPath,
+			ClaudeHistoryDir:                 row.ClaudeHistoryDir,
 			ClaudeActivityFacts:              row.ClaudeActivityFacts,
 			CodexActivityFacts:               row.CodexActivityFacts,
 			PreviewURL:                       row.PreviewURL,
@@ -1691,6 +1692,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		NativeCheckpointEvidence:         rec.Metadata.NativeCheckpointEvidence,
 		ConversationCheckpointUnsettled:  rec.Metadata.ConversationCheckpointUnsettled,
 		NativeTranscriptPath:             rec.Metadata.NativeTranscriptPath,
+		ClaudeHistoryDir:                 rec.Metadata.ClaudeHistoryDir,
 		PreviewURL:                       rec.Metadata.PreviewURL,
 		PreviewRevision:                  rec.Metadata.PreviewRevision,
 		TerminateOnPRMerge:               rec.TerminateOnPRMerge,
@@ -1722,6 +1724,20 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		ClientRequestHash:                rec.ClientRequestHash,
 		RoleAgent:                        string(rec.Metadata.RoleAgent),
 	}
+}
+
+func (s *Store) SetSessionClaudeHistoryDir(ctx context.Context, id domain.SessionID, dir string, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.SetSessionClaudeHistoryDir(ctx, gen.SetSessionClaudeHistoryDirParams{
+		ID:               id,
+		ClaudeHistoryDir: dir,
+		UpdatedAt:        timeOrNow(now),
+	})
+	if err != nil {
+		return false, errors.Errorf("set session %s claude history dir: %w", id, err)
+	}
+	return n > 0, nil
 }
 
 // Permissions are immutable after insertion (or the focused legacy pin), so

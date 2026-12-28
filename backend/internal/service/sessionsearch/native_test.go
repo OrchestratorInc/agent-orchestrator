@@ -468,3 +468,37 @@ func TestSearchResponseCarriesCoverageAndNames(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+func TestNativeClaudeTranscriptIndexedFromExtraProjectsRoot(t *testing.T) {
+	defaultRoot, extraRoot := t.TempDir(), t.TempDir()
+	f := newFixture(t, sessionsearch.TranscriptRoots{
+		ClaudeProjects:      defaultRoot,
+		ExtraClaudeProjects: []string{extraRoot},
+	})
+	ctx := context.Background()
+	seedTUIProject(t, f.store, "proj")
+	session, err := f.store.CreateSession(ctx, domain.SessionRecord{
+		ID:        "sess-isolated",
+		ProjectID: "proj",
+		Kind:      domain.KindWorker,
+		Harness:   domain.HarnessClaudeCode,
+		Mode:      domain.SessionModeTUI,
+		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: testNow},
+		Metadata:  domain.SessionMetadata{Branch: "feat/iso", WorkspacePath: "/tmp/proj"},
+		CreatedAt: testNow,
+		UpdatedAt: testNow,
+	})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	key := strings.ReplaceAll("/tmp/proj", "/", "-")
+	writeTranscript(t, extraRoot, filepath.Join(key, string(session.ID)+".jsonl"),
+		claudeLine(t, "user", "user", "isolated history needle", "2026-08-09T12:00:00Z"),
+	)
+	if _, err := f.svc.IndexAll(ctx); err != nil {
+		t.Fatalf("IndexAll: %v", err)
+	}
+	if got := search(t, f.svc, "isolated history needle"); len(got.Results) != 1 {
+		t.Fatalf("results = %+v, want transcript from extra Claude root", got.Results)
+	}
+}

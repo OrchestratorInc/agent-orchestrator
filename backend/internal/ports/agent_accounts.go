@@ -69,6 +69,14 @@ type AgentAccountProviderCLI interface {
 	LaunchEnv(home string) map[string]string
 }
 
+// AgentAccountHistoryIsolator prepares and configures a saved account's
+// sibling config folder that keeps history under historyRoot while keeping
+// the account's own login and the computer's shared config.
+type AgentAccountHistoryIsolator interface {
+	IsolatedLaunchEnv(home, historyRoot string) map[string]string
+	PrepareIsolated(home, historyRoot string) error
+}
+
 // AgentAccountProbe holds identity and limits returned by one CLI probe.
 type AgentAccountProbe struct {
 	Identity    domain.AgentAccountIdentityCheck
