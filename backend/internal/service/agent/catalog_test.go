@@ -2196,12 +2196,19 @@ func TestGlobalModelDiscoveryUsesAODirectoryWithoutProject(t *testing.T) {
 	discoveryDir := filepath.Join(t.TempDir(), "model-discovery")
 	svc := NewWithDeps(Deps{ModelDiscoveryDir: discoveryDir})
 
-	request, err := svc.modelDiscoveryRequest(context.Background(), "deepseek-harness", "", "/usr/local/bin/dsh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if request.WorkingDir != discoveryDir {
-		t.Fatalf("working directory = %q, want %q", request.WorkingDir, discoveryDir)
+	// Agents run a folder's MCP servers and hooks, so a listing opened from a
+	// project must not start there.
+	for _, tc := range []struct{ agent, projectID string }{
+		{"deepseek-harness", ""},
+		{"copilot", "proj-1"},
+	} {
+		request, err := svc.modelDiscoveryRequest(context.Background(), tc.agent, tc.projectID, "/usr/local/bin/agent")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if request.WorkingDir != discoveryDir {
+			t.Fatalf("%s working directory = %q, want %q", tc.agent, request.WorkingDir, discoveryDir)
+		}
 	}
 	info, err := os.Stat(discoveryDir)
 	if err != nil {

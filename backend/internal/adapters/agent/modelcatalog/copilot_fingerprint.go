@@ -13,8 +13,9 @@ import (
 
 // copilotAuthFingerprint names the login Copilot's ACP model list belongs to:
 // which token and provider variables are set, the GitHub CLI account Copilot can
-// fall back to, and the accounts recorded in config.json. Copilot rewrites the rest of that file as it runs, so only the
-// account entries count. The variables' values never enter the digest.
+// fall back to, and the accounts recorded in config.json. Copilot rewrites the
+// rest of that file as it runs, so only the account entries count. The
+// variables' values never enter the digest.
 func copilotAuthFingerprint(ctx context.Context, env map[string]string) string {
 	hash := sha256.New()
 	for _, name := range []string{"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL"} {
