@@ -148,7 +148,7 @@ function cloudNotificationsResult(items: CloudCpNotification[]) {
 
 const emptyCloudResult = cloudNotificationsResult([]);
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock, useParams: () => paramsMock() }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock, useParams: () => paramsMock(), useSearch: () => ({}) }));
 
 vi.mock("../hooks/useNotificationsQuery", () => ({
 	useClearAllNotificationsMutation: () => ({ isPending: false, mutateAsync: clearAllMock }),

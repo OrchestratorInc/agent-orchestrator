@@ -10,7 +10,7 @@ const { setBadge, show, inbox } = vi.hoisted(() => ({
 
 // Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
 vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}) }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}), useSearch: () => ({}) }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => vi.fn() }));
 vi.mock("../hooks/useCloudNotifications", () => ({
 	useCloudNotifications: () => ({ items: [], unreadCount: 0 }),

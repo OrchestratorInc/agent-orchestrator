@@ -5,7 +5,7 @@ import { CloudMark } from "./CloudMark";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import {
 	ArrowUpRight,
 	AtSign,
@@ -44,7 +44,7 @@ import { useRemoteComputerUseAlerts } from "../hooks/useRemoteComputerUseAlerts"
 import { useDesktopAttentionReporter } from "../hooks/useDesktopAttentionReporter";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
-import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cachedRemoteWorkspaces, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
@@ -358,14 +358,15 @@ function NotificationWorkspaceState({
 	return <>{children({ retryWorkspace, loadedRemoteSessionIds, sessionMeta, sessionsReady, terminatedIds, workspaceError: workspaceError || remoteWorkspaces.failedHostIds.length > 0 })}</>;
 }
 
-type ShellRoute = { hostId?: string; sessionId?: string; orchestratorId?: string };
+type ShellRoute = { hostId?: string; sessionId?: string; orchestratorId?: string; orchestratorHost?: string };
 
 /** Whether a session is the one open in front of the person, its own page or its orchestrator's, with Settings not covering it. */
 function sessionOpen(queryClient: QueryClient, route: ShellRoute, sessionId: string | undefined, hostId?: string): boolean {
 	if (!sessionId || useUiStore.getState().settingsModal !== null) return false;
 	if (route.sessionId) return route.sessionId === sessionId && route.hostId === hostId;
-	if (!route.orchestratorId || hostId) return false;
-	const workspace = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost())?.find((item) => item.id === route.orchestratorId);
+	if (!route.orchestratorId || route.orchestratorHost !== hostId) return false;
+	const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId)) ?? (hostId ? cachedRemoteWorkspaces(queryClient, hostId) : undefined);
+	const workspace = workspaces?.find((item) => item.id === route.orchestratorId);
 	return workspace?.sessions.some((session) => session.id === sessionId && isOrchestratorSession(session)) ?? false;
 }
 
@@ -414,8 +415,10 @@ export function NotificationRuntime() {
 		{ unreadCount: cloudAll.unreadCount, items: cloudItems },
 	) : 0;
 	const params = useParams({ strict: false }) as ShellRoute;
-	const routeRef = useRef(params);
-	routeRef.current = params;
+	const search = useSearch({ strict: false }) as { host?: string };
+	const route: ShellRoute = { ...params, orchestratorHost: search.host };
+	const routeRef = useRef(route);
+	routeRef.current = route;
 	const seenRemoteIds = useRef(new Map<HostId, Set<string>>());
 	const remoteUnreadPageBoundary = useRef(new Map<HostId, { createdAt: bigint; id: string }>());
 	const shownRemoteNotifications = useRef(new Map<string, NotificationDTO>());
@@ -469,7 +472,9 @@ export function NotificationRuntime() {
 		() => createNotificationsTransport(queryClient, isSessionOpen, shouldAlertLocal, onArrived, onRemoved).connect(),
 		[isSessionOpen, onArrived, onRemoved, queryClient, shouldAlertLocal],
 	);
+	const remoteRemovals = useRef(new Map<HostId, number>());
 	useEffect(() => connectRemoteNotificationStreams(queryClient, (hostId, removed) => {
+		remoteRemovals.current.set(hostId, (remoteRemovals.current.get(hostId) ?? 0) + 1);
 		if (removed.kind === "deleted") {
 			dismissNotificationToasts([remoteNotificationToastKey(hostId, removed.id)]);
 			return;
@@ -518,8 +523,12 @@ export function NotificationRuntime() {
 					document.visibilityState === "visible" && document.hasFocus();
 				const remoteHostId = host.hostId;
 				const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId, { hostId: remoteHostId });
-				const showPopup = () => showNotificationToast({ ...notification, id, hostLabel: host.label, provider }, () => openFromToastRef.current(notification, remoteHostId),
-					() => void markRemoteNotificationsRead(remoteHostId, [notification.id], queryClient).catch(() => undefined));
+				const removals = remoteRemovals.current.get(remoteHostId) ?? 0;
+				const showPopup = () => {
+					if ((remoteRemovals.current.get(remoteHostId) ?? 0) !== removals) return;
+					showNotificationToast({ ...notification, id, hostLabel: host.label, provider }, () => openFromToastRef.current(notification, remoteHostId),
+						() => void markRemoteNotificationsRead(remoteHostId, [notification.id], queryClient).catch(() => undefined));
+				};
 				void aoBridge.notifications.show({
 					id,
 					title: `${host.label}: ${notification.title}`,
@@ -583,11 +592,15 @@ export function NotificationRuntime() {
 			const { sessionId: cloudSessionId, projectId: cloudProjectId } = notification;
 			const cloudNotificationId = notification.id;
 			const provider = sessionProvider(queryClient, cloudSessionId, { cloud: true });
-			const showPopup = () => showNotificationToast({ ...notification, id, provider }, cloudSessionId && cloudProjectId ? () => {
-				recordManualWorkerOpen(cloudSessionId);
-				void captureRendererEvent("ao.notifications.opened", { target: "session" });
-				navigateToSessionRef.current(cloudProjectId, cloudSessionId);
-			} : undefined, () => void markCloudReadRef.current([cloudNotificationId]).catch(() => undefined));
+			const identity = cloudIdentityRef.current;
+			const showPopup = () => {
+				if (cloudIdentityRef.current !== identity) return;
+				showNotificationToast({ ...notification, id, provider }, cloudSessionId && cloudProjectId ? () => {
+					recordManualWorkerOpen(cloudSessionId);
+					void captureRendererEvent("ao.notifications.opened", { target: "session" });
+					navigateToSessionRef.current(cloudProjectId, cloudSessionId);
+				} : undefined, () => void markCloudReadRef.current([cloudNotificationId]).catch(() => undefined));
+			};
 			void aoBridge.notifications.show({
 				id,
 				title: notification.title,

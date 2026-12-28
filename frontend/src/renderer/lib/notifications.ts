@@ -520,6 +520,8 @@ export function createNotificationsTransport(
 				| undefined;
 			let pendingLiveEvents: Promise<void> | undefined;
 
+			const stillUnread = (id: string) => getCachedNotifications(queryClient.getQueryData<NotificationsCache>(unreadNotificationsQueryKey))
+				.some((item) => item.id === id);
 			const applyLiveNotificationEvent = (event: LiveNotificationEvent): Promise<void> | void => {
 				if (event.kind === "cleared") {
 					return queryClient
@@ -560,8 +562,10 @@ export function createNotificationsTransport(
 						if (shown?.toasted || shown?.heldOut) {
 							void captureRendererEvent("ao.notifications.sent", { type, channel: "desktop_os", notification_id: id, held_out: shown.heldOut });
 						}
-						onArrived?.(event.notification, event.watched || shown?.toasted === true);
-					}, () => onArrived?.(event.notification, event.watched));
+						if (stillUnread(id)) onArrived?.(event.notification, event.watched || shown?.toasted === true);
+					}, () => {
+						if (stillUnread(id)) onArrived?.(event.notification, event.watched);
+					});
 				}
 			};
 
