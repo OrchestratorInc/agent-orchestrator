@@ -65,7 +65,7 @@ it("counts every linked pull request while the person's login is unknown", () =>
 
 it("leaves helpers out of sessions, keeps deleted sessions' tokens and rates questions over the time they were counted", () => {
 	const stats = readWrappedSnapshot(file, 2026).stats;
-	expect(stats).toMatchObject({ sessions: 2, peak_parallel: 1, agent_hours: 5, asked_you: 2, asked_hours: 2, tokens: 330 });
+	expect(stats).toMatchObject({ sessions: 2, peak_parallel: 1, agent_hours: 5, asked_you: 2, asked_hours: 1, tokens: 330 });
 	expect(stats?.asked_since).toMatch(/^2026-10-(29|30)$/);
 	expect(stats?.per_session.map((session) => session.u)).toEqual([1, 0]);
 });

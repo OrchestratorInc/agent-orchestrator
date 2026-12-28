@@ -146,7 +146,7 @@ function collect(db: DatabaseSync, year: number, previous: WrappedTally | null):
 		if (finish <= begin) continue;
 		worked += finish - begin;
 		longest = Math.max(longest, finish - begin);
-		askedWorked += Math.max(0, finish - Math.max(begin, askedFrom));
+		if (known.has(sid)) askedWorked += Math.max(0, finish - Math.max(begin, askedFrom));
 		if (!listedIds.has(sid)) continue;
 		edges.push({ at: new Date(begin), step: 1, sid }, { at: new Date(finish), step: -1, sid });
 	}
