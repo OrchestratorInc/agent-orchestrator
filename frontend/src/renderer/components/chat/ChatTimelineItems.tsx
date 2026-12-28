@@ -167,7 +167,8 @@ import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
 import { BubbleCopyMenu, BubbleMoreMenu } from "./BubbleCopyMenu";
 import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS, tightBubbleRef } from "./chatBubble";
-import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
+import { CommandRunOutput, CommandSourceContext, RunCommandButton, useCommandSourceId } from "./CommandRuns";
+import { commandLines, commandToRun, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
 import { BotWorkingBubble, workingPhrase } from "./BotWorkingBubble";
@@ -1709,7 +1710,7 @@ export const TurnCommandRuns = createContext<readonly { command: string; failed:
  * carries the terminal mark and how its last run in this turn ended; any other
  * line, such as a file path, is plain.
  */
-function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?: boolean }) {
+function ReplyCodeCard({ line: command, plain = false, action }: { line: string; plain?: boolean; action?: ReactNode }) {
 	const { t } = useTranslation();
 	const runs = useContext(TurnCommandRuns);
 	// The agent often runs it from another folder, as `cd app && npm run build`.
@@ -1725,7 +1726,23 @@ function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?:
 					{t(run.failed ? "pr.checks.status.failed" : "pr.checks.status.passed")}
 				</span>
 			) : null}
+			{action}
 		</div>
+	);
+}
+
+/** A block's lines as cards. Its commands run together: a later line can depend on an earlier one. */
+function ReplyCodeCards({ lines, block, plain, start }: { lines: readonly string[]; block: string; plain: boolean; start: number }) {
+	const [fence = "", ...body] = block.split("\n");
+	const sourceId = useCommandSourceId(start, /^[`~]+\s*([\w+#-]+)/.exec(fence)?.[1]);
+	const command = commandToRun(body.slice(0, -1).join("\n"));
+	const run = sourceId ? <RunCommandButton command={command} sourceId={sourceId} /> : null;
+	return (
+		<>
+			{lines.map((line, at) => <ReplyCodeCard key={at} line={line} plain={plain} action={lines.length === 1 ? run : undefined} />)}
+			{run && lines.length > 1 ? <div className="flex justify-end empty:hidden">{run}</div> : null}
+			{sourceId ? <CommandRunOutput command={command} sourceId={sourceId} /> : null}
+		</>
 	);
 }
 
@@ -2480,6 +2497,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 			) : null}
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 			<div className={bubble ? "flex items-center gap-1" : "contents"}>
+			<CommandSourceContext.Provider value={renderingStreaming ? undefined : message.id}>
 			<ArtifactLinkReport.Provider value={bubble ? reportArtifact : undefined}>
 			{bubbleParts ? (
 				// A long reply reads as several small bubbles, and a table as a bubble of its own.
@@ -2498,7 +2516,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 							{cards ? (
 								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
 								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
-									{cards.map((line, at) => <ReplyCodeCard key={at} line={line} plain={part.kind !== "command"} />)}
+									<ReplyCodeCards lines={cards} block={part.text} plain={part.kind !== "command"} start={part.start} />
 								</div>
 							) : (
 							<BubbleMenu text={part.kind === "text" || part.kind === "table" ? part.text : undefined}>
@@ -2544,6 +2562,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 			</div>
 			)}
 			</ArtifactLinkReport.Provider>
+			</CommandSourceContext.Provider>
 			</div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
 			{showActions ? (
@@ -4562,7 +4581,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 			) : null}
 			{present(args) ? <JsonPayload label="Arguments" value={args} /> : null}
 			{present(detail?.result) ? (
-				<JsonPayload label="Result" value={detail?.result} />
+				<ToolContent result value={detail?.result} />
 			) : null}
 			{present(detail?.content) ? <ToolContent value={detail?.content} /> : null}
 			{detail?.progress ? (
@@ -4665,7 +4684,175 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	);
 }
 
-function ToolContent({ value }: { value: unknown }) {
+const TOOL_RASTER_MIME = /^image\/(?:png|apng|jpe?g|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon)$/i;
+
+function inlineToolImageData(raw: unknown, kind: "content" | "structured" | "base64") {
+	if (typeof raw !== "string") return undefined;
+	const prefix = /^data:(image\/[a-z0-9.+-]{1,64});base64,/i.exec(raw);
+	const data = raw.slice(prefix?.[0].length ?? 0).replace(/\s/g, "");
+	const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+	const valid = /^[a-z0-9+/]+={0,2}$/i.test(data) && (padding ? data.length % 4 === 0 : data.length % 4 !== 1);
+	const header = valid ? atob(data.slice(0, 256)) : "";
+	const raster = /^(?:\x89PNG\r\n\x1a\n|\xff\xd8\xff|GIF8[79]a|BM|\0\0\x01\0)/.test(header);
+	const webp = header.startsWith("RIFF") && header.slice(8, 12) === "WEBP";
+	const avif = /^ftypavi[fs]/.test(header.slice(4));
+	const previewable = raster || webp || avif;
+	// Untagged structured data may be a bare asset name. Only infer a path
+	// when the encoding and the file signature both leave room for one.
+	const unsupported = /^(?:II[*+]\0|MM\0[*+]|\s*<(?:svg\b|\?xml\b))/i.test(header);
+	if (kind !== "base64" && !prefix && !previewable && !unsupported) {
+		const reference = /^(?:[a-z][a-z0-9+.-]*:|[.~\\])/i.test(data) || /\.[a-z0-9]+(?:[?#].*)?$/i.test(data);
+		const path = !padding && (kind === "structured" || data.includes("/")) && /^[\w/-]+$/.test(data);
+		if (reference || path || (kind === "structured" && !valid)) return undefined;
+	}
+	const bytes = data ? Math.max(0, Math.floor(data.length * 3 / 4) - padding) : undefined;
+	return { mime: prefix?.[1], data: previewable ? data : undefined, bytes };
+}
+
+function toolImagePreview(payload: ReturnType<typeof inlineToolImageData>, declaredMime: unknown, truncated: unknown, declaredBytes?: unknown) {
+	const mimeType = payload?.mime ?? declaredMime;
+	const mime = typeof mimeType === "string" && /^image\/[a-z0-9.+-]{1,64}$/i.test(mimeType) ? mimeType : undefined;
+	const bytes = typeof declaredBytes === "number" ? declaredBytes : payload?.bytes;
+	const src = mime && TOOL_RASTER_MIME.test(mime) && payload?.data && !truncated
+		? `data:${mime};base64,${payload.data}` : undefined;
+	return { src, mime, bytes };
+}
+
+// Some MCP tools echo structuredContent as JSON text. Match the entire value
+// regardless of key order so unrelated text stays untouched.
+function sameToolJson(left: unknown, right: unknown): boolean {
+	const pairs: [unknown, unknown][] = [[left, right]];
+	while (pairs.length) {
+		const [a, b] = pairs.pop()!;
+		if (a === b) continue;
+		if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+		if (Object.keys(a).length !== Object.keys(b).length) return false;
+		for (const [key, value] of Object.entries(a)) {
+			if (!Object.hasOwn(b, key)) return false;
+			pairs.push([value, (b as Record<string, unknown>)[key]]);
+		}
+	}
+	return true;
+}
+
+function splitToolImages(value: unknown) {
+	const images: { src?: string; mime?: string; bytes?: number }[] = [];
+
+	const sanitized = new WeakMap<object, unknown>();
+	const retained = (block: unknown) => block && typeof block === "object" && sanitized.has(block) ? sanitized.get(block) : block;
+
+	function withoutImages(block: object, structuredResult: boolean): unknown {
+		if (Array.isArray(block)) {
+			const items = block.map(retained);
+			if (items.every((item, index) => item === block[index])) return block;
+			const kept = items.filter((item) => item !== undefined);
+			return kept.length ? kept : undefined;
+		}
+		const record = block as Record<string, unknown>;
+		const sourceValue = retained(record.source);
+		const source = sourceValue && typeof sourceValue === "object" ? sourceValue as Record<string, unknown> : undefined;
+		const hasImageMime = typeof source?.media_type === "string" && /^image\//i.test(source.media_type);
+		const kind = structuredResult ? "structured" : "content";
+		const sourceData = hasImageMime ? inlineToolImageData(source.data, source.type === "base64" ? "base64" : kind) : undefined;
+		const directData = record.type === "image" ? inlineToolImageData(record.data, kind) : undefined;
+		const resourceData = typeof record.uri === "string" && typeof record.mimeType === "string" && /^image\//i.test(record.mimeType)
+			? inlineToolImageData(record.blob, "base64") : undefined;
+		const stub = record.type === "image" && record.data == null && (!structuredResult || record.truncated === true);
+		const imageSource = hasImageMime && (sourceData !== undefined || (stub && source.type === "base64" && source.data == null));
+		const imageBlock = (record.type === "image" && (directData !== undefined || (record.data == null && imageSource)))
+			|| (stub && (typeof record.mimeType === "string" || typeof record.bytes === "number"));
+		let rest: Record<string, unknown> | undefined;
+		if (imageBlock || imageSource || resourceData) {
+			const sourceOnly = imageSource && !directData;
+			const direct = imageBlock && !sourceOnly
+				? toolImagePreview(directData, record.mimeType, record.truncated, record.bytes) : undefined;
+			const fromSource = imageSource ? toolImagePreview(
+				sourceData,
+				source.media_type,
+				source.truncated || (sourceOnly && record.truncated),
+				source.bytes ?? (sourceOnly && imageBlock ? record.bytes : undefined),
+			) : undefined;
+			const resource = resourceData && toolImagePreview(resourceData, record.mimeType, record.truncated);
+			const candidates = [direct, fromSource, resource];
+			const preview = candidates.find((candidate) => candidate?.src) ?? direct ?? fromSource ?? resource;
+			if (preview) images.push(preview);
+			rest = { ...record };
+			if (resourceData) delete rest.blob;
+			if (imageBlock) {
+				for (const key of ["type", "data", "mimeType", "bytes", "truncated"]) delete rest[key];
+			}
+			if (imageSource) {
+				const metadata = { ...source };
+				for (const key of ["type", "data", "media_type", "truncated"]) delete metadata[key];
+				if (Object.keys(metadata).length) rest.source = metadata;
+				else delete rest.source;
+			}
+		}
+		for (const [key, child] of Object.entries(rest ?? record)) {
+			if (!child || typeof child !== "object") continue;
+			const kept = retained(child);
+			if (child === kept) continue;
+			rest ??= { ...record };
+			if (kept === undefined) delete rest[key];
+			else rest[key] = kept;
+		}
+		if (!rest) return record;
+		const structured = record.structuredContent;
+		if (structured && rest.structuredContent !== structured && Array.isArray(rest.content)) {
+			const cleaned = rest.structuredContent;
+			rest.content = rest.content.map((item) => {
+				const block = item?.type === "content" ? item.content : item;
+				if (block?.type !== "text" || typeof block.text !== "string") return item;
+				const text = block.text.trim();
+				const parsed = leadingJsonObject(text);
+				if (!parsed || parsed.end !== text.length || !sameToolJson(structured, parsed.value)) return item;
+				const replacement = { ...block, text: JSON.stringify(cleaned ?? {}) };
+				return block === item ? replacement : { ...item, content: replacement };
+			});
+		}
+		const keys = Object.keys(rest);
+		if (!keys.length || (keys.length === 1 && rest.type === "content")) return undefined;
+		return rest;
+	}
+
+	// Visit children first without recursing on tool-supplied nesting. Reuse
+	// unchanged branches and build the sanitized result on the way back up.
+	const pending = [{ block: value, structured: false, visited: false }];
+	while (pending.length) {
+		const { block, structured, visited } = pending.pop()!;
+		if (!block || typeof block !== "object") continue;
+		if (visited) {
+			sanitized.set(block, withoutImages(block, structured));
+			continue;
+		}
+		pending.push({ block, structured, visited: true });
+		const entries = Object.entries(block).reverse();
+		for (const [key, child] of entries) {
+			if (!child || typeof child !== "object") continue;
+			const content = Array.isArray(block) || key === "content" || key === "output"
+				|| (key === "resource" && "type" in block && block.type === "resource");
+			pending.push({ block: child, structured: structured || !content, visited: false });
+		}
+	}
+	return { images, kept: retained(value) };
+}
+
+function ToolContent({ value, result = false }: { value: unknown; result?: boolean }) {
+	const { t } = useTranslation();
+	const { images, kept } = useMemo(() => splitToolImages(value), [value]);
+	return (
+		<>
+			{images.map(({ src, mime, bytes }, index) => (
+				<div key={index} className="min-w-0 text-xs text-muted-foreground">
+					<ChatImage src={src} alt={`${mime ?? t("chat.image.untitled")}${bytes === undefined ? "" : ` (${formatBytes(bytes)})`}`} />
+				</div>
+			))}
+			{!present(kept) ? null : result ? <JsonPayload label="Result" value={kept} /> : <ToolOutput value={kept} />}
+		</>
+	);
+}
+
+function ToolOutput({ value }: { value: unknown }) {
 	const text = normalizeToolCode(toolContentText(value));
 	if (text && looksLikeUnifiedDiff(text)) return <ToolDiffCode text={text} />;
 	// A payload past the daemon's cap is a note about it, not the tool's answer: said
@@ -5563,11 +5750,13 @@ export function ApprovalCard({
 	activity,
 	onDecide,
 	busy,
+	lockedReason,
 	embedded,
 }: {
 	activity: ConversationActivity;
 	onDecide?: (requestId: string, decisionId: string) => void;
 	busy?: boolean;
+	lockedReason?: string;
 	/** Render inside the shared chat composer instead of drawing another card shell. */
 	embedded?: boolean;
 }) {
@@ -5610,6 +5799,7 @@ export function ApprovalCard({
 	const question = approvalQuestion(activity);
 	const questionId = useId();
 	const subjectId = useId();
+	const lockedReasonId = useId();
 	const requestId = activity.requestId ?? "";
 	const cardRef = useRef<HTMLDivElement>(null);
 
@@ -5722,8 +5912,9 @@ export function ApprovalCard({
 			ref={cardRef}
 			role="group"
 			tabIndex={-1}
+			title={lockedReason}
 			aria-labelledby={questionId}
-			aria-describedby={subjectId}
+			aria-describedby={lockedReason ? `${subjectId} ${lockedReasonId}` : subjectId}
 			className={
 				embedded
 					? "flex flex-col gap-1.5 outline-none"
@@ -5752,6 +5943,7 @@ export function ApprovalCard({
 				}
 			}}
 		>
+			{lockedReason ? <span id={lockedReasonId} className="sr-only">{lockedReason}</span> : null}
 			{embedded ? (
 				<>
 					{/* Laid out like the composer it stands in for: what is asked about sits where

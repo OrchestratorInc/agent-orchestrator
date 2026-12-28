@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -206,8 +205,8 @@ func (m *Manager) StartInterfaceTransition(
 	if rec.Kind == domain.KindSubagent {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: a subagent runs in Chat only", ErrSubagentInvalid)
 	}
-	if box.Root(rec.Metadata.WorkspacePath) != "" {
-		return domain.SessionInterfaceTransition{}, ports.ErrWalledUnsupported
+	if ports.InRemovedCloudSandbox(rec.Metadata.WorkspacePath) {
+		return domain.SessionInterfaceTransition{}, ports.ErrCloudSandboxRemoved
 	}
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {

@@ -3,7 +3,9 @@ import { create } from "zustand";
 import { appI18n } from "../i18n";
 import { useUiStore } from "../stores/ui-store";
 import { apiErrorCode, apiErrorMessage } from "./api-client";
+import { aoBridge } from "./bridge";
 import { CloudCpError, type CloudCpClient } from "./cloud-cp";
+import { PLAN_REFUSAL_CODES } from "./cloud-cp/client";
 import { clientForSessionHost } from "./host-clients";
 import type { CloudSessionRequest, MoveArtifacts, MovePushed } from "./move-session";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -35,14 +37,66 @@ export type UnfinishedMove = (
 	accountId?: string;
 };
 
+/**
+ * A move the person cancelled, kept until its session is back where it
+ * started, so a closed app or a lost connection only delays that.
+ */
+export type CancelledMove = (
+	| {
+			/** To Orchestrator Cloud: the session goes on on its computer. */
+			kind: "cancel";
+			host?: string;
+			hostLabel?: string;
+			sessionId: string;
+			/** The move stopped a running agent, which starts again. */
+			agentWasRunning: boolean;
+			/** The Cloud session the move made. */
+			cloudSessionId?: string;
+			/** The idempotency key it was created under; the move id when absent. */
+			createKey?: string;
+			/** The Cloud project the move made, which stays. */
+			createdProject?: string;
+	  }
+	| {
+			/** To this computer: the session goes on in Orchestrator Cloud. */
+			kind: "cancel-here";
+			cloudSessionId: string;
+			/** Cloud was asked for the session, which stops its agent there. */
+			exportAsked: boolean;
+			/** The move Cloud cancels: another computer may move the session by then. */
+			exportMoveId?: string;
+			/** The project the move cloned, which stays. */
+			cloned?: { project: string; path: string };
+	  }
+) & {
+	moveId: string;
+	orgId: string;
+	title: string;
+	branch?: string;
+	pushed?: MovePushed;
+	/** The export ended without saying whether it pushed. */
+	mayBePushed?: boolean;
+	/** The move stopped the agent in the middle of a turn. */
+	agentWorked?: boolean;
+	addedAt?: number;
+	attempts?: number;
+	accountId?: string;
+};
+
 const STORAGE_KEY = "ao.move.unfinished";
+/** Apart from the others: an app from before Cancel would take one for a Cloud session to delete. */
+const CANCELLED_KEY = "ao.move.cancelled";
 const RETRY_MS = 30_000;
 /** Retries stop after a day, or after this many tries, whichever comes first. */
 export const MAX_FINISH_AGE_MS = 24 * 60 * 60 * 1000;
 export const MAX_FINISH_ATTEMPTS = 200;
 
-function key(move: UnfinishedMove): string {
-	return move.kind === "complete" ? `complete:${move.host ?? ""}:${move.sessionId}` : `delete-cloud:${move.orgId}:${move.cloudSessionId}`;
+type MoveKey = { kind: "complete" | "cancel"; host?: string; sessionId: string } | { kind: "delete-cloud" | "cancel-here"; orgId: string; cloudSessionId: string };
+
+function key(move: MoveKey): string {
+	return "sessionId" in move
+		? `${move.kind}:${move.host ?? ""}:${move.sessionId}`
+		: `${move.kind}:${move.orgId}:${move.cloudSessionId}`;
 }
 
 function load<T>(storageKey: string, fallback: T): T {
@@ -57,32 +111,42 @@ function load<T>(storageKey: string, fallback: T): T {
 function save(storageKey: string, value: unknown) {
 	try {
 		window.localStorage.setItem(storageKey, JSON.stringify(value));
+		aoBridge.app.flushStorage();
 	} catch {}
 }
 
+function isCancelled(move: UnfinishedMove | CancelledMove): move is CancelledMove {
+	return move.kind === "cancel" || move.kind === "cancel-here";
+}
+
+function saveMoves(moves: (UnfinishedMove | CancelledMove)[]) {
+	save(STORAGE_KEY, moves.filter((move) => !isCancelled(move)));
+	save(CANCELLED_KEY, moves.filter(isCancelled));
+}
+
 type UnfinishedMoveStore = {
-	moves: UnfinishedMove[];
-	add: (move: UnfinishedMove) => void;
-	remove: (move: UnfinishedMove) => void;
+	moves: (UnfinishedMove | CancelledMove)[];
+	add: (move: UnfinishedMove | CancelledMove) => void;
+	remove: (move: UnfinishedMove | CancelledMove) => void;
 	/** Counts a failed try of a move still in the queue. */
-	tried: (move: UnfinishedMove) => void;
+	tried: (move: UnfinishedMove | CancelledMove) => void;
 };
 
 export const useUnfinishedMoveStore = create<UnfinishedMoveStore>((set, get) => ({
-	moves: load<UnfinishedMove[]>(STORAGE_KEY, []),
+	moves: [...load<UnfinishedMove[]>(STORAGE_KEY, []), ...load<CancelledMove[]>(CANCELLED_KEY, [])],
 	add: (move) => {
 		const moves = [...get().moves.filter((m) => key(m) !== key(move)), { ...move, addedAt: move.addedAt ?? Date.now(), attempts: move.attempts ?? 0 }];
-		save(STORAGE_KEY, moves);
+		saveMoves(moves);
 		set({ moves });
 	},
 	remove: (move) => {
 		const moves = get().moves.filter((m) => key(m) !== key(move));
-		save(STORAGE_KEY, moves);
+		saveMoves(moves);
 		set({ moves });
 	},
 	tried: (move) => {
 		const moves = get().moves.map((m) => (key(m) === key(move) ? { ...m, attempts: (m.attempts ?? 0) + 1 } : m));
-		save(STORAGE_KEY, moves);
+		saveMoves(moves);
 		set({ moves });
 	},
 }));
@@ -140,8 +204,218 @@ export async function finishMove(
 	}
 }
 
+/** How a cancelled move stands: its session is back, is still to be put back, or runs in its new place; "in-use" when someone worked in the Cloud session it made. */
+export type CancelOutcome = { agentStopped: boolean; mayBePushed?: boolean } | "in-use" | "retry" | "other-account" | "too-late" | { failed: string };
+
+type CancelDeps = {
+	daemon: (host?: string) => Pick<ReturnType<typeof clientForSessionHost>, "POST">;
+	cloud: Pick<CloudCpClient, "createSession" | "deleteSession" | "cancelSessionMove" | "getSession"> | null;
+	/** The signed-in Orchestrator Cloud account, "" when signed out. */
+	accountId: string;
+};
+
+/** The daemon waits up to 15 s for a cancelled step to end. */
+const CANCEL_CALL_MS = 20_000;
+/** Cloud waits up to 45 s for the agent it starts again. */
+const AGENT_START_MS = 60_000;
+
+/** The answers of resume-agent that leave nothing to start. */
+const AGENT_SETTLED = new Set(["AGENT_NOT_EXITED", "AGENT_RESUME_IN_PROGRESS", "SESSION_TERMINATED", "SESSION_MOVED", "SESSION_NOT_FOUND"]);
+/** The ones that ask to wait. */
+const AGENT_BUSY = new Set(["AGENT_EXIT_IN_PROGRESS", "SESSION_OPERATION_IN_PROGRESS", "INTERFACE_TRANSITION_IN_PROGRESS"]);
+
+/** Refusals Cloud gives a create only after it looked for a session under its key: none was made. */
+const NOTHING_CREATED = new Set(["branch_in_use", "SANDBOX_QUOTA_EXCEEDED", "artifact_import_incomplete", ...PLAN_REFUSAL_CODES]);
+
+/** The moves cancelled since the app started. */
+const cancelledMoves = new Set<string>();
+
+/** Whether the move is cancelled, which a session list read before that does not know: its id is refused from then on. */
+export function wasCancelled(moveId: string | undefined): boolean {
+	return moveId !== undefined && (cancelledMoves.has(moveId) || useUnfinishedMoveStore.getState().moves.some((move) => isCancelled(move) && move.moveId === moveId));
+}
+
+/** Asks the computer the move runs on to cancel it, which alone decides whether it still can be. */
+export async function askCancel(move: CancelledMove, daemon: CancelDeps["daemon"]): Promise<"cancelled" | "retry" | "too-late" | { failed: string }> {
+	const request = { body: { moveId: move.moveId }, signal: AbortSignal.timeout(CANCEL_CALL_MS) };
+	const { error, response } = await (move.kind === "cancel"
+		? daemon(move.host).POST("/api/v1/sessions/{sessionId}/move/cancel", { params: { path: { sessionId: move.sessionId } }, ...request })
+		: daemon().POST("/api/v1/sessions/move/cancel", request));
+	if (!error && response?.ok !== false) {
+		cancelledMoves.add(move.moveId);
+		return "cancelled";
+	}
+	const code = apiErrorCode(error);
+	if (code === "MOVE_TOO_LATE" || code === "SESSION_NOT_FOUND") return "too-late";
+	const status = response?.status;
+	return permanent(status, code) || status === 404 || status === 501 ? { failed: apiErrorMessage(error, "Could not cancel the move") } : "retry";
+}
+
+/** The tries running now, so that a dialog and the loop never put one session back twice at once. */
+const puttingBack = new Map<string, Promise<CancelOutcome>>();
+
+/** Cancels a move and puts its session back, as far as that goes now. Safe to repeat. */
+export function finishCancel(move: CancelledMove, deps: CancelDeps): Promise<CancelOutcome> {
+	const running =
+		puttingBack.get(move.moveId) ??
+		putBack(move, deps)
+			.catch((): CancelOutcome => "retry")
+			.finally(() => puttingBack.delete(move.moveId));
+	puttingBack.set(move.moveId, running);
+	return running;
+}
+
+async function putBack(move: CancelledMove, deps: CancelDeps): Promise<CancelOutcome> {
+	const asked = await askCancel(move, deps.daemon);
+	if (asked !== "cancelled") return asked;
+	return move.kind === "cancel" ? putBackHere(move, deps) : putBackInCloud(move, deps);
+}
+
+/** The agent here starts only once the move's Cloud session is gone: both would work on the branch. */
+async function putBackHere(move: CancelledMove & { kind: "cancel" }, { daemon, cloud, accountId }: CancelDeps): Promise<CancelOutcome> {
+	const saved = useUnsettledMoveStore.getState().moves[unsettledMoveKey(move.host, move.sessionId)];
+	const unsettled = saved?.moveId === move.moveId ? saved : undefined;
+	if (move.cloudSessionId || unsettled) {
+		if (move.accountId && move.accountId !== accountId) return "other-account";
+		if (!cloud) return "retry";
+		try {
+			const made = move.cloudSessionId ?? (unsettled && (await sessionMade(cloud, unsettled)));
+			// Named by its create, Cloud deletes the session only while nobody used it.
+			const moveId = move.createKey ?? unsettled?.key ?? move.moveId;
+			if (made) await cloud.deleteSession(move.orgId, made, { moveId, signal: AbortSignal.timeout(CANCEL_CALL_MS) }).catch(unlessGone);
+		} catch (error) {
+			if (error instanceof CloudCpError && error.code === "MOVE_COPY_IN_USE") return "in-use";
+			return cloudRefusal(error);
+		}
+	}
+	if (!move.agentWasRunning) return { agentStopped: false };
+	const { error, response } = await daemon(move.host).POST("/api/v1/sessions/{sessionId}/resume-agent", {
+		params: { path: { sessionId: move.sessionId } },
+		signal: AbortSignal.timeout(AGENT_START_MS),
+	});
+	const code = apiErrorCode(error) ?? "";
+	if (AGENT_BUSY.has(code)) return "retry";
+	return { agentStopped: (Boolean(error) || response?.ok === false) && !AGENT_SETTLED.has(code) };
+}
+
+/** The session a create without an answer made: Cloud answers its key with the same session. */
+async function sessionMade(cloud: NonNullable<CancelDeps["cloud"]>, { orgId, request, key, moveId }: UnsettledMove): Promise<string | undefined> {
+	try {
+		return (await cloud.createSession(orgId, request, { idempotencyKey: key ?? moveId, signal: AbortSignal.timeout(CANCEL_CALL_MS) })).session.id;
+	} catch (error) {
+		if (error instanceof CloudCpError && NOTHING_CREATED.has(error.code ?? "")) return undefined;
+		throw error;
+	}
+}
+
+async function putBackInCloud(move: CancelledMove & { kind: "cancel-here" }, { cloud, accountId }: CancelDeps): Promise<CancelOutcome> {
+	if (!move.exportAsked || !move.exportMoveId) return { agentStopped: false };
+	if (move.accountId && move.accountId !== accountId) return "other-account";
+	if (!cloud) return "retry";
+	try {
+		const { agentStopped, branchMayBePushed } = await cloud.cancelSessionMove(move.orgId, move.cloudSessionId, move.exportMoveId, {
+			signal: AbortSignal.timeout(AGENT_START_MS),
+		});
+		return { agentStopped, mayBePushed: branchMayBePushed };
+	} catch (error) {
+		if (!(error instanceof CloudCpError)) return "retry";
+		if (error.code === "MOVE_TOO_LATE") return "too-late";
+		// Deleted in Cloud meanwhile: nothing is left to put back.
+		if (error.code === "SESSION_TERMINATED") return { agentStopped: false };
+		if (error.status !== 404) return cloudRefusal(error);
+		// A Cloud without the route answers 404 as well.
+		const live = await liveInCloud(cloud, move.orgId, move.cloudSessionId);
+		return live ? { failed: appI18n.t("moveHere.cancelUnsupported") } : { agentStopped: false };
+	}
+}
+
+async function liveInCloud(cloud: NonNullable<CancelDeps["cloud"]>, orgId: string, sessionId: string): Promise<boolean> {
+	try {
+		return !(await cloud.getSession(orgId, sessionId, { signal: AbortSignal.timeout(CANCEL_CALL_MS) })).session.isTerminated;
+	} catch (error) {
+		unlessGone(error);
+		return false;
+	}
+}
+
+function unlessGone(error: unknown) {
+	if (!(error instanceof CloudCpError && error.status === 404)) throw error;
+}
+
+/** Signing in again can change a 401. */
+function cloudRefusal(error: unknown): CancelOutcome {
+	return error instanceof CloudCpError && error.status !== 401 && (permanent(error.status, error.code) || error.status === 404) ? { failed: error.message } : "retry";
+}
+
+/** The cancels a dialog works on, which the loop leaves to it. */
+const inDialog = new Set<string>();
+
+/** Runs a dialog's work on a cancelled move, with the loop kept off it. */
+export async function holdCancel<T>(move: CancelledMove, work: () => Promise<T>): Promise<T> {
+	inDialog.add(key(move));
+	try {
+		return await work();
+	} finally {
+		inDialog.delete(key(move));
+	}
+}
+
+/** Drops a cancel that needs nothing more, and what the move had saved for a Try again unless it was not cancelled. */
+export function dropCancel(move: CancelledMove) {
+	useUnfinishedMoveStore.getState().remove(move);
+	if (!cancelledMoves.has(move.moveId)) return;
+	const attempts: UnsettledMoveStore | UnsettledMoveHereStore = move.kind === "cancel" ? useUnsettledMoveStore.getState() : useUnsettledMoveHereStore.getState();
+	const attemptKey = move.kind === "cancel" ? unsettledMoveKey(move.host, move.sessionId) : unsettledMoveHereKey(move.orgId, move.cloudSessionId);
+	if (attempts.moves[attemptKey]?.moveId === move.moveId) attempts.set(attemptKey, undefined);
+}
+
+/** Where a move's work is on GitHub, for the person. */
+export function pushedText({ branch, tip, wip, several }: MovePushed): string {
+	if (!wip) return appI18n.t("move.failedPushed", { branch });
+	return several ? appI18n.t("move.failedPushedWipSeveral", { branch }) : appI18n.t("move.failedPushedWip", { commit: tip.slice(0, 7), branch });
+}
+
+/** What became of a cancelled move, for the person. keep: there is more to know than that it worked. */
+export function cancelText(move: CancelledMove, outcome: CancelOutcome): { title: string; body?: string; keep: boolean } {
+	const { t } = appI18n;
+	const { title, branch } = move;
+	const here = move.kind === "cancel-here";
+	if (outcome === "too-late") return { title: t(here ? "moveHere.cancelTooLate" : "move.cancelTooLate"), keep: false };
+	if (outcome === "retry" || outcome === "other-account") return { title: t("move.cancelling"), body: t("move.cancelPending", { title }), keep: true };
+	if (outcome === "in-use") return { title: t("move.cancelled"), body: t("move.cancelInUse", { title }), keep: true };
+	if ("failed" in outcome) return { title: t("move.cancelGaveUp", { title }), body: outcome.failed || undefined, keep: true };
+	const stays = here
+		? t("moveHere.cancelledStays", { title })
+		: move.hostLabel
+			? t("move.cancelledStaysHost", { title, host: move.hostLabel })
+			: t("move.cancelledStays", { title });
+	const lines = [
+		outcome.agentStopped ? t(here ? "moveHere.failedNotRestarted" : "move.failedNotRolledBack") : stays,
+		move.agentWorked && t("move.cancelledTurn"),
+		move.pushed ? pushedText(move.pushed) : branch && (move.mayBePushed || outcome.mayBePushed) && t("move.cancelledMayBePushed", { branch }),
+		here ? move.cloned && t("moveHere.cancelledClone", move.cloned) : move.createdProject && t("move.cancelledProject", { project: move.createdProject }),
+	].filter(Boolean);
+	return { title: t("move.cancelled"), body: lines.join(" "), keep: outcome.agentStopped || lines.length > 1 };
+}
+
+/** Says what became of a cancelled move; the latest word replaces the one before. */
+export function reportCancel(move: CancelledMove, outcome: CancelOutcome) {
+	const { title, body, keep } = cancelText(move, outcome);
+	useUiStore.getState().showGlobalToast(title, body, {
+		tone: typeof outcome === "object" ? ("failed" in outcome ? "error" : "success") : "info",
+		dedupeKey: `move-${key(move)}`,
+		...(keep ? { durationMs: 0, dismissible: true } : {}),
+	});
+}
+
+/** Takes back what was said of a cancelled move, once its session moves again. */
+export function withdrawCancelReport(move: MoveKey) {
+	const { globalToasts, dismissGlobalToast } = useUiStore.getState();
+	for (const { dedupeKey, nonce } of globalToasts) if (dedupeKey === `move-${key(move)}`) dismissGlobalToast(nonce);
+}
+
 /** Whether a move has been retried long enough to stop. */
-export function finishExpired(move: UnfinishedMove, now = Date.now()): boolean {
+export function finishExpired(move: UnfinishedMove | CancelledMove, now = Date.now()): boolean {
 	return (move.attempts ?? 0) >= MAX_FINISH_ATTEMPTS || now - (move.addedAt ?? now) >= MAX_FINISH_AGE_MS;
 }
 
@@ -170,8 +444,13 @@ export function useFinishUnfinishedMoves() {
 			finishLoopRunning = true;
 			try {
 				const store = useUnfinishedMoveStore.getState;
+				const deps = { daemon: clientForSessionHost, cloud: client, accountId: client ? userId : "" };
 				for (const move of store().moves) {
-					const outcome = await finishMove(move, { daemon: clientForSessionHost, cloud: client, accountId: client ? userId : "" }).catch((): FinishOutcome => "retry");
+					if (isCancelled(move)) {
+						await finishCancelLater(move, deps);
+						continue;
+					}
+					const outcome = await finishMove(move, deps).catch((): FinishOutcome => "retry");
 					if (outcome === "other-account") {
 						// Waits for its account without counting tries, but not past a day.
 						if (finishExpired({ ...move, attempts: 0 })) {
@@ -206,6 +485,23 @@ export function useFinishUnfinishedMoves() {
 	}, [client, hasMoves, userId]);
 }
 
+/** One try of the loop at a cancelled move. */
+async function finishCancelLater(move: CancelledMove, deps: CancelDeps) {
+	const { moves, tried } = useUnfinishedMoveStore.getState();
+	if (inDialog.has(key(move)) || !moves.some((queued) => key(queued) === key(move))) return;
+	const outcome = await finishCancel(move, deps);
+	if (outcome === "other-account" && !finishExpired({ ...move, attempts: 0 })) {
+		if (toldOtherAccount.has(key(move))) return;
+		toldOtherAccount.add(key(move));
+		useUiStore.getState().showGlobalToast(appI18n.t("move.cancelOtherAccount"), undefined, { tone: "info" });
+	} else if (outcome === "retry" && !finishExpired({ ...move, attempts: (move.attempts ?? 0) + 1 })) {
+		tried(move);
+	} else {
+		dropCancel(move);
+		reportCancel(move, outcome === "retry" || outcome === "other-account" ? { failed: "" } : outcome);
+	}
+}
+
 /** A finishing loop is running (useFinishUnfinishedMoves): at most one at a time. */
 let finishLoopRunning = false;
 
@@ -216,6 +512,7 @@ const toldOtherAccount = new Set<string>();
 export function resetFinishLoopForTests() {
 	finishLoopRunning = false;
 	toldOtherAccount.clear();
+	cancelledMoves.clear();
 }
 
 /**
@@ -274,6 +571,8 @@ export interface UnsettledMoveHere {
 	projectId?: string;
 	/** An export Orchestrator Cloud is still running for this move (a 202), which Try again waits on. */
 	exportMoveId?: string;
+	/** The id Cloud was last asked to export under, which it may hold the session for. */
+	newExportId?: string;
 	/** An import of this move got no clear answer: Cloud's agent stays stopped until it is reconciled. */
 	importUnsettled?: boolean;
 }

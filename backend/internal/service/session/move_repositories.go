@@ -357,7 +357,7 @@ func moveRepositoriesNote(m MoveManifest, folders []string) string {
 }
 
 // placeMovedRepositories checks every repository before it moves any branch.
-func (s *Service) placeMovedRepositories(ctx context.Context, project domain.ProjectRecord, moveID string, m MoveManifest) (string, error) {
+func (s *Service) placeMovedRepositories(ctx context.Context, project domain.ProjectRecord, moveID string, m MoveManifest, placed *[]placedBranch) (string, error) {
 	var repos []workspaceRepo
 	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
 		var err error
@@ -404,9 +404,11 @@ func (s *Service) placeMovedRepositories(ctx context.Context, project domain.Pro
 	}
 	folders := make([]string, 0, len(matched))
 	for i, repo := range matched {
-		if err := sessionmove.PlaceBranch(ctx, repo.source, m.Branch, tips[i]); err != nil {
+		was, err := sessionmove.PlaceBranch(ctx, repo.source, m.Branch, tips[i])
+		if err != nil {
 			return "", s.moveRepositoryError(ctx, repo, err)
 		}
+		*placed = append(*placed, placedBranch{repo.source, m.Branch, tips[i], was})
 		folders = append(folders, fmt.Sprintf("%s (folder %s)", repo.label(), repo.directory))
 	}
 	return moveRepositoriesNote(m, folders), nil
@@ -476,7 +478,8 @@ func (s *Service) workspaceTargetRefusal(ctx context.Context, project domain.Pro
 	return nil
 }
 
-func (s *Service) releaseMovedBranches(ctx context.Context, rec domain.SessionRecord) {
+// eachMovedWorktree runs do in every worktree of a session; a failure is only logged.
+func (s *Service) eachMovedWorktree(ctx context.Context, rec domain.SessionRecord, do func(ctx context.Context, worktree string) error) {
 	paths := []string{}
 	if rec.Metadata.WorkspacePath != "" {
 		paths = append(paths, rec.Metadata.WorkspacePath)
@@ -491,8 +494,8 @@ func (s *Service) releaseMovedBranches(ctx context.Context, rec domain.SessionRe
 		}
 	}
 	for _, path := range paths {
-		if err := sessionmove.ReleaseBranch(ctx, path); err != nil {
-			s.moveLog().WarnContext(ctx, "move: release the branch in the moved worktree", "session", rec.ID, "err", err)
+		if err := do(ctx, path); err != nil {
+			s.moveLog().WarnContext(ctx, "move: settle the branch in the moved worktree", "session", rec.ID, "err", err)
 		}
 	}
 }
