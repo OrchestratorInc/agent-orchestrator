@@ -566,7 +566,7 @@ func TestCancelledWorkerTimeoutReleasesWaiters(t *testing.T) {
 	reader, writer := io.Pipe()
 	events := make(chan Event)
 	var once sync.Once
-	w := &worker{input: writer, events: events, cancel: func() {
+	w := &worker{input: writer, events: events, ready: true, cancel: func() {
 		once.Do(func() { _ = reader.Close(); close(events) })
 	}}
 	s.worker = w
@@ -586,6 +586,43 @@ func TestCancelledWorkerTimeoutReleasesWaiters(t *testing.T) {
 	if s.worker != nil {
 		t.Fatal("retained unresponsive worker")
 	}
+}
+
+func TestCancellingWhileTheModelLoadsKeepsTheWorker(t *testing.T) {
+	s := New(t.TempDir())
+	reader, writer := io.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, reader) }()
+	events := make(chan Event, 3)
+	killed := make(chan struct{})
+	var once sync.Once
+	w := &worker{input: writer, events: events, done: make(chan struct{}), cancel: func() {
+		once.Do(func() { close(killed); close(events); _ = reader.Close() })
+	}}
+	s.worker = w
+	s.recording = true
+	(&Session{svc: s, worker: w}).Close(false)
+	s.mu.Lock()
+	done := w.resetting
+	s.mu.Unlock()
+	select {
+	case <-killed:
+		t.Fatal("killed the worker while its model was still loading")
+	case <-time.After(cancelTimeout + 200*time.Millisecond):
+	}
+	events <- Event{Type: "ready"}
+	events <- Event{Type: "listening"}
+	events <- Event{Type: "cancelled"}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("reset did not finish once the model was ready")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.worker != w {
+		t.Fatal("discarded the loaded model")
+	}
+	s.stopWorker()
 }
 
 func TestModelIsNotInstalledUntilItsRuntimeIsFullyBuilt(t *testing.T) {
