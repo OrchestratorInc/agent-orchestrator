@@ -32870,6 +32870,10 @@ components:
         oldestSequence:
           format: int64
           type: integer
+        openQuestions:
+          items:
+            $ref: '#/components/schemas/ConversationActivityResponse'
+          type: array
         rateLimits:
           $ref: '#/components/schemas/ConversationRateLimitsPayload'
         sessionId:

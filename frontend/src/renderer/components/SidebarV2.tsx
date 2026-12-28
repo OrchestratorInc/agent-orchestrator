@@ -72,6 +72,9 @@ import {
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
+import { cardQuestions, plainOption } from "./chat/BotQuestionCard";
+import { requestChatItemFocus } from "../lib/chat-item-focus";
+import { useBotOpenQuestion, type BotOpenQuestion } from "../hooks/useBotOpenQuestion";
 import { SessionPreviewCardAdapter } from "./SessionsBoardAdapters";
 import {
 	DropdownMenu,
@@ -2527,6 +2530,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const sharedFace = useBotFace(orchestrator ? botFaceKey(project.hostId, orchestrator.id) : undefined);
 	const faceWorking = sharedFace === "working";
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
+	const openQuestion = useBotOpenQuestion(orchestrator?.id, project.hostId, indicator === "input" && !cloud).data ?? undefined;
 	const rowKey = sessionUiKey(project.id, project.hostId);
 	const previewAt = lastMessage?.at ? Date.parse(lastMessage.at) : 0;
 	useEffect(() => {
@@ -2746,7 +2750,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 				{preview.open ? (
 					<HoverCardContent
 						align="start"
-						animation={preview.animation}
+						animation="none"
 						className="w-72 p-0"
 						collisionPadding={8}
 						side="right"
@@ -2757,8 +2761,14 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							activity={activity}
 							bot={bot}
 							hostLabel={hostLabel}
+							onJumpToQuestion={orchestrator && openQuestion ? () => {
+								preview.hide();
+								requestChatItemFocus(sessionUiKey(orchestrator.id, project.hostId), openQuestion.activity.id);
+								openBotView();
+							} : undefined}
 							orchestrator={orchestrator}
 							project={project}
+							question={indicator === "input" ? openQuestion : undefined}
 							working={faceWorking}
 						/>
 					</HoverCardContent>
@@ -2953,6 +2963,8 @@ function OrchestratorPreviewCard({
 	orchestrator,
 	activity,
 	hostLabel,
+	question,
+	onJumpToQuestion,
 }: {
 	project: WorkspaceSummary;
 	bot: { name: string; color: string };
@@ -2961,6 +2973,9 @@ function OrchestratorPreviewCard({
 	activity: string;
 	/** The connected machine it runs on, when not this computer. */
 	hostLabel?: string;
+	/** The question its chat waits on, read before the card opens. */
+	question?: BotOpenQuestion;
+	onJumpToQuestion?: () => void;
 }) {
 	const { t } = useTranslation();
 	const workers = sortedWorkerSessions(project.sessions).filter(sessionIsActive);
@@ -2973,7 +2988,7 @@ function OrchestratorPreviewCard({
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<span className="truncate text-sm text-foreground" data-orchestrator-preview-name="">{bot.name}</span>
 					<span className="flex min-w-0 items-center gap-3 text-caption text-muted-foreground">
-						<span className="truncate" data-orchestrator-preview-activity="">{activity}</span>
+						<span className="shrink-0" data-orchestrator-preview-activity="">{activity}</span>
 						<span className={cn("inline-flex items-center gap-1", hostLabel && !cloud ? "min-w-0" : "shrink-0")} data-orchestrator-preview-where={cloud ? "cloud" : hostLabel ? "host" : "local"}>
 							{cloud ? <CloudMark /> : <Laptop aria-hidden="true" className="size-icon-xs shrink-0" />}
 							{cloud ? t("shell.cloudProjectBadge") : hostLabel ? <span className="truncate">{hostLabel}</span> : t("shell.orchestratorPreview.thisComputer")}
@@ -2987,6 +3002,7 @@ function OrchestratorPreviewCard({
 					</span>
 				</div>
 			</div>
+			{question ? <OrchestratorPreviewQuestion question={question} onJump={onJumpToQuestion} /> : null}
 			<div className="flex min-w-0 flex-col">
 				<span className="pb-1 text-caption text-passive">{t("inspector.workers")}</span>
 				{shown.length === 0 ? (
@@ -3009,6 +3025,33 @@ function OrchestratorPreviewCard({
 					<span className="pt-1 text-caption text-passive">{t("shell.orchestratorPreview.more", { count: workers.length - shown.length })}</span>
 				) : null}
 			</div>
+		</div>
+	);
+}
+
+/** The orchestrator's open question in its hover card: the first question, its options as the chat lists unanswered ones, and a jump to its card. */
+function OrchestratorPreviewQuestion({ question, onJump }: { question: BotOpenQuestion; onJump?: () => void }) {
+	const { t } = useTranslation();
+	const questions = cardQuestions(question.activity, question.harness, "show");
+	const first = questions?.[0];
+	const prompt = first?.prompt ?? question.activity.detail?.message ?? question.activity.summary;
+	return (
+		<div className="flex min-w-0 flex-col gap-1" data-orchestrator-preview-question={question.activity.id}>
+			<span className="flex items-center justify-between gap-3 pb-1 text-caption text-passive">
+				<span className="truncate">{t("inspector.workersReason.question")}</span>
+				{questions && questions.length > 1 ? <span className="shrink-0 tabular-nums">{t("bots.question.pager", { current: 1, total: questions.length })}</span> : null}
+			</span>
+			{prompt ? <span className="line-clamp-3 break-words pb-1.5 text-sm text-foreground" data-orchestrator-preview-question-prompt="">{prompt}</span> : null}
+			{first?.options.map((option) => (
+				<span className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2" data-orchestrator-preview-question-option="" key={option.value}>
+					<span className="min-w-0 flex-1 break-words text-sm text-passive">{plainOption(option.label)}</span>
+				</span>
+			))}
+			{onJump ? (
+				<Button className="mt-1.5 w-fit text-caption text-status-working" data-orchestrator-preview-question-jump="" onClick={onJump} size="xs" type="button" variant="link">
+					{t("comment.jump")}
+				</Button>
+			) : null}
 		</div>
 	);
 }

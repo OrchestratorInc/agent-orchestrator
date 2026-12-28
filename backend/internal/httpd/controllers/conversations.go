@@ -2041,22 +2041,29 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 		if through > 0 && activity.Sequence <= through {
 			continue
 		}
-		out.Activities = append(out.Activities, ConversationActivityResponse{
-			Kind:           "activity",
-			ID:             activity.ID,
-			TurnID:         activity.TurnID,
-			Sequence:       activity.Sequence,
-			Revision:       activity.Revision,
-			ActivityKind:   string(activity.Kind),
-			Status:         string(activity.Status),
-			Summary:        activity.Summary,
-			Detail:         activityDetailPayload(activity),
-			RequestID:      activity.RequestID,
-			ProviderItemID: activity.ProviderItemID,
-			CreatedAt:      activity.CreatedAt.UTC().Format(time.RFC3339),
-		})
+		out.Activities = append(out.Activities, conversationActivityResponse(activity))
+	}
+	for _, question := range s.OpenQuestions {
+		out.OpenQuestions = append(out.OpenQuestions, conversationActivityResponse(question))
 	}
 	return out
+}
+
+func conversationActivityResponse(activity domain.ConversationActivity) ConversationActivityResponse {
+	return ConversationActivityResponse{
+		Kind:           "activity",
+		ID:             activity.ID,
+		TurnID:         activity.TurnID,
+		Sequence:       activity.Sequence,
+		Revision:       activity.Revision,
+		ActivityKind:   string(activity.Kind),
+		Status:         string(activity.Status),
+		Summary:        activity.Summary,
+		Detail:         activityDetailPayload(activity),
+		RequestID:      activity.RequestID,
+		ProviderItemID: activity.ProviderItemID,
+		CreatedAt:      activity.CreatedAt.UTC().Format(time.RFC3339),
+	}
 }
 
 func usageLimitPayload(limit *domain.ConversationUsageLimit) *ConversationUsageLimitResponse {

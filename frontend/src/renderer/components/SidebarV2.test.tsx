@@ -31,6 +31,7 @@ import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { useSessionReadStore } from "../stores/session-read-store";
 import type { BotMessagePreview } from "../lib/bot-message-preview";
+import type { BotOpenQuestion } from "../hooks/useBotOpenQuestion";
 import { useUiStore } from "../stores/ui-store";
 import { buildSidebarSessionOrder, pinnedFolderId } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
@@ -232,6 +233,14 @@ vi.mock("../hooks/useSettings", () => ({
 vi.mock("../hooks/useBotLastMessage", () => ({
 	useBotLastMessage: (homeSessionId?: string) => ({ data: homeSessionId ? botLastMessages[homeSessionId] : undefined }),
 }));
+const { botOpenQuestions, requestChatItemFocusMock } = vi.hoisted(() => ({
+	botOpenQuestions: {} as Record<string, BotOpenQuestion | undefined>,
+	requestChatItemFocusMock: vi.fn(),
+}));
+vi.mock("../hooks/useBotOpenQuestion", () => ({
+	useBotOpenQuestion: (sessionId: string | undefined, _hostId: string | undefined, enabled: boolean) => ({ data: sessionId && enabled ? botOpenQuestions[sessionId] : undefined }),
+}));
+vi.mock("../lib/chat-item-focus", () => ({ requestChatItemFocus: requestChatItemFocusMock }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { DELETE: deleteMock, GET: getMock, POST: postMock },
@@ -1224,6 +1233,43 @@ describe("Sessions and orchestrators", () => {
 		const asking = card.querySelector<HTMLElement>('[data-orchestrator-preview-worker="proj-1-w0"]')!;
 		expect(asking.querySelector("[data-orchestrator-preview-worker-status]")).toHaveTextContent("Needs input");
 		expect(row).toHaveAttribute("data-preview-open");
+	});
+
+	it("shows the question an orchestrator waits on in its hover card, and jumps to it in the chat", async () => {
+		const user = userEvent.setup();
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "needs_input" };
+		const library = { type: "string", title: "Library", description: "Which chart library?", oneOf: [{ const: "recharts", title: "Recharts (Recommended)" }, { const: "visx", title: "visx" }] };
+		const theme = { type: "string", title: "Theme", description: "Follow the dark theme?", oneOf: [{ const: "yes", title: "Yes" }, { const: "no", title: "No" }] };
+		botOpenQuestions[orchestrator.id] = {
+			harness: "claude-code",
+			activity: {
+				kind: "activity", id: "ask-1", sequence: 3, revision: 1, requestId: "ao-ask-1", activityKind: "user_input", status: "pending",
+				summary: "Which chart library?", createdAt: "2026-12-17T00:00:00Z",
+				detail: { inputMode: "form", schema: { type: "object", properties: { question_0: library, question_1: theme } } },
+			},
+		};
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		resetSessionPreviewWarmth();
+		renderSidebar({ workspaces: [{ ...botProject("Project One"), sessions: [orchestrator] }, adhoc] });
+		const row = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"]')!;
+
+		await user.hover(row.querySelector("[data-orchestrator-open]")!);
+		const question = await waitFor(() => {
+			const found = document.querySelector<HTMLElement>('[data-orchestrator-preview-question="ask-1"]');
+			expect(found).not.toBeNull();
+			return found!;
+		});
+		expect(question).toHaveTextContent("Asked you a question");
+		expect(question).toHaveTextContent("1 of 2");
+		expect(question.querySelector("[data-orchestrator-preview-question-prompt]")).toHaveTextContent("Which chart library?");
+		// Read-only, as the chat lists an unanswered question's options, without "(Recommended)".
+		expect([...question.querySelectorAll("[data-orchestrator-preview-question-option]")].map((option) => option.textContent)).toEqual(["Recharts", "visx"]);
+		expect(question.querySelector("[data-orchestrator-preview-question-option] button, [data-orchestrator-preview-question-option][role]")).toBeNull();
+
+		await user.click(within(question).getByRole("button", { name: "Jump to message" }));
+		expect(requestChatItemFocusMock).toHaveBeenCalledWith("proj-1-orchestrator", "ask-1");
+		await waitFor(() => expect(document.querySelector("[data-orchestrator-preview]")).toBeNull());
+		delete botOpenQuestions[orchestrator.id];
 	});
 
 	it("drops an orchestrator row's unread count once its orchestrator is open", () => {
