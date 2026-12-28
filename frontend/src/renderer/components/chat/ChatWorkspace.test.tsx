@@ -2305,6 +2305,35 @@ describe("ChatWorkspace timeline", () => {
 		expect(onSend).toHaveBeenCalledTimes(1);
 	});
 
+	it("keeps the reaction picker open through a missed host check and sends nothing until the host answers", async () => {
+		const turnId = "bot-away";
+		const createdAt = "2026-08-11T10:01:00Z";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 1,
+			turns: [{ id: turnId, state: "completed", requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt }],
+			items: [{ kind: "message", id: "answer", turnId, sequence: 1, revision: 0, role: "assistant", origin: "provider", text: "Ready", streaming: false, createdAt }],
+		};
+		const onSend = vi.fn();
+		const chat = (away: boolean) => (
+			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} excerptsEnabled onSend={onSend} hostAway={away} sendBlockedReason={away ? "Held" : undefined} />
+				</BubbleReplies.Provider>
+			</ChatBotIdentity.Provider>
+		);
+		const { rerender } = render(chat(false));
+		await userEvent.click(screen.getByRole("button", { name: "Add reaction" }));
+		const thumb = await screen.findByRole("button", { name: "👍" });
+		rerender(chat(true));
+		expect(thumb).toBeInTheDocument();
+		await userEvent.click(thumb);
+		expect(onSend).not.toHaveBeenCalled();
+		expect(screen.getByText("Not connected")).toBeVisible();
+		rerender(chat(false));
+		expect(screen.queryByText("Not connected")).toBeNull();
+	});
+
 	it.each([
 		["a wake's tell", { kind: "activity", id: "answer", turnId: "wake", sequence: 1, revision: 2, activityKind: "system", status: "completed", summary: "Dark mode is done.", createdAt: "2026-08-11T10:01:00Z", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Dark mode is done." } } }],
 		["a reply with a wake tag", { kind: "message", id: "answer", turnId: "wake", sequence: 1, revision: 2, role: "assistant", origin: "provider", text: "[now] Dark mode is done.", streaming: false, createdAt: "2026-08-11T10:01:00Z" }],
@@ -3758,6 +3787,14 @@ describe("ChatWorkspace timeline", () => {
 			// The wait behind sizes.mjs is not run.sh's time.
 			view.rerender(<ChatWorkspace snapshot={snapshot("completed")} />);
 			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running run\.sh·\ds$/);
+			const moved = snapshot("completed");
+			view.rerender(<ChatWorkspace snapshot={{ ...moved, latestSequence: 99, items: [...moved.items, {
+				kind: "activity", id: "loose", sequence: 99, revision: 0, activityKind: "ao_action", status: "completed", summary: "Spawned an agent", createdAt: ago(0),
+				detail: { action: "session.spawned", operationId: "s-1", targetSessionId: "s-1" },
+			}] }} />);
+			const label = screen.getByTestId("live-working-label");
+			expect(label.closest("[data-chat-turn]")?.getAttribute("data-chat-turn")).toMatch(/:live-row$/);
+			expect(label).toHaveTextContent(/^Running run\.sh·\ds$/);
 			view.unmount();
 
 			// One update can carry both changes.

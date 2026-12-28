@@ -239,6 +239,20 @@ func (t *Tracker) Remove(id string) {
 	delete(t.seen, id)
 }
 
+// SettleUnlisted ends a live task whose end time is unknown: it leaves the list,
+// and a repeated start of the same run cannot bring it back.
+func (t *Tracker) SettleUnlisted(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	task, exists := t.tasks[id]
+	if !exists || task.EndedAt != nil {
+		return
+	}
+	t.rememberSettled(task)
+	delete(t.tasks, id)
+	delete(t.seen, id)
+}
+
 // ReconcileShells replaces the shell membership after a complete native read.
 // Missing jobs are removed without inventing an outcome; native completion
 // events retain real outcomes separately.

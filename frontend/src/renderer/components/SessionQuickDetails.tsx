@@ -702,6 +702,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								muted={routine.paused}
 								onClick={() => jumpTo("summary")}
 								testId="quick-details-bot-routine"
+								title={`${routine.name} · ${routine.scheduleText}`}
+								truncateMeta
 							/>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
@@ -1205,6 +1207,8 @@ type QuickRowProps = {
 	labelDetail?: string;
 	/** The label alone on one line; the meta, and `metaEnd` at its far end, on a second line under it. */
 	stacked?: boolean;
+	/** A long meta ends in an ellipsis instead of squeezing the label out. */
+	truncateMeta?: boolean;
 	metaEnd?: ReactNode;
 	count?: number;
 	meta?: ReactNode;
@@ -1237,6 +1241,7 @@ function QuickRow({
 	testId,
 	title,
 	stacked = false,
+	truncateMeta = false,
 	metaEnd,
 	menuEntries,
 	menuLoading = false,
@@ -1292,15 +1297,15 @@ function QuickRow({
 					</span>
 				</span>
 			) : (
-				<span className="flex min-w-0 items-center gap-2">
+				<span className={cn("flex min-w-0 items-center gap-2", truncateMeta && "max-w-3/5 shrink-0")}>
 					{icon}
 					<span className="truncate">{label}</span>
 					{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
 				</span>
 			)}
-			{stacked ? null : <span className="flex shrink-0 items-center gap-1.5">
+			{stacked ? null : <span className={cn("flex items-center gap-1.5", truncateMeta ? "min-w-0" : "shrink-0")}>
 				{badge ? <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" /> : null}
-				{meta ? <span className={cn("text-xs", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
+				{meta ? <span className={cn("text-xs", truncateMeta && "truncate", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
 				{count !== undefined && count > 0 ? (
 					<span className="font-mono text-xs tabular-nums text-passive group-hover:text-muted-foreground">{count}</span>
 				) : null}
