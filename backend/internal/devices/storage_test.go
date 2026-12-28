@@ -140,8 +140,6 @@ func TestTheSweepLeavesSessionsThatMayStillBuild(t *testing.T) {
 		"untouched but working now": {LastActive: storageNow.Add(-22 * 24 * time.Hour), Busy: true},
 		"last activity unknown":     {},
 		"archive under three days":  {Ended: true, EndedAt: storageNow.Add(-71 * time.Hour), LastActive: storageNow.Add(-30 * 24 * time.Hour)},
-		"open twenty days":          {LastActive: storageNow.Add(-20 * 24 * time.Hour)},
-		"open exactly three weeks":  {LastActive: storageNow.Add(-21 * 24 * time.Hour)},
 	}
 	for name, ws := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -175,6 +173,13 @@ func TestTheSweepCleansSessionFilesWhileDeviceSupportIsOff(t *testing.T) {
 	if err := os.Remove(markerPath(lab.dataDir)); err != nil {
 		t.Fatal(err)
 	}
+	for _, days := range []int{20, 21} {
+		lab.spaces[0].LastActive = storageNow.Add(-time.Duration(days) * 24 * time.Hour)
+		if swept := lab.service().sweepStorage(t.Context()); len(swept.Removed) != 0 {
+			t.Fatalf("deleted %v after %d days with device support off", swept.Removed, days)
+		}
+	}
+	lab.spaces[0].LastActive = storageNow.Add(-22 * 24 * time.Hour)
 	leftovers := []string{filepath.Join(lab.dataDir, "devices", "swept"), filepath.Join(lab.dataDir, "worktrees", ".swept")}
 	for _, dir := range leftovers {
 		mkfile(t, filepath.Join(dir, "folder-1", "x", "lib.js"), "x")
@@ -325,8 +330,22 @@ func TestTheSweepDeletesDerivedDataOfAOWorktreesOnly(t *testing.T) {
 	}
 }
 
+func TestSweepKeepsPackagesWhileRemovingStaleNativeBuilds(t *testing.T) {
+	lab := filesLab(t)
+	lab.spaces[0].LastActive = storageNow.Add(-4 * 24 * time.Hour)
+	mkfile(t, lab.app("ios", "Pods", "lib.a"), "library")
+	lab.service().sweepStorage(t.Context())
+	if exists(lab.app("android", "app", "build")) || exists(lab.app("ios", "build")) {
+		t.Error("kept native output after four days")
+	}
+	if !exists(lab.app("node_modules")) || !exists(lab.app("ios", "Pods")) {
+		t.Error("deleted packages before three weeks")
+	}
+}
+
 func TestTheSweepDeletesDerivedDataOfAStaleSession(t *testing.T) {
 	lab := newStorageLab(t)
+	lab.spaces[0].LastActive = storageNow.Add(-4 * 24 * time.Hour)
 	mkdir(t, lab.app("ios", "App.xcworkspace"))
 	stale := lab.derivedFor("Stale-eee", lab.app("ios", "App.xcworkspace"))
 	lab.service().sweepStorage(context.Background())

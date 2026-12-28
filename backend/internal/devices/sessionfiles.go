@@ -72,7 +72,8 @@ type folderSizes struct {
 // sessions can share one, as an ended orchestrator and its replacement do.
 type sessionFolder struct {
 	WorkspaceInfo
-	sessions []domain.SessionID
+	sessions   []domain.SessionID
+	nativeOnly bool
 	// paths are all its names, links to it included: a process may show any.
 	paths []string
 }
@@ -139,7 +140,8 @@ func (s *Service) sessionFolders(ctx context.Context, state *sweepState) ([]sess
 			return nil, err
 		}
 	}
-	var busy []string
+	var busy, keepPackages []string
+	devicesOn := state != nil && Enabled(s.cfg.DataDir)
 	byPath := make(map[string]int)
 	undated := make(map[domain.SessionID]archiveObservation)
 	now := s.cfg.Now().UTC()
@@ -162,7 +164,14 @@ func (s *Service) sessionFolders(ctx context.Context, state *sweepState) ([]sess
 				undated[ws.Session] = seen
 				ws.EndedAt = seen.Since
 			}
-			ws.Busy = ws.Busy || !ws.eligible(now) || (s.cfg.Mutating != nil && s.cfg.Mutating(ws.Session)) ||
+			if !ws.eligibleForPackages(now) {
+				if devicesOn && !ws.Ended && !ws.LastActive.IsZero() && now.Sub(ws.LastActive) >= staleBuildsAfter {
+					keepPackages = append(keepPackages, ids...)
+				} else {
+					ws.Busy = true
+				}
+			}
+			ws.Busy = ws.Busy || (s.cfg.Mutating != nil && s.cfg.Mutating(ws.Session)) ||
 				slices.ContainsFunc(ids, func(path string) bool { return strings.Contains(commands, path) })
 		}
 		if ws.Busy {
@@ -192,13 +201,20 @@ func (s *Service) sessionFolders(ctx context.Context, state *sweepState) ([]sess
 	for i := range busy {
 		busy[i] = key(busy[i])
 	}
-	for i := range folders {
-		folders[i].Busy = slices.ContainsFunc(folders[i].paths, func(path string) bool {
+	for i := range keepPackages {
+		keepPackages[i] = key(keepPackages[i])
+	}
+	overlaps := func(paths, protected []string) bool {
+		return slices.ContainsFunc(paths, func(path string) bool {
 			path = key(path)
-			return slices.ContainsFunc(busy, func(other string) bool {
+			return slices.ContainsFunc(protected, func(other string) bool {
 				return strings.HasPrefix(path, other) || strings.HasPrefix(other, path)
 			})
 		})
+	}
+	for i := range folders {
+		folders[i].Busy = overlaps(folders[i].paths, busy)
+		folders[i].nativeOnly = overlaps(folders[i].paths, keepPackages)
 	}
 	return folders, nil
 }
@@ -360,11 +376,15 @@ func (s *Service) deleteFolderFiles(ctx context.Context, target sessionFolder, s
 			return err
 		}
 	}
-	dirs := slices.DeleteFunc(installedDirs(ctx, folder.Path), func(dir string) bool { return !deletable(ctx, folder.Path, dir) })
+	candidates := installedDirs
+	if folder.nativeOnly {
+		candidates = buildOutputDirs
+	}
+	dirs := slices.DeleteFunc(candidates(ctx, folder.Path), func(dir string) bool { return !deletable(ctx, folder.Path, dir) })
 	// An install or a build may write deep inside without its folder changing.
 	recent := s.cfg.Now().Add(-writingFor)
 	if state != nil {
-		recent = s.cfg.Now().Add(-archiveGrace)
+		recent = s.cfg.Now().Add(-staleBuildsAfter)
 	}
 	quiet := func(dir string) error {
 		if written := writtenSince(ctx, dir, recent); ctx.Err() != nil {
@@ -454,7 +474,7 @@ func (s *Service) freeFolder(ctx context.Context, target sessionFolder, dirs []s
 	if target.Path != "" && folders[i].Path != target.Path {
 		return sessionFolder{}, errFilesInUse
 	}
-	if state != nil && (folders[i].Session != target.Session || folders[i].Ended != target.Ended || folders[i].Generation != target.Generation) {
+	if state != nil && (folders[i].Session != target.Session || folders[i].Ended != target.Ended || folders[i].Generation != target.Generation || folders[i].nativeOnly != target.nativeOnly) {
 		return sessionFolder{}, errFilesInUse
 	}
 	if folders[i].Busy {

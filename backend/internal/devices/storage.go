@@ -49,6 +49,7 @@ var (
 
 const (
 	archiveGrace          = 72 * time.Hour
+	staleBuildsAfter      = 72 * time.Hour
 	openSessionInactivity = 21 * 24 * time.Hour
 	sweepBatchSize        = 4
 )
@@ -104,7 +105,7 @@ type sweepState struct {
 	Undated map[domain.SessionID]archiveObservation
 }
 
-func (ws WorkspaceInfo) eligible(now time.Time) bool {
+func (ws WorkspaceInfo) eligibleForPackages(now time.Time) bool {
 	if ws.Ended {
 		return !ws.EndedAt.IsZero() && now.Sub(ws.EndedAt) >= archiveGrace && now.Sub(ws.LastActive) >= archiveGrace
 	}
@@ -198,7 +199,7 @@ func (s *Service) sweepDerivedData(ctx context.Context, folders []sessionFolder,
 	roots := managedRoots(filepath.Join(s.cfg.DataDir, "worktrees"))
 	derived := s.derivedDataDir()
 	entries, _ := os.ReadDir(derived)
-	recent := s.cfg.Now().Add(-archiveGrace)
+	recent := s.cfg.Now().Add(-staleBuildsAfter)
 	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return

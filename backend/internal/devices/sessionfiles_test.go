@@ -529,7 +529,7 @@ func TestSweepProtectsOverlappingActiveSession(t *testing.T) {
 			lab.spaces[0].EndedAt = storageNow.Add(-100 * time.Hour)
 			lab.spaces[0].LastActive = storageNow.Add(-100 * time.Hour)
 			lab.spaces = append(lab.spaces, WorkspaceInfo{Session: "other", Path: filepath.Join(lab.worktree, rel), LastActive: storageNow.Add(-20 * 24 * time.Hour)})
-			if swept := lab.service().sweepStorage(t.Context()); len(swept.Removed) != 0 || !exists(lab.app("node_modules")) {
+			if swept := lab.service().sweepStorage(t.Context()); !exists(lab.app("node_modules")) || !exists(filepath.Join(lab.worktree, "node_modules")) {
 				t.Fatalf("cleaned shared work: %+v", swept)
 			}
 		})
