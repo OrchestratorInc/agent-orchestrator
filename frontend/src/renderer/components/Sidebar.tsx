@@ -1358,15 +1358,12 @@ export const Sidebar = memo(function Sidebar({
 						/>
 					</SidebarMenuItem>
 					{IS_DEV ? (
-						<SidebarMenuItem>
+						<SidebarMenuItem onFocus={prefetchWrapped} onPointerDown={prefetchWrapped} onPointerEnter={prefetchWrapped}>
 							<SidebarTopNavRow
 								active={selection.isWrapped}
 								icon={<WandSparkles aria-hidden="true" />}
 								label="Wrapped"
 								onClick={selection.goWrapped}
-								onFocus={prefetchWrapped}
-								onPointerDown={prefetchWrapped}
-								onPointerEnter={prefetchWrapped}
 								tooltip="Wrapped"
 								trailing="2026"
 							/>
