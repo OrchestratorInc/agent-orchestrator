@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dictationClient } from "../../lib/dictation-client";
-import { dictationStreamingEnabled } from "../../lib/dictation-preferences";
+import { dictationForcedLanguage, dictationSmartFormattingEnabled, dictationStreamingEnabled } from "../../lib/dictation-preferences";
 import { playDictationSound } from "../../lib/dictation-sound";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import type { DictationEvent } from "../../../shared/dictation";
+import { formatDictation } from "../../../shared/dictation-format";
 
 import type { DictationPhase } from "../../../shared/dictation-controller";
 
@@ -93,7 +94,9 @@ export function useDictation(target: DictationTarget) {
 					break;
 				case "end":
 					playOffSoundOnce();
-					targetRef.current.onText(event.text);
+					targetRef.current.onText(
+						dictationSmartFormattingEnabled() ? formatDictation(event.text, dictationForcedLanguage()) : event.text,
+					);
 					end(true, true);
 					break;
 				case "error":

@@ -11,12 +11,14 @@ import {
 	dictationLanguagePreference,
 	dictationMicrophoneId,
 	dictationMode,
+	dictationSmartFormattingEnabled,
 	dictationStopAfterSilenceMs,
 	dictationStreamingEnabled,
 	migrateDictationLanguage,
 	setDictationLanguage,
 	setDictationMicrophone,
 	setDictationMode,
+	setDictationSmartFormatting,
 	setDictationStopAfterSilence,
 	setDictationStreaming,
 	type DictationMode,
@@ -55,6 +57,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 	const settingsModal = useUiStore((state) => state.settingsModal);
 	const [mode, setMode] = useState<DictationMode>(dictationMode);
 	const [streaming, setStreaming] = useState(dictationStreamingEnabled);
+	const [smartFormatting, setSmartFormatting] = useState(dictationSmartFormattingEnabled);
 	const [silence, setSilence] = useState(dictationStopAfterSilenceMs);
 	const [microphone, setMicrophone] = useState<string>(dictationMicrophoneId() ?? "default");
 	const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
@@ -405,6 +408,16 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 						onCheckedChange={(value) => {
 							setStreaming(value);
 							setDictationStreaming(value);
+						}}
+					/>
+				</SettingsRow>
+				<SettingsRow label={t("dictation.smartFormatting")} description={t("dictation.smartFormattingDescription")}>
+					<Switch
+						aria-label={t("dictation.smartFormatting")}
+						checked={smartFormatting}
+						onCheckedChange={(value) => {
+							setSmartFormatting(value);
+							setDictationSmartFormatting(value);
 						}}
 					/>
 				</SettingsRow>

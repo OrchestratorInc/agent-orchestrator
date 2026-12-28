@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../../shared/dictation";
+import { setDictationSmartFormatting } from "../../lib/dictation-preferences";
 import { useDictation } from "./useDictation";
 
 const sound = vi.hoisted(() => ({ play: vi.fn() }));
@@ -35,6 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	cleanup();
+	setDictationSmartFormatting(true);
 	bridge.listeners.clear();
 });
 
@@ -71,6 +73,21 @@ describe("dictation completion before submission", () => {
 		expect(target.onText).toHaveBeenLastCalledWith("change forty");
 		emit({ type: "end", text: "Change 42." });
 		expect(target.onText).toHaveBeenLastCalledWith("Change 42.");
+	});
+
+	it("formats the final wording but not the words still being recognized", () => {
+		const { target } = record();
+		emit({ type: "text", text: "um first, fix the parser" });
+		expect(target.onText).toHaveBeenLastCalledWith("um first, fix the parser");
+		emit({ type: "end", text: "Um, first, fix the parser. Second, run the tests." });
+		expect(target.onText).toHaveBeenLastCalledWith("1. Fix the parser\n2. Run the tests");
+	});
+
+	it("keeps the recognizer's wording when smart formatting is off", () => {
+		setDictationSmartFormatting(false);
+		const { target } = record();
+		emit({ type: "end", text: "Um, fix the parser." });
+		expect(target.onText).toHaveBeenLastCalledWith("Um, fix the parser.");
 	});
 
 	it("waits through interim results and delivers the final text before allowing send", async () => {

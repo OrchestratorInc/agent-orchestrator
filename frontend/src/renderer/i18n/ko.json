@@ -7758,6 +7758,8 @@
 	"dictation.seconds": "{{count}} s",
 	"dictation.streaming": "Show words while speaking",
 	"dictation.streamingDescription": "Stream partial words into the composer, replacing them with the final text.",
+	"dictation.smartFormatting": "스마트 서식",
+	"dictation.smartFormattingDescription": "받아쓰기가 끝나면 군말을 지우고, 말로 고친 내용을 반영하고, 목록을 정리합니다. 영어만 지원합니다.",
 	"sideChat.dictate": "Dictate",
 	"sideChat.stopDictation": "Stop dictation",
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",

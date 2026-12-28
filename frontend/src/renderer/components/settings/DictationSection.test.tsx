@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resetDictationInstall } from "../../lib/dictation-install";
+import { dictationSmartFormattingEnabled, setDictationSmartFormatting } from "../../lib/dictation-preferences";
 import { useUiStore } from "../../stores/ui-store";
 import { DictationSection } from "./DictationSection";
 
@@ -217,4 +218,15 @@ it("shows System default once when Windows also lists a default device", async (
 	const microphone = screen.getByRole("combobox", { name: "Microphone" });
 	await waitFor(() => expect(api.GET).toHaveBeenCalled());
 	expect(microphone).toHaveTextContent(/^System default$/);
+});
+
+it("turns smart formatting off and remembers it", async () => {
+	setDictationSmartFormatting(true);
+	renderSection();
+	const toggle = screen.getByRole("switch", { name: "Smart formatting" });
+	expect(toggle).toBeChecked();
+	await userEvent.click(toggle);
+	expect(toggle).not.toBeChecked();
+	expect(dictationSmartFormattingEnabled()).toBe(false);
+	setDictationSmartFormatting(true);
 });

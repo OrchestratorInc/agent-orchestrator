@@ -7738,6 +7738,8 @@
 	"dictation.seconds": "{{count}} s",
 	"dictation.streaming": "Show words while speaking",
 	"dictation.streamingDescription": "Stream partial words into the composer, replacing them with the final text.",
+	"dictation.smartFormatting": "Akıllı biçimlendirme",
+	"dictation.smartFormattingDescription": "Bitirdiğinizde dolgu sözcüklerini kaldırır, sözlü düzeltmeleri uygular ve listeleri düzenler. Yalnızca İngilizce.",
 	"sideChat.dictate": "Dictate",
 	"sideChat.stopDictation": "Stop dictation",
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",

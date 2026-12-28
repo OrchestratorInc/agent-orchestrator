@@ -4,6 +4,7 @@ import type { DictationStatus } from "./dictation-install";
 
 const keys = {
 	streaming: "ao.dictation.streaming",
+	smartFormatting: "ao.dictation.smartFormatting",
 	mode: "ao.dictation.mode",
 	language: "ao.dictation.language",
 	languageMigrated: "ao.dictation.language.migrated",
@@ -38,6 +39,15 @@ export function dictationStreamingEnabled(): boolean {
 
 export function setDictationStreaming(enabled: boolean) {
 	write(keys.streaming, enabled ? "on" : "off");
+}
+
+/** Whether the final transcript is cleaned up and laid out (see shared/dictation-format). Default on. */
+export function dictationSmartFormattingEnabled(): boolean {
+	return read(keys.smartFormatting) !== "off";
+}
+
+export function setDictationSmartFormatting(enabled: boolean) {
+	write(keys.smartFormatting, enabled ? "on" : "off");
 }
 
 export function dictationMode(): DictationMode {
