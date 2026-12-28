@@ -169,7 +169,93 @@ describe("LocalArtifactMediaComments", () => {
 		await userEvent.click(marker);
 		expect(within(await screen.findByTestId("local-thread-card")).getByText("Later moment")).toBeInTheDocument();
 	});
+
+	it("leaves playback alone when pressing a single-note badge again to close it", async () => {
+		const { state, pause } = stubVideoPlayback(100);
+		const key = artifactCommentsKey("sess-1", "clip.mp4");
+		useArtifactCommentsStore.getState().addThread(key, { sessionId: "sess-1", path: "clip.mp4", name: "clip.mp4" }, { place: { kind: "media", anchor: videoCommentAnchor(12.5) }, body: "Check frame" });
+		render(<TooltipProvider><VideoView /></TooltipProvider>);
+		const video = document.querySelector("video")!;
+		act(() => { video.dispatchEvent(new Event("loadedmetadata")); });
+
+		const badge = await screen.findByTestId("artifact-comments-timeline-point");
+		await userEvent.click(badge);
+		expect(within(await screen.findByTestId("local-thread-card")).getByText("Check frame")).toBeInTheDocument();
+		expect(pause).toHaveBeenCalled();
+		expect(video.currentTime).toBe(12.5);
+
+		pause.mockClear();
+		state.paused = false;
+		video.currentTime = 48;
+		fireEvent.timeUpdate(video);
+
+		await userEvent.click(badge);
+		await waitFor(() => expect(screen.queryByTestId("local-thread-card")).not.toBeInTheDocument());
+		expect(pause).not.toHaveBeenCalled();
+		expect(state.paused).toBe(false);
+		expect(video.currentTime).toBe(48);
+	});
+
+	it("seeks to each note's own timestamp when stepping through a shared badge, and leaves playback alone when closing", async () => {
+		const { state, pause } = stubVideoPlayback(600);
+		const key = artifactCommentsKey("sess-1", "clip.mp4");
+		const owner = { sessionId: "sess-1", path: "clip.mp4", name: "clip.mp4" };
+		useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "media", anchor: videoCommentAnchor(120) }, body: "First" });
+		useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "media", anchor: videoCommentAnchor(125) }, body: "Second" });
+		useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "media", anchor: videoCommentAnchor(125) }, body: "Third" });
+		render(<TooltipProvider><VideoView /></TooltipProvider>);
+		const video = document.querySelector("video")!;
+		act(() => { video.dispatchEvent(new Event("loadedmetadata")); });
+
+		const badge = await screen.findByTestId("artifact-comments-timeline-point");
+		await userEvent.click(badge);
+		expect(within(await screen.findByTestId("local-thread-card")).getByText("First")).toBeInTheDocument();
+		expect(video.currentTime).toBe(120);
+
+		await userEvent.click(badge);
+		expect(within(await screen.findByTestId("local-thread-card")).getByText("Second")).toBeInTheDocument();
+		expect(video.currentTime).toBe(125);
+
+		pause.mockClear();
+		state.paused = false;
+		video.currentTime = 200;
+		fireEvent.timeUpdate(video);
+
+		await userEvent.click(badge);
+		expect(within(await screen.findByTestId("local-thread-card")).getByText("Third")).toBeInTheDocument();
+		expect(pause).toHaveBeenCalled();
+		expect(video.currentTime).toBe(125);
+
+		pause.mockClear();
+		state.paused = false;
+		video.currentTime = 250;
+		fireEvent.timeUpdate(video);
+
+		await userEvent.click(badge);
+		await waitFor(() => expect(screen.queryByTestId("local-thread-card")).not.toBeInTheDocument());
+		expect(pause).not.toHaveBeenCalled();
+		expect(state.paused).toBe(false);
+		expect(video.currentTime).toBe(250);
+	});
 });
+
+function stubVideoPlayback(duration: number) {
+	const state = { currentTime: 0, paused: true };
+	vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(4);
+	vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(duration);
+	vi.spyOn(HTMLMediaElement.prototype, "currentTime", "get").mockImplementation(() => state.currentTime);
+	vi.spyOn(HTMLMediaElement.prototype, "currentTime", "set").mockImplementation((value) => {
+		state.currentTime = value;
+	});
+	vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => state.paused);
+	const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {
+		state.paused = true;
+	});
+	vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => {
+		state.paused = false;
+	});
+	return { state, pause };
+}
 
 function VideoView() {
 	const queue = useArtifactCommentQueue({ name: "clip.mp4", path: "clip.mp4", sessionId: "sess-1" });
