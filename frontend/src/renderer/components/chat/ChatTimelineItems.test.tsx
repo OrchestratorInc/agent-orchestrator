@@ -1269,6 +1269,7 @@ describe("MCP tool rows", () => {
 	it("keeps image bytes out of expanded MCP output and preserves accompanying text", () => {
 		const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 		const image = { type: "image", mimeType: "image/png", data };
+		const tiff = btoa("II\x2a\x00" + "\x00".repeat(119));
 		const blocks = [
 			image,
 			{ ...image, data: `data:image/png;base64,${data}` },
@@ -1281,7 +1282,14 @@ describe("MCP tool rows", () => {
 				...base, id: "chart", status: "completed", summary: "Chart",
 				detail: {
 					content: blocks,
-					result: { content: [{ source: { media_type: "image/png", data } }], page: 2 },
+					result: {
+						content: [
+							{ source: { media_type: "image/png", data } },
+							{ type: "image", mimeType: "image/tiff", data: tiff, bytes: 123, source: { type: "base64", media_type: "image/png", data } },
+							{ ...image, source: { type: "base64", media_type: "image/tiff", data: tiff, truncated: true } },
+						],
+						page: 2,
+					},
 				},
 			}} />,
 		);
@@ -1291,7 +1299,8 @@ describe("MCP tool rows", () => {
 		expect(screen.getByText("image/jpeg (2 KB)")).toBeInTheDocument();
 		expect(container.querySelector('[data-tool-box="output"] pre')?.textContent).toBe("Legend\nSummary");
 		const images = screen.getAllByRole("img");
-		expect(images).toHaveLength(4);
+		expect(container.textContent).not.toContain(tiff);
+		expect(images).toHaveLength(6);
 		for (const image of images) {
 			expect(image).toHaveAttribute("src", `data:image/png;base64,${data}`);
 			expect(image).toHaveAttribute("alt", "image/png (68 B)");

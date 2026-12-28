@@ -4667,6 +4667,15 @@ function inlineToolImageData(raw: unknown, kind: "content" | "structured" | "bas
 	return { mime: prefix?.[1], data: previewable ? data : undefined, bytes };
 }
 
+function toolImagePreview(payload: ReturnType<typeof inlineToolImageData>, declaredMime: unknown, truncated: unknown, declaredBytes?: unknown) {
+	const mimeType = payload?.mime ?? declaredMime;
+	const mime = typeof mimeType === "string" && /^image\/[a-z0-9.+-]{1,64}$/i.test(mimeType) ? mimeType : undefined;
+	const bytes = typeof declaredBytes === "number" ? declaredBytes : payload?.bytes;
+	const src = mime && TOOL_RASTER_MIME.test(mime) && payload?.data && !truncated
+		? `data:${mime};base64,${payload.data}` : undefined;
+	return { src, mime, bytes };
+}
+
 // Some MCP tools echo structuredContent as JSON text. Match the entire value
 // regardless of key order so unrelated text stays untouched.
 function sameToolJson(left: unknown, right: unknown): boolean {
@@ -4712,13 +4721,19 @@ function splitToolImages(value: unknown) {
 			|| (stub && (typeof record.mimeType === "string" || typeof record.bytes === "number"));
 		let rest: Record<string, unknown> | undefined;
 		if (imageBlock || imageSource || resourceData) {
-			const payload = directData ?? sourceData ?? resourceData;
-			const mimeType = payload?.mime ?? (imageSource ? source.media_type : record.mimeType);
-			const mime = typeof mimeType === "string" && /^image\/[a-z0-9.+-]{1,64}$/i.test(mimeType) ? mimeType : undefined;
-			const bytes = imageBlock && typeof record.bytes === "number" ? record.bytes : payload?.bytes;
-			const src = mime && TOOL_RASTER_MIME.test(mime) && payload?.data && !record.truncated && !(imageSource && source.truncated)
-				? `data:${mime};base64,${payload.data}` : undefined;
-			images.push({ src, mime, bytes });
+			const sourceOnly = imageSource && !directData;
+			const direct = imageBlock && !sourceOnly
+				? toolImagePreview(directData, record.mimeType, record.truncated, record.bytes) : undefined;
+			const fromSource = imageSource ? toolImagePreview(
+				sourceData,
+				source.media_type,
+				source.truncated || (sourceOnly && record.truncated),
+				source.bytes ?? (sourceOnly && imageBlock ? record.bytes : undefined),
+			) : undefined;
+			const resource = resourceData && toolImagePreview(resourceData, record.mimeType, record.truncated);
+			const candidates = [direct, fromSource, resource];
+			const preview = candidates.find((candidate) => candidate?.src) ?? direct ?? fromSource ?? resource;
+			if (preview) images.push(preview);
 			rest = { ...record };
 			if (resourceData) delete rest.blob;
 			if (imageBlock) {
