@@ -110,12 +110,25 @@ export function normalizeCanvas(data: Partial<SessionCanvas>): SessionCanvas {
 	};
 }
 
-/** Pins a comment on a frame; resolves to the canvas after the change. */
+const COMMENT_ANSWER_TIMEOUT_MS = 15_000;
+
+/**
+ * Pins a comment on a frame; resolves to the canvas after the change. A retry
+ * passes the comment ids known before the first try, whose answer may have been
+ * lost after the daemon saved it: a saved comment is never posted again.
+ */
 export async function addCanvasComment(
 	sessionId: string,
 	body: components["schemas"]["AddCanvasCommentRequest"],
+	knownIds?: ReadonlySet<string>,
 ): Promise<SessionCanvas> {
-	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/comments", { params: { path: { sessionId } }, body });
+	const signal = AbortSignal.timeout(COMMENT_ANSWER_TIMEOUT_MS);
+	if (knownIds) {
+		const current = await fetchCanvas(sessionId, signal);
+		const text = body.text.trim();
+		if (current.comments.some((comment) => !knownIds.has(comment.id) && comment.frameId === body.frameId && comment.text === text)) return current;
+	}
+	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/comments", { params: { path: { sessionId } }, body, signal });
 	if (error || !data) throw apiErrorException(error, "couldn't add the comment");
 	return normalizeCanvas(data.canvas);
 }

@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CanvasFrame, SessionCanvas } from "../hooks/useSessionCanvas";
+import { apiClient } from "../lib/api-client";
 import { useUiStore } from "../stores/ui-store";
 import { SessionCanvasView } from "./SessionCanvasView";
 import { TooltipProvider } from "./ui/tooltip";
@@ -144,6 +145,38 @@ describe("SessionCanvasView comment draft persistence", () => {
 		await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
 		expect(storeCanvasMock).toHaveBeenCalledWith(expect.anything(), "canvas-sess-pending", nextCanvas);
 		reopened.unmount();
+	});
+
+	it("unlocks a send that never answers, and a retry never posts a comment that was saved", async () => {
+		const { addCanvasComment } = await vi.importActual<typeof import("../hooks/useSessionCanvas")>("../hooks/useSessionCanvas");
+		addCanvasCommentMock.mockImplementation(addCanvasComment);
+		const deadline = new AbortController();
+		const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+		const post = vi.spyOn(apiClient, "POST").mockImplementation(((_path: string, init: { signal: AbortSignal }) =>
+			new Promise((_resolve, reject) => {
+				init.signal.addEventListener("abort", () => reject(init.signal.reason));
+			})) as never);
+		const saved = { ...makeCanvas(), comments: [{ id: "c2", frameId: "frame-1", x: 50, y: 50, text: "Fix the footer", createdAt: "2026-12-01T00:00:00Z" }], revision: 2 };
+		const get = vi.spyOn(apiClient, "GET").mockResolvedValue({ data: saved } as never);
+		onTestFinished(() => [timeout, post, get].forEach((spy) => spy.mockRestore()));
+
+		const view = renderCanvas("canvas-sess-hung");
+		await userEvent.type(await openDraftOnFrame(), "Fix the footer");
+		await userEvent.click(screen.getByRole("button", { name: "Post" }));
+		expect(screen.getByRole("textbox")).toBeDisabled();
+		view.unmount();
+
+		await act(async () => deadline.abort(new DOMException("signal timed out", "TimeoutError")));
+
+		renderCanvas("canvas-sess-hung");
+		await waitFor(() => expect(screen.getByRole("textbox")).toBeEnabled());
+		expect(screen.getByRole("textbox")).toHaveValue("Fix the footer");
+		await userEvent.click(screen.getByRole("button", { name: "Post" }));
+
+		await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
+		expect(get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/canvas", expect.anything());
+		expect(post).toHaveBeenCalledTimes(1);
+		expect(storeCanvasMock).toHaveBeenCalledWith(expect.anything(), "canvas-sess-hung", saved);
 	});
 
 	it("clears the draft when a delayed POST succeeds while away", async () => {

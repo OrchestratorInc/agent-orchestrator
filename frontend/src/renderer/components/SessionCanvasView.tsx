@@ -68,7 +68,8 @@ type ViewMemory = { camera: Camera; follow: boolean };
 type ElementMark = { frameId: string; element: PickedElement };
 /** A comment being written, pinned at a point of a frame. */
 type CommentDraft = { frameId: string; x: number; y: number; width?: number; height?: number; element: PickedElement | null };
-type DraftMemory = { anchor: CommentDraft; text: string; posting: boolean; token: number };
+/** `knownIds` is set by the first send: the comments the canvas had before it. */
+type DraftMemory = { anchor: CommentDraft; text: string; posting: boolean; token: number; knownIds?: ReadonlySet<string> };
 /** An area being dragged out, in board pixels: it may start off any frame. */
 type Sketch = { x0: number; y0: number; x1: number; y1: number };
 /** A drag shorter than this, in frame pixels, is a click on an element rather than an area. */
@@ -196,22 +197,24 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const getSessionDraft = useCallback(() => draftMemory.get(draftKey) ?? null, [draftKey]);
 	const draftEntry = useSyncExternalStore(subscribeSessionDraft, getSessionDraft, () => null);
 	const draft = draftEntry?.anchor ?? null;
-	const createdDraftTokenRef = useRef<number | null>(null);
+	// A draft restored on mount leaves the focus where the session switch put it.
+	const [restoredToken] = useState(() => draftMemory.get(draftKey)?.token);
 	const setDraft = useCallback((anchor: CommentDraft | null) => {
 		if (!anchor) {
-			createdDraftTokenRef.current = null;
 			setStoredDraft(draftKey, null);
 			return;
 		}
-		if (draftMemory.get(draftKey)?.posting) return;
-		const token = ++nextDraftToken;
-		createdDraftTokenRef.current = token;
-		setStoredDraft(draftKey, { anchor, text: "", posting: false, token });
+		const current = draftMemory.get(draftKey);
+		if (current?.posting) return;
+		// Commenting on the same point again keeps what was typed there.
+		const samePin = current && current.anchor.frameId === anchor.frameId && current.anchor.x === anchor.x && current.anchor.y === anchor.y;
+		setStoredDraft(draftKey, samePin ? { ...current, anchor } : { anchor, text: "", posting: false, token: ++nextDraftToken });
 	}, [draftKey]);
 	const updateDraftText = useCallback((token: number, text: string) => {
 		const current = draftMemory.get(draftKey);
 		if (!current || current.token !== token || current.posting) return;
-		current.text = text;
+		// Stored without telling listeners, so typing never redraws the board.
+		draftMemory.set(draftKey, { ...current, text });
 	}, [draftKey]);
 	const [sketch, setSketch] = useState<Sketch | null>(null);
 	const [spaceHeld, setSpaceHeld] = useState(false);
@@ -592,7 +595,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const postDraft = useCallback(async (token: number, text: string): Promise<boolean> => {
 		const current = draftMemory.get(draftKey);
 		if (!current || current.token !== token || current.posting || !text.trim()) return false;
-		const submitted: DraftMemory = { ...current, text, posting: true };
+		const submitted: DraftMemory = { ...current, text, posting: true, knownIds: current.knownIds ?? new Set(comments.map((comment) => comment.id)) };
 		setStoredDraft(draftKey, submitted);
 		try {
 			const next = await addCanvasComment(sessionId, {
@@ -602,11 +605,14 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 				...(submitted.anchor.width && submitted.anchor.height ? { width: submitted.anchor.width, height: submitted.anchor.height } : {}),
 				text,
 				...(submitted.anchor.element ? { element: { selector: submitted.anchor.element.selector, tag: submitted.anchor.element.tag, text: submitted.anchor.element.text } } : {}),
-			});
+			}, current.knownIds);
 			storeCanvas(queryClient, sessionId, next);
 			if (draftMemory.get(draftKey)?.token === submitted.token) {
+				const viewport = viewportRef.current;
+				const focused = document.activeElement;
+				const focusIsFree = !focused || focused === document.body || viewport?.contains(focused);
 				setStoredDraft(draftKey, null);
-				viewportRef.current?.focus({ preventScroll: true });
+				if (focusIsFree) viewport?.focus({ preventScroll: true });
 			}
 			return true;
 		} catch (cause) {
@@ -617,7 +623,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			useUiStore.getState().showGlobalToast(t("canvas.commentFailed"), cause instanceof Error ? cause.message : undefined, "error");
 			return false;
 		}
-	}, [draftKey, queryClient, sessionId, t]);
+	}, [comments, draftKey, queryClient, sessionId, t]);
 	const resolveComment = useCallback(async (commentId: string) => {
 		try {
 			storeCanvas(queryClient, sessionId, await resolveCanvasComments(sessionId, [commentId]));
@@ -744,7 +750,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			setSketch(null);
 			if (!drawn || event.type === "pointercancel") return;
 			const landed = areaOnFrame(framesRef.current, sketchRect(drawn));
-			if (!landed || (draftEntry && (draftEntry.posting || draftEntry.text.trim()))) return;
+			const open = draftMemory.get(draftKey);
+			if (!landed || open?.posting || open?.text.trim()) return;
 			const { frame, rect } = landed;
 			if (rect.width >= MIN_AREA_PX && rect.height >= MIN_AREA_PX) {
 				setSelectedId(frame.id);
@@ -987,7 +994,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 						})}
 						{draftEntry && draftFrame ? (
 							<CommentDraftCard
-								autoFocus={createdDraftTokenRef.current === draftEntry.token}
+								autoFocus={draftEntry.token !== restoredToken}
 								draft={draftEntry.anchor}
 								frame={draftFrame}
 								initialText={draftEntry.text}
