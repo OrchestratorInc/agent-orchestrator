@@ -73,26 +73,26 @@ func (s *Store) ListMovePlacements(ctx context.Context, moveID string) ([]domain
 	return placed, err
 }
 
-// ForgetMovePlacement drops one of them once its branch is back.
-func (s *Store) ForgetMovePlacement(ctx context.Context, moveID, repo, branch string) error {
+// ForgetMovePlacement drops one of them once its branch is back, or has moved
+// on. A move that placed the branch on top of it then puts it back to where
+// this one found it.
+func (s *Store) ForgetMovePlacement(ctx context.Context, moveID string, placed domain.MovePlacement) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.qw.DeleteMovePlacement(ctx, gen.DeleteMovePlacementParams{MoveID: moveID, Repo: repo, Branch: branch})
+	return s.inTx(ctx, "forget move placement", func(q *gen.Queries) error {
+		if err := q.DeleteMovePlacement(ctx, gen.DeleteMovePlacementParams{MoveID: moveID, Repo: placed.Repo, Branch: placed.Branch}); err != nil {
+			return err
+		}
+		return q.MovePlacementsPast(ctx, gen.MovePlacementsPastParams{Was: placed.Was, Repo: placed.Repo, Branch: placed.Branch, Tip: placed.Tip})
+	})
 }
 
-// ForgetMovePlacements drops what is kept for a move whose branches stay, and
-// what any other move kept for the branches it took.
-func (s *Store) ForgetMovePlacements(ctx context.Context, moveID string, taken []domain.MovePlacement) error {
+// ForgetMovePlacements drops what is kept for the branches of a move that
+// stay, whichever move recorded it.
+func (s *Store) ForgetMovePlacements(ctx context.Context, moveID string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.inTx(ctx, "forget move placements", func(q *gen.Queries) error {
-		for _, branch := range taken {
-			if err := q.DeleteBranchPlacements(ctx, gen.DeleteBranchPlacementsParams{Repo: branch.Repo, Branch: branch.Branch}); err != nil {
-				return err
-			}
-		}
-		return q.DeleteMovePlacements(ctx, moveID)
-	})
+	return s.qw.DeleteMovePlacements(ctx, moveID)
 }
 
 // AddMoveCloneFolder records a folder a move clones into until RemoveMoveCloneFolder.

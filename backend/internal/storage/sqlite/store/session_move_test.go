@@ -192,16 +192,33 @@ func TestMovePlacementsStayUntilTheirBranchIsSettled(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("m-1", "/api", "/docs", "/web")
-	if err := s.ForgetMovePlacement(ctx, "m-1", "/docs", "feat/x"); err != nil {
+	if err := s.ForgetMovePlacement(ctx, "m-1", domain.MovePlacement{Repo: "/docs", Branch: "feat/x", Tip: "tip"}); err != nil {
 		t.Fatal(err)
 	}
 	want("m-1", "/api", "/web")
-	if err := s.RecordMovePlacement(ctx, "m-2", domain.MovePlacement{Repo: "/api", Branch: "feat/y", Tip: "tip"}, time.Now()); err != nil {
-		t.Fatal(err)
+	for moveID, placed := range map[string]domain.MovePlacement{
+		// Taken as it was, which a retry of the move that placed it does not record over.
+		"m-1": {Repo: "/web", Branch: "feat/x", Tip: "tip", Was: "tip"},
+		"m-2": {Repo: "/web", Branch: "feat/x", Tip: "tip", Was: "tip"},
+		"m-3": {Repo: "/api", Branch: "feat/x", Tip: "later", Was: "tip"},
+	} {
+		if err := s.RecordMovePlacement(ctx, moveID, placed, time.Now()); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := s.ForgetMovePlacements(ctx, "m-2", []domain.MovePlacement{{Repo: "/web", Branch: "feat/x"}}); err != nil {
+	if placed, err := s.ListMovePlacements(ctx, "m-1"); err != nil || placed[1].Was != "" {
+		t.Fatalf("after a retry: %+v, %v", placed, err)
+	}
+	if err := s.ForgetMovePlacements(ctx, "m-2"); err != nil {
 		t.Fatal(err)
 	}
 	want("m-1", "/api")
 	want("m-2")
+	if err := s.ForgetMovePlacement(ctx, "m-1", domain.MovePlacement{Repo: "/api", Branch: "feat/x", Tip: "tip", Was: "before"}); err != nil {
+		t.Fatal(err)
+	}
+	want("m-1")
+	if placed, err := s.ListMovePlacements(ctx, "m-3"); err != nil || len(placed) != 1 || placed[0].Was != "before" {
+		t.Fatalf("the move on top of it: %+v, %v", placed, err)
+	}
 }

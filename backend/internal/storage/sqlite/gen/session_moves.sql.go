@@ -12,20 +12,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-const deleteBranchPlacements = `-- name: DeleteBranchPlacements :exec
-DELETE FROM move_placements WHERE repo = ? AND branch = ?
-`
-
-type DeleteBranchPlacementsParams struct {
-	Repo   string
-	Branch string
-}
-
-func (q *Queries) DeleteBranchPlacements(ctx context.Context, arg DeleteBranchPlacementsParams) error {
-	_, err := q.db.ExecContext(ctx, deleteBranchPlacements, arg.Repo, arg.Branch)
-	return err
-}
-
 const deleteCancelledMovesBefore = `-- name: DeleteCancelledMovesBefore :exec
 DELETE FROM cancelled_moves WHERE cancelled_at < ?
 `
@@ -60,9 +46,13 @@ func (q *Queries) DeleteMovePlacement(ctx context.Context, arg DeleteMovePlaceme
 }
 
 const deleteMovePlacements = `-- name: DeleteMovePlacements :exec
-DELETE FROM move_placements WHERE move_id = ?
+DELETE FROM move_placements WHERE EXISTS (
+    SELECT 1 FROM move_placements AS own
+    WHERE own.move_id = ? AND own.repo = move_placements.repo AND own.branch = move_placements.branch
+)
 `
 
+// Also what other moves recorded for the branches this one took.
 func (q *Queries) DeleteMovePlacements(ctx context.Context, moveID string) error {
 	_, err := q.db.ExecContext(ctx, deleteMovePlacements, moveID)
 	return err
@@ -195,9 +185,33 @@ func (q *Queries) ListMovePlacements(ctx context.Context, moveID string) ([]List
 	return items, nil
 }
 
+const movePlacementsPast = `-- name: MovePlacementsPast :exec
+UPDATE move_placements SET was = ?1
+WHERE repo = ?2 AND branch = ?3 AND was = ?4
+`
+
+type MovePlacementsPastParams struct {
+	Was    string
+	Repo   string
+	Branch string
+	Tip    string
+}
+
+// A move that found the branch where another placed it puts it back to where that one found it.
+func (q *Queries) MovePlacementsPast(ctx context.Context, arg MovePlacementsPastParams) error {
+	_, err := q.db.ExecContext(ctx, movePlacementsPast,
+		arg.Was,
+		arg.Repo,
+		arg.Branch,
+		arg.Tip,
+	)
+	return err
+}
+
 const upsertMovePlacement = `-- name: UpsertMovePlacement :exec
 INSERT INTO move_placements (move_id, repo, branch, tip, was, placed_at) VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT (move_id, repo, branch) DO UPDATE SET tip = excluded.tip, was = excluded.was, placed_at = excluded.placed_at
+WHERE excluded.was <> excluded.tip
 `
 
 type UpsertMovePlacementParams struct {

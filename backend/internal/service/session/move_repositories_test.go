@@ -938,6 +938,30 @@ func (c *startingCommander) StopUnrecordedAgent(_ context.Context, id domain.Ses
 	return nil
 }
 
+// Two imports stopped halfway, the second on top of the first: cancelled in either order, the branch is gone again.
+func TestCancellingTwoInterruptedMovesPutsTheBranchBack(t *testing.T) {
+	ctx := context.Background()
+	for _, order := range [][]string{{"m-1", "m-2"}, {"m-2", "m-1"}} {
+		repo, tip := pushedBranch(t)
+		first, branch := moveGit(t, repo, "rev-parse", tip+"^"), importManifest(tip).Branch
+		moveGit(t, repo, "update-ref", "refs/heads/"+branch, tip)
+		st := newFakeStore()
+		st.movePlacements = map[string][]domain.MovePlacement{
+			"m-1": {{Repo: repo, Branch: branch, Tip: first}},
+			"m-2": {{Repo: repo, Branch: branch, Tip: tip, Was: first}},
+		}
+		svc := NewWithDeps(Deps{Manager: &startingCommander{fakeCommander: &fakeCommander{}, st: st}, Store: moveStore{fakeStore: st}})
+		for _, moveID := range order {
+			if err := svc.CancelMoveHere(ctx, moveID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if left := moveGit(t, repo, "for-each-ref", "refs/heads/"+branch); left != "" {
+			t.Fatalf("cancelled in the order %v, left %s", order, left)
+		}
+	}
+}
+
 // A move here can be cancelled until its agent starts; from then on the session here is the one that lives.
 func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 	ctx := context.Background()
@@ -1081,17 +1105,20 @@ func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 				}
 			})
 		}
-		for _, meanwhile := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, while a newer move took its branch: %t", name, meanwhile), func(t *testing.T) {
+		for _, when := range []string{"after", "while", "after a daemon stop and a replay of"} {
+			t.Run(name+", "+when+" a newer move taking its branch", func(t *testing.T) {
 				h, repos := prepare(t)
 				stopDuring(t, h)
 				var used []string
-				cancelled := make(chan error, 1)
+				cancelled, atStop := make(chan error, 1), map[string][]domain.MovePlacement{}
 				h.fc.settingUp = func() {
 					for _, repo := range repos {
 						used = append(used, moveGit(t, repo, "for-each-ref", "refs/heads"))
 					}
-					if meanwhile {
+					for of, placed := range h.st.movePlacements {
+						atStop[of] = slices.Clone(placed)
+					}
+					if when == "while" {
 						go func() { cancelled <- h.svc.CancelMoveHere(ctx, "m-1") }()
 						time.Sleep(100 * time.Millisecond)
 					}
@@ -1099,7 +1126,14 @@ func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 				if err := h.run("m-2"); err != nil {
 					t.Fatal(err)
 				}
-				if !meanwhile {
+				h.fc.settingUp = nil
+				if strings.Contains(when, "replay") {
+					maps.Copy(h.st.movePlacements, atStop)
+					if err := h.run("m-2"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if when != "while" {
 					cancelled <- h.svc.CancelMoveHere(ctx, "m-1")
 				}
 				if err := <-cancelled; err != nil {

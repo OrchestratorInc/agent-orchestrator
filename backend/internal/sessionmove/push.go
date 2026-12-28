@@ -111,9 +111,14 @@ func PushBranch(ctx context.Context, worktree string, c Capture, maxFileBytes in
 // SettlePushed moves the worktree's branch and index to the commit PushBranch
 // made of its uncommitted work, once the move is final: what is left then is
 // only what the move did not take. A worktree with a commit or staged content
-// the move does not have, an unfinished merge or rebase, on another branch than
-// it exported, or whose work never reached origin, stays as it is.
+// the move does not have, on another branch than it exported, or whose work
+// never reached origin, stays as it is. An unfinished merge or rebase is
+// ErrOperationInProgress: git can call such a folder clean, and the archive
+// would remove it.
 func SettlePushed(ctx context.Context, worktree string) error {
+	if err := refuseOperation(ctx, worktree); err != nil {
+		return err
+	}
 	branch, ok := exportedBranch(ctx, worktree)
 	if !ok {
 		return ctx.Err()
@@ -167,9 +172,7 @@ func adoptPushed(ctx context.Context, worktree, branch, pushed string) error {
 	if now, ok := exportedBranch(ctx, worktree); !ok || now != branch {
 		return ctx.Err()
 	}
-	if err := refuseOperation(ctx, worktree); errors.Is(err, ErrOperationInProgress) {
-		return nil
-	} else if err != nil {
+	if err := refuseOperation(ctx, worktree); err != nil {
 		return err
 	}
 	base, err := gitLine(ctx, worktree, "rev-parse", pushed+"^1")
@@ -229,13 +232,14 @@ func onlyStaged(ctx context.Context, worktree, base, pushed string) (bool, error
 // onOrigin reports whether origin's branch has commit. Whoever continues the
 // branch may have pushed more on top of it.
 func onOrigin(ctx context.Context, worktree, branch, commit string) (bool, error) {
-	tracking := "refs/remotes/origin/" + branch
-	if contains(ctx, worktree, tracking, commit) {
-		return true, nil
-	}
-	if remote, err := originTip(ctx, worktree, branch); err != nil || remote == "" {
+	remote, err := originTip(ctx, worktree, branch)
+	if err != nil || remote == "" {
 		return false, err
 	}
+	if contains(ctx, worktree, remote, commit) {
+		return true, nil
+	}
+	tracking := "refs/remotes/origin/" + branch
 	if _, err := runRemoteGit(ctx, worktree, "fetch", "--progress", "origin", "+refs/heads/"+branch+":"+tracking); err != nil {
 		return false, err
 	}

@@ -559,8 +559,33 @@ func TestSettlingKeepsWhatTheMoveDidNotTake(t *testing.T) {
 		f, _ := edited(t)
 		g(t, f.src, "branch", "other", g(t, f.src, "commit-tree", "-m", "other", "-p", "HEAD", "HEAD^{tree}"))
 		g(t, f.src, "merge", "-q", "--no-commit", "--no-ff", "-s", "ours", "other")
+		before := stateOf(t, f.src)
+		if err := SettlePushed(t.Context(), f.src); !errors.Is(err, ErrOperationInProgress) || stateOf(t, f.src) != before {
+			t.Fatalf("settled during a merge: %v, now %+v", err, stateOf(t, f.src))
+		}
+	})
+	t.Run("rebasing since", func(t *testing.T) {
+		f, _ := edited(t)
+		g(t, f.src, "commit", "-q", "-am", "mine")
+		_, _ = gitTry(f.src, "rebase", "-q", "--exec", "false", "HEAD^")
+		if err := SettlePushed(t.Context(), f.src); !errors.Is(err, ErrOperationInProgress) {
+			t.Fatalf("settled during a rebase: %v", err)
+		}
+	})
+	t.Run("deleted on origin since", func(t *testing.T) {
+		f, _ := edited(t)
+		g(t, f.origin, "update-ref", "-d", "refs/heads/feat/x")
 		unchanged(t, f)
-		g(t, f.src, "rev-parse", "--verify", "MERGE_HEAD")
+	})
+	t.Run("with origin away", func(t *testing.T) {
+		f, _ := edited(t)
+		if err := os.Rename(f.origin, f.origin+".away"); err != nil {
+			t.Fatal(err)
+		}
+		before := stateOf(t, f.src)
+		if err := SettlePushed(t.Context(), f.src); err == nil || stateOf(t, f.src) != before {
+			t.Fatalf("settled without asking origin: %v", err)
+		}
 	})
 	t.Run("staged while origin is asked", func(t *testing.T) {
 		f, _ := edited(t)

@@ -383,7 +383,7 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 			s.undoMoveHere(ctx, here)
 			return out, err
 		}
-		s.keepPlacements(ctx, here)
+		s.keepPlacements(ctx, in.MoveID)
 		return out, nil
 	})
 }

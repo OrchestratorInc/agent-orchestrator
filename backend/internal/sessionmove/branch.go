@@ -77,16 +77,16 @@ func resolveRef(ctx context.Context, repo, ref string) (string, bool) {
 	return id, err == nil
 }
 
-// PlaceBranch creates branch at tip, or fast-forwards it. Before it changes the
+// PlaceBranch creates branch at tip, or fast-forwards it. Before it takes the
 // branch it records the commit it is at, "" when there is none. It refuses a
 // branch with commits tip lacks, and one checked out in a worktree, whose files
 // would no longer match it.
 func PlaceBranch(ctx context.Context, repo, branch, tip string, record func(was string) error) error {
 	was, err := placeableFrom(ctx, repo, branch, tip)
-	if err != nil || was == tip {
+	if err != nil {
 		return err
 	}
-	if err := record(was); err != nil {
+	if err := record(was); err != nil || was == tip {
 		return err
 	}
 	_, err = runGit(ctx, repo, nil, nil, "update-ref", "refs/heads/"+branch, tip, was)

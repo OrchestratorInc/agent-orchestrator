@@ -80,7 +80,13 @@ func (m moveStore) RecordMovePlacement(_ context.Context, moveID string, placed 
 	if m.movePlacements == nil {
 		m.movePlacements = map[string][]domain.MovePlacement{}
 	}
-	m.movePlacements[moveID] = append(m.movePlacements[moveID], placed)
+	i := slices.IndexFunc(m.movePlacements[moveID], func(p domain.MovePlacement) bool { return p.Repo == placed.Repo && p.Branch == placed.Branch })
+	switch {
+	case i < 0:
+		m.movePlacements[moveID] = append(m.movePlacements[moveID], placed)
+	case placed.Was != placed.Tip:
+		m.movePlacements[moveID][i] = placed
+	}
 	return nil
 }
 
@@ -88,18 +94,25 @@ func (m moveStore) ListMovePlacements(_ context.Context, moveID string) ([]domai
 	return slices.Clone(m.movePlacements[moveID]), nil
 }
 
-func (m moveStore) ForgetMovePlacement(_ context.Context, moveID, repo, branch string) error {
-	m.movePlacements[moveID] = slices.DeleteFunc(m.movePlacements[moveID], func(p domain.MovePlacement) bool { return p.Repo == repo && p.Branch == branch })
+func (m moveStore) ForgetMovePlacement(_ context.Context, moveID string, placed domain.MovePlacement) error {
+	same := func(p domain.MovePlacement) bool { return p.Repo == placed.Repo && p.Branch == placed.Branch }
+	m.movePlacements[moveID] = slices.DeleteFunc(m.movePlacements[moveID], same)
+	for _, others := range m.movePlacements {
+		for i, p := range others {
+			if same(p) && p.Was == placed.Tip {
+				others[i].Was = placed.Was
+			}
+		}
+	}
 	return nil
 }
 
-func (m moveStore) ForgetMovePlacements(ctx context.Context, moveID string, taken []domain.MovePlacement) error {
-	for of := range m.movePlacements {
-		for _, branch := range taken {
-			_ = m.ForgetMovePlacement(ctx, of, branch.Repo, branch.Branch)
+func (m moveStore) ForgetMovePlacements(_ context.Context, moveID string) error {
+	for _, own := range slices.Clone(m.movePlacements[moveID]) {
+		for of := range m.movePlacements {
+			m.movePlacements[of] = slices.DeleteFunc(m.movePlacements[of], func(p domain.MovePlacement) bool { return p.Repo == own.Repo && p.Branch == own.Branch })
 		}
 	}
-	delete(m.movePlacements, moveID)
 	return nil
 }
 
@@ -750,7 +763,7 @@ func TestExportMoveWritesTheNoteBeforePushing(t *testing.T) {
 	fc := &fakeCommander{}
 	svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}})
 	svc.SetMoveNoter(failingMoveNoter{during: func() {
-		if _, err := svc.ResumeAgentAfterMove(context.Background(), "mer-2", "m-0"); moveRefusal(t, err).Code != "SESSION_MOVING" || len(fc.resumed) != 0 {
+		if _, err := svc.ResumeAgentAfterMove(context.Background(), "mer-2", "m-0"); moveRefusal(t, err).Code != "SESSION_OPERATION_IN_PROGRESS" || len(fc.resumed) != 0 {
 			t.Errorf("resumed %v while a newer move is exported: %v", fc.resumed, err)
 		}
 	}})

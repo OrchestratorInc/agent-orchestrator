@@ -25,16 +25,23 @@ SELECT path FROM move_clone_folders ORDER BY path;
 
 -- name: UpsertMovePlacement :exec
 INSERT INTO move_placements (move_id, repo, branch, tip, was, placed_at) VALUES (?, ?, ?, ?, ?, ?)
-ON CONFLICT (move_id, repo, branch) DO UPDATE SET tip = excluded.tip, was = excluded.was, placed_at = excluded.placed_at;
+ON CONFLICT (move_id, repo, branch) DO UPDATE SET tip = excluded.tip, was = excluded.was, placed_at = excluded.placed_at
+WHERE excluded.was <> excluded.tip;
 
 -- name: ListMovePlacements :many
 SELECT repo, branch, tip, was FROM move_placements WHERE move_id = ? ORDER BY repo, branch;
 
 -- name: DeleteMovePlacements :exec
-DELETE FROM move_placements WHERE move_id = ?;
+-- Also what other moves recorded for the branches this one took.
+DELETE FROM move_placements WHERE EXISTS (
+    SELECT 1 FROM move_placements AS own
+    WHERE own.move_id = ? AND own.repo = move_placements.repo AND own.branch = move_placements.branch
+);
 
 -- name: DeleteMovePlacement :exec
 DELETE FROM move_placements WHERE move_id = ? AND repo = ? AND branch = ?;
 
--- name: DeleteBranchPlacements :exec
-DELETE FROM move_placements WHERE repo = ? AND branch = ?;
+-- name: MovePlacementsPast :exec
+-- A move that found the branch where another placed it puts it back to where that one found it.
+UPDATE move_placements SET was = sqlc.arg(was)
+WHERE repo = sqlc.arg(repo) AND branch = sqlc.arg(branch) AND was = sqlc.arg(tip);
