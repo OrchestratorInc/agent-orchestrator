@@ -14,7 +14,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
-const prSubscriptionNoChecksGrace = 2 * time.Minute
+const (
+	prSubscriptionNoChecksGrace = 2 * time.Minute
+	prSubscriptionReadyGrace    = 45 * time.Second
+)
 
 type prSubscriptionStore interface {
 	ListActivePRSubscriptionsByPR(ctx context.Context, prURL string) ([]domain.PRSubscription, error)
@@ -121,6 +124,12 @@ func (m *Manager) collectPRSubscriptionNudges(
 	var otherNudges map[domain.SessionID][]pendingNudge
 
 	for _, sub := range subs {
+		if deliveredEvent, ok := m.deliveredPRSubscriptionEvent(sub.ID); ok {
+			if _, closeErr := store.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionFired, deliveredEvent, "", now); closeErr != nil {
+				slog.Default().Warn("lifecycle: retry closing delivered PR subscription", "subscription", sub.ID, "err", closeErr)
+			}
+			continue
+		}
 		rec, found, err := m.store.GetSession(ctx, sub.SessionID)
 		if err != nil {
 			return ownerNudges, otherNudges, err
@@ -189,6 +198,16 @@ func (m *Manager) dispatchOtherPRSubscriptionNudges(
 	return errs
 }
 
+func (m *Manager) deliveredPRSubscriptionEvent(id string) (domain.PRSubscriptionEvent, bool) {
+	m.react.mu.Lock()
+	sig, ok := m.react.seen["sub:"+id]
+	m.react.mu.Unlock()
+	if !ok || sig == "" {
+		return "", false
+	}
+	return domain.PRSubscriptionEvent(sig), true
+}
+
 func (m *Manager) markPRSubscriptionFired(ctx context.Context, id string, event domain.PRSubscriptionEvent, summary string) {
 	store, ok := m.store.(prSubscriptionStore)
 	if !ok || id == "" {
@@ -244,6 +263,28 @@ func evaluatePRSubscription(
 		}
 	}
 
+	if !waitingForExpectedHead && (o.CI == domain.CIPending || o.CI == domain.CIFailing) && !baseline.SawNonPassingCI {
+		baseline.SawNonPassingCI = true
+		baselineChanged = true
+	}
+
+	waitingForReadyCI := false
+	if !waitingForExpectedHead && baseline.Draft && !baseline.SawNonPassingCI && headSHA == baseline.HeadSHA {
+		if o.Draft {
+			if baseline.InitialCI == domain.CIPassing {
+				waitingForReadyCI = true
+			}
+		} else if o.CI == domain.CIPassing && !hasNewChecksSinceBaseline(scm, baseline.InitialCheckNames) {
+			if baseline.ReadyObservedAt.IsZero() {
+				baseline.ReadyObservedAt = now
+				baselineChanged = true
+				waitingForReadyCI = true
+			} else if now.Sub(baseline.ReadyObservedAt) < prSubscriptionReadyGrace {
+				waitingForReadyCI = true
+			}
+		}
+	}
+
 	noChecksTimedOut := false
 	if !waitingForExpectedHead && sub.WantsEvent(domain.PREventCIFinished) {
 		if o.CI == domain.CIUnknown && headSHA != "" {
@@ -264,11 +305,11 @@ func evaluatePRSubscription(
 	for _, event := range sub.Events {
 		switch event {
 		case domain.PREventReadyToMerge:
-			if !waitingForExpectedHead && readyToMerge {
+			if !waitingForExpectedHead && !waitingForReadyCI && readyToMerge {
 				return domain.PREventReadyToMerge, prLabel + " is ready to merge (all checks passing, mergeable, no unresolved blockers).", nil, false
 			}
 		case domain.PREventCIPassed:
-			if !waitingForExpectedHead && o.CI == domain.CIPassing {
+			if !waitingForExpectedHead && !waitingForReadyCI && o.CI == domain.CIPassing {
 				return domain.PREventCIPassed, formatSubCIPassedSummary(prLabel, scm), nil, false
 			}
 		case domain.PREventCIFailed:
@@ -278,7 +319,7 @@ func evaluatePRSubscription(
 		case domain.PREventCIFinished:
 			if !waitingForExpectedHead {
 				switch {
-				case o.CI == domain.CIPassing:
+				case !waitingForReadyCI && o.CI == domain.CIPassing:
 					return domain.PREventCIFinished, formatSubCIPassedSummary(prLabel, scm), nil, false
 				case o.CI == domain.CIFailing:
 					return domain.PREventCIFinished, formatSubCIFailedSummary(prLabel, o), nil, false
@@ -486,6 +527,26 @@ func detectNewPRCommentSummary(
 		return fmt.Sprintf("%d new comment(s) on %s from %s.", newCount, prLabel, strings.Join(authors, ", ")), true
 	}
 	return fmt.Sprintf("%d new comment(s) on %s.", newCount, prLabel), true
+}
+
+func hasNewChecksSinceBaseline(scm *ports.SCMObservation, initialNames []string) bool {
+	if scm == nil || len(scm.CI.Checks) == 0 {
+		return false
+	}
+	if len(initialNames) == 0 {
+		return true
+	}
+	known := make(map[string]bool, len(initialNames))
+	for _, name := range initialNames {
+		known[name] = true
+	}
+	for _, ch := range scm.CI.Checks {
+		name := strings.TrimSpace(ch.Name)
+		if name != "" && !known[name] {
+			return true
+		}
+	}
+	return false
 }
 
 func hasActionableUnresolvedComments(comments []domain.PullRequestComment) bool {

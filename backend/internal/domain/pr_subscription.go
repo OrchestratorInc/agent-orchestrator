@@ -95,6 +95,11 @@ func NormalizePRSubscriptionEvents(events []PRSubscriptionEvent) ([]PRSubscripti
 type PRSubscriptionBaseline struct {
 	HeadSHA                string    `json:"headSha,omitempty"`
 	SawExpectedHead        bool      `json:"sawExpectedHead,omitempty"`
+	Draft                  bool      `json:"draft,omitempty"`
+	InitialCI              CIState   `json:"initialCi,omitempty"`
+	InitialCheckNames      []string  `json:"initialCheckNames,omitempty"`
+	ReadyObservedAt        time.Time `json:"readyObservedAt,omitzero"`
+	SawNonPassingCI        bool      `json:"sawNonPassingCi,omitempty"`
 	NoChecksHead           string    `json:"noChecksHead,omitempty"`
 	NoChecksAt             time.Time `json:"noChecksAt,omitzero"`
 	ReviewIDs              []string  `json:"reviewIds,omitempty"`

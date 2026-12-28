@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -239,7 +240,20 @@ func (s *Service) resolvePRForSubscription(
 
 func (s *Service) buildPRSubscriptionBaseline(ctx context.Context, pr domain.PullRequest) domain.PRSubscriptionBaseline {
 	baseline := domain.PRSubscriptionBaseline{
-		HeadSHA: strings.TrimSpace(pr.HeadSHA),
+		HeadSHA:   strings.TrimSpace(pr.HeadSHA),
+		Draft:     pr.Draft,
+		InitialCI: pr.CI,
+	}
+	if checks, err := s.store.ListChecks(ctx, pr.URL); err == nil && len(checks) > 0 {
+		seen := make(map[string]bool, len(checks))
+		for _, ch := range checks {
+			name := strings.TrimSpace(ch.Name)
+			if name != "" && !seen[name] {
+				seen[name] = true
+				baseline.InitialCheckNames = append(baseline.InitialCheckNames, name)
+			}
+		}
+		slices.Sort(baseline.InitialCheckNames)
 	}
 	if reviews, err := s.store.ListPRReviews(ctx, pr.URL); err == nil && len(reviews) > 0 {
 		baseline.ReviewIDs = make([]string, 0, len(reviews))

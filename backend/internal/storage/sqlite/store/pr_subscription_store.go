@@ -118,6 +118,14 @@ func (s *Store) ListActivePRSubscriptionsByPR(ctx context.Context, prURL string)
 	return prSubscriptionsFromGen(rows), nil
 }
 
+func (s *Store) ListActiveSubscribedPRURLs(ctx context.Context) ([]string, error) {
+	urls, err := s.qr.ListActiveSubscribedPRURLs(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list active subscribed PR URLs: %w", err)
+	}
+	return urls, nil
+}
+
 func (s *Store) HasActivePRSubscriptionsForPR(ctx context.Context, prURL string) (bool, error) {
 	has, err := s.qr.HasActivePRSubscriptionsForPR(ctx, prURL)
 	if err != nil {

@@ -12,8 +12,9 @@ import (
 
 type subscriptionFakeStore struct {
 	*fakeStore
-	subs    map[string]domain.PRSubscription
-	details map[string]domain.PullRequestDetails
+	subs     map[string]domain.PRSubscription
+	details  map[string]domain.PullRequestDetails
+	closeErr error
 }
 
 func newSubscriptionFakeStore() *subscriptionFakeStore {
@@ -44,6 +45,9 @@ func (s *subscriptionFakeStore) UpdatePRSubscriptionBaseline(_ context.Context, 
 }
 
 func (s *subscriptionFakeStore) ClosePRSubscription(_ context.Context, id string, status domain.PRSubscriptionStatus, firedEvent domain.PRSubscriptionEvent, firedSummary string, at time.Time) (bool, error) {
+	if s.closeErr != nil {
+		return false, s.closeErr
+	}
 	sub, ok := s.subs[id]
 	if !ok || sub.Status != domain.PRSubscriptionActive {
 		return false, nil
@@ -231,5 +235,126 @@ func TestPRSubscriptionWakesDifferentSubscriberWhenParentPRMerges(t *testing.T) 
 	}
 	if st.subs["sub_owner_ci"].Status != domain.PRSubscriptionCanceled {
 		t.Fatalf("owner ci_passed sub should cancel silently on merge, got %s", st.subs["sub_owner_ci"].Status)
+	}
+}
+
+func TestPRSubscriptionDraftToReadyWaitsForFullCI(t *testing.T) {
+	st := newSubscriptionFakeStore()
+	msg := &fakeMessenger{}
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	m := New(st, msg)
+	m.clock = func() time.Time { return now }
+
+	prURL := "https://github.com/acme/repo/pull/13477"
+	st.sessions["mer-1"] = working("mer-1")
+	st.subs["sub_draft"] = domain.PRSubscription{
+		ID:        "sub_draft",
+		SessionID: "mer-1",
+		PRURL:     prURL,
+		PRNumber:  13477,
+		Events:    []domain.PRSubscriptionEvent{domain.PREventCIPassed},
+		Baseline: domain.PRSubscriptionBaseline{
+			HeadSHA:           "sha-1",
+			Draft:             true,
+			InitialCI:         domain.CIPassing,
+			InitialCheckNames: []string{"ci-ok"},
+		},
+		Status:    domain.PRSubscriptionActive,
+		CreatedAt: now,
+	}
+
+	// Still draft with pre-existing green draft ci-ok must not fire.
+	stillDraft := ports.SCMObservation{
+		Fetched: true,
+		PR:      ports.SCMPRObservation{URL: prURL, Number: 13477, HeadSHA: "sha-1", Draft: true},
+		CI:      ports.SCMCIObservation{Summary: string(domain.CIPassing), HeadSHA: "sha-1", Checks: []ports.SCMCheckObservation{{Name: "ci-ok", Status: "passed"}}},
+	}
+	if err := m.ApplySCMObservation(ctx, "mer-1", stillDraft); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.sent()) != 0 {
+		t.Fatalf("fired while still draft: %q", msg.sent())
+	}
+
+	// Marked ready for review, but only the old draft ci-ok check is present: must wait.
+	justReady := ports.SCMObservation{
+		Fetched: true,
+		PR:      ports.SCMPRObservation{URL: prURL, Number: 13477, HeadSHA: "sha-1", Draft: false},
+		CI:      ports.SCMCIObservation{Summary: string(domain.CIPassing), HeadSHA: "sha-1", Checks: []ports.SCMCheckObservation{{Name: "ci-ok", Status: "passed"}}},
+	}
+	if err := m.ApplySCMObservation(ctx, "mer-1", justReady); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.sent()) != 0 || st.subs["sub_draft"].Baseline.ReadyObservedAt.IsZero() {
+		t.Fatalf("just ready should wait out grace: sent=%q readyAt=%v", msg.sent(), st.subs["sub_draft"].Baseline.ReadyObservedAt)
+	}
+
+	// Full ready-for-review CI starts (pending), then passes with the new lanes.
+	now = now.Add(5 * time.Second)
+	pendingFull := ports.SCMObservation{
+		Fetched: true,
+		PR:      ports.SCMPRObservation{URL: prURL, Number: 13477, HeadSHA: "sha-1", Draft: false},
+		CI:      ports.SCMCIObservation{Summary: string(domain.CIPending), HeadSHA: "sha-1", Checks: []ports.SCMCheckObservation{{Name: "ci-ok", Status: "queued"}, {Name: "go-test", Status: "in_progress"}}},
+	}
+	if err := m.ApplySCMObservation(ctx, "mer-1", pendingFull); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.sent()) != 0 || !st.subs["sub_draft"].Baseline.SawNonPassingCI {
+		t.Fatalf("pending full CI should not fire yet: sent=%q sawNonPassing=%v", msg.sent(), st.subs["sub_draft"].Baseline.SawNonPassingCI)
+	}
+
+	now = now.Add(2 * time.Minute)
+	passedFull := ports.SCMObservation{
+		Fetched: true,
+		PR:      ports.SCMPRObservation{URL: prURL, Number: 13477, HeadSHA: "sha-1", Draft: false},
+		CI:      ports.SCMCIObservation{Summary: string(domain.CIPassing), HeadSHA: "sha-1", Checks: []ports.SCMCheckObservation{{Name: "ci-ok", Status: "passed"}, {Name: "go-test", Status: "passed"}}},
+	}
+	if err := m.ApplySCMObservation(ctx, "mer-1", passedFull); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.sent()) != 1 || st.subs["sub_draft"].Status != domain.PRSubscriptionFired {
+		t.Fatalf("expected one fire after full CI passed, got sends=%d status=%s", len(msg.sent()), st.subs["sub_draft"].Status)
+	}
+}
+
+func TestPRSubscriptionSelfHealsAfterTransientCloseFailure(t *testing.T) {
+	st := newSubscriptionFakeStore()
+	msg := &fakeMessenger{}
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	m := New(st, msg)
+	m.clock = func() time.Time { return now }
+
+	prURL := "https://github.com/acme/repo/pull/55"
+	st.sessions["mer-1"] = working("mer-1")
+	st.subs["sub_heal"] = domain.PRSubscription{
+		ID:        "sub_heal",
+		SessionID: "mer-1",
+		PRURL:     prURL,
+		PRNumber:  55,
+		Events:    []domain.PRSubscriptionEvent{domain.PREventCIPassed},
+		Status:    domain.PRSubscriptionActive,
+		CreatedAt: now,
+	}
+
+	st.closeErr = context.DeadlineExceeded
+	passObs := ports.SCMObservation{
+		Fetched: true,
+		PR:      ports.SCMPRObservation{URL: prURL, Number: 55, HeadSHA: "sha-55"},
+		CI:      ports.SCMCIObservation{Summary: string(domain.CIPassing), HeadSHA: "sha-55"},
+	}
+	if err := m.ApplySCMObservation(ctx, "mer-1", passObs); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.sent()) != 1 || st.subs["sub_heal"].Status != domain.PRSubscriptionActive {
+		t.Fatalf("expected 1 send and still-active row after close error, sends=%d status=%s", len(msg.sent()), st.subs["sub_heal"].Status)
+	}
+
+	// Next poll heals the DB status without sending a second wake.
+	st.closeErr = nil
+	if err := m.ApplySCMObservation(ctx, "mer-1", passObs); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.sent()) != 1 || st.subs["sub_heal"].Status != domain.PRSubscriptionFired {
+		t.Fatalf("expected self-heal without double wake, sends=%d status=%s", len(msg.sent()), st.subs["sub_heal"].Status)
 	}
 }

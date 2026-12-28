@@ -25,6 +25,10 @@ SELECT * FROM pr_subscriptions
 WHERE pr_url = ? AND status = 'active'
 ORDER BY created_at ASC, id ASC;
 
+-- name: ListActiveSubscribedPRURLs :many
+SELECT DISTINCT pr_url FROM pr_subscriptions
+WHERE status = 'active';
+
 -- name: HasActivePRSubscriptionsForPR :one
 SELECT EXISTS (
     SELECT 1 FROM pr_subscriptions

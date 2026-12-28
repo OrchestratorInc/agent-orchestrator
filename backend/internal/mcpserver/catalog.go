@@ -785,7 +785,8 @@ var catalog = []catalogTool{
 	alwaysLoaded(ownSession(routed("pr_watch", "Watch a pull request for events",
 		"Subscribes this session to Orchestrator's background PR watcher for one or more events, then returns immediately. "+
 			"Do not poll, sleep, or run gh pr checks --watch: call this and end your turn, and Orchestrator will wake you when the event occurs. "+
-			"Events: ci_passed, ci_failed, ci_finished, approved, changes_requested, review_comment, merge_conflict, ready_to_merge, new_commits, merged, closed.", true,
+			"Prefer ci_finished when waiting on CI so you wake on pass, fail, or no checks. "+
+			"Events: ci_finished, ci_passed, ci_failed, approved, changes_requested, review_comment, merge_conflict, ready_to_merge, new_commits, merged, closed.", true,
 		map[string]any{
 			"events": map[string]any{
 				"type":     "array",

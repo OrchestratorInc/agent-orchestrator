@@ -236,6 +236,34 @@ func (q *Queries) ListActivePRSubscriptionsBySession(ctx context.Context, sessio
 	return items, nil
 }
 
+const listActiveSubscribedPRURLs = `-- name: ListActiveSubscribedPRURLs :many
+SELECT DISTINCT pr_url FROM pr_subscriptions
+WHERE status = 'active'
+`
+
+func (q *Queries) ListActiveSubscribedPRURLs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listActiveSubscribedPRURLs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var pr_url string
+		if err := rows.Scan(&pr_url); err != nil {
+			return nil, err
+		}
+		items = append(items, pr_url)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPRSubscriptionsBySession = `-- name: ListPRSubscriptionsBySession :many
 SELECT id, session_id, pr_url, pr_number, events_json, note, head_sha, baseline_json, status, fired_event, fired_summary, created_at, closed_at FROM pr_subscriptions
 WHERE session_id = ?

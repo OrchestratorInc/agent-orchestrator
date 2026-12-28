@@ -70,12 +70,15 @@ unless the user explicitly requests a manual watcher.
   watcher and end your turn immediately:
 
 ```sh
-ao pr watch --on ci_passed --note "Report green CI to the user"
+ao pr watch --on ci_finished --note "Report CI outcome to the user"
 ao pr watch --on ci_finished --pr 13494 --note "Merge if green"
 ao pr watch --on ready_to_merge
 ao pr watch ls
 ao pr watch cancel <subscription-id>
 ```
+
+Prefer `ci_finished` over `ci_passed` when waiting on CI so you also wake on
+failures (even when auto-fix CI is off) and on repos with no checks configured.
 
 In Chat sessions, call the `pr_watch` tool (`pr_watch_list` / `pr_watch_cancel`
 to inspect or cancel). Omit `pr` when this session owns one open PR. Supported
