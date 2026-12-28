@@ -171,6 +171,7 @@ type Deps struct {
 // SessionUsageLookup provides durable session facts used to rank agent choices.
 // The SQLite store satisfies this narrow read boundary.
 type SessionUsageLookup interface {
+	ListHarnessSessionUsage(ctx context.Context, harnesses []domain.AgentHarness) (map[domain.AgentHarness]domain.HarnessSessionUsage, error)
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
 }
 

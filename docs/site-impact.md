@@ -50,4 +50,4 @@ The copy is in the private `OrchestratorInc/ao-landing` repository.
 
 ## When no page fits
 
-Propose a new one. Add a docs page in the same PR, under `frontend/src/docs/content/` with its entry in the folder's `meta.json`. Describe a site page in the PR's Site impact list, named like the existing ones (`/mobile`, `/migrate/<tool>`).
+Propose a new one. Add a docs page in the same PR, under `frontend/src/docs/content/` with its entry in the folder's `meta.json`. Describe a site page under Site impact, named like the existing ones (`/mobile`, `/migrate/<tool>`).

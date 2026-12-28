@@ -195,8 +195,8 @@ import { ThisComputerAccess } from "./ThisComputerAccess";
 
 const SWITCH = { name: "Allow access from your devices" };
 const OFF = { name: /^Off/ };
-const START = { name: /^Start sessions/ };
-const FULL = { name: /^Full access/ };
+const START = { name: /^Ask first/ };
+const FULL = { name: /^Always allow/ };
 type CloudBridge = { cloudCp: { request: typeof fake.cloudRequest } };
 const cloudBridge = () => (window as unknown as { ao: CloudBridge }).ao.cloudCp;
 const originalCloudRequest = cloudBridge().request;
