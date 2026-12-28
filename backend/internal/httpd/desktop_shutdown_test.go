@@ -2,6 +2,7 @@ package httpd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -116,9 +117,10 @@ func TestDesktopShutdownEndpoint(t *testing.T) {
 		accept     bool
 		wantStatus int
 		wantStop   bool
+		owner      string
 	}{
 		{name: "plain shutdown preserves agents", wantStatus: http.StatusAccepted},
-		{name: "replace probed daemon", body: fmt.Sprintf(`{"expectedPid":%d}`, os.Getpid()), wantStatus: http.StatusAccepted},
+		{name: "replace probed daemon", body: fmt.Sprintf(`{"expectedPid":%d}`, os.Getpid()), wantStatus: http.StatusAccepted, owner: "app"},
 		{name: "port changed hands", body: fmt.Sprintf(`{"expectedPid":%d}`, os.Getpid()+1), wantStatus: http.StatusConflict},
 		{name: "explicit quit stops agents", body: `{"stopAgents":true,"appRunId":"run-1"}`, accept: true, wantStatus: http.StatusAccepted, wantStop: true},
 		{name: "replacement preserves agents", body: `{"stopAgents":false,"appRunId":"run-1"}`, wantStatus: http.StatusAccepted},
@@ -127,6 +129,7 @@ func TestDesktopShutdownEndpoint(t *testing.T) {
 		{name: "browser cannot request cleanup", body: `{"stopAgents":true,"appRunId":"run-1"}`, origin: "https://example.com", wantStatus: http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AO_OWNER", tc.owner)
 			shutdown := make(chan struct{}, 1)
 			stopRequested := false
 			router := chi.NewRouter()
@@ -148,6 +151,12 @@ func TestDesktopShutdownEndpoint(t *testing.T) {
 				t.Fatalf("status=%d stop=%v, want status=%d stop=%v", response.Code, stopRequested, tc.wantStatus, tc.wantStop)
 			}
 			if response.Code == http.StatusAccepted {
+				var reply struct {
+					KeepAlive *bool `json:"keepAlive"`
+				}
+				if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil || reply.KeepAlive == nil || *reply.KeepAlive != (tc.owner != "app") {
+					t.Fatalf("wrong replacement lifetime for %q: %s", tc.owner, response.Body)
+				}
 				select {
 				case <-shutdown:
 				case <-time.After(time.Second):

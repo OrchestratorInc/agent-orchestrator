@@ -18,7 +18,8 @@ import { browserDaemonOwnershipDecision, browserRuntimeRecoveryDecision, keepAli
 
 const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
 const functions = new Set([
-	"setDaemonStatus", "readDaemonRunFile", "dataDirRecordedPid", "daemonConflict", "daemonIdentityError", "inspectExistingDaemon",
+	"setDaemonStatus", "readDaemonRunFile", "dataDirRecordedPid", "processLiveness", "daemonConflict", "daemonIdentityError", "inspectExistingDaemon",
+	"gracefullyReplaceDaemonForBrowser",
 	"startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
 	"scheduleDaemonAutoRestart", "daemonAutoRestartMarkerMatches", "stopDaemon", "reportDaemonRestartFailure", "startDaemonForRestart", "restartDaemon",
 	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit", "shouldPreserveAgentsOnQuit",
@@ -112,7 +113,7 @@ function setup(platform: "linux" | "win32" = "linux", launchSource = "dev") {
 		repairDevAcpRuntime: async () => undefined, ensureShellEnv: () => shellEnvReady, retryFailedEarlyShellEnvProbe: async () => undefined,
 		resolveDaemonLaunch: () => ({ command: "/owned/ao", args: [], cwd: "/owned/app", source: launchSource, shell: launchSource === "configured" }),
 		daemonLaunchEnv: () => ({}), inspect, browserDaemonOwnershipDecision,
-		shouldReplaceDaemonForStartup, keepAliveForReplacement, gracefullyReplaceDaemonForBrowser: replace,
+		shouldReplaceDaemonForStartup, keepAliveForReplacement, replace,
 		shouldLinkOnAttach: () => false, establishSupervisorLink, resolveDaemonFromPort: direct,
 		resolvedDaemonPort: () => 3001, readDaemonProbe: probe, resolveDaemonFromRunFile, sameCanonicalPath, canonicalPathInside, bundledDaemonIdentityError, desktopDataDir: "/owned/data",
 		runFilePath: () => "/owned/running.json", parseRunFile, readFile: read, rm: unlink,
@@ -138,8 +139,13 @@ function setup(platform: "linux" | "win32" = "linux", launchSource = "dev") {
 	});
 	vm.runInContext(controller, context);
 	const inspectRunFile = vm.runInContext("inspectExistingDaemon", context);
+	const retire = vm.runInContext("gracefullyReplaceDaemonForBrowser", context);
+	vm.runInContext("gracefullyReplaceDaemonForBrowser = replace", context);
 	vm.runInContext("inspectExistingDaemon = inspect", context);
 	return {
+		useShutdownRequest() {
+			replace.mockImplementation(retire);
+		},
 		useDiscovery() {
 			inspect.mockImplementation(inspectRunFile);
 			direct.mockImplementation((deps) => resolveDaemonFromPort(deps!));
@@ -512,6 +518,41 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		expect(h.replace).toHaveBeenCalledWith(expect.objectContaining({ state: "ready", pid: 42 }));
 		expect(h.spawn).toHaveBeenCalledOnce();
 		expect(h.kill).not.toHaveBeenCalled();
+		expect(h.spawn.mock.calls[0][2].env.AO_OWNER).toBe("app");
+	});
+
+	it.each([false, true])("uses the retiring daemon's keepAlive=%s when only the lock identifies it", async (keepAlive) => {
+		const h = setup();
+		h.useShutdownRequest();
+		h.env.AO_KEEP_DAEMON = keepAlive ? "0" : "1";
+		h.setMarker(new Error("missing"));
+		h.setLockPid(73);
+		h.direct.mockResolvedValue({ state: "ready", pid: 73, port: 3001 });
+		h.fetch.mockResolvedValue(Response.json({ pid: 73, keepAlive }, { status: 202 }));
+		await h.start();
+		expect(JSON.parse(h.fetch.mock.calls[0][1].body as string)).toEqual({ expectedPid: 73 });
+		expect(h.spawn.mock.calls[0][2].env.AO_OWNER).toBe(keepAlive ? "persistent" : "app");
+	});
+
+	it.each([
+		{ code: "ESRCH", successor: false, starts: true },
+		{ code: "ESRCH", successor: true, starts: false },
+		{ code: "EPERM", successor: false, starts: false },
+	])("checks a silent lock holder after $code (successor: $successor)", async ({ code, successor, starts }) => {
+		const h = setup();
+		h.setLockPid(42);
+		h.setMarker(JSON.stringify({ pid: 42, port: 3001, startedAt: "2023-11-14T22:13:20.000Z" }));
+		h.readProcessStartMs.mockResolvedValue(1_699_999_992_000);
+		h.processAlive.mockReturnValue(false);
+		h.kill.mockImplementation(() => { throw Object.assign(new Error(code), { code }); });
+		if (successor) h.probe.mockResolvedValueOnce(null).mockResolvedValue({
+			status: "ok", service: "agent-orchestrator-daemon", pid: 73, workingDirectory: "/other/data",
+		});
+		await h.start();
+		expect(h.spawn).toHaveBeenCalledTimes(starts ? 1 : 0);
+		expect(h.status()).toMatchObject(starts ? { state: "starting" } : { code: "identity_mismatch" });
+		expect(h.kill.mock.calls).toEqual([[42, 0]]);
+		expect(h.unlink).not.toHaveBeenCalled();
 	});
 
 	it.each(["late response", "silent process"])("never signals a foreign orphan with a %s", async (kind) => {

@@ -297,9 +297,10 @@ func mountControl(r chi.Router, deps ControlDeps) {
 			}
 		}
 		envelope.WriteJSON(w, http.StatusAccepted, map[string]any{
-			"status":  "shutting_down",
-			"service": daemonmeta.ServiceName,
-			"pid":     os.Getpid(),
+			"status":    "shutting_down",
+			"service":   daemonmeta.ServiceName,
+			"pid":       os.Getpid(),
+			"keepAlive": os.Getenv("AO_OWNER") != "app",
 		})
 		if flusher, ok := w.(http.Flusher); ok {
 			flusher.Flush()

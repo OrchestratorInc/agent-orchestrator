@@ -2378,14 +2378,18 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	);
 }
 
-function processAlive(pid: number): boolean {
-	if (!pid) return false;
+function processLiveness(pid: number): "alive" | "gone" | "unknown" {
+	if (!pid) return "unknown";
 	try {
 		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
+		return "alive";
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unknown";
 	}
+}
+
+function processAlive(pid: number): boolean {
+	return processLiveness(pid) === "alive";
 }
 
 async function readDaemonProbe(port: number, endpoint: "healthz" | "readyz", onTimeout?: () => void): Promise<DaemonProbe | null> {
@@ -2679,7 +2683,7 @@ async function inspectExistingDaemon(
 	return { status: status.code === "identity_mismatch" ? daemonConflict(launch) : status, owner: info?.owner, appRunId: info?.appRunId };
 }
 
-async function gracefullyReplaceDaemonForBrowser(status: DaemonStatus): Promise<void> {
+async function gracefullyReplaceDaemonForBrowser(status: DaemonStatus): Promise<boolean | undefined> {
 	if (status.state !== "ready" || !status.port || !status.pid) throw new Error("Cannot identify the running daemon");
 	const response = await fetch(`http://127.0.0.1:${status.port}/shutdown`, {
 		method: "POST",
@@ -2689,10 +2693,12 @@ async function gracefullyReplaceDaemonForBrowser(status: DaemonStatus): Promise<
 		signal: AbortSignal.timeout(3000),
 	});
 	if (!response.ok) throw new Error(`daemon shutdown returned HTTP ${response.status}`);
+	const reply = await response.json().catch(() => null);
+	const keepAlive = reply?.pid === status.pid && typeof reply.keepAlive === "boolean" ? reply.keepAlive : undefined;
 
 	const deadline = Date.now() + 8_000;
 	while (Date.now() < deadline) {
-		if (!(await readDaemonProbe(status.port, "healthz"))) return;
+		if (!(await readDaemonProbe(status.port, "healthz"))) return keepAlive;
 		await new Promise<void>((resolve) => setTimeout(resolve, 200));
 	}
 	throw new Error("the previous daemon did not stop within 8 seconds");
@@ -2935,10 +2941,12 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			decision: "graceful_shutdown_then_spawn",
 		});
 		try {
-			await gracefullyReplaceDaemonForBrowser(candidate);
+			const retiredKeepAlive = await gracefullyReplaceDaemonForBrowser(candidate);
 			timedOutProbe = null;
 			timedOutEndpoints.clear();
-			replacementKeepAlive = keepAliveForReplacement({ ownership, forceRequested: forceReplaceAdoptedRequested });
+			replacementKeepAlive = record || forceReplaceAdoptedRequested
+				? keepAliveForReplacement({ ownership, forceRequested: forceReplaceAdoptedRequested })
+				: retiredKeepAlive;
 		} catch (err) {
 			if (startCancelled()) return daemonStatus;
 			setDaemonStatus({
@@ -2992,14 +3000,26 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		console.warn(`AO: not stopping process ${runFile.pid} named by running.json: ${holder.reason}`);
 		lifecycleLog("daemon_port_holder_left_alone", { trigger, pid: runFile.pid, healthz: orphanProbe ? "answering" : "silent", reason: holder.reason });
 	}
-	const holderPid = holder.pid;
+	let holderPid = holder.pid;
 	if (holderPid !== null) {
 		const owned = await dataDirRecordedPid(holderPid);
 		if (startCancelled()) return daemonStatus;
-		if (!owned || !processAlive(holderPid)) {
+		const liveness = owned ? processLiveness(holderPid) : "unknown";
+		if (liveness === "unknown") {
 			setDaemonStatus(daemonConflict(launch));
 			return daemonStatus;
 		}
+		if (liveness === "gone") {
+			const successor = await startupProbe(configuredPort, "healthz");
+			if (startCancelled() || reportTimedOutProbe()) return daemonStatus;
+			if (successor) {
+				setDaemonStatus(daemonConflict(launch));
+				return daemonStatus;
+			}
+			holderPid = null;
+		}
+	}
+	if (holderPid !== null) {
 		lifecycleLog("daemon_kill_unresponsive", {
 			trigger,
 			pid: holderPid,
