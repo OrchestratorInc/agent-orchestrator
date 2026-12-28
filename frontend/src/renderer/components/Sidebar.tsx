@@ -205,6 +205,7 @@ import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { liftSidebarSession } from "../lib/reference-drag";
 import { focusShownSessionPane } from "../lib/session-pane-target";
 import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
+import { prefetchWrapped } from "./wrapped/prefetch";
 import { hideDropLine, showDropLine } from "@aoagents/product-ui";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
@@ -1357,7 +1358,7 @@ export const Sidebar = memo(function Sidebar({
 						/>
 					</SidebarMenuItem>
 					{IS_DEV ? (
-						<SidebarMenuItem>
+						<SidebarMenuItem onFocus={prefetchWrapped} onPointerDown={prefetchWrapped} onPointerEnter={prefetchWrapped}>
 							<SidebarTopNavRow
 								active={selection.isWrapped}
 								icon={<WandSparkles aria-hidden="true" />}
