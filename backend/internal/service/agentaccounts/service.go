@@ -493,6 +493,7 @@ func (s *Service) accountViews(ctx context.Context, accounts []domain.AgentAccou
 	views := make([]AccountView, 0, len(accounts))
 	for _, account := range accounts {
 		def, _ := s.defaultID(ctx, account.Provider)
+		_, launches := domain.AgentHarnessFor(account.Provider)
 		s.mu.Lock()
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
@@ -504,7 +505,7 @@ func (s *Service) accountViews(ctx context.Context, accounts []domain.AgentAccou
 		if account.Device() && listedOnlyWhenInstalled(provider) && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
 			continue
 		}
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name, Refreshing: refreshing}
+		view := AccountView{Account: account, Default: launches && def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name, Refreshing: refreshing}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
@@ -813,6 +814,9 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		if limitsErr != nil {
 			r.limitsErr = limitsErr.Error()
 			r.limitsProblem = problemKind(limitsErr)
+			if errors.Is(limitsErr, ports.ErrAgentAccountRenewalPending) {
+				r.limitsProblem = domain.AgentAccountProblemRenewalPending
+			}
 		} else {
 			r.limits = &limits
 		}
@@ -1304,7 +1308,7 @@ func (s *Service) SetDefault(ctx context.Context, accountID string) error {
 		return err
 	}
 	if _, launches := domain.AgentHarnessFor(account.Provider); !launches {
-		return nil
+		return ports.ErrAgentAccountProviderMismatch
 	}
 	if err := s.store.SetAgentAccountDefault(ctx, account.Provider, account.ID); err != nil {
 		return err

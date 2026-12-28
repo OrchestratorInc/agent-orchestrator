@@ -188,11 +188,13 @@ const (
 	AgentAccountProblemNoAccess AgentAccountProblemKind = "no_access"
 	// AgentAccountProblemCLIOutdated: the installed CLI cannot report plan limits.
 	AgentAccountProblemCLIOutdated AgentAccountProblemKind = "cli_outdated"
+	// AgentAccountProblemRenewalPending: the agent's next run renews the login the limits need.
+	AgentAccountProblemRenewalPending AgentAccountProblemKind = "renewal_pending"
 )
 
 // Transient reports a problem the next check may not have.
 func (k AgentAccountProblemKind) Transient() bool {
-	return k == AgentAccountProblemSlow || k == AgentAccountProblemRateLimited || k == AgentAccountProblemUnavailable
+	return k == AgentAccountProblemSlow || k == AgentAccountProblemRateLimited || k == AgentAccountProblemUnavailable || k == AgentAccountProblemRenewalPending
 }
 
 // AgentAccountLimitWindow is one usage meter of an account, such as the

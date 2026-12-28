@@ -166,6 +166,7 @@ export function describeAccountProblem(account: Pick<AgentAccount, "problem" | "
 		case "sign_in_expired": return { text: t("settings.agentAccounts.problem.signInExpired", { agent: provider }), detail, actionable: true };
 		case "no_access": return { text: t("settings.agentAccounts.problem.noAccess", { agent: provider }), detail, actionable: false };
 		case "cli_outdated": return { text: t("settings.agentAccounts.problem.cliOutdated", { agent: provider }), detail, actionable: true };
+		case "renewal_pending": return { text: t("settings.agentAccounts.problem.renewalPending", { agent: provider }), detail, actionable: false };
 		default: return { text: t("settings.agentAccounts.problem.unavailable"), detail, actionable: false };
 	}
 }

@@ -82,7 +82,8 @@ func ReadStoredLogin(unified bool) (login StoredLogin, found bool, err error) {
 		return StoredLogin{}, false, errors.New("the saved Grok login has an unknown format")
 	}
 	if entry.AuthMode == "web_login" || entry.AuthMode == "grok" {
-		return StoredLogin{}, false, nil
+		// Grok no longer accepts these older sign-ins, so the login reads as expired.
+		return StoredLogin{Email: strings.TrimSpace(entry.Email)}, true, nil
 	}
 	login = StoredLogin{
 		Email:     strings.TrimSpace(entry.Email),

@@ -25610,6 +25610,7 @@ components:
           - sign_in_expired
           - no_access
           - cli_outdated
+          - renewal_pending
           type: string
         provider:
           enum:

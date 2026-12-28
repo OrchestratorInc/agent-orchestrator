@@ -80,8 +80,8 @@ out OpenCode accounts from the account commands; use OpenCode's own login.
 ## Grok account
 
 Grok has one account, this computer's own login (`device-grok`), listed to show
-its plan limits. Sessions do not bind to it, and no other Grok account can be
-added. AO reads the limits through the Grok CLI, and skips the read when the
+its plan limits. Sessions do not bind to it, so `ao account default` refuses it,
+and no other Grok account can be added. AO reads the limits through the Grok CLI, and skips the read when the
 login is about to expire, because starting Grok then would renew it.
 
 ## Starting on an account

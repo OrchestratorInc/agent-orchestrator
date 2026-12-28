@@ -5516,6 +5516,7 @@
 	"settings.agentAccounts.problem.signInExpired": "The {{agent}} sign-in has expired. Sign in again to see its limits.",
 	"settings.agentAccounts.problem.noAccess": "This {{agent}} account doesn't show plan limits.",
 	"settings.agentAccounts.problem.cliOutdated": "The installed {{agent}} can't report its limits. Update it to see them.",
+	"settings.agentAccounts.problem.renewalPending": "The {{agent}} sign-in is due for renewal. Use {{agent}} once, and its limits will update.",
 	"settings.agentAccounts.problemDetails": "Details",
 	"settings.agentAccounts.updatedAt": "Updated {{value}}",
 	"settings.agentAccounts.noSubscription": "Logged in without a subscription",

@@ -33,7 +33,7 @@ const (
 )
 
 var (
-	errGrokRenewalPending = errors.New("the saved Grok login expired or is about to; the next Grok session renews it")
+	errGrokRenewalPending = errors.Errorf("%w or is about to; the next Grok session renews it", ports.ErrAgentAccountRenewalPending)
 	errGrokFormat         = errors.New("grok returned usage limits in a format AO does not know")
 	errGrokUsage          = errors.New("grok could not read its usage limits")
 	errGrokRateLimited    = errors.New("grok usage limits: too many requests")
@@ -210,9 +210,17 @@ func grokCommand(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// grokOutput keeps the first grokMaxUsageReply bytes and drops the rest.
+type grokOutput struct{ data []byte }
+
+func (o *grokOutput) Write(p []byte) (int, error) {
+	o.data = append(o.data, p[:min(len(p), grokMaxUsageReply-len(o.data))]...)
+	return len(p), nil
+}
+
 func readGrokUnifiedUsage(ctx context.Context, bin string) (domain.AgentAccountLimits, string, error) {
 	cmd := grokCommand(ctx, bin, "usage", "--json")
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr grokOutput
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	aoprocess.CleanupTree(cmd)
@@ -225,9 +233,9 @@ func readGrokUnifiedUsage(ctx context.Context, bin string) (domain.AgentAccountL
 		return domain.AgentAccountLimits{}, "", ctx.Err()
 	}
 	if err != nil {
-		return domain.AgentAccountLimits{}, "", grokUsageError(stderr.String())
+		return domain.AgentAccountLimits{}, "", grokUsageError(string(stderr.data))
 	}
-	return parseGrokUnifiedUsage(stdout.Bytes(), grokNow().UTC())
+	return parseGrokUnifiedUsage(stdout.data, grokNow().UTC())
 }
 
 // grokUsageError sorts Grok's message into AO's own errors, so none of its text is shown or logged.
