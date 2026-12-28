@@ -448,16 +448,41 @@ WHERE automation_runs.id = sqlc.arg(run_id)
                   AND active.conversation_id = t.conversation_id
                   AND active.promotion_started_at IS NULL
                   AND active.rolled_back_at IS NULL
-                  AND (
-                      SELECT settled.state FROM conversation_turns settled
-                      WHERE settled.conversation_id = t.conversation_id
-                        AND settled.promoted_to_turn_id IS NULL
-                        AND settled.rolled_back_at IS NULL
-                        AND settled.state NOT IN ('queued', 'cancelled')
-                        AND settled.branch_id = c.active_branch_id
-                      ORDER BY settled.requested_at DESC, settled.rowid DESC
-                      LIMIT 1
-                  ) = 'failed'
+                  AND EXISTS (
+                      SELECT 1 FROM conversation_turns settled
+                      WHERE settled.id = (
+                          SELECT latest.id FROM conversation_turns latest
+                          WHERE latest.conversation_id = t.conversation_id
+                            AND latest.promoted_to_turn_id IS NULL
+                            AND latest.rolled_back_at IS NULL
+                            AND latest.state NOT IN ('queued', 'cancelled')
+                            AND latest.branch_id = c.active_branch_id
+                          ORDER BY latest.requested_at DESC, latest.rowid DESC
+                          LIMIT 1
+                      )
+                        AND settled.state = 'failed'
+                        AND (
+                            (
+                                c.queue_held_turn_id IS NOT NULL
+                                AND EXISTS (
+                                    SELECT 1 FROM conversation_turns hold
+                                    WHERE hold.id = c.queue_held_turn_id
+                                      AND hold.rolled_back_at IS NULL
+                                      AND hold.branch_id = c.active_branch_id
+                                      AND (
+                                          hold.usage_limit_auto_resume = 1
+                                          OR hold.usage_limit_resets_at IS NULL
+                                          OR hold.usage_limit_resets_at > sqlc.arg(now)
+                                      )
+                                )
+                            )
+                            OR (
+                                c.queue_held_turn_id IS NULL
+                                AND settled.completed_at IS NOT NULL
+                                AND active.requested_at < settled.completed_at
+                            )
+                        )
+                  )
               )
         )
         AND NOT EXISTS (

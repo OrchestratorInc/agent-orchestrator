@@ -237,6 +237,7 @@ func TestAutomationChatCompletionFollowsRetries(t *testing.T) {
 
 func TestFailAutomationRunIfTurnFailed(t *testing.T) {
 	const raw429 = `ACP session/prompt: {"code":-32603,"message":"Internal error","data":{"details":"API error: 429 Too Many Requests"}}`
+	const usageLimitErr = "You've hit your usage limit."
 	format := func(raw string) string {
 		if raw == raw429 {
 			return "API error: 429 Too Many Requests"
@@ -297,7 +298,7 @@ func TestFailAutomationRunIfTurnFailed(t *testing.T) {
 		state       domain.TurnState
 		errMsg      string
 		turnOnly    bool
-		beforeSettle func(t *testing.T, ctx context.Context, s *sqlite.Store, conv domain.ConversationRecord)
+		beforeSettle func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord)
 		setup       func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord)
 		wantFailed  bool
 		wantMsg     string
@@ -315,10 +316,92 @@ func TestFailAutomationRunIfTurnFailed(t *testing.T) {
 			},
 		},
 		{
-			name: "queued message held behind failed turn does not fence", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
-			state: domain.TurnStateFailed, errMsg: raw429, wantFailed: true, wantMsg: "API error: 429 Too Many Requests",
-			setup: func(t *testing.T, _ context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
-				appendBranchPrompt(t, s, session, conv, "generation-root", "queued", "Followup held behind failure")
+			name: "queued message held before usage-limit failure does not fence", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: usageLimitErr, wantFailed: true, wantMsg: usageLimitErr,
+			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-queued", Origin: domain.MessageOriginHuman, Text: "Queued while running"},
+					"turn-queued", testNow.Add(-time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+			},
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, _ domain.SessionRecord, conv domain.ConversationRecord) {
+				if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
+					t.Fatalf("expected stored queue hold: held=%v err=%v", held, err)
+				}
+			},
+		},
+		{
+			name: "queued message held before non-limit failure does not fence", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: "500 Internal Server Error", wantFailed: true, wantMsg: "500 Internal Server Error",
+			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-queued", Origin: domain.MessageOriginHuman, Text: "Queued while running"},
+					"turn-queued", testNow.Add(-time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+			},
+		},
+		{
+			name: "automated message held behind usage-limit failure does not fence", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: usageLimitErr, wantFailed: true, wantMsg: usageLimitErr,
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
+					t.Fatalf("expected stored queue hold: held=%v err=%v", held, err)
+				}
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-auto", Origin: domain.MessageOriginAutomation, Text: "Queued automation"},
+					"turn-auto", testNow.Add(time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+			},
+		},
+		{
+			name: "newly accepted human followup releasing usage-limit hold fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: usageLimitErr,
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
+					t.Fatalf("expected stored queue hold before human followup: held=%v err=%v", held, err)
+				}
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-human", Origin: domain.MessageOriginHuman, Text: "Try again"},
+					"turn-human", testNow.Add(time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+				if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || held {
+					t.Fatalf("expected human followup to release queue hold: held=%v err=%v", held, err)
+				}
+			},
+		},
+		{
+			name: "newly accepted human followup after non-limit failure fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: "500 Internal Server Error",
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-human", Origin: domain.MessageOriginHuman, Text: "Try again"},
+					"turn-human", testNow.Add(time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+			},
+		},
+		{
+			name: "queued message behind expired usage-limit hold fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: usageLimitErr,
+			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-queued", Origin: domain.MessageOriginHuman, Text: "Queued while running"},
+					"turn-queued", testNow.Add(-time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+			},
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, _ domain.SessionRecord, conv domain.ConversationRecord) {
+				expired := testNow.Add(30 * time.Second)
+				if _, err := s.SetTurnUsageLimitReset(ctx, conv.ID, "turn-a", expired); err != nil {
+					t.Fatal(err)
+				}
+				if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || held {
+					t.Fatalf("expected expired queue hold to be unheld: held=%v err=%v", held, err)
+				}
 			},
 		},
 		{
@@ -404,7 +487,7 @@ func TestFailAutomationRunIfTurnFailed(t *testing.T) {
 		{
 			name: "pending approval activity fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
 			state: domain.TurnStateFailed, errMsg: raw429,
-			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, conv domain.ConversationRecord) {
+			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, _ domain.SessionRecord, conv domain.ConversationRecord) {
 				if err := s.BindTurnToProvider(ctx, "turn-a", "provider-a", testNow); err != nil {
 					t.Fatal(err)
 				}
@@ -419,7 +502,7 @@ func TestFailAutomationRunIfTurnFailed(t *testing.T) {
 		{
 			name: "pending user input activity fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
 			state: domain.TurnStateFailed, errMsg: raw429,
-			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, conv domain.ConversationRecord) {
+			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, _ domain.SessionRecord, conv domain.ConversationRecord) {
 				if err := s.BindTurnToProvider(ctx, "turn-a", "provider-a", testNow); err != nil {
 					t.Fatal(err)
 				}
@@ -470,7 +553,7 @@ func TestFailAutomationRunIfTurnFailed(t *testing.T) {
 			ctx, s, session, conv, runID := seedRunning(t, tc.mode, tc.activity)
 			appendBranchPrompt(t, s, session, conv, "generation-root", "a", "Do work")
 			if tc.beforeSettle != nil {
-				tc.beforeSettle(t, ctx, s, conv)
+				tc.beforeSettle(t, ctx, s, session, conv)
 			}
 			if err := s.SettleTurnByID(ctx, "turn-a", tc.state, tc.errMsg, testNow); err != nil {
 				t.Fatal(err)
