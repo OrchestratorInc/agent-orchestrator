@@ -116,13 +116,14 @@ type sessionSwitchRequest struct {
 	PermissionMode string `json:"permissionMode,omitempty"`
 	Force          bool   `json:"force,omitempty"`
 
-	ResumeUsageLimit bool                  `json:"resumeUsageLimit,omitempty"`
-	Message          *sessionSwitchMessage `json:"message,omitempty"`
+	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
 }
 
-type sessionSwitchMessage struct {
-	Text            string `json:"text"`
-	ClientMessageID string `json:"clientMessageId"`
+// usageLimitResume is what a resume must still find: a field left out takes what the session has.
+type usageLimitResume struct {
+	TurnID    string `json:"turnId,omitempty"`
+	AccountID string `json:"accountId,omitempty"`
+	Harness   string `json:"harness,omitempty"`
 }
 
 const switchFromLimit = 4
@@ -378,21 +379,18 @@ func (c *commandContext) sessionGetCommand(id string) string {
 
 func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Writer, id, agent string, opts sessionSwitchOptions) (sessionSwitchResult, error) {
 	switched := sessionSwitchResult{SessionID: id, Agent: agent}
-	// The same agent runs its own request again; another one is handed it with the switch.
+	// The same agent runs its own request again; another one is handed it with the
+	// switch. The message follows either as its own request.
 	handOver := opts.resume && agent != opts.running
 	if opts.resume && !handOver && opts.picks() == "" {
 		return c.resumeAfterSwitch(ctx, out, switched, opts.message)
-	}
-	var message *sessionSwitchMessage
-	if handOver && strings.TrimSpace(opts.message) != "" {
-		message = &sessionSwitchMessage{Text: c.senderPrefix(ctx, opts.message) + opts.message, ClientMessageID: uuid.NewString()}
 	}
 	var result sessionSwitchAnswer
 	err := c.doJSONPathWithHeadersAndTimeout(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/provider-switch", sessionSwitchRequest{
 		TargetHarness: agent, IdempotencyKey: uuid.NewString(),
 		Model: opts.model, Effort: opts.effort,
 		PermissionMode: opts.permission, Force: opts.force,
-		ResumeUsageLimit: opts.resume, Message: message,
+		ResumeUsageLimit: opts.resume,
 	}, &result, nil, 0)
 	var responseErr apiResponseError
 	hasResponseErr := errors.As(err, &responseErr)
@@ -458,26 +456,21 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 	if !handOver && !result.Resumed && result.Message == nil {
 		return c.resumeAfterSwitch(ctx, out, switched, opts.message)
 	}
+	if !result.Resumed && (result.Message == nil || result.Message.State == "unconfirmed") {
+		if opts.message != "" {
+			switched.MessageDelivery = "not_sent"
+		}
+		return switched, fmt.Errorf("switched %s to %s, but the resume of its request is unconfirmed. Check the chat before resuming it or sending it again", id, agent)
+	}
 	switched.Resumed = true
 	if _, err := fmt.Fprintf(out, "resumed the usage-limited request of %s\n", id); err != nil {
 		return switched, err
 	}
-	switch {
-	case message == nil || result.Resumed:
-		return c.finishSwitch(ctx, out, switched, opts.message)
-	case result.Message == nil:
-		switched.MessageDelivery = "not_sent"
-		return switched, errors.New("switched, but the message was not sent; send it with ao send")
-	case result.Message.State == "unconfirmed":
-		switched.MessageDelivery = "unconfirmed"
-		return switched, fmt.Errorf("switched, but %s may or may not have the message. Check %s before sending it again", id, c.sessionGetCommand(id))
-	}
-	switched.MessageDelivery, switched.MessageSent = "accepted", true
-	return switched, nil
+	return c.finishSwitch(ctx, out, switched, opts.message)
 }
 
 func (c *commandContext) resumeAfterSwitch(ctx context.Context, out io.Writer, result sessionSwitchResult, message string) (sessionSwitchResult, error) {
-	if err := c.resumeUsageLimit(ctx, result.SessionID); err != nil {
+	if err := c.resumeUsageLimit(ctx, result.SessionID, usageLimitResume{Harness: result.Agent}); err != nil {
 		return result, fmt.Errorf("%s is on %s, but %w", result.SessionID, result.Agent, err)
 	}
 	result.Outcome = cmp.Or(result.Outcome, "resumed")
@@ -567,11 +560,11 @@ func refusedWithCode(err error, code string) bool {
 	return errors.As(err, &responseErr) && responseErr.ErrorBody.Code == code
 }
 
-// resumeUsageLimit runs the request the session's usage limit stopped again on
-// what the session runs now, once the switch before it has let go of the chat.
-func (c *commandContext) resumeUsageLimit(ctx context.Context, id string) error {
+// resumeUsageLimit runs the request the session's usage limit stopped again, once
+// the switch before it has let go of the chat, unless a later one changed want.
+func (c *commandContext) resumeUsageLimit(ctx context.Context, id string, want usageLimitResume) error {
 	err := c.retryWhileCode(ctx, []string{"SESSION_STARTUP_PENDING", "CHAT_INTERFACE_TRANSITION"}, func() error {
-		return c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/conversation/usage-limit/resume", struct{}{}, nil)
+		return c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/conversation/usage-limit/resume", want, nil)
 	})
 	if err != nil && switchOutcomeUnknown(err) {
 		return fmt.Errorf("the resume of its request is unconfirmed: %w. Check the chat before sending it again", err)

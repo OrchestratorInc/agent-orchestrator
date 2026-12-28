@@ -1105,9 +1105,23 @@ func (c chatLauncher) QueueWaitsForResume(ctx context.Context, id domain.Session
 	return c.svc.QueueWaitsForResume(ctx, id, since)
 }
 
-// ResumeUsageLimitedTurn runs the request a usage limit stopped again.
-func (c chatLauncher) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID) error {
-	_, err := c.svc.ResumeUsageLimitedTurn(ctx, id)
+// UsageLimitedTurnID names the chat's latest request, when a usage limit stopped it.
+func (c chatLauncher) UsageLimitedTurnID(ctx context.Context, id domain.SessionID) (string, error) {
+	turn, err := c.svc.UsageLimitedTurn(ctx, id)
+	return turn.ID, err
+}
+
+// ResumePending reports whether that request still waits to run again.
+func (c chatLauncher) ResumePending(ctx context.Context, id domain.SessionID, turnID string) (bool, error) {
+	return c.svc.ResumePending(ctx, id, turnID)
+}
+
+// ResumeUsageLimitedTurn runs that request again, on accountID only.
+func (c chatLauncher) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, turnID, accountID string) error {
+	_, err := c.svc.ResumeUsageLimitedTurn(ctx, id, chatsvc.UsageLimitResume{TurnID: turnID, AccountID: accountID})
+	if errors.Is(err, chatsvc.ErrResumeMoved) {
+		return errors.Join(err, ports.ErrAgentAccountChanged)
+	}
 	return err
 }
 

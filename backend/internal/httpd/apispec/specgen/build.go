@@ -209,6 +209,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersAgentAccountUsageDay":                      "AgentAccountUsageDay",
 	"ControllersAgentAccountUsageByModel":                  "AgentAccountUsageByModel",
 	"ControllersSessionAgentAccountsResponse":              "SessionAgentAccountsResponse",
+	"ControllersResumeUsageLimitRequest":                   "ResumeUsageLimitRequest",
 	"ControllersSwitchSessionAgentAccountRequest":          "SwitchSessionAgentAccountRequest",
 	"DomainAgentAccountLimits":                             "AgentAccountLimits",
 	"DomainAgentAccountLimitWindow":                        "AgentAccountLimitWindow",
@@ -3356,6 +3357,7 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/usage-limit/resume", id: "resumeSessionUsageLimit", tag: "conversations",
 			summary:    "Run the request the chat's usage limit stopped again, ahead of its queue",
 			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.ResumeUsageLimitRequest{}, optionalReqBody: true,
 			resps: []respUnit{
 				{http.StatusAccepted, controllers.RetryTurnResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

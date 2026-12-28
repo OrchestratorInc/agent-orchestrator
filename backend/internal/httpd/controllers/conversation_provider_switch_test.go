@@ -444,7 +444,10 @@ func (s usageLimitedChatService) UsageLimitedTurn(context.Context, domain.Sessio
 	return domain.ConversationTurn{ID: "turn-limited"}, nil
 }
 
-func (s usageLimitedChatService) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID) (domain.ConversationTurn, error) {
+func (s usageLimitedChatService) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, want chatsvc.UsageLimitResume) (domain.ConversationTurn, error) {
+	if want == (chatsvc.UsageLimitResume{TurnID: "turn-1", AccountID: "acct-b", Harness: domain.HarnessCodex}) {
+		return domain.ConversationTurn{}, chatsvc.ErrResumeMoved
+	}
 	return s.UsageLimitedTurn(ctx, id)
 }
 
@@ -466,7 +469,7 @@ func TestProviderSwitchResumesTheUsageLimitedRequest(t *testing.T) {
 		text    string
 	}{
 		{`{"targetHarness":"codex","idempotencyKey":"k1","resumeUsageLimit":true}`, true, http.StatusOK, chatsvc.ResumeSwitchPrompt},
-		{`{"targetHarness":"codex","idempotencyKey":"k1","resumeUsageLimit":true,"message":{"text":"Mind the schema.","clientMessageId":"m1"}}`, true, http.StatusOK, "Mind the schema."},
+		{`{"targetHarness":"codex","idempotencyKey":"k1","resumeUsageLimit":true,"message":{"text":"Mind the schema.","clientMessageId":"m1"}}`, true, http.StatusBadRequest, ""},
 		{`{"targetHarness":"codex","idempotencyKey":"k1","resumeUsageLimit":true}`, false, http.StatusBadRequest, ""},
 		{`{"targetHarness":"codex","idempotencyKey":"k1","resumeUsageLimit":true,"force":true}`, true, http.StatusBadRequest, ""},
 	} {
@@ -492,5 +495,15 @@ func TestProviderSwitchResumesTheUsageLimitedRequest(t *testing.T) {
 	status, body = providerSwitchRouteRequest(t, usageLimitedChatService{&fakeConversationService{}, false}, http.MethodPost, "/sessions/p1-1/conversation/usage-limit/resume", "")
 	if status != http.StatusConflict || !bytes.Contains(body, []byte("CHAT_USAGE_LIMIT_NOT_HELD")) {
 		t.Errorf("resume with nothing limited = %d %s", status, body)
+	}
+	moved := `{"turnId":"turn-1","accountId":"acct-b","harness":"codex"}`
+	status, body = providerSwitchRouteRequest(t, same, http.MethodPost, "/sessions/p1-1/conversation/usage-limit/resume", moved)
+	if status != http.StatusConflict || !bytes.Contains(body, []byte("CHAT_RESUME_MOVED")) {
+		t.Errorf("resume after a later move = %d %s", status, body)
+	}
+	for body, want := range map[string]int{"": http.StatusAccepted, "{}": http.StatusAccepted, "{": http.StatusBadRequest} {
+		if status, _ := providerSwitchRouteRequest(t, same, http.MethodPost, "/sessions/p1-1/conversation/usage-limit/resume", body); status != want {
+			t.Errorf("resume with body %q = %d, want %d", body, status, want)
+		}
 	}
 }

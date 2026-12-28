@@ -16676,6 +16676,11 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeUsageLimitRequest'
       responses:
         "202":
           content:
@@ -37914,6 +37919,18 @@ components:
       - resumeMode
       - session
       type: object
+    ResumeUsageLimitRequest:
+      properties:
+        accountId:
+          maxLength: 200
+          type: string
+        harness:
+          maxLength: 64
+          type: string
+        turnId:
+          maxLength: 200
+          type: string
+      type: object
     RetryTurnResponse:
       properties:
         providerTurnId:
@@ -41638,6 +41655,8 @@ components:
       properties:
         ok:
           type: boolean
+        resumeTurnId:
+          type: string
         sessionId:
           type: string
         transition:

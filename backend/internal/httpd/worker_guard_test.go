@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,6 +49,7 @@ func guardedRouter(mode domain.OrchestratorMode, worker bool) http.Handler {
 	}
 	r.Post("/api/v1/sessions/{sessionId}/provider-switch", echo)
 	r.Post("/api/v1/sessions/{sessionId}/conversation/switch-and-continue", echo)
+	r.Post("/api/v1/sessions/{sessionId}/conversation/fresh-session", echo)
 	r.Patch("/api/v1/sessions/{sessionId}/conversation/config-options/{configId}", echo)
 	r.Post("/api/v1/reports", echo)
 	r.Get("/api/v1/sessions", echo)
@@ -162,6 +164,8 @@ func TestWorkerGuardKeepsALargeSubagentBodyIntact(t *testing.T) {
 type guardSessionsFake struct {
 	sessions      map[domain.SessionID]domain.Session
 	orchestrators map[domain.ProjectID]bool
+	unreadable    map[domain.SessionID]bool
+	unlisted      map[domain.ProjectID]bool
 }
 
 func (f guardSessionsFake) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
@@ -173,6 +177,9 @@ func (f guardSessionsFake) Get(_ context.Context, id domain.SessionID) (domain.S
 }
 
 func (f guardSessionsFake) List(_ context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error) {
+	if f.unlisted[filter.ProjectID] {
+		return nil, errors.New("database is locked")
+	}
 	if f.orchestrators[filter.ProjectID] && filter.OrchestratorOnly && filter.Active != nil && *filter.Active {
 		return []domain.Session{{}}, nil
 	}
@@ -317,7 +324,7 @@ func TestWorkerGuardRefusesUserOnlyRequestsWhenTheModeCannotBeRead(t *testing.T)
 }
 
 func (f guardSessionsFake) GetRecord(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {
-	if id == "broken" {
+	if id == "broken" || f.unreadable[id] {
 		return domain.SessionRecord{}, errors.New("database is locked")
 	}
 	s, ok := f.sessions[id]
@@ -333,7 +340,8 @@ func TestWorkerGuardLetsV2AgentsSwitchOnlyTheirOwnSessions(t *testing.T) {
 		s.ID, s.Kind, s.ProjectID, s.ParentSessionID, s.IsTerminated = id, kind, project, parent, ended
 		return s
 	}
-	fake := guardSessionsFake{sessions: map[domain.SessionID]domain.Session{}, orchestrators: map[domain.ProjectID]bool{"p1": true}}
+	fake := guardSessionsFake{sessions: map[domain.SessionID]domain.Session{}, orchestrators: map[domain.ProjectID]bool{"p1": true},
+		unreadable: map[domain.SessionID]bool{"unread": true}, unlisted: map[domain.ProjectID]bool{"p3": true}}
 	for _, s := range []domain.Session{
 		session("orch", domain.KindOrchestrator, "p1", "", false),
 		session("old-orch", domain.KindOrchestrator, "p1", "", true),
@@ -344,6 +352,11 @@ func TestWorkerGuardLetsV2AgentsSwitchOnlyTheirOwnSessions(t *testing.T) {
 		session("other-worker", domain.KindWorker, "p1", "other-orch", false),
 		session("user-session", domain.KindWorker, "p1", "", false),
 		session("solo", domain.KindWorker, "p2", "", false),
+		session("orch-sub", domain.KindSubagent, "p1", "orch", false),
+		session("orch-sub-sub", domain.KindSubagent, "p1", "orch-sub", false),
+		session("lost-sub", domain.KindSubagent, "p1", "deleted", false),
+		session("unread-sub", domain.KindSubagent, "p1", "unread", false),
+		session("unlisted", domain.KindWorker, "p3", "", false),
 	} {
 		fake.sessions[s.ID] = s
 	}
@@ -376,6 +389,16 @@ func TestWorkerGuardLetsV2AgentsSwitchOnlyTheirOwnSessions(t *testing.T) {
 		{"worker", "orch", http.StatusForbidden},
 		{"solo", "worker", http.StatusOK},
 		{"", "other-worker", http.StatusOK},
+		{"orch", "other-worker%20", http.StatusForbidden},
+		{"orch-sub", "orch-sub", http.StatusOK},
+		{"orch-sub", "orch-sub-sub", http.StatusOK},
+		{"orch-sub", "worker", http.StatusForbidden},
+		{"orch-sub", "solo", http.StatusForbidden},
+		{"orch-sub-sub", "user-session", http.StatusForbidden},
+		{"lost-sub", "user-session", http.StatusForbidden},
+		{"no-record", "user-session", http.StatusForbidden},
+		{"unread-sub", "solo", http.StatusInternalServerError},
+		{"unlisted", "solo", http.StatusInternalServerError},
 	} {
 		for key := range switchRoutes {
 			method, pattern, _ := strings.Cut(key, " ")
@@ -388,5 +411,24 @@ func TestWorkerGuardLetsV2AgentsSwitchOnlyTheirOwnSessions(t *testing.T) {
 				t.Errorf("V1 %s by %q = %d, want 200", path, tc.from, rec.Code)
 			}
 		}
+	}
+}
+
+// Every route that reaches a switch or a resume is held to ownership.
+func TestWorkerGuardCoversEverySwitchRoute(t *testing.T) {
+	want := map[string]bool{
+		"POST /api/v1/sessions/{sessionId}/provider-switch":                  true,
+		"POST /api/v1/sessions/{sessionId}/conversation/fresh-session":       true,
+		"POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue": true,
+		"POST /api/v1/sessions/{sessionId}/conversation/usage-limit/resume":  true,
+		"PUT /api/v1/agents/accounts/sessions/{sessionId}":                   true,
+	}
+	if !maps.Equal(switchRoutes, want) {
+		t.Fatalf("switch routes = %v, want %v", switchRoutes, want)
+	}
+	loosens := `{"targetHarness":"claude-code","permissionMode":"bypass-permissions"}`
+	path := "/api/v1/sessions/ao-2/conversation/fresh-session"
+	if rec := guardedCall(t, guardedRouter(domain.OrchestratorModeV2, false), http.MethodPost, path, "ao-1", loosens); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "SWITCH_PERMISSION_USER_ONLY") {
+		t.Fatalf("fresh session with bypassed permissions = %d %s", rec.Code, rec.Body)
 	}
 }

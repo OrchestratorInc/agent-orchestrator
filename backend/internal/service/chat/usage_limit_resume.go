@@ -17,26 +17,88 @@ var ErrNoUsageLimitedTurn = errors.New("no request of this chat waits at a usage
 // limit stopped; its "Unfinished request" is only the latest.
 const ResumeSwitchPrompt = "The previous agent hit its usage limit before it could answer. Carry on with the unfinished request, and with any earlier request that stopped at the limit."
 
+// ErrResumeMoved is a resume whose account or agent the session has since left.
+var ErrResumeMoved = errors.New("the session is on another account or agent now, so its request was not run there. Check the chat before resuming it")
+
+// UsageLimitResume is what a resume was asked for. An empty field takes what the
+// session has when it runs; a set one that no longer holds refuses the resume.
+type UsageLimitResume struct {
+	TurnID    string
+	AccountID string
+	Harness   domain.AgentHarness
+}
+
 // UsageLimitedTurn is the chat's latest request, when it stopped at a usage limit.
 func (s *Service) UsageLimitedTurn(ctx context.Context, id domain.SessionID) (domain.ConversationTurn, error) {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	turn, limited := s.limitedTurn(ctx, id)
-	if !limited {
-		return domain.ConversationTurn{}, ErrNoUsageLimitedTurn
+	turn, limited, err := s.limitedTurn(ctx, id)
+	if err == nil && !limited {
+		err = ErrNoUsageLimitedTurn
 	}
-	return turn, nil
+	return turn, err
 }
 
-// ResumeUsageLimitedTurn runs that request again on the agent, account and model
-// the session has now, ahead of the messages queued behind it, as Resume does.
-func (s *Service) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID) (domain.ConversationTurn, error) {
-	turn, err := s.UsageLimitedTurn(ctx, id)
+// ResumeUsageLimitedTurn runs that request again, ahead of the messages queued
+// behind it, as Resume does. A turn want names that already ran again is
+// returned as it is, so every resume of one request shares one retry.
+func (s *Service) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, want UsageLimitResume) (domain.ConversationTurn, error) {
+	if want.TurnID == "" {
+		if _, err := s.UsageLimitedTurn(ctx, id); err != nil {
+			return domain.ConversationTurn{}, err
+		}
+	}
+	controller, release, err := s.workingController(ctx, id)
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	return s.RetryTurn(ctx, id, turn.ID)
+	defer release()
+	controller.sendMu.Lock()
+	defer controller.sendMu.Unlock()
+	turnID, err := s.admitResumeLocked(ctx, controller, want)
+	if err != nil {
+		return domain.ConversationTurn{}, err
+	}
+	return controller.retryTurnLocked(ctx, turnID, nil, LimitResolvedRetried)
+}
+
+// admitResumeLocked names the turn want resumes, or refuses it. A move cannot
+// change the account until the caller releases sendMu: it takes that first.
+func (s *Service) admitResumeLocked(ctx context.Context, controller *Controller, want UsageLimitResume) (string, error) {
+	if _, moving, err := activeTransition(ctx, s.store, controller.sessionID); err != nil {
+		return "", err
+	} else if moving || controller.handoffActive() {
+		return "", ErrControllerHandoff
+	}
+	if want.Harness != "" && want.Harness != controller.harness {
+		return "", ErrResumeMoved
+	}
+	if want.AccountID != "" {
+		s.handoffMu.Lock()
+		accounts := s.handoff.accounts
+		s.handoffMu.Unlock()
+		if accounts == nil {
+			return "", errors.New("the session's account cannot be read")
+		}
+		account, err := accounts.SessionAccountID(ctx, controller.sessionID, controller.harness)
+		if err != nil {
+			return "", err
+		}
+		if account != want.AccountID {
+			return "", ErrResumeMoved
+		}
+	}
+	if want.TurnID != "" {
+		if _, retried, err := s.store.RetryTurnIDForSource(ctx, controller.conversation.ID, want.TurnID); err != nil || retried {
+			return want.TurnID, err
+		}
+	}
+	turn, limited, err := latestLimitedTurn(ctx, s.store, controller.conversation.ID)
+	if err == nil && (!limited || (want.TurnID != "" && turn.ID != want.TurnID)) {
+		err = ErrNoUsageLimitedTurn
+	}
+	return turn.ID, err
 }
 
 // ResumeWithPicks runs request's usage-limited turn again on the model, effort
@@ -70,22 +132,40 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 	if err != nil {
 		return result, true, err
 	}
-	previous, busy := controller.Settings(), controller.busy()
-	release()
-	if busy {
-		return result, true, ErrTurnRunning
-	}
-	if result.SettingsUpdated, err = s.applyPicksToActiveTarget(ctx, id, request, &result); err != nil {
+	defer release()
+	// Held until the retry is sent, so it runs on these settings and undoing them
+	// undoes nobody else's change.
+	if err := controller.settingsGate.lock(ctx); err != nil {
 		return result, true, err
 	}
-	applied := s.now()
-	resumed, err := s.RetryTurn(ctx, id, turn.ID)
-	if err == nil && resumed.RequestedAt.Before(applied) {
-		// Its automatic resume got there first, on the settings before these.
+	defer controller.settingsGate.unlock()
+	controller.sendMu.Lock()
+	defer controller.sendMu.Unlock()
+	admitted, err := s.admitResumeLocked(ctx, controller, UsageLimitResume{Harness: request.TargetHarness})
+	if err == nil && admitted != request.ResumeTurnID {
 		err = ErrNoUsageLimitedTurn
 	}
+	if err == nil && controller.busy() {
+		err = ErrTurnRunning
+	}
+	if err != nil {
+		return result, true, err
+	}
+	previous := controller.Settings()
+	picked, err := pickedSettings(ctx, controller, request)
+	if err != nil {
+		return result, true, err
+	}
+	owner := domain.SessionConversationOwner(id)
+	if picked != previous {
+		if _, err := s.setTurnSettingsLocked(ctx, controller, owner, picked); err != nil {
+			return result, true, picksRefused(request, err)
+		}
+		result.SettingsUpdated = true
+	}
+	_, err = controller.retryTurnLocked(ctx, admitted, nil, LimitResolvedRetried)
 	if err != nil && result.SettingsUpdated {
-		_, undo := s.SetTurnSettings(context.WithoutCancel(ctx), id, previous)
+		_, undo := s.setTurnSettingsLocked(context.WithoutCancel(ctx), controller, owner, previous)
 		err = errors.Join(err, undo)
 	}
 	return result, true, err
@@ -108,13 +188,19 @@ func latestLimitedTurn(ctx context.Context, turns Store, conversationID string) 
 	return latest, true, nil
 }
 
+// ResumePending reports whether the usage-limited turnID still waits to run again.
+func (s *Service) ResumePending(ctx context.Context, id domain.SessionID, turnID string) (bool, error) {
+	turn, limited, err := s.limitedTurn(ctx, id)
+	return limited && turn.ID == turnID, err
+}
+
 // QueueWaitsForResume reports whether the chat's queue waits behind a request a
-// usage limit stopped. A message queued at or after since, when set, ends the
-// wait: its sender expects it to be delivered now.
+// usage limit stopped. A message queued at or after since ends the wait: its
+// sender expects it to be delivered now.
 func (s *Service) QueueWaitsForResume(ctx context.Context, id domain.SessionID, since time.Time) (bool, error) {
-	turn, limited := s.limitedTurn(ctx, id)
-	if !limited || since.IsZero() {
-		return limited, nil
+	turn, limited, err := s.limitedTurn(ctx, id)
+	if err != nil || !limited {
+		return false, err
 	}
 	queued, err := s.store.ListQueuedBatch(ctx, turn.ConversationID, 0)
 	if errors.Is(err, domain.ErrNoQueuedTurn) {

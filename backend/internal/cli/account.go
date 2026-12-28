@@ -70,7 +70,9 @@ func (m *accountTransition) matches(sessionID, accountID string) bool {
 type switchSessionAccountResponse struct {
 	SessionID  string            `json:"sessionId"`
 	Transition accountTransition `json:"transition"`
-	Resumed    bool              `json:"resumed,omitempty"`
+	// ResumeTurnID is the request --resume runs again.
+	ResumeTurnID string `json:"resumeTurnId,omitempty"`
+	Resumed      bool   `json:"resumed,omitempty"`
 }
 
 type sessionTransitionStatus struct {
@@ -361,7 +363,7 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 				line = fmt.Sprintf("moved %s to %s", sessionID, accountID)
 			}
 			if resume && err == nil {
-				if err = ctx.resumeUsageLimit(cmd.Context(), sessionID); err != nil {
+				if err = ctx.resumeUsageLimit(cmd.Context(), sessionID, usageLimitResume{TurnID: res.ResumeTurnID, AccountID: accountID}); err != nil {
 					err = fmt.Errorf("%s, but %w", line, err)
 				} else {
 					res.Resumed = true

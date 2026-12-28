@@ -35,9 +35,16 @@ func (m *Manager) StartAccountTransition(
 	return m.startAccountTransition(ctx, id, accountID, policy, false)
 }
 
+// accountMoveResumer is the Chat side of a move that resumes a stopped request.
+type accountMoveResumer interface {
+	UsageLimitedTurnID(context.Context, domain.SessionID) (string, error)
+	ResumePending(ctx context.Context, id domain.SessionID, turnID string) (bool, error)
+	ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, turnID, accountID string) error
+}
+
 // StartAccountTransitionToResume is StartAccountTransition for a caller that
 // then resumes the request a usage limit stopped: on the new account, queued
-// messages wait for that request.
+// messages wait for that request. It refuses when no request stopped at one.
 func (m *Manager) StartAccountTransitionToResume(ctx context.Context, id domain.SessionID, accountID string) (domain.SessionInterfaceTransition, error) {
 	return m.startAccountTransition(ctx, id, accountID, domain.SessionInterfaceTransitionDrain, true)
 }
@@ -47,7 +54,7 @@ func (m *Manager) startAccountTransition(
 	id domain.SessionID,
 	accountID string,
 	policy domain.SessionInterfaceTransitionPolicy,
-	resumeFollows bool,
+	resume bool,
 ) (domain.SessionInterfaceTransition, error) {
 	if !policy.Valid() {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("transition policy %q is invalid", policy)
@@ -97,6 +104,16 @@ func (m *Manager) startAccountTransition(
 	if err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
+	var resumeTurnID string
+	if resume {
+		chat, ok := m.chat.(accountMoveResumer)
+		if !ok {
+			return domain.SessionInterfaceTransition{}, ErrInterfaceHandoffUnsupported
+		}
+		if resumeTurnID, err = chat.UsageLimitedTurnID(ctx, id); err != nil {
+			return domain.SessionInterfaceTransition{}, err
+		}
+	}
 	mode := domain.NormalizeSessionMode(rec.Mode)
 	now := m.clock()
 	transition, created, err := store.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
@@ -111,7 +128,7 @@ func (m *Manager) startAccountTransition(
 	if !created {
 		return transition, ErrInterfaceTransitionInProgress
 	}
-	transition.ResumeFollows = resumeFollows
+	transition.ResumeTurnID = resumeTurnID
 	if err := m.launchInterfaceTransition(ctx, transition); err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
@@ -289,6 +306,8 @@ func (m *Manager) markAccountSwitch(ctx context.Context, rec domain.SessionRecor
 // after the move, before the daemon does. The caller polls every second.
 var accountMoveResumeGrace = 15 * time.Second
 
+// queueWaitsForResume holds the queue when its state cannot be read: delivering
+// it could run on the account that is at its limit.
 func (m *Manager) queueWaitsForResume(ctx context.Context, id domain.SessionID, since time.Time) bool {
 	chat, ok := m.chat.(interface {
 		QueueWaitsForResume(context.Context, domain.SessionID, time.Time) (bool, error)
@@ -298,31 +317,52 @@ func (m *Manager) queueWaitsForResume(ctx context.Context, id domain.SessionID, 
 	}
 	waits, err := chat.QueueWaitsForResume(ctx, id, since)
 	if err != nil {
-		m.logger.Warn("account transition: read the queue's wait for a resume", "sessionID", id, "error", err)
+		m.logger.Warn("account transition: queue kept, its wait for a resume is unknown", "sessionID", id, "error", err)
 	}
-	return waits
+	return waits || err != nil
 }
 
 // deliverQueuedOnceResumed delivers the queue after the stopped request resumed.
-// A caller that gave up meanwhile still asked for it, so the daemon resumes it.
+// A caller that gave up meanwhile still asked for it, so the daemon resumes that
+// same turn on that same account. A later completed move takes both over.
 func (m *Manager) deliverQueuedOnceResumed(transition domain.SessionInterfaceTransition) {
-	ctx, cancel := context.WithTimeout(context.Background(), accountMoveResumeGrace)
+	chat, ok := m.chat.(accountMoveResumer)
+	store, storeOK := m.store.(interfaceTransitionStore)
+	if !ok || !storeOK {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), accountMoveResumeGrace+interfaceTransitionStepLimit)
 	defer cancel()
 	ticker := time.NewTicker(interfaceTransitionPoll)
 	defer ticker.Stop()
-	for ctx.Err() == nil && m.queueWaitsForResume(ctx, transition.SessionID, time.Time{}) {
+	for deadline := time.Now().Add(accountMoveResumeGrace); ; {
+		latest, _, err := store.GetLatestSessionInterfaceTransition(ctx, transition.SessionID)
+		later := err == nil && latest.ID != transition.ID
+		if later && latest.Phase == domain.SessionInterfaceTransitionCompleted {
+			return
+		}
+		moving := later && !latest.Phase.Terminal()
+		pending := true
+		if err == nil && !moving {
+			pending, err = chat.ResumePending(ctx, transition.SessionID, transition.ResumeTurnID)
+		}
+		if err == nil && !pending {
+			break
+		}
+		if !moving && time.Now().After(deadline) {
+			err := chat.ResumeUsageLimitedTurn(ctx, transition.SessionID, transition.ResumeTurnID, transition.TargetAccountID)
+			if err != nil {
+				m.logger.Warn("account transition: usage-limited request not resumed", "sessionID", transition.SessionID, "transition", transition.ID, "error", err)
+			}
+			if errors.Is(err, ports.ErrAgentAccountChanged) {
+				return
+			}
+			break
+		}
 		select {
 		case <-ctx.Done():
+			return
 		case <-ticker.C:
-		}
-	}
-	if chat, ok := m.chat.(interface {
-		ResumeUsageLimitedTurn(context.Context, domain.SessionID) error
-	}); ok && ctx.Err() != nil {
-		resumeCtx, cancelResume := context.WithTimeout(context.Background(), interfaceTransitionStepLimit)
-		defer cancelResume()
-		if err := chat.ResumeUsageLimitedTurn(resumeCtx, transition.SessionID); err != nil {
-			m.logger.Warn("account transition: usage-limited request not resumed", "sessionID", transition.SessionID, "transition", transition.ID, "error", err)
 		}
 	}
 	m.deliverQueuedAfterAccountMove(transition)

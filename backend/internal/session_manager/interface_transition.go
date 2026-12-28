@@ -755,7 +755,7 @@ func (m *Manager) runInterfaceTransition(
 		captureBackgroundFault(context.WithoutCancel(ctx), err, "interface_transition", "durable_completion")
 		return
 	}
-	if !transition.ResumeFollows {
+	if transition.ResumeTurnID == "" {
 		m.deliverQueuedAfterAccountMove(transition)
 	}
 }
@@ -1936,7 +1936,7 @@ func (m *Manager) settleTransitionMessages(transition domain.SessionInterfaceTra
 		m.wakeTransitionMessageDispatcher()
 		return
 	}
-	if transition.ResumeFollows && current.Phase == domain.SessionInterfaceTransitionCompleted {
+	if transition.ResumeTurnID != "" && current.Phase == domain.SessionInterfaceTransitionCompleted {
 		m.deliverQueuedOnceResumed(transition)
 	}
 	if err := m.deliverTransitionMessages(context.Background(), current); err != nil {

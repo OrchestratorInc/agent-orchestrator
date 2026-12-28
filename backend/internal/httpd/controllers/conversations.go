@@ -101,7 +101,7 @@ type turnAutoResumeService interface {
 
 type usageLimitResumeService interface {
 	UsageLimitedTurn(context.Context, domain.SessionID) (domain.ConversationTurn, error)
-	ResumeUsageLimitedTurn(context.Context, domain.SessionID) (domain.ConversationTurn, error)
+	ResumeUsageLimitedTurn(context.Context, domain.SessionID, chatsvc.UsageLimitResume) (domain.ConversationTurn, error)
 	ResumeWithPicks(context.Context, domain.SessionID, domain.ProviderSwitchRequest, []string) (domain.ProviderSwitchResult, bool, error)
 }
 
@@ -479,7 +479,13 @@ func (c *ConversationsController) resumeUsageLimit(w http.ResponseWriter, r *htt
 		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/sessions/{sessionId}/conversation/usage-limit/resume")
 		return
 	}
-	turn, err := svc.ResumeUsageLimitedTurn(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")))
+	var req ResumeUsageLimitRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_BODY", "request body is not valid JSON", nil)
+		return
+	}
+	turn, err := svc.ResumeUsageLimitedTurn(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")),
+		chatsvc.UsageLimitResume{TurnID: req.TurnID, AccountID: req.AccountID, Harness: domain.AgentHarness(req.Harness)})
 	if err != nil {
 		writeUsageLimitResumeError(w, r, err)
 		return
@@ -496,6 +502,8 @@ func writeUsageLimitResumeError(w http.ResponseWriter, r *http.Request, err erro
 		writeProviderSwitchError(w, r, err)
 	case errors.Is(err, chatsvc.ErrNoUsageLimitedTurn):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_USAGE_LIMIT_NOT_HELD", chatsvc.ErrNoUsageLimitedTurn.Error(), nil)
+	case errors.Is(err, chatsvc.ErrResumeMoved):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_MOVED", chatsvc.ErrResumeMoved.Error(), nil)
 	default:
 		writeConversationRetryError(w, r, err)
 	}

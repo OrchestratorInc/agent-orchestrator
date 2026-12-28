@@ -1070,11 +1070,11 @@ func TestAccountHandoffAgyFallbackRetriesTransientResetLookup(t *testing.T) {
 func TestResumeUsageLimitedTurnRunsTheRequestOnceAheadOfTheQueue(t *testing.T) {
 	h := newHarnessForHarness(t, domain.HarnessCodex)
 	ctx := context.Background()
-	if _, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession); !errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) {
+	if _, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, chatsvc.UsageLimitResume{}); !errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) {
 		t.Fatalf("resume without a usage limit = %v", err)
 	}
 	failUsageLimitedTurnBehindQueue(t, h, "queued note")
-	first, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession)
+	first, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, chatsvc.UsageLimitResume{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1082,7 +1082,7 @@ func TestResumeUsageLimitedTurnRunsTheRequestOnceAheadOfTheQueue(t *testing.T) {
 		t.Fatalf("provider received %v, want the limited prompt again before the queue", got)
 	}
 	assertTurnStaysQueued(t, h, "queued note")
-	if again, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession); err == nil && again.ID != first.ID {
+	if again, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, chatsvc.UsageLimitResume{}); err == nil && again.ID != first.ID {
 		t.Fatalf("a repeated resume started turn %s besides %s", again.ID, first.ID)
 	}
 	if got := h.conv.sentTexts(); len(got) != 2 {
@@ -1265,4 +1265,153 @@ func TestAccountHandoffAgyFallbackWaitsForVerifiedLimits(t *testing.T) {
 			check(tc.account == handoffSource && !tc.rebind)
 		})
 	}
+}
+
+// A resume asked for one request on one account never runs another request, or
+// the same one on an account a later move chose.
+func TestResumeStaysWithItsTurnAndAccount(t *testing.T) {
+	ctx := t.Context()
+	h := newHandoffHarness(t, domain.HarnessCodex)
+	source := failUsageLimitedTurnBehindQueue(t, h.harness, "queued note")
+	move := func(accountID string) {
+		t.Helper()
+		if _, err := h.mover.StartAccountTransition(ctx, testSession, accountID, domain.SessionInterfaceTransitionDrain); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func(want chatsvc.UsageLimitResume, reason error) {
+		t.Helper()
+		if _, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, want); !errors.Is(err, reason) {
+			t.Fatalf("resume %+v = %v, want %v", want, err, reason)
+		}
+		if got := h.conv.sentTexts(); len(got) != 1 {
+			t.Fatalf("resume %+v sent %v", want, got)
+		}
+	}
+	first := chatsvc.UsageLimitResume{TurnID: source.ID, AccountID: handoffTarget}
+
+	move(handoffTarget)
+	refused(first, chatsvc.ErrControllerHandoff)
+	h.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	move("acct-c")
+	refused(first, chatsvc.ErrControllerHandoff)
+	h.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+	refused(first, chatsvc.ErrResumeMoved)
+	refused(chatsvc.UsageLimitResume{AccountID: handoffTarget}, chatsvc.ErrResumeMoved)
+	refused(chatsvc.UsageLimitResume{Harness: domain.HarnessClaudeCode}, chatsvc.ErrResumeMoved)
+	refused(chatsvc.UsageLimitResume{TurnID: "another-turn", AccountID: "acct-c"}, chatsvc.ErrNoUsageLimitedTurn)
+	if pending, err := h.svc.ResumePending(ctx, testSession, source.ID); err != nil || !pending {
+		t.Fatalf("pending = %v, %v", pending, err)
+	}
+
+	want := chatsvc.UsageLimitResume{TurnID: source.ID, AccountID: "acct-c", Harness: domain.HarnessCodex}
+	retry, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, want)
+	if err != nil {
+		t.Fatalf("resume on the account it names: %v", err)
+	}
+	if stored, err := h.st.TurnByID(ctx, retry.ID); err != nil || stored.RetryOfTurnID != source.ID {
+		t.Fatalf("resumed turn = %+v, %v", stored, err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retry.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	failedTurnSnapshot(t, h.harness, retry.ID)
+	if again, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, want); err != nil || again.ID != retry.ID {
+		t.Fatalf("resume of a request whose retry hit the limit too = %+v, %v; want its one retry", again, err)
+	}
+	if pending, err := h.svc.ResumePending(ctx, testSession, source.ID); err != nil || pending {
+		t.Fatalf("pending after its retry = %v, %v", pending, err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 2 {
+		t.Fatalf("provider received %v, want one retry", got)
+	}
+}
+
+type editedDuringResume struct {
+	*fakeConversation
+	onSend func() error
+}
+
+func (c *editedDuringResume) SendBlocked() error {
+	if c.onSend == nil {
+		return nil
+	}
+	return c.onSend()
+}
+
+func TestResumeWithPicksKeepsANewerSettingsChange(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		blocked error
+	}{{"the replay runs on its picks", nil}, {"undoing the picks keeps the newer change", errors.New("the agent cannot take a prompt")}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			conv := &editedDuringResume{fakeConversation: newFakeConversation()}
+			h := newHarnessWithConversationAndStoreForHarness(t, conv, func(st *sqlite.Store) chatsvc.Store { return st }, domain.HarnessCodex)
+			h.conv = conv.fakeConversation
+			source := failUsageLimitedTurnBehindQueue(t, h, "queued note")
+			edited := make(chan error, 1)
+			conv.onSend = func() error {
+				conv.onSend = nil
+				go func() {
+					_, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "newer"})
+					edited <- err
+				}()
+				select {
+				case err := <-edited:
+					edited <- err
+				case <-time.After(200 * time.Millisecond):
+				}
+				return tc.blocked
+			}
+			_, same, err := h.svc.ResumeWithPicks(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, Model: "picked", ResumeTurnID: source.ID}, nil)
+			if !same || (err != nil) != (tc.blocked != nil) {
+				t.Fatalf("resume = %v, %v", same, err)
+			}
+			if err := <-edited; err != nil {
+				t.Fatal(err)
+			}
+			controller, err := h.svc.ControllerForOwner(domain.SessionConversationOwner(testSession))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := controller.Settings().Model; got != "newer" {
+				t.Fatalf("model = %q, want the newer change", got)
+			}
+			if retry, err := h.st.LatestAutoResumeTurn(ctx, source.ConversationID); err != nil || (tc.blocked == nil && retry.Model != "picked") {
+				t.Fatalf("replay ran on %q, %v", retry.Model, err)
+			}
+		})
+	}
+}
+
+func TestQueueWaitIsUnknownWhenItCannotBeRead(t *testing.T) {
+	ctx := t.Context()
+	var broken *unreadableLimitStore
+	h := newHarnessWithConversationAndStoreForHarness(t, nil, func(st *sqlite.Store) chatsvc.Store {
+		broken = &unreadableLimitStore{Store: st}
+		return broken
+	}, domain.HarnessCodex)
+	source := failUsageLimitedTurnBehindQueue(t, h, "queued note")
+	broken.fail.Store(true)
+	if waits, err := h.svc.QueueWaitsForResume(ctx, testSession, h.now()); err == nil {
+		t.Fatalf("queue waits = %v with an unreadable limit, want an error", waits)
+	}
+	if pending, err := h.svc.ResumePending(ctx, testSession, source.ID); err == nil {
+		t.Fatalf("pending = %v with an unreadable limit, want an error", pending)
+	}
+	if _, err := h.svc.UsageLimitedTurn(ctx, testSession); err == nil || errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) {
+		t.Fatalf("limited turn = %v, want the read error", err)
+	}
+}
+
+type unreadableLimitStore struct {
+	*sqlite.Store
+	fail atomic.Bool
+}
+
+func (s *unreadableLimitStore) LatestAutoResumeTurn(ctx context.Context, conversationID string) (domain.ConversationTurn, error) {
+	if s.fail.Load() {
+		return domain.ConversationTurn{}, errUsageLimitTemporaryRead
+	}
+	return s.Store.LatestAutoResumeTurn(ctx, conversationID)
 }

@@ -945,16 +945,39 @@ type limitedQueueChat struct {
 	*transitionChat
 	mu      sync.Mutex
 	limited bool
-	resumed int
-	since   []time.Time
-	drained []bool
+	// readErr fails the reads of the limit; resumeErr fails a resume.
+	readErr, resumeErr error
+	resumed            []string
+	since              []time.Time
+	drained            []bool
+}
+
+func (c *limitedQueueChat) set(change func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	change()
 }
 
 func (c *limitedQueueChat) QueueWaitsForResume(_ context.Context, _ domain.SessionID, since time.Time) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.since = append(c.since, since)
-	return c.limited, nil
+	return c.limited && c.readErr == nil, c.readErr
+}
+
+func (c *limitedQueueChat) UsageLimitedTurnID(context.Context, domain.SessionID) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.limited {
+		return "", errNothingLimited
+	}
+	return "turn-limited", nil
+}
+
+func (c *limitedQueueChat) ResumePending(_ context.Context, _ domain.SessionID, turnID string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.limited && c.readErr == nil && turnID == "turn-limited", c.readErr
 }
 
 func (c *limitedQueueChat) DrainChatQueue(context.Context, domain.SessionID) error {
@@ -964,13 +987,18 @@ func (c *limitedQueueChat) DrainChatQueue(context.Context, domain.SessionID) err
 	return nil
 }
 
-func (c *limitedQueueChat) ResumeUsageLimitedTurn(context.Context, domain.SessionID) error {
+func (c *limitedQueueChat) ResumeUsageLimitedTurn(_ context.Context, _ domain.SessionID, turnID, accountID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.resumed = append(c.resumed, turnID+" on "+accountID)
+	if c.resumeErr != nil {
+		return c.resumeErr
+	}
 	c.limited = false
-	c.resumed++
 	return nil
 }
+
+var errNothingLimited = errors.New("no request waits at a usage limit")
 
 // drains lists each delivery, true for one that did not wait for the resume.
 func (c *limitedQueueChat) drains() []bool {
@@ -1036,13 +1064,100 @@ func TestAccountTransitionDeliversTheQueueAfterTheResume(t *testing.T) {
 			}
 			chat.mu.Lock()
 			defer chat.mu.Unlock()
-			if want := tc.resumeFollows && !tc.resumes; (chat.resumed == 1) != want {
-				t.Fatalf("the daemon resumed %d times, want it %v", chat.resumed, want)
+			var want []string
+			if tc.resumeFollows && !tc.resumes {
+				want = []string{"turn-limited on acct-b"}
+			}
+			if !slices.Equal(chat.resumed, want) {
+				t.Fatalf("the daemon resumed %v, want %v", chat.resumed, want)
 			}
 			if tc.failStart && (len(chat.since) != 1 || !chat.since[0].Equal(transition.CreatedAt)) {
 				t.Fatalf("a failed move asked for messages since %v, want its start %v", chat.since, transition.CreatedAt)
 			}
 		})
+	}
+}
+
+func TestAccountTransitionToResumeNeedsALimitedRequest(t *testing.T) {
+	manager, store, _, inner, accounts, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	manager.chat = &limitedQueueChat{transitionChat: inner}
+	if _, err := manager.StartAccountTransitionToResume(context.Background(), "session-1", "acct-b"); !errors.Is(err, errNothingLimited) {
+		t.Fatalf("move with nothing to resume = %v", err)
+	}
+	if _, found, _ := store.GetLatestSessionInterfaceTransition(context.Background(), "session-1"); found || accounts.boundTo("session-1") == "acct-b" {
+		t.Fatal("the session moved with nothing to resume")
+	}
+}
+
+// The daemon's own resume waits out what it cannot read and any later move, and
+// leaves the request to a later move that completed.
+func TestAccountTransitionResumeFallbackFollowsLaterMoves(t *testing.T) {
+	grace := accountMoveResumeGrace
+	accountMoveResumeGrace = 400 * time.Millisecond
+	t.Cleanup(func() { accountMoveResumeGrace = grace })
+	resumed := []string{"turn-limited on acct-b"}
+	for _, tc := range []struct {
+		name    string
+		later   domain.SessionInterfaceTransitionPhase
+		readErr error
+		moved   bool
+		want    []string
+		drains  int
+	}{
+		{name: "a limit it cannot read", readErr: errors.New("database is locked"), want: resumed, drains: 1},
+		{name: "a later move that completed", later: domain.SessionInterfaceTransitionCompleted},
+		{name: "a later move that failed", later: domain.SessionInterfaceTransitionFailed, want: resumed, drains: 1},
+		{name: "a later move still running", later: domain.SessionInterfaceTransitionDraining},
+		{name: "an account changed by the time it resumes", moved: true, want: resumed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, store, _, inner, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+			chat := &limitedQueueChat{transitionChat: inner, limited: true}
+			if tc.moved {
+				chat.resumeErr = ports.ErrAgentAccountChanged
+			}
+			manager.chat = chat
+			transition, err := manager.StartAccountTransitionToResume(context.Background(), "session-1", "acct-b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if transition.ResumeTurnID != "turn-limited" {
+				t.Fatalf("resume turn = %q", transition.ResumeTurnID)
+			}
+			awaitTransition(t, store, transition.ID)
+			chat.set(func() { chat.readErr = tc.readErr })
+			if tc.later != "" {
+				later := transition
+				later.ID, later.TargetAccountID, later.Phase = "later", "acct-c", tc.later
+				later.CreatedAt = transition.CreatedAt.Add(time.Second)
+				store.mu.Lock()
+				store.transitions[later.ID] = later
+				store.mu.Unlock()
+			}
+			time.Sleep(accountMoveResumeGrace + 3*interfaceTransitionPoll)
+			chat.set(func() {
+				if !slices.Equal(chat.resumed, tc.want) || len(chat.drained) != tc.drains {
+					t.Fatalf("resumed %v and delivered the queue %d times, want %v and %d", chat.resumed, len(chat.drained), tc.want, tc.drains)
+				}
+			})
+		})
+	}
+}
+
+func TestFailedAccountTransitionKeepsAQueueItCannotRead(t *testing.T) {
+	manager, store, _, inner, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	chat := &limitedQueueChat{transitionChat: inner, readErr: errors.New("database is locked")}
+	manager.chat = &usageLimitedQueueChat{limitedQueueChat: chat}
+	transition, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settled := awaitTransition(t, store, transition.ID); settled.Phase != domain.SessionInterfaceTransitionFailed {
+		t.Fatalf("phase = %s", settled.Phase)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := chat.drains(); len(got) != 0 {
+		t.Fatalf("delivered the queue on the old account without knowing whether it waits: %v", got)
 	}
 }
 

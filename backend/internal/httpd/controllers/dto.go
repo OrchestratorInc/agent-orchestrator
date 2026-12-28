@@ -1630,6 +1630,9 @@ type StartSessionInterfaceTransitionResponse struct {
 	OK         bool                           `json:"ok"`
 	SessionID  domain.SessionID               `json:"sessionId"`
 	Transition SessionInterfaceTransitionView `json:"transition"`
+	// ResumeTurnID is the usage-limited turn an account move that asked for
+	// resumeUsageLimit resumes: name it when resuming.
+	ResumeTurnID string `json:"resumeTurnId,omitempty"`
 }
 
 // CancelSessionInterfaceTransitionResponse acknowledges cancellation.
@@ -4264,7 +4267,7 @@ type ProviderSwitchRequest struct {
 	ResumeTurnID string `json:"resumeTurnId,omitempty" maxLength:"200"`
 	// ResumeUsageLimit is ResumeTurnID for a caller that does not read the chat:
 	// it resumes the chat's latest request, or refuses the switch when that one
-	// did not stop at a usage limit. Message may be left out. For the agent already
+	// did not stop at a usage limit. Message does not go with it. For the agent already
 	// running, Model, Effort and PermissionMode change and the request runs again as
 	// one step, or nothing changes.
 	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
@@ -4490,6 +4493,14 @@ type RetryTurnResponse struct {
 	TurnID         string           `json:"turnId,omitempty"`
 	ProviderTurnID string           `json:"providerTurnId,omitempty"`
 	State          domain.TurnState `json:"state,omitempty" enum:"queued,running,completed,recovered,interrupted,failed"`
+}
+
+// ResumeUsageLimitRequest names what the caller means to resume. A field left out
+// takes what the session has now; one that no longer holds refuses the resume.
+type ResumeUsageLimitRequest struct {
+	TurnID    string `json:"turnId,omitempty" maxLength:"200"`
+	AccountID string `json:"accountId,omitempty" maxLength:"200"`
+	Harness   string `json:"harness,omitempty" maxLength:"64"`
 }
 
 // SetTurnAutoResumeRequest opts one usage-limited turn into a scheduled retry.
@@ -5907,7 +5918,8 @@ type SwitchSessionAgentAccountRequest struct {
 	// account's limit. Otherwise the move waits for the turn to finish.
 	StopTurn bool `json:"stopTurn,omitempty"`
 	// ResumeUsageLimit says the caller resumes the request a usage limit stopped
-	// once the move completes: queued messages wait for it on the new account.
+	// once the move completes: queued messages wait for it on the new account. With
+	// no such request the move is refused.
 	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
 }
 

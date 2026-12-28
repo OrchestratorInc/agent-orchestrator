@@ -19,6 +19,7 @@ import (
 )
 
 type accountServer struct {
+	resumes  []usageLimitResume
 	mu       sync.Mutex
 	requests []string
 	switches []switchSessionAccountRequest
@@ -81,11 +82,16 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 			if final == "immediate" {
 				phase = "recovery_required"
 			}
-			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1","transition":{"id":"t-1","phase":`+jsonQuote(phase)+`,"targetAccountId":`+jsonQuote(req.AccountID)+`}}`)
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1","transition":{"id":"t-1","phase":`+jsonQuote(phase)+`,"targetAccountId":`+jsonQuote(req.AccountID)+`},"resumeTurnId":"turn-1"}`)
 		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/agents/accounts/sessions/demo-2":
 			w.WriteHeader(http.StatusConflict)
 			_, _ = io.WriteString(w, `{"error":"conflict","code":"AGENT_ACCOUNT_UNCHANGED","message":"already on that account"}`)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/conversation/usage-limit/resume"):
+			var req usageLimitResume
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			state.mu.Lock()
+			state.resumes = append(state.resumes, req)
+			state.mu.Unlock()
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = io.WriteString(w, `{"turnId":"turn-2","state":"queued"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-1/interface-transition":
@@ -329,22 +335,17 @@ func TestAccountSwitchResume(t *testing.T) {
 	old := accountSwitchPoll
 	accountSwitchPoll = time.Millisecond
 	t.Cleanup(func() { accountSwitchPoll = old })
-	resumes := func(state *accountServer, id string) int {
-		return len(slices.DeleteFunc(slices.Clone(state.requests), func(r string) bool {
-			return r != "POST /api/v1/sessions/"+id+"/conversation/usage-limit/resume"
-		}))
-	}
-
+	resumed := func(state *accountServer, want ...usageLimitResume) bool { return slices.Equal(state.resumes, want) }
 	out, state, err := runAccountCLI(t, "completed", "account", "switch", "demo-1", "work", "--resume")
-	if err != nil || state.polls != 2 || resumes(state, "demo-1") != 1 || !reflect.DeepEqual(state.switches, []switchSessionAccountRequest{{AccountID: "work", Resume: true}}) || !strings.Contains(out, "moved demo-1 to work\nresumed") {
+	if err != nil || state.polls != 2 || !resumed(state, usageLimitResume{TurnID: "turn-1", AccountID: "work"}) || !reflect.DeepEqual(state.switches, []switchSessionAccountRequest{{AccountID: "work", Resume: true}}) || !strings.Contains(out, "moved demo-1 to work\nresumed") {
 		t.Fatalf("resume after the move: out = %q requests = %v err = %v", out, state.requests, err)
 	}
 	_, state, err = runAccountCLI(t, "failed", "account", "switch", "demo-1", "work", "--resume")
-	if err == nil || resumes(state, "demo-1") != 0 {
+	if err == nil || !resumed(state) {
 		t.Fatalf("resume after a failed move: requests = %v err = %v", state.requests, err)
 	}
 	_, state, err = runAccountCLI(t, "completed", "account", "switch", "demo-2", "work", "--resume")
-	if err != nil || resumes(state, "demo-2") != 1 {
+	if err != nil || !resumed(state, usageLimitResume{AccountID: "work"}) {
 		t.Fatalf("rerun after the move: requests = %v err = %v", state.requests, err)
 	}
 	_, state, err = runAccountCLI(t, "completed", "account", "switch", "demo-1", "work", "--resume", "--stop-turn")

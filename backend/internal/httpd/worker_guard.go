@@ -68,11 +68,13 @@ var userSettingRoutes = map[string]string{
 	"DELETE /api/v1/access/tokens/{tokenId}":          "ao token revoke",
 }
 
-// switchRoutes move a session to another agent or account. In Orchestrator V2 an
+// switchRoutes move a session to another agent or account, or resume it there. In Orchestrator V2 an
 // orchestrator or its worker switches only itself and the sessions it started.
 var switchRoutes = map[string]bool{
 	"POST /api/v1/sessions/{sessionId}/provider-switch":                  true,
+	"POST /api/v1/sessions/{sessionId}/conversation/fresh-session":       true,
 	"POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue": true,
+	"POST /api/v1/sessions/{sessionId}/conversation/usage-limit/resume":  true,
 	"PUT /api/v1/agents/accounts/sessions/{sessionId}":                   true,
 }
 
@@ -122,7 +124,8 @@ func (g *workerGuard) middleware(next http.Handler) http.Handler {
 				if unescaped, unescapeErr := url.PathUnescape(target); unescapeErr == nil {
 					target = unescaped
 				}
-				allowed, err = g.maySwitch(r.Context(), domain.SessionID(id), domain.SessionID(target))
+				// The account route trims the id too.
+				allowed, err = g.maySwitch(r.Context(), domain.SessionID(id), domain.SessionID(strings.TrimSpace(target)))
 			}
 			if err != nil {
 				envelope.WriteError(w, r, err)
@@ -173,7 +176,12 @@ func userOnly(r *http.Request, route string) (code, message string) {
 	if command, ok := userSettingRoutes[route]; ok {
 		return "SETTINGS_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to do it in the app."
 	}
-	if (route == "POST /api/v1/sessions/{sessionId}/provider-switch" || route == "POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue") && switchLoosens(r) {
+	switch route {
+	case "POST /api/v1/sessions/{sessionId}/provider-switch", "POST /api/v1/sessions/{sessionId}/conversation/fresh-session",
+		"POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue":
+		if !switchLoosens(r) {
+			return "", ""
+		}
 		return "SWITCH_PERMISSION_USER_ONLY", "An agent can switch a session to auto or a stricter permission mode in Orchestrator V2, not to one that bypasses permissions. Ask the user to do it in the app."
 	}
 	if route == "PATCH /api/v1/sessions/{sessionId}/conversation/config-options/{configId}" && configOptionLoosens(r) {
@@ -321,7 +329,8 @@ func orchestratedWorkerCheck(sessions guardSessions) func(context.Context, domai
 
 // maySwitchCheck lets an orchestrator, its worker or their subagent switch itself and the
 // sessions it started; an orchestrator also those of the ended orchestrator it replaced.
-// A session in a project with no orchestrator is not held to this.
+// A session in a project with no orchestrator is not held to this. A caller whose owner
+// cannot be told is; one that cannot be read is an error.
 func maySwitchCheck(sessions interface {
 	guardSessions
 	GetRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
@@ -334,7 +343,23 @@ func maySwitchCheck(sessions interface {
 		}
 		return rec, err == nil, err
 	}
-	orchestrated := orchestratedWorkerCheck(sessions)
+	standalone := func(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+		seen := map[domain.SessionID]bool{rec.ID: true}
+		for rec.Kind == domain.KindSubagent {
+			parent, found, err := record(ctx, rec.ParentSessionID)
+			if err != nil || !found || seen[parent.ID] {
+				return false, err
+			}
+			seen[parent.ID] = true
+			rec = parent
+		}
+		if rec.Kind != domain.KindWorker || rec.ProjectID == "" {
+			return rec.Kind == domain.KindWorker, nil
+		}
+		active := true
+		orchestrators, err := sessions.List(ctx, sessionsvc.ListFilter{ProjectID: rec.ProjectID, Active: &active, OrchestratorOnly: true})
+		return err == nil && len(orchestrators) == 0, err
+	}
 	return func(ctx context.Context, from, to domain.SessionID) (bool, error) {
 		if from == to {
 			return true, nil
@@ -343,15 +368,17 @@ func maySwitchCheck(sessions interface {
 		if err != nil {
 			return false, err
 		}
-		if !found || (self.Kind != domain.KindOrchestrator && !orchestrated(ctx, from)) {
-			return true, nil
+		if found {
+			if free, err := standalone(ctx, self); free || err != nil {
+				return free, err
+			}
 		}
 		// An unknown target goes on, for the route's own 404.
-		target, found, err := record(ctx, to)
-		if err != nil || !found || target.ParentSessionID == from {
+		target, targetFound, err := record(ctx, to)
+		if err != nil || !targetFound || target.ParentSessionID == from {
 			return err == nil, err
 		}
-		if self.Kind != domain.KindOrchestrator || self.ProjectID == "" || target.ParentSessionID == "" || target.ProjectID != self.ProjectID {
+		if !found || self.Kind != domain.KindOrchestrator || self.ProjectID == "" || target.ParentSessionID == "" || target.ProjectID != self.ProjectID {
 			return false, nil
 		}
 		parent, found, err := record(ctx, target.ParentSessionID)

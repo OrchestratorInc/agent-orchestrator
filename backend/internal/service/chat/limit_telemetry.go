@@ -138,13 +138,15 @@ func (c *Controller) reportLimitResolved(source domain.ConversationTurn, resolut
 	observer.UsageLimitResolved(c.sessionID, fact)
 }
 
-func (s *Service) limitedTurn(ctx context.Context, id domain.SessionID) (domain.ConversationTurn, bool) {
+func (s *Service) limitedTurn(ctx context.Context, id domain.SessionID) (domain.ConversationTurn, bool, error) {
 	conversation, err := s.store.ConversationForSession(ctx, id)
-	if err != nil {
-		return domain.ConversationTurn{}, false
+	if errors.Is(err, domain.ErrNoConversation) {
+		return domain.ConversationTurn{}, false, nil
 	}
-	latest, limited, err := latestLimitedTurn(ctx, s.store, conversation.ID)
-	return latest, limited && err == nil
+	if err != nil {
+		return domain.ConversationTurn{}, false, err
+	}
+	return latestLimitedTurn(ctx, s.store, conversation.ID)
 }
 
 type agentSwitchReport struct {
@@ -173,7 +175,9 @@ func (s *Service) beginAgentSwitch(ctx context.Context, id domain.SessionID, rec
 	case caller.From(ctx) != "":
 		report.fact.InitiatedBy = "agent"
 	}
-	report.limited, report.fact.UsageLimit = s.limitedTurn(ctx, id)
+	if limited, ok, err := s.limitedTurn(ctx, id); err == nil {
+		report.limited, report.fact.UsageLimit = limited, ok
+	}
 	report.emit(AgentSwitchStarted, "")
 	return report
 }

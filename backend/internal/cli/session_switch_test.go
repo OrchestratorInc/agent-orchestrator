@@ -33,7 +33,7 @@ type switchCommandCalls struct {
 	restoreBody  string
 	terminated   bool
 	restores     []map[string]any
-	resumes      int
+	resumes      []usageLimitResume
 	resumeCode   string
 	notMine      string
 	postSwitch   bool
@@ -85,7 +85,9 @@ func switchCommandServer(t *testing.T, status int, code string) (*httptest.Serve
 			}
 			_, _ = w.Write([]byte(cmp.Or(calls.switchBody, `{"status":"ok"}`)))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/conversation/usage-limit/resume"):
-			calls.resumes++
+			var resume usageLimitResume
+			_ = json.NewDecoder(r.Body).Decode(&resume)
+			calls.resumes = append(calls.resumes, resume)
 			if calls.resumeCode != "" {
 				w.WriteHeader(http.StatusConflict)
 				_, _ = w.Write([]byte(`{"error":"conflict","code":"` + calls.resumeCode + `","message":"refused"}`))
@@ -550,31 +552,25 @@ func TestSessionSwitchResume(t *testing.T) {
 	none := func(*switchCommandCalls) {}
 
 	calls, out, err := run(t, 0, "", func(c *switchCommandCalls) { c.switchBody = `{"status":"ok","message":{"turnId":"turn-2"}}` }, "codex", "--resume", "-m", "Mind the schema.")
-	if err != nil || len(calls.switches) != 1 || calls.switches[0]["resumeUsageLimit"] != true || calls.resumes != 0 || len(calls.sends) != 0 {
-		t.Fatalf("another agent: calls = %+v err = %v", calls, err)
-	}
-	message, _ := calls.switches[0]["message"].(map[string]any)
-	if text, _ := message["text"].(string); !strings.HasSuffix(text, "] Mind the schema.") || message["clientMessageId"] == "" || !strings.Contains(out, "resumed the usage-limited request of demo-1") {
-		t.Fatalf("another agent: message = %v out = %q", message, out)
+	if err != nil || len(calls.switches) != 1 || calls.switches[0]["resumeUsageLimit"] != true || calls.switches[0]["message"] != nil || len(calls.resumes) != 0 ||
+		len(calls.sends) != 1 || !strings.HasSuffix(calls.sends[0], "] Mind the schema.") || !strings.Contains(out, "resumed the usage-limited request of demo-1\n") {
+		t.Fatalf("another agent: calls = %+v out = %q err = %v", calls, out, err)
 	}
 
-	_, _, err = run(t, 0, "", none, "codex", "--resume", "-m", "Mind the schema.")
-	if err == nil || !strings.Contains(err.Error(), "switched, but the message was not sent") {
-		t.Fatalf("undelivered message: err = %v", err)
-	}
-
-	_, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.switchBody = `{"status":"ok","message":{"state":"unconfirmed"}}` }, "codex", "--resume", "-m", "Mind the schema.")
-	if err == nil || !strings.Contains(err.Error(), "before sending it again") {
-		t.Fatalf("unconfirmed message: err = %v", err)
+	for _, answer := range []string{`{"status":"ok"}`, `{"status":"ok","message":{"state":"unconfirmed"}}`} {
+		calls, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.switchBody = answer }, "codex", "--resume", "-m", "Mind the schema.")
+		if err == nil || !strings.Contains(err.Error(), "the resume of its request is unconfirmed") || len(calls.sends) != 0 {
+			t.Fatalf("%s: calls = %+v err = %v", answer, calls, err)
+		}
 	}
 
 	calls, _, err = run(t, http.StatusGatewayTimeout, "SWITCH_STILL_RUNNING", none, "codex", "--resume", "-m", "Mind the schema.")
-	if err == nil || !strings.Contains(err.Error(), "may still have completed") || len(calls.switches) != 1 || calls.resumes != 0 || len(calls.sends) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "may still have completed") || len(calls.switches) != 1 || len(calls.resumes) != 0 || len(calls.sends) != 0 {
 		t.Fatalf("timed out: calls = %+v err = %v", calls, err)
 	}
 
 	calls, out, err = run(t, 0, "", func(c *switchCommandCalls) { c.switchBody = `{"status":"ok","settingsUpdated":true,"resumed":true}` }, "--model", "opus", "--resume", "-m", "go on")
-	if err != nil || len(calls.switches) != 1 || calls.switches[0]["resumeUsageLimit"] != true || calls.switches[0]["message"] != nil || calls.resumes != 0 || len(calls.sends) != 1 {
+	if err != nil || len(calls.switches) != 1 || calls.switches[0]["resumeUsageLimit"] != true || calls.switches[0]["message"] != nil || len(calls.resumes) != 0 || len(calls.sends) != 1 {
 		t.Fatalf("new model: calls = %+v err = %v", calls, err)
 	}
 	if !strings.Contains(out, "updated demo-1 on claude-code: model opus\nresumed the usage-limited request of demo-1\nOrchestrator accepted the message for demo-1") {
@@ -582,22 +578,22 @@ func TestSessionSwitchResume(t *testing.T) {
 	}
 
 	calls, _, err = run(t, http.StatusConflict, "CHAT_USAGE_LIMIT_NOT_HELD", none, "--model", "opus", "--resume", "-m", "go on")
-	if err == nil || calls.resumes != 0 || len(calls.sends) != 0 {
+	if err == nil || len(calls.resumes) != 0 || len(calls.sends) != 0 {
 		t.Fatalf("new model refused: calls = %+v err = %v", calls, err)
 	}
 
 	calls, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.terminated = true }, "--model", "opus", "--resume")
-	if err == nil || !strings.Contains(err.Error(), "ao session restore demo-1") || len(calls.switches)+len(calls.restores)+calls.resumes != 0 {
+	if err == nil || !strings.Contains(err.Error(), "ao session restore demo-1") || len(calls.switches)+len(calls.restores)+len(calls.resumes) != 0 {
 		t.Fatalf("ended session: calls = %+v err = %v", calls, err)
 	}
 
 	calls, _, err = run(t, 0, "", none, "--resume")
-	if err != nil || len(calls.switches) != 0 || calls.resumes != 1 {
+	if err != nil || len(calls.switches) != 0 || !slices.Equal(calls.resumes, []usageLimitResume{{Harness: "claude-code"}}) {
 		t.Fatalf("resume alone: calls = %+v err = %v", calls, err)
 	}
 
 	calls, _, err = run(t, http.StatusConflict, "PROVIDER_SWITCH_already_active", none, "codex", "--resume")
-	if err != nil || calls.resumes != 1 {
+	if err != nil || !slices.Equal(calls.resumes, []usageLimitResume{{Harness: "codex"}}) {
 		t.Fatalf("switched meanwhile: calls = %+v err = %v", calls, err)
 	}
 

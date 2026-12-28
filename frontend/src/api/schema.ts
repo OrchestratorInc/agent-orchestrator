@@ -13207,6 +13207,11 @@ export interface components {
             session: components["schemas"]["ControllersSessionView"];
             sessionId: string;
         };
+        ResumeUsageLimitRequest: {
+            accountId?: string;
+            harness?: string;
+            turnId?: string;
+        };
         RetryTurnResponse: {
             providerTurnId?: string;
             /** @enum {string} */
@@ -14651,6 +14656,7 @@ export interface components {
         };
         StartSessionInterfaceTransitionResponse: {
             ok: boolean;
+            resumeTurnId?: string;
             sessionId: string;
             transition: components["schemas"]["SessionInterfaceTransition"];
         };
@@ -36415,7 +36421,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumeUsageLimitRequest"];
+            };
+        };
         responses: {
             /** @description Accepted */
             202: {

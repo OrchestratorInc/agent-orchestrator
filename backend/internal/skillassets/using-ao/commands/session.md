@@ -420,8 +420,10 @@ the new settings.
 
 `--resume` is for a worker stopped at its usage limit. The new agent gets the
 stopped request in its handoff note and carries on with it, and messages queued
-behind it are kept. It does not go with `--force` or `--from`. With no agent or
-setting named, it runs the stopped request again where the session is.
+behind it are kept. A `-m` message is sent after it as a request of its own, once
+the switch has resumed the stopped one. `--resume` does not go with `--force` or
+`--from`. With no agent or setting named, it runs the stopped request again
+where the session is.
 
 With `--model`, `--effort` or `--permission` on the same agent, `--resume` makes
 the change and runs the stopped request on it once, ahead of the messages queued

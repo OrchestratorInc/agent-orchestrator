@@ -77,15 +77,26 @@ ao account switch mer-3 <account-id> --resume
 The stopped request runs again first, then the messages queued behind it, in
 order. Nothing is cancelled. From the moment the move is accepted, none of them
 is sent to the old account, whoever sent them; if the move fails they stay
-queued there. If the move worked and the resume did not, run the same command
-again: it does not move the session twice. If the command exits `4`, do not run
-it again: the move goes on, and the daemon resumes the request itself about 15
-seconds after it completes. `--json` prints `resumed` once the request runs
-again. `--resume` does not go with `--stop-turn`,
-nor with your own session.
+queued there. A session with no request stopped at a limit is refused with
+`CHAT_USAGE_LIMIT_NOT_HELD` and is not moved.
 
-Without `--resume` the stopped request stays stopped, and the messages queued
-behind it run on the new account once the move completes.
+The resume is for that request on that account only. If a later switch moves
+the session first, it is refused with `CHAT_RESUME_MOVED`: check
+`ao account show <session-id>` and the chat before you resume it.
+
+If the move worked and the resume did not, run the same command again: it does
+not move the session twice. If the command exits `4`, do not run it again: the
+move goes on, and the daemon resumes the request itself about 15 seconds after
+it completes. The daemon does not remember this across a restart. If it
+restarted in between, check `ao account show <session-id>` and the chat, and run
+the command again if the request is still stopped. `--json` prints `resumed`
+once the request runs again. `--resume` does not go with `--stop-turn`, nor with
+your own session.
+
+Without `--resume` the stopped request stays stopped. Messages queued behind a
+request from an orchestrator or another agent run on the new account once the
+move completes. Behind a request the user sent, they keep waiting until the
+limit resets or the user sends another message.
 
 To move the worker to another agent instead, see `ao session switch --resume`
 in [session.md](session.md).

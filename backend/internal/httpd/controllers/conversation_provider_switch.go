@@ -83,25 +83,23 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 		return
 	}
 	if req.ResumeUsageLimit {
-		resumer, err := c.nameLimitedTurn(ctx, sessionID, &request)
+		resumer, err := c.nameLimitedTurn(ctx, sessionID, &request, req.Message != nil)
 		if err != nil {
 			writeProviderSwitchError(w, r, err)
 			return
 		}
-		if req.Message == nil {
-			result, sameAgent, err := resumer.ResumeWithPicks(ctx, sessionID, request, warnings)
-			if err != nil {
-				writeUsageLimitResumeError(w, r, err)
-				return
-			}
-			if sameAgent {
-				envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{
-					Status: "ok", SettingsUpdated: result.SettingsUpdated, Resumed: true, Warnings: result.Warnings,
-				})
-				return
-			}
-			message = ports.ChatUserMessage{Text: chatsvc.ResumeSwitchPrompt, Origin: domain.MessageOriginHuman, ClientMessageID: request.IdempotencyKey}
+		result, sameAgent, err := resumer.ResumeWithPicks(ctx, sessionID, request, warnings)
+		if err != nil {
+			writeUsageLimitResumeError(w, r, err)
+			return
 		}
+		if sameAgent {
+			envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{
+				Status: "ok", SettingsUpdated: result.SettingsUpdated, Resumed: true, Warnings: result.Warnings,
+			})
+			return
+		}
+		message = ports.ChatUserMessage{Text: chatsvc.ResumeSwitchPrompt, Origin: domain.MessageOriginHuman, ClientMessageID: request.IdempotencyKey}
 	}
 	if req.Message == nil && !req.ResumeUsageLimit {
 		result, err := c.Svc.SwitchProviderReport(ctx, sessionID, request)
@@ -134,7 +132,7 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 	envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok", Message: &response, State: result.State, Warnings: warnings, SwitchPending: !result.Switched})
 }
 
-func (c *ConversationsController) nameLimitedTurn(ctx context.Context, id domain.SessionID, request *domain.ProviderSwitchRequest) (usageLimitResumeService, error) {
+func (c *ConversationsController) nameLimitedTurn(ctx context.Context, id domain.SessionID, request *domain.ProviderSwitchRequest, withMessage bool) (usageLimitResumeService, error) {
 	refuse := func(detail string, cause error) (usageLimitResumeService, error) {
 		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: detail, Cause: cause}
 	}
@@ -144,6 +142,9 @@ func (c *ConversationsController) nameLimitedTurn(ctx context.Context, id domain
 	}
 	if request.Force || request.QueueWhenBusy || request.ResumeTurnID != "" {
 		return refuse("resumeUsageLimit does not go with force, queueWhenBusy or resumeTurnId", nil)
+	}
+	if withMessage {
+		return refuse("resumeUsageLimit does not go with message: send it after the switch, so it stays its own request", nil)
 	}
 	turn, err := svc.UsageLimitedTurn(ctx, id)
 	switch {
