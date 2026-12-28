@@ -5736,11 +5736,16 @@ describe("useTaskLaunch on the new chat page", () => {
 		expect(task.launchSnapshot().model).not.toBe("goose-model");
 	});
 
-	it("says no agent is ready after ten seconds even if a slow check has not finished", async () => {
+	it.each([
+		["says no agent is ready", false, { agent: "", error: "No agent is ready. Set one up in Settings." }],
+		["starts on OpenCode 2 free models", true, { agent: "opencode-v2", error: undefined }],
+	])("%s after ten seconds even if a slow check has not finished", async (_, hasOpenCode, settled) => {
 		vi.useFakeTimers();
 		try {
 			const pending = agentReadiness("hermes", "Hermes", { installation: "unknown", authentication: "unknown", freshness: "stale" });
-			h.agentCatalog = { agents: [{ ...pending, installation: { ...pending.installation, attemptedAt: null, checkedAt: null }, authentication: { ...pending.authentication, attemptedAt: null, checkedAt: null } }] };
+			const openCode = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
+			openCode.authentication.reasonCode = "auth_no_connections";
+			h.agentCatalog = { agents: [{ ...pending, installation: { ...pending.installation, attemptedAt: null, checkedAt: null }, authentication: { ...pending.authentication, attemptedAt: null, checkedAt: null } }, ...(hasOpenCode ? [openCode] : [])] };
 			let task!: ReturnType<typeof useTaskLaunch>;
 			function Launcher() {
 				task = useTaskLaunch({ projectId: "__standalone__" });
@@ -5748,9 +5753,9 @@ describe("useTaskLaunch on the new chat page", () => {
 			}
 			const page = render(<Wrap><Launcher /></Wrap>);
 			await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
-			expect(task.remoteLoadError).toBeUndefined();
+			expect({ agent: task.agent.value, error: task.remoteLoadError }).toEqual({ agent: "", error: undefined });
 			await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
-			expect(task.remoteLoadError).toBe("No agent is ready. Set one up in Settings.");
+			expect({ agent: task.agent.value, error: task.remoteLoadError }).toEqual(settled);
 			page.unmount();
 		} finally { vi.useRealTimers(); }
 	});
