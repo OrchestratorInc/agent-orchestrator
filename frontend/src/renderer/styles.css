@@ -4636,7 +4636,7 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	background: transparent;
 }
 
-.cursor-chat-composer textarea {
+.cursor-chat-composer:not(.elicitation-dock) textarea {
 	font-size: var(--font-size-composer-input) !important;
 }
 
@@ -5292,7 +5292,8 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: color-mix(in oklch, var(--foreground) 5%, transparent);
 }
 
-button.chat-question-option:not(:disabled):hover {
+button.chat-question-option:not(:disabled):hover,
+label.chat-question-option:not([data-checked]):has(:enabled):hover {
 	background: color-mix(in oklch, var(--foreground) 9%, transparent);
 }
 
@@ -10620,6 +10621,7 @@ html[data-new-desktop-ui] {
 	--field-radius: var(--radius-control);
 }
 
+html[data-new-desktop-ui] .elicitation-dock [data-slot="inline-textarea"],
 html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], .settings-field-control, .settings-inline-input, .settings-inline-edit-input, .inspector-field-input, .menu-search-input, [data-field]:not([data-field="inline"])):where(:not(.cursor-chat-composer *, .browser-panel__url-input, [data-field="none"])) {
 	border-width: 1px;
 	border-style: solid;
@@ -10632,9 +10634,14 @@ html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], [d
 	font-size: var(--font-size-base);
 }
 
+html[data-new-desktop-ui] .elicitation-dock [data-slot="inline-textarea"]:focus-visible,
 html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], .settings-field-control, .settings-inline-input, .settings-inline-edit-input, .inspector-field-input, .menu-search-input, [data-field]:not([data-field="inline"])):where(:not(.cursor-chat-composer *, .browser-panel__url-input, [data-field="none"])):is(:focus-visible, :focus-within) {
 	border-color: var(--field-edge-focus);
 	outline: none;
+}
+
+html[data-new-desktop-ui] .elicitation-dock [data-slot="inline-textarea"] {
+	padding: calc((var(--size-control-form) - 1lh - 2px) / 2) var(--space-3);
 }
 
 /* A typed own answer reads as the picked row, so its field keeps only the focus edge. */

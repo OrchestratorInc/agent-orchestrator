@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, CornerDownLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
@@ -13,8 +13,9 @@ import { cn } from "../../lib/utils";
 import { useClipped } from "../../hooks/useClipped";
 import { askedQuestion, type AskedQuestion } from "../../../../../packages/shared/chat/question";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { CommentTarget } from "./AsideMarker";
 import { AnsweredQuestions, cardQuestions, PickBox } from "./BotQuestionCard";
-import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelineItems";
+import { BubbleReplies, humanBubbleClass, HumanMessage, MessageTimestamp, SteerMessage } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
@@ -22,7 +23,7 @@ import { slackAnswerLabel } from "./slack-labels";
 import { AnsweredReview } from "./ReviewQuestion";
 import { Folded } from "./WorkerUpdates";
 import { reviewOffer } from "../../lib/review-offer";
-import type { ConversationActivity } from "../../types/conversation";
+import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Input } from "../ui/input";
@@ -93,7 +94,7 @@ export function ElicitationDock({
 			tabIndex={-1}
 			aria-label="Agent question"
 			data-testid="elicitation-dock"
-			className="elicitation-dock select-text outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
+			className="elicitation-dock cursor-chat-composer select-text outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden"
 		>
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
@@ -122,8 +123,9 @@ export function ElicitationDock({
 /** Copy (and a time) beside a question or answer bubble, shown while its row is hovered or focused. */
 export const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none";
 
-/** Request ids of the questions whose answer still waits in the queue behind the running turn. */
 export const QueuedAnswers = createContext<ReadonlySet<string>>(new Set());
+export type AnswerLocation = { kind: "message" } | { kind: "cancelled"; item: ConversationMessage } | { kind: "delivered"; item: ConversationItem };
+export const AnswerLocations = createContext<ReadonlyMap<string, AnswerLocation> | undefined>(undefined);
 
 function RequestedUrl({ url }: { url: string }) {
 	return isWebLink(url)
@@ -131,9 +133,34 @@ function RequestedUrl({ url }: { url: string }) {
 		: <p className="break-all text-muted-foreground">{url}</p>;
 }
 
-export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
+export function historyFields(activity: ConversationActivity): PropertyEntry[] {
+	if (activity.detail?.schema || activity.detail?.inputMode === "url") return Object.entries(activity.detail.schema?.properties ?? {});
+	return Object.entries(activity.inputResponse?.content ?? {}).flatMap(([name, value]): PropertyEntry[] =>
+		typeof value === "string" || typeof value === "number" || typeof value === "boolean" || (Array.isArray(value) && value.every((part) => typeof part === "string"))
+			? [[name, {}]] : []);
+}
+
+function AnswerTarget({ item, children }: { item?: ConversationItem; children: ReactNode }) {
+	if (!item) return children;
+	const source = item.kind === "message" ? item : item.detail;
+	return (
+		<CommentTarget finished kind={item.kind === "message" ? "user_message" : "steer"} sequence={item.sequence}
+			text={source?.text ?? ""} asideId={source?.asideId} authorName={source?.authorName}>
+			{children}
+		</CommentTarget>
+	);
+}
+
+export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl }: {
+	activity: ConversationActivity;
+	harness?: string;
+	sessionId?: string;
+	apiBaseUrl?: string | null;
+}) {
 	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
+	const location = useContext(AnswerLocations)?.get(activity.requestId ?? "");
+	const delivered = location?.kind === "delivered" ? location.item : undefined;
 	const queued = useContext(QueuedAnswers).has(activity.requestId ?? "");
 	const response = activity.inputResponse;
 	const answered = !queued && (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
@@ -142,7 +169,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 			: response?.action === "decline" ? "Skipped"
 				: answered ? "Answered" : "Question closed";
 	const schema = activity.detail?.schema;
-	const properties = Object.entries(schema?.properties ?? {});
+	const properties = historyFields(activity);
 	const form = questionForm(properties, harness);
 	const groups = form?.groups;
 	const message = activity.detail?.message ?? schema?.title ?? activity.summary;
@@ -150,21 +177,31 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	// The line under the question is the answer, or how the question ended when
 	// there is no answer to show. An answer needs no "Answered" label above it.
 	const showsAnswers = answered && properties.length > 0;
-	const ending = showsAnswers ? null : <p className="px-1.5 pb-1 text-muted-foreground" data-history-ending="">{outcome}</p>;
 	const slackPlace = answered ? response.slackPlace : undefined;
 	const answeredFrom = slackPlace === undefined ? undefined : slackAnswerLabel(t, slackPlace);
 
 	const offer = reviewOffer(activity);
 	if (offer) return <AnsweredReview activity={activity} offer={offer} content={content} ending={outcome} />;
-	if (cardQuestions(activity, harness, "show")) {
-		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} answeredFrom={answeredFrom} />;
-	}
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
+	if (bubbles && cardQuestions(activity, harness, "show")) {
+		const card = <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} answeredFrom={answeredFrom} />;
+		if (!delivered || !sessionId) return card;
+		return (
+			<div className="space-y-3">
+				{card}
+				<AnswerTarget item={delivered}>
+					{delivered.kind === "message"
+						? <HumanMessage message={delivered} sessionId={sessionId} apiBaseUrl={apiBaseUrl} />
+						: <SteerMessage activity={delivered} sessionId={sessionId} apiBaseUrl={apiBaseUrl} />}
+				</AnswerTarget>
+			</div>
+		);
+	}
+	const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups
+		? groups.flatMap((group) => (group[0] ? [{ key: group[0][0], prompt: questionFormPrompt(form, group[0], activity.detail?.message), fields: group, labelled: false }] : []))
+		: [{ key: "question", prompt: message, fields: properties, labelled: properties.length > 1 }];
 	if (bubbles) {
-		const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups
-			? groups.flatMap((group) => (group[0] ? [{ key: group[0][0], prompt: questionFormPrompt(form, group[0], activity.detail?.message), fields: group, labelled: false }] : []))
-			: [{ key: "question", prompt: message, fields: properties, labelled: properties.length > 1 }];
 		return (
 			<section aria-label="Agent question history" className="flex min-w-0 flex-col gap-2.5">
 				{asked.map((question, index) => {
@@ -193,7 +230,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 											<CopyButton text={answers.map(([name, property]) => `${question.labelled ? `${propertyLabel([name, property])}: ` : ""}${answerText(property, content?.[name])}`).join("\n")} label="Copy user message" compact />
 										</div>
 									</div>
-									<div className={cn(humanBubbleClass(), "break-words")}>
+									<div className={cn(humanBubbleClass(), "whitespace-pre-wrap")}>
 										{answers.map(([name, property]) => (
 											<p key={name}>{question.labelled ? `${propertyLabel([name, property])}: ` : ""}{answerText(property, content?.[name])}</p>
 										))}
@@ -213,80 +250,66 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 		);
 	}
 
+	const showReplies = (!location || delivered || (location.kind === "cancelled" && location.item.revision > 0)) && givenAnswers(properties, content).length > 0;
+	const firstAnswer = delivered && asked.find(({ fields }) => givenAnswers(fields, content).length > 0);
+	const authorName = delivered?.kind === "message" ? delivered.authorName : delivered?.detail?.authorName;
+	const ending = (
+		<p data-history-ending="" className="text-caption text-muted-foreground">
+			{outcome === "Question closed" || showsAnswers ? t("bots.question.unanswered") : outcome}
+		</p>
+	);
 	return (
-		<section aria-label="Agent question history" className="chat-question-card flex min-w-0 flex-col gap-2 p-1.5 text-sm">
-			{form && groups ? groups.map((group, index) => {
-				const question = group[0];
-				if (!question) return null;
+		<section aria-label="Agent question history" className="min-w-0 space-y-5 wrap-anywhere">
+			{asked.map(({ key, prompt, fields }) => {
+				const answers = givenAnswers(fields, content);
 				return (
-					<div key={question[0]} data-history-question="" className="flex min-w-0 flex-col gap-1">
-						<div className="px-1.5 pt-1"><AskedText asked={questionAsked(form, question, activity.detail?.message)} /></div>
-						{showsAnswers ? <HistoryAnswers properties={group} content={content} blank={groups.length > 1 && content ? t("bots.question.skipped") : undefined} /> : index === groups.length - 1 ? ending : null}
+					<div key={key} data-history-question="" className="space-y-3">
+						<ChatMarkdown safeOrigin text={prompt} className="whitespace-pre-wrap" />
+						{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap" /> : null}
+						{!form && activity.detail?.inputMode === "url" && activity.detail.url ? (
+							<p className="break-all text-muted-foreground">{activity.detail.url}</p>
+						) : null}
+						{showReplies && answers.length > 0 ? (
+							<AnswerTarget item={key === firstAnswer?.key ? delivered : undefined}>
+								{authorName ? <div data-chat-message-author="" className="text-right text-caption text-muted-foreground">{authorName}</div> : null}
+								<div data-history-answer="" data-chat-message-body="" className={cn(humanBubbleClass(), "ml-auto space-y-1 whitespace-pre-wrap")}>
+									{form || (!schema && fields.length === 1) ? answers.map(([name, property]) => (
+										<p key={name}>{answerText(property, content?.[name])}</p>
+									)) : (
+										<dl className="space-y-2">
+											{answers.map(([name, property]) => (
+												<div key={name}>
+													<dt className="text-caption text-muted-foreground">{propertyLabel([name, property])}</dt>
+													<dd>{answerText(property, content?.[name])}</dd>
+												</div>
+											))}
+										</dl>
+									)}
+								</div>
+							</AnswerTarget>
+						) : showReplies ? ending : null}
 					</div>
 				);
-			}) : (
-				<div data-history-question="" className="flex min-w-0 flex-col gap-1">
-					<div className="px-1.5 pt-1">
-						<AskedText asked={{ title: message }} />
-						{schema?.description ? <DockText text={schema.description} className="text-muted-foreground" /> : null}
-						{activity.detail?.inputMode === "url" && activity.detail.url ? (
-							<p className="break-all text-xs text-muted-foreground">{activity.detail.url}</p>
-						) : null}
-					</div>
-					{showsAnswers ? <HistoryAnswers properties={properties} content={content} labelled /> : ending}
+			})}
+			{!showReplies && !location ? ending : null}
+			{location?.kind === "cancelled" ? (
+				<div className="space-y-1">
+					<div data-history-answer="" className={cn(humanBubbleClass(true), "ml-auto whitespace-pre-wrap")}>{location.item.text}</div>
+					<p className="text-right text-caption text-muted-foreground">{t("chat.action.status.cancelled")}</p>
 				</div>
-			)}
+			) : null}
 			{answeredFrom ? <p className="px-1.5 pb-1 text-muted-foreground">{answeredFrom}</p> : null}
 		</section>
 	);
 }
 
-/**
- * Only what was picked or typed. A Claude question already reads as the answer's
- * label, so its answers drop the field name; generic forms keep it to tell their
- * fields apart. Option descriptions and the "(Recommended)" tag only help while
- * choosing, so neither is repeated here.
- */
-function HistoryAnswers({ properties, content, labelled = false, blank }: {
-	properties: PropertyEntry[];
-	content?: Record<string, unknown>;
-	labelled?: boolean;
-	/** What an unanswered question says, when others in its card were answered. */
-	blank?: string;
-}) {
-	const answers = givenAnswers(properties, content);
-	if (answers.length === 0) {
-		return <p className="px-1.5 pb-1 text-muted-foreground" data-history-ending="">{blank ?? (content ? "No answer provided" : "Answer unavailable")}</p>;
-	}
-	if (!labelled) {
-		return (
-			<>
-				{answers.map(([name, property]) => (
-					<div key={name} className={ANSWER_ROW} data-history-answer="" data-checked="">
-						<GivenAnswer text={answerText(property, content?.[name])} />
-					</div>
-				))}
-			</>
-		);
-	}
-	return (
-		<dl className="flex flex-col gap-1">
-			{answers.map(([name, property]) => (
-				<div key={name} className={ANSWER_ROW} data-history-answer="" data-checked="">
-					<dt className="text-xs leading-relaxed text-muted-foreground">{propertyLabel([name, property])}</dt>
-					<dd><GivenAnswer text={answerText(property, content?.[name])} /></dd>
-				</div>
-			))}
-		</dl>
-	);
-}
-
-/** The person's answer reads as the pick on a bot's answered card (AnsweredRow): an option row in the accent wash. */
-const ANSWER_ROW = "chat-question-option min-w-0 rounded-md px-3 py-2";
+/** A pick or a short reply stands out by weight; a written paragraph reads better without it. */
+const BRIEF_ANSWER = 120;
 
 /** What the person answered: the text to find when scanning back, so it wears the chat's own size. */
 function GivenAnswer({ text }: { text: string }) {
-	return <Folded watch={text}><DockText text={text} size={CHAT_TEXT_SIZE} className="whitespace-normal text-sm text-foreground [&_p]:whitespace-pre-wrap" /></Folded>;
+	const brief = text.length <= BRIEF_ANSWER && !text.includes("\n");
+	return <Folded watch={text}><DockText text={text} size={CHAT_TEXT_SIZE} className={cn("whitespace-normal text-sm text-foreground [&_p]:whitespace-pre-wrap", brief && "font-medium")} /></Folded>;
 }
 
 /** A settled question: a quiet line above its answer, cut to two lines with the rest and any background one click away. */
@@ -364,7 +387,7 @@ function DockHeader({
 			{/* A long question scrolls inside its own cap so the answers and actions below keep their room. */}
 			<div
 				data-testid="elicitation-question"
-				className="chat-composer-scrollbar max-h-[min(25vh,8rem)] min-w-0 flex-1 overflow-y-auto overscroll-contain break-words py-1"
+				className="chat-composer-scrollbar max-h-[min(25vh,8rem)] min-w-0 flex-1 overflow-y-auto overscroll-contain wrap-anywhere py-1"
 			>
 				<div id={id}><DockText text={title} size="var(--text-sm)" className="text-sm font-medium leading-snug text-foreground" /></div>
 				{context ? <div id={contextId} className="mt-1"><DockText text={context} className="leading-4 text-muted-foreground" /></div> : null}
@@ -604,7 +627,7 @@ function FormRequest({
 		shownQuestion.current = activeQuestion;
 		const form = formRef.current;
 		if (!form) return;
-		(form.querySelector<HTMLInputElement>(`${ANSWER}:checked`) ?? form.querySelector<HTMLInputElement>(ANSWER))?.focus();
+		(form.querySelector<HTMLInputElement>(`${ANSWER}:checked`) ?? form.querySelector<HTMLElement>(ANSWER))?.focus();
 	}, [activeQuestion]);
 
 	useEffect(() => {
@@ -628,7 +651,7 @@ function FormRequest({
 	// Number keys pick the matching choice and 0 jumps to "Other", the same
 	// shortcuts the rows print. Typing in a text field is left alone.
 	function pickByNumber(event: KeyboardEvent<HTMLFormElement>) {
-		if (!questionGroups || disabled || event.metaKey || event.ctrlKey || event.altKey) return;
+		if (!questionGroups || disabled || event.nativeEvent.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return;
 		const onChoice = event.target instanceof HTMLInputElement
 			&& (event.target.type === "radio" || event.target.type === "checkbox");
 		if ((event.target instanceof HTMLInputElement && !onChoice) || event.target instanceof HTMLTextAreaElement) return;
@@ -641,7 +664,7 @@ function FormRequest({
 		}
 		if (!/^[0-9]$/.test(event.key)) return;
 		const target = event.key === "0"
-			? form.querySelector<HTMLInputElement>(`${ANSWER}[type=text], ${ANSWER}[type=number]`)
+			? form.querySelector<HTMLElement>(`textarea${ANSWER}, ${ANSWER}[type=number]`)
 			: form.querySelectorAll<HTMLInputElement>(`${ANSWER}[type=radio], ${ANSWER}[type=checkbox]`)[Number(event.key) - 1];
 		if (!target) return;
 		event.preventDefault();
@@ -656,7 +679,7 @@ function FormRequest({
 		const absent = new Set(
 			visibleProperties
 				.filter(([name]) => {
-					if (!required.has(name) || !isEmpty(values[name])) return false;
+					if (!required.has(name) || !isBlank(values[name])) return false;
 					const other = otherAnswers.get(name);
 					return other === undefined || isBlank(values[other]);
 				})
@@ -664,7 +687,7 @@ function FormRequest({
 		);
 		setMissing(absent);
 		if (absent.size > 0) {
-			const answers = [...(formRef.current?.querySelectorAll<HTMLInputElement>(ANSWER) ?? [])];
+			const answers = [...(formRef.current?.querySelectorAll<HTMLElement>(ANSWER) ?? [])];
 			answers.find((input) => absent.has(input.dataset.elicitationAnswer ?? ""))?.focus();
 			return;
 		}
@@ -732,7 +755,7 @@ function FormRequest({
 					{!questionGroups && schema?.description ? (
 						<DockText text={schema.description} size="var(--text-caption)" className="px-3 pb-1 text-caption text-muted-foreground" />
 					) : null}
-					<div className={cn(questionGroups ? "flex flex-col" : "flex flex-col gap-3 px-3")}>
+					<div className={cn(questionGroups ? "flex flex-col gap-1" : "flex flex-col gap-3 px-2")}>
 						{visibleProperties.map(([name, property], index) => (
 							<FormField
 								key={name}
@@ -907,7 +930,7 @@ function FormField({
 				aria-describedby={notes}
 			>
 				{labelledBy ? null : (
-					<legend className="px-3 pb-1 text-xs font-medium text-muted-foreground">
+					<legend className="max-w-full wrap-anywhere px-1 pb-1 text-control font-medium text-foreground">
 						{label}
 						{required ? " *" : ""}
 					</legend>
@@ -915,7 +938,7 @@ function FormField({
 				{description && !labelledBy ? (
 					<DockText text={description} size="var(--text-caption)" className="px-3 pb-1 text-caption text-muted-foreground" />
 				) : null}
-				<div className="flex flex-col gap-0.5 px-2">
+				<div className={cn("flex flex-col gap-1", rows && "px-2")}>
 					{options.map((option, index) => {
 						const checked = multi
 							? Array.isArray(value) && value.includes(option.value)
@@ -923,17 +946,15 @@ function FormField({
 						return (
 							<AnswerLabel
 								key={option.value}
-								className={cn(
-									"relative flex min-w-0 items-start gap-3 rounded-(--radius-control) px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
-									checked ? "bg-logo-accent/[0.1]" : "hover:bg-interactive-hover",
-								)}
+								checked={checked}
+								className="chat-question-option relative flex min-w-0 items-start gap-3 rounded-(--radius-control) px-2 py-2 wrap-anywhere transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40"
 							>
 								<span className="mt-0.5">
 									<ChoiceMark kind={multi ? "checkbox" : "radio"} checked={checked} />
 								</span>
 								<span className="peer min-w-0 flex-1">
 									<span className="relative z-1 block w-fit max-w-full">
-										<span className="block break-words text-sm leading-5 text-foreground">{option.label}</span>
+										<span className="block text-sm leading-5 text-foreground">{option.label}</span>
 										{option.description ? (
 											<span className="mt-0.5 block break-words text-xs leading-4 text-muted-foreground">
 												{option.description}
@@ -984,7 +1005,7 @@ function FormField({
 						disabled={disabled}
 						aria-required={required || undefined}
 						aria-invalid={invalid || undefined}
-						aria-describedby={invalid ? errorId : undefined}
+						aria-describedby={notes}
 						onChange={(event) => onChange(event.target.checked)}
 						className="size-3 shrink-0 accent-[var(--logo-accent)]"
 					/>
@@ -1006,134 +1027,111 @@ function FormField({
 		);
 	}
 
-	const numeric = property.type === "number" || property.type === "integer";
-	if (rows) {
-		const text = typeof value === "string" || typeof value === "number" ? value : "";
-		const answer = {
-			"data-elicitation-answer": name,
-			id,
-			placeholder: `${label}…`,
-			"aria-required": required || undefined,
-			minLength: typeof property.minLength === "number" ? property.minLength : undefined,
-			maxLength: typeof property.maxLength === "number" ? property.maxLength : undefined,
-			value: text,
-			disabled,
-			"aria-invalid": invalid || undefined,
-			"aria-describedby": notes,
-		};
-		const bounds = {
-			type: numeric ? "number" : "text",
-			min: typeof property.minimum === "number" ? property.minimum : undefined,
-			max: typeof property.maximum === "number" ? property.maximum : undefined,
-			step: property.type === "integer" ? 1 : undefined,
-			onChange: (event: ChangeEvent<HTMLInputElement>) => onChange(numeric && event.target.value !== "" ? Number(event.target.value) : event.target.value),
-		};
-		const error = invalid ? (
-			<p id={errorId} role="alert" className="px-4 pb-1 pt-1 text-xs text-destructive">
-				This field is required.
-			</p>
-		) : null;
+	const text = typeof value === "string" || typeof value === "number" ? value : "";
+	const answer = {
+		"data-elicitation-answer": name,
+		"data-elicitation-text": rows && !otherOf ? "" : undefined,
+		id,
+		placeholder: otherOf ? t("bots.question.ownAnswer") : rows ? `${label}…` : undefined,
+		"aria-labelledby": labelledBy,
+		"aria-required": required || undefined,
+		"aria-invalid": invalid || undefined,
+		"aria-describedby": notes,
+		value: text,
+		disabled,
+	};
+	const control = property.type === "number" || property.type === "integer" ? (
+		<Input
+			{...answer}
+			type="number"
+			min={typeof property.minimum === "number" ? property.minimum : undefined}
+			max={typeof property.maximum === "number" ? property.maximum : undefined}
+			step={property.type === "integer" ? 1 : "any"}
+			onChange={(event) => onChange(event.target.value === "" ? "" : Number(event.target.value))}
+		/>
+	) : (
+		<AnswerTextarea {...answer} field={property} variant={otherOf ? "inline" : "answer"} onChange={(event) => onChange(event.target.value)} />
+	);
+	const error = invalid ? (
+		<p id={errorId} role="alert" className="mt-1 px-2 text-xs text-destructive">
+			This field is required.
+		</p>
+	) : null;
 
-		if (!otherOf) {
-			const naming = labelledBy ? { "aria-labelledby": labelledBy } : { "aria-label": label };
-			return (
-				<>
-					<div className="px-2 pb-1 pt-0.5">
-						{numeric ? (
-							<Input {...answer} {...bounds} {...naming} data-elicitation-text="" />
-						) : (
-							<Textarea
-								{...answer}
-								{...naming}
-								data-elicitation-text=""
-								rows={2}
-								onChange={(event) => onChange(event.target.value)}
-								onKeyDown={(event) => {
-									if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-									event.preventDefault();
-									event.currentTarget.form?.requestSubmit();
-								}}
-								className="field-sizing-content max-h-40 min-h-16 resize-none"
-							/>
-						)}
-					</div>
-					{error}
-				</>
-			);
-		}
-
+	if (otherOf) {
 		const picked = otherOf !== "independent" && String(text).trim() !== "";
 		return (
 			<>
 				<div
 					data-own-answer-picked={picked || undefined}
 					className={cn(
-						"mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-(--radius-control) px-2 py-1 transition-colors",
+						"mx-2 mt-0.5 flex min-w-0 items-start gap-3 rounded-(--radius-control) px-2 py-1 transition-colors",
 						picked && "bg-logo-accent/[0.1]",
 					)}
 				>
-					{otherOf === "independent" ? <span aria-hidden="true" className="size-4 shrink-0" /> : <ChoiceMark kind={otherOf} checked={picked} />}
+					<span className="mt-2">
+						{otherOf === "independent" ? <span aria-hidden="true" className="block size-4" /> : <ChoiceMark kind={otherOf} checked={picked} />}
+					</span>
 					<label htmlFor={id} className="sr-only">
 						{label}
 						{required ? " *" : ""}
 					</label>
-					<Input {...answer} {...bounds} placeholder={t("bots.question.ownAnswer")} className="flex-1" />
-					<ShortcutCaps keys={["0"]} />
+					<div className="min-w-0 flex-1">{control}</div>
+					<ShortcutCaps keys={["0"]} className="mt-1.5" />
 				</div>
 				{error}
 			</>
 		);
 	}
 
-	const control = (
-		<input
-			data-elicitation-answer={name}
-			id={id}
-			type={numeric ? "number" : "text"}
-			aria-required={required || undefined}
-			min={typeof property.minimum === "number" ? property.minimum : undefined}
-			max={typeof property.maximum === "number" ? property.maximum : undefined}
-			step={property.type === "integer" ? 1 : undefined}
-			minLength={typeof property.minLength === "number" ? property.minLength : undefined}
-			maxLength={typeof property.maxLength === "number" ? property.maxLength : undefined}
-			value={typeof value === "string" || typeof value === "number" ? value : ""}
-			disabled={disabled}
-			aria-invalid={invalid || undefined}
-			aria-describedby={invalid ? errorId : undefined}
-			onChange={(event) => onChange(numeric && event.target.value !== "" ? Number(event.target.value) : event.target.value)}
-			data-field="field"
-			className={cn(
-				"mt-1.5 h-8 w-full min-w-0 rounded-(--radius-control) border bg-background/40 px-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors focus-visible:border-border-strong",
-				invalid ? "border-destructive" : "border-border",
-			)}
-		/>
-	);
-
 	return (
-		<label htmlFor={id} className="block">
-			<span className="text-xs font-medium text-foreground">
-				{label}
-				{required ? " *" : ""}
-			</span>
-			{description ? (
-				<span className="mt-0.5 block text-caption leading-relaxed text-muted-foreground">{description}</span>
+		<div className={cn("min-w-0", rows && "px-2")}>
+			{!labelledBy ? (
+				<label htmlFor={id} className="mb-1.5 block wrap-anywhere text-control font-medium text-foreground">
+					{label}
+					{required ? " *" : ""}
+					{description ? <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{description}</span> : null}
+				</label>
 			) : null}
 			{control}
-			{invalid ? (
-				<span id={errorId} role="alert" className="mt-1 block text-xs text-destructive">
-					This field is required.
-				</span>
-			) : null}
-		</label>
+			{error}
+		</div>
+	);
+}
+
+export function AnswerTextarea({ field, onEscape, ...props }: ComponentPropsWithoutRef<typeof Textarea> & {
+	field?: Record<string, unknown>;
+	onEscape?: () => void;
+}) {
+	return (
+		<Textarea
+			{...props}
+			rows={1}
+			minLength={typeof field?.minLength === "number" ? field.minLength : undefined}
+			maxLength={typeof field?.maxLength === "number" ? field.maxLength : undefined}
+			onKeyDown={(event) => {
+				if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+				if (event.key === "Escape" && onEscape) {
+					event.preventDefault();
+					event.stopPropagation();
+					onEscape();
+					return;
+				}
+				if (event.key !== "Enter" || event.shiftKey) return;
+				event.preventDefault();
+				event.currentTarget.form?.requestSubmit();
+			}}
+		/>
 	);
 }
 
 /** A label whose text can be highlighted without picking its control. */
-function AnswerLabel({ className, children }: { className: string; children: ReactNode }) {
+function AnswerLabel({ className, checked, children }: { className: string; checked?: boolean; children: ReactNode }) {
 	const pressed = useRef({ x: 0, y: 0 });
 	return (
 		<label
 			className={className}
+			data-checked={checked ? "" : undefined}
 			onMouseDown={(event) => {
 				pressed.current = { x: event.clientX, y: event.clientY };
 			}}

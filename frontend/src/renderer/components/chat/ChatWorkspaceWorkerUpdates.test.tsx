@@ -2574,9 +2574,30 @@ describe("Orchestrator V2 chat", () => {
 			const chat = [human("t2", 2, "Pick a database"), asked, wake, busy, { ...reply("t3", 3, "Noted privately."), sequence: 40 }];
 			const settled = (list: ConversationItem[]) => snapshot(list);
 
+			it("keeps the answered bot card and one separate bubble without exposing the wake's earlier work", () => {
+				const card: ConversationActivity = {
+					...asked,
+					detail: { message: "Which one?", schema: { properties: {
+						question_0: { type: "string", oneOf: [{ const: "a", title: "Option A" }, { const: "b", title: "Option B" }] },
+					} } },
+					inputResponse: { action: "accept", content: { question_0: "a" } },
+				};
+				const list = [chat[0]!, card, ...chat.slice(2), answered(50)];
+				const live = show(running("t3", list));
+				expect(workingRows()).toHaveLength(1);
+				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+				live.unmount();
+				show(settled([...list, later(60, reply("t3", 6, "Using A from here."))]));
+				expect(screen.getByTestId("bot-question-answered").querySelector("[data-history-answer]")).toHaveTextContent("Option A");
+				expect(screen.getByText("Which one?: A").closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "answer-50");
+				expect(screen.getByText("Using A from here.")).toBeInTheDocument();
+				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+			});
+
 			it.each([["bubbles", true], ["plain", false]])("shows what follows it, live and settled, with the answer only under its question (%s)", (_name, bubbles) => {
 				const view = show(running("t3", [...chat, answered(50)]), {}, bubbles);
 				expect(workingRows()).toHaveLength(1);
+				expect(screen.getByText("A").closest("[data-history-answer]")).toBeInTheDocument();
 				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
 				expect(screen.queryByText("Which one?: A")).not.toBeInTheDocument();
 				view.unmount();

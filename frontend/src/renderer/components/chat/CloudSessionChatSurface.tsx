@@ -69,6 +69,7 @@ import { cloudSessionScriptsEnded, groupScriptRuns, type ScriptRun } from "../..
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import { INPUT_ANSWER_PREFIX } from "../../types/conversation";
 import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import { isOrchestratorSession, type SessionProvisionStep, type WorkspaceSession } from "../../types/workspace";
@@ -1146,23 +1147,46 @@ export function toSnapshot(
 		now,
 	}: { partial?: boolean; branches?: CloudChatBranchView; editable?: boolean; sentIds?: ReadonlyMap<string, string>; wakingTurnIds?: ReadonlyMap<string, string | undefined>; now?: number } = {},
 ): ConversationSnapshot {
+	const orchestrator = isOrchestratorSession(session);
 	const snapshot = projectCloudConversation(
 		{
 			...session.cloud,
 			id: session.id,
 			orgId: session.cloud?.orgId ?? "",
 			harness: session.provider,
-			kind: isOrchestratorSession(session) ? "orchestrator" : "worker",
+			kind: orchestrator ? "orchestrator" : "worker",
 			runtimeConnected: session.runtimeConnected,
 		},
 		events,
 		viewerUserId,
 		{ partial, hiddenTurnIds: branches?.hiddenTurnIds, now },
 	);
+	const answerTurns = new Map<string, { clientMessageId: string; edited: boolean }>();
+	const openQuestions = new Map<string, number>();
+	if (!orchestrator) for (const item of snapshot.items) {
+		if (item.kind === "activity" && item.detail?.inputAsync && item.requestId && item.inputResponse?.action === "accept") {
+			openQuestions.set(INPUT_ANSWER_PREFIX + item.requestId, item.sequence);
+		}
+	}
 	let bySequence: Map<number, CloudCpClientEvent> | undefined;
 	const ownPrompts = new Set<number>();
-	if (editable) for (const event of events) {
-		if (event.type === "chat.user_message" && eventPayload(event).authorUserId === viewerUserId && !(typeof eventPayload(event).senderSessionId === "string" && eventPayload(event).senderSessionId)) ownPrompts.add(event.sequence);
+	if (editable || openQuestions.size) for (const event of events) {
+		const payload = eventPayload(event);
+		if (event.type === "chat.user_message") {
+			if (editable && payload.authorUserId === viewerUserId && !(typeof payload.senderSessionId === "string" && payload.senderSessionId)) ownPrompts.add(event.sequence);
+			const { clientMessageId, turnId } = payload;
+			if (typeof clientMessageId !== "string" || typeof turnId !== "string" || payload.origin === "automation" || payload.senderSessionId) continue;
+			const asked = openQuestions.get(clientMessageId);
+			if (asked !== undefined && asked < event.sequence) {
+				answerTurns.set(turnId, { clientMessageId, edited: false });
+				openQuestions.delete(clientMessageId);
+			}
+		} else if (event.type === "chat.input_resolved" && typeof payload.requestId === "string") {
+			openQuestions.delete(INPUT_ANSWER_PREFIX + payload.requestId);
+		} else if (event.type === "chat.user_message_edited" && typeof payload.turnId === "string") {
+			const answer = answerTurns.get(payload.turnId);
+			if (answer) answer.edited = true;
+		}
 	}
 	// A turn the usage enforcer cut off when it paused the session for the
 	// plan's limit no longer runs: the sandbox is frozen. A newer control plane
@@ -1209,8 +1233,13 @@ export function toSnapshot(
 		if (item.kind === "activity" && item.detail?.event === "steer" && item.detail.pending && planPausedTurns.has(item.turnId ?? "")) continue;
 		if (item.kind === "message" && item.role === "user") {
 			if (item.turnId && steeringTurns.has(item.turnId)) continue;
+			const answer = item.turnId ? answerTurns.get(item.turnId) : undefined;
 			const sentId = item.turnId ? sentIds?.get(item.turnId) : undefined;
 			if (item.origin !== "automation" && sentId) item.clientMessageId = sentId;
+			if (answer) {
+				item.clientMessageId = answer.clientMessageId;
+				if (!answer.edited) item.revision = 0;
+			} else if (!orchestrator && item.clientMessageId?.startsWith(INPUT_ANSWER_PREFIX)) delete item.clientMessageId;
 			if (item.turnId?.startsWith(LOCAL_TURN_PREFIX)) {
 				item.id = item.turnId;
 				item.delivery = "sending";
@@ -1236,11 +1265,14 @@ export function toSnapshot(
 				shown = render ? { ...item, summary: render.title, detail: { event: "render", render } } : undefined;
 			} else if (item.detail?.event === "steer") {
 				const queuedTurnId = typeof item.detail.queuedTurnId === "string" ? item.detail.queuedTurnId : undefined;
-				const sentId = queuedTurnId ? sentIds?.get(queuedTurnId) : undefined;
+				const answer = queuedTurnId ? answerTurns.get(queuedTurnId) : undefined;
+				const sentId = answer?.clientMessageId ?? (queuedTurnId ? sentIds?.get(queuedTurnId) : undefined);
 				if (sentId) {
 					item.id = "cloud-steer-" + sentId;
 					item.detail.clientMessageId = sentId;
 				}
+				if (answer?.edited) item.detail.answerEdited = true;
+				if (!orchestrator && !answer && item.detail.clientMessageId?.startsWith(INPUT_ANSWER_PREFIX)) delete item.detail.clientMessageId;
 				if (!item.detail.pending) delete item.detail.queuedTurnId;
 				const content = steerContent(item.detail.content as ConversationContentSummary[] | undefined);
 				if (content) item.detail.content = content;

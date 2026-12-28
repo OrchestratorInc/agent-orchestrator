@@ -13,7 +13,7 @@ import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import type { AskedQuestion } from "../../../../../packages/shared/chat/question";
-import { answerText, AskedText, DockText, enumOptions, HISTORY_ACTIONS_CLASS, initialValues, otherAnswerFields, otherAnswerLabel, questionAsked, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
+import { AnswerTextarea, answerText, AskedText, DockText, enumOptions, HISTORY_ACTIONS_CLASS, initialValues, otherAnswerFields, otherAnswerLabel, questionAsked, questionForm, questionFormPrompt, type InputAction, type PropertyEntry } from "./ElicitationDock";
 
 type Resolve = (requestId: string, action: InputAction, content?: Record<string, unknown>) => Promise<unknown> | void;
 
@@ -104,6 +104,7 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 		return typeof written === "string" ? written : undefined;
 	});
 	const writing = draft !== undefined;
+	const writtenForm = useRef<HTMLFormElement>(null);
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<string>();
 	const otherField = questions[step]?.other;
@@ -174,7 +175,7 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 	function withDraft() {
 		if (!question!.other || draft === undefined) return values;
 		if (question!.multi) return withWritten();
-		return draft.trim() ? withAnswer(question!.other, draft.trim()) : values;
+		return draft.trim() ? withAnswer(question!.other, writtenText(draft)) : values;
 	}
 
 	// Back to the question before: what was answered stays, typed text included, so it opens as left.
@@ -187,7 +188,7 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 
 	// 1-9 pick the matching option and 0 opens "Something else", as in the dock; typing in the box is left alone.
 	function pickByNumber(event: KeyboardEvent<HTMLDivElement>) {
-		if (disabled || event.metaKey || event.ctrlKey || event.altKey || event.target instanceof HTMLInputElement || !/^[0-9]$/.test(event.key)) return;
+		if (disabled || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing || event.keyCode === 229 || event.target instanceof HTMLTextAreaElement || !/^[0-9]$/.test(event.key)) return;
 		if (event.key === "0") {
 			if (!question!.other) return;
 			event.preventDefault();
@@ -213,7 +214,7 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 	// Multiple choice keeps its picks and the written answer together.
 	function withWritten() {
 		const next = { ...values };
-		const text = draft?.trim();
+		const text = draft?.trim() && writtenText(draft);
 		if (text) next[question!.other!] = text;
 		else delete next[question!.other!];
 		return next;
@@ -222,7 +223,7 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 	function sendWritten(event: FormEvent) {
 		event.preventDefault();
 		if (disabled || !draft?.trim()) return;
-		answer(question!.multi ? withWritten() : withAnswer(question!.other, draft.trim()));
+		answer(question!.multi ? withWritten() : withAnswer(question!.other, writtenText(draft)));
 	}
 
 	const otherLabel = question.otherLabel ?? t("bots.question.somethingElse");
@@ -251,17 +252,16 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 				))}
 				{question.other ? (
 					writing ? (
-						<form onSubmit={sendWritten} className="chat-question-option flex min-w-0 items-center gap-2 rounded-md py-1 pl-3 pr-1">
-							<input
+						<form ref={writtenForm} onSubmit={sendWritten} className="chat-question-option flex min-w-0 items-end gap-2 rounded-md py-1 pl-3 pr-1">
+							<AnswerTextarea
+								variant="inline"
+								field={activity.detail?.schema?.properties?.[question.other]}
 								// oxlint-disable-next-line jsx-a11y/no-autofocus -- opened by the person's own click on the row
 								autoFocus
 								aria-label={otherLabel}
-								className="h-7 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-passive"
 								disabled={disabled}
 								onChange={(event) => setDraft(event.target.value)}
-								onKeyDown={(event) => {
-									if (event.key === "Escape") setDraft(undefined);
-								}}
+								onEscape={() => setDraft(undefined)}
 								placeholder={otherLabel}
 								value={draft}
 							/>
@@ -288,7 +288,10 @@ export function BotQuestionCard({ activity, harness, draftScope, onResolve }: { 
 							{t("bots.question.skip")}
 						</Button>
 						{question.multi ? (
-							<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={disabled || (blank(values[question.name]) && !draft?.trim())} loading={sending} onClick={() => answer(question.other ? withWritten() : values)}>
+							<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={disabled || (blank(values[question.name]) && !draft?.trim())} loading={sending} onClick={() => {
+								if (draft?.trim()) writtenForm.current?.requestSubmit();
+								else answer(question.other ? withWritten() : values);
+							}}>
 								{t("bots.question.continue")}
 							</Button>
 						) : null}
@@ -402,6 +405,10 @@ const plainOption = (label: string) => label.replace(/\s*\(recommended\)\s*$/i, 
 /** What was answered to one question: the options picked, by value, and any answer written instead. */
 type CardPicks = { picked: readonly string[]; written: readonly string[] };
 
+function writtenText(value: string) {
+	return value.includes("\n") ? value : value.trim();
+}
+
 function cardPicks(question: CardQuestion, content: Record<string, unknown> | undefined): CardPicks {
 	const value = content?.[question.name];
 	const values = Array.isArray(value) ? value : blank(value) ? [] : [value];
@@ -413,7 +420,7 @@ function cardPicks(question: CardQuestion, content: Record<string, unknown> | un
 		else written.push(answerText(property, item));
 	}
 	const other = question.other ? content?.[question.other] : undefined;
-	if (typeof other === "string" && other.trim()) written.push(other.trim());
+	if (typeof other === "string" && other.trim()) written.push(writtenText(other));
 	return { picked, written };
 }
 

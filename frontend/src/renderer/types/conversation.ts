@@ -912,7 +912,7 @@ export function isSteer(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.detail?.event === "steer";
 }
 
-const INPUT_ANSWER_PREFIX = "input-answer:";
+export const INPUT_ANSWER_PREFIX = "input-answer:";
 
 /** The request id of the question a message or steer answers, when AO sent it as that answer. */
 export function answeredQuestionRequestId(item: ConversationItem): string | undefined {
