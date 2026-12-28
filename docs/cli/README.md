@@ -677,7 +677,7 @@ AO session and go through the daemon; see the agent commands below.)
 
 | Command | What it does |
 | --- | --- |
-| `ao cloud login [--qr] [--org <org>]` | Sign in with a code you approve on any device. |
+| `ao cloud login [--qr] [--org <org>]` | Sign in with a code you approve on any device. An unknown `--org` still signs you in, then exits `2`. |
 | `ao cloud logout` | Forget this CLI's sign-in. |
 | `ao cloud whoami` | Show the user, active organization and AO Cloud URL. |
 | `ao cloud org ls` / `org use <org>` | List organizations; set the active one by id or slug. |

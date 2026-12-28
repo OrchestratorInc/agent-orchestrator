@@ -185,6 +185,17 @@ func (f *cloudFixture) lastRequest() (*http.Request, map[string]any) {
 	return f.requests[len(f.requests)-1], f.bodies[len(f.bodies)-1]
 }
 
+func TestCloudLoginKeepsTheSignInWhenTheOrgIsUnknown(t *testing.T) {
+	f := newCloudFixture(t)
+	_, _, err := f.run("login", "--cloud-url", f.cloud.URL, "--org", "nope")
+	if ExitCode(err) != 2 || !strings.Contains(err.Error(), `no organization "nope" on your account`) {
+		t.Fatalf("err = %v", err)
+	}
+	if auth := f.savedAuth(); auth.AccessToken != f.deviceToken || auth.ActiveOrgID != cloudTestOrgA {
+		t.Fatalf("saved sign-in = %+v", auth)
+	}
+}
+
 func TestCloudLoginSavesARenewableSignInOnlyTheUserCanRead(t *testing.T) {
 	f := newCloudFixture(t)
 	out, _, err := f.run("login", "--cloud-url", f.cloud.URL+"/", "--org", "team-b")

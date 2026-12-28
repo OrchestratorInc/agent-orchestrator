@@ -133,7 +133,7 @@ func findCloudOrg(orgs []cloudapi.Organization, ref string) (cloudapi.Organizati
 			return org, nil
 		}
 	}
-	return cloudapi.Organization{}, fmt.Errorf("you are not a member of organization %q; run `ao cloud org ls`", ref)
+	return cloudapi.Organization{}, fmt.Errorf("no organization %q on your account; run `ao cloud org ls`", ref)
 }
 
 func orgLabel(orgs []cloudapi.Organization, id string) string {
@@ -204,14 +204,15 @@ func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags
 	if account.User.Email != "" {
 		auth.UserEmail = account.User.Email
 	}
-	switch {
-	case strings.TrimSpace(flags.org) != "":
-		org, err := findCloudOrg(account.Organizations, strings.TrimSpace(flags.org))
-		if err != nil {
-			return err
+	var unknownOrg error
+	if want := strings.TrimSpace(flags.org); want != "" {
+		if org, err := findCloudOrg(account.Organizations, want); err == nil {
+			auth.ActiveOrgID = org.ID
+		} else {
+			unknownOrg = usageError{fmt.Errorf("signed in, but %w, then `ao cloud org use <org>`", err)}
 		}
-		auth.ActiveOrgID = org.ID
-	default:
+	}
+	if auth.ActiveOrgID == "" {
 		// Keep the organization chosen at the last sign-in, if still a member.
 		if previous, err := loadCloudAuth(); err == nil && previous.CloudURL == cloudURL {
 			if _, err := findCloudOrg(account.Organizations, previous.ActiveOrgID); err == nil {
@@ -226,7 +227,10 @@ func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags
 		return fmt.Errorf("save your Orchestrator Cloud sign-in: %w", err)
 	}
 	if flags.json {
-		return writeJSON(out, cloudWhoami(auth, account))
+		if err := writeJSON(out, cloudWhoami(auth, account)); err != nil {
+			return err
+		}
+		return unknownOrg
 	}
 	_, err = fmt.Fprintf(out, "Orchestrator Cloud: %s\nActive organization: %s\n", cloudURL, orgLabel(account.Organizations, auth.ActiveOrgID))
 	if err == nil && len(account.Organizations) > 1 {
@@ -235,7 +239,10 @@ func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags
 	if err == nil && session.RefreshToken == "" {
 		_, err = fmt.Fprintln(out, "Note: this sign-in cannot be renewed; run `ao cloud login` again when it expires.")
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return unknownOrg
 }
 
 func newCloudLogoutCommand(flags *cloudFlags) *cobra.Command {
@@ -351,13 +358,13 @@ func newCloudOrgCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), orgs)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "\tID\tSLUG\tNAME\tROLE")
+			_, _ = fmt.Fprintln(tw, "\tID\tSLUG\tNAME")
 			for _, org := range account.Organizations {
 				marker := ""
 				if org.ID == conn.orgID {
 					marker = "*"
 				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", marker, org.ID, org.Slug, org.DisplayName, org.Role)
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", marker, org.ID, org.Slug, org.DisplayName)
 			}
 			return tw.Flush()
 		},
@@ -548,11 +555,17 @@ func (c *commandContext) waitForCloudSession(ctx context.Context, conn *cloudCon
 		if remaining <= 0 {
 			return session, fmt.Errorf("session %s is not running after %s; check it with `ao cloud session get %s`", sessionID, cloudSpawnWaitTimeout, sessionID)
 		}
-		if err := ctx.Err(); err != nil {
-			return session, err
-		}
 		// Never sleep past the deadline; the last poll lands on it.
-		c.deps.Sleep(min(cloudSpawnPollInterval, remaining))
+		slept := make(chan struct{})
+		go func() {
+			c.deps.Sleep(min(cloudSpawnPollInterval, remaining))
+			close(slept)
+		}()
+		select {
+		case <-ctx.Done():
+			return session, ctx.Err()
+		case <-slept:
+		}
 	}
 }
 

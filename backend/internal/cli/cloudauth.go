@@ -30,7 +30,7 @@ const (
 )
 
 // errCloudSignedOut means there is no usable `ao cloud` sign-in.
-var errCloudSignedOut = errors.New("not signed in to Orchestrator Cloud; run `ao cloud login`")
+var errCloudSignedOut = errors.New("not signed in to Orchestrator Cloud; run `ao cloud login` (`ao login` does not sign in `ao cloud`)")
 
 // cloudCLIAuth is the `ao cloud` sign-in, kept apart from the desktop's: WorkOS
 // rotates refresh tokens, so two holders of one would sign each other out.
