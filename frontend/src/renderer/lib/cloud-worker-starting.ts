@@ -245,6 +245,10 @@ export function cloudWorkerReadRetry(orgId: string, sessionId: string, retry: (f
 /** How old a worker connect may be and still mean a workspace is being prepared now. */
 const FRESH_CONNECT_MS = 2 * 60_000;
 
+// Other subscribers can replay startup history. Remember its sequence even
+// after a successful read has cleared the wait, until the events age out.
+const recentStartup = new Map<string, { sequence: number; at: number }>();
+
 /**
  * Events the worker sends only once its workspace is prepared: the project's
  * Setup (which runs in the prepared checkout), the agent's start, or a Chat
@@ -259,17 +263,24 @@ const WORKSPACE_READY_EVENTS: ReadonlySet<string> = new Set(["workspace.setup", 
  */
 export function recordCloudWorkspaceStartupEvent(orgId: string, sessionId: string, event: CloudCpClientEvent, now = Date.now()): void {
 	if (event.sessionId !== sessionId) return;
-	if (WORKSPACE_READY_EVENTS.has(event.type)) {
+	const ready = WORKSPACE_READY_EVENTS.has(event.type);
+	if (!ready && event.type !== "worker.connected" && event.type !== "worker.ready") return;
+	const key = keyOf(orgId, sessionId);
+	const seen = recentStartup.get(key);
+	if (seen && seen.sequence >= event.sequence) return;
+	const at = Date.parse(event.createdAt);
+	if (Number.isFinite(at) && now - at <= FRESH_CONNECT_MS) {
+		for (const [id, last] of recentStartup) if (now - last.at > FRESH_CONNECT_MS) recentStartup.delete(id);
+		recentStartup.set(key, { sequence: event.sequence, at });
+	} else if (!ready) return;
+	if (ready) {
 		noteCloudWorkerAnswered(orgId, sessionId);
 		return;
 	}
-	if (event.type !== "worker.connected" && event.type !== "worker.ready") return;
-	const at = Date.parse(event.createdAt);
-	if (!Number.isFinite(at) || now - at > FRESH_CONNECT_MS) return;
-	invalidateWorkerReads(keyOf(orgId, sessionId));
+	invalidateWorkerReads(key);
 	// A connect starts a new worker's backoff, without stretching one already running.
 	if (cloudWorkerStartingWait(orgId, sessionId)) return;
-	setEntry(keyOf(orgId, sessionId), { attempts: 0, timeouts: 0 }, FIRST_WAIT_MS, now);
+	setEntry(key, { attempts: 0, timeouts: 0 }, FIRST_WAIT_MS, now);
 }
 
 /** Forgets a session's backoff, as when its worker went away: the next worker starts afresh. */
@@ -283,5 +294,6 @@ export function resetCloudWorkerStartingForTests(): void {
 	for (const entry of entries.values()) if (entry.timer) clearTimeout(entry.timer);
 	entries.clear();
 	pendingReads.clear();
+	recentStartup.clear();
 	notify();
 }

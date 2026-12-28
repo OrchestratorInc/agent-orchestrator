@@ -45,15 +45,12 @@ async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files
 		} finally {
 			current = finishRead?.() ?? true;
 		}
+		if (!current) continue;
 		if (!error) {
-			if (!current) continue;
 			if (sessionId) noteCloudWorkerAnswered(orgId, sessionId);
 			return response;
 		}
-		if (sessionId && isCloudWorkerStarting(error)) {
-			if (!current) continue;
-			if (noteCloudWorkerStarting(orgId, sessionId, error) && waits) continue;
-		}
+		if (sessionId && isCloudWorkerStarting(error) && noteCloudWorkerStarting(orgId, sessionId, error) && waits) continue;
 		if (error.code === VIEW_PREPARING_CODE && preparing++ < VIEW_PREPARING_RETRIES) {
 			await waitForPreparingView(error, signal);
 			continue;

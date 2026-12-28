@@ -101,15 +101,15 @@ describe("a Cloud organization as a session host", () => {
 
 	it("does not accept a late tree or release other reads on a replacement worker", async () => {
 		vi.useFakeTimers();
-		const connect = () => recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
+		const connect = (sequence: number) => recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence, payload: {}, createdAt: new Date().toISOString() });
 		const previous = Promise.withResolvers<ReturnType<typeof answer>>();
 		const replacement = Promise.withResolvers<ReturnType<typeof answer>>();
 		request.mockReturnValueOnce(previous.promise).mockReturnValueOnce(replacement.promise);
-		connect();
+		connect(1);
 		const files = tree("files");
 		await vi.advanceTimersByTimeAsync(1);
 		forgetCloudWorkerStarting("org_1", "ses_1");
-		connect();
+		connect(2);
 		previous.resolve(answer(200, { path: "old", entries: [] }));
 		await vi.advanceTimersByTimeAsync(1);
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(true);
@@ -118,8 +118,27 @@ describe("a Cloud organization as a session host", () => {
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
 	});
 
+	it("keeps a read in flight across replayed connection events", async () => {
+		vi.useFakeTimers();
+		const connected = { type: "worker.connected", sessionId: "ses_1", sequence: 2, payload: {}, createdAt: new Date().toISOString() };
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", connected);
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { ...connected, type: "agent.ready", sequence: 3 });
+		const current = Promise.withResolvers<ReturnType<typeof answer>>();
+		request.mockReturnValue(current.promise);
+		const files = tree("files");
+		await vi.advanceTimersByTimeAsync(1);
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { ...connected, sequence: 1 });
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", connected);
+		current.resolve(answer(200, { path: "current", entries: [] }));
+		expect((await files).data?.path).toBe("current");
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+	});
+
 	it.each([
 		answer(200, { path: "old", entries: [] }),
+		answer(409, { code: "SESSION_PAUSED" }),
+		answer(402, { code: "PLAN_REQUIRED" }),
 		answer(504, { code: "WORKER_TIMEOUT" }),
 	])("drops a previous worker's %s even after the replacement is ready", async (late) => {
 		vi.useFakeTimers();
@@ -135,6 +154,7 @@ describe("a Cloud organization as a session host", () => {
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
 		expect((await files).data?.path).toBe("current");
 		expect(request).toHaveBeenCalledTimes(2);
+		expect(useUiStore.getState().globalToasts).toHaveLength(0);
 	});
 
 	it("keeps a successful manifest when the same worker's parallel tree timed out", async () => {

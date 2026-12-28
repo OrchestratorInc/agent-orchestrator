@@ -118,7 +118,7 @@ describe("the session's starting backoff", () => {
 		expect(cloudWorkerStartingWait("org", "s")).toBe(false);
 		recordCloudWorkspaceStartupEvent("org", "s", event("worker.connected"));
 		expect(cloudWorkerStartingWait("org", "s")).toBe(true);
-		recordCloudWorkspaceStartupEvent("org", "s", event("agent.ready"));
+		recordCloudWorkspaceStartupEvent("org", "s", { ...event("agent.ready"), sequence: 2 });
 		expect(cloudWorkerStartingWait("org", "s")).toBe(false);
 		// Another session's events are not this one's.
 		recordCloudWorkspaceStartupEvent("org", "s", { ...event("worker.ready"), sessionId: "other" });
