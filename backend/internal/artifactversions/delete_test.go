@@ -635,7 +635,22 @@ func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
 				}
 			}
 
-			if _, err := New(hookedArtifactDeletes{Store: h.store, before: writer, err: tc.err}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted); !errors.Is(err, tc.err) {
+			files := h.files()
+			_, err = New(hookedArtifactDeletes{Store: h.store, before: writer, err: tc.err}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted)
+			if runtime.GOOS == "windows" {
+				// Windows cannot move a folder another handle holds open, so the delete must refuse and change nothing.
+				if err == nil {
+					t.Fatal("DeleteFiles succeeded while a writer held the bundle open, want it refused")
+				}
+				if got := h.files(); !maps.Equal(got, files) {
+					t.Errorf("files after the refused delete = %v, want %v", got, files)
+				}
+				if h.row(app).ID != counted[app].ID || len(h.versions(app)) != 1 {
+					t.Error("the counted artifact or its version is gone after the refused delete")
+				}
+				return
+			}
+			if !errors.Is(err, tc.err) {
 				t.Fatalf("DeleteFiles = %v, want %v", err, tc.err)
 			}
 			if err := h.cap.DeleteSession(h.ctx, "other-1"); err != nil {
@@ -677,17 +692,17 @@ func TestDeleteFilesRefusesALinkReplacedByAFileDuringTheDelete(t *testing.T) {
 	h.tick()
 	h.tick()
 	counted := h.counted("Kit.app/index.html")
-	bundle, err := os.OpenRoot(filepath.Join(h.dir, "Kit.app"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = bundle.Close() })
 	replaced, walked := false, 0
 	ctx := hookedErrContext{Context: h.ctx, hook: func() {
 		if replaced || h.exists("Kit.app") {
 			return
 		}
-		if info, err := bundle.Lstat("extra.txt"); err != nil || info.Mode().IsRegular() {
+		// Reach the moved bundle by its path: Windows cannot move a folder held open.
+		links, _ := filepath.Glob(filepath.Join(h.dataDir(), pendingDir, "*", "Kit.app", "extra.txt"))
+		if len(links) != 1 {
+			return
+		}
+		if info, err := os.Lstat(links[0]); err != nil || info.Mode().IsRegular() {
 			return
 		}
 		pending, _ := filepath.Glob(filepath.Join(h.dataDir(), pendingDir, "*", ".delete-*"))
@@ -699,7 +714,7 @@ func TestDeleteFilesRefusesALinkReplacedByAFileDuringTheDelete(t *testing.T) {
 			return
 		}
 		replaced = true
-		if err := errors.Join(bundle.Remove("extra.txt"), bundle.WriteFile("extra.txt", []byte("work"), 0o600)); err != nil {
+		if err := errors.Join(os.Remove(links[0]), os.WriteFile(links[0], []byte("work"), 0o600)); err != nil {
 			t.Error(err)
 		}
 	}}
