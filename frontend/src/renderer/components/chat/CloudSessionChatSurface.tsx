@@ -2539,7 +2539,12 @@ export function CloudSessionChatSurface({
 			partial: history?.hasOlder || Boolean(fallbackEvents), branches: chatControls.branches, editable: chatControls.editable,
 			sentIds: log.sentIds, wakingTurnIds: log.wakingTurnIds, now: steerNow, recentSends,
 		});
-		if (events !== log.events) projected.oldestSequence = log.events[0].sequence;
+		if (events !== log.events) {
+			projected.oldestSequence = log.events[0].sequence;
+			const recoveredId = eventTurnID(events[0]);
+			const recovered = projected.turns.find((turn) => turn.id === recoveredId);
+			if (recovered) delete recovered.agentPending;
+		}
 		// A failed Setup is reported by the checklist while the start is failed, as a
 		// failed local start does; once a retry passes, only the Setup that passed stays.
 		const failedSetupDropped = withoutFailedSetupAttempts(projected.items, startFailed);

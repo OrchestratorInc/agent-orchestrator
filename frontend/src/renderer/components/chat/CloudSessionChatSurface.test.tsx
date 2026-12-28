@@ -6413,21 +6413,33 @@ AssertionError: expected refusal telemetry to match
 			expect(readBacks()).toHaveLength(1);
 		});
 
-		it.each([true, false])("checks a referenced turn beyond the read-back bound without skipping older messages (ended: %s)", async (ended) => {
+		it.each(["running", "completed", "unavailable"])("checks a referenced turn beyond the read-back bound without skipping older messages (%s)", async (state) => {
+			const ended = state === "completed";
 			const events = history(0, 3000);
 			events[199] = { ...events[199], type: "chat.turn_started", payload: { turnId: "prior" } };
 			if (ended) events[200] = { ...events[200], type: "chat.turn_completed", payload: { turnId: "prior" } };
 			events[2998] = { ...events[2998], type: "chat.user_message", payload: { turnId: "next", text: "Next" } };
 			events[2999] = { ...events[2999], type: "chat.input_resolved", payload: { turnId: "prior", requestId: "q", action: "accept" } };
-			mount(events);
+			const read = serve(events);
+			let attempts = 0;
+			mount(events, async (...args) => {
+				if (args[2].types?.includes("chat.turn_started")) {
+					attempts++;
+					if (state === "unavailable" && attempts === 1) throw new CloudCpError("Unavailable", { status: 503 });
+				}
+				return read(...args);
+			});
 			await waitFor(() => expect(readBacks()).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES));
-			await waitFor(() => expect(props()).toMatchObject({ historyPending: false, loadingOlder: false, hasOlder: true, canInterrupt: !ended }));
+			await waitFor(() => expect(props()).toMatchObject({ historyPending: false, loadingOlder: false, hasOlder: true, canInterrupt: !ended }), { timeout: 5_000 });
+			expect(attempts).toBe(state === "unavailable" ? 2 : 1);
+			expect(readBacks()).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES);
 			expect(props().snapshot.turns).toMatchObject([
 				...(ended ? [] : [{ id: "prior", state: "running", startedAt: minute(200) }]),
 				{ id: "next", state: "queued" },
 			]);
 			if (ended) expect(props().onInterrupt).toBeUndefined();
 			else {
+				expect(props().snapshot.turns[0].agentPending).toBeUndefined();
 				cloudMocks.cancelTurn.mockReset().mockResolvedValue({ ok: true });
 				act(() => props().onInterrupt());
 				await waitFor(() => expect(cloudMocks.cancelTurn).toHaveBeenCalledWith("org-1", session.id, "prior"));

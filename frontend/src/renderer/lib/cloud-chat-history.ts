@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { CloudCpClient, CloudCpClientEvent } from "./cloud-cp";
+import { CloudCpError } from "./cloud-cp/errors";
 
 import {
 	CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, readCloudChatEvents,
@@ -98,9 +99,21 @@ export async function readBackToCloudChat(
 			read++;
 			await loadOlderCloudChatEvents(queryClient, client, orgId, sessionId);
 		}
-		const history = queryClient.getQueryData<CloudChatHistory>(historyKey);
-		const events = queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey);
-		if (history?.generation === generation && history.hasOlder && events?.length) earlierTurnStart = await recoverTurnStart?.(events);
+		const recover = () => {
+			const history = queryClient.getQueryData<CloudChatHistory>(historyKey);
+			const events = queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey);
+			if (history?.generation !== generation || !history.hasOlder || !events?.length) return undefined;
+			return recoverTurnStart?.(events);
+		};
+		try {
+			earlierTurnStart = await recover();
+		} catch (error) {
+			if (!(error instanceof CloudCpError) || (error.status !== 0 && error.status !== 408 && error.status < 500)) throw error;
+			const delay = error.retryAfterMs ?? 1_000;
+			if (waited + delay > waitMs) throw error;
+			await new Promise((resolve) => setTimeout(resolve, delay));
+			earlierTurnStart = await recover();
+		}
 	} finally {
 		// After the last page's own update, so no view shows the list settled before it.
 		queryClient.setQueryData<CloudChatHistory>(historyKey, (current) =>
