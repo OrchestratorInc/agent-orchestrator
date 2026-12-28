@@ -242,7 +242,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 		return nil
 	}
 
-	parsedURL, err := validateBuildURL(req.BuildURL, r.TrustedArtifactHost)
+	safeURL, err := validateBuildURL(req.BuildURL, r.TrustedArtifactHost)
 	if err != nil {
 		return err
 	}
@@ -282,7 +282,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 			return nil
 		},
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, safeURL, nil)
 	if err != nil {
 		return fmt.Errorf("invalid build URL: %w", err)
 	}
@@ -352,21 +352,22 @@ func verifyDigest(path, expected string) error {
 	return nil
 }
 
-func validateBuildURL(rawURL, trustedHost string) (*url.URL, error) {
+func validateBuildURL(rawURL, trustedHost string) (string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid build URL: %w", err)
+		return "", fmt.Errorf("invalid build URL: %w", err)
 	}
 	if u.Scheme != "https" && u.Scheme != "http" {
-		return nil, fmt.Errorf("build URL scheme must be https or http, got %q", u.Scheme)
+		return "", fmt.Errorf("build URL scheme must be https or http, got %q", u.Scheme)
 	}
 	if u.Host == "" {
-		return nil, errors.New("build URL must have a host")
+		return "", errors.New("build URL must have a host")
 	}
 	if trustedHost != "" && u.Host != trustedHost {
-		return nil, fmt.Errorf("build URL host %q is not the trusted artifact origin %q", u.Host, trustedHost)
+		return "", fmt.Errorf("build URL host %q is not the trusted artifact origin %q", u.Host, trustedHost)
 	}
-	return u, nil
+	clean := &url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawQuery: u.RawQuery}
+	return clean.String(), nil
 }
 
 func redactURL(u string) string {
