@@ -131,10 +131,10 @@ func TestV2WorkersStopTheirOwnMonitorsAndOnlyAWakesFinalReplyReachesTheUser(t *t
 	if v1 := orchestratorSystemPrompt(project); !strings.Contains(v1, "ask it with `ao send` to stop its monitors") {
 		t.Error("the V1 orchestrator's stop-monitors rule changed")
 	}
-	if w := workerSystemPrompt(project, true, "", false, false, true, true, false); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
+	if w := workerSystemPrompt(project, true, "", false, false, true, true, false, false); strings.Contains(w, "when the orchestrator asks") || !strings.Contains(w, "on your own after your final report") {
 		t.Error("a V2 worker should stop its monitors on its own, not wait to be asked")
 	}
-	if w := workerSystemPrompt(project, true, "", false, false, false, false, false); !strings.Contains(w, "when the orchestrator asks") {
+	if w := workerSystemPrompt(project, true, "", false, false, false, false, false, false); !strings.Contains(w, "when the orchestrator asks") {
 		t.Error("the V1 worker's rule changed")
 	}
 }
@@ -226,6 +226,25 @@ func TestEveryOrchestratorKeepsItsSetupToItself(t *testing.T) {
 			if strings.Contains(prompt, orchestratorv2.SetupGuard) != want {
 				t.Errorf("v2=%v %s: setup guard present = %v, want %v", v2, role, !want, want)
 			}
+		}
+	}
+}
+
+func TestWorkerPromptWaitsOnPRsByBackgroundCISetting(t *testing.T) {
+	const foreground, waiting = "wait and recheck in the foreground at intervals", "after running `ao report --waiting --note"
+	for _, v2 := range []bool{false, true} {
+		build := func(on bool) string {
+			return buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", V2: v2, BackgroundCI: on, Project: promptProject{ID: "ao", Repo: "o/r"}})
+		}
+		if off := build(false); !strings.Contains(off, foreground) || strings.Contains(off, "pr_watch") || strings.Contains(off, "ao pr watch") {
+			t.Errorf("v2=%v: a worker without Background CI must wait in the foreground", v2)
+		}
+		on := build(true)
+		if strings.Contains(on, foreground) || !strings.Contains(on, "subscribe with `pr_watch` (or `ao pr watch --on <event>") {
+			t.Errorf("v2=%v: a worker with Background CI must subscribe instead of polling", v2)
+		}
+		if strings.Contains(on, waiting) != v2 {
+			t.Errorf("v2=%v: only a V2 worker reports --waiting before it ends its turn on a watch", v2)
 		}
 	}
 }
