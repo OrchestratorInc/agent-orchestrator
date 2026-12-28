@@ -34,6 +34,7 @@ type ImportOptions = {
 
 type AutoUpdaterMock = {
   on: ReturnType<typeof vi.fn>;
+  off: ReturnType<typeof vi.fn>;
   checkForUpdates: ReturnType<typeof vi.fn>;
   downloadUpdate: ReturnType<typeof vi.fn>;
   quitAndInstall: ReturnType<typeof vi.fn>;
@@ -59,6 +60,7 @@ type AutoUpdaterMock = {
 function createAutoUpdaterMock(): AutoUpdaterMock {
   return {
     on: vi.fn(),
+    off: vi.fn(),
     checkForUpdates: vi.fn(() => Promise.resolve()),
     downloadUpdate: vi.fn(() => Promise.resolve()),
     quitAndInstall: vi.fn(),
@@ -399,6 +401,7 @@ async function importAutoUpdater(
     autoUpdater: nativeAutoUpdater,
     app: {
       once: appEvents.once.bind(appEvents),
+      quit: () => appEvents.emit("before-quit"),
       isPackaged: options.isPackaged ?? true,
       getVersion: () => options.version ?? "1.0.0",
     },
@@ -3729,6 +3732,33 @@ describe("quitAndInstallUpdate", () => {
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
       appEvents.emit("quit");
       expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      restore();
+    }
+  });
+
+  it.skipIf(hostPlatform.value !== "linux")("only swaps an AppImage once after a cancelled quit and a second restart request", async () => {
+    const image = nodePath.join(stateDir, "Orchestrator.AppImage");
+    const restore = stubProcess("linux", "/tmp/.mount_ao/ao");
+    writeFileSync(image, "old", { mode: 0o755 });
+    vi.stubEnv("APPIMAGE", image);
+    try {
+      const { module, appEvents, autoUpdater, updaterEvents } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      appEvents.once("before-quit", module.clearUpdateRestartRequest);
+      autoUpdater.quitAndInstall.mockImplementationOnce(() => writeFileSync(image, "new"));
+      await module.quitAndInstallUpdate("2.0.0");
+      expect(readFileSync(image, "utf8")).toBe("old");
+      expect(module.isUpdateRestartRequested()).toBe(false);
+      appEvents.on("before-quit", module.installPendingAppImageUpdate);
+      await module.quitAndInstallUpdate("2.0.0");
+      appEvents.emit("before-quit");
+      appEvents.emit("quit");
+      expect(autoUpdater.quitAndInstall).toHaveBeenCalledOnce();
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+      expect(readFileSync(image, "utf8")).toBe("new");
     } finally {
       vi.unstubAllEnvs();
       restore();

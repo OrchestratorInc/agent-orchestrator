@@ -50,6 +50,7 @@ import {
 	checkForUpdatesNow,
 	downloadUpdateNow,
 	quitAndInstallUpdate,
+	installPendingAppImageUpdate,
 	isUpdateRestartRequested,
 	clearUpdateRestartRequest,
 	setUpdateRestartFailureHandler,
@@ -6176,6 +6177,13 @@ app.on("before-quit", (event) => {
 			desktopQuit.cancelQuit();
 			exitFeedbackGate.reset();
 		}
+		return;
+	}
+	if (!installPendingAppImageUpdate()) {
+		event.preventDefault();
+		chatDraftQuitConfirmed = false;
+		desktopQuit.cancelQuit();
+		exitFeedbackGate.reset();
 		return;
 	}
 	if (mainWindow && !mainWindow.isDestroyed()) {

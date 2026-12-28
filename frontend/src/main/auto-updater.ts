@@ -283,7 +283,7 @@ let stagedInCurrentProcess = false;
 let macRestartPreparation: Promise<UpdateInstallResult> | undefined;
 let suppressFallbackCheckError: { emitted: boolean } | undefined;
 let updateRestartRequested = false;
-let appImageWatcher: ReturnType<typeof watchAppImageRelaunch>;
+let pendingAppImageInstall: { image: string; version: string; marker?: RelaunchMarker } | undefined;
 let restartFailureHandler: (() => void) | undefined;
 let macRestartProgress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
 let nativeReadyVersion: string | undefined;
@@ -3392,10 +3392,40 @@ export function isUpdateRestartRequested(): boolean { return updateRestartReques
 
 export function clearUpdateRestartRequest(): void {
   if (!updateRestartRequested) return;
-  appImageWatcher?.kill();
-  appImageWatcher = undefined;
+  pendingAppImageInstall = undefined;
   updateRestartRequested = false;
   macRestartPreparation = undefined;
+}
+
+export function installPendingAppImageUpdate(): boolean {
+  const pending = pendingAppImageInstall;
+  if (!pending) return true;
+  pendingAppImageInstall = undefined;
+  let installed = pending.image;
+  const renamed = (destination: string) => { installed = destination; };
+  try {
+    const blocker = getAppImageInstallBlocker(pending.image);
+    if (blocker) throw new Error(blocker);
+    if (appImagePath() !== pending.image || !stagedInCurrentProcess || stagedVersion !== pending.version ||
+        (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) ||
+        (configuredFeedSettings && stagedBuildIsStale(configuredFeedSettings))) {
+      throw new Error("The update is no longer ready to install. Check for updates again.");
+    }
+    autoUpdater.on("appimage-filename-updated", renamed);
+    recordUpdateDiagnostic("quit-and-install", { version: pending.version });
+    autoUpdater.quitAndInstall(false, true);
+    if (!updateRestartRequested) return false;
+    autoUpdater.autoInstallOnAppQuit = false;
+    discardStagedBuild();
+    if (pending.marker) watchAppImageRelaunch(installed, pending.marker);
+    return true;
+  } catch (error) {
+    clearUpdateRestartRequest();
+    broadcast({ state: "error", ...updateErrorFields(error, "install") });
+    return false;
+  } finally {
+    autoUpdater.off("appimage-filename-updated", renamed);
+  }
 }
 
 export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<UpdateInstallResult> {
@@ -3403,7 +3433,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
   if (confirmedVersion !== undefined && (typeof confirmedVersion !== "string" || !confirmedVersion.trim())) {
     throw new Error("A valid confirmed update version is required.");
   }
-  if (!app.isPackaged) return;
+  if (!app.isPackaged || (appImagePath() && updateRestartRequested)) return;
   const allowConfirmedReplacement = awaitingStagedReplacement && confirmedVersion !== undefined;
   if (awaitingStagedReplacement && !allowConfirmedReplacement) {
     throw new Error("Check for updates and download an update before restarting to install.");
@@ -3461,24 +3491,20 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       throw userFacingInstallError(err);
     }
     if (prepared.confirmation) return prepared.confirmation;
-    let image = appImagePath();
-    const locationError = getAppImageInstallBlocker(image);
-    if (locationError) throw new Error(locationError);
-    const renamed = (destination: string) => { image = destination; };
-    if (image) autoUpdater.on("appimage-filename-updated", renamed);
-    recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
+    const image = appImagePath();
     updateRestartRequested = true;
     try {
-      autoUpdater.quitAndInstall(false, true);
-      if (image && updateRestartRequested) {
-        forgetPersistedStagedBuild(escalationStateDir);
-        if (prepared.marker) appImageWatcher = watchAppImageRelaunch(image, prepared.marker);
+      if (image) {
+        if (!stagedVersion) throw new Error("The update is no longer ready to install. Check for updates again.");
+        pendingAppImageInstall = { image, version: stagedVersion, marker: prepared.marker };
+        app.quit();
+      } else {
+        recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
+        autoUpdater.quitAndInstall(false, true);
       }
     } catch (error) {
       clearUpdateRestartRequest();
       throw error;
-    } finally {
-      if (image) autoUpdater.off("appimage-filename-updated", renamed);
     }
     return;
   }

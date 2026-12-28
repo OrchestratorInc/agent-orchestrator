@@ -75,13 +75,3 @@ rm "${marker.file}"
 	expect(await readFile(launches, "utf8")).toBe("true\n");
 	expect(await readFile(next.file, "utf8")).toBe(next.contents);
 });
-
-it.skipIf(process.platform !== "linux")("cancels the watcher while the old app is still confirming quit", async () => {
-	const marker = await markUpdateRelaunch({ stateDir: root, version: "2.0.0" });
-	const watcher = watchAppImageRelaunch("/bin/false", marker, 0.1);
-	assert(watcher);
-	const exit = once(watcher, "exit");
-	watcher.kill();
-	expect(await exit).toEqual([null, "SIGTERM"]);
-	expect(await readFile(marker.file, "utf8")).toBe(marker.contents);
-});
