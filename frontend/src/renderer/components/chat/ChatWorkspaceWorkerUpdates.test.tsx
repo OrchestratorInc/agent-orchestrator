@@ -513,6 +513,19 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByRole("button", { name: /^Worked for/ })).toBeInTheDocument();
 	});
 
+	it("shows the worker's attachments in the receiving chat without its prompt suffix", () => {
+		const files = "Attached files (read these files in the workspace for context):\n- .ao/attachments/attachment-a.png\n- .ao/attachments/attachment-b.txt (name \"launch.txt\")";
+		renderOrchestrator([
+			{ ...automation("t1", 1, `[from proj-187] Ready\n\n${files}`), senderSessionId: "proj-187" },
+			reply("t1", 2, "Ready to launch?"),
+		]);
+		const row = screen.getByTestId("worker-update");
+		expect(row).toHaveTextContent("Ready");
+		expect(within(row).getByRole("list", { name: "Attached files" }).children).toHaveLength(2);
+		expect(within(row).getByTitle("launch.txt")).toBeInTheDocument();
+		expect(row).not.toHaveTextContent("read these files");
+	});
+
 	it("draws an older worker message that names its sender only in its prefix as a row titled by the session", () => {
 		const workspaces = [{
 			id: "proj", name: "proj", path: "/tmp/proj",
@@ -2230,6 +2243,16 @@ describe("Orchestrator V2 chat", () => {
 				expect(turns).toHaveLength(2);
 				expect(within(turns[1]!).getByText("Using A from here.")).toBeInTheDocument();
 				expect(within(turns[1]!).getByRole("button", { name: /undo|roll back/i })).toBeInTheDocument();
+			});
+
+			it("shows the reply to an answer given while the wake that asked still runs", () => {
+				const unanswered = { ...busy, id: "t3-ask", sequence: 41, activityKind: "mcp_tool", status: "completed", summary: "ao: ask_user", detail: { content: [{ type: "content", content: { type: "text", text: "The user has not answered yet." } }] } } as ConversationActivity;
+				const asking = [wake, unanswered, question("t3", 45, "accept")];
+				const view = show(settled([...asking, later(60, reply("t3", 6, "Which one should I use?"))]));
+				expect(screen.queryByText("Which one should I use?")).not.toBeInTheDocument();
+				view.unmount();
+				show(settled([...asking, answered(50), later(60, reply("t3", 6, "Using A from here."))]));
+				expect(screen.getByText("Using A from here.")).toBeInTheDocument();
 			});
 
 			it("goes quiet again once the answer has its reply", () => {

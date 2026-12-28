@@ -6465,6 +6465,9 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/ChatMessageInput"
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/MessageFileUpload"
       responses:
         "202":
           description: Message accepted and durably appended.
@@ -10127,6 +10130,9 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/CreateWorkerChildInput"
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/MessageFileUpload"
       responses:
         "201":
           description: A worker child was created under this orchestrator.
@@ -10203,6 +10209,9 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/SendMessageInput"
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/MessageFileUpload"
       responses:
         "202":
           description: The message was durably appended to the direct child.
@@ -10243,6 +10252,9 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/SendMessageInput"
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/MessageFileUpload"
       responses:
         "202":
           description: The message was durably appended to the parent orchestrator.
@@ -13864,7 +13876,11 @@ components:
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
             routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
-            Desktop tab and doesn't poll the desktop. Empty when none apply.
+            Desktop tab and doesn't poll the desktop. repository-requests
+            when a session may ask for a repository outside its project
+            (listProjectRepositoryRequests); without it no new requests are
+            recorded and a client shows none and reads none. Empty when none
+            apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -18373,6 +18389,25 @@ components:
             message does, so it blocks a Continue. A retry with the same Idempotency-Key returns the
             message. It carries no attachments or mentions. Send it only
             when offering.features lists turn-continue.
+    MessageFileUpload:
+      type: object
+      description: >-
+        The first part is named request and contains JSON with request (the
+        operation's normal JSON body) and files (one name, size in bytes and
+        lowercase hex sha256 per file). Follow it with one raw file part per
+        entry in order. Never mix with attachmentIds. The same idempotency
+        key and files address the same delivery.
+      required: [request, file]
+      properties:
+        request:
+          type: string
+        file:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            type: string
+            format: binary
     MessageAttachment:
       type: object
       additionalProperties: false

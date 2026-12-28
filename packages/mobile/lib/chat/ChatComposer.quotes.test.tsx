@@ -26,6 +26,8 @@ vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimat
 vi.mock("expo-router", () => ({ useIsFocused: () => true }));
 // The full-screen editor opens over the window, outside what these tests draw.
 vi.mock("./ComposerEditor", () => ({ ComposerEditorHost: () => null }));
+const digest = vi.hoisted(() => vi.fn(async (_algorithm: string, value: string) => (await import("node:crypto")).createHash("sha256").update(value).digest("hex")));
+vi.mock("expo-crypto", () => ({ CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: digest }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: vi.fn() }));
@@ -158,6 +160,69 @@ it("saves an immediately submitted reply and quote before an old host rejects it
 	await act(async () => { renderer = create(<Harness quote={false} />); });
 	expect(renderer.root.findByType(TextInput).props.value).toBe("Latest reply");
 	expect(renderer.root.findAllByProps({ accessibilityLabel: "Quoted response: Quoted context" })).toHaveLength(1);
+});
+
+it("keeps the new photo and caption when Retry delivers an earlier message with the same caption", async () => {
+	const p = { ...props(), sessionId: "retry", machine: "phone" };
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	act(() => renderer.root.findByType(TextInput).props.onChangeText("Compare"));
+	act(() => paste.handler?.([{ uri: "paste-1", fileName: "new.png", mimeType: "image/png", fileSize: 5, base64: "aGVsbG8=" }]));
+	await act(async () => renderer.update(<ChatComposer {...p} completedRetry={{ id: "old", draftText: "Compare" }} />));
+	expect(p.onAcknowledgeSend).toHaveBeenCalledWith("old");
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Remove new.png" })).toHaveLength(1);
+	expect(renderer.root.findByType(TextInput).props.value).toBe("Compare");
+	expect(p.onSend).not.toHaveBeenCalled();
+});
+
+it("removes only the photo delivered by Retry after reopening the chat", async () => {
+	const stored = new Map<string, string>();
+	storage.getItem.mockImplementation(async (key) => stored.get(key) ?? null);
+	storage.setItem.mockImplementation(async (key, value) => { stored.set(key, value); });
+	storage.removeItem.mockImplementation(async (key) => { stored.delete(key); });
+	request.mockImplementation(async (_cfg, path: string) => {
+		if (path.endsWith("/messages")) throw new Error("No response");
+		return { json: async () => path.endsWith("/attachments") ? { paths: [".ao/attachments/original.png"] }
+			: path.endsWith("/steer-or-send") ? { outcome: "sent" } : { controller: "ready", capabilities: ["images"], messages: [] } };
+	});
+	const p = { ...props(), machine: "host.retry", sessionId: "retry", config: { host: "localhost", httpPort: "1234", muxPort: "1234", password: "test", hostId: "retry" } };
+	let conversation!: ReturnType<typeof useMobileConversation>;
+	function Harness() {
+		conversation = useMobileConversation(p.config, p.machine, p.sessionId);
+		return <ChatComposer {...p} onSend={(text, images, resources) => conversation.send(text, images, resources)} onAcknowledgeSend={conversation.acknowledgeSend} completedRetry={conversation.completedRetry} />;
+	}
+	const add = (fileName: string) => act(() => paste.handler?.([{ uri: fileName, fileName, mimeType: "image/png", fileSize: 5, base64: "aGVsbG8=" }]));
+	await act(async () => { renderer = create(<Harness />); });
+	add("original.png");
+	await act(async () => renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress());
+	await act(async () => renderer.unmount());
+	await act(async () => { renderer = create(<Harness />); });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", restored: true }]);
+	add("second.png");
+	await act(async () => { await conversation.retrySend(conversation.pendingSends[0].id); });
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Remove original.png" })).toHaveLength(0);
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Remove second.png" })).toHaveLength(1);
+});
+
+it("keeps the newer saved draft when a photo finishes in an earlier composer", async () => {
+	vi.useFakeTimers();
+	const stored = new Map<string, string>();
+	storage.getItem.mockImplementation(async (key) => stored.get(key) ?? null);
+	storage.setItem.mockImplementation(async (key, value) => { stored.set(key, value); });
+	storage.removeItem.mockImplementation(async (key) => { stored.delete(key); });
+	let finish!: (id: string) => void;
+	const p = { ...props(), machine: "phone", sessionId: "reopen", onSend: () => new Promise<string>((resolve) => { finish = resolve; }) };
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	act(() => renderer.root.findByType(TextInput).props.onChangeText("Compare"));
+	act(() => paste.handler?.([{ uri: "image", fileName: "photo.png", mimeType: "image/png", fileSize: 5, base64: "aGVsbG8=" }]));
+	await act(async () => { void renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress(); });
+	await act(async () => renderer.unmount());
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	act(() => renderer.root.findByType(TextInput).props.onChangeText("New draft"));
+	await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+	await act(async () => finish("delivered"));
+	await act(async () => renderer.unmount());
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	expect(renderer.root.findByType(TextInput).props.value).toBe("New draft");
 });
 
 it("keeps a photo picked while Android remounts the chat, labelled by its bytes", async () => {
@@ -485,4 +550,111 @@ it("offers the switch's own Fast mode while a switch is picked, never the runnin
 	// A model of the switch with no Fast mode: no bolt, and not the running agent's either.
 	await act(async () => renderer.update(<ChatComposer {...withPick({ harness: "codex", model: "gpt-5.1-mini", modelLabel: "mini" })} />));
 	expect(sliderHost().props.fast).toBeUndefined();
+});
+
+it.each([
+	[false, "delivered"], [true, "delivered"], [false, "reopen"], [true, "reopen"],
+	[false, "retry save"], [true, "retry save"], [false, "upgrade"], [true, "upgrade"], [false, "other file"],
+	[true, "upgrade reopen"], [false, "lookup"], [false, "mixed"],
+] as const)("clears only a delivered paste after a restart (new paste added: %s, %s)", async (addPaste, scenario) => {
+	const stored = new Map<string, string>();
+	storage.getItem.mockImplementation(async (key) => stored.get(key) ?? null);
+	storage.setItem.mockImplementation(async (key, value) => { stored.set(key, value); });
+	storage.removeItem.mockImplementation(async (key) => { stored.delete(key); });
+	request.mockImplementation(async (_cfg, path: string) => {
+		if (path.endsWith("/messages")) throw new Error("No response");
+		return { json: async () => path.endsWith("/steer-or-send") ? { outcome: "sent" } : { controller: "ready", capabilities: ["embedded_context"], messages: [] } };
+	});
+	const p = { ...props(), machine: "host.retry", sessionId: "paste-" + addPaste + scenario, config: { host: "localhost", httpPort: "1234", muxPort: "1234", password: "test", hostId: "retry" } };
+	p.snapshot = { ...p.snapshot, capabilities: ["embedded_context"] };
+	let conversation!: ReturnType<typeof useMobileConversation>;
+	async function open() {
+		const { ChatComposer } = await import("./ChatComposer");
+		const { useMobileConversation } = await import("./useConversation");
+		function Harness() {
+			conversation = useMobileConversation(p.config, p.machine, p.sessionId);
+			return <ChatComposer {...p} onSend={(text, images, resources) => conversation.send(text, images, resources)} onAcknowledgeSend={conversation.acknowledgeSend} completedRetry={conversation.completedRetry} />;
+		}
+		await act(async () => { renderer = create(<Harness />); });
+	}
+	const type = (text: string) => act(() => renderer.root.findByType(TextInput).props.onChangeText(text));
+	const count = (name: string) => renderer.root.findAllByProps({ accessibilityLabel: "Remove " + name + ".txt" }).length;
+	await open();
+	type("Compare");
+	type("CompareOriginal\n" + "x".repeat(6000));
+	expect(count("Original")).toBe(1);
+	await act(async () => renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress());
+	await act(async () => renderer.unmount());
+	const pending = [...stored.keys()].find((key) => key.startsWith("ao.chat.pending."))!;
+	if (["upgrade", "upgrade reopen", "lookup", "mixed", "other file"].includes(scenario)) {
+		const record = JSON.parse(stored.get(pending)!);
+		delete record.pastedIds;
+		if (scenario === "mixed") {
+			record.providerSwitch = { targetHarness: "claude-code", ultracode: true };
+			const [{ resource }] = JSON.parse(stored.get("ao.chat.draft." + p.machine + "." + p.sessionId + ".pasted")!);
+			const { attachmentFingerprint } = await import("./pendingSend");
+			record.attachmentsKey = await attachmentFingerprint([{ mimeType: "image/png", data: "aGVsbG8=" }], [resource]);
+		}
+		if (scenario === "other file") record.attachmentsKey = "different fingerprint";
+		stored.set(pending, JSON.stringify(record));
+	}
+	vi.resetModules();
+	await open();
+	expect(count("Original")).toBe(1);
+	if (addPaste) {
+		type("CompareAnother\n" + "y".repeat(6000));
+		const { afterDraftWrites } = await import("./pendingSend");
+		await afterDraftWrites("ao.chat.draft." + p.machine + "." + p.sessionId, async () => {});
+	}
+	const id = conversation.pendingSends[0].id;
+	if (scenario === "lookup") {
+		digest.mockRejectedValueOnce(new Error("Could not check the saved paste"));
+		await act(async () => { await expect(conversation.retrySend(id)).rejects.toThrow("saved paste"); });
+		expect(conversation.pendingSends[0].error).toContain("saved paste");
+	}
+	if (scenario === "reopen" || scenario === "retry save" || scenario === "upgrade reopen") {
+		let fail = true;
+		storage.setItem.mockImplementation(async (key, value) => {
+			if (fail && key.endsWith(".pasted")) { fail = false; throw new Error("Cannot save the tray"); }
+			stored.set(key, value);
+		});
+		if (!addPaste) storage.removeItem.mockRejectedValueOnce(new Error("Cannot save the tray"));
+		await act(async () => { await conversation.retrySend(id); });
+		expect(JSON.parse(stored.get(pending) ?? "null")).toMatchObject({ id });
+	}
+	if (scenario === "reopen" || scenario === "upgrade reopen") {
+		await act(async () => renderer.unmount());
+		vi.resetModules();
+		await open();
+		expect(conversation.pendingSends).toMatchObject([{ id, restored: true }]);
+	}
+	if (scenario === "retry save") {
+		if (!addPaste) type("Compare");
+		const save = renderer.root.findByProps({ accessibilityLabel: "Retry saving the draft" });
+		const requests = request.mock.calls.length;
+		await act(async () => save.props.onPress());
+		expect(request.mock.calls).toHaveLength(requests);
+		expect(renderer.root.findAllByProps({ accessibilityLabel: "Retry saving the draft" })).toHaveLength(0);
+	} else {
+		await act(async () => { await conversation.retrySend(id); });
+	}
+	if (scenario === "mixed" || scenario === "other file") {
+		expect(stored.has(pending)).toBe(true);
+		expect(count("Original")).toBe(1);
+		if (scenario === "mixed") {
+			expect(stored.get("ao.chat.ultracode." + p.machine + "." + p.sessionId)).toBe("1");
+			act(() => renderer.root.findByProps({ accessibilityLabel: "Remove Original.txt" }).props.onPress());
+		}
+		await act(async () => renderer.root.findByProps({ accessibilityLabel: "Confirm the files in the draft" }).props.onPress());
+	}
+	expect(conversation.actionError).toBeUndefined();
+	expect(stored.has(pending)).toBe(false);
+	expect(count("Original")).toBe(scenario === "other file" ? 1 : 0);
+	expect(count("Another")).toBe(addPaste ? 1 : 0);
+	expect(renderer.root.findByType(TextInput).props.value).toBe(addPaste || scenario === "retry save" || scenario === "other file" || scenario === "mixed" ? "Compare" : "");
+	const pastes = stored.get("ao.chat.draft." + p.machine + "." + p.sessionId + ".pasted");
+	if (addPaste) expect(JSON.parse(pastes!)).toMatchObject([{ name: "Another.txt" }]);
+	else if (scenario === "other file") expect(JSON.parse(pastes!)).toMatchObject([{ name: "Original.txt" }]);
+	else expect(pastes).toBeUndefined();
+	expect(request.mock.calls.filter(([, path]) => path.endsWith("/messages"))).toHaveLength(1);
 });

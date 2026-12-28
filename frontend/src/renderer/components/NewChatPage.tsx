@@ -6,7 +6,7 @@ import { Cloud, Folder, Monitor, Plus, Smartphone, StickyNote } from "@/componen
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useRemoteHostWorkspacesQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
@@ -61,6 +61,8 @@ import { accountLetters } from "../lib/account-identity";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
+import { isWindowsPlatform } from "../lib/platform";
+import { isWindowsWorkspacePath } from "../lib/workspace-file-path";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { TryCloudNudge } from "./nudges/Nudges";
 
@@ -318,6 +320,11 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	// person's own and the Scratchpad beside one shared with them. A report page
 	// already goes back to Scratchpad by itself (below), keeping its report flag.
 	const listedWorkspaces = useWorkspaceQuery({ enabled: !hostId }).data;
+	// A remote host's projects live under its own cache key; the local list above
+	// says nothing about that machine's paths.
+	const { data: hostWorkspaces } = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId), subscribed: Boolean(hostId) });
+	const workspaceRootPath = (hostId ? hostWorkspaces : listedWorkspaces)?.find((workspace) => workspace.id === projectId)?.path;
+	const caseInsensitiveFilePaths = !task.isCloudProject && (isWindowsWorkspacePath(workspaceRootPath) || (!hostId && isWindowsPlatform()));
 	const agentWorkspace = hostId ? undefined : listedWorkspaces?.find((workspace) => workspace.id === projectId && workspace.standaloneAgent);
 	useEffect(() => {
 		if (!agentWorkspace || pendingLaunch || report) return;
@@ -734,6 +741,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				onHeldAttachmentsChange={onHeldAttachmentsChange}
 				onStageAttachments={workspaceReady ? stagePrepared : undefined}
 				filePaths={workspaceFiles.data?.paths}
+				filePathsCaseInsensitive={caseInsensitiveFilePaths}
 				filePathsTruncated={workspaceFiles.data?.truncated}
 				filePathsLoading={workspaceFiles.isLoading}
 				skills={skills}

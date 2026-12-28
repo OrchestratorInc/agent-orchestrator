@@ -146,6 +146,14 @@ func Build() ([]byte, error) {
 		if err := r.AddOperation(oc); err != nil {
 			return nil, fmt.Errorf("add operation %s %s: %w", op.method, op.path, err)
 		}
+		if op.method == http.MethodPost {
+			switch op.path {
+			case "/api/v1/sessions", "/api/v1/cloud-spawns", "/api/v1/sessions/{sessionId}/send", "/api/v1/sessions/{sessionId}/conversation/steer-or-send":
+				body := r.Spec.Paths.MapOfPathItemValues[op.path].Post.RequestBody.RequestBody
+				body.Content["multipart/form-data"] = openapi31.MediaType{}
+				body.WithDescription("With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order.")
+			}
+		}
 		if op.rawReqBody != "" {
 			if err := setRawRequestBody(r.Spec, op.method, op.path, op.rawReqBody); err != nil {
 				return nil, err
@@ -749,6 +757,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"AgentauthProviderKey":                        "ProviderKey",
 	"ProviderkeysCheckResult":                     "ProviderKeyCheck",
 	"ControllersProviderKeyNameParam":             "ProviderKeyNameParam",
+	"ControllersRemoveProviderKeyQuery":           "RemoveProviderKeyQuery",
 	"ControllersListProviderKeysResponse":         "ListProviderKeysResponse",
 	"ControllersSaveProviderKeyRequest":           "SaveProviderKeyRequest",
 	"ControllersCheckProviderKeyRequest":          "CheckProviderKeyRequest",
@@ -3650,8 +3659,8 @@ func agentOperations() []operation {
 		{
 			method: http.MethodDelete, path: "/api/v1/agents/provider-keys/{name}", id: "removeProviderKey", tag: "agents",
 			summary:    "Remove a provider key from AO and from the OS user environment when AO published it",
-			pathParams: []any{controllers.ProviderKeyNameParam{}},
-			resps:      []respUnit{{http.StatusOK, agentauth.ProviderKey{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+			pathParams: []any{controllers.ProviderKeyNameParam{}, controllers.RemoveProviderKeyQuery{}},
+			resps:      []respUnit{{http.StatusOK, agentauth.ProviderKey{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/agents/provider-keys/{name}/check", id: "checkProviderKey", tag: "agents",

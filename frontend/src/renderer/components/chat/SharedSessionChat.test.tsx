@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { CLOUD_SETTINGS_WAIT_MS } from "../../../../../packages/shared/chat/cloud-approval";
 import type { CloudCpClientEvent, CloudCpSessionLive, CloudCpSessionViewer } from "../../lib/cloud-cp";
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import type { ComposerLeaseState } from "../../hooks/useComposerLease";
@@ -304,8 +305,31 @@ describe("shared session chat", () => {
 		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", approvalMode: pick, approvalModeChosen: true }));
 		renderSurface({ ...session, provider: "claude-code", cloud: { ...session.cloud, permissionMode, createdByUserId: "server-me" } });
 		await waitFor(() => expect(lockProps()?.settingsLocked).toBe(true));
-		await act(async () => { await lockProps().onSend("go", [], "m-approval"); });
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		onTestFinished(() => { vi.useRealTimers(); });
+		await act(async () => { const sending = lockProps().onSend("go", [], "m-approval"); await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS); await sending; });
 		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "go", ...(sent ? { approvalMode: sent } : {}) });
+	});
+
+	it.each([
+		["the creator", true, { model: "opus", approvalMode: "bypass-permissions", mode: "trusted" }],
+		["a member", false, {}],
+	])("judges a message that waited for the live state by who it turns out to be from: %s", async (_, canConfigure, sent) => {
+		mocks.me.mockRejectedValue(new Error("offline"));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", approvalMode: "bypass-permissions", approvalModeChosen: true }));
+		const own = { ...session, provider: "claude-code", cloud: { ...session.cloud, permissionMode: "trusted" as const, createdByUserId: "server-me" } } as WorkspaceSession;
+		const { queryClient, rerender } = renderSurface(own);
+		await waitFor(() => expect(lockProps()?.settingsLocked).toBe(true));
+		let sending: Promise<unknown> | undefined;
+		await act(async () => { sending = lockProps().onSend("go", [], "m-wait"); await new Promise((resolve) => setTimeout(resolve, 100)); });
+		expect(mocks.sendSessionMessage).not.toHaveBeenCalled();
+		const you = canConfigure ? "server-me" : "server-other";
+		mocks.live = liveState({}, [{ ...me, userId: you }, alice], canConfigure, you, {}, canConfigure);
+		rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={own} /></QueryClientProvider>);
+		await act(async () => { await sending; });
+		const { composerEpoch: _epoch, ...body } = mocks.sendSessionMessage.mock.lastCall?.[2] as Record<string, unknown>;
+		expect(body).toEqual({ text: "go", ...sent });
 	});
 
 	it("shows a locked person the model the agent reports while the owner has chosen none", async () => {

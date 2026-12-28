@@ -1,5 +1,6 @@
 import { cloudPullRequestAutomation } from "../../../../packages/shared/chat/pull-request-automation";
-import { isDaemonLead, opensWithDigestMarker } from "../components/chat/background-turns";
+import { opensWithHiddenTag } from "../../../../packages/shared/chat/wake-tags";
+import { isDaemonLead } from "../components/chat/background-turns";
 import type { PreviewableMessage } from "./bot-message-preview";
 import type { CloudCpClientEvent } from "./cloud-cp";
 
@@ -83,5 +84,5 @@ export function cloudPreviewMessages(events: readonly CloudCpClientEvent[], hide
 			messages.push(started);
 		}
 	}
-	return hideWakes ? messages.filter((message) => message.role !== "assistant" || tells.has(message) || !opensWithDigestMarker(message.text, true)) : messages;
+	return hideWakes ? messages.filter((message) => message.role !== "assistant" || tells.has(message) || !opensWithHiddenTag(message.text, true)) : messages;
 }
