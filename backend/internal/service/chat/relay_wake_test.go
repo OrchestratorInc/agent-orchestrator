@@ -154,6 +154,40 @@ func TestRelayToATerminatedChatSessionIsRefusedAndWakesNothing(t *testing.T) {
 	}
 }
 
+// A move stops the agent and takes the chat's queue with it, so a message
+// queued here afterwards would be left behind, and waking the agent would undo
+// a move to AO Cloud.
+func TestRelayToAMovingChatSessionIsRefusedAndWakesNothing(t *testing.T) {
+	for name, move := range map[string]func(*harness) error{
+		"to another computer": func(h *harness) error {
+			return h.st.RecordPendingTransfer(context.Background(), testSession, domain.SessionMovedTo{TransferID: "transfer-1", HostID: "h_other", Label: "other"}, h.now())
+		},
+		"to AO Cloud": func(h *harness) error {
+			started, err := h.st.SetSessionMoveStarted(context.Background(), testSession, "move-1", h.now())
+			if err == nil && !started {
+				err = errors.New("move not recorded")
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, relay, _, release, wakes := exitedRelayHarness(t)
+			close(release)
+			if err := move(h); err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			if _, err := relay.RelaySessionChatTurn(ctx, testSession, "hello?", "", ports.MessageDeliveryOptions{WakeIfExited: true}); !errors.Is(err, chatsvc.ErrNoController) {
+				t.Fatalf("relay to a moving session = %v, want ErrNoController", err)
+			}
+			rec, _, _ := h.st.GetSession(ctx, testSession)
+			if rec.HibernatedAt != nil || wakes.Load() != 0 {
+				t.Fatalf("marker = %v, wakes = %d; want neither", rec.HibernatedAt, wakes.Load())
+			}
+		})
+	}
+}
+
 // A message queued for a sleeping agent during daemon startup waits there: the
 // wake resumes the agent, and a Codex resume holds the operation gate startup
 // takes exclusively (the 12:41 relaunch never bound its port). It is

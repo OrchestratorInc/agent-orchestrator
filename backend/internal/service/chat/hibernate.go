@@ -55,6 +55,10 @@ type hibernationStore interface {
 	SetSessionHibernated(context.Context, domain.SessionID, int64, *time.Time) (bool, error)
 }
 
+type hostMoveReader interface {
+	SessionMovedTo(context.Context, domain.SessionID) (domain.SessionMovedTo, bool, error)
+}
+
 type hibernationTurnReader interface {
 	LatestVisibleUserTurnSettled(context.Context, string, domain.SessionID) (bool, error)
 }
@@ -1035,6 +1039,15 @@ func (s *Service) sleepExitedForWake(ctx context.Context, rec domain.SessionReco
 	marker, ok := s.sessions.(hibernationStore)
 	if !ok || s.wakeChat == nil || rec.IsTerminated || rec.HibernatedAt != nil || rec.ProvisionState.IsProvisioning() {
 		return false, nil
+	}
+	// A move already took this chat's queue: a message queued now would stay behind.
+	if rec.MoveStarted != "" {
+		return false, nil
+	}
+	if moves, ok := s.sessions.(hostMoveReader); ok {
+		if _, moving, err := moves.SessionMovedTo(ctx, rec.ID); err != nil || moving {
+			return false, err
+		}
 	}
 	now := s.now()
 	s.wakeMu.Lock()
