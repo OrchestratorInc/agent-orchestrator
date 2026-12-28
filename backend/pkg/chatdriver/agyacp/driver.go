@@ -68,6 +68,14 @@ func New(plugin Plugin, log *slog.Logger) ports.ChatDriver {
 	return acpdriver.New(buildConfig(plugin, newResolver(agyCLI), log), log)
 }
 
+func NewHosted(plugin Plugin, host acpdriver.HostOptions, log *slog.Logger) ports.ChatDriver {
+	var agyCLI func(context.Context) (string, error)
+	if plugin != nil {
+		agyCLI = plugin.ResolveBinary
+	}
+	return acpdriver.NewHosted(buildConfig(plugin, newResolver(agyCLI), log), host, log)
+}
+
 func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Config {
 	return acpdriver.Config{
 		Harness:     domain.HarnessAgy,

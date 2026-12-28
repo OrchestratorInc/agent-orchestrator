@@ -6281,10 +6281,49 @@ func TestACPDriverMapsAdvertisedSteeringOntoAO(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent.mu.Lock()
-	_, interrupt := agent.steerMeta["orchestrator.inc/interrupt"]
+	interrupt, _ := agent.steerMeta["orchestrator.inc/interrupt"].(bool)
 	agent.mu.Unlock()
 	if interrupt {
 		t.Fatal("automation interrupted Claude Code after a human steer")
+	}
+
+	for _, row := range []struct {
+		name, tool                 string
+		status                     acpsdk.ToolCallStatus
+		child, slash, orchestrator bool
+	}{
+		{name: "writing after a command", tool: "Bash", status: acpsdk.ToolCallStatusCompleted},
+		{name: "writing after a stopped turn's command"},
+		{name: "running a command or asking to", tool: "Bash", status: acpsdk.ToolCallStatusPending},
+		{name: "waiting for a subagent", tool: "Agent", status: acpsdk.ToolCallStatusPending},
+		{name: "running a command beside a subagent", tool: "Bash", status: acpsdk.ToolCallStatusInProgress},
+		{name: "asking a question", tool: "AskUserQuestion", status: acpsdk.ToolCallStatusPending},
+		{name: "asking with ask_user", tool: "mcp__ao__ask_user", status: acpsdk.ToolCallStatusPending},
+		{name: "a slash command", tool: "Bash", status: acpsdk.ToolCallStatusInProgress, slash: true},
+		{name: "an orchestrator running a command", tool: "Bash", status: acpsdk.ToolCallStatusInProgress, orchestrator: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			conv.mu.Lock()
+			conv.tools = map[string]*toolState{}
+			conv.noFileEdits = row.orchestrator
+			if row.tool != "" {
+				conv.tools["tool"] = &toolState{id: "tool", status: row.status, meta: map[string]any{"claudeCode": map[string]any{"toolName": row.tool}}}
+			}
+			conv.mu.Unlock()
+			text := "what does this do?"
+			if row.slash {
+				text = "/goal clear"
+			}
+			if _, err := conv.Steer(t.Context(), "turn-1", ports.ChatUserMessage{Text: text, Origin: domain.MessageOriginHuman}); err != nil {
+				t.Fatal(err)
+			}
+			agent.mu.Lock()
+			interrupt := agent.steerMeta["orchestrator.inc/interrupt"]
+			agent.mu.Unlock()
+			if interrupt != true {
+				t.Fatalf("desktop human steer metadata=%v", interrupt)
+			}
+		})
 	}
 
 	agent.mu.Lock()
@@ -9896,5 +9935,22 @@ func TestHostedACPApprovalRedactsDisplayAndPreservesNativeChoice(t *testing.T) {
 	defer stream.nativeMu.Unlock()
 	if len(stream.tools) != 0 {
 		t.Fatal("completed prompt retained native tool data")
+	}
+}
+
+func TestHostedModelAliasesLeaveDesktopChoicesUnchanged(t *testing.T) {
+	choices := []ports.ChatConfigOptionChoice{{Value: "native-model", Description: "Fable 5.1 · Capable"}}
+	desktop := &conversation{harness: domain.HarnessClaudeCode}
+	if _, ok := desktop.resolveModelChoice(choices, "fable"); ok {
+		t.Fatal("desktop gained a model alias")
+	}
+	if got, ok := desktop.resolveModelChoice(choices, "native-model"); !ok || got != "native-model" {
+		t.Fatal("desktop native ID changed")
+	}
+	hosted := &conversation{harness: domain.HarnessClaudeCode, host: &HostOptions{ModelAlias: func(value string, choices []ports.ChatConfigOptionChoice) (string, bool) {
+		return choices[0].Value, value == "fable"
+	}}}
+	if got, ok := hosted.resolveModelChoice(choices, "fable"); !ok || got != "native-model" {
+		t.Fatal("host model callback ignored")
 	}
 }

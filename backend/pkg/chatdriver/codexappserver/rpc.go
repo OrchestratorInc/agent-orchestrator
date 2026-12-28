@@ -128,10 +128,10 @@ func newConn(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverReques
 }
 
 func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequestHandler, nextID int64) *conn {
-	return newConnWithOptions(w, r, log, onReq, ConnectionOptions{NextRequestID: nextID})
+	return newConnWithOptions(w, r, log, onReq, connectionOptions{NextRequestID: nextID})
 }
 
-func newConnWithOptions(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequestHandler, options ConnectionOptions) *conn {
+func newConnWithOptions(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequestHandler, options connectionOptions) *conn {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}

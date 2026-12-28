@@ -963,3 +963,15 @@ func TestClaudeSessionMetaDeniesWorkspaceEditsWithoutFileEdits(t *testing.T) {
 		t.Fatalf("worker options = %#v, want no denied tools", worker)
 	}
 }
+
+func TestHostedCompactionDoesNotChangeDesktopMessages(t *testing.T) {
+	if config(nil, nil, nil).CompactionMessage != nil {
+		t.Fatal("desktop compaction messages gained a hosted normalizer")
+	}
+	for text, status := range map[string]string{"Compacting...": "started", "\n\nCompacting completed.": "completed", "\n\nCompacting failed: limit": "failed"} {
+		report, ok := claudeCompactionMessage(text, nil)
+		if !ok || report.Status != status {
+			t.Fatalf("report=%+v recognized=%v", report, ok)
+		}
+	}
+}

@@ -26,10 +26,10 @@ type fakeAppServer struct {
 }
 
 func newFakeAppServer(t *testing.T, onReq serverRequestHandler) (*conn, *fakeAppServer) {
-	return newFakeAppServerWithOptions(t, onReq, ConnectionOptions{})
+	return newFakeAppServerWithOptions(t, onReq, connectionOptions{})
 }
 
-func newFakeAppServerWithOptions(t *testing.T, onReq serverRequestHandler, options ConnectionOptions) (*conn, *fakeAppServer) {
+func newFakeAppServerWithOptions(t *testing.T, onReq serverRequestHandler, options connectionOptions) (*conn, *fakeAppServer) {
 	t.Helper()
 
 	clientReads, serverWrites := io.Pipe()
@@ -429,7 +429,7 @@ func TestNotificationInjectionAndShutdown(t *testing.T) {
 		connection, server := newFakeAppServer(t, rejectAllServerRequests)
 		drained := make(chan struct{})
 		go func() {
-			for range connection.Notifications() {
+			for range connection.notifs() {
 			}
 			close(drained)
 		}()

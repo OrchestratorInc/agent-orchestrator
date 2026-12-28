@@ -96,8 +96,18 @@ type claudeLaunchAuthenticator interface {
 // plugin. The plugin remains the canonical discovery/auth implementation for
 // both Chat and TUI modes.
 func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.ChatDriver {
+	return &checkpointDriver{plugin: plugin, ChatDriver: acpdriver.New(config(plugin, log, onAuthRejected), log)}
+}
+
+func NewHosted(plugin claudePlugin, host acpdriver.HostOptions, log *slog.Logger, onAuthRejected func()) ports.ChatDriver {
+	cfg := config(plugin, log, onAuthRejected)
+	cfg.CompactionMessage = claudeCompactionMessage
+	return acpdriver.NewHosted(cfg, host, log)
+}
+
+func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdriver.Config {
 	aliases := newClaudeAliasCatalog()
-	return &checkpointDriver{plugin: plugin, ChatDriver: acpdriver.New(acpdriver.Config{
+	return acpdriver.Config{
 		Harness:     domain.HarnessClaudeCode,
 		HideCommand: hiddenCommands,
 		// A live rejection is the ground truth that outranks any cached
@@ -220,7 +230,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			return claudeValidateModel(ctx, plugin, model)
 		},
 		ReadOnly: claudeReadOnlySession,
-	}, log)}
+	}
 }
 
 // requireClaudeChatVersion refuses a Claude Code too old for Chat with an
@@ -612,6 +622,7 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// a finished background task. AO has no turn for those, so the SDK's own
 	// running/idle report is the only sign that the agent is working.
 	rawMessages := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}}
+
 	// Also per session, so a choice made after the adapter started still applies.
 	// Remote Control stays off in AO chats: the flag settings layer outranks the
 	// user's settings and /config, so claude-agent-acp never starts it on a wake.
@@ -818,4 +829,17 @@ func requireNodeVersion(ctx context.Context, node string) error {
 	}
 	nodeVersionsChecked.Store(node, struct{}{})
 	return nil
+}
+
+func claudeCompactionMessage(text string, _ map[string]any) (acpdriver.CompactionReport, bool) {
+	switch text {
+	case "Compacting...":
+		return acpdriver.CompactionReport{Status: "started"}, true
+	case "\n\nCompacting completed.":
+		return acpdriver.CompactionReport{Status: "completed"}, true
+	}
+	if reason, failed := strings.CutPrefix(text, "\n\nCompacting failed"); failed {
+		return acpdriver.CompactionReport{Status: "failed", Reason: strings.TrimLeft(reason, ":. ")}, true
+	}
+	return acpdriver.CompactionReport{}, false
 }

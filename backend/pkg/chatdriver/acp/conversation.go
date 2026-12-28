@@ -358,6 +358,11 @@ type conversation struct {
 	backgroundWatching           atomic.Bool
 	awaitingNativeTasks          atomic.Bool
 	backgroundChanged            func()
+	workState                    WorkState
+	workTurnIdles                uint64
+	workTaskKinds                map[string]string
+	workNativeTasks              map[string]*nativeWorkTask
+	finishedWork                 []WorkTaskEnd
 	// compactionMessage: see Config.CompactionMessage.
 	compactionMessage func(string, map[string]any) (CompactionReport, bool)
 	// promptErrorFailure: see Config.PromptErrorFailure.
@@ -636,6 +641,9 @@ func (c *conversation) start(
 	})
 	c.legacyMode = modes != nil
 	c.mu.Unlock()
+	if c.host != nil && c.host.SessionOpened != nil {
+		c.host.SessionOpened(c)
+	}
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerReady})
 }
 
@@ -1132,10 +1140,10 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 				continue
 			}
 			modelOptionFound = true
-			resolved, ok := resolveModelChoice(c.harness, option.Choices, model)
+			resolved, ok := c.resolveModelChoice(option.Choices, model)
 			if !ok && c.splitModelVariant != nil {
 				if base, variant, split := c.splitModelVariant(model); split {
-					if resolved, ok = resolveModelChoice(c.harness, option.Choices, base); ok {
+					if resolved, ok = c.resolveModelChoice(option.Choices, base); ok {
 						options = append(options, c.variantOptionFor(variant))
 					}
 				}
@@ -1179,6 +1187,16 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		if offered, known := c.configOptionOffers(option.ID, option.Value); known && !offered && option.Name != "" {
 			if value := c.configOptionValueNamed(option.ID, option.Name); value != "" {
 				option.Value = value
+			}
+		}
+		if option.ID == "model" && c.host != nil {
+			for _, catalog := range configOptions {
+				if catalog.ID == "model" {
+					if value, ok := c.resolveModelChoice(catalog.Choices, option.Value); ok {
+						option.Value = value
+					}
+					break
+				}
 			}
 		}
 		if !catalogStale && c.configOptionCurrent(option.ID) == option.Value {
@@ -1230,7 +1248,16 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			// Claude, for example, removes Auto for Haiku and clamps itself back to
 			// Default. Respect that authoritative catalog instead of immediately
 			// reapplying AO's default Auto choice and aborting session creation.
-			if ports.NormalizePermissionMode(effectiveApproval) == ports.PermissionModeAuto {
+			if c.host != nil && c.host.SelectMode != nil {
+				catalog, err := c.ListConfigOptions(ctx)
+				if err != nil {
+					return err
+				}
+				mode, err = c.host.SelectMode(mode, catalog)
+				if err != nil {
+					return err
+				}
+			} else if ports.NormalizePermissionMode(effectiveApproval) == ports.PermissionModeAuto {
 				if offered, known := c.configOptionOffers("mode", mode); known && !offered {
 					if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {
 						mode = "default"
@@ -1392,6 +1419,7 @@ func (c *conversation) StartDeferredTurn(providerTurnID string) error {
 	// so far stays its own, and the turn's output starts fresh items.
 	turn.endedCycle = c.detachProviderCycleLocked()
 	c.activeTurn = turn.id
+	c.workTurnIdles = c.workState.Idles
 	c.turnHadOutput = false
 	c.turnModelID = turn.id
 	c.turnModel = c.configOptionCurrentLocked("model")

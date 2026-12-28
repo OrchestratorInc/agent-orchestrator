@@ -65,7 +65,10 @@ func (c *conversation) RequestPermission(
 	ctx context.Context,
 	params acpsdk.RequestPermissionRequest,
 ) (acpsdk.RequestPermissionResponse, error) {
-	if len(params.Options) == 0 {
+	if len(params.Options) == 0 || (c.host != nil && ctx.Err() != nil) {
+		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
+	}
+	if c.host != nil && c.host.AwaitTurn != nil && !c.host.AwaitTurn(ctx) {
 		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 	}
 	c.mu.Lock()
@@ -81,7 +84,17 @@ func (c *conversation) RequestPermission(
 			policyParams.ToolCall = stream.permissionTool(params.ToolCall)
 		}
 	}
+	if c.host != nil && c.host.PermissionOptions != nil {
+		params.Options = c.host.PermissionOptions(policyParams)
+		policyParams.Options = params.Options
+		if len(params.Options) == 0 {
+			return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
+		}
+	}
 	skipAutoAllow := false
+	if noFileEdits && c.host != nil && c.host.Policy != nil && c.host.Policy.AppliesTo != nil {
+		noFileEdits = c.host.Policy.AppliesTo(policyParams.ToolCall)
+	}
 	if noFileEdits {
 		// AO decides for a V2 orchestrator and does not ask the user: what it leaves
 		// to workers is refused with the reason, and the rest runs.
@@ -95,6 +108,9 @@ func (c *conversation) RequestPermission(
 				}
 				c.log.Info("orchestrator tool call blocked", "tool", pointerValue(params.ToolCall.Kind), "reason", reason,
 					titleAttr, "inputKeys", inputKeys(params.ToolCall.RawInput))
+			}
+			if c.host != nil && c.host.Refused != nil {
+				c.host.Refused(reason)
 			}
 			c.noteBlocked(params.ToolCall.ToolCallId, reason)
 			return refuseWithReason(params, reason), nil
@@ -351,6 +367,24 @@ func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
 // blockedForOrchestrator says why a V2 orchestrator may not make call, or "".
 // An edit or a command whose target cannot be read is blocked too.
 func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy orchestratorpolicy.Policy) string {
+	edit, command := policy.Edit, policy.Command
+	var host *RequestPolicy
+	if c.host != nil {
+		host = c.host.Policy
+	}
+	if host != nil {
+		if host.Edit != nil {
+			edit = host.Edit
+		}
+		if host.Command != nil {
+			command = host.Command
+		}
+		if host.Tool != nil {
+			if reason := host.Tool(call); reason != "" {
+				return reason
+			}
+		}
+	}
 	edits, kind := changesFiles(call.Kind), pointerValue(call.Kind)
 	if edits || kind == "" {
 		paths := editTargetPaths(call)
@@ -358,18 +392,45 @@ func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy
 			return "the edit doesn't say which file it changes"
 		}
 		for _, path := range paths {
-			if reason := policy.Edit(path); reason != "" {
+			if reason := edit(path); reason != "" {
+				return reason
+			}
+		}
+	}
+	if kind != acpsdk.ToolKindExecute && host != nil && host.Read != nil {
+		for _, path := range editTargetPaths(call) {
+			if reason := host.Read(path); reason != "" {
 				return reason
 			}
 		}
 	}
 	if kind == acpsdk.ToolKindExecute || kind == "" {
-		command, ok := executeCommand(call.RawInput)
+		text, ok := executeCommand(call.RawInput)
 		if ok {
-			return policy.Command(command, "")
+			dir := ""
+			if host != nil && host.Command != nil {
+				dir = executeDir(call.RawInput, policy.WorkDir)
+			}
+			return command(text, dir)
 		}
 		if kind == acpsdk.ToolKindExecute && !aoMCPToolCall(call) {
 			return "the command could not be read"
+		}
+	}
+	return ""
+}
+
+func executeDir(raw any, workDir string) string {
+	input, _ := raw.(map[string]any)
+	for _, key := range []string{"cwd", "Cwd"} {
+		if dir, _ := input[key].(string); strings.TrimSpace(dir) != "" {
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(workDir, dir)
+			}
+			if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+				return resolved
+			}
+			return dir
 		}
 	}
 	return ""
@@ -1233,11 +1294,32 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	var payload struct {
 		SessionID string `json:"sessionId"`
 		Message   struct {
-			Type       string             `json:"type"`
-			Subtype    string             `json:"subtype"`
-			State      string             `json:"state"`
-			MCPServers []claudeToolServer `json:"mcp_servers"`
-			Suggestion string             `json:"suggestion"`
+			Type           string             `json:"type"`
+			Subtype        string             `json:"subtype"`
+			State          string             `json:"state"`
+			MCPServers     []claudeToolServer `json:"mcp_servers"`
+			Suggestion     string             `json:"suggestion"`
+			TaskID         string             `json:"task_id"`
+			TaskType       string             `json:"task_type"`
+			Subagent       string             `json:"subagent_type"`
+			Ambient        bool               `json:"ambient"`
+			SkipTranscript bool               `json:"skip_transcript"`
+			RunID          string             `json:"run_id"`
+			Description    string             `json:"description"`
+			Summary        string             `json:"summary"`
+			Result         string             `json:"result"`
+			IsError        bool               `json:"is_error"`
+			Status         string             `json:"status"`
+			Tasks          []struct {
+				ID          string `json:"task_id"`
+				Kind        string `json:"task_type"`
+				RunID       string `json:"run_id"`
+				Description string `json:"description"`
+				Ambient     bool   `json:"ambient"`
+			} `json:"tasks"`
+			Patch struct {
+				Status string `json:"status"`
+			} `json:"patch"`
 		} `json:"message"`
 		Meta map[string]any `json:"_meta"`
 	}
@@ -1245,9 +1327,6 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 		return err
 	}
 	suggestion := payload.Message.Type == "prompt_suggestion"
-	if !suggestion && (payload.Message.Type != "system" || (payload.Message.Subtype != "session_state_changed" && payload.Message.Subtype != "init")) {
-		return nil
-	}
 	c.mu.Lock()
 	sessionID := c.sessionID
 	c.mu.Unlock()
@@ -1259,6 +1338,78 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	loadingHistory := c.history != nil
 	c.historyMu.Unlock()
 	if loadingHistory {
+		return nil
+	}
+	if c.host != nil && c.host.WorkChanged != nil {
+		c.mu.Lock()
+		c.workState.LastActivity = time.Now()
+		message := payload.Message
+		switch message.Type {
+		case "result":
+			c.workState.Results++
+			c.workState.Refusal = ""
+			if message.IsError {
+				c.workState.Refusal = message.Result
+			}
+		case "system":
+			switch message.Subtype {
+			case "session_state_changed":
+				if message.State == "running" {
+					c.workState.Running = true
+				} else if message.State == "idle" {
+					c.workState.Running = false
+					c.workState.Idles++
+					c.workState.IdleAt = time.Now()
+				}
+			case "background_tasks_changed":
+				kinds := make(map[string]string, len(message.Tasks))
+				for _, task := range message.Tasks {
+					if task.ID == "" {
+						continue
+					}
+					known := c.nativeWorkTaskLocked(task.ID, task.RunID, task.Kind, task.Description)
+					known.background, known.ended = true, false
+					known.ambient = known.ambient || task.Ambient
+					kinds[task.ID] = task.Kind
+					c.observeNativeWorkTask(known)
+				}
+				for id, kind := range c.workTaskKinds {
+					if _, alive := kinds[id]; !alive {
+						c.finishWorkLocked(id, "", kind, "", "")
+					}
+				}
+				c.workTaskKinds = kinds
+			case "task_started":
+				if message.TaskID != "" {
+					task := c.nativeWorkTaskLocked(message.TaskID, message.RunID, message.TaskType, message.Description)
+					task.ambient = task.ambient || message.Ambient || message.SkipTranscript
+					if message.Subagent == "" {
+						if c.workTaskKinds == nil {
+							c.workTaskKinds = map[string]string{}
+						}
+						c.workTaskKinds[message.TaskID] = message.TaskType
+					}
+					c.observeNativeWorkTask(task)
+				}
+			case "task_notification":
+				if task := c.workNativeTasks[message.TaskID]; task != nil {
+					c.finishWorkLocked(message.TaskID, message.RunID, task.kind, message.Summary, backgroundSDKState(message.Status))
+				}
+
+			case "task_updated":
+				if message.Patch.Status == "completed" || message.Patch.Status == "failed" || message.Patch.Status == "killed" {
+					if task := c.workNativeTasks[message.TaskID]; task != nil {
+						c.finishWorkLocked(message.TaskID, message.RunID, task.kind, "", backgroundSDKState(message.Patch.Status))
+					}
+				}
+			}
+		}
+		c.mu.Unlock()
+	}
+	if !suggestion && (payload.Message.Type != "system" || (payload.Message.Subtype != "session_state_changed" && payload.Message.Subtype != "init")) {
+		if c.host != nil && c.host.WorkChanged != nil {
+			c.reportWorkState()
+		}
 		return nil
 	}
 	if suggestion {
@@ -1291,11 +1442,17 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 		// The agent's own idle ends the cycle it ran without a prompt.
 		c.endProviderCycle()
 	}
+	if c.host != nil && c.host.WorkChanged != nil {
+		c.reportWorkState()
+	}
 	event := ports.ChatEvent{Kind: ports.ChatEventProviderState, ThreadState: &ports.ChatThreadState{Status: status}}
 	if eventID := stableACPEventID(payload.Meta); eventID != "" {
 		event.ProviderEventID = eventID + ":0"
 	}
 	c.emit(event)
+	if status == domain.ThreadStatusIdle && c.host != nil && c.host.WorkChanged != nil {
+		c.emit(ports.ChatEvent{Kind: "work.idle"})
+	}
 	return nil
 }
 
@@ -1330,6 +1487,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 	sessionID := c.sessionID
 	turnID := c.activeTurn
 	sessionMatches := sessionID == "" || string(params.SessionId) == sessionID
+	if sessionMatches && !replaying && c.host != nil && c.host.WorkChanged != nil {
+		c.workState.LastActivity = time.Now()
+	}
 	var cycle *providerCycle
 	opened := false
 	if sessionMatches && turnID == "" && !replaying {
@@ -1385,9 +1545,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			// already says so.
 			break
 		}
-		if turnID != "" && c.compactionMessage != nil && parentToolUseID(update.AgentMessageChunk.Meta) == "" {
+		if itemTurn != "" && c.compactionMessage != nil && parentToolUseID(update.AgentMessageChunk.Meta) == "" && (c.harness != domain.HarnessClaudeCode || update.AgentMessageChunk.MessageId == nil) {
 			if report, ok := c.compactionMessage(contentText(update.AgentMessageChunk.Content), update.AgentMessageChunk.Meta); ok &&
-				c.reportCompaction(turnID, report, emit) {
+				c.reportCompaction(itemTurn, report, emit) {
 				break
 			}
 		}

@@ -209,7 +209,7 @@ func newConversation(proc *process, log *slog.Logger, providerScopeID string) *c
 		providerScopeID: providerScopeID,
 	}
 	c.backgroundOutput.MaxDeltas = codexMaxOutputDeltas
-	options := ConnectionOptions{NextRequestID: proc.nextRequestID}
+	options := connectionOptions{NextRequestID: proc.nextRequestID}
 	if proc.host != nil {
 		options.FilterFrame = proc.host.FilterFrame
 		options.MaxFrameBytes = proc.host.MaxFrameBytes

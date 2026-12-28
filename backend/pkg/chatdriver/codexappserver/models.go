@@ -3,7 +3,6 @@ package codexappserver
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver"
@@ -102,26 +101,4 @@ func ListModelCatalog(ctx context.Context, connection *Connection, includeHidden
 func listModels(ctx context.Context, connection *conn) ([]chatdriver.Model, error) {
 	page, err := ListModelCatalog(ctx, connection, false)
 	return page.Models(), err
-}
-
-func ResolveModel(ctx context.Context, connection *Connection, requested string) (string, bool) {
-	if requested == "" {
-		return "", false
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	page, err := ListModelCatalog(ctx, connection, true)
-	if err != nil || len(page.Data) == 0 {
-		return requested, false
-	}
-	defaultModel := ""
-	for _, model := range page.Data {
-		if strings.TrimSpace(model.ID) == requested || strings.TrimSpace(model.Model) == requested {
-			return requested, false
-		}
-		if model.IsDefault && defaultModel == "" {
-			defaultModel = strings.TrimSpace(model.ID)
-		}
-	}
-	return defaultModel, true
 }

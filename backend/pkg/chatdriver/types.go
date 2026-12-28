@@ -8,6 +8,8 @@ import (
 )
 
 type ConfigOptionController = ports.ChatConfigOptionController
+type ConfigOptionChoice = ports.ChatConfigOptionChoice
+type ConfigOption = ports.ChatConfigOption
 type ConfigOptionValue = ports.ChatConfigOptionValue
 type AgentAuthStatus = ports.AgentAuthStatus
 type DeferredTurnStarter = ports.ChatDeferredTurnStarter
@@ -31,13 +33,21 @@ type ModelLister = ports.ChatModelLister
 type MCPServer = ports.ChatMCPServerConfig
 type SessionID = domain.SessionID
 type PermissionMode = ports.PermissionMode
+type MessageOrigin = domain.MessageOrigin
+type BackgroundTask = ports.ChatBackgroundTask
+type BackgroundTaskInspector = ports.ChatBackgroundTaskInspector
+type BackgroundTaskWatcher = ports.ChatBackgroundTaskWatcher
+type BackgroundTaskStopper = ports.ChatBackgroundTaskStopper
 
 var (
-	ErrNoSteerableTurn         = ports.ErrChatNoSteerableTurn
-	ErrTurnNotSteerable        = ports.ErrChatTurnNotSteerable
-	ErrSteerContentUnsupported = ports.ErrChatSteerContentUnsupported
-	ErrReplyUndelivered        = ports.ErrChatReplyUndelivered
-	ErrReplyUnconfirmed        = ports.ErrChatReplyUnconfirmed
+	ErrBackgroundTasksPartial     = ports.ErrBackgroundTasksPartial
+	ErrBackgroundTasksUnsupported = ports.ErrBackgroundTasksUnsupported
+	ErrBackgroundTaskNotStoppable = ports.ErrBackgroundTaskNotStoppable
+	ErrNoSteerableTurn            = ports.ErrChatNoSteerableTurn
+	ErrTurnNotSteerable           = ports.ErrChatTurnNotSteerable
+	ErrSteerContentUnsupported    = ports.ErrChatSteerContentUnsupported
+	ErrReplyUndelivered           = ports.ErrChatReplyUndelivered
+	ErrReplyUnconfirmed           = ports.ErrChatReplyUnconfirmed
 )
 
 type Transport struct {

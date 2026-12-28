@@ -161,11 +161,11 @@ const defaultSteerExternalReadyWait = time.Second
 // agent to take the guidance. Antigravity hands off at once.
 const defaultSteerPromptWait = 5 * time.Second
 
-func sessionSteeringParams(interrupt bool) func(string, []acpsdk.ContentBlock) (any, error) {
+func sessionSteeringParams(interrupt bool, includeFalse ...bool) func(string, []acpsdk.ContentBlock) (any, error) {
 	return func(sessionID string, prompt []acpsdk.ContentBlock) (any, error) {
 		meta := map[string]any{"steering": map[string]any{"idleBehavior": "promptRequired"}}
-		if interrupt {
-			meta["orchestrator.inc/interrupt"] = true
+		if interrupt || len(includeFalse) > 0 && includeFalse[0] {
+			meta["orchestrator.inc/interrupt"] = interrupt
 		}
 		return map[string]any{"sessionId": sessionID, "prompt": prompt, "_meta": meta}, nil
 	}
@@ -320,11 +320,16 @@ func (c *conversation) Steer(
 	if request == nil {
 		request = &sessionSteeringRequest
 	}
-	if request == &sessionSteeringRequest && c.harness == domain.HarnessClaudeCode &&
-		domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser) {
-		immediate := *request
-		immediate.Params = sessionSteeringParams(true)
-		request = &immediate
+	if request == &sessionSteeringRequest && c.harness == domain.HarnessClaudeCode {
+		immediate := domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser)
+		if c.host != nil && c.host.SteerInterrupt != nil {
+			immediate = c.host.SteerInterrupt(c.steeringState(msg))
+		}
+		if immediate || c.host != nil && c.host.SteerInterrupt != nil {
+			selected := *request
+			selected.Params = sessionSteeringParams(immediate, c.host != nil && c.host.SteerInterrupt != nil)
+			request = &selected
+		}
 	}
 	return c.steerByRequest(ctx, request, providerTurnID, sessionID, prompt)
 }
@@ -1231,4 +1236,39 @@ func hasImage(prompt []acpsdk.ContentBlock) bool {
 		}
 	}
 	return false
+}
+
+type SteeringState struct {
+	ToolRunning     bool
+	ApprovalOpen    bool
+	QuestionOpen    bool
+	SubagentRunning bool
+	Writing         bool
+	SlashCommand    bool
+	Orchestrator    bool
+	UserAuthored    bool
+}
+
+func (c *conversation) steeringState(msg ports.ChatUserMessage) SteeringState {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	state := SteeringState{QuestionOpen: c.elicitationActive, SlashCommand: strings.HasPrefix(strings.TrimSpace(msg.Text), "/"), Orchestrator: c.noFileEdits, UserAuthored: domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser)}
+	for _, tool := range c.tools {
+		if tool.status != acpsdk.ToolCallStatusPending && tool.status != acpsdk.ToolCallStatusInProgress || parentToolUseID(tool.meta) != "" {
+			continue
+		}
+		meta, _ := tool.meta["claudeCode"].(map[string]any)
+		name, _ := meta["toolName"].(string)
+		switch name {
+		case "Agent", "Task":
+			state.SubagentRunning = true
+		case "AskUserQuestion", "mcp__ao__ask_user":
+			state.QuestionOpen = true
+		default:
+			state.ToolRunning = true
+			state.ApprovalOpen = state.ApprovalOpen || tool.status == acpsdk.ToolCallStatusPending
+		}
+	}
+	state.Writing = !state.ToolRunning && !state.QuestionOpen && !state.SubagentRunning
+	return state
 }

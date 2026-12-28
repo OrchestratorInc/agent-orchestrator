@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"testing"
@@ -196,5 +197,73 @@ func TestClaudeToolServersKeepTheirOrigin(t *testing.T) {
 	case event := <-conv.events:
 		t.Fatalf("an unchanged server was reported: %+v", event)
 	default:
+	}
+}
+
+func TestHostedSDKWorkFactsLeaveDesktopHibernationUnchanged(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		var observed []WorkState
+		conv := &conversation{log: slog.New(slog.NewTextHandler(io.Discard, nil)), sessionID: "native", events: make(chan ports.ChatEvent, 16)}
+		if hosted {
+			conv.host = &HostOptions{WorkChanged: func(state WorkState) { observed = append(observed, state) }}
+		}
+		for _, name := range []string{"CronCreate", "ScheduleWakeup"} {
+			conv.observeBackgroundTool(&toolState{id: name, status: "completed", rawInput: map[string]any{"cron": "* * * * *", "delaySeconds": float64(60)}, meta: map[string]any{"claudeCode": map[string]any{"toolName": name}}})
+		}
+		if can, err := conv.CanHibernate(context.Background()); err != nil || !can || conv.IdleTimeout() != 0 {
+			t.Fatalf("hosted=%v hibernate=%v idle=%v err=%v", hosted, can, conv.IdleTimeout(), err)
+		}
+		notify := func(message string) {
+			t.Helper()
+			if err := conv.handleClaudeSDKMessage([]byte(`{"sessionId":"native","message":` + message + `}`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		notify(`{"type":"system","subtype":"task_started","task_id":"shell","run_id":"run","task_type":"local_bash"}`)
+		notify(`{"type":"system","subtype":"task_started","task_id":"ambient","ambient":true}`)
+		notify(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"shell","run_id":"run","task_type":"local_bash","description":"check"},{"task_id":"ambient"}]}`)
+		if !hosted {
+			if len(conv.WorkState().Tasks) != 0 {
+				t.Fatal("desktop gained hosted work tracking")
+			}
+			continue
+		}
+		if state := conv.WorkState(); len(state.Tasks) != 1 || state.Tasks[0].Kind != "shell" || state.Tasks[0].StartedAt == nil {
+			t.Fatalf("tasks=%+v", state.Tasks)
+		}
+		notify(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"shell","run_id":"run","task_type":"local_bash"},{"task_id":"later-ambient"}]}`)
+		notify(`{"type":"system","subtype":"task_started","task_id":"later-ambient","skip_transcript":true}`)
+		for _, task := range conv.WorkState().Tasks {
+			if task.ID == "later-ambient" {
+				t.Fatal("later ambient metadata left a task visible")
+			}
+		}
+		notify(`{"type":"system","subtype":"task_notification","task_id":"shell","run_id":"old","status":"failed"}`)
+		if state := conv.WorkState(); state.Tasks[0].State != "running" {
+			t.Fatal("old run ended current task")
+		}
+		notify(`{"type":"system","subtype":"task_notification","task_id":"shell","run_id":"run","status":"failed","summary":"check failed"}`)
+		if state := conv.WorkState(); state.Tasks[0].State != "failed" {
+			t.Fatalf("state=%+v", state)
+		}
+		if got := observed[len(observed)-1].Finished; len(got) != 1 || got[0].Summary != "check failed" {
+			t.Fatalf("finished=%+v", got)
+		}
+		notify(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"late","run_id":"late-run","task_type":"local_bash","description":"late failure"}]}`)
+		notify(`{"type":"system","subtype":"background_tasks_changed","tasks":[]}`)
+		notify(`{"type":"system","subtype":"task_notification","task_id":"late","run_id":"late-run","status":"failed"}`)
+		found := false
+		for _, task := range conv.WorkState().Tasks {
+			if task.ID == "late" {
+				found = task.State == "failed" && task.Description == "late failure" && task.StartedAt != nil
+			}
+		}
+		if !found {
+			t.Fatal("late task failure lost after inventory dropped it")
+		}
+		if len(observed[len(observed)-1].Finished) != 0 {
+			t.Fatal("inventory removal and final status woke the same work twice")
+		}
+
 	}
 }
