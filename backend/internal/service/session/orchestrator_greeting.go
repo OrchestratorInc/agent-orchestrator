@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
@@ -82,19 +83,41 @@ func (s *Service) greetMovedOrchestrator(ctx context.Context, project domain.Pro
 	if !s.greets(ctx, project, sess) {
 		return
 	}
-	if _, greeted := s.greetedInV2.LoadOrStore(project.ID, true); greeted {
+	if _, greeted := s.greetedInV2.LoadOrStore(project.ID, false); greeted {
 		return
 	}
 	if sess.Activity.State != domain.ActivityExited {
 		s.greetOrchestrator(ctx, project, sess, empty)
 		return
 	}
-	// A sleeping agent, as after an app restart, greets as it wakes; a greeting of its own here would be a second one.
-	go func() {
-		if _, err := s.ResumeAgent(context.WithoutCancel(ctx), sess.ID); err != nil && s.logger != nil {
+	go s.wakeMovedOrchestrator(context.WithoutCancel(ctx), project, sess)
+}
+
+// wakeMovedOrchestrator greets once a sleeping agent, as after an app restart, is awake, whoever wakes it: the
+// daemon's own relaunch does not greet, while the user's resume does.
+func (s *Service) wakeMovedOrchestrator(ctx context.Context, project domain.ProjectRecord, sess domain.Session) {
+	bg, cancel := context.WithTimeout(ctx, orchestratorGreetingBudget)
+	defer cancel()
+	_, err := s.manager.ResumeAgentWithMode(bg, sess.ID)
+	for errors.Is(err, sessionmanager.ErrResumeInProgress) || errors.Is(err, sessionmanager.ErrAgentNotExited) && s.userResumes.Load() > 0 {
+		select {
+		case <-bg.Done():
+			err = bg.Err()
+		case <-time.After(orchestratorGreetingRetry):
+			if !errors.Is(err, sessionmanager.ErrAgentNotExited) {
+				_, err = s.manager.ResumeAgentWithMode(bg, sess.ID)
+			}
+		}
+	}
+	if err != nil && !errors.Is(err, sessionmanager.ErrAgentNotExited) {
+		if s.logger != nil {
 			s.logger.Warn("session: wake moved orchestrator", "projectID", project.ID, "sessionID", sess.ID, "error", err)
 		}
-	}()
+		return
+	}
+	if greeted, _ := s.greetedInV2.Load(project.ID); greeted != true {
+		s.greetOrchestrator(ctx, project, sess, false)
+	}
 }
 
 // GreetSetUpOrchestrator greets once the user answered or skipped the

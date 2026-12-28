@@ -720,3 +720,73 @@ func TestMoveToV2GreetsOnce(t *testing.T) {
 		t.Fatalf("resumed = %v, want the switch to wake it once", c.resumed)
 	}
 }
+
+type racedResumeCommander struct {
+	*greetingCommander
+	resume func(context.Context) (sessionmanager.RestoreResult, error)
+}
+
+func (c *racedResumeCommander) ResumeAgentWithMode(ctx context.Context, _ domain.SessionID) (sessionmanager.RestoreResult, error) {
+	return c.resume(ctx)
+}
+
+// Something else waking the sleeping agent first, such as the daemon's own relaunch, neither loses the greeting nor doubles it.
+func TestMoveToV2GreetsOnceWhenAnotherWakeWins(t *testing.T) {
+	for _, winner := range []string{"daemon", "user"} {
+		t.Run(winner, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{Name: "Ops", SetUp: true}}}
+			rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+			rec.Activity.State = domain.ActivityExited
+			st.sessions["mer-1"] = rec
+			store := &orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}
+			type userResume struct{}
+			started, finish, refused := make(chan struct{}), make(chan struct{}), make(chan error)
+			c := &racedResumeCommander{&greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)},
+				func(ctx context.Context) (sessionmanager.RestoreResult, error) {
+					if ctx.Value(userResume{}) != nil {
+						close(started)
+						<-finish
+						return sessionmanager.RestoreResult{Session: rec}, nil
+					}
+					return sessionmanager.RestoreResult{}, <-refused
+				}}
+			svc := &Service{manager: c, store: store}
+			svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+			if winner == "user" {
+				go func() { _, _ = svc.ResumeAgent(context.WithValue(context.Background(), userResume{}, true), "mer-1") }()
+				<-started
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			if got, err := svc.EnsureChatOrchestrator(ctx, "mer"); err != nil || got.State != EnsureChatReady {
+				t.Fatalf("EnsureChatOrchestrator = %+v, %v; want ready", got, err)
+			}
+			cancel()
+			for _, err := range []error{sessionmanager.ErrResumeInProgress, sessionmanager.ErrAgentNotExited} {
+				select {
+				case refused <- err:
+				case <-time.After(5 * time.Second):
+					t.Fatal("gave up on waking it while another wake ran")
+				}
+			}
+			if winner == "user" {
+				select {
+				case <-c.notes:
+					t.Fatal("greeted beside the user's own resume")
+				case <-time.After(50 * time.Millisecond):
+				}
+				close(finish)
+			}
+			select {
+			case <-c.notes:
+			case <-time.After(5 * time.Second):
+				t.Fatal("no greeting")
+			}
+			select {
+			case <-c.notes:
+				t.Fatal("greeted twice")
+			case <-time.After(2 * orchestratorGreetingRetry):
+			}
+		})
+	}
+}

@@ -245,6 +245,8 @@ type Service struct {
 	orchestratorMode func(context.Context) domain.OrchestratorMode
 	// greetedInV2 holds the projects greeted since V2 was last turned on, so a move to V2 greets once.
 	greetedInV2 sync.Map
+	// userResumes counts the user's resumes under way: each greets once it succeeds.
+	userResumes atomic.Int32
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness
 	// standaloneAgent is the Settings default agent for a session without a
@@ -1557,6 +1559,8 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 // session or recreating its workspace. It is the user's resume: an
 // orchestrator coming back this way tells the user what it does.
 func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
+	s.userResumes.Add(1)
+	defer s.userResumes.Add(-1)
 	out, err := s.ResumeAgentQuietly(ctx, id)
 	if err == nil {
 		s.greetReturningOrchestrator(ctx, out.Session)
