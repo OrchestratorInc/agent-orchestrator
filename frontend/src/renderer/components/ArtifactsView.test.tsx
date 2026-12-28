@@ -1945,7 +1945,7 @@ describe("ArtifactsView", () => {
 		await user.click(within(artifactList()).getByRole("button", { name: /^page\.html/ }));
 		const frame = screen.getByRole("dialog", { name: "page.html" }).querySelector("iframe");
 		expect(frame).toHaveAttribute("src", html.artifactFiles![0].inlineUrl);
-		expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
+		expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-same-origin");
 		expect(mocks.navigate).not.toHaveBeenCalled();
 	});
 
