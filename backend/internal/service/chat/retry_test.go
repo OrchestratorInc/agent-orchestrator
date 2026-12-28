@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -201,6 +202,26 @@ func TestRetryTurnDispatchesFailedPromptAsNewTurn(t *testing.T) {
 		if message.TurnID == retried.ID {
 			t.Fatalf("rolled-back retry message remained visible: %+v", message)
 		}
+	}
+}
+
+func TestRetryOfASlackMessagePromisesNoReplyThere(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "ship it", ClientMessageID: "slack-message:b1:D1:1.0:1.0", Origin: domain.MessageOriginHuman, AuthoredByUser: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateFailed, Err: errors.New("lost")})
+	failedTurnSnapshot(t, h, turn.ID)
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	sent := h.conv.sentMessages()
+	if len(sent) != 2 || !strings.Contains(sent[0].Text, "posted there") || strings.Contains(sent[1].Text, "posted there") || !strings.Contains(sent[1].Text, "a Slack direct message.") {
+		t.Fatalf("sent %+v", sent)
 	}
 }
 

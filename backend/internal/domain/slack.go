@@ -32,9 +32,25 @@ func SlackMessageNote(clientMessageID string) string {
 	if !ok {
 		return ""
 	}
-	place := "a Slack direct message"
+	place := slackDirectMessage
 	if parts := strings.Split(key, ":"); len(parts) > 1 && !strings.HasPrefix(parts[1], "D") {
-		place = "a Slack channel"
+		place = slackChannel
 	}
-	return "The user sent this message to you in " + place + ". Your reply to it is posted there."
+	return slackSentNote + place + slackReplyPosted
+}
+
+const (
+	slackDirectMessage = "a Slack direct message"
+	slackChannel       = "a Slack channel"
+	slackSentNote      = "The user sent this message to you in "
+	slackReplyPosted   = ". Your reply to it is posted there."
+)
+
+// WithoutSlackReply is the text of a message sent again, whose reply no longer
+// goes to Slack: its note from SlackMessageNote says only where it came from.
+func WithoutSlackReply(text string) string {
+	for _, place := range []string{slackDirectMessage, slackChannel} {
+		text = strings.Replace(text, slackSentNote+place+slackReplyPosted, slackSentNote+place+".", 1)
+	}
+	return text
 }

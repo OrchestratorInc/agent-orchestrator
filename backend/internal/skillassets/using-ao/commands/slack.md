@@ -43,7 +43,10 @@ don't send to another place instead.
 | `SLACK_NO_BOT` | The user has not added a Slack bot for this orchestrator |
 | `SLACK_NOT_IN_CHANNEL` | They have to invite the bot to that channel in Slack |
 | `SLACK_CHANNEL_NOT_ALLOWED` | The bot's settings leave that channel out |
+| `SLACK_NOT_ALLOWED` | Someone who asked may not use this bot |
+| `SLACK_OWNER_DM_ONLY` | `me` is the bot owner's direct messages, and someone else asked |
 | `SLACK_COMPUTER_NOT_LINKED` | This computer is not linked to their account |
+| `SLACK_NOT_SENT` | It failed before reaching Slack. You may try again |
 | `SLACK_UNCONFIRMED` | It may be there already. Ask the user to look before sending again |
 
 ## Examples
