@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { accountLetters, type AccountColor } from "../../../lib/account-identity";
 import { AccountBadge } from "../../AccountBadge";
 import { ConfirmDialog } from "../../ConfirmDialog";
+import { LiveStatus } from "../../LiveStatus";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
@@ -106,10 +107,12 @@ export function HarnessAccounts({ harness, cloud = false, rows, badges, actions,
 	const { busy, isPending, error, notice, clear, run } = operation;
 	const refreshing = isPending("refresh");
 	const disabled = busy || (cloud && loginOpen);
+	const loadingLabel = loading ? t("settings.agentAccounts.loading") : "";
 	const refreshLabel = t(cloud ? "usage.refresh" : "settings.agentAccounts.refresh");
 	const under = (id?: string) => panels.filter((item) => item.id === id).map((item) => item.node);
 	const number = new Intl.NumberFormat(i18n.language, { notation: "compact", maximumFractionDigits: 1 });
 	return <>
+		{loadingLabel && !refreshing && !notice ? <LiveStatus text={loadingLabel} /> : null}
 		<HarnessDetailGroup title={t("settings.codexAccounts.title")} action={<div className="flex items-center gap-1">
 			<Tooltip><TooltipTrigger asChild><Button loading={refreshing} type="button" size="icon-sm" variant="ghost" aria-label={refreshLabel} disabled={disabled} onClick={() => void run("refresh", refresh)}><RefreshCw aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{refreshLabel}</TooltipContent></Tooltip>
 			{onAdd ? <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} aria-expanded={adding} data-terminal-focus-handoff="true" disabled={disabled || loginOpen || addBlocked} onClick={() => { clear(); onAdd(); }}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip> : null}
@@ -117,7 +120,7 @@ export function HarnessAccounts({ harness, cloud = false, rows, badges, actions,
 			<div aria-live="polite" aria-atomic="true" role={notice || refreshing ? "status" : undefined} className={notice || refreshing ? "px-3 py-2 text-xs text-muted-foreground" : "sr-only"}>{refreshing ? t("settings.codexPlugins.refreshing") : notice}</div>
 			{children}
 			{readError ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{readError.message}</p> : null}
-			{loading ? <p className="px-3 py-2.5 text-xs text-muted-foreground">{t("settings.agentAccounts.loading")}</p> : null}
+			{loadingLabel ? <p aria-hidden="true" className="px-3 py-2.5 text-xs text-muted-foreground">{loadingLabel}</p> : null}
 			{[...under(), ...rows.flatMap((row) => {
 				const { account, label, badge, signIn, tokens } = row;
 				const { id } = account;

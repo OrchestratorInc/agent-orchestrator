@@ -62,6 +62,29 @@ describe("CloudAgentAccountsPanel", () => {
 		] });
 	});
 
+	it("announces initial Cloud account loading once and stays quiet on background reads", async () => {
+		const initial = Promise.withResolvers<unknown>();
+		const poll = Promise.withResolvers<unknown>();
+		cloud.listAgentAccounts.mockReturnValueOnce(initial.promise).mockReturnValueOnce(poll.promise);
+		const client = renderPanel();
+		const status = screen.getByRole("status");
+		expect(status).toHaveTextContent("Loading accounts…");
+		expect(status).toHaveAttribute("aria-live", "polite");
+		expect(screen.getAllByText("Loading accounts…").filter((node) => !node.closest('[aria-hidden="true"]'))).toEqual([status]);
+
+		const result = { agentAccounts: [account({ email: "work@example.test" })] };
+		initial.resolve(result);
+		await screen.findByText("work@example.test");
+		expect(screen.queryByRole("status")).toBeNull();
+		const background = client.refetchQueries();
+		await waitFor(() => expect(cloud.listAgentAccounts).toHaveBeenCalledTimes(2));
+		expect(screen.queryByRole("status")).toBeNull();
+		expect(screen.queryByText("Loading accounts…")).toBeNull();
+		poll.resolve(result);
+		await background;
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
 	it("heads the card Accounts, with refresh and add, and offers signing in again only where it applies", async () => {
 		const user = userEvent.setup();
 		renderPanel();

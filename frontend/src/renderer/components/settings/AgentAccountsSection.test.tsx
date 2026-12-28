@@ -322,6 +322,37 @@ it("shows an API-key CLI login as logged in without a subscription and keeps its
 	expect(cliLogin.onLogout).toHaveBeenCalledTimes(1);
 });
 
+it.each([undefined, "remote"])("announces initial account loading once and stays quiet on background reads (host %s)", async (hostId) => {
+	const initial = Promise.withResolvers<unknown>();
+	const poll = Promise.withResolvers<unknown>();
+	const list = vi.fn().mockReturnValueOnce(initial.promise).mockReturnValueOnce(poll.promise);
+	const get = hostId ? vi.fn() : getMock;
+	get.mockImplementation((path: string) => path.endsWith("usage") ? Promise.resolve({ data: { usage: [] } }) : list());
+	const original = hostClients.clientForSessionHost;
+	const host = vi.spyOn(hostClients, "clientForSessionHost").mockImplementation((id) => id === "remote" ? { ...original(), GET: get } : original(id));
+	try {
+		const client = new QueryClient();
+		render(<QueryClientProvider client={client}><TooltipProvider><AgentAccountsPanel provider="claude" hostId={hostId} /></TooltipProvider></QueryClientProvider>);
+		const status = screen.getByRole("status");
+		expect(status).toHaveTextContent("Loading accounts…");
+		expect(status).toHaveAttribute("aria-live", "polite");
+		expect(screen.getAllByText("Loading accounts…").filter((node) => !node.closest('[aria-hidden="true"]'))).toEqual([status]);
+
+		initial.resolve({ data: { accounts: [device] } });
+		await screen.findByText(device.email);
+		expect(screen.queryByRole("status")).toBeNull();
+		const background = client.refetchQueries();
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		expect(screen.queryByRole("status")).toBeNull();
+		expect(screen.queryByText("Loading accounts…")).toBeNull();
+		poll.resolve({ data: { accounts: [device] } });
+		await background;
+		expect(screen.queryByRole("status")).toBeNull();
+	} finally {
+		host.mockRestore();
+	}
+});
+
 it("keeps a late remote refresh and an open edit dialog off the Local row with the same id", async () => {
 	const late = Promise.withResolvers<unknown>();
 	const get = vi.fn().mockImplementation((path: string, options: { params: { query: { refresh?: boolean } } }) => {
