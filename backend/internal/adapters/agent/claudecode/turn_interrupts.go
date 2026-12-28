@@ -131,6 +131,10 @@ func IsInterruptMarker(content json.RawMessage) bool {
 	return false
 }
 
+// TypedPrompt shows a slash command as typed and drops its local output.
 func TypedPrompt(text string) (string, bool) { return nativehistory.TypedPrompt(text) }
 
+// IsLocalCommandMetadata reports text that replay skips because it holds
+// only local command markers. Like the adapter, a marker ends at the nearest
+// closing tag of the same name, and an unclosed one is kept as prose.
 func IsLocalCommandMetadata(text string) bool { return nativehistory.IsLocalCommandMetadata(text) }

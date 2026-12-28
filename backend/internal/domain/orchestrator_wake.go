@@ -126,6 +126,9 @@ type OrchestratorMessage struct {
 	TurnID string `json:"-"`
 }
 
+// SplitTell keeps the first two sentences, up to MaxTellCharacters, as the tell and returns the rest as detail.
+// Headings and list items the message opens with go to the detail. A Markdown link counts as its text and is
+// never cut, so it still draws as a link.
 func SplitTell(message string) (string, string) {
 	return orchestratorv2.SplitTell(message)
 }

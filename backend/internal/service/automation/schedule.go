@@ -7,8 +7,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/automationschedule"
 )
 
+// ScheduleInput is the user-facing schedule choice. Exactly one source is set.
+// AnchorTimezone is set only when RRule is a persisted rule being moved to a
+// new Timezone, and names the zone its DTSTART anchor was stored in.
 type ScheduleInput = automationschedule.Input
 
+// Schedule is the canonical durable rule and its first future occurrence.
 type Schedule = automationschedule.Schedule
 
 func CanonicalizeSchedule(input ScheduleInput, now time.Time) (Schedule, error) {

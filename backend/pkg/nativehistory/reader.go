@@ -8,11 +8,13 @@ import (
 	"time"
 )
 
+// Message is one visible user or assistant message.
 type Message struct {
 	Role, Text string
 	At         time.Time
 }
 
+// Result contains visible messages and native transcript metadata.
 type Result struct {
 	Messages                         []Message
 	CWD, Title                       string
@@ -20,11 +22,13 @@ type Result struct {
 	Shortened, Prompted, SawMetadata bool
 }
 
+// Metadata identifies a native conversation before message admission.
 type Metadata struct {
 	ID       string
 	Subagent bool
 }
 
+// Options supplies admission checks and text retention limits.
 type Options struct {
 	NativeID                     string
 	Now                          time.Time
@@ -35,6 +39,7 @@ type Options struct {
 
 var codexContextPrefixes = []string{"# AGENTS.md instructions", "<environment_context", "<user_instructions", "<INSTRUCTIONS>", "<external_codex_apps_open_page", "<recommended_plugins", "<skill>", "<codex_internal_context", "<turn_aborted"}
 
+// TextBlock is one typed native content block.
 type TextBlock struct{ Type, Text string }
 
 // contentText decodes message content straight to its visible text, so large
@@ -83,6 +88,7 @@ type record struct {
 	} `json:"payload"`
 }
 
+// VisibleText decodes visible text from native JSON content.
 func VisibleText(content json.RawMessage) string {
 	var text string
 	if json.Unmarshal(content, &text) == nil {
@@ -95,6 +101,7 @@ func VisibleText(content json.RawMessage) string {
 	return BlockText(blocks)
 }
 
+// BlockText joins visible text blocks.
 func BlockText(blocks []TextBlock) string {
 	var parts []string
 	for _, b := range blocks {
@@ -133,6 +140,7 @@ type claudeNode struct {
 	hidden, omitted, dropped                              bool
 }
 
+// Read decodes a native JSONL source into visible conversation records.
 func Read(ctx context.Context, harness string, source func(func([]byte) error) error, options Options) (Result, error) {
 	t := Result{}
 	var (

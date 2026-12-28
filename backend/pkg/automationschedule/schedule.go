@@ -299,11 +299,13 @@ func LatestOccurrence(rruleText, timezone string, at time.Time) (time.Time, erro
 	return latest.UTC(), nil
 }
 
+// Options selects spacing checks and an occurrence scan bound.
 type Options struct {
 	MinimumInterval time.Duration
 	ScanLimit       int
 }
 
+// Error identifies a schedule validation or lookup failure.
 type Error struct {
 	Code  string
 	Value string
@@ -311,6 +313,7 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Err.Error() }
+
 func (e *Error) Unwrap() error { return e.Err }
 
 func coded(code string, err error) error { return &Error{Code: code, Err: err} }
@@ -330,6 +333,7 @@ func walk(rule *rrule.RRule, at time.Time, limit int) (latest, next time.Time, a
 	return latest, time.Time{}, nil, coded("scan", fmt.Errorf("recurrence search exceeded its iteration budget"))
 }
 
+// Around finds the latest due and next future occurrence within a positive ScanLimit.
 func Around(rruleText, timezone string, at time.Time, options Options) (time.Time, time.Time, error) {
 	loc, err := time.LoadLocation(timezone)
 	if err != nil {

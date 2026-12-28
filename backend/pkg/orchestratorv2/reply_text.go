@@ -90,6 +90,7 @@ func introducedList(before []string, last string) string {
 	return ""
 }
 
+// MaxTellCharacters sets the ordinary opening-reply text limit.
 const MaxTellCharacters = 240
 
 // listOrHeading matches the marker that opens a Markdown heading or list line.
