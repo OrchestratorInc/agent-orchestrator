@@ -21,6 +21,7 @@ import { Pressable } from "./ui/pressable";
 
 const MAX_FOLDER_NAME_LENGTH = 80;
 const FOLDER_TOGGLE_REPEAT_MS = 800;
+const FOLDER_DOUBLE_CLICK_SLOP_PX = 6;
 
 /** Marks the row a dragged session would land in. */
 export function DropOutline() {
@@ -220,7 +221,7 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 	const setFolderCollapsed = useSidebarViewStore((state) => state.setFolderCollapsed);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const refocusRef = useRef(false);
-	const lastToggleRef = useRef<{ at: number; collapsedBefore: boolean; nameClickAfterPause: boolean } | null>(null);
+	const lastToggleRef = useRef<{ at: number; x: number; y: number; collapsedBefore: boolean; nameClickAfterPause: boolean } | null>(null);
 	useEffect(() => {
 		if (editing || !refocusRef.current) return;
 		refocusRef.current = false;
@@ -281,7 +282,8 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 						onClick={(event) => {
 							const onName = event.target instanceof Element && event.target.closest("[data-folder-name]") !== null;
 							const last = lastToggleRef.current;
-							if (event.detail === 2 && onName && last?.nameClickAfterPause) {
+							const sameSpot = last !== null && Math.abs(event.clientX - last.x) <= FOLDER_DOUBLE_CLICK_SLOP_PX && Math.abs(event.clientY - last.y) <= FOLDER_DOUBLE_CLICK_SLOP_PX;
+							if (event.detail === 2 && sameSpot && last?.nameClickAfterPause) {
 								lastToggleRef.current = null;
 								setFolderCollapsed(folder.id, last.collapsedBefore);
 								beginRename();
@@ -290,6 +292,8 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 							const at = event.timeStamp;
 							lastToggleRef.current = {
 								at,
+								x: event.clientX,
+								y: event.clientY,
 								collapsedBefore: folder.collapsed,
 								nameClickAfterPause: event.detail === 1 && onName && (!last || at - last.at > FOLDER_TOGGLE_REPEAT_MS),
 							};
