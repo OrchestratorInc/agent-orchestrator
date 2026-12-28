@@ -230,6 +230,7 @@ vi.mock("../lib/bridge", () => ({
 	},
 }));
 
+vi.mock("../hooks/useSessionFolders", async (original) => ({ ...(await original<typeof import("../hooks/useSessionFolders")>()), useFoldersPending: () => false }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => {
 		useShellMockState();

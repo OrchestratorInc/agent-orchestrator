@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
+import type { SavedFolders } from "../hooks/useSessionFolders";
 import { CLOUD_PROJECT_KIND, isOrchestratorSession, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { sessionUiKey } from "./hosts";
 import { isArchivedSession } from "./standalone-archive";
@@ -7,7 +8,7 @@ import { isArchivedSession } from "./standalone-archive";
 /** Whether a sidebar source has answered: "failed" keeps its saved rows, marked as such. */
 export type SourceState = "pending" | "failed" | "ready";
 export type SavedHost = Pick<RemoteHost, "hostId" | "label" | "url">;
-export type SidebarSnapshot = { workspaces: WorkspaceSummary[]; remoteWorkspaces: WorkspaceSummary[]; hosts: SavedHost[] };
+export type SidebarSnapshot = { workspaces: WorkspaceSummary[]; remoteWorkspaces: WorkspaceSummary[]; hosts: SavedHost[]; folders?: SavedFolders };
 export type SidebarLists = Pick<SidebarSnapshot, "workspaces" | "remoteWorkspaces">;
 /** "unread": this computer's list, which the Cloud projects are added to, could not be read; "unreachable": another source's. */
 export type SavedRowState = "pending" | "unread" | "unreachable" | "gone";
@@ -39,7 +40,9 @@ export function readSidebarSnapshot(scope: string): SidebarSnapshot | undefined 
 		if (!lists.every(Array.isArray) || !saved.hosts.every((host) => typeof host?.hostId === "string")) return undefined;
 		if (![...saved.workspaces, ...saved.remoteWorkspaces].every((workspace) =>
 			typeof workspace?.id === "string" && Array.isArray(workspace.sessions) && workspace.sessions.every((session) => typeof session?.id === "string"))) return undefined;
-		return { workspaces: saved.workspaces, remoteWorkspaces: saved.remoteWorkspaces, hosts: saved.hosts };
+		if (!Object.values(saved.folders ?? {}).every((hosted) => Object.values(hosted).every((listed) => listed.every((folder) =>
+			typeof folder.id === "string" && typeof folder.name === "string" && Array.isArray(folder.sessionKeys))))) return undefined;
+		return { workspaces: saved.workspaces, remoteWorkspaces: saved.remoteWorkspaces, hosts: saved.hosts, folders: saved.folders };
 	} catch {
 		return undefined;
 	}
@@ -74,6 +77,7 @@ export function writeSidebarSnapshot(scope: string, snapshot: SidebarSnapshot): 
 			workspaces: trimmed(snapshot.workspaces),
 			remoteWorkspaces: trimmed(snapshot.remoteWorkspaces),
 			hosts: snapshot.hosts,
+			folders: snapshot.folders,
 		}));
 	} catch {
 		// A list that does not fit is not saved: the next start waits for its sources instead.

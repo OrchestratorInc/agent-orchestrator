@@ -8,6 +8,7 @@ import { useOptimisticRenamesVersion } from "./optimistic-renames";
 import { applyOptimisticSessionKills, optimisticSessionKillsVersion, subscribeOptimisticSessionKills } from "./optimistic-session-kills";
 import { applyOptimisticSessionTitles } from "./optimistic-session-titles";
 import type { RemoteHost } from "./useRemoteHosts";
+import { foldersToSave, showSavedFolders, useFoldersPending } from "./useSessionFolders";
 import { useSettings } from "./useSettings";
 import type { CloudSources } from "./useWorkspaceQuery";
 
@@ -15,6 +16,7 @@ import type { CloudSources } from "./useWorkspaceQuery";
 export const SIDEBAR_WAIT_MS = 3_000;
 const SAVE_DELAY_MS = 1_000;
 const NO_WORKSPACES: WorkspaceSummary[] = [];
+const NO_HOST_IDS: readonly string[] = [];
 
 /** A source whose rows are missing or saved ones: still being read, or not answering. */
 export type SidebarSourceNotice = { hostId?: string; label?: string; error?: unknown; state: "pending" | "failed" };
@@ -61,7 +63,11 @@ export function useSidebarLists(input: SidebarInput) {
 	// The daemon says which environment it uses; until it does, this account's saved list shows.
 	const guessedScope = useMemo(() => (status === "authenticated" ? savedSidebarScope(userId) : undefined), [status, userId]);
 	const scope = readScope ?? guessedScope;
-	const saved = useMemo(() => (scope === undefined ? undefined : readSidebarSnapshot(scope)), [scope]);
+	const saved = useMemo(() => {
+		const snapshot = scope === undefined ? undefined : readSidebarSnapshot(scope);
+		if (snapshot?.folders) showSavedFolders(snapshot.folders);
+		return snapshot;
+	}, [scope]);
 
 	const lastUserId = useRef(userId);
 	const switchedAccount = useRef(false);
@@ -114,7 +120,8 @@ export function useSidebarLists(input: SidebarInput) {
 	}, [readScope]);
 	const cloudHeld = cloudWaitedScope !== scope && (states.get("cloud") === "pending" || states.get("shared") === "pending");
 	const settingsRead = usesPreviewWorkspaceData || settings !== undefined || settingsError !== undefined;
-	const allAnswered = settingsRead && remoteHostsSettled && [...states.values()].every((state) => state !== "pending");
+	const foldersPending = useFoldersPending(remoteLoadedProjectHostIds ?? NO_HOST_IDS);
+	const allAnswered = settingsRead && remoteHostsSettled && !foldersPending && [...states.values()].every((state) => state !== "pending");
 	const released = useRef(false);
 	const firstLocal = useRef<string | undefined>(undefined);
 	const shape = useMemo(() => (localReady && !released.current ? localShape(live.workspaces) : undefined), [live.workspaces, localReady]);
@@ -156,7 +163,7 @@ export function useSidebarLists(input: SidebarInput) {
 
 	const latest = useRef<(() => void) | undefined>(undefined);
 	latest.current = readScope !== undefined && shown && settingsRead && !otherAccount && !cloudHeld
-		? () => writeSidebarSnapshot(readScope, { ...lists, hosts: hosts.map(({ hostId, label, url }) => ({ hostId, label, url })) })
+		? () => writeSidebarSnapshot(readScope, { ...lists, hosts: hosts.map(({ hostId, label, url }) => ({ hostId, label, url })), folders: foldersToSave(hosts.map((host) => host.hostId)) })
 		: undefined;
 	useEffect(() => {
 		if (readScope !== undefined) keepOnlySidebarSnapshot(readScope);

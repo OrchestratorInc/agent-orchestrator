@@ -1,8 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { queryClient } from "../lib/query-client";
 import { publishSavedRows, useSavedRowState } from "../lib/sidebar-snapshot";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { RemoteHost } from "./useRemoteHosts";
+import { sessionFoldersQueryKey } from "./useSessionFolders";
 import { SIDEBAR_WAIT_MS, useSidebarLists } from "./useSidebarLists";
 
 const account = vi.hoisted(() => ({ status: "authenticated", userId: "user-1" }));
@@ -62,8 +64,12 @@ beforeEach(() => {
 	localStorage.clear();
 	Object.assign(account, { status: "authenticated", userId: "user-1" });
 	daemon.settings = { cloudControlPlaneUrl: "https://cloud.test" };
+	for (const hostId of [undefined, "mini"]) queryClient.setQueryData(sessionFoldersQueryKey(hostId), {});
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+	queryClient.clear();
+	vi.useRealTimers();
+});
 
 describe("useSidebarLists", () => {
 	it("goes from loading to the full list in one step when nothing is saved", () => {
@@ -133,11 +139,33 @@ describe("useSidebarLists", () => {
 		expect(stored()).not.toContain("growth");
 	});
 
+	it("waits for the folders with the first list, and shows the saved ones at once on the next start", () => {
+		const mini = sessionFoldersQueryKey("mini");
+		const folders = { infra: [{ id: "f1", name: "Later", sessionKeys: ["infra-1"] }] };
+		queryClient.removeQueries({ queryKey: mini });
+		const first = open(everything);
+		expect(first.result.current.loading).toBe(true);
+		act(() => {
+			queryClient.setQueryData(mini, folders);
+			queryClient.setQueryData(sessionFoldersQueryKey("another-accounts-host"), folders);
+			vi.advanceTimersByTime(0);
+		});
+		expect(first.result.current.loading).toBe(false);
+		act(() => { vi.advanceTimersByTime(SIDEBAR_WAIT_MS); });
+		first.unmount();
+		expect(stored()).toContain("Later");
+		expect(stored()).not.toContain("another-accounts-host");
+
+		queryClient.clear();
+		open(nothing);
+		expect(queryClient.getQueryData(mini)).toEqual(folders);
+	});
+
 	it("starts without a saved list that is damaged", () => {
 		savedBy(everything);
 		const key = localStorage.key(0) ?? "";
 		const good = JSON.parse(localStorage.getItem(key) ?? "{}");
-		for (const damage of [{ hosts: [null] }, { workspaces: [null] }, { workspaces: [{ id: "web", sessions: [null] }] }]) {
+		for (const damage of [{ hosts: [null] }, { workspaces: [null] }, { workspaces: [{ id: "web", sessions: [null] }] }, { folders: { local: { web: [null] } } }]) {
 			localStorage.setItem(key, JSON.stringify({ ...good, ...damage }));
 			const { result, unmount } = open(nothing);
 			expect(result.current.loading).toBe(true);

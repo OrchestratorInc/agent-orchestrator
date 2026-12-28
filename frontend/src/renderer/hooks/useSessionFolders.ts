@@ -5,6 +5,7 @@ import { apiErrorMessage, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST, sessionUiKey, type HostId } from "../lib/hosts";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
+import { queryClient as appQueryClient } from "../lib/query-client";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
@@ -84,6 +85,32 @@ export function useListedFolders(projects: readonly WorkspaceSummary[]): Readonl
 	const hosts = [...new Set(projects.filter((project) => folderScope(project)).map((project) => project.hostId))];
 	const folders = useQueries({ queries: hosts.map(hostFoldersQuery), combine: mergeHosts });
 	return useMemo(() => Object.fromEntries(Object.entries(folders).map(([key, listed]) => [key, withCollapsed(listed, collapsed)])), [collapsed, folders]);
+}
+
+/** Folders as last read, by computer, kept with the saved sidebar. */
+export type SavedFolders = Record<HostId, NonNullable<HostFolders>>;
+
+/** This computer's folders and those of the computers named, never another account's. */
+export function foldersToSave(hostIds: readonly HostId[]): SavedFolders {
+	return Object.fromEntries([LOCAL_HOST, ...hostIds].flatMap((hostId) => {
+		const hosted = appQueryClient.getQueryData<HostFolders>(sessionFoldersQueryKey(hostId));
+		return hosted ? [[hostId, hosted]] : [];
+	}));
+}
+
+/** Shows the saved folders until each computer's are read. */
+export function showSavedFolders(saved: SavedFolders): void {
+	for (const [hostId, hosted] of Object.entries(saved)) {
+		appQueryClient.setQueryData<HostFolders>(sessionFoldersQueryKey(hostId), (now) => (now === undefined ? hosted : now), { updatedAt: 0 });
+	}
+}
+
+/** Whether the folders of this computer or one of these are still being read. */
+export function useFoldersPending(hostIds: readonly HostId[]): boolean {
+	return useQueries({
+		queries: [undefined, ...hostIds].map(hostFoldersQuery),
+		combine: (results) => results.some((result) => result.isLoading),
+	}, appQueryClient);
 }
 
 /** The daemon's id of a session row in this scope. */
