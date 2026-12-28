@@ -1,7 +1,8 @@
 import { cloudCpFetch } from "./cloud-cp/renderer-client";
 
+export const CLOUD_ACCESS_LEVELS = ["off", "start", "full"] as const;
+export type CloudAccessLevel = (typeof CLOUD_ACCESS_LEVELS)[number];
 // The desktop proxy strips host tokens from these responses; they stay in the main process.
-export type CloudAccessLevel = "off" | "start" | "full";
 export type AccountRemoteHost = { hostId: string; label: string; url: string; cloudAccess?: CloudAccessLevel };
 
 /** AO Cloud refused a host sync, with the HTTP status it answered. */

@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
+import { connectHost, disconnectHost } from "../../lib/host-clients";
 import { useUiStore } from "../../stores/ui-store";
 import { useHostUpdateStore } from "../../hooks/useHostUpdates";
 
@@ -516,4 +518,66 @@ it("names the newer release this computer has downloaded as a self-hosted host's
 	expect(remotes.checkHostUpdate).not.toHaveBeenCalled();
 	localUpdate.status = { state: "idle" };
 	useHostUpdateStore.setState({ byUrl: {} });
+});
+
+const LINUX = { hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" };
+const MAC = { hostId: "studio", label: "Studio Mac", url: "http://studio:3011", base: "http://127.0.0.1:4001" };
+
+/** Two connected machines on the account, with AO Cloud and their health checks faked at the network edge. */
+async function withCloudHosts(levels: Record<string, string>, run: (cloud: { puts: string[]; refuse: boolean }) => Promise<void>) {
+	const cloud = { puts: [] as string[], refuse: false };
+	const bridge = (window as unknown as { ao: { cloudCp: { request: unknown } } }).ao.cloudCp;
+	const originalRequest = bridge.request;
+	bridge.request = async ({ path, method, body }: { path: string; method: string; body?: string }) => {
+		if (method === "GET") return { status: 200, headers: {}, body: JSON.stringify({ hosts: Object.entries(levels).map(([hostId, cloudAccess]) => ({ hostId, label: hostId, url: "", cloudAccess })) }) };
+		cloud.puts.push(`${path} ${body}`);
+		if (cloud.refuse) return { status: 503, headers: {}, body: "" };
+		levels[/hosts\/([^/]+)\/cloud-sessions$/.exec(path)![1]!] = (JSON.parse(body!) as { level: string }).level;
+		return { status: 204, headers: {}, body: "" };
+	};
+	const health = vi.spyOn(window, "fetch").mockImplementation(async (input) => Response.json({ platform: String(input) === `${LINUX.base}/healthz` ? "linux" : "darwin" }));
+	account.cloud = "https://cp.example.test";
+	saved.entries = [LINUX, MAC, { hostId: "loose", label: "Loose", url: "http://loose:3001" }];
+	for (const host of [LINUX, MAC]) {
+		remotes.connect.mockResolvedValueOnce(host);
+		await connectHost(host.url);
+	}
+	try {
+		renderSettings();
+		await run(cloud);
+	} finally {
+		await disconnectHost(LINUX.hostId);
+		await disconnectHost(MAC.hostId);
+		health.mockRestore();
+		bridge.request = originalRequest;
+	}
+}
+
+it("sets what Cloud agents may do on the picked host only, and offers Start sessions only on a Mac", async () => {
+	await withCloudHosts({ "box-a": "off", studio: "start" }, async (cloud) => {
+		await userEvent.click(await screen.findByRole("button", { name: "Cloud agents: Off, Box A" }));
+		const start = await screen.findByRole("menuitemradio", { name: /^Start sessions/ });
+		await waitFor(() => expect(start).toHaveAttribute("aria-disabled", "true"));
+		expect(screen.getByText("Works only on a Mac.")).toBeVisible();
+
+		await userEvent.click(screen.getByRole("menuitemradio", { name: /^Full access/ }));
+
+		expect(await screen.findByRole("button", { name: "Cloud agents: Full access, Box A" })).toBeVisible();
+		expect(cloud.puts).toEqual(['/api/cloud/v1/me/hosts/box-a/cloud-sessions {"level":"full"}']);
+		await userEvent.click(await screen.findByRole("button", { name: "Cloud agents: Start sessions, Studio Mac" }));
+		expect(await screen.findByRole("menuitemradio", { name: /^Start sessions/ })).not.toHaveAttribute("aria-disabled");
+		expect(screen.queryByRole("button", { name: /^Cloud agents: .*, Loose$/, hidden: true })).toBeNull();
+	});
+});
+
+it("says so and keeps the host's level when Cloud refuses the change", async () => {
+	await withCloudHosts({ "box-a": "full" }, async (cloud) => {
+		cloud.refuse = true;
+		await userEvent.click(await screen.findByRole("button", { name: "Cloud agents: Full access, Box A" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Off/ }));
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not change what Cloud agents can do on Box A.");
+		expect(screen.getByRole("button", { name: "Cloud agents: Full access, Box A" })).toBeEnabled();
+		expect(cloud.puts).toEqual(['/api/cloud/v1/me/hosts/box-a/cloud-sessions {"level":"off"}']);
+	});
 });

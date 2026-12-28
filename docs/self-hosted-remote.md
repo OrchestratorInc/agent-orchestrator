@@ -225,6 +225,7 @@ only if you want to replace that local credential with an account-scoped one.
 | --- | --- |
 | Not listed on the laptop | Open the AO window: the desktop looks for new machines only while it is visible. Sign in to the same AO account as the VM. On the VM, `ao remote` shows `Fixed address`. |
 | Listed but does not connect, after you paired it by hand | That desktop keeps the credential it paired with. If the VM revoked it or its password changed since, remove the host in **Settings → Remote hosts**; it comes back with the account's credential within 30 seconds. |
+| Cloud sessions cannot start work on it | Cloud agents are off on every machine until you turn them on. In **Settings → Remote hosts**, set the VM's **Cloud agents** menu to **Full access**; **Start sessions** works only on a Mac. With Full access a Cloud agent acts as the VM's user. The VM also needs exactly one project for the same repository, and the Cloud project must be shared with no one else. |
 | The sign-in link expired | Run `~/.local/bin/ao remote on` again. |
 | No sign-in link at the end of the install | You ran it without a terminal, pressed Ctrl-C, or used `--lan`. Run `~/.local/bin/ao remote on`; on a `--lan` machine it adds a Cloudflare tunnel next to the LAN listener. A release without `ao remote` or `ao remote-host link` needs an update, or nightly. |
 
