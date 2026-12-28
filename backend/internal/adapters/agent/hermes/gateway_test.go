@@ -25,7 +25,7 @@ func TestReplaceStaleGateway(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("another process's environment is not readable on Windows")
 	}
-	for _, name := range gatewayCredentialEnv {
+	for _, name := range append([]string{"CLAUDE_CONFIG_DIR", "CODEX_HOME"}, gatewayCredentialEnv...) {
 		t.Setenv(name, "")
 	}
 	const session = "AO_SESSION_ID=ao-1"
@@ -33,6 +33,7 @@ func TestReplaceStaleGateway(t *testing.T) {
 		name        string
 		gatewayEnv  []string
 		launchKey   string
+		account     string
 		dotenv      string
 		files       map[string]string
 		config      string
@@ -46,6 +47,9 @@ func TestReplaceStaleGateway(t *testing.T) {
 		{name: "gateway started by model discovery", gatewayEnv: []string{"AO_DATA_DIR=/data", "ANTHROPIC_API_KEY=old"}, launchKey: "new", wantStopped: true},
 		{name: "same key", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "old"},
 		{name: "busy gateway is not interrupted", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", stopRefused: true, wantErr: true},
+		{name: "idle gateway of another Claude account", gatewayEnv: []string{session, "CLAUDE_CONFIG_DIR=/a", "ANTHROPIC_API_KEY=old"}, launchKey: "new", account: "/b", wantStopped: true},
+		{name: "busy gateway of another Claude account", gatewayEnv: []string{session, "CLAUDE_CONFIG_DIR=/a", "ANTHROPIC_API_KEY=old"}, launchKey: "new", account: "/b", stopRefused: true},
+		{name: "busy gateway of another Claude account with a removed key", gatewayEnv: []string{session, "CLAUDE_CONFIG_DIR=/a", "FIREWORKS_API_KEY=old"}, account: "/b", stopRefused: true, wantErr: true},
 		{name: "gateway the user started", gatewayEnv: []string{"ANTHROPIC_API_KEY=old"}, launchKey: "new"},
 		{name: "key from Hermes's own .env", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, dotenv: "ANTHROPIC_API_KEY=old\n"},
 		{name: "changed key that Hermes's own .env refers to", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", dotenv: "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}\n", wantStopped: true},
@@ -98,7 +102,7 @@ func TestReplaceStaleGateway(t *testing.T) {
 			binary := filepath.Join(t.TempDir(), "hermes")
 			writeFile(t, binary, stop, 0o700)
 
-			err := ReplaceStaleGateway(t.Context(), binary, map[string]string{"HERMES_HOME": home, "ANTHROPIC_API_KEY": tt.launchKey})
+			err := ReplaceStaleGateway(t.Context(), binary, map[string]string{"HERMES_HOME": home, "ANTHROPIC_API_KEY": tt.launchKey, "CLAUDE_CONFIG_DIR": tt.account})
 			if (err != nil) != tt.wantErr || (err != nil && !strings.Contains(err.Error(), "exit status 1: turn still running")) {
 				t.Fatalf("err = %v, want error %v", err, tt.wantErr)
 			}
