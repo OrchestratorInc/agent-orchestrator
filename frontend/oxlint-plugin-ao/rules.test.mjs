@@ -107,6 +107,7 @@ describe("ao/require-concentric-row-action", () => {
 		{ size: "icon-xs", alwaysTokens: [] },
 		{ size: "icon-xs", alwaysTokens: ["shrink-0"] },
 		{ size: "icon-xs", alwaysTokens: ["hover:sidebar-icon-action"] },
+		{ size: ["icon-xs", "sm"], alwaysTokens: [] },
 		{ size: "none", alwaysTokens: ["size-5"] },
 		{ size: "none", alwaysTokens: ["size-6!"] },
 		{ size: "none", alwaysTokens: ["size-control-sm"] },
@@ -122,17 +123,23 @@ describe("ao/require-concentric-row-action", () => {
 	])("leaves valid sidebar button alone (%j)", ({ size, alwaysTokens }) => {
 		expect(checkRowActionClasses({ alwaysTokens, isSidebar: true, size })).toBeNull();
 	});
-	it("reports a Button inside a NavRowHighlight row without a concentric radius", () => {
-		expect(checkRowActionClasses({ alwaysTokens: [], inNavRow: true, size: "icon-xs" })).toBe(NAV_ROW_BUTTON_MESSAGE);
-		expect(checkRowActionClasses({ alwaysTokens: ["rounded-lg"], inNavRow: true, size: "sm" })).toBe(NAV_ROW_BUTTON_MESSAGE);
+	it.each([
+		{ alwaysTokens: [], size: "icon-xs" },
+		{ alwaysTokens: ["rounded-lg"], size: "sm" },
+		{ alwaysTokens: ["sidebar-icon-action"], size: "icon-xs" },
+		{ alwaysTokens: ["rounded-[calc(var(--radius-lg)+4px)]"], size: "icon-xs" },
+		{ alwaysTokens: ["rounded-[calc(var(--radius-control)-0px)]"], size: "icon-xs" },
+	])("reports a Button inside a non-sidebar NavRowHighlight row without a concentric radius (%j)", ({ alwaysTokens, size }) => {
+		expect(checkRowActionClasses({ alwaysTokens, inNavRow: true, isSidebar: false, size })).toBe(NAV_ROW_BUTTON_MESSAGE);
 	});
 	it.each([
-		{ alwaysTokens: ["sidebar-icon-action"] },
+		{ alwaysTokens: ["sidebar-icon-action"], isSidebar: true },
 		{ alwaysTokens: ["notification-row-clear"] },
 		{ alwaysTokens: ["rounded-sm"] },
 		{ alwaysTokens: ["rounded-md"] },
 		{ alwaysTokens: ["rounded-(--radius-control-nested)"] },
 		{ alwaysTokens: ["rounded-[calc(var(--radius-control)-4px)]"] },
+		{ alwaysTokens: ["rounded-[calc(var(--radius-lg)_-_var(--space-1))]"] },
 		{ alwaysTokens: [], variant: "link" },
 		{ alwaysTokens: [], shape: "pill" },
 	])("accepts concentric or exempt NavRowHighlight Button (%j)", (options) => {
@@ -215,11 +222,23 @@ describe("the plugin under Oxlint", () => {
 				'import legacy = require("ws");',
 				'import type legacyTypes = require("ws");',
 				"const ROW_ACTION_CLASS = \"sidebar-icon-action [&_svg]:size-icon-sm\";",
+				"function SiblingOne() { const actionClass = \"sidebar-icon-action\"; return <Button className={actionClass} data-telemetry-id=\"sidebar.a\" size=\"icon-xs\" variant=\"quiet\" />; }",
+				"function SiblingTwo() { const actionClass = \"sidebar-icon-action\"; return <Button className={actionClass} data-telemetry-id=\"sidebar.b\" size=\"icon-xs\" variant=\"quiet\" />; }",
+				"function Shadowed() { const ROW_ACTION_CLASS = \"\"; return <Button className={ROW_ACTION_CLASS} data-telemetry-id=\"sidebar.shadowed\" size=\"icon-xs\" variant=\"quiet\" />; }",
 				"export function Fixture() {",
 				"\treturn (",
 				'\t\t<div className="hover:scale-105 bg-linear-to-b duration-150 uppercase [body:has([data-open])_&]:hidden">',
-				'\t\t\t<div className={NAV_ROW_HIGHLIGHT_HOST_CLASS}><NavRowHighlight /><Button size="icon-xs" variant="quiet" /><Button className={ROW_ACTION_CLASS} size="icon-xs" variant="quiet" /></div>',
+				'\t\t\t<div className={NAV_ROW_HIGHLIGHT_HOST_CLASS}><NavRowHighlight /><Button size="icon-xs" variant="quiet" /><Button className={ROW_ACTION_CLASS} size="icon-xs" variant="quiet" /><Button className="rounded-sm" size="icon-xs" variant="quiet" /></div>',
+				'\t\t\t<div><><NavRowHighlight /></><Button size="icon-xs" variant="quiet" /></div>',
+				'\t\t\t<div><NavRowHighlight /><Button className={cn("rounded-sm", "rounded-full")} size="icon-xs" variant="quiet" /><Button className={cn("rounded-full", "rounded-sm")} size="icon-xs" variant="quiet" /></div>',
+				'\t\t\t<div><NavRowHighlight /><Button className="rounded-[calc(var(--radius-lg)+4px)]" size="icon-xs" variant="quiet" /></div>',
 				'\t\t\t<Button data-telemetry-id="sidebar.folder_menu" size="icon-xs" variant="quiet" />',
+				'\t\t\t<Button data-telemetry-id="sidebar.cond_size" size={cond ? "icon-xs" : "sm"} variant="quiet" />',
+				'\t\t\t<Button className={"sidebar-icon-" + "action"} data-telemetry-id="sidebar.concat_ok" size="icon-xs" variant="quiet" />',
+				'\t\t\t<Button className={"sidebar-icon-action" + "-invalid"} data-telemetry-id="sidebar.concat_bad" size="icon-xs" variant="quiet" />',
+				'\t\t\t<Button className={`${"sidebar-icon-action"}-invalid`} data-telemetry-id="sidebar.tpl_bad" size="icon-xs" variant="quiet" />',
+				'\t\t\t<Button className={cn({ "sidebar-icon-action": true })} data-telemetry-id="sidebar.obj_ok" size="icon-xs" variant="quiet" />',
+				'\t\t\t<Button className={cn({ "sidebar-icon-action": false })} data-telemetry-id="sidebar.obj_bad" size="icon-xs" variant="quiet" />',
 				'\t\t\t<Button className={cond ? "sidebar-icon-action" : ""} data-telemetry-id="sidebar.folder_menu" size="icon-xs" variant="quiet" />',
 				'\t\t\t<Button className={cond ? "sidebar-icon-action text-foreground" : "sidebar-icon-action text-muted-foreground"} data-telemetry-id="sidebar.folder_menu" size="icon-xs" variant="quiet" />',
 				'\t\t\t<span className="inline-flex h-5 items-baseline align-middle leading-5" />',
@@ -266,6 +285,15 @@ describe("the plugin under Oxlint", () => {
 			"ao(no-undeclared-package)",
 			"ao(no-unscoped-has)",
 			"ao(no-uppercase-labels)",
+			"ao(require-concentric-row-action)",
+			"ao(require-concentric-row-action)",
+			"ao(require-concentric-row-action)",
+			"ao(require-concentric-row-action)",
+			"ao(require-concentric-row-action)",
+			"ao(require-concentric-row-action)",
+			"ao(require-concentric-row-action)",
+			"ao(require-concentric-row-action)",
+			"ao(require-concentric-row-action)",
 			"ao(require-concentric-row-action)",
 			"ao(require-concentric-row-action)",
 			"ao(require-concentric-row-action)",
