@@ -84,6 +84,7 @@ export default function ProjectsScreen() {
 	const cloudLoading = Boolean(cloud) && !cloudProjectsLoaded && !cloudProjectsError;
 	const cloudFailed = Boolean(cloud) && !cloudProjectsLoaded && Boolean(cloudProjectsError);
 	useFocusEffect(useCallback(() => watchCloud(), [watchCloud]));
+	useFocusEffect(useCallback(() => { void refreshCloudProjects(); }, [refreshCloudProjects]));
 	// A project goes on a connected machine, from one of its folders or a
 	// clone, or in Orchestrator Cloud; the sheet offers whichever can be made.
 	const canCreateLocalProject = useMemo(() => connectedSpawnHosts(hostStates).length > 0, [hostStates]);

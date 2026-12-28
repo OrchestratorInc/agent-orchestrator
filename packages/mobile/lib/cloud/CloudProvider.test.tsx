@@ -265,51 +265,14 @@ describe("CloudProvider", () => {
 		expect(reads()).toBe(before + 4);
 	});
 
-	describe("an orchestrator renamed on another device", () => {
+	it("shows an orchestrator's new name as soon as the app comes back to the front", async () => {
 		const named = (name: string) => ({ ...project("a-p", "a"), identity: { name } }) as unknown as CloudProject;
-		const answer = (name: string) => fixtures.client.listProjects.mockImplementation(async () => page([named(name)]));
-		beforeEach(() => { vi.useFakeTimers(); fixtures.polling = true; answer("Old"); });
-		afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); });
-
-		it("shows the new name while the app stays open", async () => {
-			await mount();
-			answer("New");
-			await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-			expect(latest?.projects).toMatchObject([{ identity: { name: "New" } }]);
-		});
-
-		it("shows the new name as soon as the app comes back to the front", async () => {
-			await mount();
-			answer("New");
-			await act(async () => { fixtures.appState.forEach((listener) => listener("active")); await flush(); });
-			expect(latest?.projects).toMatchObject([{ identity: { name: "New" } }]);
-		});
-
-		it("shows the new name on time when a cloud screen closes just before the next read", async () => {
-			await mount();
-			let release!: () => void;
-			act(() => { release = latest!.watch(); });
-			await act(async () => { await vi.advanceTimersByTimeAsync(24_000); });
-			act(() => release());
-			answer("New");
-			await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
-			expect(latest?.projects).toMatchObject([{ identity: { name: "New" } }]);
-		});
-
-		it("reads the projects no more than twice a minute while a cloud screen polls, and keeps the same list when nothing changed", async () => {
-			await mount();
-			let release!: () => void;
-			act(() => { release = latest!.watch(); });
-			const before = latest?.projects;
-			fixtures.client.listProjects.mockClear();
-			fixtures.client.listSessions.mockClear();
-			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-			// Each read asks for the projects and the agents.
-			expect(fixtures.client.listProjects).toHaveBeenCalledTimes(4);
-			expect(fixtures.client.listSessions.mock.calls.length).toBeGreaterThan(10);
-			expect(latest?.projects).toBe(before);
-			act(() => release());
-		});
+		fixtures.polling = true;
+		fixtures.client.listProjects.mockImplementation(async () => page([named("Old")]));
+		await mount();
+		fixtures.client.listProjects.mockImplementation(async () => page([named("New")]));
+		await act(async () => { fixtures.appState.forEach((listener) => listener("active")); await flush(); });
+		expect(latest?.projects).toMatchObject([{ identity: { name: "New" } }]);
 	});
 
 	it("tries the project read again on a later poll when it failed", async () => {

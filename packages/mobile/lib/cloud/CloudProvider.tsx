@@ -584,24 +584,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		const sub = AppState.addEventListener("change", (next) => {
 			if (!shouldPoll(next)) return;
 			tick();
+			// Projects change rarely, so they are read on return and not on the timer.
+			if (next === "active") void refreshProjects();
 			start();
 		});
 		return () => { if (timer) clearInterval(timer); sub.remove(); };
-	}, [refreshNotifications, refreshPeople, refreshSessions, refreshShared, status, watchers]);
-
-	// On a timer of its own: opening or closing a cloud screen restarts the one above.
-	useEffect(() => {
-		if (status !== "ready") return;
-		const read = () => { if (shouldPoll(AppState.currentState)) void refreshProjects(); };
-		let timer = setInterval(read, IDLE_POLL_MS);
-		const sub = AppState.addEventListener("change", (next) => {
-			if (!shouldPoll(next)) return;
-			clearInterval(timer);
-			read();
-			timer = setInterval(read, IDLE_POLL_MS);
-		});
-		return () => { clearInterval(timer); sub.remove(); };
-	}, [refreshProjects, status]);
+	}, [refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, status, watchers]);
 
 	const refreshSessionsRef = useRef(refreshSessions);
 	refreshSessionsRef.current = refreshSessions;
