@@ -162,3 +162,34 @@ func LifecycleCases() []LifecycleCase {
 		{"never worked", edit(fired, func(p *prwatch.WorkerPR) { p.LastSeen.Needs.Worked = false }), false},
 	}
 }
+
+type FoldCase struct {
+	Name, Event                string
+	Own, Handled, Closed, Fold bool
+}
+
+func FoldCases() []FoldCase {
+	var out []FoldCase
+	for _, event := range append(prwatch.NeedsUserSteps(), prwatch.PRWatchNeedsUser, prwatch.PRWatchClosed) {
+		out = append(out, FoldCase{Name: event, Event: event, Own: true, Handled: true, Fold: event != prwatch.PRWatchNeedsUser && event != prwatch.PRWatchClosed})
+	}
+	return append(out, FoldCase{Name: "user event stays", Event: prwatch.PRWatchCIFinished, Handled: true}, FoldCase{Name: "review only stays", Event: prwatch.PRWatchCIFinished, Own: true}, FoldCase{Name: "closed stays", Event: prwatch.PRWatchCIFinished, Own: true, Handled: true, Closed: true})
+}
+
+type CapacityCase struct {
+	Name, Event  string
+	Tracked, Own bool
+	Seen         prwatch.Seen
+	Uses         bool
+}
+
+func CapacityCases() []CapacityCase {
+	worked := prwatch.Seen{Needs: prwatch.Attention{Worked: true}}
+	return []CapacityCase{
+		{Name: "tracked costs nothing", Tracked: true, Event: prwatch.PRWatchClosed},
+		{Name: "automatic outlives worker", Own: true, Event: prwatch.PRWatchNeedsUser, Seen: worked},
+		{Name: "user watch counts", Event: prwatch.PRWatchNeedsUser, Seen: worked, Uses: true},
+		{Name: "untracked explicit counts", Own: true, Event: prwatch.PRWatchNeedsUser, Uses: true},
+		{Name: "other event counts", Own: true, Event: prwatch.PRWatchClosed, Seen: worked, Uses: true},
+	}
+}

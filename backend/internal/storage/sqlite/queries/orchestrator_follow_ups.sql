@@ -177,4 +177,12 @@ FROM pr
 JOIN sessions AS s ON s.id = pr.session_id
 JOIN projects AS p ON p.id = s.project_id
 WHERE s.kind = 'worker' AND s.branch != '' AND p.archived_at IS NULL
+  AND pr.pr_state NOT IN ('merged', 'closed')
+  AND s.started_by_user = 0 AND s.requested_output != 'routine'
+  AND EXISTS (SELECT 1 FROM sessions AS o WHERE o.project_id = s.project_id AND o.kind = 'orchestrator' AND o.is_terminated = 0)
+  AND NOT EXISTS (
+      SELECT 1 FROM orchestrator_follow_ups AS f
+      WHERE f.project_id = s.project_id AND f.status = 'open' AND f.match_event = 'needs_user'
+        AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
+  )
 ORDER BY pr.url;

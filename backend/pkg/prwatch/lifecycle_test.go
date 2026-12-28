@@ -22,12 +22,18 @@ func TestSharedLifecycleCases(t *testing.T) {
 			}
 		})
 	}
-	for _, event := range append(prwatch.NeedsUserSteps(), prwatch.PRWatchNeedsUser, prwatch.PRWatchClosed) {
-		if got := prwatch.FoldNeedsUser(event, true, true, false); got != (event != prwatch.PRWatchNeedsUser && event != prwatch.PRWatchClosed) {
-			t.Fatalf("fold %s = %v", event, got)
-		}
-		if prwatch.FoldNeedsUser(event, false, true, false) || prwatch.FoldNeedsUser(event, true, false, false) || prwatch.FoldNeedsUser(event, true, true, true) {
-			t.Fatalf("fold %s outside worker", event)
-		}
+	for _, c := range prwatchtest.FoldCases() {
+		t.Run(c.Name, func(t *testing.T) {
+			if got := prwatch.FoldNeedsUser(c.Event, c.Own, c.Handled, c.Closed); got != c.Fold {
+				t.Fatalf("got %v, want %v", got, c.Fold)
+			}
+		})
+	}
+	for _, c := range prwatchtest.CapacityCases() {
+		t.Run(c.Name, func(t *testing.T) {
+			if got := prwatch.UsesPRWatchCapacity(c.Tracked, c.Event, c.Own, c.Seen); got != c.Uses {
+				t.Fatalf("got %v, want %v", got, c.Uses)
+			}
+		})
 	}
 }

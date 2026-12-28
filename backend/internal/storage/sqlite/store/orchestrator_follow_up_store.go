@@ -394,8 +394,7 @@ func ownPRWatch(by domain.FollowUpRequester) bool {
 // of the orchestrator's limit, also after the worker ended.
 func followsWorkerPR(event domain.FollowUpEvent, by domain.FollowUpRequester, prSeen string) bool {
 	var seen prwatch.Seen
-	_ = json.Unmarshal([]byte(prSeen), &seen)
-	return !prwatch.UsesPRWatchCapacity(false, string(event), ownPRWatch(by), seen)
+	return json.Unmarshal([]byte(prSeen), &seen) == nil && !prwatch.UsesPRWatchCapacity(false, string(event), ownPRWatch(by), seen)
 }
 
 // SetWorkerPRWatches gives every open PR an orchestrator's worker is fixing its needs_user watch, and sets it again after
