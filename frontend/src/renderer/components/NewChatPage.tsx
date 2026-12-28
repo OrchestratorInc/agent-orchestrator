@@ -492,6 +492,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const startTask = async (text: string, attachments: FileAttachmentPayload[] | undefined, clientMessageId: string, live: LiveSend) => {
 		const target = { ...targetRef.current };
 		const folderAtSend = folderRef.current;
+		folder.hold();
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		live.retry = Boolean(saved);
 		const opening = openingAttachments(text, attachments);
@@ -1147,6 +1148,8 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 type FolderChoice = { id: string } | { name: string } | null;
 
 const NEW_FOLDER_OPTION = "new-folder";
+// The daemon reads a name shaped like a folder id as that id.
+const FOLDER_ID_SHAPE = /^fld_[0-9a-f]{12}$/u;
 
 function folderChoiceOf(request: string | undefined, folders: readonly ListedFolder[]): FolderChoice {
 	if (!request) return null;
@@ -1174,8 +1177,9 @@ function useNewChatFolder(projectId: string, hostId: string | undefined, enabled
 	const folders = useProjectFolders(scope);
 	const lastOpenSessionKey = useUiStore((state) => state.lastOpenSessionKey);
 	const [pick, setPick] = useState<{ scopeKey: string; choice: FolderChoice }>();
+	const [held, setHeld] = useState(false);
 	const suggested = lastOpenSessionKey ? folders?.find((each) => each.sessionKeys.includes(lastOpenSessionKey)) : undefined;
-	const picked: FolderChoice = scope && pick?.scopeKey === scope.key ? pick.choice : suggested ? { id: suggested.id } : null;
+	const picked: FolderChoice = scope && pick?.scopeKey === scope.key ? pick.choice : suggested && !held ? { id: suggested.id } : null;
 	const pickedId = picked && "id" in picked ? picked.id : undefined;
 	const choice = pickedId && !folders?.some((each) => each.id === pickedId) ? null : picked;
 	return {
@@ -1184,6 +1188,10 @@ function useNewChatFolder(projectId: string, hostId: string | undefined, enabled
 		request: choice ? ("id" in choice ? choice.id : choice.name) : undefined,
 		choose: (next: FolderChoice) => {
 			if (scope) setPick({ scopeKey: scope.key, choice: next });
+		},
+		hold: () => {
+			setHeld(true);
+			if (scope) setPick({ scopeKey: scope.key, choice });
 		},
 	};
 }
@@ -1263,13 +1271,14 @@ function NewFolderDialog({ folders, open, onOpenChange, onConfirm }: { folders: 
 		return () => cancelAnimationFrame(frame);
 	}, [open]);
 	const name = draft.trim().replace(/\s+/gu, " ");
+	const usable = Boolean(name) && !FOLDER_ID_SHAPE.test(name);
 	const save = () => {
 		onOpenChange(false);
 		onConfirm(name);
 	};
 	return (
 		<ConfirmDialog
-			confirmDisabled={!name}
+			confirmDisabled={!usable}
 			confirmLabel={t("createProject.create")}
 			description={t("newTask.newFolderNote")}
 			onConfirm={save}
@@ -1282,7 +1291,7 @@ function NewFolderDialog({ folders, open, onOpenChange, onConfirm }: { folders: 
 				maxLength={MAX_FOLDER_NAME_LEN}
 				onChange={(event) => setDraft(event.target.value)}
 				onKeyDown={(event) => {
-					if (event.key !== "Enter" || event.nativeEvent.isComposing || !name) return;
+					if (event.key !== "Enter" || event.nativeEvent.isComposing || !usable) return;
 					event.preventDefault();
 					save();
 				}}
