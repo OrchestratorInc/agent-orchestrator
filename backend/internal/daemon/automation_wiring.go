@@ -54,3 +54,7 @@ type automationSessions struct {
 func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {
 	return s.manager.SendAutomationPrompt(ctx, id, message, clientMessageID, automationName, ownerID)
 }
+
+func (s automationSessions) ResumeAfterQuitPending(id domain.SessionID) bool {
+	return s.manager != nil && s.manager.ResumeAfterQuitPending(id)
+}

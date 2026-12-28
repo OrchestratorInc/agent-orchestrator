@@ -67,3 +67,7 @@ type automationSpawner struct{ *Service }
 func (s automationSpawner) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, _, _, _ string) error {
 	return s.Send(ctx, id, message, nil)
 }
+
+func (s automationSpawner) ResumeAfterQuitPending(domain.SessionID) bool {
+	return false
+}

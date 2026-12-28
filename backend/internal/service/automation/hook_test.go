@@ -34,6 +34,10 @@ func (p *promptSpawner) ResumeAutomationAgent(context.Context, domain.SessionID,
 	return nil
 }
 
+func (p *promptSpawner) ResumeAfterQuitPending(domain.SessionID) bool {
+	return false
+}
+
 func (p *promptSpawner) SendAutomationPrompt(context.Context, domain.SessionID, string, string, string, string) error {
 	return nil
 }

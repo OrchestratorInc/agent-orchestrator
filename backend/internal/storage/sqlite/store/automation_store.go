@@ -524,6 +524,41 @@ func (s *Store) CompleteAutomationRun(ctx context.Context, id domain.AutomationR
 	return rows > 0, nil
 }
 
+// FailAutomationRunIfTurnFailed atomically fails a running run when its latest
+// Chat retry attempt is still failed and no completion fence holds it.
+func (s *Store) FailAutomationRunIfTurnFailed(ctx context.Context, runID domain.AutomationRunID, sessionID domain.SessionID, turnOnly bool, now time.Time, format func(string) string) (string, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	turn, err := s.qw.GetAutomationSessionFailedTurn(ctx, gen.GetAutomationSessionFailedTurnParams{
+		RunID: string(runID), TurnOnly: turnOnly, SessionID: sessionID,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, errors.Errorf("read automation session failed turn %s: %w", sessionID, err)
+	}
+	message := turn.ErrorMessage
+	if format != nil {
+		message = format(message)
+	}
+	rows, err := s.qw.FailAutomationRunIfSessionTurnFailed(ctx, gen.FailAutomationRunIfSessionTurnFailedParams{
+		Now:          timePtrToNullTime(&now),
+		ErrorMessage: nullableString(message),
+		RunID:        runID,
+		SessionID:    &sessionID,
+		TurnID:       turn.ID,
+		TurnOnly:     turnOnly,
+	})
+	if err != nil {
+		return "", false, errors.Errorf("fail automation run %s on failed turn: %w", runID, err)
+	}
+	if rows == 0 {
+		return "", false, nil
+	}
+	return message, true, nil
+}
+
 // FailAutomationRun terminally records a bounded permanent dispatch error.
 func (s *Store) FailAutomationRun(ctx context.Context, id domain.AutomationRunID, message string, now time.Time) (bool, error) {
 	s.writeMu.Lock()
@@ -621,7 +656,8 @@ func (s *Store) ListAutomationRuns(ctx context.Context, filter domain.Automation
 
 // AutomationSessionReadyToComplete reads durable completion evidence. Idle
 // workers with no successful outcome, unsettled turns, or open PRs stay active.
-// A Chat run that sent its prompt under its own id is judged by that turn.
+// A Chat run that sent its prompt under its own id is judged by that turn,
+// following retry_of_turn_id to the latest attempt.
 // turnOnly asks only whether the turn finished.
 func (s *Store) AutomationSessionReadyToComplete(ctx context.Context, id domain.SessionID, runID domain.AutomationRunID, turnOnly bool, now time.Time) (bool, error) {
 	ready, err := s.qr.AutomationSessionReadyToComplete(ctx, gen.AutomationSessionReadyToCompleteParams{SessionID: id, RunID: string(runID), TurnOnly: turnOnly, Now: timePtrToNullTime(&now)})
