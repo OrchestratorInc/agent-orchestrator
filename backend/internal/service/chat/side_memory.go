@@ -925,7 +925,7 @@ func (m *memorySideStore) SideApproval(sideID, requestID string) (domain.SideAct
 			return item, nil
 		}
 	}
-	return domain.SideActivity{}, ErrSideClosed
+	return domain.SideActivity{}, ports.ErrChatRequestNotPending
 }
 func (m *memorySideStore) SideInput(sideID, requestID string) (domain.SideActivity, error) {
 	m.mu.Lock()
@@ -935,7 +935,7 @@ func (m *memorySideStore) SideInput(sideID, requestID string) (domain.SideActivi
 			return item, nil
 		}
 	}
-	return domain.SideActivity{}, ErrSideClosed
+	return domain.SideActivity{}, ports.ErrChatRequestNotPending
 }
 func (m *memorySideStore) SetSideDraft(_ context.Context, sideID, runID, content string, _ time.Time) error {
 	m.mu.Lock()

@@ -139,6 +139,7 @@ const fileExposedHeaders = "ETag, Content-Length, Content-Range, Accept-Ranges"
 var mediaContentTypes = map[string]string{
 	".aac":  "audio/aac",
 	".flac": "audio/flac",
+	".jfif": "image/jpeg",
 	".m4a":  "audio/mp4",
 	".m4v":  "video/mp4",
 	".mkv":  "video/x-matroska",

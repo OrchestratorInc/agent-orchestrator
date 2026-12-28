@@ -23,6 +23,8 @@ import (
 const maxDisplayNameLen = 100
 
 type spawnOptions struct {
+	files            []string
+	clientMessageID  string
 	project          string
 	standalone       bool
 	harness          string
@@ -43,6 +45,7 @@ type spawnOptions struct {
 	review           bool
 	skipAgentCheck   bool
 	temporaryBrowser bool
+	folder           string
 	json             bool
 	trackerProvider  string
 	// removedRepo catches the removed --repo flag, so using it is a clear
@@ -53,6 +56,7 @@ type spawnOptions struct {
 // spawnRequest mirrors the daemon's SpawnSessionRequest body for
 // POST /api/v1/sessions. The CLI keeps its own copy so it need not import httpd.
 type spawnRequest struct {
+	ClientRequestID     string `json:"clientRequestId,omitempty"`
 	ProjectID           string `json:"projectId,omitempty"`
 	IssueID             string `json:"issueId,omitempty"`
 	ParentSessionID     string `json:"parentSessionId,omitempty"`
@@ -73,6 +77,7 @@ type spawnRequest struct {
 	DisplayNameExplicit bool   `json:"displayNameExplicit,omitempty"`
 	TerminateOnPRMerge  *bool  `json:"terminateOnPrMerge,omitempty"`
 	BrowserTemporary    bool   `json:"browserTemporary,omitempty"`
+	Folder              string `json:"folder,omitempty"`
 	// Async publishes a Chat session as starting, with its prompt queued, before
 	// the worktree and agent are up, as the desktop's new task does. The CLI
 	// then waits for the start to settle so failures still reach the caller.
@@ -146,6 +151,13 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if cmd.Flags().Changed("repo") {
 				return usageError{errRepoFlagRemoved}
 			}
+			opts.folder = strings.TrimSpace(opts.folder)
+			if opts.folder != "" && opts.kind == "orchestrator" {
+				return usageError{fmt.Errorf("--folder is supported for worker sessions only")}
+			}
+			if utf8.RuneCountInString(strings.Join(strings.Fields(opts.folder), " ")) > 80 {
+				return usageError{fmt.Errorf("--folder takes a folder name of at most 80 characters")}
+			}
 			if opts.standalone {
 				if opts.kind == "orchestrator" {
 					return usageError{fmt.Errorf("standalone sessions must be workers")}
@@ -208,7 +220,10 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 			}
-			req := spawnRequest{
+			if opts.clientMessageID != "" && len(opts.files) == 0 {
+				return usageError{errors.New("--client-message-id requires --attach")}
+			}
+			req := spawnRequest{ClientRequestID: deliveryHandle(opts.clientMessageID, opts.files),
 				ProjectID:           opts.project,
 				IssueID:             opts.issue,
 				ParentSessionID:     strings.TrimSpace(os.Getenv("AO_SESSION_ID")),
@@ -228,6 +243,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				DisplayName:         name,
 				DisplayNameExplicit: true,
 				BrowserTemporary:    opts.temporaryBrowser,
+				Folder:              opts.folder,
 				Async:               !opts.standalone,
 			}
 			// A session id names a session on this machine only.
@@ -235,7 +251,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				req.SenderSessionID = ""
 			}
 			var res spawnResult
-			if err := ctx.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
+			if err := ctx.postMessage(cmd.Context(), "sessions", req, &res, opts.files, req.ClientRequestID); err != nil {
 				return err
 			}
 			if strings.TrimSpace(res.Session.ID) == "" {
@@ -302,7 +318,13 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					BranchChanged bool   `json:"branchChanged,omitempty"`
 				}{res, claimed, claim.BranchChanged})
 			}
-			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s\n", res.Session.ID, displayName, res.Session.Status, claimLabel, promptSize); err != nil {
+			folderLabel := ""
+			if opts.folder != "" && ctx.host == "" {
+				folderLabel = fmt.Sprintf(" in folder %q", opts.folder)
+			} else if opts.folder != "" {
+				folderLabel = fmt.Sprintf(", folder %q requested", opts.folder)
+			}
+			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s%s\n", res.Session.ID, displayName, res.Session.Status, folderLabel, claimLabel, promptSize); err != nil {
 				return err
 			}
 			if opts.claimPR != "" {
@@ -330,6 +352,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.mode, "mode", "", "Initial session interface: chat (structured agent connection) or tui (the agent's native terminal). Omitted uses the daemon default; compatible sessions can switch later.")
 	f.StringVar(&opts.branch, "branch", "", "Branch for git project sessions (default: orchestrator/<session-id>/root; unsupported for standalone or Scratch sessions)")
 	f.StringVar(&opts.baseBranch, "base", "", "Start the session's branch from this branch, to stack on its pull request (default: the project's default branch); with --branch, that branch must be new")
+	f.StringArrayVar(&opts.files, "attach", nil, "File to send with the opening prompt (repeat for more files)")
+	f.StringVar(&opts.clientMessageID, "client-message-id", "", "Stable delivery handle for --attach")
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
 	f.StringVar(&opts.output, "output", "", "Deliverable for the session: artifact asks the agent to write a file in its artifact directory instead of opening a PR (default: ordinary task)")
@@ -342,6 +366,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.claimPR, "claim-pr", "", "Claim PR ownership metadata only for the spawned session; does not check out the PR branch")
 	f.BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the claimed PR (requires --claim-pr)")
 	f.BoolVar(&opts.review, "review", false, "Claim the PR to review it, not work on it: start with automatic CI and review-comment fixing and native auto-review off; implies --no-takeover (requires --claim-pr)")
+	f.StringVar(&opts.folder, "folder", "", "Sidebar folder to file the worker in as it starts, by name or id (fld_...): one of your list's folders (see ao folder list), or a new name, which makes the folder")
 	f.BoolVar(&opts.temporaryBrowser, "temporary-browser", false, "Start the session's browser signed out and separate from every other session; its data is cleared when the session ends")
 	f.BoolVar(&opts.skipAgentCheck, "skip-agent-check", false, "Skip CLI readiness warnings (the daemon still validates launch readiness)")
 	ctx.bindJSON(cmd, &opts.json)

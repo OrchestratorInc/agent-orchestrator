@@ -111,8 +111,8 @@ func TestTerminalLoginExclusionSurvivesDaemonRestart(t *testing.T) {
 
 func TestManagedAccountLoginDoesNotExcludeMainAuthentication(t *testing.T) {
 	for _, provider := range domain.AgentAccountProviders {
-		if provider == domain.AgentAccountProviderOpencode {
-			// OpenCode's account is the computer's own login and refuses every
+		if provider == domain.AgentAccountProviderOpencode || provider == domain.AgentAccountProviderGrok {
+			// Their account is the computer's own login and refuses every
 			// isolated sign-in, so it has no managed login to place here.
 			continue
 		}

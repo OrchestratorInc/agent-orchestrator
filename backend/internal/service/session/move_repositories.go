@@ -46,10 +46,15 @@ type workspaceRepo struct {
 }
 
 func (r workspaceRepo) label() string {
-	if id, err := domain.ParseRepositoryIdentity(strings.TrimSpace(r.url)); err == nil {
-		return id.Namespace + "/" + id.Name
+	return cmp.Or(repositoryLabel(r.url), r.directory)
+}
+
+func repositoryLabels(repos []workspaceRepo) []string {
+	labels := make([]string, len(repos))
+	for i, repo := range repos {
+		labels[i] = repo.label()
 	}
-	return r.directory
+	return labels
 }
 
 func (s *Service) workspaceRepos(ctx context.Context, project domain.ProjectRecord) ([]workspaceRepo, error) {
@@ -113,7 +118,7 @@ func (r plannedRepo) branch() string {
 	return ""
 }
 
-func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) ([]plannedRepo, string, error) {
+func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, moveID string) ([]plannedRepo, string, error) {
 	repos, err := s.workspaceRepos(ctx, project)
 	if err != nil {
 		return nil, "", err
@@ -152,10 +157,13 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 		}
 	}
 
+	run, hide := s.showMove(moveID, repositoryLabels(repos)...)
+	defer hide()
 	planned := make([]plannedRepo, len(repos))
 	failures := make([]error, len(repos))
 	inEachRepository(len(repos), func(i int) {
-		planned[i], failures[i] = s.planRepository(ctx, repos[i], worktrees[repos[i].name])
+		defer run.done(i)
+		planned[i], failures[i] = s.planRepository(run.following(ctx, i), repos[i], worktrees[repos[i].name])
 	})
 	for i, err := range failures {
 		if err != nil {
@@ -190,6 +198,8 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 			return
 		}
 		if failures[i] = sessionmove.RefuseUnpushedBranch(ctx, repo.worktree, branch); failures[i] == nil {
+			run.set(i, func(repo *MoveRepositoryProgress) { *repo = MoveRepositoryProgress{Repository: repo.Repository} })
+			defer run.done(i)
 			failures[i] = sessionmove.RefuseOriginAhead(ctx, repo.worktree, branch, repo.tip)
 		}
 	})
@@ -251,7 +261,7 @@ func (s *Service) currentRepository(ctx context.Context, repo workspaceRepo) wor
 }
 
 func (s *Service) previewWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (MovePreview, error) {
-	repos, branch, err := s.planWorkspaceMove(ctx, rec, project)
+	repos, branch, err := s.planWorkspaceMove(ctx, rec, project, "")
 	if err != nil {
 		return MovePreview{}, err
 	}
@@ -269,7 +279,7 @@ func (s *Service) previewWorkspaceMove(ctx context.Context, rec domain.SessionRe
 }
 
 func (s *Service) exportWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, label string, in MoveExportInput) (MoveExport, error) {
-	repos, branch, err := s.planWorkspaceMove(ctx, rec, project)
+	repos, branch, err := s.planWorkspaceMove(ctx, rec, project, in.MoveID)
 	if err != nil {
 		return MoveExport{}, err
 	}
@@ -302,13 +312,20 @@ func (s *Service) exportWorkspaceMove(ctx context.Context, rec domain.SessionRec
 	if err := s.recordMoveStarted(ctx, rec.ID, in.MoveID); err != nil {
 		return MoveExport{}, err
 	}
+	var pushes []plannedRepo
+	var labels []string
 	for _, repo := range repos {
-		if !repo.changed() {
-			continue
+		if repo.changed() {
+			pushes, labels = append(pushes, repo), append(labels, repo.label())
 		}
-		if err := sessionmove.PushBranch(ctx, repo.worktree, repo.state.Capture, sessionmove.GitHubFileLimit); err != nil {
+	}
+	run, hide := s.showMove(in.MoveID, labels...)
+	defer hide()
+	for i, repo := range pushes {
+		if err := sessionmove.PushBranch(run.following(ctx, i), repo.worktree, repo.state.Capture, sessionmove.GitHubFileLimit); err != nil {
 			return MoveExport{}, s.moveRepositoryError(ctx, repo.workspaceRepo, err)
 		}
+		run.done(i)
 	}
 	return out, nil
 }
@@ -340,7 +357,7 @@ func moveRepositoriesNote(m MoveManifest, folders []string) string {
 }
 
 // placeMovedRepositories checks every repository before it moves any branch.
-func (s *Service) placeMovedRepositories(ctx context.Context, project domain.ProjectRecord, m MoveManifest) (string, error) {
+func (s *Service) placeMovedRepositories(ctx context.Context, project domain.ProjectRecord, moveID string, m MoveManifest, placed *[]placedBranch) (string, error) {
 	var repos []workspaceRepo
 	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
 		var err error
@@ -365,9 +382,12 @@ func (s *Service) placeMovedRepositories(ctx context.Context, project domain.Pro
 	if err := sessionmove.RefuseCheckedOut(ctx, project.Path, m.Branch); err != nil {
 		return "", s.moveAPIError(ctx, err)
 	}
+	run, hide := s.showMove(moveID, repositoryLabels(matched)...)
+	defer hide()
 	failures, tips := make([]error, len(matched)), make([]string, len(matched))
 	inEachRepository(len(matched), func(i int) {
-		source := matched[i].source
+		defer run.done(i)
+		ctx, source := run.following(ctx, i), matched[i].source
 		if tips[i] = m.Repositories[i].Tip; tips[i] == "" {
 			_, tips[i], failures[i] = sessionmove.OriginDefaultTip(ctx, source)
 		} else {
@@ -384,9 +404,11 @@ func (s *Service) placeMovedRepositories(ctx context.Context, project domain.Pro
 	}
 	folders := make([]string, 0, len(matched))
 	for i, repo := range matched {
-		if err := sessionmove.PlaceBranch(ctx, repo.source, m.Branch, tips[i]); err != nil {
+		was, err := sessionmove.PlaceBranch(ctx, repo.source, m.Branch, tips[i])
+		if err != nil {
 			return "", s.moveRepositoryError(ctx, repo, err)
 		}
+		*placed = append(*placed, placedBranch{repo.source, m.Branch, tips[i], was})
 		folders = append(folders, fmt.Sprintf("%s (folder %s)", repo.label(), repo.directory))
 	}
 	return moveRepositoriesNote(m, folders), nil
@@ -456,7 +478,8 @@ func (s *Service) workspaceTargetRefusal(ctx context.Context, project domain.Pro
 	return nil
 }
 
-func (s *Service) releaseMovedBranches(ctx context.Context, rec domain.SessionRecord) {
+// eachMovedWorktree runs do in every worktree of a session; a failure is only logged.
+func (s *Service) eachMovedWorktree(ctx context.Context, rec domain.SessionRecord, do func(ctx context.Context, worktree string) error) {
 	paths := []string{}
 	if rec.Metadata.WorkspacePath != "" {
 		paths = append(paths, rec.Metadata.WorkspacePath)
@@ -471,8 +494,8 @@ func (s *Service) releaseMovedBranches(ctx context.Context, rec domain.SessionRe
 		}
 	}
 	for _, path := range paths {
-		if err := sessionmove.ReleaseBranch(ctx, path); err != nil {
-			s.moveLog().WarnContext(ctx, "move: release the branch in the moved worktree", "session", rec.ID, "err", err)
+		if err := do(ctx, path); err != nil {
+			s.moveLog().WarnContext(ctx, "move: settle the branch in the moved worktree", "session", rec.ID, "err", err)
 		}
 	}
 }
