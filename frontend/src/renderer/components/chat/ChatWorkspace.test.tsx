@@ -6620,6 +6620,28 @@ describe("ChatWorkspace timeline", () => {
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 	});
 
+	it("keeps an expanded comment thread open when its turn scrolls out of the window and back", async () => {
+		stubVirtualTimelineGeometry();
+		const snapshot = chatFixtureLongHistory(10);
+		const prompt = snapshot.items.find((item): item is ConversationMessage => item.kind === "message" && item.role === "user")!;
+		prompt.fromAside = {
+			asideId: "thread",
+			comments: ["First", "Second", "Third", "Last comment"].map((text) => ({ authorName: "Sam", text })),
+		};
+		render(<ChatWorkspace snapshot={snapshot} />);
+		const log = screen.getByRole("log");
+		log.scrollTop = 0;
+		fireEvent.scroll(log);
+		fireEvent.click(await screen.findByRole("button", { name: "Show all 4 comments" }));
+		expect(screen.getByText("Last comment")).toBeInTheDocument();
+		log.scrollTop = log.scrollHeight - log.clientHeight;
+		fireEvent.scroll(log);
+		await waitFor(() => expect(log.querySelector("[data-from-comment-thread]")).toBeNull());
+		log.scrollTop = 0;
+		fireEvent.scroll(log);
+		expect(await screen.findByText("Last comment")).toBeInTheDocument();
+	});
+
 	it("keeps a bot's open question mounted while the reader scrolls far up, with the answers given so far", async () => {
 		stubVirtualTimelineGeometry();
 		const snapshot = chatFixtureLongHistory(60);

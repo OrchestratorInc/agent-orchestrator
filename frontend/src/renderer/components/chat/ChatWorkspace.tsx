@@ -8944,6 +8944,10 @@ const TimelineItem = memo(function TimelineItem({
 				>
 				<HumanMessage
 					message={item}
+					threadDisclosure={item.fromAside && disclosureKey && onDisclosureChange ? {
+						expanded: disclosureOpen,
+						onChange: (open) => onDisclosureChange(disclosureKey, open),
+					} : undefined}
 					sessionId={sessionId}
 					apiBaseUrl={apiBaseUrl}
 					queued={queued}

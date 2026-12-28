@@ -1907,6 +1907,7 @@ function QueuedPromptButtons({ action }: { action: QueuedPromptAction }) {
 
 export function HumanMessage({
 	message,
+	threadDisclosure,
 	sessionId,
 	apiBaseUrl = getApiBaseUrl(),
 	queued,
@@ -1932,6 +1933,7 @@ export function HumanMessage({
 	status,
 }: {
 	message: ConversationMessage;
+	threadDisclosure?: ThreadDisclosure;
 	/** The staged paths are relative to this session's workspace. */
 	sessionId: string;
 	/** The live daemon origin; passed by the timeline so daemon restarts refresh images. */
@@ -2106,7 +2108,7 @@ export function HumanMessage({
 						</AttachmentStrip>
 					) : null}
 					{message.fromAside ? (
-						<FromCommentThreadCard thread={message.fromAside} />
+						<FromCommentThreadCard thread={message.fromAside} disclosure={threadDisclosure} />
 					) : aside ? (
 						<div className="flex max-w-[min(78%,560px)] flex-col items-start gap-1" data-chat-aside={aside}>
 							<div className={asideBoxClass(queued)} data-chat-aside-box="" data-queued={queued ? "" : undefined}>
@@ -2185,6 +2187,8 @@ export function HumanMessage({
 	);
 }
 
+type ThreadDisclosure = { expanded: boolean; onChange: (expanded: boolean) => void };
+
 /** How many comments a "From a comment thread" card shows before "Show all". */
 export const FROM_THREAD_COMMENTS_SHOWN = 3;
 
@@ -2197,9 +2201,15 @@ export const FROM_THREAD_COMMENTS_SHOWN = 3;
  * control plane has no separate request (it was the last comment), so it
  * starts at the quote.
  */
-export function FromCommentThreadCard({ thread, className }: { thread: NonNullable<ConversationMessage["fromAside"]>; className?: string }) {
+export function FromCommentThreadCard({ thread, className, disclosure }: {
+	thread: NonNullable<ConversationMessage["fromAside"]>;
+	className?: string;
+	disclosure?: ThreadDisclosure;
+}) {
 	const { t } = useTranslation();
-	const [expanded, setExpanded] = useState(false);
+	const [localExpanded, setLocalExpanded] = useState(false);
+	const expanded = disclosure?.expanded ?? localExpanded;
+	const setExpanded = disclosure?.onChange ?? setLocalExpanded;
 	const total = thread.commentCount ?? thread.comments.length + (thread.omittedComments ?? 0);
 	const hidden = Math.max(0, thread.comments.length - FROM_THREAD_COMMENTS_SHOWN);
 	const shown = expanded ? thread.comments : thread.comments.slice(0, FROM_THREAD_COMMENTS_SHOWN);
@@ -2245,7 +2255,7 @@ export function FromCommentThreadCard({ thread, className }: { thread: NonNullab
 					aria-expanded={expanded}
 					className="w-fit"
 					data-from-comment-toggle=""
-					onClick={() => setExpanded((value) => !value)}
+					onClick={() => setExpanded(!expanded)}
 					size="xs"
 					type="button"
 					variant="link"
