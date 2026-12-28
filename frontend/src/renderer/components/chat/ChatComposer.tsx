@@ -4549,6 +4549,7 @@ export const ChatComposer = memo(function ChatComposer({
 											imageSrc={preview}
 											file={"file" in file ? file.file : undefined}
 											mediaUrl={mediaUrl}
+											cloudPath={isCloudAttachmentReference(path) ? path : undefined}
 											removeLabel={removeLabel}
 											removeDisabled={removeDisabled}
 											removeBusy={removeBusy}

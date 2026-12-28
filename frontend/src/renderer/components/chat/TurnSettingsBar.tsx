@@ -525,7 +525,8 @@ export function TurnSettingsBar({
 				: {}),
 		};
 	const lastLive = useRef<{ key: string; source: PickerSource } | undefined>(undefined);
-	const liveKey = `${harness}:${settings.model ?? ""}`;
+	const pickerScope = JSON.stringify([agentSwitch?.cloudOrgId, agentSwitch?.hostId, agentSwitch?.projectId]);
+	const liveKey = `${pickerScope}:${harness}:${settings.model ?? ""}`;
 	if (!modelsLoading && !disabled) lastLive.current = { key: liveKey, source: current };
 	// A V2 orchestrator restarts by itself after an app update; its picker must not show that.
 	const keptSource = permissionsFixed && modelsLoading && lastLive.current?.key === liveKey ? lastLive.current.source : undefined;
@@ -581,6 +582,7 @@ export function TurnSettingsBar({
 						<>
 							{beforePicker}
 							<AgentModelPicker
+								key={pickerScope}
 								currentHarness={harness}
 								current={keptSource ?? current}
 								agentSwitch={agentSwitch}

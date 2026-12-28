@@ -144,12 +144,12 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
  * chat scrolls to it; a reply opens its session.
  */
 export function commandPaletteCloudChatSearchQueryOptions(
-	cloud: { client: CloudCpClient; baseUrl: string },
+	cloud: { client: CloudCpClient; baseUrl: string; userId: string },
 	orgIds: readonly string[],
 	query: string,
 ) {
 	return {
-		queryKey: ["palette-cloud-chat-search", cloud.baseUrl, [...orgIds].sort().join(","), query] as const,
+		queryKey: ["palette-cloud-chat-search", cloud.baseUrl, cloud.userId, [...orgIds].sort().join(","), query] as const,
 		queryFn: async ({ signal }: { signal?: AbortSignal } = {}) => {
 			// Typing on changes the query, which cancels this one while it waits.
 			await pause(CLOUD_CHAT_SEARCH_DEBOUNCE_MS, signal);
@@ -162,7 +162,11 @@ export function commandPaletteCloudChatSearchQueryOptions(
 				if (answer.status !== "rejected" || !(answer.reason instanceof CloudCpError) || answer.reason.status !== 429) return;
 				cloudChatSearchRestsUntil.set(restKey(cloud.baseUrl, searched[index]), Date.now() + (answer.reason.retryAfterMs ?? CLOUD_CHAT_SEARCH_BACKOFF_MS));
 			});
+			// Any other failure is told, so chats that were not searched never read as none found.
+			// 403 and 404 are access that has just ended, or a control plane without chat search.
+			const failed = answers.some((answer) => answer.status === "rejected" && !(answer.reason instanceof CloudCpError && [403, 404, 429].includes(answer.reason.status)));
 			return {
+				...(failed ? { failed } : {}),
 				results: answers.flatMap((answer) => answer.status === "fulfilled" ? answer.value.results : []).map((hit) => ({
 					messageId: hit.role === "user" ? `cloud-event-${hit.sequence}` : `cloud-search-${hit.sessionId}-${hit.sequence}`,
 					projectId: hit.projectId,

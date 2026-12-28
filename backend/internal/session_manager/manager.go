@@ -5,6 +5,7 @@ package sessionmanager
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -513,6 +514,8 @@ type Manager struct {
 	accountOverrideMu           sync.Mutex
 	accountOverrides            map[domain.SessionID]string
 	attachments                 *attachmentstore.Store
+	activeFileSends             sync.Map // [session, client message ID] currently being written
+	attachmentReclaimMu         sync.Mutex
 	attachmentSuffix            func() (string, error)
 	dataDir                     string
 	runFilePath                 string
@@ -1972,7 +1975,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	queuedPrompt := ""
 	if asyncChat {
-		queuedPrompt = appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments))
+		queuedPrompt = attachmentstore.AppendReferences(prompt, spawnAttachmentRefs(cfg.Attachments), ports.AttachmentNames(cfg.Attachments)...)
 	}
 	if prep != nil {
 		// A synchronous spawn can be promoted as ready only after the hidden
@@ -2177,7 +2180,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAttachments, err)
 		}
-		prompt = appendAttachmentReferences(prompt, refs)
+		prompt = attachmentstore.AppendReferences(prompt, refs, ports.AttachmentNames(cfg.Attachments)...)
 	}
 
 	if cfg.BeforeStart != nil {
@@ -7167,18 +7170,31 @@ func (m *Manager) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 // ports.MessageDeliveryState). It is empty only when the send failed.
 func (m *Manager) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
 	if attachment != nil {
-		// Reuses StageAttachments rather than a bespoke writer: it already owns the
-		// empty-workspace guard (refusing beats writing under the daemon's cwd),
-		// randomized naming safe for a session sent to repeatedly, directory
-		// creation, and the git-exclude step.
-		refs, err := m.StageAttachments(ctx, id, []ports.SpawnAttachment{*attachment})
+		file := *attachment
+		if handle := options.ClientMessageID; handle != "" {
+			// A retried inline attachment must name the same file before
+			// fileDelivery compares the complete message with its receipt.
+			unlock, err := m.attachments.LockDelivery(ctx, id, handle)
+			if err != nil {
+				return "", err
+			}
+			defer unlock()
+			digest := sha256.Sum256([]byte(fmt.Sprintf("inline:%q:%q:%q:%q:%x", id, handle, file.Ext, file.Upload, sha256.Sum256(file.Data))))
+			file.Fingerprint = fmt.Sprintf("%x", digest[:16])
+		}
+		refs, err := m.StageAttachments(ctx, id, []ports.SpawnAttachment{file})
 		if err != nil {
 			return "", errors.Errorf("send %s: attachment: %w", id, err)
+		}
+		if options.ClientMessageID != "" {
+			defer func() {
+				_, _ = m.UpdateAttachmentLeases(context.WithoutCancel(ctx), id, refs, nil)
+			}()
 		}
 		message = appendAttachmentReferences(message, refs)
 	}
 	options.InteractionAt = m.clock()
-	return m.sendWithConfirmationStop(ctx, id, message, "", options, nil)
+	return m.sendWithConfirmationStop(ctx, id, message, options.ClientMessageID, options, nil)
 }
 
 // SendWithClientMessageID delivers an automated message under a caller-chosen
@@ -7502,7 +7518,7 @@ func (m *Manager) sendWithConfirmationStop(
 	message, clientMessageID string,
 	options ports.MessageDeliveryOptions,
 	stop confirmationStopCheck,
-) (ports.MessageDeliveryState, error) {
+) (state ports.MessageDeliveryState, resultErr error) {
 	// A controller transition deliberately has a short interval with no writer.
 	// Queue internal/lifecycle sends durably instead of racing either controller
 	// or dropping coordination work; the transition worker drains this outbox
@@ -7512,16 +7528,39 @@ func (m *Manager) sendWithConfirmationStop(
 	} else if queued {
 		return ports.MessageDeliveryQueued, nil
 	}
-	// Chat mode has no pane to type into, so it does not go through the messenger
-	// at all. Without this branch the send reached the runtime guard and was
-	// refused as "missing runtime handles" — true of the handles, wrong about the
-	// session, and it left `ao send` and orchestrator-to-worker relay unable to
-	// reach a chat worker.
-	if _, handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options); handled {
-		return state, err
+	var receipt *attachmentstore.FileReceipt
+	if options.ClientMessageID != "" {
+		key := [2]string{string(id), options.ClientMessageID}
+		if _, active := m.activeFileSends.LoadOrStore(key, struct{}{}); active {
+			return "", ErrDeliveryUnconfirmed
+		}
+		defer m.activeFileSends.Delete(key)
+		var accepted bool
+		var err error
+		receipt, accepted, err = m.fileDelivery(ctx, id, message, options)
+		if err != nil {
+			return "", err
+		}
+		if accepted {
+			return ports.MessageDeliveryAccepted, nil
+		}
 	}
 
-	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
+	if receipt != nil && receipt.Chat {
+		return m.sendChatFile(ctx, id, message, options, receipt)
+	}
+	if receipt == nil {
+		if _, handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options); handled || err != nil {
+			return state, err
+		}
+	}
+
+	// The provider envelope may replace a long message with a pointer.
+	// Keep the original file references for the terminal acceptance check.
+	originalMessage := message
+	if receipt != nil && !options.AuthoredByUser {
+		message = domain.WrapSessionDelivery(receipt.DeliveryID, message)
+	} else if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
 		deliveryID := clientMessageID
 		if deliveryID == "" {
 			deliveryID = "session-send:" + m.newLaunchID()
@@ -7596,9 +7635,74 @@ func (m *Manager) sendWithConfirmationStop(
 	// wrote; confirmActive must not press Enter on them. Wall time, like the
 	// terminal gate's lastInputAt.
 	inputBaseline := time.Now()
-	outcome, err := m.messenger.DeliverWithComposerCheck(ctx, id, message, composerBusy, afterWrite)
+	var reserve func(context.Context, domain.SessionRecord) error
+	var terminalLeases chatAttachmentLeaseStore
+	var held []string
+	reserved := false
+	if receipt != nil {
+		reserve = func(writeCtx context.Context, rec domain.SessionRecord) error {
+			if rec.Mode == domain.SessionModeChat {
+				return ErrInterfaceTransitionInProgress
+			}
+			receipt.InteractionAt = options.InteractionAt
+			receipt.LaunchID = rec.Metadata.RuntimeLaunchID
+			receipt.NeedsConfirmation = m.harnessNudgeSafe(rec.Harness)
+			// A persisted reservation can survive a restart and suppress
+			// another paste. Protect the files before it becomes visible.
+			if leases, ok := m.chatAttachmentLeases(); ok {
+				terminalLeases = leases
+				names, err := leases.HoldChatAttachmentLeases(writeCtx, id, []string{originalMessage})
+				if err != nil {
+					return err
+				}
+				held = names
+			}
+			if err := receipt.Save(writeCtx, true); err != nil {
+				return errors.Errorf("reserve terminal file delivery: %w", err)
+			}
+			reserved = true
+			return nil
+		}
+		prompt := afterWrite
+		afterWrite = func(writeCtx context.Context) error {
+			receipt.Written = true
+			if err := receipt.Save(context.WithoutCancel(writeCtx), false); err != nil {
+				return errors.Errorf("record terminal file delivery: %w", err)
+			}
+			if prompt != nil {
+				return prompt(writeCtx)
+			}
+			return nil
+		}
+	}
+	outcome, err := m.messenger.DeliverWithReservation(ctx, id, message, reserve, composerBusy, afterWrite)
+	// On refusal remove the reservation before releasing its files.
+	if reserved && outcome != sessionguard.Sent {
+		if cancelErr := receipt.Cancel(context.WithoutCancel(ctx)); cancelErr != nil {
+			return "", errors.Join(err, errors.Errorf("release terminal file delivery: %w", cancelErr))
+		}
+	}
+	// A terminal has no conversation insert to commit its leases. Once
+	// the write was attempted its files must survive even a lost reply.
+	if len(held) > 0 {
+		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatAttachmentCleanupTimeout)
+		if settleErr := terminalLeases.SettleChatAttachmentHolds(settleCtx, id, held, outcome == sessionguard.Sent); settleErr != nil {
+			m.logger.Warn("could not settle terminal attachment holds", "sessionID", id, "error", settleErr)
+		}
+		cancel()
+	}
 	if err != nil {
 		return "", errors.Errorf("send %s: %w", id, err)
+	}
+	if receipt != nil && outcome == sessionguard.Sent {
+		defer func() {
+			if resultErr == nil {
+				receipt.Done = true
+				if err := receipt.Save(context.WithoutCancel(ctx), false); err != nil {
+					state, resultErr = "", errors.Errorf("complete terminal file delivery: %w", err)
+				}
+			}
+		}()
 	}
 	switch outcome {
 	case sessionguard.SuppressedComposerBusy:
@@ -7618,7 +7722,7 @@ func (m *Manager) sendWithConfirmationStop(
 	}
 	// Chat and transition queues persist interaction in their acceptance transaction.
 	// Only direct terminal sends need this separate fact; outbox replay already has it.
-	if options.SenderSessionID != "" && clientMessageID == "" {
+	if options.SenderSessionID != "" && (clientMessageID == "" || options.ClientMessageID != "") {
 		if recorder, ok := m.store.(ports.SessionInteractionRecorder); ok {
 			if err := recorder.RecordSessionInteraction(context.WithoutCancel(ctx), id, options.SenderSessionID, options.InteractionAt); err != nil {
 				return "", errors.Errorf("record interaction: %w", err)
@@ -7633,6 +7737,14 @@ func (m *Manager) sendWithConfirmationStop(
 	// satisfy both; every other harness opts out via EmitsBlockedActivity —
 	// see ports.BlockedActivitySignaler.
 	rec, ok, err := m.store.GetSession(ctx, id)
+	if receipt != nil {
+		if !receipt.NeedsConfirmation {
+			return ports.MessageDeliveryAccepted, nil
+		}
+		if err != nil || !ok || rec.Metadata.RuntimeLaunchID != receipt.LaunchID {
+			return "", ErrDeliveryUnconfirmed
+		}
+	}
 	if err != nil {
 		// This lookup only decides whether the harness is confirm-eligible; a
 		// failure here cannot tell, so confirmation is skipped and the already
@@ -7649,6 +7761,9 @@ func (m *Manager) sendWithConfirmationStop(
 		confirmed, err := m.confirmActiveWithStop(ctx, m.messenger, id, evidence, inputBaseline, stop)
 		if err != nil {
 			return "", errors.Errorf("send %s: %w", id, err)
+		}
+		if receipt != nil && !confirmed {
+			return "", ErrDeliveryUnconfirmed
 		}
 		// Observed activity alone cannot be attributed to this message: the
 		// session may already have been in a turn, or another send may have
@@ -8470,20 +8585,7 @@ func (m *Manager) cleanupAttachments(ctx context.Context, id domain.SessionID) {
 // appendAttachmentReferences appends a block listing the attached file paths so
 // the agent knows to read them. Placed after the human's brief.
 func appendAttachmentReferences(prompt string, refs []string) string {
-	if len(refs) == 0 {
-		return prompt
-	}
-	var b strings.Builder
-	b.WriteString(prompt)
-	if strings.TrimSpace(prompt) != "" {
-		b.WriteString("\n\n")
-	}
-	b.WriteString("Attached files (read these files in the workspace for context):")
-	for _, ref := range refs {
-		b.WriteString("\n- ")
-		b.WriteString(ref)
-	}
-	return b.String()
+	return attachmentstore.AppendReferences(prompt, refs)
 }
 
 // buildSpawnTexts returns the user-facing prompt and the system prompt to

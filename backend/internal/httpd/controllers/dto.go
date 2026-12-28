@@ -1744,6 +1744,7 @@ type MessageSenderHost struct {
 
 // SendSessionMessageRequest is the body of POST /api/v1/sessions/{sessionId}/send.
 type SendSessionMessageRequest struct {
+	ClientMessageID string `json:"clientMessageId,omitempty" maxLength:"128"`
 	// SenderSessionID is cooperative loopback attribution, not authentication.
 	SenderSessionID string             `json:"senderSessionId,omitempty"`
 	SenderName      string             `json:"senderName,omitempty" maxLength:"60"`

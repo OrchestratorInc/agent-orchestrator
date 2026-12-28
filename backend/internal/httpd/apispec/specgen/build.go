@@ -149,6 +149,14 @@ func Build() ([]byte, error) {
 		if err := r.AddOperation(oc); err != nil {
 			return nil, fmt.Errorf("add operation %s %s: %w", op.method, op.path, err)
 		}
+		if op.method == http.MethodPost {
+			switch op.path {
+			case "/api/v1/sessions", "/api/v1/cloud-spawns", "/api/v1/sessions/{sessionId}/send", "/api/v1/sessions/{sessionId}/conversation/steer-or-send":
+				body := r.Spec.Paths.MapOfPathItemValues[op.path].Post.RequestBody.RequestBody
+				body.Content["multipart/form-data"] = openapi31.MediaType{}
+				body.WithDescription("With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order.")
+			}
+		}
 		if op.rawReqBody != "" {
 			if err := setRawRequestBody(r.Spec, op.method, op.path, op.rawReqBody); err != nil {
 				return nil, err
