@@ -620,6 +620,9 @@ type Manager struct {
 	transitionDeliveryRunning   bool
 	transitionDeliveryWake      chan struct{}
 	transitionDeliveryAttemptMu sync.Mutex
+	// resumingMoves names the session of each account move whose stopped request
+	// has yet to resume, by transition id. transitionMu guards it.
+	resumingMoves map[string]domain.SessionID
 	// sendConfirm bounds the best-effort post-send confirmation that the session
 	// actually became active (the agent accepted the prompt). New fills in the
 	// sendConfirm* defaults; tests in this package shrink the timings directly.

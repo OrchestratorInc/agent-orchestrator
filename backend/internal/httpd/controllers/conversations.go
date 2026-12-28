@@ -504,6 +504,8 @@ func writeUsageLimitResumeError(w http.ResponseWriter, r *http.Request, err erro
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_USAGE_LIMIT_NOT_HELD", chatsvc.ErrNoUsageLimitedTurn.Error(), nil)
 	case errors.Is(err, chatsvc.ErrResumeQueued):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_QUEUED", chatsvc.ErrResumeQueued.Error(), nil)
+	case errors.Is(err, chatsvc.ErrResumeStopped):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_STOPPED", chatsvc.ErrResumeStopped.Error(), nil)
 	case errors.Is(err, chatsvc.ErrResumeMoved):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_MOVED", chatsvc.ErrResumeMoved.Error(), nil)
 	default:

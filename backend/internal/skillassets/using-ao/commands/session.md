@@ -431,7 +431,9 @@ the move ends.
 With `--model`, `--effort` or `--permission` on the same agent, `--resume` makes
 the change and runs the stopped request on it once, ahead of the messages queued
 behind it. If either cannot be done, neither is, unless the daemon stops in
-between: then the new settings can stay with the request still stopped. A model outside the agent's
+between: then the new settings can stay with the request still stopped. They also
+stay if the request is left in the queue (`CHAT_RESUME_QUEUED`), so that it runs
+on them: run `--resume` again to send it. A model outside the agent's
 list is refused, and so is a session that has ended: restore it first. Running
 the same command again after it worked is refused and changes nothing.
 

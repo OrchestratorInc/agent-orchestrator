@@ -1322,11 +1322,14 @@ func TestResumeStaysWithItsTurnAndAccount(t *testing.T) {
 	if stored, err := h.st.TurnByID(ctx, retry.ID); err != nil || stored.RetryOfTurnID != source.ID {
 		t.Fatalf("resumed turn = %+v, %v", stored, err)
 	}
+	if again, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, want); err != nil || again.ID != retry.ID {
+		t.Fatalf("resume of a request that runs again = %+v, %v; want its one retry", again, err)
+	}
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retry.ProviderTurnID,
 		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
 	failedTurnSnapshot(t, h.harness, retry.ID)
-	if again, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, want); err != nil || again.ID != retry.ID {
-		t.Fatalf("resume of a request whose retry hit the limit too = %+v, %v; want its one retry", again, err)
+	if _, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, want); !errors.Is(err, chatsvc.ErrResumeStopped) {
+		t.Fatalf("resume of a request whose retry hit the limit too = %v", err)
 	}
 	if pending, err := h.svc.ResumePending(ctx, testSession, source.ID); err != nil || pending {
 		t.Fatalf("pending after its retry = %v, %v", pending, err)
@@ -1459,6 +1462,27 @@ func testUnsentResume(t *testing.T, run func(context.Context, *chatsvc.Service, 
 	}
 	if pending, err := h.svc.ResumePending(ctx, testSession, source.ID); err != nil || pending {
 		t.Fatalf("still pending = %v, %v", pending, err)
+	}
+}
+
+func TestAQueuedResumeKeepsThePicksItWasAskedFor(t *testing.T) {
+	ctx := t.Context()
+	var broken *undispatchedStore
+	h := newHarnessWithConversationAndStoreForHarness(t, nil, func(st *sqlite.Store) chatsvc.Store {
+		broken = &undispatchedStore{Store: st}
+		return broken
+	}, domain.HarnessCodex)
+	source := failUsageLimitedTurnBehindQueue(t, h, "queued note")
+	broken.fail.Store(true)
+	if _, _, err := h.svc.ResumeWithPicks(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, Model: "picked", ResumeTurnID: source.ID}, nil); !errors.Is(err, chatsvc.ErrResumeQueued) {
+		t.Fatalf("resume that could not be dispatched = %v", err)
+	}
+	broken.fail.Store(false)
+	if _, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, chatsvc.UsageLimitResume{}); err != nil {
+		t.Fatal(err)
+	}
+	if retry, err := h.st.LatestAutoResumeTurn(ctx, source.ConversationID); err != nil || retry.Model != "picked" {
+		t.Fatalf("the queued request ran on %q, %v; want the model it was asked for", retry.Model, err)
 	}
 }
 

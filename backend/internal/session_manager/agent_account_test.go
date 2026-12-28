@@ -1236,6 +1236,53 @@ func TestAccountTransitionResumeFallbackFollowsLaterMoves(t *testing.T) {
 	}
 }
 
+// The outbox worker runs on its own schedule, so it can meet a completed move
+// whose stopped request has not resumed yet.
+func TestAMessageSentDuringAnAccountMoveWaitsForTheResume(t *testing.T) {
+	grace := accountMoveResumeGrace
+	accountMoveResumeGrace = 2 * time.Second
+	t.Cleanup(func() { accountMoveResumeGrace = grace })
+	manager, store, _, inner, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+	chat := &limitedQueueChat{transitionChat: inner, limited: true}
+	manager.chat = chat
+	transition, err := manager.StartAccountTransitionToResume(t.Context(), "session-1", "acct-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := transition
+	failed.ID, failed.ResumeTurnID, failed.Phase = "earlier", "", domain.SessionInterfaceTransitionFailed
+	failed.CreatedAt = transition.CreatedAt.Add(-time.Second)
+	store.mu.Lock()
+	store.transitions[failed.ID] = failed
+	store.mu.Unlock()
+	for _, id := range []string{transition.ID, failed.ID} {
+		if err := store.EnqueueSessionInterfaceTransitionMessage(t.Context(), id, "during-"+id, "one more thing", time.Now(), ports.MessageDeliveryOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	awaitTransition(t, store, transition.ID)
+	if err := manager.deliverAllTransitionMessages(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	chat.set(func() {
+		if len(chat.resumed) != 0 || len(inner.relayIDs) != 0 {
+			t.Fatalf("resumed %v and sent %v, want both to wait", chat.resumed, inner.relayIDs)
+		}
+	})
+	awaitCondition(t, func() bool {
+		pending, err := store.ListPendingSessionInterfaceTransitionMessages(t.Context(), transition.ID)
+		return err == nil && len(pending) == 0
+	})
+	chat.set(func() {
+		if len(chat.resumed) != 1 {
+			t.Fatalf("the message was sent after %d resumes, want 1", len(chat.resumed))
+		}
+	})
+	if err := manager.deliverAllTransitionMessages(t.Context()); err != nil || len(inner.relayIDs) != 2 {
+		t.Fatalf("sent %v, %v; want both messages after the resume", inner.relayIDs, err)
+	}
+}
+
 func TestFailedAccountTransitionKeepsAQueueItCannotRead(t *testing.T) {
 	manager, store, _, inner, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
 	chat := &limitedQueueChat{transitionChat: inner, readErr: errors.New("database is locked")}

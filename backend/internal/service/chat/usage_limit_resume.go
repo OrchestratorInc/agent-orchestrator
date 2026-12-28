@@ -24,6 +24,9 @@ var ErrResumeMoved = errors.New("the session is on another account or agent now,
 // ErrResumeQueued is a stopped request whose retry was recorded but not sent.
 var ErrResumeQueued = errors.New("the request waits in the queue to run again and has not been sent yet. Check the chat before sending it again")
 
+// ErrResumeStopped is a named request whose one retry has already failed too.
+var ErrResumeStopped = errors.New("the request already ran again and stopped again. Check the chat before resuming it or sending it again")
+
 // UsageLimitResume is what a resume was asked for. An empty field takes what the
 // session has when it runs; a set one that no longer holds refuses the resume.
 type UsageLimitResume struct {
@@ -45,7 +48,7 @@ func (s *Service) UsageLimitedTurn(ctx context.Context, id domain.SessionID) (do
 }
 
 // ResumeUsageLimitedTurn runs that request again, ahead of the messages queued
-// behind it, as Resume does. A turn want names that already ran again is
+// behind it, as Resume does. A turn want names that already runs again is
 // returned as it is, so every resume of one request shares one retry.
 func (s *Service) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, want UsageLimitResume) (domain.ConversationTurn, error) {
 	if want.TurnID == "" {
@@ -69,26 +72,43 @@ func (s *Service) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionI
 
 func resumeLocked(ctx context.Context, controller *Controller, turnID string) (domain.ConversationTurn, error) {
 	turn, err := controller.retryTurnLocked(ctx, turnID, nil, LimitResolvedRetried)
+	if err == nil && turn.State == domain.TurnStateQueued {
+		turn, err = controller.sendQueuedRetryLocked(ctx, turnID, turn)
+	}
+	if err != nil && !errors.Is(err, ErrControllerHandoff) {
+		if retry, _, readErr := recordedRetry(context.WithoutCancel(ctx), controller.store, controller.conversation.ID, turnID); readErr == nil && retry.State == domain.TurnStateQueued {
+			err = errors.Join(ErrResumeQueued, err)
+		}
+	}
 	if err != nil {
 		return turn, err
 	}
 	switch turn.State {
-	case domain.TurnStateQueued:
-		return controller.sendQueuedRetryLocked(ctx, turnID, turn)
 	case domain.TurnStateCancelled:
 		return turn, ErrNoUsageLimitedTurn
+	case domain.TurnStateFailed:
+		return turn, ErrResumeStopped
 	}
 	return turn, nil
+}
+
+func recordedRetry(ctx context.Context, store Store, conversationID, turnID string) (domain.ConversationTurn, bool, error) {
+	retryID, retried, err := store.RetryTurnIDForSource(ctx, conversationID, turnID)
+	if err != nil || !retried {
+		return domain.ConversationTurn{}, false, err
+	}
+	retry, err := store.TurnByID(ctx, retryID)
+	return retry, err == nil, err
 }
 
 // sendQueuedRetryLocked sends a recorded retry that never left the queue, ahead
 // of the messages the stopped request still holds there.
 func (c *Controller) sendQueuedRetryLocked(ctx context.Context, sourceID string, retry domain.ConversationTurn) (domain.ConversationTurn, error) {
 	if c.busy() {
-		return retry, errors.Join(ErrResumeQueued, ErrTurnRunning)
+		return retry, ErrTurnRunning
 	}
 	if err := c.sendBlocked(ctx); err != nil {
-		return retry, errors.Join(ErrResumeQueued, err)
+		return retry, err
 	}
 	source, err := c.store.TurnByID(ctx, sourceID)
 	if err != nil {
@@ -104,16 +124,12 @@ func (c *Controller) sendQueuedRetryLocked(ctx context.Context, sourceID string,
 	}
 	msg, err := c.queuedBatchInput(ctx, queued[at:at+1], nil)
 	if err != nil {
-		return retry, errors.Join(ErrResumeQueued, err)
+		return retry, err
 	}
 	msg.AuthoredByUser = queued[at].AuthoredByUser
 	sent, err := c.dispatch(ctx, retry.ID, msg, c.now(), false, nil, nil)
 	if err == nil {
 		c.reportLimitResolved(source, LimitResolvedRetried)
-		return sent, nil
-	}
-	if current, readErr := c.store.TurnByID(ctx, retry.ID); readErr == nil && current.State == domain.TurnStateQueued {
-		err = errors.Join(ErrResumeQueued, err)
 	}
 	return sent, err
 }
@@ -184,7 +200,8 @@ func (s *Service) admitResumeLocked(ctx context.Context, controller *Controller,
 }
 
 // ResumeWithPicks runs request's usage-limited turn again on the model, effort
-// and permission mode it picks for the agent already running, or changes nothing.
+// and permission mode it picks for the agent already running, or changes nothing,
+// unless the request is left in the queue to run on those picks.
 // sameAgent is false, and nothing is done, when request names another agent.
 // Any doubt that the picks run refuses it: they would cost the stopped request.
 func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, doubts []string) (result domain.ProviderSwitchResult, sameAgent bool, err error) {
@@ -246,7 +263,8 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 		result.SettingsUpdated = true
 	}
 	_, err = resumeLocked(ctx, controller, admitted)
-	if err != nil && result.SettingsUpdated {
+	// A retry left in the queue keeps the picks it was asked to run on.
+	if err != nil && result.SettingsUpdated && !errors.Is(err, ErrResumeQueued) {
 		_, undo := s.setTurnSettingsLocked(context.WithoutCancel(ctx), controller, owner, previous)
 		err = errors.Join(err, undo)
 	}
@@ -277,12 +295,8 @@ func (s *Service) ResumePending(ctx context.Context, id domain.SessionID, turnID
 	if err != nil || !limited || turn.ID != turnID {
 		return false, err
 	}
-	retryID, retried, err := s.store.RetryTurnIDForSource(ctx, turn.ConversationID, turnID)
-	if err != nil || !retried {
-		return err == nil, err
-	}
-	retry, err := s.store.TurnByID(ctx, retryID)
-	return err == nil && retry.State == domain.TurnStateQueued, err
+	retry, retried, err := recordedRetry(ctx, s.store, turn.ConversationID, turnID)
+	return err == nil && (!retried || retry.State == domain.TurnStateQueued), err
 }
 
 // QueueWaitsForResume reports whether the chat's queue waits behind a request a
