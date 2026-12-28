@@ -7617,6 +7617,9 @@ export function Timeline({
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
+			data-chat-find-open={find.open ? "" : undefined}
+			data-chat-comments={commentColumn ? "" : undefined}
+			data-chat-selection={selectionAction || editingAnnotation ? "" : undefined}
 			className="relative flex min-h-0 flex-1 flex-col [--edge-fade-end-size:var(--space-3)] [--edge-fade-surface:var(--color-bg-primary)]"
 			data-testid="chat-timeline"
 			// The timeline is a fixed-size flex item with its own scroll viewport.
