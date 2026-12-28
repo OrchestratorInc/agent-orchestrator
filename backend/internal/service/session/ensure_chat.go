@@ -68,6 +68,20 @@ func chatUnsupported(old *domain.Session, harness domain.AgentHarness) EnsureCha
 		Reason: string(harness) + " does not support Chat UI, so this project stays a project in Orchestrator V2."}
 }
 
+// terminalDraftChecker reports whether a terminal holds text the user typed and has not sent.
+type terminalDraftChecker interface {
+	TerminalHoldsDraft(ctx context.Context, id domain.SessionID) (bool, error)
+}
+
+func (s *Service) terminalHoldsDraft(ctx context.Context, id domain.SessionID) bool {
+	checker, ok := s.manager.(terminalDraftChecker)
+	if !ok {
+		return false
+	}
+	held, err := checker.TerminalHoldsDraft(ctx, id)
+	return err == nil && held
+}
+
 // idleRetirer retires an orchestrator only while no turn runs in it.
 type idleRetirer interface {
 	RetireIdleForReplacement(ctx context.Context, id domain.SessionID) error
@@ -307,6 +321,11 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 	if last := status.Transition; last != nil && last.TargetMode == domain.SessionModeChat && last.Phase == domain.SessionInterfaceTransitionFailed &&
 		s.now().Sub(last.UpdatedAt) < failedSwitchShown {
 		result.State, result.ReasonCode, result.Reason = EnsureChatFailed, last.ErrorCode, last.ErrorDetail
+		return result, nil
+	}
+	if (status.Supported || status.ReasonCode == "INTERFACE_HANDOFF_UNSUPPORTED") && s.terminalHoldsDraft(ctx, home.ID) {
+		result.State, result.ReasonCode = EnsureChatWaiting, "TERMINAL_DRAFT"
+		result.Reason = "The orchestrator's terminal has text you have not sent. Send or clear it, and the orchestrator moves to Chat."
 		return result, nil
 	}
 	if !status.Supported {

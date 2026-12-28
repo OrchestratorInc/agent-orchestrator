@@ -1713,21 +1713,22 @@ describe("the V1 → V2 marker", () => {
 		marker,
 		{ ...automation("t2", 6, "What next?"), sequence: 11 }, { ...reply("t2", 6, "Shipping the fix."), sequence: 12 },
 	];
-	const renderBotChat = (chat: ConversationItem[]) => {
+	const chatOf = (chat: ConversationSnapshot) => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		queryClient.setQueryData(workspaceQueryKey, []);
-		return render(
+		return (
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
 					<ChatBotIdentity.Provider value={{ name: "Juno", face: <span data-testid="bot-face" /> }}>
 						<BubbleReplies.Provider value>
-							<ChatWorkspace snapshot={snapshot(chat, "completed")} sessionRole="orchestrator" />
+							<ChatWorkspace snapshot={chat} sessionRole="orchestrator" />
 						</BubbleReplies.Provider>
 					</ChatBotIdentity.Provider>
 				</TooltipProvider>
-			</QueryClientProvider>,
+			</QueryClientProvider>
 		);
 	};
+	const renderBotChat = (chat: ConversationItem[]) => render(chatOf(snapshot(chat, "completed")));
 
 	it("draws the move to Orchestrator V2 as one switch line between the V1 history and what follows", () => {
 		renderOrchestrator(items());
@@ -1826,6 +1827,16 @@ describe("the V1 → V2 marker", () => {
 		expect(screen.getByText("Usage is fine.").compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(screen.getByText("Usage is fine.").closest(".chat-bubble")).toBeNull();
 		expect(screen.getByText("Shipping the fix.").closest(".chat-bubble")).not.toBeNull();
+	});
+
+	it("says V2 starts after the turn the switch found running, until that turn ends", () => {
+		const cut: ConversationItem[] = [{ ...automation("t1", 1, "Check usage."), sequence: 1 }, marker];
+		const { rerender } = render(chatOf(snapshot(cut, "running")));
+		expect(screen.getByRole("separator", { name: "Orchestrator V2 starts after this turn" })).toBeInTheDocument();
+		rerender(chatOf(snapshot(cut, "completed")));
+		expect(screen.getByRole("separator", { name: "Switched to Juno" })).toBeInTheDocument();
+		rerender(chatOf(snapshot([marker, { ...automation("t2", 6, "What next?"), sequence: 12 }], "running")));
+		expect(screen.getByRole("separator", { name: "Switched to Juno" })).toBeInTheDocument();
 	});
 
 	it("opens the bot's name on a line only seconds old, once, and not on one stamped ahead of this clock", async () => {

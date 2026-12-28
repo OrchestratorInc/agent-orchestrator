@@ -559,9 +559,9 @@ export function newestActiveOrchestrator(sessions: WorkspaceSession[]): Workspac
 
 /** The terminal orchestrator that a Chat one took over from, kept so its conversation can still be opened. */
 export function earlierTerminalOrchestrator(sessions: WorkspaceSession[], current: WorkspaceSession): WorkspaceSession | undefined {
-	if (!isOrchestratorSession(current) || current.mode !== "chat" || current.cloud) return undefined;
+	if (!isOrchestratorSession(current) || current.mode !== "chat") return undefined;
 	return sessions
-		.filter((session) => isOrchestratorSession(session) && session.mode === "tui" && !session.cloud && sessionNewer(current, session))
+		.filter((session) => isOrchestratorSession(session) && session.mode === "tui" && sessionNewer(current, session))
 		.reduce<WorkspaceSession | undefined>((newest, session) => (!newest || sessionNewer(session, newest) ? session : newest), undefined);
 }
 

@@ -278,11 +278,11 @@ func replacedOrchestrator(rec domain.SessionRecord, recs []domain.SessionRecord)
 }
 
 // moveTerminalOrchestratorToChat starts the switch once the orchestrator's turn ends. One that cannot switch stays in
-// its terminal, where its wakes still tell the user the plain facts.
+// its terminal, where its wakes still tell the user the plain facts. One with unsent text moves when the user opens it.
 func (m *Manager) moveTerminalOrchestratorToChat(ctx context.Context, rec domain.SessionRecord) {
 	if !m.chatOnlyOrchestrator(ctx, rec.Kind) || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI ||
 		rec.IsTerminated || rec.HibernatedAt != nil || rec.Activity.State == domain.ActivityExited || rec.ProvisionState.IsProvisioning() ||
-		m.chat == nil || !m.chat.SupportsChat(rec.Harness) {
+		m.chat == nil || !m.chat.SupportsChat(rec.Harness) || m.composerHoldsDraft(ctx, rec, m.lastTerminalInputAt(rec)) {
 		return
 	}
 	_, err := m.StartInterfaceTransition(ctx, rec.ID, domain.SessionModeChat,

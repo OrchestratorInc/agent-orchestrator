@@ -72,7 +72,7 @@ function usePageShown(): boolean {
  */
 const STUCK_AFTER_MS = 30_000;
 /** The switch gave up because the terminal never looked idle, or waits for an answer. */
-const TERMINAL_BUSY_CODES = ["DRAIN_QUIESCENCE_UNVERIFIED", "DRAIN_DECISION_PENDING"];
+const TERMINAL_BUSY_CODES = ["DRAIN_QUIESCENCE_UNVERIFIED", "DRAIN_DECISION_PENDING", "SOURCE_DRAIN_FAILED"];
 
 /** Whether `pending` has held for STUCK_AFTER_MS on this orchestrator. */
 function useStuck(pending: boolean, key: string): boolean {
@@ -209,9 +209,10 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 
 	const terminalId = ensure.data?.session?.id;
 	// A switch that drains waits for the terminal's turn to end, as "waiting" does.
-	const working = !target.cloudOrgId && (ensure.data?.state === "waiting" || (ensure.data?.state === "switching" && ensure.data.transition?.phase === "draining"));
+	const working = (!target.cloudOrgId && ensure.data?.state === "waiting") || (ensure.data?.state === "switching" && ensure.data.transition?.phase === "draining");
 	const stuck = useStuck(!homeId && !offline && working, ensureKey);
 	const readinessUnknown = ensure.data?.reasonCode === "AGENT_READINESS_UNKNOWN";
+	const terminalDraft = ensure.data?.reasonCode === "TERMINAL_DRAFT";
 	const terminalBusy = ensure.data?.state === "failed" && TERMINAL_BUSY_CODES.includes(ensure.data.reasonCode ?? "");
 
 	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;
@@ -233,6 +234,10 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	) : null;
 	const noHome = offline ? reconnecting : guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>
+	) : terminalBusy ? (
+		<BotNotice alert action={<div className="flex gap-2">{openTerminal}{retry}</div>}>
+			{t("projectBots.chat.terminalBusy")}
+		</BotNotice>
 	) : agentMissing ? (
 		<BotNotice action={<Button size="sm" variant="primary" onClick={() => openGlobalSettings("harness", { harnessView: "cloud" })}>{t("createProject.openHarnessSettings")}</Button>}>
 			{t("projectBots.create.cloudAgentNeeded")}
@@ -241,16 +246,12 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		<BotLimitNotice bot={bot} reason={planLimit.reason} canUpgrade={Boolean(target.cloudOrgId) && offering.selfServeBilling && offering.canManageBilling} retry={retry} />
 	) : ensure.error ? (
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
-	) : terminalBusy ? (
-		<BotNotice alert action={<div className="flex gap-2">{openTerminal}{retry}</div>}>
-			{t("projectBots.chat.terminalBusy")}
-		</BotNotice>
 	) : ensure.data?.state === "failed" || (stuck && readinessUnknown) ? (
 		<BotNotice alert action={retry}>{ensure.data?.reason || t("projectBots.chat.failed")}</BotNotice>
 	) : working && terminalId && !readinessUnknown ? (
 		<BotNotice action={<div className="flex gap-2">{openTerminal}{stuck ? retry : null}</div>}>
-			{t("projectBots.chat.working", { name: bot.name })}
-			{stuck ? <><br />{t("projectBots.chat.workingLong")}</> : null}
+			{t(terminalDraft ? "projectBots.chat.terminalDraft" : "projectBots.chat.working", { name: bot.name })}
+			{stuck && !terminalDraft ? <><br />{t("projectBots.chat.workingLong")}</> : null}
 		</BotNotice>
 	) : ensure.data?.state === "waiting" ? (
 		<BotNotice>{t("projectBots.chat.waiting")}</BotNotice>

@@ -107,6 +107,15 @@ func (m *Manager) composerHoldsDraft(ctx context.Context, rec domain.SessionReco
 	return true
 }
 
+// TerminalHoldsDraft reports whether the session's terminal shows text the user typed and has not sent.
+func (m *Manager) TerminalHoldsDraft(ctx context.Context, id domain.SessionID) (bool, error) {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil || !ok {
+		return false, err
+	}
+	return m.composerHoldsDraft(ctx, rec, m.lastTerminalInputAt(rec)), nil
+}
+
 // composerFrameIsDraft reports whether a single captured frame positively shows
 // an unsent human draft. A provider-owned approval or input request is not a
 // human draft even when its rows read as composer text (the drain treats it the

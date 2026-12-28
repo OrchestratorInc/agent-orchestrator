@@ -28,7 +28,12 @@ type ensureChatCommander struct {
 	// readinessErr makes every readiness check fail, as a probe that went wrong.
 	readinessErr error
 	busy         bool
+	draft        bool
 	store        *fakeStore
+}
+
+func (c *ensureChatCommander) TerminalHoldsDraft(context.Context, domain.SessionID) (bool, error) {
+	return c.draft, nil
 }
 
 func (c *ensureChatCommander) InterfaceTransitionStatus(context.Context, domain.SessionID) (sessionmanager.InterfaceTransitionStatus, error) {
@@ -110,6 +115,7 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 		seed      func(*fakeStore)
 		status    sessionmanager.InterfaceTransitionStatus
 		startErr  error
+		draft     bool
 		want      EnsureChatState
 		wantStart bool
 		wantSpawn bool
@@ -133,6 +139,10 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			startErr: apierr.Conflict("SESSION_AWAITING_DECISION", "waiting on a decision", nil), want: EnsureChatWaiting, wantStart: true},
 		{name: "an agent that cannot hand over is replaced", seed: terminal, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"},
 			want: EnsureChatReady, wantSpawn: true, replaced: true},
+		{name: "unsent text in the terminal is not dropped by a switch", seed: terminal, draft: true,
+			status: sessionmanager.InterfaceTransitionStatus{Supported: true}, want: EnsureChatWaiting},
+		{name: "unsent text in the terminal is not dropped by a replacement", seed: terminal, draft: true,
+			status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"}, want: EnsureChatWaiting},
 		{name: "a stopped terminal that was never used is replaced", seed: exited(""), status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_MISSING"},
 			want: EnsureChatReady, wantSpawn: true, replaced: true},
 		{name: "a stopped terminal with a conversation is kept", seed: exited("ship it"), status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_MISSING"},
@@ -144,7 +154,7 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			st := newFakeStore()
 			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 			tc.seed(st)
-			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: tc.status, startErr: tc.startErr, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}}
+			fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: tc.status, startErr: tc.startErr, draft: tc.draft, chatAgents: map[domain.AgentHarness]bool{domain.HarnessClaudeCode: true}}
 			fc.store = st
 			store := &settingsSavingStore{fakeStore: st}
 			fc.spawnFunc = func(cfg ports.SpawnConfig) domain.SessionRecord {

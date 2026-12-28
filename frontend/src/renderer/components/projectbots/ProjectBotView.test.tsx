@@ -154,12 +154,31 @@ describe("ProjectBotView", () => {
 		expect(refetch).toHaveBeenCalled();
 	});
 
+	it("asks for the terminal's unsent text to be sent or cleared before Chat opens", () => {
+		state.ensure.data = { state: "waiting", reasonCode: "TERMINAL_DRAFT", session: { id: "ao-1" } };
+		show();
+		expect(screen.getByRole("status")).toHaveTextContent("You have unsent text in Ops's terminal.");
+		expect(screen.getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
+	});
+
 	it("says a switch that gave up on a busy terminal left it running", () => {
 		state.ensure.data = { state: "failed", reasonCode: "DRAIN_DECISION_PENDING", session: { id: "ao-1" } };
 		show();
 		expect(screen.getByRole("alert")).toHaveTextContent("still running and nothing was changed");
 		expect(screen.getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+	});
+
+	it("says the same for a Cloud orchestrator whose terminal is busy", () => {
+		state.workspace = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2", sessions: [], identity: bot };
+		state.agents = [];
+		state.ensure.data = { state: "switching", session: { id: "ao-1" }, transition: { phase: "draining" } };
+		const { rerender } = show();
+		expect(screen.getByRole("status")).toHaveTextContent("Ops is still working in its terminal.");
+		state.ensure.data = { state: "failed", reasonCode: "SOURCE_DRAIN_FAILED", session: { id: "ao-1" } };
+		rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(screen.getByRole("alert")).toHaveTextContent("still running and nothing was changed");
+		expect(screen.getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
 	});
 
 	it("shows why the switch failed with a retry, never a terminal", async () => {

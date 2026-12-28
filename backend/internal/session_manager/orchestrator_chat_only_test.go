@@ -78,6 +78,22 @@ func TestV2MovesATerminalOrchestratorToChat(t *testing.T) {
 	}
 }
 
+func TestV2LeavesATerminalWithUnsentTextAlone(t *testing.T) {
+	ctx := context.Background()
+	manager, store, runtime, _, _ := newTransitionManager(t, domain.SessionModeTUI)
+	asOrchestrator(store)
+	useFastInterfaceTransitionTimings(manager)
+	manager.agents = singleAgent{agent: transitionSurfaceAgent{}}
+	runtime.outputs = []string{draftTerminalOutput}
+	setOrchestratorMode(manager, domain.OrchestratorModeV2)
+	if err := manager.RefreshOrchestratorPrompts(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _ := store.GetLatestSessionInterfaceTransition(ctx, "session-1"); found {
+		t.Fatal("a terminal holding unsent text was moved to chat")
+	}
+}
+
 func TestV2LeavesAnEarlierTerminalOrchestratorAlone(t *testing.T) {
 	ctx := context.Background()
 	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)

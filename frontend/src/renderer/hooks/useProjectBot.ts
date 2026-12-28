@@ -213,6 +213,10 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 					throw error instanceof CloudCpError ? error : new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error });
 				});
 				const result = cloudEnsureChatResult(answer);
+				if (result.state === "switching" && result.session) {
+					const status = await client.getInterfaceTransition(target.cloudOrgId, result.session.id).catch(() => undefined);
+					if (status?.transition) result.transition = { phase: status.transition.phase } as EnsureChatResult["transition"];
+				}
 				if (result.state === "ready") {
 					const sessionId = result.session?.id;
 					const listed = queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })
