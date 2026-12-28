@@ -19644,6 +19644,153 @@ paths:
       summary: Claim an existing pull request for a session
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/pr/subscriptions:
+    get:
+      operationId: listSessionPRSubscriptions
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Include fired and canceled subscriptions.
+        in: query
+        name: all
+        schema:
+          description: Include fired and canceled subscriptions.
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPRSubscriptionsResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List pull request event subscriptions for a session
+      tags:
+      - sessions
+    post:
+      operationId: createSessionPRSubscription
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePRSubscriptionRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePRSubscriptionResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Subscribe a session to background pull request watcher events
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/pr/subscriptions/{subscriptionId}:
+    delete:
+      operationId: cancelSessionPRSubscription
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: PR subscription identifier.
+        in: path
+        name: subscriptionId
+        required: true
+        schema:
+          description: PR subscription identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelPRSubscriptionResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel an active pull request event subscription
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/preview:
     delete:
       operationId: clearSessionPreview
@@ -23377,14 +23524,14 @@ paths:
         merge
       tags:
       - settings
-  /api/v1/settings/canvas:
+  /api/v1/settings/background-ci:
     patch:
-      operationId: updateCanvas
+      operationId: updateBackgroundCI
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpdateCanvasRequest'
+              $ref: '#/components/schemas/UpdateBackgroundCIRequest'
         required: true
       responses:
         "200":
@@ -23411,7 +23558,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Turn the design canvas (Developer mode) on or off for new chat sessions
+      summary: Turn Background CI on or off for this machine
       tags:
       - settings
   /api/v1/settings/chat-hibernation:
@@ -26796,6 +26943,19 @@ components:
       - proposal
       - connector
       type: object
+    ArtifactFileRef:
+      properties:
+        deleteToken:
+          type: string
+        id:
+          type: string
+        path:
+          type: string
+      required:
+      - path
+      - id
+      - deleteToken
+      type: object
     ArtifactFileResponse:
       properties:
         fileFingerprint:
@@ -27817,6 +27977,13 @@ components:
       - connected
       - transport
       - target
+      type: object
+    CancelPRSubscriptionResponse:
+      properties:
+        subscription:
+          $ref: '#/components/schemas/PRSubscription'
+      required:
+      - subscription
       type: object
     CancelReviewResponse:
       properties:
@@ -30611,6 +30778,17 @@ components:
       properties:
         callerSessionId:
           type: string
+        deleteArtifactFiles:
+          description: Deletes only these artifact files, with their saved versions,
+            once the session is archived, and keeps its other files. Each is a file
+            of the session's artifactFiles, by its path, id and deleteToken, and a
+            bundle goes only with every file in it named. If any named file is no
+            longer at its path with that id and token, or a bundle holds a file not
+            named, nothing is deleted and artifactsDeleted is false. Sent instead
+            of deleteArtifacts when the session has artifactDeleteKeepsOtherFiles.
+          items:
+            $ref: '#/components/schemas/ArtifactFileRef'
+          type: array
         deleteArtifacts:
           type: boolean
       type: object
@@ -31298,6 +31476,12 @@ components:
       properties:
         activity:
           $ref: '#/components/schemas/DomainActivity'
+        artifactDeleteKeepsOtherFiles:
+          description: Set when the kill route takes deleteArtifactFiles, so archiving
+            deletes only the artifacts counted and keeps the other files in the session's
+            artifact directory. Absent from a daemon that can only delete the whole
+            directory.
+          type: boolean
         artifactFiles:
           items:
             $ref: '#/components/schemas/SessionArtifact'
@@ -33114,6 +33298,35 @@ components:
       required:
       - instruction
       type: object
+    CreatePRSubscriptionRequest:
+      properties:
+        events:
+          items:
+            type: string
+          minItems: 1
+          type: array
+        headSha:
+          type: string
+        note:
+          type: string
+        pr:
+          type: string
+      required:
+      - events
+      type: object
+    CreatePRSubscriptionResponse:
+      properties:
+        currentState:
+          $ref: '#/components/schemas/PRSubscriptionCurrentState'
+        next:
+          type: string
+        subscription:
+          $ref: '#/components/schemas/PRSubscription'
+      required:
+      - subscription
+      - currentState
+      - next
+      type: object
     CreateReportRequest:
       properties:
         followUpId:
@@ -34913,6 +35126,13 @@ components:
           type: boolean
         freed:
           type: boolean
+        keptArtifactIds:
+          description: IDs of artifacts named in deleteArtifactFiles that were kept,
+            though artifactsDeleted is true, because another file was registered at
+            their path during the delete.
+          items:
+            type: string
+          type: array
         ok:
           type: boolean
         sessionId:
@@ -35190,6 +35410,15 @@ components:
       - commits
       - truncated
       - summary
+      type: object
+    ListPRSubscriptionsResponse:
+      properties:
+        subscriptions:
+          items:
+            $ref: '#/components/schemas/PRSubscription'
+          type: array
+      required:
+      - subscriptions
       type: object
     ListProjectsResponse:
       properties:
@@ -36702,6 +36931,67 @@ components:
       - baseBranch
       - open
       - layers
+      type: object
+    PRSubscription:
+      properties:
+        closedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        createdAt:
+          format: date-time
+          type: string
+        events:
+          items:
+            type: string
+          type: array
+        firedEvent:
+          type: string
+        firedSummary:
+          type: string
+        headSha:
+          type: string
+        id:
+          type: string
+        note:
+          type: string
+        prNumber:
+          type: integer
+        prUrl:
+          type: string
+        sessionId:
+          type: string
+        status:
+          enum:
+          - active
+          - pending
+          - fired
+          - canceled
+          type: string
+      required:
+      - id
+      - sessionId
+      - prUrl
+      - prNumber
+      - events
+      - status
+      - createdAt
+      type: object
+    PRSubscriptionCurrentState:
+      properties:
+        ci:
+          type: string
+        headSha:
+          type: string
+        mergeability:
+          type: string
+        review:
+          type: string
+      required:
+      - ci
+      - review
+      - mergeability
       type: object
     PackSkillRequest:
       properties:
@@ -39074,6 +39364,9 @@ components:
       type: object
     SessionArtifact:
       properties:
+        deleteToken:
+          description: Opaque file identity to echo when archiving with deleteArtifactFiles.
+          type: string
         id:
           type: string
         inlineUrl:
@@ -41024,9 +41317,9 @@ components:
             Off keeps sessions open after merge. Applies to open and future worker
             sessions.
           type: boolean
-        canvas:
-          description: 'Developer mode: new chat sessions get the design canvas tools
-            and the app shows the Canvas tab.'
+        backgroundCi:
+          description: Allow PR event subscriptions and mid-turn CI feedback on this
+            machine.
           type: boolean
         chatHarnesses:
           items:
@@ -41120,7 +41413,7 @@ components:
       - claudeInChrome
       - commitAttribution
       - skillSharing
-      - canvas
+      - backgroundCi
       - notificationsRevamp
       - orchestratorMode
       - orchestratorNotifications
@@ -42958,7 +43251,7 @@ components:
           - "null"
           - string
       type: object
-    UpdateCanvasRequest:
+    UpdateBackgroundCIRequest:
       properties:
         enabled:
           type:

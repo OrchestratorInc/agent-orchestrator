@@ -1949,6 +1949,28 @@ function QueuedPromptButtons({ action }: { action: QueuedPromptAction }) {
 	);
 }
 
+function parseHumanMessageContent(message: ConversationMessage) {
+	const visibleText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
+	const outerComments = parseArtifactCommentMessage(visibleText);
+	const carried = outerComments && outerComments.batches.every((batch) => batch.path !== CANVAS_COMMENTS_PATH) ? outerComments : null;
+	const canvasParts = splitCanvasComments(carried ? carried.message : visibleText);
+	const visibleMessageText = canvasParts.text;
+	const excerptReferences = (message.content ?? []).filter(
+		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
+	);
+	const { body, attachments, names: stagedNames } = stagedAttachmentParts(withoutAnnotationPlaceholder(visibleMessageText, excerptReferences.length));
+	const stripAttachments = attachments.length > 0 || Boolean(message.cloudAttachments?.length) || canvasParts.comments.length > 0;
+	const hasAttachments = excerptReferences.length > 0 || stripAttachments;
+	const hasLeadMedia = Boolean(carried) || hasAttachments;
+	const showBubble = Boolean(body) || !hasLeadMedia;
+	return { carried, canvasParts, visibleMessageText, excerptReferences, body, attachments, stagedNames, stripAttachments, hasAttachments, hasLeadMedia, showBubble };
+}
+
+export function humanMessageClusterShape(message: ConversationMessage): { showBubble: boolean; hasLeadMedia: boolean } {
+	const { showBubble, hasLeadMedia } = parseHumanMessageContent(message);
+	return { showBubble, hasLeadMedia };
+}
+
 export function HumanMessage({
 	message,
 	sessionId,
@@ -1974,6 +1996,9 @@ export function HumanMessage({
 	activateBranchError,
 	onSelectAnnotation,
 	status,
+	joinedAbove = false,
+	compactGapAbove = joinedAbove,
+	joinedBelow = false,
 }: {
 	message: ConversationMessage;
 	/** The staged paths are relative to this session's workspace. */
@@ -2006,23 +2031,23 @@ export function HumanMessage({
 	 * bubble, and the row then stays in place with its time and actions in view.
 	 */
 	status?: ReactNode;
+	joinedAbove?: boolean;
+	compactGapAbove?: boolean;
+	joinedBelow?: boolean;
 }) {
 	const { t } = useTranslation();
-	// A cloud message's files are listed by the message itself; the references
-	// its local echo carries until the server's copy arrives are not prose.
-	// Artifact comments sent with the message are drawn as their own line, above it.
-	const visibleText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
-	const outerComments = parseArtifactCommentMessage(visibleText);
-	// A canvas batch is drawn as tiles (below), not as an artifact's comment line;
-	// it may also sit inside an artifact's batch, as the user's message there.
-	const carried = outerComments && outerComments.batches.every((batch) => batch.path !== CANVAS_COMMENTS_PATH) ? outerComments : null;
-	// Canvas comments the message carried are drawn as tiles, not as their text.
-	const canvasParts = splitCanvasComments(carried ? carried.message : visibleText);
-	const visibleMessageText = canvasParts.text;
-	const excerptReferences = (message.content ?? []).filter(
-		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
-	);
-	const { body, attachments, names: stagedNames } = stagedAttachmentParts(withoutAnnotationPlaceholder(visibleMessageText, excerptReferences.length));
+	const {
+		carried,
+		canvasParts,
+		visibleMessageText,
+		excerptReferences,
+		body,
+		attachments,
+		stagedNames,
+		stripAttachments,
+		hasLeadMedia,
+		showBubble,
+	} = parseHumanMessageContent(message);
 	const annotations = excerptReferences.map((excerpt): ChatAnnotationSummaryItem => ({
 		fileReference: excerpt.fileReference, id: excerpt.annotationId ?? excerpt.fileReference?.id, order: excerpt.annotationOrder ?? excerpt.fileReference?.order,
 		text: excerpt.text ?? "",
@@ -2032,12 +2057,8 @@ export function HumanMessage({
 		revision: excerpt.sourceRevision,
 		snapshot: excerpt.snapshot,
 	}));
-	const stripAttachments = attachments.length > 0 || Boolean(message.cloudAttachments?.length) || canvasParts.comments.length > 0;
-	const hasAttachments = annotations.length > 0 || stripAttachments;
 	// The skills and files it sent as chips, drawn as colored text, and the people it named.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, message.mentions);
-	// Attachments carry themselves, so a message of nothing else draws no empty bubble.
-	const showBubble = Boolean(body) || (!hasAttachments && !carried);
 	// A message that tags people started an aside: it draws as only a dashed box
 	// with its text and chips (no author line, no fill, no tint), the same for
 	// everyone. Its thread's marker is the comment icon in the right margin.
@@ -2078,11 +2099,13 @@ export function HumanMessage({
 		</>
 	);
 	const besideBubble = bubbleChat && showBubble && !aside && !message.fromAside;
+	const clubbedPlain = !bubbleChat && showBubble && !aside && !message.fromAside && !editing && !status && !(branchPoint && onActivateBranch) && !queued && !waits && (joinedAbove || joinedBelow);
+	const actionsBesideBubble = besideBubble || clubbedPlain;
 	// The editor's Cancel and Send take that same line, so starting an edit moves nothing.
 	const editActionRowClass = "mt-1 flex h-7 items-center gap-1";
 	return (
 		<div
-			className="group/message relative flex flex-col items-end gap-1"
+			className={cn("group/message relative flex flex-col items-end gap-1", !bubbleChat && compactGapAbove && "-mt-1.5")}
 			// Messages in a row read as one group (styles.css); one under a day stamp starts its own.
 			data-bubble-user={besideBubble ? "" : undefined}
 			data-bubble-starts={besideBubble && !timeStamped && !carried && !message.authorName ? "" : undefined}
@@ -2094,9 +2117,9 @@ export function HumanMessage({
 		>
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
-			{waits || (message.authorName && !aside) ? (
+			{waits || (message.authorName && !aside && (!joinedAbove || bubbleChat)) ? (
 				<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
-					{message.authorName ? <span className="min-w-0 truncate" data-chat-message-author>{message.authorName}</span> : null}
+					{message.authorName && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate" data-chat-message-author>{message.authorName}</span> : null}
 					{waits ? <span className="shrink-0 rounded-full bg-muted px-2 text-caption leading-4.5" data-after-this-turn>{t("chat.automation.afterThisTurn")}</span> : null}
 				</span>
 			) : null}
@@ -2169,8 +2192,8 @@ export function HumanMessage({
 							</div>
 						</div>
 					) : showBubble ? (
-						<div className={besideBubble ? "flex w-full min-w-0 items-center justify-end gap-1" : "contents"}>
-						{besideBubble ? (
+						<div className={actionsBesideBubble ? "flex w-full min-w-0 items-center justify-end gap-1" : "contents"}>
+						{actionsBesideBubble ? (
 							<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-actions="">
 								{messageActions}
 							</div>
@@ -2180,7 +2203,11 @@ export function HumanMessage({
 							/* Themes draw sent and queued differently; light theme needs to tell them
 							   apart in CSS because it paints an enclosure only around a sent one. */
 							data-queued={queued || waits ? "" : undefined}
-							className={humanBubbleClass(queued || waits)}
+							className={cn(
+								humanBubbleClass(queued || waits),
+								!bubbleChat && joinedAbove && !hasLeadMedia && "rounded-tr-xs",
+								!bubbleChat && joinedBelow && "rounded-br-xs",
+							)}
 							ref={besideBubble ? tightBubbleRef : undefined}
 						>
 							<CollapsibleHumanBody stateKey={visibleMessageText}>
@@ -2199,10 +2226,10 @@ export function HumanMessage({
 					) : null}
 				</>
 			)}
-			{editing || (besideBubble && !status && !(branchPoint && onActivateBranch)) ? null : (
+			{editing || (actionsBesideBubble && !status && !(branchPoint && onActivateBranch)) ? null : (
 				<div className={actionRowClass}>
 					{status ? <div className="mr-1 flex items-center">{status}</div> : null}
-					{besideBubble ? null : (
+					{actionsBesideBubble ? null : (
 						<div className={cn("flex items-center gap-2", !status && !waits && "opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
 							{messageActions}
 						</div>
@@ -5535,12 +5562,39 @@ function SentQuote({ annotations, onSelect, className }: {
  * changed course without a new exchange starting.
  */
 
+function parseSteerContent(activity: ConversationActivity) {
+	const annotations = steerAnnotations(activity.detail?.content);
+	const rawText = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
+	const carried = parseArtifactCommentMessage(rawText);
+	const text = carried ? carried.message : rawText;
+	const senderSessionId = activity.detail?.senderSessionId?.trim();
+	const visibleText = senderSessionId ? stripSteerSenderPrefix(text, senderSessionId) : humanVisibleText(text);
+	const { body, attachments, names: stagedNames } = stagedAttachmentParts(visibleText);
+	const cloudAttachments = activity.detail?.cloudAttachments ?? [];
+	let stagedImagesToMatch = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path)).length;
+	const remainingContent = (activity.detail?.content ?? []).filter((item) => {
+		if (item.type === "excerpt" || item.type === "file_reference") return false;
+		if (item.type !== "image" || stagedImagesToMatch === 0) return true;
+		stagedImagesToMatch -= 1;
+		return false;
+	});
+	const hasLeadMedia = Boolean(carried) || annotations.length > 0 || attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0;
+	const showBubble = Boolean(body) || !hasLeadMedia;
+	return { annotations, carried, senderSessionId, body, attachments, stagedNames, cloudAttachments, remainingContent, hasLeadMedia, showBubble };
+}
+
+export function steerActivityClusterShape(activity: ConversationActivity): { showBubble: boolean; hasLeadMedia: boolean } {
+	const { showBubble, hasLeadMedia } = parseSteerContent(activity);
+	return { showBubble, hasLeadMedia };
+}
+
 export function SteerMessage({
 	activity,
 	sessionId,
 	apiBaseUrl = getApiBaseUrl(),
 	onSelectAnnotation,
 	joinedAbove = false,
+	compactGapAbove = joinedAbove,
 	hideFooter = false,
 }: {
 	activity: ConversationActivity;
@@ -5548,6 +5602,7 @@ export function SteerMessage({
 	apiBaseUrl?: string | null;
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
 	joinedAbove?: boolean;
+	compactGapAbove?: boolean;
 	hideFooter?: boolean;
 }) {
 	const { t } = useTranslation();
@@ -5558,12 +5613,18 @@ export function SteerMessage({
 	const deleting = Boolean(deletableTurnId && steerDelete?.deletingTurnId === deletableTurnId);
 	// A bubbles chat sends every message straight in, so "Steered" marks nothing there.
 	const bubbleChat = useContext(BubbleReplies);
-	const annotations = steerAnnotations(activity.detail?.content);
-	const rawText = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
-	// Artifact comments steered with the text are drawn as their own line, above it.
-	const carried = parseArtifactCommentMessage(rawText);
-	const text = carried ? carried.message : rawText;
-	const senderSessionId = activity.detail?.senderSessionId?.trim();
+	const {
+		annotations,
+		carried,
+		senderSessionId,
+		body,
+		attachments,
+		stagedNames,
+		cloudAttachments,
+		remainingContent,
+		hasLeadMedia,
+		showBubble,
+	} = parseSteerContent(activity);
 	const senderProjectId = activity.detail?.senderProjectId?.trim();
 	const senderLabel = activity.detail?.senderDisplayName?.trim() || senderSessionId;
 	// From another AO session, or from the orchestrator that spawned this one (a Cloud
@@ -5572,24 +5633,11 @@ export function SteerMessage({
 	const senderHref = senderSessionId && senderProjectId
 		? `ao://sessions/${encodeURIComponent(senderProjectId)}/${encodeURIComponent(senderSessionId)}`
 		: undefined;
-	const visibleText = senderSessionId ? stripSteerSenderPrefix(text, senderSessionId) : humanVisibleText(text);
-	const { body, attachments, names: stagedNames } = stagedAttachmentParts(visibleText);
-	const cloudAttachments = activity.detail?.cloudAttachments ?? [];
 	// Only the person's own steer is marked; a steer from another session is not theirs.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, activity.detail?.mentions);
 	// Guidance that tags people started an aside: a dashed box, as a message.
 	const asideShown = useAsideMarker(activity.detail?.asideId);
 	const aside = asideShown && !senderSessionId ? activity.detail?.asideId : undefined;
-	let stagedImagesToMatch = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path)).length;
-	// Composer images are recorded twice: once as durable staged paths and once as
-	// native prompt blocks. Suppress only the corresponding leading native images;
-	// later image blocks may be distinct provider content and must remain visible.
-	const remainingContent = (activity.detail?.content ?? []).filter((item) => {
-		if (item.type === "excerpt" || item.type === "file_reference") return false;
-		if (item.type !== "image" || stagedImagesToMatch === 0) return true;
-		stagedImagesToMatch -= 1;
-		return false;
-	});
 	const automationBody = (
 		<>
 			{body ? (
@@ -5616,11 +5664,10 @@ export function SteerMessage({
 	);
 	// A steer shown as a bubble: no aside box, no artifact-comment line, none from another session or an automation.
 	const steerBubble = bubbleChat && !aside && !carried && !automationSteer && !senderSessionId;
-	const hasLeadMedia = Boolean(carried) || annotations.length > 0 || attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0;
 	const suppressFooter = hideFooter && !automationSteer && !activity.detail?.deliveredBeforeDelete && !activity.detail?.pending;
 	return (
 		<div
-			className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end", !bubbleChat && joinedAbove && "-mt-1.5")}
+			className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end", !bubbleChat && compactGapAbove && "-mt-1.5")}
 			// Drawn as a user bubble, so it joins the user messages around it (styles.css).
 			data-bubble-user={steerBubble ? "" : undefined}
 			data-bubble-starts={steerBubble ? "" : undefined}
@@ -5648,7 +5695,7 @@ export function SteerMessage({
 				</AutomationMessageFrame>
 			) : (
 				<>
-					{activity.detail?.authorName ? <span className="max-w-full min-w-0 truncate px-1 text-xs text-muted-foreground" data-chat-message-author>{activity.detail.authorName}</span> : null}
+					{activity.detail?.authorName && (!joinedAbove || bubbleChat) ? <span className="max-w-full min-w-0 truncate px-1 text-xs text-muted-foreground" data-chat-message-author>{activity.detail.authorName}</span> : null}
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
 					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} />
 					{attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0 ? (
@@ -5683,7 +5730,7 @@ export function SteerMessage({
 								) : null}
 							</div>
 						</div>
-					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && cloudAttachments.length === 0 && remainingContent.length === 0) ? (
+					) : showBubble ? (
 						<BubbleMenu text={bubbleChat ? body : undefined}>
 						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE, !bubbleChat && joinedAbove && !hasLeadMedia && "rounded-tr-xs", !bubbleChat && suppressFooter && "rounded-br-xs")} data-chat-focus-bubble="" ref={bubbleChat ? tightBubbleRef : undefined}>
 							{body ? (

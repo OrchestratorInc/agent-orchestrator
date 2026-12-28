@@ -245,6 +245,57 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 	return files, nil
 }
 
+// PendingDir holds the files an archive moved aside to delete, relative to the
+// data directory, each archive's in a directory named <session ID>-<digits>.
+const PendingDir = "artifacts-pending"
+
+// HasPendingFiles reports whether an archive of the session left files in
+// PendingDir, as one interrupted partway does.
+func HasPendingFiles(dataDir string, id domain.SessionID) (bool, error) {
+	entries, err := os.ReadDir(filepath.Join(dataDir, PendingDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+		stamp, ok := strings.CutPrefix(entry.Name(), string(id)+"-")
+		return ok && stamp != "" && strings.Trim(stamp, "0123456789") == ""
+	}), nil
+}
+
+// HasUnlistedFiles is HasFiles for files List leaves out too, such as a .git
+// directory's, but not for OS metadata or version history.
+func HasUnlistedFiles(ctx context.Context, dir string) (bool, error) {
+	visited := 0
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		visited++
+		switch {
+		case visited > MaxVisited:
+			return errFound
+		case d.IsDir() && path == filepath.Join(dir, VersionsDir):
+			return filepath.SkipDir
+		case d.IsDir() || IsOSMetadata(d.Name()):
+			return nil
+		}
+		return errFound
+	})
+	if errors.Is(err, errFound) {
+		return true, nil
+	}
+	if _, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
+}
+
 // ignoredNames are OS metadata files and tool directories that List skips,
 // matched case-insensitively.
 var ignoredNames = map[string]bool{
@@ -265,6 +316,13 @@ func ignored(name string) bool {
 	return strings.HasPrefix(name, "._") || ignoredNames[strings.ToLower(name)]
 }
 
+// IsOSMetadata reports whether the entry at rel is named as a file the system
+// writes beside others, which holds nothing of its own.
+func IsOSMetadata(rel string) bool {
+	name := strings.ToLower(rel[strings.LastIndex(rel, "/")+1:])
+	return strings.HasPrefix(name, "._") || name == ".ds_store" || name == "thumbs.db" || name == "desktop.ini"
+}
+
 // Skips reports whether List leaves out the entry at rel, a slash-separated
 // path inside the artifact directory: anything under VersionsDir, or under or
 // named by an ignored name at any depth.
@@ -276,6 +334,16 @@ func Skips(rel string) bool {
 // bundleSuffixes name directories that are one document on macOS. Keep this in
 // step with BUNDLE_SUFFIXES in packages/shared/artifacts/deliverables.ts.
 var bundleSuffixes = []string{".icon", ".app", ".bundle", ".xcassets"}
+
+// BundleOf is the bundle directory around the file at rel, or "".
+func BundleOf(rel string) string {
+	for i, r := range rel {
+		if r == '/' && IsBundleDir(rel[:i]) {
+			return rel[:i]
+		}
+	}
+	return ""
+}
 
 // IsBundleDir reports whether name is a bundle directory's name.
 func IsBundleDir(name string) bool {
