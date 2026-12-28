@@ -11,6 +11,7 @@ import { cloudCpFetch, handlePlanRefusal } from "./renderer-client";
 
 type DaemonClient = ReturnType<typeof createClient<paths>>;
 const clients = new Map<string, DaemonClient>();
+const MAX_WORKER_REPLACEMENT_RETRIES = 3;
 
 /** Where the control plane serves the daemon's API for one organization. */
 export function cloudDaemonBaseUrl(orgId: string): string | undefined {
@@ -34,7 +35,7 @@ async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files
 	const [, session, area] = /\/sessions\/([^/]+)\/([^/?]+)/.exec(new URL(request.url).pathname) ?? [];
 	const sessionId = session && area === "workspace" ? decodeURIComponent(session) : undefined;
 	const waits = sessionId !== undefined && method !== "PUT";
-	for (let preparing = 0; ; ) {
+	for (let preparing = 0, replacements = 0; ; ) {
 		const finishRead = waits ? await cloudWorkerStartingEnd(orgId, sessionId, signal, reader) : undefined;
 		let response: Response;
 		let error: CloudCpError | undefined;
@@ -45,7 +46,11 @@ async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files
 		} finally {
 			current = finishRead?.() ?? true;
 		}
-		if (!current) continue;
+		if (!current) {
+			signal.throwIfAborted();
+			if (replacements++ < MAX_WORKER_REPLACEMENT_RETRIES) continue;
+			return Response.json({ code: "WORKER_UNAVAILABLE", message: appI18n.t("moveHere.sandboxUnreachable") }, { status: 503 });
+		}
 		if (!error) {
 			if (sessionId) noteCloudWorkerAnswered(orgId, sessionId);
 			return response;

@@ -118,6 +118,21 @@ describe("a Cloud organization as a session host", () => {
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
 	});
 
+	it("returns a retryable error after repeated worker replacements", async () => {
+		for (let sequence = 1; sequence <= 4; sequence++) {
+			request.mockImplementationOnce(() => {
+				recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence, payload: {}, createdAt: new Date().toISOString() });
+				return Promise.resolve(answer(200, { path: "old", entries: [] }));
+			});
+		}
+		request.mockResolvedValue(answer(200, { path: "current", entries: [] }));
+		const result = await tree("files");
+		expect(result.response.status).toBe(503);
+		expect(result.error).toMatchObject({ code: "WORKER_UNAVAILABLE" });
+		expect(request).toHaveBeenCalledTimes(4);
+		expect((await tree("files")).data?.path).toBe("current");
+	});
+
 	it("keeps a read in flight across replayed connection events", async () => {
 		vi.useFakeTimers();
 		const connected = { type: "worker.connected", sessionId: "ses_1", sequence: 2, payload: {}, createdAt: new Date().toISOString() };
