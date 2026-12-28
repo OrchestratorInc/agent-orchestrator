@@ -41,6 +41,7 @@ var projectAdminRoutes = map[string]string{
 	"POST /api/v1/projects/clone":                "cloning a project",
 	"POST /api/v1/projects/clone/prepare":        "cloning a project",
 	"POST /api/v1/projects/clone/prepare/stream": "cloning a project",
+	"POST /api/v1/sessions/move/clone":           "cloning a project",
 	"POST /api/v1/projects/initialize":           "creating a project",
 	"DELETE /api/v1/projects/{id}":               "ao project rm",
 	"POST /api/v1/projects/{id}/move":            "moving a project",

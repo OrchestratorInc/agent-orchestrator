@@ -169,6 +169,9 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => workspaceQueryMock(),
 	useRemoteWorkspaces: () => ({ data: [], failedHostIds: [], loadedProjectHostIds: [], loadedSessionHostIds: [], refetch: vi.fn() }),
 	workspaceQueryKey: ["workspaces"],
+	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
+	cloudSessionsQueryKey: ["cloud-sessions"],
+	cachedRemoteWorkspaces: () => undefined,
 }));
 
 vi.mock("../lib/notifications", async (importOriginal) => ({
@@ -803,6 +806,7 @@ describe("NotificationCenter", () => {
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },
+			state: { inputNotification: { sessionId: "sess-1", nonce: expect.any(String) } },
 		});
 	});
 
@@ -898,6 +902,7 @@ describe("NotificationCenter", () => {
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },
+			state: { inputNotification: { sessionId: "sess-1", nonce: expect.any(String) } },
 		});
 	});
 

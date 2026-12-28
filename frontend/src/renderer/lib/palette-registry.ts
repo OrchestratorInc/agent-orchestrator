@@ -43,8 +43,8 @@ const SHORTCUT_COMMANDS: { id: AppShortcutId; keywords: string[]; session?: true
 	{ id: "close-shell-terminal", keywords: ["close terminal"], session: true },
 	{ id: "reopen-closed-tab", keywords: ["undo close", "restore tab"], session: true },
 	{ id: "archive-session", keywords: ["hide", "done"], session: true },
-	{ id: "open-in-editor", keywords: ["vscode", "cursor", "ide", "code", "zed"], session: true },
-	// Copies the worktree path on this machine; a Cloud or remote session has none here.
+	// Both act on the worktree on this machine; a Cloud or remote session has none here.
+	{ id: "open-in-editor", keywords: ["vscode", "cursor", "ide", "code", "zed"], session: "local" },
 	{ id: "copy-session-path", keywords: ["worktree", "folder", "directory", "clipboard"], session: "local" },
 	{ id: "model-picker", keywords: ["switch model", "llm", "gpt", "claude", "opus", "sonnet"], session: true },
 	{ id: "toggle-inspector", keywords: ["show", "hide", "right panel", "details panel"], session: true },
@@ -94,6 +94,7 @@ const SECTION_KEYWORDS: Partial<Record<GlobalSettingsSection, string[]>> = {
 	mobile: ["phone", "ios", "android", "pair", "qr code", "lan", "tunnel", "cloudflared", "encryption"],
 	browserProfiles: ["browser", "profiles", "chrome"],
 	computerUse: ["cua", "desktop control", "screen", "automation"],
+	storage: ["disk space", "free space", "clean up", "delete simulators", "emulators", "node_modules"],
 	updates: ["upgrade", "release", "version"],
 	shortcuts: ["keyboard", "keybindings", "hotkeys"],
 	help: ["support"],
@@ -147,6 +148,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "browser-import", section: "browserProfiles", label: "settings.browserImport.rowLabel", keywords: ["import", "firefox", "safari", "cookies"] },
 	{ id: "downloads", section: "browserProfiles", label: "settings.downloads", keywords: ["download history"] },
 	{ id: "computer-use", section: "computerUse", label: "settings.computerUse", keywords: [] },
+	{ id: "storage", section: "storage", label: "settings.storage.title", keywords: [] },
 	{ id: "updates", section: "updates", label: "settings.updates", keywords: [] },
 	{ id: "auto-updates", section: "updates", label: "settings.updates.automatic", keywords: ["auto update"] },
 	{ id: "updates-channel", section: "updates", label: "settings.updates.channel", keywords: ["nightly", "beta", "stable", "release channel"] },

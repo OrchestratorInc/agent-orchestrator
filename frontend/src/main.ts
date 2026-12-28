@@ -1,4 +1,5 @@
 import { desktopPostHogEnabled } from "./main/posthog-policy";
+import { createWrappedStatsCache, wrappedDatabasePath } from "./main/wrapped-cache";
 import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
@@ -3812,13 +3813,33 @@ ipcMain.handle("editorHandoff:copyWorkspacePath", (event, sessionId: string) => 
 });
 ipcMain.handle("localFile:inspect", (event, input) => {
 	if (event.sender !== getShellWebContents()) throw new AoError("LOCAL_FILE_UNTRUSTED_IPC", "Untrusted local file request.");
-	return localFileService.inspect(input && typeof input === "object" ? input : { sessionId: "", path: "" });
+	return localFileService.inspect(input && typeof input === "object" ? input : { sessionId: "", path: "" }).catch((error: unknown) => {
+		if (error instanceof AoError && error.code === "LOCAL_FILE_NOT_FOUND") throw new ExpectedIpcError(error.message, { cause: error });
+		throw error;
+	});
 });
 ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
 	if (event.sender !== getShellWebContents()) throw new AoError("LOCAL_FILE_UNTRUSTED_IPC", "Untrusted local file request.");
 	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());
+const wrappedStats = isDev
+	? createWrappedStatsCache({
+			file: path.join(desktopDataDir, "wrapped-stats.json"),
+			db: wrappedDatabasePath(),
+			year: 2026,
+			worker: path.join(__dirname, "wrapped-worker.js"),
+		})
+	: null;
+if (wrappedStats) {
+	ipcMain.handle("wrapped:stats", (event) => {
+		if (event.sender !== getShellWebContents()) throw new AoError("WRAPPED_UNTRUSTED_IPC", "Untrusted wrapped stats request.");
+		return wrappedStats.stats();
+	});
+	ipcMain.on("wrapped:prefetch", (event) => {
+		if (event.sender === getShellWebContents() && launchTimingLogged) wrappedStats.warm();
+	});
+}
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();
 	const env = process.platform === "win32"
@@ -4820,7 +4841,7 @@ const artifactSnapshotStore = createArtifactSnapshotStore({
 	directory: path.join(desktopDataDir, "artifact-previews"),
 	render: artifactSnapshotRenderer.render,
 });
-registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore });
+registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore, trusted: (id) => trustedShellWebContents.has(id) });
 registerCloudArtifactIpc({
 	ipcMain,
 	viewSharedArtifact: async (linkId) => {
@@ -4996,6 +5017,7 @@ ipcMain.handle("keybindings:set", async (_event, overrides: KeybindingOverrides)
 	keybindingOverrides = await writeKeybindingOverrides(path.dirname(runFile), overrides);
 	// Menu items show the user's own bindings.
 	if (process.platform === "darwin" && getShellWebContents()) installMacAppMenu();
+	trayController?.refreshMenu();
 	return keybindingOverrides;
 });
 ipcMain.handle("keybindings:setRecording", (event, active: unknown): void => {
@@ -5166,6 +5188,7 @@ ipcMain.on("app:sessionsShown", (event) => {
 	launchTimingLogged = true;
 	launchTiming.mark("sessionsShown");
 	console.info(launchTiming.line());
+	if (wrappedStats) setTimeout(() => wrappedStats.warm(), 10_000).unref();
 });
 
 ipcMain.on("notifications:soundFailed", (event) => {
@@ -5954,10 +5977,17 @@ void app.whenReady().then(async () => {
 	soundNotificationsEnabled = initialUiSettings.soundNotificationsEnabled;
 	terminalShellPreference = initialUiSettings.terminalShell;
 	if (browserQuitRequested) return;
+	let awakeTray: ReturnType<typeof createAwakeTrayMonitor> | undefined;
 	if (isTrayEnabled(process.platform)) {
 		trayController = createTrayController({
 			focusWindow: focusMainWindow,
-			openSession: trayLifecycle.openSession,
+			openOrchestrator: trayLifecycle.openOrchestrator,
+			openSettings: trayLifecycle.openSettings,
+			settingsAccelerator: () => {
+				const binding = effectiveShortcutBindings("open-settings", process.platform === "darwin", keybindingOverrides)[0];
+				return binding ? shortcutBindingAccelerator(binding) : undefined;
+			},
+			setStayAwake: (on) => void awakeTray?.setOn(on),
 			quitCompletely: () => {
 				quitTelemetry.begin("tray_quit_completely");
 				desktopQuit.quitCompletely();
@@ -5967,10 +5997,11 @@ void app.whenReady().then(async () => {
 		});
 	}
 	if (trayController) {
-		const awakeTray = createAwakeTrayMonitor({
+		awakeTray = createAwakeTrayMonitor({
 			baseURL: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
 			request: (url, init) => fetch(url, init),
 			setState: (active) => trayController?.setAwakeState(active),
+			setToggle: (state) => trayController?.setAwakeToggle(state),
 			pollIntervalMs: 15_000,
 			idlePollIntervalMs: 60_000,
 			// Every shell window shows Stay Awake in its sidebar and gets each change.
@@ -5979,7 +6010,7 @@ void app.whenReady().then(async () => {
 				for (const shellContents of trustedShellWebContents.values()) if (!shellContents.isDestroyed()) shellContents.send("awake:state", state);
 			},
 		});
-		app.once("will-quit", () => awakeTray.dispose());
+		app.once("will-quit", () => awakeTray?.dispose());
 	}
 	// macOS and Linux shutdown, reboot or log out: never hold that quit.
 	powerMonitor.on("shutdown", () => {

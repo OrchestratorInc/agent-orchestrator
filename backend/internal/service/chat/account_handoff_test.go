@@ -1005,3 +1005,71 @@ func TestAccountHandoffAgyFallbackRetriesTransientResetLookup(t *testing.T) {
 		t.Fatalf("after retry usageLimit = %+v, want auto-resume armed at %s", stored.UsageLimit, reset)
 	}
 }
+
+func TestAccountHandoffAgyFallbackWaitsForVerifiedLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, account string
+		rebind        bool
+		probeErr      error
+	}{
+		{"original login recovers", handoffSource, false, ports.ErrAgentAccountLimitsUnverified},
+		{"wrong account reading", handoffTarget, false, ports.ErrAgentAccountLimitsUnverified},
+		{"binding changes during recovery", handoffSource, true, ports.ErrAgentAccountLimitsUnverified},
+		{"login changed", handoffSource, false, ports.ErrAgentAccountChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			hh := newHandoffHarness(t, domain.HarnessAgy)
+			hh.accounts.target = ""
+			svc := chatsvc.New(chatsvc.Options{Store: hh.st, Sessions: hh.st, Now: hh.now})
+			hh.wire(svc)
+			source := failUsageLimitedTurn(t, hh.harness, "You have exhausted your quota on this model.")
+			reset := hh.now().Add(2 * time.Hour)
+			wrong := reset.Add(time.Hour)
+			verified := false
+			svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(ctx context.Context, id domain.SessionID, _ domain.AgentHarness, _ bool) (string, domain.AgentAccountLimits, error) {
+				if !verified {
+					return handoffSource, domain.AgentAccountLimits{AutoResumeResetsAt: &wrong}, fmt.Errorf("probe: %w", tc.probeErr)
+				}
+				if tc.rebind {
+					if err := hh.st.BindSessionAgentAccount(ctx, id, hh.provider, handoffTarget, hh.now()); err != nil {
+						return "", domain.AgentAccountLimits{}, err
+					}
+				}
+				return tc.account, domain.AgentAccountLimits{AutoResumeResetsAt: &reset}, nil
+			}))
+			check := func(armed bool) {
+				t.Helper()
+				got, err := hh.st.TurnByID(ctx, source.ID)
+				if err != nil || got.UsageLimit == nil || got.UsageLimit.AutoResume != armed ||
+					armed && (got.UsageLimit.ResetsAt == nil || !got.UsageLimit.ResetsAt.Equal(reset)) ||
+					!armed && got.UsageLimit.ResetsAt != nil || len(hh.mover.moves()) != 0 {
+					t.Fatalf("want armed=%t, got %+v, moves=%v, err=%v", armed, got.UsageLimit, hh.mover.moves(), err)
+				}
+			}
+			err := svc.HandoffUsageLimitedTurns(ctx)
+			if !errors.Is(tc.probeErr, ports.ErrAgentAccountLimitsUnverified) {
+				if err != nil || !svc.AccountHandoffIdle() {
+					t.Fatalf("changed login kept fallback pending: %v", err)
+				}
+				check(false)
+				return
+			}
+			if !errors.Is(err, ports.ErrAgentAccountLimitsUnverified) || svc.AccountHandoffIdle() {
+				t.Fatalf("lost pending fallback: %v", err)
+			}
+			check(false)
+			verified = true
+			hh.accounts.target = handoffTarget
+			if err := svc.HandoffUsageLimitedTurns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			check(false)
+			hh.advance(time.Minute)
+			if err := svc.HandoffUsageLimitedTurns(ctx); err != nil || !svc.AccountHandoffIdle() {
+				t.Fatalf("fallback did not settle: %v", err)
+			}
+			check(tc.account == handoffSource && !tc.rebind)
+		})
+	}
+}

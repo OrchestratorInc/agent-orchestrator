@@ -15,7 +15,7 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { offlineReason, retryWithFeedback } from "../lib/remote-host-offline";
 
 /** Still being tried on its own: not listed yet, connecting, missing checks, or not answering (retried with backoff). */
-function hostReconnecting(host: RemoteHost | undefined, listSettled: boolean): boolean {
+export function hostReconnecting(host: RemoteHost | undefined, listSettled: boolean): boolean {
 	if (!host) return !listSettled;
 	return host.status === "connecting" || host.missedCheck === true || (host.status === "offline" && host.unreachable === true);
 }
@@ -24,7 +24,7 @@ function reconnectingText(label: string, t: TFunction): string {
 	return label ? t("remote.reconnecting", { label }) : t("remote.reconnectingUnnamed");
 }
 
-function useHostRetry(host: RemoteHost | undefined) {
+export function useHostRetry(host: RemoteHost | undefined) {
 	const shell = useShellMaybe();
 	// A dead tunnel refuses within milliseconds; the click still shows it ran,
 	// and once it failed the reason shows beside the button.

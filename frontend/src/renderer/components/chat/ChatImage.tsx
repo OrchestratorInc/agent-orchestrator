@@ -16,15 +16,12 @@ import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
 import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
-import { Copy, Download } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
-import { useUiStore } from "../../stores/ui-store";
+import { ChatImageMenu } from "../MediaContextMenu";
 import { MediaGalleryProvider, useMediaGalleryItem } from "../MediaViewer";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { COMPOSER_CHIP_LINK_CLASS, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
-import { copyChatImage, saveChatImage } from "./chat-image-actions";
 import { useChatImageSrc, useCloudChatImagePath, useCloudWorkspaceImageSrc } from "./chat-image-source";
 import { ATTACHMENT_TILE_CLASS } from "./messageAttachments";
 
@@ -77,35 +74,6 @@ export function ChatImageLinkScope({ children }: { children: ReactNode }) {
 	return <InLink.Provider value={true}>{children}</InLink.Provider>;
 }
 
-/** Right-click actions for an image: copy it to the clipboard or save it to disk. */
-function ChatImageMenu({ url, label, children }: { url: string; label: string; children: ReactNode }) {
-	const { t } = useTranslation();
-	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const run = (action: () => Promise<unknown>, success: string | null, failure: string) => {
-		void action().then(
-			(done) => {
-				if (success && done !== false) showGlobalToast(success);
-			},
-			(error: unknown) => showGlobalToast(failure, error instanceof Error ? error.message : undefined, "error"),
-		);
-	};
-	return (
-		<ContextMenu>
-			<ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-			<ContextMenuContent className="min-w-40">
-				<ContextMenuItem onSelect={() => run(() => copyChatImage(url), null, t("chat.image.copyFailed"))}>
-					<Copy aria-hidden="true" />
-					{t("chat.image.copy")}
-				</ContextMenuItem>
-				<ContextMenuItem onSelect={() => run(() => saveChatImage(url, label), null, t("chat.image.saveFailed"))}>
-					<Download aria-hidden="true" />
-					{t("chat.image.save")}
-				</ContextMenuItem>
-			</ContextMenuContent>
-		</ContextMenu>
-	);
-}
-
 /**
  * react-markdown's `img` override for chat.
  *
@@ -154,7 +122,6 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 				kind: "image",
 				src: url,
 				name: label || t("chat.image.untitled"),
-				wrapMedia: (media) => <ChatImageMenu url={url} label={label}>{media}</ChatImageMenu>,
 			}
 			: null,
 		triggerRef,
@@ -267,7 +234,6 @@ export function ChatImageDialog({ open, onOpenChange, url, label }: { open: bool
 			kind="image"
 			src={url}
 			name={label || t("chat.image.untitled")}
-			wrapMedia={(media) => <ChatImageMenu url={url} label={label}>{media}</ChatImageMenu>}
 		/>
 	);
 }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,19 +76,21 @@ func TestStorageRoutes(t *testing.T) {
 		`{"kind":"simulator","id":" "}`:   http.StatusBadRequest,
 		`{"kind":"session","id":"busy"}`:  http.StatusConflict,
 		`{"kind":"emulator","id":"Px_9"}`: http.StatusNoContent,
+		`{"kind":"build","id":"b-1"}`:     http.StatusNoContent,
 	} {
 		if code, answer := do(context.Background(), http.MethodPost, "/api/v1/storage/delete", body); code != want {
 			t.Errorf("delete %s = %d %s, want %d", body, code, answer, want)
 		}
 	}
-	if len(svc.deleted) != 1 || svc.deleted[0] != "emulator:Px_9" || !svc.live {
+	slices.Sort(svc.deleted)
+	if !slices.Equal(svc.deleted, []string{"build:b-1", "emulator:Px_9"}) || !svc.live {
 		t.Errorf("deleted %v, within its time: %v", svc.deleted, svc.live)
 	}
 	// The window closed: what was started still finishes.
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
 	do(gone, http.MethodPost, "/api/v1/storage/delete", `{"kind":"simulator","id":"U-1"}`)
-	if len(svc.deleted) != 2 || !svc.live {
+	if len(svc.deleted) != 3 || !svc.live {
 		t.Errorf("deleted %v, still going: %v", svc.deleted, svc.live)
 	}
 }

@@ -135,7 +135,7 @@ type WireSnapshot = Omit<ConversationSnapshot, "items" | "controller" | "turns">
 	activities?: Array<Omit<ConversationActivity, "detail" | "decisions"> & { detail?: Record<string, unknown> }>;
 };
 
-export type SendMessageInput = { text: string; clientMessageId: string; attachments?: ChatImage[]; resources?: ChatResource[]; excerpts?: ChatExcerpt[]; botMentions?: BotMention[] };
+export type SendMessageInput = { text: string; clientMessageId: string; attachments?: ChatImage[]; resources?: ChatResource[]; excerpts?: ChatExcerpt[]; botMentions?: BotMention[]; continuation?: boolean };
 export type SendMessageResult = { turnId?: string; providerTurnId?: string; state?: string; duplicate: boolean };
 
 export async function getConversationPage(
@@ -270,9 +270,8 @@ export async function recoverSentConversationMessage(cfg: ServerConfig, sessionI
 
 /**
  * What the machine holds under a send's id: "received" (as a message or a
- * steer), "missing" when it never arrived, so sending it again cannot deliver
- * it twice, and "unknown" when the machine cannot say (an older one answers
- * every miss as uncertain). Never sends anything.
+ * steer), "missing" when it has no receipt yet, and "unknown" when it cannot
+ * say. A delayed request can still arrive after a miss. Retry under the same id.
  */
 export async function conversationMessageStatus(cfg: ServerConfig, sessionId: string, clientMessageId: string): Promise<"received" | "missing" | "unknown"> {
 	try {
@@ -319,6 +318,11 @@ export async function cancelQueuedConversationTurn(cfg: ServerConfig, sessionId:
 
 export async function promoteQueuedConversationTurn(cfg: ServerConfig, sessionId: string, turnId: string): Promise<void> {
 	await apiRequest(cfg, conversationPath(sessionId, `/turns/${encodeURIComponent(turnId)}/steer`), { method: "POST" });
+}
+
+/** Tells the daemon whether this chat's composer holds unsent text. */
+export async function reportComposerDraft(cfg: ServerConfig, sessionId: string, hasDraft: boolean): Promise<void> {
+	await apiRequest(cfg, conversationPath(sessionId, "/composer-draft"), { method: "PUT", body: JSON.stringify({ hasDraft }) }, undefined, { priority: "background" });
 }
 
 /** Sends a failed turn's prompt again, as a new turn. */
@@ -726,7 +730,7 @@ function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 	// row twice, and every read compared and saved both copies.
 	const { messages: wireMessages, activities: wireActivities, ...page } = wire;
 	const messages = (wireMessages ?? []).map((message) => ({ ...message, kind: "message" as const }));
-	const activities = (wireActivities ?? []).map((activity): ConversationActivity => {
+	const activities = (wireActivities ?? []).filter((activity) => activity.detail?.event !== "steer_returned").map((activity): ConversationActivity => {
 		const detail = (activity.detail ?? {}) as ActivityDetail;
 		return {
 			...activity,

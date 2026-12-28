@@ -1,14 +1,27 @@
+import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, CircleDashed, X } from "@/components/app-icons";
 import { useLinkPreview } from "../../hooks/useLinkPreview";
-import { usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
+import { ChatPROwners, usePullRequestCardPreview, usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
+import { labelForHost } from "../../lib/host-clients";
+import { sessionUiKey } from "../../lib/hosts";
 import { isPullRequestLink } from "../../lib/link-preload";
+import { useNavigateToSession } from "../../lib/navigate-to-session";
+import { focusShownSessionPane } from "../../lib/session-pane-target";
+import { getSessionRowIndicator } from "../../lib/session-presentation";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
+import type { WorkspaceSession } from "../../types/workspace";
+import { AgentAvatar } from "../AgentAvatar";
+import { CloudMark } from "../CloudMark";
 import { LinkPreviewCardLoading, LinkPreviewHoverCard } from "../LinkPreviewCard";
+import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "../NavRowHighlight";
 import { prStateIcon } from "../PRPills";
+import { SessionStatusDot } from "../SessionRowStatus";
+import { Badge } from "../ui/badge";
 import { HoverCardContent } from "../ui/hover-card";
+import { Pressable } from "../ui/pressable";
 
 /** owner/name and number of a plain github.com pull request URL. */
 export function parsePullRequestLink(href: string): { repo: string; number: number } | undefined {
@@ -90,7 +103,46 @@ const CHECKS = {
 	pending: { icon: CircleDashed, className: "text-muted-foreground", labelKey: "pr.card.checksPending" },
 } as const;
 
-function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview: PullRequestPreview; onBrowserOpen?: (url: string) => void }) {
+/** The sessions that claimed the PR, each a row that opens it, drawn as the sidebar draws them. */
+function PullRequestClaimants({ sessions }: { sessions: readonly WorkspaceSession[] }) {
+	const { t } = useTranslation();
+	const navigateToSession = useNavigateToSession();
+	return (
+		<div className="mt-1 flex min-w-0 flex-col border-t border-border pt-2" data-pr-preview-sessions="">
+			<span className="pb-1 text-caption leading-4 text-passive">{t("shell.sessions")}</span>
+			{sessions.map((session) => {
+				const cloud = Boolean(session.cloud);
+				const hostLabel = session.hostId && !cloud ? (labelForHost(session.hostId) ?? session.hostId) : undefined;
+				return (
+					<Pressable
+						aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
+						className={cn("-mx-1.5 flex h-7 min-w-0 items-center rounded-lg pr-1.5 text-sm text-foreground", NAV_ROW_HIGHLIGHT_HOST_CLASS)}
+						data-pr-preview-session={sessionUiKey(session.id, session.hostId)}
+						key={sessionUiKey(session.id, session.hostId)}
+						onClick={() => {
+							if (!focusShownSessionPane(session)) navigateToSession(session.workspaceId, session.id, session.hostId);
+						}}
+					>
+						<NavRowHighlight />
+						<SessionStatusDot indicator={getSessionRowIndicator(session)} session={session} />
+						<span className="relative z-1 flex min-w-0 flex-1 items-center gap-1.5">
+							<span className="min-w-0 flex-1 truncate">{session.title}</span>
+							{hostLabel ? (
+								<Badge className="min-w-0 max-w-1/2 shrink justify-start" size="sm" variant="outline">
+									<span className="truncate">{hostLabel}</span>
+								</Badge>
+							) : null}
+							{cloud ? <CloudMark /> : null}
+							<AgentAvatar className="size-icon-sm! shrink-0" decorative provider={session.provider} />
+						</span>
+					</Pressable>
+				);
+			})}
+		</div>
+	);
+}
+
+function PullRequestCard({ url, preview, claimants, onBrowserOpen }: { url: string; preview: PullRequestPreview; claimants: readonly WorkspaceSession[]; onBrowserOpen?: (url: string) => void }) {
 	const { t, i18n } = useTranslation();
 	const state = chatPrState(preview.state);
 	const StateIcon = state.icon;
@@ -149,6 +201,7 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 					) : null}
 				</div>
 			) : null}
+			{claimants.length > 0 ? <PullRequestClaimants sessions={claimants} /> : null}
 		</div>
 	);
 }
@@ -159,14 +212,15 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
  * shows the page's own preview, as any other web link does.
  */
 export function PullRequestHoverCard({ url, onBrowserOpen }: { url: string; onBrowserOpen?: (url: string) => void }) {
-	const query = usePullRequestPreview(url, true);
+	const query = usePullRequestCardPreview(url);
+	const claimants = useContext(ChatPROwners)?.claimantsOf(url) ?? [];
 	const unreadable = !query.data && query.isError;
 	const pageQuery = useLinkPreview(url, unreadable);
 	if (unreadable) return <LinkPreviewHoverCard url={url} query={pageQuery} onBrowserOpen={onBrowserOpen} />;
 	return (
 		<HoverCardContent collisionPadding={8} className="w-80">
 			{query.data ? (
-				<PullRequestCard url={url} preview={query.data} onBrowserOpen={onBrowserOpen} />
+				<PullRequestCard url={url} preview={query.data} claimants={claimants} onBrowserOpen={onBrowserOpen} />
 			) : (
 				<LinkPreviewCardLoading url={url} />
 			)}
