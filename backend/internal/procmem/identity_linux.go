@@ -35,8 +35,8 @@ func Identities(ctx context.Context) (map[int]Identity, error) {
 			continue
 		}
 		stat, err := os.ReadFile("/proc/" + entry.Name() + "/stat")
-		if errors.Is(err, fs.ErrNotExist) {
-			continue // it exited
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+			continue // it exited, before the open or between the open and the read
 		}
 		if err != nil {
 			if ownedBySelf(entry.Name()) {
