@@ -1,5 +1,6 @@
 // Package secretrequest is the request_secret tool Orchestrator's "ao" tool
-// server offers agents: its arguments, the form the chat draws, and what the
+// server offers agents, on this computer and on AO Cloud: its arguments, the
+// form the chat draws, the private files its values are saved in, and what the
 // agent gets back. The agent only ever gets file paths, never a value.
 package secretrequest
 
@@ -177,9 +178,11 @@ func Form(request Request) (string, map[string]any) {
 }
 
 // Value is one value the user gave, or a 1Password reference to read it from.
+// Shown marks one the card showed while it was typed, such as an email.
 type Value struct {
 	Name      string
 	Text      string
+	Shown     bool
 	Reference *domain.SecretReference
 }
 
@@ -205,7 +208,8 @@ func Values(request Request, content map[string]any) ([]Value, error) {
 	out := []Value{}
 	for index, input := range request.inputs() {
 		text, _ := content[inputID(index)].(string)
-		if input.Secret != nil && !*input.Secret {
+		shown := input.Secret != nil && !*input.Secret
+		if shown {
 			text = strings.TrimSpace(text)
 		}
 		if strings.TrimSpace(text) == "" {
@@ -214,7 +218,7 @@ func Values(request Request, content map[string]any) ([]Value, error) {
 			}
 			return nil, errors.Errorf("enter a value for %s", input.Label)
 		}
-		out = append(out, Value{Name: input.Name, Text: text})
+		out = append(out, Value{Name: input.Name, Text: text, Shown: shown})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("enter a value")

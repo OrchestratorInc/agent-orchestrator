@@ -10,7 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/secretrequest"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 )
 

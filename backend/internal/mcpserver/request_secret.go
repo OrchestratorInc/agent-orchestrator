@@ -7,7 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/secretrequest"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 var requestSecretTool = &mcp.Tool{

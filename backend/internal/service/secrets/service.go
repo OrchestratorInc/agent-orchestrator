@@ -13,21 +13,18 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 const (
 	accountsFile   = "onepassword-accounts.json"
 	filesDir       = "secret-files"
-	fileLifetime   = 24 * time.Hour
-	sweepInterval  = time.Hour
-	maxValueBytes  = 64 << 10
 	maxAccountName = 100
 )
 
@@ -219,51 +216,19 @@ func (s *Service) SaveFile(ctx context.Context, value string, reference *domain.
 		}
 		value = read
 	}
-	if strings.TrimSpace(value) == "" || len(value) > maxValueBytes {
+	if !secretrequest.ValidValue(value) {
 		return "", apierr.Invalid("SECRET_VALUE_INVALID", "Enter a secret of up to 64 KB.", nil)
 	}
-	unavailable := apierr.Unavailable("SECRET_FILE_UNAVAILABLE", "The secret could not be saved on this computer.")
-	dir := filepath.Join(s.dataDir, filesDir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", unavailable
-	}
-	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // Directories need execute permission; access is owner-only.
-		return "", unavailable
-	}
-	path := filepath.Join(dir, rand.Text())
-	if err := harnessendpoint.WriteFileAtomic(path, []byte(value)); err != nil {
-		return "", unavailable
+	path, err := s.folder().Save(rand.Text(), value)
+	if err != nil {
+		return "", apierr.Unavailable("SECRET_FILE_UNAVAILABLE", "The secret could not be saved on this computer.")
 	}
 	return path, nil
 }
 
-// Run deletes expired files now and every hour until ctx ends.
-func (s *Service) Run(ctx context.Context) {
-	ticker := time.NewTicker(sweepInterval)
-	defer ticker.Stop()
-	for {
-		s.sweep(time.Now())
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}
+// Run deletes expired files until ctx ends.
+func (s *Service) Run(ctx context.Context) { s.folder().Run(ctx, s.log) }
 
-func (s *Service) sweep(now time.Time) {
-	dir := filepath.Join(s.dataDir, filesDir)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) <= fileLifetime {
-			continue
-		}
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
-			s.log.Warn("expired secret file could not be deleted", "error", err)
-		}
-	}
+func (s *Service) folder() secretrequest.Folder {
+	return secretrequest.Folder(filepath.Join(s.dataDir, filesDir))
 }

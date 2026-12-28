@@ -3,13 +3,8 @@ package secrets
 import (
 	"context"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -26,34 +21,6 @@ func (f *fakeReader) ReadSecrets(_ context.Context, account string, references [
 		out[i] = f.values[reference]
 	}
 	return out, nil
-}
-
-func TestSecretFilesArePrivateAndExpire(t *testing.T) {
-	dir := t.TempDir()
-	svc := New(dir, &fakeReader{}, slog.New(slog.DiscardHandler))
-	path, err := svc.SaveFile(context.Background(), "hunter2", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(path, "hunter2") {
-		t.Fatalf("path %q names the secret", path)
-	}
-	if runtime.GOOS != "windows" {
-		for target, want := range map[string]os.FileMode{path: 0o600, filepath.Dir(path): 0o700} {
-			info, err := os.Stat(target)
-			if err != nil || info.Mode().Perm() != want {
-				t.Fatalf("%s mode = %v, %v, want %v", target, info.Mode().Perm(), err, want)
-			}
-		}
-	}
-	svc.sweep(time.Now().Add(23 * time.Hour))
-	if data, err := os.ReadFile(path); err != nil || string(data) != "hunter2" {
-		t.Fatalf("file within a day = %q, %v", data, err)
-	}
-	svc.sweep(time.Now().Add(25 * time.Hour))
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("file after a day: %v, want it deleted", err)
-	}
 }
 
 func TestReadsOnlyWellFormedReferencesOfSavedAccounts(t *testing.T) {
