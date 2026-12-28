@@ -141,7 +141,7 @@ The CLI's hand-mirrored DTOs are a deliberate manual boundary and are not genera
 When a PR adds, changes or removes something users see or rely on (a feature, command, setting, agent, platform, install step, price, limit or default), use [docs/site-impact.md](docs/site-impact.md) to find every page that states it. Then:
 
 1. Update the docs pages in the same PR.
-2. List the docs pages updated and the orchestrator.inc pages to change under **Site impact** in the PR description, with the new fact and suggested wording for each site page. Write `none` when no such fact changes. The site is a separate private repo, `OrchestratorInc/ao-landing`; if you have access, open a companion PR there that links back to this one.
+2. List the docs pages updated and the orchestrator.inc pages to change under **Site impact** in the PR description, with the new fact and suggested wording for each site page. Write `none` when no such fact changes. The site is a separate private repo; if you have access, open a companion PR there that links back to this one.
 3. Unless it is `none`, post one PR comment that tags @somewherelostt and @illegalcall with that list. Edit that comment if the list changes.
 
 Describe what has shipped: write "in nightly" until a stable release has it.
