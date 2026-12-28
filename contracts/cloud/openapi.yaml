@@ -5579,6 +5579,18 @@ paths:
       operationId: triggerSessionReviews
       x-ao-key-level: operate
       tags: [Reviews]
+      description: |
+        Starts AO reviews of the session's open pull requests with its saved
+        reviewer. The optional body narrows or changes one pass; a choice that
+        cannot be honored is refused before any review starts. Send a body only
+        when SessionReviewState.scopedReviews is true: an older control plane
+        ignores it and reviews every open pull request.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TriggerSessionReviewsRequest"
       responses:
         "200":
           description: The current commit was already reviewed or is ineligible.
@@ -22752,6 +22764,14 @@ components:
           type: string
           enum: [chat]
           description: chat for a review that runs as a Chat conversation; absent for one in a reviewer terminal.
+        reviewerModel:
+          type: string
+          description: The model the review was started on; empty is the agent's default.
+        reviewerEffort:
+          type: string
+        instructions:
+          type: string
+          description: What this pass was asked to focus on.
     AOPullRequestReviewState:
       type: object
       additionalProperties: false
@@ -22775,6 +22795,29 @@ components:
           $ref: "#/components/schemas/AOReviewRun"
         previousRun:
           $ref: "#/components/schemas/AOReviewRun"
+    TriggerSessionReviewsRequest:
+      type: object
+      additionalProperties: false
+      description: Choices for one review pass. They are not saved, and an absent one keeps the session's reviewer.
+      properties:
+        pullRequestUrl:
+          type: string
+          description: Review only this open pull request of the session.
+        harness:
+          $ref: "#/components/schemas/CloudReviewerHarness"
+        model:
+          type: string
+          maxLength: 500
+        effort:
+          type: string
+          maxLength: 64
+        instructions:
+          type: string
+          maxLength: 4000
+          description: What this pass should focus on. It is added to the review task and cannot change the reviewer's rules, verdict or limits.
+        rerun:
+          type: boolean
+          description: Review a commit that was already reviewed again.
     SessionReviewState:
       type: object
       additionalProperties: false
@@ -22812,6 +22855,9 @@ components:
             $ref: "#/components/schemas/AOReviewRun"
         reviewerSurface:
           $ref: "#/components/schemas/ReviewerSurface"
+        scopedReviews:
+          type: boolean
+          description: Whether triggerSessionReviews honors a request body.
     ReviewerSurface:
       type: object
       additionalProperties: false

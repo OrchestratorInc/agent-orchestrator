@@ -62,6 +62,7 @@ export type TaskComposerModelOption = {
 	label: string;
 	provider?: string;
 	defaultEffort?: string;
+	unavailableReason?: string;
 };
 
 export type TaskComposerModelCatalog = {

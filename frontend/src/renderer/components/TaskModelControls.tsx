@@ -156,9 +156,11 @@ export function TaskModelPicker({
 	);
 }
 
+export type AgentChoice = { model?: string; mode?: string; effort: string };
+
 /**
- * The automation form's agent, model and effort as the chat composer's one picker,
- * with selection state owned by the caller.
+ * An agent, model and effort as the chat composer's one picker, for the automation
+ * form and the reviewer, with selection state owned by the caller.
  */
 export function TaskModelSelection(props: TaskComposerModelControl & {
 	effort: string;
@@ -171,6 +173,13 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	warning?: string;
 	/** Reads Cloud's model list again, when that can clear the warning. */
 	onRetry?: () => Promise<void>;
+	/** Takes each pick whole, exactly as made, in place of the change callbacks. */
+	onChoice?: (choice: AgentChoice) => void;
+	/** Offered while the caller has an effort of its own to clear. */
+	onClearEffort?: () => void;
+	pickerExtras?: ReactNode;
+	onPickerOpenChange?: (open: boolean) => void;
+	mark?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const { agentId, catalog, value, mode, effort, onEffortChange, onValidityChange } = props;
@@ -183,7 +192,8 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	// a warning beside a usable list (cached models, a partial listing) is information.
 	const blocking = invalidEffort || (Boolean(props.warning) && !models?.length);
 	useEffect(() => onValidityChange(!blocking), [onValidityChange, blocking]);
-	const options = selected?.efforts?.filter((level) => level && level.toLowerCase() !== "default") ?? [];
+	const reported = selected?.efforts?.filter((level) => level && level.toLowerCase() !== "default");
+	const options = reported ?? (effort ? [effort] : []);
 	// An agent that picks its own model for each mode lists its modes as the models.
 	const modes = catalog?.selectionMode === "mode";
 	const defaultMode = modes ? models?.find((item) => item.isDefault && isConcreteModelID(item.id))?.id : undefined;
@@ -192,34 +202,49 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	const listed = (models ?? []).filter((item) => isConcreteModelID(item.id)).map((item) => ({
 		id: item.id,
 		label: item.id === "auto" ? t("settings.models.autoRouteLabel") : agentModelDisplayLabel(agentId, modes ? modelChoiceLabel(item) : item.label),
+		hint: item.isDefault ? "default" : undefined,
+		unavailableReason: item.unavailableReason,
 	}));
 	const shownId = modes ? mode || defaultMode : selectedModel;
+	const unlisted = shownId && isConcreteModelID(shownId) ? shownId : undefined;
+	const choose = props.onChoice ?? ((choice: AgentChoice) => {
+		if (choice.mode !== undefined && modes) props.onModeChange(choice.mode === defaultMode ? "" : choice.mode);
+		if (choice.model !== undefined) props.onModelChange(choice.model);
+		if (choice.mode !== undefined && !modes) props.onModeChange(choice.mode);
+		onEffortChange(choice.effort);
+	});
 	const current: PickerSource = {
 		models: listed,
 		modelId: shownId,
-		modelLabel: agentId === "" ? t("newTask.selectAgent") : listed.find((item) => item.id === shownId)?.label ?? agentLabel(agentId),
+		modelLabel: agentId === "" ? t("newTask.selectAgent") : listed.find((item) => item.id === shownId)?.label ?? unlisted ?? agentLabel(agentId),
 		onPickModel: modes
-			? (next) => { props.onModeChange(next === defaultMode ? "" : next); props.onModelChange(""); onEffortChange(""); }
+			? (next) => choose({ model: "", mode: next, effort: "" })
 			: (next) => {
 				const picked = models?.find((item) => next ? item.id === next : item.isDefault);
-				props.onModelChange(next || picked?.id || "");
-				props.onModeChange("");
 				const levels = picked?.efforts ?? [];
-				onEffortChange(effort && levels.includes(effort) ? effort : picked?.defaultEffort || fallbackEffort(levels) || "");
+				choose({
+					model: next || picked?.id || "",
+					mode: "",
+					effort: effort && levels.includes(effort) ? effort : picked?.defaultEffort || fallbackEffort(levels) || "",
+				});
 			},
 		efforts: modes || variants ? [] : options.map((level) => ({ value: level, label: formatEffortLabel(level, t) })),
 		// Unset follows the model's own default, which the picker names.
 		effort: effort || fallbackEffort(options, selected?.defaultEffort) || selected?.defaultEffort || undefined,
 		onPickEffort: (next) => {
 			// An effort edit must stay attached to the model whose levels were offered.
-			props.onModelChange(selectedModel);
-			props.onModeChange("");
-			onEffortChange(next || selected?.defaultEffort || "");
+			if (!props.onChoice) {
+				props.onModelChange(selectedModel);
+				props.onModeChange("");
+			}
+			choose({ effort: next || selected?.defaultEffort || "" });
 		},
+		onClearEffort: props.onClearEffort,
 	};
 	return (
 		<div className="flex min-w-0 items-center gap-0.5">
-			<AgentModelPicker currentHarness={agentId} current={current} agentSwitch={props.agentSwitch} disabled={props.disabled} loadingModels={props.fetching && !catalog} />
+			<AgentModelPicker currentHarness={agentId} current={current} agentSwitch={props.agentSwitch} disabled={props.disabled} loadingModels={props.fetching && !catalog}
+				mark={props.mark} extras={props.pickerExtras ? () => props.pickerExtras : undefined} onOpenChange={props.onPickerOpenChange} />
 			{/* An icon beside the picker, so a long message never moves it; the whole message opens on hover or focus. */}
 			{problem ? (
 				<TooltipProvider>

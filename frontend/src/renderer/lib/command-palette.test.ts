@@ -517,6 +517,7 @@ const reviewRun = (prNumber: number): ReviewRun => ({
 	githubReviewId: `${prNumber}01`,
 	harness: "codex",
 	id: `run-${prNumber}`,
+	reviewerModel: "",
 	prUrl: `https://github.com/o/r/pull/${prNumber}`,
 	reviewId: `review-${prNumber}`,
 	sessionId: "w-pr",
