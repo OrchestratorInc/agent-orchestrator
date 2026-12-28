@@ -179,13 +179,13 @@ func rendererOnlyArea(path string) string {
 }
 
 // isSessionMoveRoute matches the move routes that read or change a session:
-// /api/v1/sessions/move/import and /api/v1/sessions/{id}/move/{transcript,export,complete,abandon}.
+// /api/v1/sessions/move/{clone,progress,import} and /api/v1/sessions/{id}/move/{transcript,export,complete,abandon}.
 func isSessionMoveRoute(path string) bool {
 	rest, ok := strings.CutPrefix(path, "/api/v1/sessions/")
 	if !ok {
 		return false
 	}
-	if rest == "move/import" {
+	if rest == "move/clone" || rest == "move/progress" || rest == "move/import" {
 		return true
 	}
 	parts := strings.Split(rest, "/")

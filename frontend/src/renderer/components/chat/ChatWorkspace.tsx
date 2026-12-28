@@ -8980,9 +8980,7 @@ const TimelineItem = memo(function TimelineItem({
 					status={status}
 					open={disclosureOpen}
 					onOpenChange={(open) => disclosureKey && onDisclosureChange?.(disclosureKey, open)}
-				>
-					{human}
-				</OpeningBrief>
+				/>
 			);
 		}
 		// The note that asks a new orchestrator to open its chat is for the agent only.
