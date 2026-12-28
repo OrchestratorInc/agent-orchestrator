@@ -699,7 +699,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		abortArtifactShareUpload: (uploadToken: string) =>
 			send("POST", "/me/artifact-shares/uploads/abort", { body: { uploadToken } }).then(() => undefined),
 		/** Publishes a Cloud session's committed file: Cloud copies it, nothing is uploaded. Creator only. */
-		shareSessionArtifact: (orgId: string, sessionId: string, input: { path: string; sha256: string; shareId?: string; access?: CloudArtifactShareAccess; files?: CloudSessionShareFile[] }, signal?: AbortSignal) =>
+		shareSessionArtifact: (orgId: string, sessionId: string, input: { path: string; sha256: string; shareId?: string; access?: CloudArtifactShareAccess; privateOnly?: boolean; files?: CloudSessionShareFile[] }, signal?: AbortSignal) =>
 			json<CloudArtifactSharePublishResult & { pageFiles?: CloudSessionPageFilesResult }>("POST", `${session(orgId, sessionId)}/artifacts/share`, { body: input, signal, timeoutMs: SHARE_PUBLISH_TIMEOUT_MS }),
 		setArtifactShareAccess: (shareId: string, access: CloudArtifactShareAccess) =>
 			json<CloudArtifactShare>("PATCH", `/me/artifact-shares/${seg(shareId)}`, { body: { access } }),

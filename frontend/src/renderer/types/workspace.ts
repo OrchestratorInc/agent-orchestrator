@@ -60,7 +60,16 @@ export type PullRequestFacts = {
 	updatedAt: string;
 	/** The open PR whose branch this PR targets; absent when its base has no open PR. */
 	stackParent?: number;
+	/** Absent, like the totals and counts below, until the provider reported it or from an older daemon. */
+	title?: string;
+	additions?: number;
+	deletions?: number;
+	changedFiles?: number;
+	/** An open PR's checks by where they stand; running includes queued ones. */
+	checks?: PRCheckCounts;
 };
+
+export type PRCheckCounts = { passed: number; failed: number; running: number; skipped: number; cancelled: number };
 
 /** What kind of durable output a session has produced, when known. */
 export type SessionOutputType = "none" | "pr" | "artifact" | "pr_artifact";
