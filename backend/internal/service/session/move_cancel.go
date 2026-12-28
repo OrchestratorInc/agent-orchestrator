@@ -33,7 +33,7 @@ func moveFolderBusy(worktree string, err error) error {
 	var locked *sessionmove.IndexLockedError
 	switch {
 	case errors.Is(err, sessionmove.ErrOperationInProgress):
-		return apierr.Unavailable("MOVE_FOLDER_BUSY", "The session runs in Orchestrator Cloud, but a merge or rebase is unfinished in its folder here, "+worktree+". Finish or abort it before you archive the session.")
+		return apierr.Unavailable("MOVE_FOLDER_BUSY", "The session runs in Orchestrator Cloud, but a merge or rebase is unfinished in its folder here, "+worktree+". Finish or abort it so that the session can be archived here.")
 	case errors.As(err, &locked):
 		return apierr.Unavailable("MOVE_FOLDER_BUSY", "The session runs in Orchestrator Cloud, but git is locked in its folder here. If no git command is running there, delete "+locked.Lock+".")
 	default:
@@ -198,7 +198,8 @@ func (s *Service) ResumeAgentAfterMove(ctx context.Context, id domain.SessionID,
 		defer func() {
 			s.cloudMoves.mu.Lock()
 			defer s.cloudMoves.mu.Unlock()
-			if s.cloudMoves.resuming[id]--; s.cloudMoves.resuming[id] == 0 {
+			s.cloudMoves.resuming[id]--
+			if s.cloudMoves.resuming[id] == 0 {
 				delete(s.cloudMoves.resuming, id)
 			}
 		}()

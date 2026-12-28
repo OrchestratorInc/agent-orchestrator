@@ -305,7 +305,7 @@ describe("after the moves", () => {
 		open(["w1", "w3"]);
 		const user = userEvent.setup();
 		await user.click(await screen.findByTestId("move-sessions-submit"));
-		expect(await screen.findByText(/This computer has not marked it as moved yet/)).toBeTruthy();
+		expect(await screen.findByText(/This computer has not archived it yet/)).toBeTruthy();
 		expect(screen.getByTestId("move-sessions-dialog")).toBeTruthy();
 		expect(useUiStore.getState().globalToast).toBeFalsy();
 	});
