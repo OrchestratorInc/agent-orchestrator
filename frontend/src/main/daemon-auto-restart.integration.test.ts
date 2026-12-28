@@ -535,17 +535,21 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 	});
 
 	it.each([
-		{ code: "ESRCH", successor: false, starts: true },
-		{ code: "ESRCH", successor: true, starts: false },
-		{ code: "EPERM", successor: false, starts: false },
+		{ code: "ESRCH", successor: "none", starts: true },
+		{ code: "ESRCH", successor: "port", starts: false },
+		{ code: "ESRCH", successor: "run file", starts: false },
+		{ code: "EPERM", successor: "none", starts: false },
 	])("checks a silent lock holder after $code (successor: $successor)", async ({ code, successor, starts }) => {
 		const h = setup();
 		h.setLockPid(42);
 		h.setMarker(JSON.stringify({ pid: 42, port: 3001, startedAt: "2023-11-14T22:13:20.000Z" }));
 		h.readProcessStartMs.mockResolvedValue(1_699_999_992_000);
 		h.processAlive.mockReturnValue(false);
-		h.kill.mockImplementation(() => { throw Object.assign(new Error(code), { code }); });
-		if (successor) h.probe.mockResolvedValueOnce(null).mockResolvedValue({
+		h.kill.mockImplementation(() => {
+			if (successor === "run file") h.setMarker(JSON.stringify({ pid: 73, port: 4000 }));
+			throw Object.assign(new Error(code), { code });
+		});
+		if (successor === "port") h.probe.mockResolvedValueOnce(null).mockResolvedValue({
 			status: "ok", service: "agent-orchestrator-daemon", pid: 73, workingDirectory: "/other/data",
 		});
 		await h.start();
