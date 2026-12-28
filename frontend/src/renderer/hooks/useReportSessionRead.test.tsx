@@ -162,18 +162,21 @@ describe("useReportSessionViewed", () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
 		localPost.mockClear();
-		bridge.attended = true;
-		bridge.listeners.clear();
+		bridge.attended = false;
 	});
-	afterEach(() => { vi.useRealTimers(); });
+	afterEach(() => {
+		vi.useRealTimers();
+		Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+	});
 
-	it("reports a session with nothing unread while it is on screen, and stops once the app is left", async () => {
+	it("reports a session with nothing unread while it is on screen, even with no recent input, and stops once the window is hidden", async () => {
 		renderHook(() => useReportSessionViewed(unread({ unread: false, replyAt: undefined })));
 		await settle();
 		expect(localPost).toHaveBeenCalledExactlyOnceWith(readPath, { params: { path: { sessionId: "w1" } }, body: { viewed: true } });
 		act(() => vi.advanceTimersByTime(5 * 60_000));
 		expect(localPost).toHaveBeenCalledTimes(2);
-		act(() => bridge.set(false));
+		Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+		act(() => { document.dispatchEvent(new Event("visibilitychange")); });
 		act(() => vi.advanceTimersByTime(30 * 60_000));
 		expect(localPost).toHaveBeenCalledTimes(2);
 	});
