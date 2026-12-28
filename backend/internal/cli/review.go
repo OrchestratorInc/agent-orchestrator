@@ -710,7 +710,8 @@ func reviewReceiptMismatch(session string, req triggerReviewRequest, res trigger
 			add("agent", req.Harness, run.Harness)
 		}
 		if cfg := req.AgentConfig; cfg != nil && run.ReviewerModel != nil {
-			if cfg.Model != "" && !strings.EqualFold(*run.ReviewerModel, cfg.Model) {
+			agentDefault := strings.EqualFold(cfg.Model, "default") && *run.ReviewerModel == ""
+			if cfg.Model != "" && !agentDefault && !strings.EqualFold(*run.ReviewerModel, cfg.Model) {
 				add("model", cfg.Model, *run.ReviewerModel)
 			}
 			if cfg.Effort != "" && !strings.EqualFold(run.ReviewerEffort, cfg.Effort) {
