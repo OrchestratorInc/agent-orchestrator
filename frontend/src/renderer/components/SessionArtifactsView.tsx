@@ -23,9 +23,10 @@ import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ART
 import { useArtifactFrameEscape } from "../lib/artifact-escape";
 import { aoBridge } from "../lib/bridge";
 import { fileMediaKind } from "../lib/file-media";
+import { officeKind } from "../lib/office-files";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink, type ArtifactRow } from "../lib/artifacts";
+import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink, MAX_ARTIFACT_TEXT_BYTES, type ArtifactRow } from "../lib/artifacts";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { useHasChatSurface } from "../lib/chat-context-bus";
@@ -1354,7 +1355,7 @@ export function SessionArtifactsView({
 									session={session}
 									iconOnly
 									variant="sidebar"
-									onEdit={() => { setEditingPath(artifact.path); setHtmlSourcePath(artifact.path); setSelectedPath(artifact.path); }}
+									onEdit={archived || officeKind(artifact.path) || artifact.size > MAX_ARTIFACT_TEXT_BYTES ? undefined : () => { setEditingPath(artifact.path); setHtmlSourcePath(artifact.path); setSelectedPath(artifact.path); }}
 									className="bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] hover:bg-[var(--solid-accent,var(--accent))] dark:hover:bg-[var(--solid-accent,var(--accent))] transition-none duration-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100"
 								/>}
 							/>
