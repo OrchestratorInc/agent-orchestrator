@@ -21,7 +21,7 @@ import (
 )
 
 func TestBuildServiceSpec(t *testing.T) {
-	env := map[string]string{"PATH": "/usr/bin", "HOME": "/h", "SECRET": "x", "AO_TELEMETRY_REMOTE": "off", "AO_MAX_CONCURRENT_SESSIONS": "3"}
+	env := map[string]string{"PATH": "/usr/bin", "HOME": "/h", "SECRET": "x", "AO_TELEMETRY_REMOTE": "off"}
 	spec, err := buildServiceSpec("darwin", "/h", "/opt/ao", env, 4000, "")
 	if err != nil {
 		t.Fatal(err)
@@ -37,9 +37,6 @@ func TestBuildServiceSpec(t *testing.T) {
 	}
 	if spec.Env["PATH"] != "/usr/bin" || spec.Env["AO_TELEMETRY_REMOTE"] != "off" {
 		t.Fatalf("service env lost PATH or the analytics choice: %v", spec.Env)
-	}
-	if spec.Env["AO_MAX_CONCURRENT_SESSIONS"] != "3" {
-		t.Fatal("installed service dropped the worker limit")
 	}
 	if _, ok := spec.Env["SECRET"]; ok {
 		t.Fatalf("service env carried an unrelated variable: %v", spec.Env)
@@ -215,6 +212,7 @@ func TestServiceLaunchdInstallStatusUninstall(t *testing.T) {
 func TestServiceSystemdInstallAndRollback(t *testing.T) {
 	setConfigEnv(t)
 	setServiceHome(t)
+	t.Setenv("AO_MAX_CONCURRENT_SESSIONS", "3")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	old := serviceGOOS
 	serviceGOOS = "linux"
@@ -228,6 +226,13 @@ func TestServiceSystemdInstallAndRollback(t *testing.T) {
 	var st serviceStatus
 	if err := json.Unmarshal([]byte(out), &st); err != nil {
 		t.Fatal(err)
+	}
+	unit, err := os.ReadFile(st.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(unit), `Environment="AO_MAX_CONCURRENT_SESSIONS=3"`) {
+		t.Fatal("installed service dropped the worker limit")
 	}
 	var got []string
 	for _, c := range calls {

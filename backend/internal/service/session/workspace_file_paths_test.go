@@ -30,6 +30,26 @@ func listedPaths(t *testing.T, svc *Service, id domain.SessionID) ([]string, map
 	return paths, byPath, files.Truncated
 }
 
+func TestDeferredTaskFilesUseConfiguredRemoteBeforeOriginCollision(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "remote", "add", "origin", repo)
+	runGit(t, repo, "remote", "add", "upstream", repo)
+	runGit(t, repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+	runGit(t, repo, "mv", "README.md", "collision.md")
+	runGit(t, repo, "commit", "-qm", "origin collision")
+	runGit(t, repo, "update-ref", "refs/remotes/origin/upstream/main", "HEAD")
+	st := newFakeStore()
+	st.projects["demo"] = domain.ProjectRecord{ID: "demo", Path: repo, Config: domain.ProjectConfig{DefaultBranch: "upstream/main"}}
+	svc := NewWithDeps(Deps{Store: st, DeferTaskWorkspace: true})
+	token, files, err := svc.PrepareTask(t.Context(), "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "" || !slices.Contains(files.Paths, "README.md") || slices.Contains(files.Paths, "collision.md") {
+		t.Fatalf("wanted upstream/main files without a preparation, got token %q and files %v", token, files.Paths)
+	}
+}
+
 func TestListWorkspaceFilePathsMatchesFullListWithoutDeletions(t *testing.T) {
 	repo := newWorkspaceRepo(t)
 	writeWorkspaceFile(t, repo, "docs/old.md", "old\n")

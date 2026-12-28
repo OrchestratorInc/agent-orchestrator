@@ -375,6 +375,40 @@ func TestWorkerLimitKeepsConcurrentLaunchFailures(t *testing.T) {
 	}
 }
 
+func TestWorkerLimitProbePreservesRenewedCooldown(t *testing.T) {
+	for _, first := range []string{"failure", "refusal"} {
+		t.Run(first+" first", func(t *testing.T) {
+			svc, st, _, _ := newBreakerService(t)
+			now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+			svc.clock = stepClock(&now)
+			slow := openBreakerAttempt(t, svc, intakeStart)
+			for range autoSpawnFailureLimit {
+				svc.settleAutoSpawn(openBreakerAttempt(t, svc, intakeStart), false, sessionmanager.ErrUnsupportedModel)
+			}
+			now = now.Add(autoSpawnCooldown)
+			probe := openBreakerAttempt(t, svc, intakeStart)
+			refuse := func() { svc.settleAutoSpawn(probe, false, &domain.WorkerLimitError{Limit: 1}) }
+			if first == "refusal" {
+				refuse()
+			}
+			svc.settleAutoSpawn(slow, false, sessionmanager.ErrUnsupportedModel)
+			failedAt := now
+			if first == "failure" {
+				refuse()
+			}
+			pauses := svc.AutoSpawnPauses(t.Context(), st.projects["mer"])
+			if len(pauses) != 1 || !pauses[0].PausedAt.Equal(failedAt) {
+				t.Fatalf("lost renewed pause at %v: %+v", failedAt, pauses)
+			}
+			if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+				t.Fatalf("start during renewed cooldown: %v", err)
+			}
+			now = failedAt.Add(autoSpawnCooldown)
+			openBreakerAttempt(t, svc, intakeStart)
+		})
+	}
+}
+
 func TestWorkerLimitDoesNotPauseAutomaticStarts(t *testing.T) {
 	svc, _, fc, _ := newBreakerService(t)
 	fc.spawnErr = fmt.Errorf("spawn: %w: %w", sessionmanager.ErrSpawnCreate, &domain.WorkerLimitError{Limit: 2})

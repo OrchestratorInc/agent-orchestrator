@@ -87,7 +87,11 @@ type autoSpawnStreak struct {
 	firstAt  time.Time // the first failure that counted in this streak
 	settings string    // the project's agent settings when the streak began
 	pausedAt time.Time
-	probing  bool
+	probe    *autoSpawnAttempt
+}
+
+func (s *autoSpawnStreak) paused(now time.Time) bool {
+	return !s.pausedAt.IsZero() && (s.probe != nil || now.Before(s.pausedAt.Add(autoSpawnCooldown)))
 }
 
 // autoSpawnBreaker counts consecutive automatic start failures.
@@ -154,16 +158,16 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 		streak = &autoSpawnStreak{settings: settings}
 		b.streaks[key] = streak
 	}
-	priorPause := streak.pausedAt
-	if !priorPause.IsZero() {
-		if streak.probing || now.Before(streak.pausedAt.Add(autoSpawnCooldown)) {
-			pause := streak.pause(key)
-			return nil, &pause
-		}
-		streak.probing, streak.pausedAt = true, now
+	if streak.paused(now) {
+		pause := streak.pause(key)
+		return nil, &pause
+	}
+	attempt := &autoSpawnAttempt{key: key, state: streak, automatic: true, priorPause: streak.pausedAt}
+	if !streak.pausedAt.IsZero() {
+		streak.probe, streak.pausedAt = attempt, now
 	}
 	streak.inFlight++
-	return &autoSpawnAttempt{key: key, state: streak, automatic: true, priorPause: priorPause}, nil
+	return attempt, nil
 }
 
 // finish ignores duplicate outcomes and outcomes from a replaced generation.
@@ -197,8 +201,8 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	}
 	streak.inFlight--
 	if code == "WORKER_LIMIT_REACHED" {
-		if !attempt.priorPause.IsZero() {
-			streak.probing, streak.pausedAt = false, attempt.priorPause
+		if streak.probe == attempt {
+			streak.probe, streak.pausedAt = nil, attempt.priorPause
 		} else if streak.count == 0 && streak.inFlight == 0 {
 			delete(b.streaks, attempt.key)
 		}
@@ -219,7 +223,7 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	if attempt.key.agent && streak.pausedAt.IsZero() && streak.count > 0 && now.Sub(streak.firstAt) > agentSpawnFailureWindow {
 		streak.count = 0
 	}
-	if streak.count > 0 && !streak.probing && now.Sub(streak.failedAt) < autoSpawnFailureSpacing {
+	if streak.count > 0 && streak.probe == nil && now.Sub(streak.failedAt) < autoSpawnFailureSpacing {
 		return false
 	}
 	streak.count++
@@ -228,8 +232,8 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	}
 	streak.failedAt = now
 	streak.message = message
-	if streak.probing || (streak.count >= autoSpawnFailureLimit && streak.pausedAt.IsZero()) {
-		streak.probing = false
+	if streak.probe != nil || (streak.count >= autoSpawnFailureLimit && !streak.paused(now)) {
+		streak.probe = nil
 		streak.pausedAt = now
 		return true
 	}
@@ -245,7 +249,7 @@ func (b *autoSpawnBreaker) pauses(project domain.ProjectID, settings string, now
 		if key.project != project {
 			continue
 		}
-		if streak := b.current(key, settings); streak != nil && !streak.pausedAt.IsZero() && (streak.probing || now.Before(streak.pausedAt.Add(autoSpawnCooldown))) {
+		if streak := b.current(key, settings); streak != nil && streak.paused(now) {
 			out = append(out, streak.pause(key))
 		}
 	}
