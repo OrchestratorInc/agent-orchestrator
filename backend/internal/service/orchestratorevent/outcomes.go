@@ -1305,7 +1305,7 @@ func (o *Outcomes) readUser(ctx context.Context, w *openWake) error {
 	o.mu.Unlock()
 	w.userJoined = joined
 	w.answeredUser = slices.ContainsFunc(said, func(text string) bool {
-		tag, _ := splitTag(text)
+		tag, _ := orchestratorv2.SplitTag(text)
 		return tag != DigestMarker && tag != orchestratorv2.SilentTag
 	})
 	w.openQuestion, err = o.d.Store.OpenQuestionText(ctx, endedIn)
@@ -1339,7 +1339,7 @@ const DigestMarker = orchestratorv2.DigestMarker
 // reason is logged with a tell.
 func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string) (wakeResult, error) {
 	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
-	tag, text := splitTag(reply)
+	tag, text := orchestratorv2.SplitTag(reply)
 	switch {
 	case tag == orchestratorv2.SilentTag && w.userJoined && !w.answeredUser && text != "":
 		return o.endUserWake(ctx, w, text, true)
@@ -1417,21 +1417,6 @@ func (o *Outcomes) endUserWake(ctx context.Context, w openWake, reply string, hi
 	return res, nil
 }
 
-// replyTag is a tag opening a reply, in any case, with any Markdown marks around it.
-var replyTag = regexp.MustCompile("(?i)^[\\s\\v\\x{FEFF}\\p{Z}*_>#~`-]*(\\[(?:now|ask|digest|silent)\\])[*_~`]*")
-
-// splitTag separates the tag a reply opens with, or "", from its text.
-func splitTag(reply string) (tag, text string) {
-	at := replyTag.FindStringSubmatchIndex(reply)
-	if at == nil {
-		return "", strings.TrimSpace(reply)
-	}
-	if link := strings.HasPrefix(reply[at[3]:], "("); link {
-		return "", strings.TrimSpace(reply)
-	}
-	return strings.ToLower(reply[at[2]:at[3]]), strings.TrimSpace(reply[at[1]:])
-}
-
 var (
 	sentence = regexp.MustCompile(`[^.?!\n]+[.?!]*`)
 	// Emphasis is Markdown marks at the edge of a word; one inside a word, as in user_id, belongs to it.
@@ -1461,7 +1446,7 @@ func repeatsCard(text, card string) bool {
 
 // digestLine reports a reply that starts with DigestMarker and the text after it.
 func digestLine(reply string) (string, bool) {
-	tag, text := splitTag(reply)
+	tag, text := orchestratorv2.SplitTag(reply)
 	if tag != DigestMarker {
 		return "", false
 	}

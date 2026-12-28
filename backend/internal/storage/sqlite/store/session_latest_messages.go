@@ -6,6 +6,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // unmarkedSQL is m.text after any whitespace and Markdown marks.
@@ -22,11 +23,10 @@ const digestLeadSQL = `lower(substr(` + unmarkedSQL + `, 1, 8))`
 // such a turn left unanswered. What such a turn has for the user
 // arrives as an orchestrator_message activity. The chat views apply the same
 // rule (shownWakeItems on the desktop, orchestratorV2Items on the phone). Text
-// from a stretch the chat spent in Orchestrator V1 is never hidden, nor is any
-// while this machine is set to V1.
+// from a stretch the chat spent in Orchestrator V1 is never hidden; a chat with
+// no switch line is all in the mode this machine is set to.
 const hiddenV2ReplySQL = `(
-  COALESCE((SELECT s.orchestrator_mode = 'v2' FROM app_settings s WHERE s.id = 1), 0)
-  AND ((substr(` + unmarkedSQL + `, 9, 1) <> '(' AND (` + digestLeadSQL + ` IN ('[digest]', '[silent]')
+  ((substr(` + unmarkedSQL + `, 9, 1) <> '(' AND (` + digestLeadSQL + ` IN ('[digest]', '[silent]')
   OR (m.streaming = 1 AND ` + digestLeadSQL + ` <> '' AND EXISTS (SELECT 1 FROM (VALUES ('[now]'), ('[ask]'), ('[digest]'), ('[silent]')) WHERE substr(column1, 1, length(` + digestLeadSQL + `)) = ` + digestLeadSQL + `))))
   OR (COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
       AND l.client_message_id NOT LIKE 'orchestrator-greeting:%'
@@ -51,7 +51,7 @@ const hiddenV2ReplySQL = `(
       WHERE k.conversation_id = c.id AND k.provider_item_id <> ''
         AND k.provider_item_id >= 'ao-orchestrator-v1' AND k.provider_item_id < 'ao-orchestrator-v3'
       ORDER BY k.sequence DESC LIMIT 1),
-    0))`
+    COALESCE((SELECT s.orchestrator_mode <> 'v2' FROM app_settings s WHERE s.id = 1), 1)))`
 
 // sessionLatestMessagesSQL reads each listed session conversation's newest
 // transcript text on its active branch: the agent's latest reply, or the
@@ -117,6 +117,9 @@ func (s *Store) SessionLatestMessages(ctx context.Context, ids []domain.SessionI
 		var id, scope, text string
 		if err := rows.Scan(&id, &scope, &text); err != nil {
 			return nil, errors.Errorf("session latest messages: %w", err)
+		}
+		if scope == string(domain.ConversationScopeProject) {
+			_, text = orchestratorv2.SplitTag(text)
 		}
 		if text != "" || scope == string(domain.ConversationScopeProject) {
 			out[domain.SessionID(id)] = text

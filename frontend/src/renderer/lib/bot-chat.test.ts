@@ -68,6 +68,10 @@ describe("bot chat filter", () => {
 		const report = (id: string, sequence: number) => message({ id, sequence, origin: "automation", text: "Reports since your previous turn:" });
 		const chat = [report("v1-report", 1), system("to-bot", 2, "orchestrator.v2"), report("bot-report", 3), message({ id: "bot-ask", sequence: 4 }), system("back", 5, "orchestrator.v1"), report("after-report", 6)];
 		expect(orchestratorChatItems(chat).map((item) => item.id)).toEqual(["v1-report", "to-bot", "bot-ask", "back", "after-report"]);
+		// One still on the V2 prompt after the switch keeps tagging: only the tag goes, and a bare one leaves nothing.
+		const reply = (id: string, sequence: number, text: string) => message({ id, sequence, role: "assistant", origin: "provider", text });
+		const tagged = orchestratorChatItems([...chat, reply("late", 7, "[digest] Two merged."), reply("bare", 8, "[silent]")]);
+		expect(tagged.at(-1)).toMatchObject({ id: "late", text: "Two merged." });
 		// A plain orchestrator chat, never a bot, is untouched.
 		expect(orchestratorChatItems([report("r", 1)]).map((item) => item.id)).toEqual(["r"]);
 	});

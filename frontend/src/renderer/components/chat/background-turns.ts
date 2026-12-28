@@ -1,6 +1,6 @@
 import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
-import { openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
-import { botEras } from "../../lib/bot-chat";
+import { openQuestionAt, opensWithHiddenTag } from "../../../../../packages/shared/chat/wake-tags";
+import { botEras, withoutTag } from "../../lib/bot-chat";
 import { automationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
@@ -51,17 +51,6 @@ export const isOrchestratorMessage = (item: ConversationItem) =>
 /** Orchestrator V2: a reply tagged for the digest or as silent. The daemon digests, tells or logs it; the chat never shows it. */
 export const isDigestReply = (item: ConversationItem) =>
 	item.kind === "message" && item.role === "assistant" && opensWithHiddenTag(item.text, item.streaming);
-
-const untagged = new WeakMap<ConversationItem, ConversationItem>();
-
-function withoutTag(item: ConversationItem): ConversationItem {
-	if (item.kind !== "message" || item.role !== "assistant") return item;
-	const text = withoutWakeTag(item.text);
-	if (text === item.text) return item;
-	const shown = untagged.get(item) ?? { ...item, text };
-	untagged.set(item, shown);
-	return shown;
-}
 
 /** The words the chat draws for a message or an orchestrator's tell. */
 export function drawnText(item: ConversationItem): string | undefined {
@@ -149,15 +138,16 @@ const WORK_STEPS: ReadonlySet<string> = new Set(["command", "file_change", "mcp_
  * wake turn read as the user's. A completed turn that brought subagents' results
  * and ended with a reply after its last step, as the daemon reads a wake's, is
  * not one: no wake owns it, so nothing tells that reply, and the turn shows as
- * the user's own do. Nor is one from a stretch in Orchestrator V1, which stays as V1 showed it.
+ * the user's own do. Nor is one from a stretch in Orchestrator V1, which stays as V1 showed it;
+ * `v2` is what a chat with no switch line is.
  */
-export function daemonTurnIds({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">): ReadonlySet<string> {
+export function daemonTurnIds({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">, v2 = true): ReadonlySet<string> {
 	const seen = new Set<string>();
 	const daemon = new Set<string>();
 	const results = new Set<string>();
 	const lastStep = new Map<string, number>();
 	const lastReply = new Map<string, number>();
-	const eras = botEras(items, orchestratorModeMarker, true);
+	const eras = botEras(items, orchestratorModeMarker, v2);
 	for (const [index, item] of items.entries()) {
 		if (!item.turnId) continue;
 		if (item.kind === "activity" && WORK_STEPS.has(item.activityKind)) lastStep.set(item.turnId, Math.max(item.sequence, lastStep.get(item.turnId) ?? -1));
