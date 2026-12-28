@@ -49,7 +49,7 @@ export function SessionPeopleStack({ people, list = people, me, onActivate, ring
 					className={cn(circleClassName, index > 0 && "-ml-1.5", person.state === "working" ? "ring-status-working" : ringClassName)}
 					data-person-state={person.state}
 				>
-					<PersonPhoto url={person.avatarUrl} fallback={personInitials(person.name)} />
+					<PersonPhoto key={person.avatarUrl} url={person.avatarUrl} fallback={personInitials(person.name)} />
 				</span>
 			))}
 			{more > 0 ? (
