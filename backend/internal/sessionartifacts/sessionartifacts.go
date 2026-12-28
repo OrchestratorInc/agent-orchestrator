@@ -228,6 +228,37 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 	return files, nil
 }
 
+// HasUnlistedFiles is HasFiles for files List leaves out too, such as a .git
+// directory's, but not for OS metadata or version history.
+func HasUnlistedFiles(ctx context.Context, dir string) (bool, error) {
+	visited := 0
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		visited++
+		switch {
+		case visited > MaxVisited:
+			return errFound
+		case d.IsDir() && path == filepath.Join(dir, VersionsDir):
+			return filepath.SkipDir
+		case d.IsDir() || IsOSMetadata(d.Name()):
+			return nil
+		}
+		return errFound
+	})
+	if errors.Is(err, errFound) {
+		return true, nil
+	}
+	if _, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
+}
+
 // ignoredNames are OS metadata files and tool directories that List skips,
 // matched case-insensitively.
 var ignoredNames = map[string]bool{

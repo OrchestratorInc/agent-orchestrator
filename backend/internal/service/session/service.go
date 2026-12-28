@@ -1772,7 +1772,9 @@ type archivedSessionLister interface {
 // DeleteExpired permanently deletes the archived sessions whose worktree is
 // released and that were archived more than days ago. Their artifacts are
 // kept, the way DeleteKeepingArtifacts keeps them: artifacts are deleted only
-// when the person deletes them. The store leaves out sessions with shared history, which the delete
+// when the person deletes them. A session left with only files the lists leave
+// out, such as a .git directory, stays archived: the delete would take them,
+// and nothing would show them once it is gone. The store leaves out sessions with shared history, which the delete
 // always refuses. A session the delete refuses for now (an operation running)
 // or that is already gone is left for a later pass.
 func (s *Service) DeleteExpired(ctx context.Context, days int) error {
@@ -1793,7 +1795,13 @@ func (s *Service) DeleteExpired(ctx context.Context, days int) error {
 		if sess.ArchivedAt.After(cutoff) {
 			continue
 		}
-		err := s.DeleteKeepingArtifacts(ctx, sess.ID, false)
+		onlyUnlisted, err := s.holdsOnlyUnlistedFiles(ctx, sess.ID)
+		if onlyUnlisted {
+			continue
+		}
+		if err == nil {
+			err = s.DeleteKeepingArtifacts(ctx, sess.ID, false)
+		}
 		var apiErr *apierr.Error
 		if err == nil || errors.As(err, &apiErr) && (apiErr.Kind == apierr.KindConflict || apiErr.Kind == apierr.KindNotFound) {
 			continue
@@ -1801,6 +1809,14 @@ func (s *Service) DeleteExpired(ctx context.Context, days int) error {
 		errs = append(errs, errors.Errorf("delete expired session %s: %w", sess.ID, err))
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Service) holdsOnlyUnlistedFiles(ctx context.Context, id domain.SessionID) (bool, error) {
+	dir := sessionartifacts.Dir(s.dataDir, id)
+	if listed, err := sessionartifacts.HasFiles(ctx, dir); err != nil || listed {
+		return false, err
+	}
+	return sessionartifacts.HasUnlistedFiles(ctx, dir)
 }
 
 // deleteArtifactDir removes a deleted session's artifact directory. Failures

@@ -236,6 +236,37 @@ func TestDeleteExpiredKeepsArtifactsOfTheSessionsItDeletes(t *testing.T) {
 	}
 }
 
+// The archive keeps files it does not count, so expiry must not take them later.
+func TestDeleteExpiredKeepsSessionsWithOnlyUnlistedFiles(t *testing.T) {
+	ctx := context.Background()
+	f := newKeptFixture(t)
+	repo := f.archivedSession(t, "Repo")
+	metadata := f.archivedSession(t, "Metadata")
+	head := filepath.Join(sessionartifacts.Dir(f.dataDir, repo), "App.app", ".git", "HEAD")
+	for _, path := range []string{head, filepath.Join(sessionartifacts.Dir(f.dataDir, metadata), ".DS_Store")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.svc.clock = func() time.Time { return time.Now().AddDate(0, 0, 60) }
+
+	if err := f.svc.DeleteExpired(ctx, 30); err != nil {
+		t.Fatalf("DeleteExpired: %v", err)
+	}
+	if _, err := os.Stat(head); err != nil {
+		t.Errorf("unlisted file gone: %v", err)
+	}
+	if _, found, _ := f.store.GetSession(ctx, repo); !found {
+		t.Error("session with unlisted files was deleted")
+	}
+	if _, found, _ := f.store.GetSession(ctx, metadata); found {
+		t.Error("session with only OS metadata was not deleted")
+	}
+}
+
 // A removed project's sessions keep their rows, which no project lists, so
 // their artifacts are listed as kept, with no project.
 func TestListKeptArtifactsIncludesRemovedProjectSessions(t *testing.T) {

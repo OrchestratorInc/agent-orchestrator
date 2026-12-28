@@ -140,6 +140,8 @@ describe("prepareUnpublish", () => {
 	it("leaves every link live when no control plane is configured", async () => {
 		const { fake } = bridge({ "a.md": "share-a" });
 		await expect((await prepareUnpublish("", files, { bridge: fake })).unpublish()).resolves.toBe(2);
+		const [first, ...rest] = files;
+		await expect((await prepareUnpublish("", [{ ...first, artifactId: "art-kept" }, ...rest], { bridge: fake })).unpublish(["art-kept"])).resolves.toBe(1);
 		expect(fake.inspect).not.toHaveBeenCalled();
 	});
 

@@ -275,7 +275,8 @@ export async function prepareUnpublish(
 	known: readonly UnpublishTarget[],
 	{ deleting = known, bridge = aoBridge.cloudShare }: { deleting?: readonly DeleteScope[]; bridge?: UnpublishBridge } = {},
 ): Promise<PendingUnpublish> {
-	if (!baseUrl) return known.length === 0 ? NOTHING_TO_UNPUBLISH : { unpublish: async () => known.length };
+	const isKept = ({ artifactId }: UnpublishTarget, keptArtifactIds: readonly string[]) => artifactId !== undefined && keptArtifactIds.includes(artifactId);
+	if (!baseUrl) return { unpublish: async (keptArtifactIds = []) => known.filter((file) => !isKept(file, keptArtifactIds)).length };
 	const settled = await settledPublishes(baseUrl, deleting);
 	const publishedMeanwhile = settled.map(({ target }) => target)
 		.filter((target) => !known.some((file) => publishKey(baseUrl, file) === publishKey(baseUrl, target)));
@@ -284,14 +285,13 @@ export async function prepareUnpublish(
 	const lookups = await Promise.allSettled(files.map((file) => bridge.inspect({ ...file, baseUrl }, { linkOnly: true })));
 	return {
 		unpublish: async (keptArtifactIds = []) => {
-			const isKept = ({ artifactId }: UnpublishTarget) => artifactId !== undefined && keptArtifactIds.includes(artifactId);
 			// The files are gone: their publishes no longer need finding.
-			for (const { key, target } of settled) if (!isKept(target)) publishes.delete(key);
+			for (const { key, target } of settled) if (!isKept(target, keptArtifactIds)) publishes.delete(key);
 			const shareIds = new Set<string>();
 			const keptShareIds = new Set<string>();
 			let unresolved = 0;
 			lookups.forEach((lookup, index) => {
-				const kept = isKept(files[index]);
+				const kept = isKept(files[index], keptArtifactIds);
 				if (lookup.status === "rejected") unresolved += kept ? 0 : 1;
 				else if (lookup.value.shareId) (kept ? keptShareIds : shareIds).add(lookup.value.shareId);
 			});
