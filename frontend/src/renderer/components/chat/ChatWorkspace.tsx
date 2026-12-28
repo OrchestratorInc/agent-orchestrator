@@ -2163,7 +2163,7 @@ function ChatWorkspaceContent({
 					// as one, instead of leaving it in the composer with a note.
 					// A retry sends again with the same id, which the daemon takes once.
 					// A steered /btw went to the agent as text: sent now it would open a side chat instead.
-					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried && !/^\/btw(?:\s|$)/i.test(text)) {
+					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried?.ids.length && !/^\/btw(?:\s|$)/i.test(text)) {
 						setSteerRefusalSent(true);
 						// Saved as a send first, so a Retry resends the message rather than steering a later turn.
 						if (draftPersistenceAvailable) markChatComposerDeliveryAsSend(draftScope, id);
@@ -2171,7 +2171,8 @@ function ChatWorkspaceContent({
 							await sendWithRoute(undefined, text, undefined, id, undefined, excerpts, undefined, undefined, mentions, undefined, true);
 						} catch (error) {
 							const code = apiErrorCode(error);
-							if (!code || !SEND_REJECTIONS.has(code)) throw error;
+							// A recovery's first attempt may have landed: keep its id until that is known.
+							if (recoverOnly || !code || !SEND_REJECTIONS.has(code)) throw error;
 							setSteerRefusalSent(false);
 							return { status: "not-accepted", reason: apiErrorMessage(error, outcome.reason), code } as const;
 						}
