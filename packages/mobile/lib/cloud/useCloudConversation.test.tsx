@@ -1109,20 +1109,31 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
-	it("waits for a successful Plan save and never republishes older policy on Resume", async () => {
-		const client = withSettings();
+	it.each([
+		{ during: "no live update" },
+		{ during: "a viewer joining", update: { viewers: [{ userId: "guest", name: "Guest", role: "viewer" }], chatSettings: { model: "original", mode: "standard" } } },
+		{ during: "an approval change on the original model", update: { chatSettings: { model: "original", mode: "standard", approvalMode: "accept-edits" } } },
+		{ during: "a newer shared approval", update: { chatSettings: { model: "local", mode: "read-only", approvalMode: "accept-edits" } } },
+	])("waits for a successful Plan save without overwriting policy on Resume with $during", async ({ update }) => {
+		const client = Object.assign(withSettings(), { listChatModels: async () => ({ models: [], modes: ["plan"] }) });
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "claude-code", currentModel: "original",
+			agentUsageLimit: { turnId: "t9", heldAt: "first", autoResume: false } } });
 		const save = Promise.withResolvers<object>();
 		client.setSessionChatSettings.mockReturnValueOnce(save.promise);
 		await open(client);
 		await settle();
 		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original", mode: "standard" } })));
+		expect(chat.planAvailable).toBe(true);
 		await act(async () => chat.chooseSettings({ model: "local", plan: true }));
+		expect(chat.resumeModel).toBe("local");
 		const resumed = vi.fn();
 		const waiting = chat.shareModelForResume().then(resumed);
 		await act(async () => { await Promise.resolve(); });
 		expect(resumed).not.toHaveBeenCalled();
+		if (update) act(() => streams.onLive?.(live({ canConfigure: true, ...update })));
 		await act(async () => { save.resolve({ chatSettings: { model: "local", mode: "read-only" } }); await waiting; });
 		expect(client.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org", "s1", { model: "local", mode: "read-only" });
+		expect(chat.settings.approvalMode).toBe(update?.chatSettings.approvalMode);
 		await chat.shareModelForResume();
 		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
 	});

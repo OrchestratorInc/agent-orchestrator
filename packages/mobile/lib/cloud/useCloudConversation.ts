@@ -8,7 +8,7 @@ import { shouldPoll } from "../appStatePoll";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "../chat/turnRetry";
 import type { BotMention } from "../chat/botMentions";
 import type { ChatExcerpt, ConversationSnapshot, InputResponse } from "../chat/types";
-import { keepUnchanged, useKeepUnchanged } from "../keepUnchanged";
+import { keepUnchanged, sameJson, useKeepUnchanged } from "../keepUnchanged";
 import { isCloudAgent } from "./agents";
 import { useShownCloudChat } from "./chatBranches";
 import type { CloudClient } from "./client";
@@ -90,6 +90,14 @@ export function toSessionChatSettings(settings: CloudTurnSettings): CloudSession
 		...(settings.approvalMode ? { approvalMode: settings.approvalMode } : {}),
 		...(settings.plan ? { mode: "read-only" as const } : {}),
 	};
+}
+
+function confirmedChatSettings(before: CloudSessionLive, current: CloudSessionLive, saved: CloudSessionChatSettings): CloudSessionChatSettings | undefined {
+	if (before === current) return saved;
+	if (!saved.model || before.you !== current.you) return undefined;
+	const { approvalMode: _previous, ...prior } = before.chatSettings;
+	const { approvalMode, ...now } = current.chatSettings;
+	return sameJson(prior, now) ? { ...saved, approvalMode } : undefined;
 }
 
 /** What a send or steer presents in a session someone else has open: the composer lease's grant. */
@@ -1110,8 +1118,10 @@ export function useCloudConversation(input: {
 				const result = await client.setSessionChatSettings(orgId, sessionId, settings);
 				check();
 				const published = result?.chatSettings ?? settings;
-				if (order === choices.current && frame && frame === liveRef.current.live) {
-					const confirmed = { live: frame, settings: published };
+				const current = liveRef.current.live;
+				const accepted = frame && current && confirmedChatSettings(frame, current, published);
+				if (order === choices.current && current && accepted) {
+					const confirmed = { live: current, settings: accepted };
 					liveRef.current = confirmed;
 					setTaken(confirmed);
 				}
