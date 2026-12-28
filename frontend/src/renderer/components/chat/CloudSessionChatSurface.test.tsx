@@ -394,6 +394,61 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ model: "gpt-5", reasoningEffort: "medium" });
 		});
 
+		const uploadedMessage = `look\n\nAttached files (read these files in the workspace):\n- ${cloudAttachmentReference({ id: "file-1", fileName: "shot.png" })}`;
+		it.each(["onSend", "onSteer"])("finishes an upload in the original chat when another chat blocks %s", async (action) => {
+			cloudSetup.features = ["queued-steer", "queued-steer-attachments"];
+			if (action === "onSteer") cloudMocks.listChatEvents.mockResolvedValueOnce({ events: steerEvents().queued.slice(0, 3), hasMore: false, nextAfter: 3 });
+			const client = new QueryClient();
+			const view = render(<QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+			await waitFor(() => expect(chat()[action]).toBeTypeOf("function"));
+			const original = chat();
+			act(() => { original.onPrepareSend("upload", { text: "look", steer: action === "onSteer", files: [{ id: "local", name: "shot.png", mimeType: "image/png" }] }); });
+			const other = { ...cloudSession, id: "session-2" };
+			if (action === "onSteer") cloudMocks.getInterfaceTransition.mockResolvedValue({ transition: { ...transition, sessionId: other.id } });
+			view.rerender(<QueryClientProvider client={client}><CloudSessionChatSurface session={other} /></QueryClientProvider>);
+			if (action === "onSend") {
+				await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+				act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code", model: claudeModel }));
+				act(() => { chat().onPrepareSend("other", { text: "switch", files: [], steer: false }); });
+			}
+			await waitFor(() => expect(chat().sendBlockedReason).toBeTruthy());
+			await act(async () => { await original[action](uploadedMessage, undefined, "upload"); });
+			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
+				{ text: "look", attachmentIds: ["file-1"] }, { idempotencyKey: "upload" });
+			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+			expect(chat().sendBlockedReason).toBeTruthy();
+		});
+
+		it("shares a Cursor owner's Terminal pick without waiting for a native catalog", async () => {
+			const pick = { model: "composer-2" };
+			localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:cursor`, JSON.stringify(pick));
+			recordCloudTerminalSelection("org-1", session.id, "cursor");
+			cloudLive.current = {
+				type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "user-1",
+				chatSettings: {}, canConfigure: true,
+			};
+			cloudMocks.setSessionChatSettings.mockReset().mockResolvedValue({});
+			render(<QueryClientProvider client={new QueryClient()}><CloudSessionChatSurface session={{ ...cloudSession, provider: "cursor" }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org-1", session.id, pick));
+			expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
+		});
+
+		it("keeps the original switch bound to a delayed upload after leaving the chat", async () => {
+			const client = new QueryClient();
+			const view = render(<QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+			const target = { harness: "claude-code", model: claudeModel, effort: "high" };
+			act(() => chat().agentSwitch.onPendingChange(target));
+			const original = chat();
+			act(() => { original.onPrepareSend("upload", { text: "look", steer: false, files: [] }); });
+			view.rerender(<QueryClientProvider client={client}><CloudSessionChatSurface session={{ ...cloudSession, id: "session-2" }} /></QueryClientProvider>);
+			await act(async () => { await original.onSend(uploadedMessage, undefined, "upload", undefined, undefined, undefined, undefined, undefined, { target, bind: () => true }); });
+			expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
+				{ targetMode: "chat", policy: "drain", targetHarness: target.harness, model: claudeModel, reasoningEffort: "high" });
+			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
+				{ text: "look", attachmentIds: ["file-1"], model: claudeModel, reasoningEffort: "high", expectedAgentSwitch: { harness: target.harness, transitionId: transition.id } }, { idempotencyKey: "upload" });
+		});
+
 		it("refuses a send when its switch disappeared from the picker", async () => {
 			const view = renderSurface();
 			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));

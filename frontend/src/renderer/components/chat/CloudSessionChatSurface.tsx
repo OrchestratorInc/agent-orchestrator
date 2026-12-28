@@ -2698,6 +2698,7 @@ export function CloudSessionChatSurface({
 	const liveCanConfigure = live?.canConfigure === true;
 	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
 	const shareSettingsNow = shareSettings.mutate;
+	const hasNativeCatalog = session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy";
 	const modelsQuery = useQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),
 		// so it is not asked. Keying on the worker generation reloads the
@@ -2705,8 +2706,7 @@ export function CloudSessionChatSurface({
 		// instead of keeping an answer from a worker that is gone. An agent
 		// switch keeps the worker generation, so the agent keys it too.
 		queryKey: ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
-		enabled: Boolean(cloud && ready && workspaceReady && !switching && session.isTerminated !== true &&
-			(session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy")),
+		enabled: Boolean(cloud && ready && workspaceReady && !switching && session.isTerminated !== true && hasNativeCatalog),
 		// The TUI may change its native model while Chat is unmounted.
 		staleTime: 0,
 		refetchOnMount: "always",
@@ -3057,7 +3057,7 @@ export function CloudSessionChatSurface({
 		// the user picked in this session, if any.
 		try { writeCloudTurnSettings(settingsKey, { ...next, approvalMode: readCloudTurnSettings(settingsKey).approvalMode }); } catch { /* keep the mounted choice */ }
 	}, [switching, settingsLocked, lastSwitch, lastChosen, modelsQuery.isSuccess, session.provider, awaitingAgyCatalog, catalogQuery.dataUpdatedAt, eventsSettled, history?.hasOlder, history?.loadingOlder, history?.recentPending, modelsQuery.dataUpdatedAt, oldestSequence, settingsKey]);
-	const verifyingNative = Boolean(settings.model && readSeenNativeSettings(nativeKey)?.model === settings.model &&
+	const verifyingNative = Boolean(hasNativeCatalog && settings.model && readSeenNativeSettings(nativeKey)?.model === settings.model &&
 		(!eventsSettled || !modelsQuery.isFetchedAfterMount || !modelsQuery.isSuccess || awaitingAgyCatalog));
 	useEffect(() => {
 		if (switching || verifyingNative || unavailablePick || modelsQuery.failureReason instanceof CloudAgentChanged || !liveCanConfigure || !liveSettingsEmpty || seededSettingsRef.current === settingsKey) return;
@@ -3456,10 +3456,13 @@ export function CloudSessionChatSurface({
 		(!pendingSwitch && verifyingNative && modelsQuery.isFetching && lastSwitch?.sourceModel === settings.model);
 	const deliveryProblem = agentUnsettled ? appI18n.t("agentSwitch.switchingNow") : pickProblem;
 	const sendProblem = switchingSend ? appI18n.t("agentSwitch.switchingNow") : deliveryProblem;
-	const deliveryGuard = useRef({ settingsKey, pendingSwitch, deliveryProblem, switchingSend });
+	const delivery = { orgId: cloud?.orgId, sessionId: session.id, settingsKey, pendingSwitch, deliveryProblem, switchingSend };
+	const deliveryGuard = useRef(delivery);
 	useLayoutEffect(() => {
-		deliveryGuard.current = { settingsKey, pendingSwitch, deliveryProblem, switchingSend };
-	}, [settingsKey, pendingSwitch, deliveryProblem, switchingSend]);
+		deliveryGuard.current = delivery;
+	});
+	const showingSendSession = () => deliveryGuard.current.orgId === cloud?.orgId && deliveryGuard.current.sessionId === session.id;
+	const guardForSend = () => showingSendSession() ? deliveryGuard.current : delivery;
 	const restoreInFlight = useSessionRestoreInFlight(session);
 	const agentSignedOut = agentAccounts
 		? bound?.validationState === "invalid"
@@ -4538,7 +4541,7 @@ export function CloudSessionChatSurface({
 			onSteer={canSteer ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
 				const files = splitCloudAttachmentReferences(text);
 				if (!pendingSwitch && files.attachmentIds.length && queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)) {
-					const problem = deliveryGuard.current.deliveryProblem;
+					const problem = guardForSend().deliveryProblem;
 					if (problem) return Promise.resolve({ status: "not-accepted" as const, reason: problem });
 					// Sent as a message, which carries its files, then steered in from the queue: a steer
 					// the agent does not take leaves the message there, and one that comes as the turn ends runs.
@@ -4591,7 +4594,7 @@ export function CloudSessionChatSurface({
 			cloudAttachments={stageAttachments ? cloudAttachments : undefined}
 			onSend={async (text, _attachments, sendId, excerpts, fileReferences, displayText, mentions, _resetContext, receipt) => {
 				const clientMessageId = sendId ?? crypto.randomUUID();
-				const guard = deliveryGuard.current;
+				const guard = guardForSend();
 				const target = receipt?.target;
 				const recovery = receipt?.recovered;
 				const changed = guard.settingsKey !== settingsKey || guard.pendingSwitch !== pendingSwitch ||
@@ -4603,7 +4606,7 @@ export function CloudSessionChatSurface({
 					const reason = guard.deliveryProblem || appI18n.t("agentSwitch.switchFailed");
 					if (chosenSwitch || changed || anotherSwitch) {
 						const error = new AoError(AGENT_SWITCH_FAILED, reason);
-						setSwitchError(error);
+						if (showingSendSession()) setSwitchError(error);
 						throw error;
 					}
 					throw new AoError("validation_error", reason);
@@ -4667,7 +4670,7 @@ export function CloudSessionChatSurface({
 					});
 				};
 				// A new message replaces an earlier switch's failure.
-				setSwitchError(undefined);
+				if (showingSendSession()) setSwitchError(undefined);
 				const deliver = () => {
 					if (recovery && target?.transitionId) return sendMessage({ ...target, transitionId: target.transitionId });
 					if (!chosenSwitch) {
@@ -4680,7 +4683,7 @@ export function CloudSessionChatSurface({
 					return startPickedSwitch(chosenSwitch, clientMessageId, receipt).then(
 						(transitionId) => sendMessage({ ...(target ?? { harness: chosenSwitch.harness, model: chosenSwitch.model, effort: switchEffort(chosenSwitch), mode: cloud?.permissionMode }), transitionId }),
 						(error: unknown) => {
-							setSwitchError(error);
+							if (showingSendSession()) setSwitchError(error);
 							throw Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
 						},
 					);
