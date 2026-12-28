@@ -163,9 +163,9 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 					{letters ? <AccountBadge provider={account.agent} name={account.name} email={account.email} color={accountColor(account)} letters={letters} /> : null}
 					<span className="truncate">{cloudAgentAccountName(account, t)}</span>
 				</p>
-				{meta || status ? <p className="mt-0.5 flex min-w-0 text-xs text-muted-foreground">
-					{meta ? <span className="truncate">{meta}</span> : null}
-					{status ? <span className="shrink-0 whitespace-pre">{meta ? ` · ${status}` : status}</span> : null}
+				{meta || status ? <p className="mt-0.5 flex min-w-0 flex-wrap gap-x-1 text-xs text-muted-foreground">
+					{meta ? <span className="max-w-full truncate">{status ? `${meta} · ` : meta}</span> : null}
+					{status ? <span className="min-w-0">{status}</span> : null}
 				</p> : null}
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
