@@ -4154,6 +4154,7 @@ func (s *Store) UpsertActivity(
 				if turnID := s.turnIDFor(ctx, conversationID, providerTurnID); turnID.Valid {
 					if err := q.AttachTurnlessActionToTurn(ctx, gen.AttachTurnlessActionToTurnParams{
 						TurnID:         turnID,
+						UpdatedAt:      now,
 						ConversationID: conversationID,
 						ProviderItemID: activity.ProviderItemID,
 					}); err != nil {
