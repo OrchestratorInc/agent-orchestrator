@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { cloudBillingSummaryKey } from "../../lib/cloud-offering";
+import { cloudBillingSummaryKey, invalidateOrgBilling } from "../../lib/cloud-offering";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { aoBridge } from "../../lib/bridge";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
@@ -59,7 +59,7 @@ export function CreditsSection({ orgId, summary, canChangeOverflow = true, onChe
 			await client.setCreditOverflow(orgId, enabled);
 			queryClient.setQueryData<CloudCpBillingSummary>(billingKey, (current) =>
 				current?.credits ? { ...current, credits: { ...current.credits, overflowEnabled: enabled } } : current);
-			void queryClient.invalidateQueries({ queryKey: billingKey });
+			void invalidateOrgBilling(queryClient, baseUrl, orgId);
 			return true;
 		} catch (cause) {
 			setError(creditsErrorText(cause, t));

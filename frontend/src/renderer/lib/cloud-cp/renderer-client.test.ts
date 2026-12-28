@@ -1,13 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import { useUiStore } from "../../stores/ui-store";
-import { cloudMeQueryKey } from "../cloud-offering";
+import { cloudBillingSummaryKey, cloudMeQueryKey } from "../cloud-offering";
 import { freeCloudRefused, resetFreeCloudForTest } from "../cloud-free";
 import { takeUpgradeSource } from "../cloud-telemetry";
 import { queryClient } from "../query-client";
 import { cloudCpFetch, createRendererCloudCpClient, handlePlanRefusal, openUpgradeAfterPlanRefusal } from "./renderer-client";
 
+vi.mock("../cloud-session", () => ({ signedInCloudUserId: () => "user-1" }));
+
+function seedActiveOrg() {
+	queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cp.test" });
+	queryClient.setQueryData(["cloud-org", "https://cp.test", "user-1"], { id: "org-1" });
+}
+
 function seedBillingMode(billingMode: "self_serve" | "contract" | "off") {
+	seedActiveOrg();
 	queryClient.setQueryData([...cloudMeQueryKey, "https://cp.test", "user-1"], {
 		user: { id: "user-1" },
 		organizations: [],
@@ -25,8 +33,10 @@ describe("openUpgradeAfterPlanRefusal", () => {
 		now += 10 * 60_000;
 	});
 
-	it("opens Upgrade for a self-serve org", () => {
-		seedBillingMode("self_serve");
+	it("opens Upgrade for the current self-serve org after switching users on an older server", () => {
+		seedActiveOrg();
+		queryClient.setQueryData(cloudBillingSummaryKey("https://cp.test", "old-user", "org-1"), { billingMode: "contract" });
+		queryClient.setQueryData(cloudBillingSummaryKey("https://cp.test", "user-1", "org-1"), { billingMode: "self_serve" });
 		expect(openUpgradeAfterPlanRefusal(now)).toBe(true);
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 	});

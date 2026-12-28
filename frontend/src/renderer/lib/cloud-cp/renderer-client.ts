@@ -1,5 +1,8 @@
+import { cloudOrgQueryKey } from "../../hooks/useCloudOrg";
+import { settingsQueryKey, type Settings } from "../../hooks/useSettings";
+import { signedInCloudUserId } from "../cloud-session";
 import { useUiStore } from "../../stores/ui-store";
-import { createCloudCpClient, type CloudCpClient } from "./index";
+import { createCloudCpClient, type CloudCpClient, type CloudCpOrganization } from "./index";
 import { queryClient } from "../query-client";
 import { cachedCloudBillingMode, cloudMeQueryKey } from "../cloud-offering";
 import { appI18n } from "../../i18n";
@@ -105,7 +108,10 @@ let lastUpgradePrompt = 0;
  * has no plans to buy, so it gets a neutral notice to ask its admin instead.
  */
 export function openUpgradeAfterPlanRefusal(now = Date.now(), source: "plan_refusal" | "limit_refusal" = "plan_refusal"): boolean {
-	const selfServe = cachedCloudBillingMode(queryClient) === "self_serve";
+	const baseUrl = queryClient.getQueryData<Settings>(settingsQueryKey)?.cloudControlPlaneUrl;
+	const userId = signedInCloudUserId();
+	const org = queryClient.getQueryData<CloudCpOrganization>([...cloudOrgQueryKey, baseUrl, userId]);
+	const selfServe = cachedCloudBillingMode(queryClient, baseUrl, userId, org?.id) === "self_serve";
 	if (selfServe) void queryClient.invalidateQueries({ queryKey: ["cloud-billing"] });
 	if (now - lastUpgradePrompt < PLAN_REFUSAL_COOLDOWN_MS) return false;
 	lastUpgradePrompt = now;

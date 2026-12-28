@@ -36,7 +36,7 @@ import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Switch } from "../ui/switch";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
-import { cloudBillingSummaryKey } from "../../lib/cloud-offering";
+import { cloudBillingSummaryKey, invalidateOrgBilling } from "../../lib/cloud-offering";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import type { CloudCpBillingSummary } from "../../lib/cloud-cp/types";
 
@@ -175,7 +175,7 @@ function useContinueOnCredits(shown: ShownNudge<NearLimitNudge>) {
 				await client.setCreditOverflow(orgId, true);
 				queryClient.setQueryData<CloudCpBillingSummary>(billingKey, (current) =>
 					current?.credits ? { ...current, credits: { ...current.credits, overflowEnabled: true } } : current);
-				void queryClient.invalidateQueries({ queryKey: billingKey });
+				void invalidateOrgBilling(queryClient, baseUrl, orgId);
 			} catch {
 				setFailed(true);
 			} finally {

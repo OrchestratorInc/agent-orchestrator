@@ -12,7 +12,7 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ExternalLink, Info, Loader2, X } from "@/components/app-icons";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
-import { cloudBillingSummaryKey } from "../../lib/cloud-offering";
+import { cloudBillingSummaryKey, invalidateOrgBilling } from "../../lib/cloud-offering";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudDailyUsage } from "../../hooks/useCloudDailyUsage";
 import { aoBridge } from "../../lib/bridge";
@@ -133,6 +133,7 @@ function PlanUsage({ summary, orgId, canManage, canChangeOverflow, onCheckoutOpe
 	const reset = () => run("reset", async () => {
 		const next = await client.resetBillingUsage(orgId);
 		queryClient.setQueryData(cloudBillingSummaryKey(baseUrl, userId, orgId), { ...summary, ...next, plans: summary.plans });
+		void invalidateOrgBilling(queryClient, baseUrl, orgId, userId);
 		setConfirmReset(false);
 	});
 	const spinner = <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />;

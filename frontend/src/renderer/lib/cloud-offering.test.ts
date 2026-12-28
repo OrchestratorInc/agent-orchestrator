@@ -206,13 +206,22 @@ describe("canManageBilling", () => {
 });
 
 describe("cachedCloudBillingMode", () => {
-	it("reads the /me offering, then a cached billing summary", () => {
+	it("prefers the active org's offering and only falls back to that identity's summary", () => {
 		const client = new QueryClient();
-		expect(cachedCloudBillingMode(client)).toBeUndefined();
+		const mode = () => cachedCloudBillingMode(client, "https://cp", "u-1", "o1");
+		client.setQueryData(cloudBillingSummaryKey("https://old", "u-1", "o1"), billing({}));
+		client.setQueryData(cloudBillingSummaryKey("https://cp", "u-2", "o1"), billing({}));
+		client.setQueryData(cloudBillingSummaryKey("https://cp", "u-1", "o2"), billing({}));
+		expect(mode()).toBeUndefined();
 		client.setQueryData(cloudBillingSummaryKey("https://cp", "u-1", "o1"), billing({ exempt: true }));
-		expect(cachedCloudBillingMode(client)).toBe("contract");
-		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [], offering: offering({ billingMode: "self_serve" }) });
-		expect(cachedCloudBillingMode(client)).toBe("self_serve");
+		client.setQueryData([...cloudMeQueryKey, "https://old", "u-1"], { user, organizations: [org("o1")], offering: offering({}) });
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-2"], { user, organizations: [org("o1")], offering: offering({}) });
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [org("o2")], offering: offering({}) });
+		expect(mode()).toBe("contract");
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], {
+			user, organizations: [org("o2", { offering: offering({ billingMode: "off" }) }), org("o1", { offering: offering({}) })],
+		});
+		expect(mode()).toBe("self_serve");
 	});
 });
 
