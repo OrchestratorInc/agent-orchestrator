@@ -444,6 +444,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListSessionsResponse":                     "ListSessionsResponse",
 	"ControllersSessionArchiveSummary":                    "SessionArchiveSummary",
 	"ControllersSpawnSessionRequest":                      "SpawnSessionRequest",
+	"ControllersCheckCloudAccessRequest":                  "CheckCloudAccessRequest",
+	"ControllersCloudAccessRequestsResponse":              "CloudAccessRequestsResponse",
+	"ControllersAnswerCloudAccessRequest":                 "AnswerCloudAccessRequest",
+	"DomainCloudAccessRequest":                            "CloudAccessRequest",
 	"ControllersCloudSpawnRequest":                        "CloudSpawnRequest",
 	"ControllersCloudSpawnOrigin":                         "CloudSpawnOrigin",
 	"ControllersSpawnSessionResponse":                     "SpawnSessionResponse",
@@ -527,6 +531,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMoveImportRequest":                        "MoveImportRequest",
 	"ControllersMoveImportResponse":                       "MoveImportResponse",
 	"ControllersMoveAbandonRequest":                       "MoveAbandonRequest",
+	"ControllersMoveCancelRequest":                        "MoveCancelRequest",
 	"ControllersMoveAbandonResponse":                      "MoveAbandonResponse",
 	"ControllersMoveCompleteRequest":                      "MoveCompleteRequest",
 	"ControllersMoveCompleteResponse":                     "MoveCompleteResponse",
@@ -3574,7 +3579,6 @@ func agentOperations() []operation {
 	// codexPluginErrors are the failures every Codex plugin route can answer.
 	codexPluginErrors := []respUnit{
 		{http.StatusBadRequest, envelope.APIError{}},
-		{http.StatusNotFound, envelope.APIError{}},
 		{http.StatusConflict, envelope.APIError{}},
 		{http.StatusServiceUnavailable, envelope.APIError{}},
 		{http.StatusNotImplemented, envelope.APIError{}},
@@ -3725,9 +3729,8 @@ func agentOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/agents/codex/plugins", id: "getCodexPlugins", tag: "agents",
-			summary:    "List Codex's installed plugins and its plugin marketplaces",
-			pathParams: []any{controllers.CodexPluginsOverviewQuery{}},
-			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginsOverviewResponse{}}}, codexPluginErrors...),
+			summary: "List Codex's installed plugins and the plugin marketplaces on this computer",
+			resps:   append([]respUnit{{http.StatusOK, controllers.CodexPluginsOverviewResponse{}}}, codexPluginErrors...),
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/agents/codex/plugins/search", id: "searchCodexPlugins", tag: "agents",
@@ -3738,7 +3741,7 @@ func agentOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/agents/codex/plugins/detail", id: "getCodexPluginDetail", tag: "agents",
 			summary:    "Read what one Codex plugin brings: skills, tool servers, apps and hooks",
-			pathParams: []any{controllers.CodexPluginIDQuery{}},
+			pathParams: []any{controllers.CodexPluginRefQuery{}},
 			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginDetailResponse{}}}, codexPluginErrors...),
 		},
 		{
@@ -4224,6 +4227,17 @@ func mobileOperations() []operation {
 			method: http.MethodPost, path: "/api/v1/mobile/require-device-credentials", id: "setMobileRequireDeviceCredentials", tag: "mobile",
 			summary: "Refuse or accept the pairing password on the remote listener",
 			reqBody: controllers.SetRequireDeviceCredentialsRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MobileStatusResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/mobile/view-only", id: "setMobileViewOnly", tag: "mobile",
+			summary: "Give the account's devices view only or full access to this machine",
+			reqBody: controllers.SetViewOnlyRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.MobileStatusResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
@@ -5094,6 +5108,37 @@ func sessionOperations() []operation {
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/cloud-access", id: "checkCloudAccess", tag: "sessions",
+			summary: "Check that the owner let a Cloud session use this computer, and ask them if not",
+			reqBody: controllers.CheckCloudAccessRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/cloud-access-requests", id: "listCloudAccessRequests", tag: "sessions",
+			summary: "List the Cloud sessions waiting for the owner's answer",
+			resps: []respUnit{
+				{http.StatusOK, controllers.CloudAccessRequestsResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/cloud-access-requests/{cloudSessionId}", id: "answerCloudAccessRequest", tag: "sessions",
+			summary:    "Let a Cloud session use this computer, or not",
+			pathParams: []any{controllers.CloudSessionIDParam{}},
+			reqBody:    controllers.AnswerCloudAccessRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
@@ -6478,6 +6523,32 @@ func sessionOperations() []operation {
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/move/cancel", id: "cancelSessionMove", tag: "sessions",
+			summary:    "Cancel a move to AO Cloud: the session, its branch and its files stay here as they were, and its agent stays stopped. Refused with MOVE_TOO_LATE once the session is marked as moved",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.MoveCancelRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/move/cancel", id: "cancelSessionMoveHere", tag: "sessions",
+			summary: "Cancel a move from AO Cloud and remove what it made here. Refused with MOVE_TOO_LATE once its agent starts here",
+			reqBody: controllers.MoveCancelRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
 		{

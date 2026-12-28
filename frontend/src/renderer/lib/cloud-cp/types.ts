@@ -212,6 +212,8 @@ export interface CloudCpOrgMember {
 	userId: string;
 	email: string;
 	displayName: string;
+	/** Profile photo from the sign-in provider, absent when unavailable. */
+	avatarUrl?: string;
 	role: string;
 	createdAt: string;
 }
@@ -964,6 +966,11 @@ export interface CloudCpCreateSessionRequest {
 export interface CloudCpSessionStartResponse {
 	state: "starting" | "placed" | "failed";
 	error?: { code: string; message: string };
+}
+
+export interface CloudCpSessionMoveCancelled {
+	branchMayBePushed: boolean;
+	agentStopped: boolean;
 }
 
 export interface CloudCpSessionRepo {
@@ -2077,11 +2084,6 @@ export interface CloudCpDataRetention {
 	options: number[];
 	/** When the user last chose the period; null while they never chose one. */
 	updatedAt: string | null;
-	/**
-	 * False while the deployment only records what retention would remove and
-	 * removes nothing. Absent from a control plane that does not say.
-	 */
-	enforced?: boolean;
 }
 
 /** PUT /me/default-interface: the user's current default worker session interface. */
@@ -2101,61 +2103,6 @@ export interface CloudCpPutDataRetentionRequest {
 export interface CloudCpDataRetentionChange extends CloudCpDataRetention {
 	/** The user's sessions older than the requested period whose content is not deleted yet. */
 	sessionsToDelete: number;
-}
-
-/** GET /me/profile: the signed-in person's name and picture, as Cloud shows them. */
-export interface CloudCpProfile {
-	id: string;
-	email: string;
-	/** The name Cloud shows: the person's own, or the sign-in provider's. */
-	displayName: string;
-	providerDisplayName: string;
-	/** True while the person chose a name of their own. */
-	displayNameCustom: boolean;
-	avatarUrl: string | null;
-	avatarSource: "uploaded" | "provider" | "none";
-	avatarUpload: {
-		/** False when the control plane stores no pictures. */
-		enabled: boolean;
-		maxBytes: number;
-		/** The most pixels on each side. */
-		maxDimension: number;
-		contentTypes: string[];
-	};
-}
-
-/** An organization deleting the account deletes, leaves or is blocked by. */
-export interface CloudCpAccountDeletionOrganization {
-	id: string;
-	displayName: string;
-	kind: string;
-	role: string;
-	/** The organization is deleted with the account and its subscription is canceled. */
-	subscriptionCanceled?: boolean;
-	/** The others in an organization the account is the only owner of. */
-	otherMembers?: number;
-}
-
-/** GET /me/deletion: what deleting the account deletes, and what blocks it. */
-export interface CloudCpAccountDeletionPreview {
-	/** What the person types to confirm: their email. */
-	confirmation: string;
-	organizationsDeleted: CloudCpAccountDeletionOrganization[];
-	organizationsLeft: CloudCpAccountDeletionOrganization[];
-	blockers: CloudCpAccountDeletionOrganization[];
-	sessions: number;
-	personalSkills: number;
-	/**
-	 * True until the person has signed in within the last few minutes, which
-	 * deleting requires. Absent from a control plane that does not require it.
-	 */
-	reauthenticationRequired?: boolean;
-}
-
-/** POST /me/deletion's answer: deleted, or deleted with cleanup still running. */
-export interface CloudCpAccountDeletion {
-	status: "deleted" | "finishing";
-	deletedAt: string;
 }
 export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 	/** Restrict the listing to one project. */
@@ -2391,14 +2338,7 @@ export interface CloudCpChatModelsResponse {
 	sessionOnlyMarked?: boolean;
 }
 
-export interface CloudCpClientEvent {
-	sessionId: string;
-	sequence: number;
-	type: string;
-	/** Raw event payload (Go `json.RawMessage`); shape depends on `type`. */
-	payload: unknown;
-	createdAt: string;
-}
+export type CloudCpClientEvent = import("../../../../../packages/shared/cloud/conversation-types").CloudClientEvent;
 
 export interface CloudCpSendMessageResponse {
 	event: CloudCpClientEvent;
@@ -2467,15 +2407,7 @@ export interface CloudCpChatEventsQuery {
 }
 
 /** GET /orgs/{orgId}/sessions/{sessionId}/chat-events */
-export interface CloudCpChatEventsResponse {
-	events: CloudCpClientEvent[];
-	hasMore: boolean;
-	nextAfter: number;
-	/** Only on a page read with `before`: older events remain above `after`. */
-	hasOlder?: boolean;
-	/** Only on a page read with `before`: the `before` of the next older page. */
-	nextBefore?: number;
-}
+export type CloudCpChatEventsResponse = import("../../../../../packages/shared/cloud/chat-history").CloudChatEventsPage;
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/chat/prompt-suggestion */
 export interface CloudCpPromptSuggestionRequest {
@@ -3174,6 +3106,8 @@ export interface CloudCpSharedProject {
 	sessionId?: string;
 	sessionName?: string;
 	sharedByName?: string;
+	/** Profile photo from the sign-in provider, absent when unavailable. */
+	sharedByAvatarUrl?: string;
 	/** The team this reaches the caller through, when not shared with them directly. */
 	viaTeamId?: string;
 	viaTeamName?: string;
@@ -3209,6 +3143,8 @@ export interface CloudCpTeamMember {
 	email?: string;
 	/** Absent until the person is known to the workspace. */
 	name?: string;
+	/** Profile photo from the sign-in provider, absent when unavailable. */
+	avatarUrl?: string;
 	role: "owner" | "member";
 	/** Added by email and hasn't opened AO since. */
 	invited: boolean;
@@ -3223,6 +3159,8 @@ export interface CloudCpShareSubject {
 	userId?: string;
 	email?: string;
 	name?: string;
+	/** Profile photo from the sign-in provider, only for a user; absent when unavailable. */
+	avatarUrl?: string;
 	teamId?: string;
 	teamName?: string;
 	memberCount?: number;
@@ -3301,6 +3239,8 @@ export interface CloudCpShareCandidate {
 	teamId?: string;
 	name: string;
 	email?: string;
+	/** Profile photo from the sign-in provider, only for a user; absent when unavailable. */
+	avatarUrl?: string;
 	memberCount?: number;
 	/** The first few people in a team, to tell similar teams apart. */
 	memberNames?: string[];

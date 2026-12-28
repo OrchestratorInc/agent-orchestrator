@@ -1,16 +1,10 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
-import { IS_DEV } from "../lib/is-dev";
 
-// Tested here, not through IS_DEV: only a literal flag at the import keeps the page out of production bundles.
-const WrappedView = import.meta.env.DEV ? lazy(() => import("../components/wrapped/WrappedView")) : () => null;
+// Lazy, so the page's 3D scenes load only when someone opens it.
+const WrappedView = lazy(() => import("../components/wrapped/WrappedView"));
 
-export const Route = createFileRoute("/_shell/wrapped")({
-	beforeLoad: () => {
-		if (!IS_DEV) throw redirect({ to: "/" });
-	},
-	component: WrappedRoute,
-});
+export const Route = createFileRoute("/_shell/wrapped")({ component: WrappedRoute });
 
 function WrappedRoute() {
 	return (

@@ -31,6 +31,7 @@ import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
 import { SidebarToastProvider } from "../components/SidebarToastSlot";
+import { CloudAccessPrompt } from "../components/CloudAccessPrompt";
 import { GlobalToast } from "../components/GlobalToast";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
@@ -1932,6 +1933,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<ArchiveOnMergeNotice />
 				{skipIntroScreens ? null : <FirstTaskFunnel />}
 				<ArchiveModalHost />
+				<CloudAccessPrompt />
 				<GlobalToast />
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />

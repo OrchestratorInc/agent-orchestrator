@@ -18,6 +18,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func cloneTestGit(t *testing.T, cloneScript string) string {
@@ -215,6 +216,65 @@ func TestCloneForMoveReturnsTheProjectAnEarlierRequestMade(t *testing.T) {
 		}
 		_, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
 		wantCode(t, err, "PROJECT_PATH_MISSING")
+	}
+}
+
+func TestPartlyClonedFolderOfAMoveIsRemoved(t *testing.T) {
+	store := sqlitetest.MustOpen(t)
+	m := projectsvc.New(store)
+	cloneTestGit(t, "for folder; do :; done; echo partial > \"$folder/partial\"; sleep 60")
+	parent := t.TempDir()
+	gone := func(path string) bool {
+		_, err := os.Stat(path)
+		return os.IsNotExist(err)
+	}
+	waitFor := func(what string, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("waited for %s", what)
+			}
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := m.CloneForMove(ctx, projectsvc.CloneInput{RemoteURL: "https://example.test/acme/app.git", DestinationParent: parent}, func(int, projectsvc.CloneProgress) {})
+		ended <- err
+	}()
+	var recorded []string
+	waitFor("the clone to write", func() bool {
+		recorded, _ = store.ListMoveCloneFolders(ctx)
+		return len(recorded) == 1 && !gone(filepath.Join(recorded[0], "partial"))
+	})
+	cancel()
+	wantCode(t, <-ended, "GIT_CLONE_CANCELLED")
+	if recorded, err := store.ListMoveCloneFolders(t.Context()); err != nil || len(recorded) != 0 {
+		t.Fatalf("still recorded after a cancel: %v, %v", recorded, err)
+	}
+	if entries, _ := os.ReadDir(parent); len(entries) != 0 {
+		t.Fatalf("the cancelled clone left %v", entries)
+	}
+
+	// A daemon that was killed cleaned up nothing: its next start does, and leaves what no move made.
+	left, other := filepath.Join(parent, ".ao-clone-1"), filepath.Join(parent, ".ao-clone-2")
+	for _, folder := range []string{left, other} {
+		if err := os.MkdirAll(filepath.Join(folder, ".git"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.AddMoveCloneFolder(t.Context(), left, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m.RemoveAbandonedClones(t.Context())
+	waitFor("the abandoned clone to go", func() bool {
+		recorded, err := store.ListMoveCloneFolders(t.Context())
+		return err == nil && len(recorded) == 0
+	})
+	if !gone(left) || gone(other) {
+		t.Fatalf("removed the abandoned clone %v and another folder %v", gone(left), gone(other))
 	}
 }
 
