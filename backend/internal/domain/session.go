@@ -341,7 +341,8 @@ type CloudOrigin struct {
 	SessionID   string `json:"sessionId"`
 	Name        string `json:"name"`
 	ProjectName string `json:"projectName"`
-	Walled      bool   `json:"walled"`
+	// Walled means the owner had to allow the Cloud session first. AO Cloud reads it.
+	Walled bool `json:"walled"`
 }
 
 // SessionMetadata is the typed, off-status metadata for a session: operational
