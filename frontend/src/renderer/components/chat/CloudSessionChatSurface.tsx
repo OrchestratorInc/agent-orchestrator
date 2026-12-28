@@ -1639,7 +1639,7 @@ export function CloudSessionChatSurface({
 	if (catalogSyncRef.current.key !== settingsKey) catalogSyncRef.current = { key: settingsKey, version: 0 };
 	// The owner's choice becomes the session's, so everyone in it sees it.
 	// An older control plane refuses fastMode and lists no model with supportsFast.
-	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean; approvalModes?: ApprovalMode[] }[]; pendingModel?: string }>({ models: [] });
+	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean; approvalModes?: ApprovalMode[] }[]; pendingModel?: string; blockedReason?: string }>({ models: [] });
 	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	// The settings Cloud took from this window, until the live state is read again.
 	const [taken, setTaken] = useState<{ live: typeof live; settings: CloudCpSessionChatSettings }>();
@@ -1780,16 +1780,26 @@ export function CloudSessionChatSurface({
 	const matchesDefault = !agentAccounts ||
 		(bound?.isDefault && bound.validationState === "valid" && bound.id === connection?.id && bound.updatedAt === connection.updatedAt);
 	const identityConfirmed = Boolean(accountSwitch.meUserId) && ownLogin;
-	const allowFallback = ready && identityConfirmed && !session.isTerminated && !accountMoving &&
-		!accountSwitch.moving && providerConnections.isSuccess && providerConnections.fetchStatus === "idle" &&
+	const movingAccount = Boolean(accountMoving || accountSwitch.moving);
+	const modelsBlocked = movingAccount || accountSwitch.agentMismatch || accountSwitch.bindingPending || accountSwitch.accountsPending;
+	const allowFallback = ready && identityConfirmed && !session.isTerminated && !modelsBlocked &&
+		providerConnections.isSuccess && providerConnections.fetchStatus === "idle" &&
 		Boolean(connection?.id && connection.updatedAt && matchesDefault);
 	const hasWorkerModels = session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy";
-	const modelsBlocked = accountMoving || accountSwitch.moving || accountSwitch.bindingPending || accountSwitch.accountsPending;
+	const sessionModels = useMemo(() => [
+		"cloud-chat-models", baseUrl, userId, cloud?.orgId ?? "", session.id, session.provider, session.hostId ?? "",
+	] as const, [baseUrl, userId, cloud?.orgId, session.id, session.provider, session.hostId]);
+	useEffect(() => {
+		if (accountSwitch.agentMismatch) void refreshCloudSessionLifecycle(queryClient);
+		if (movingAccount || accountSwitch.agentMismatch) {
+			queryClient.removeQueries({ queryKey: sessionModels, predicate: (query) => query.getObserversCount() === 0 });
+		}
+	}, [movingAccount, accountSwitch.agentMismatch, queryClient, sessionModels]);
 	const generation = modelsBlocked || !ready || session.isTerminated ? null : session.terminalGeneration ?? "";
 	const modelScope = useMemo(() => [
-		"cloud-chat-models", baseUrl, userId, cloud?.orgId ?? "", session.id, session.provider,
+		...sessionModels,
 		accountSwitch.bindingId ?? "", accountSwitch.boundAt ?? "", bound?.updatedAt ?? "", Boolean(cloud?.shared),
-	] as const, [baseUrl, userId, cloud?.orgId, session.id, session.provider, accountSwitch.bindingId, accountSwitch.boundAt, bound?.updatedAt, cloud?.shared]);
+	] as const, [sessionModels, accountSwitch.bindingId, accountSwitch.boundAt, bound?.updatedAt, cloud?.shared]);
 	const modelsQuery = useQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),
 		// so it is not asked. Keying on the worker generation reloads the
@@ -1914,7 +1924,7 @@ export function CloudSessionChatSurface({
 		if (previous?.status !== "success" || previous.isInvalidated) return;
 		const catalog = previous.data as CloudCpChatModelsResponse;
 		if (!catalog.accountListed || !catalog.sessionOnlyMarked) return;
-		const models = catalog.models.filter((model) => !model.sessionOnly);
+		const models = catalog.models.filter((model) => !model.sessionOnly).map((model) => ({ ...model, default: false }));
 		return models.length ? { models } : undefined;
 	}, [canResumeCatalog, modelsQuery.isPending, queryClient, modelScope]);
 	const catalogQuery = useQuery({
@@ -2013,7 +2023,9 @@ export function CloudSessionChatSurface({
 		model: pendingModel,
 		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
 	}, [pendingEffort, pendingModel, settings]);
-	listedModelsRef.current = { models: listedModels, pendingModel };
+	const modelBlockedReason = movingAccount || accountSwitch.agentMismatch
+		? appI18n.t("agentSwitch.switching") : unavailablePickReason;
+	listedModelsRef.current = { models: listedModels, pendingModel, blockedReason: modelBlockedReason };
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
 		? (cloudCatalogModel(listedModels, settings.model ?? pendingModel) ?? listedModels.find((model) => model.default))
 		: undefined;
@@ -2320,7 +2332,8 @@ export function CloudSessionChatSurface({
 			const picked = selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
 				? selectedSettings.approvalMode : undefined;
 			// The list may have been read again while the message waited.
-			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel };
+			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel, blockedReason: modelBlockedReason };
+			if (shown && !afterSwitch && listed.blockedReason) throw new Error(listed.blockedReason);
 			const turnModel = cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
 			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
@@ -3601,7 +3614,7 @@ export function CloudSessionChatSurface({
 			}}
 			// A turn held at the agent's own usage limit resumes; any other failed turn retries.
 			retryControl={heldLimitControl ?? chatControls.retryControl}
-			sendBlockedReason={botPlanHeld ? appI18n.t("projectBots.chat.limitComposer") : undefined}
+			sendBlockedReason={botPlanHeld ? appI18n.t("projectBots.chat.limitComposer") : pendingSwitch ? undefined : modelBlockedReason}
 			onEditMessage={chatControls.onEditMessage}
 			editMessagePending={chatControls.editMessagePending}
 			editMessageError={chatControls.editMessageError}
@@ -3830,6 +3843,7 @@ export function CloudSessionChatSurface({
 			onStageAttachments={stageAttachments}
 			cloudAttachments={stageAttachments ? cloudAttachments : undefined}
 			onSend={async (text, _attachments, sendId, excerpts, fileReferences, displayText, mentions) => {
+				if (!pendingSwitch && modelBlockedReason) throw new Error(modelBlockedReason);
 				const clientMessageId = sendId ?? crypto.randomUUID();
 				// /btw opens a side chat and asks it there; the main chat keeps its place.
 				if (sideAvailable && sideBackend && !sideChatsHosted && /^\/btw(?:\s+|$)/i.test(displayText ?? text)) {

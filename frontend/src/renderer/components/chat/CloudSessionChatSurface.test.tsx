@@ -406,7 +406,7 @@ describe("CloudSessionChatSurface", () => {
 				] });
 				const next = Promise.withResolvers<unknown>();
 				cloudMocks.listChatModels.mockResolvedValueOnce({ accountListed: true, sessionOnlyMarked: true, model: "old", models: [
-					{ id: "verified", displayName: "Verified" }, { id: "old", displayName: "Old pick", sessionOnly: true },
+					{ id: "verified", displayName: "Verified", default: true }, { id: "old", displayName: "Old pick", sessionOnly: true },
 				] }).mockReturnValueOnce(next.promise);
 				cloudMocks.listUserAgentModels.mockReturnValue(new Promise(() => {}));
 				const view = (epoch: string, connected: boolean) => <QueryClientProvider client={client}>
@@ -418,6 +418,7 @@ describe("CloudSessionChatSurface", () => {
 				await waitFor(() => expect(chat()?.agentSwitch?.account?.value).toBe("a-1"));
 				rerender(view("2", false));
 				expect(chat().models.map((m: ChatModel) => m.id)).toEqual(["verified"]);
+				expect(chat().models[0].default).toBe(false);
 				expect(cloudMocks.listChatModels).toHaveBeenCalledOnce();
 				rerender(view("2", true));
 				expect(chat().models[0]?.id).toBe("verified");
@@ -504,6 +505,74 @@ describe("CloudSessionChatSurface", () => {
 				expect(cloudMocks.listUserAgentModels).toHaveBeenCalled();
 				expect(chat().models).toEqual([]);
 				expect(chat().agentSwitch.modelsPending).toBe(true);
+			});
+
+			it("drops the previous worker's list when a move starts and requires a fresh list after failure", async () => {
+				const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				const old = { id: "a-1", agent: "codex", validationState: "valid", updatedAt: session.updatedAt };
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [old] });
+				cloudMocks.listChatModels.mockResolvedValueOnce({ accountListed: true, sessionOnlyMarked: true, models: [{ id: "old" }] })
+					.mockResolvedValueOnce({ models: [{ id: "current" }] });
+				const view = (epoch: string, connected: boolean, moving = false) => <QueryClientProvider client={client}>
+					<CloudSessionChatSurface session={{ ...cloudSession, terminalGeneration: epoch, runtimeConnected: connected }} accountMoving={moving} />
+				</QueryClientProvider>;
+				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+				const { rerender } = render(view("1", true));
+				await waitFor(() => expect(chat()?.models?.[0]?.id).toBe("old"));
+				rerender(view("2", false));
+				expect(chat().models[0]?.id).toBe("old");
+				rerender(view("2", true, true));
+				expect(chat().models).toEqual([]);
+				expect(cloudMocks.listChatModels).toHaveBeenCalledOnce();
+				rerender(view("2", false));
+				expect(chat().models).toEqual([]);
+				expect(chat().agentSwitch.modelsPending).toBe(true);
+				rerender(view("2", true));
+				await waitFor(() => expect(chat().models[0]?.id).toBe("current"));
+			});
+
+			it("holds a resumed chat's send until the displayed agent matches the session binding", async () => {
+				const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+				cloudMocks.listChatModels.mockResolvedValue({ models: [{ id: "current", displayName: "Current" }] });
+				cloudMocks.setSessionChatSettings.mockReset().mockResolvedValue({});
+				const view = (provider: WorkspaceSession["provider"]) => <QueryClientProvider client={client}>
+					<CloudSessionChatSurface session={{ ...cloudSession, provider }} />
+				</QueryClientProvider>;
+				const { rerender } = render(view("claude-code"));
+				await waitFor(() => expect(chat().sendBlockedReason).toBeTruthy());
+				expect(chat().models).toEqual([]);
+				await expect(chat().onSend("wait", [], "wrong-agent")).rejects.toThrow();
+				expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+				rerender(view("codex"));
+				await waitFor(() => expect(chat().models[0]?.id).toBe("current"));
+				expect(chat().snapshot.harness).toBe("codex");
+				act(() => chat().onChooseSettings({ model: "current" }, "model"));
+				await act(async () => { await chat().onSend("go", [], "right-agent"); });
+				expect(cloudMocks.sendSessionMessage).toHaveBeenCalledOnce();
+				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].model).toBe("current");
+			});
+
+			it.each(["codex", "agy"] as const)("does not turn a slow %s binding into permission to use a catalog", async (provider) => {
+				vi.useFakeTimers();
+				onTestFinished(() => { vi.useRealTimers(); });
+				const binding = Promise.withResolvers<unknown>();
+				cloudMocks.getSessionAgentAccount.mockReturnValueOnce(binding.promise);
+				cloudMocks.listChatModels.mockResolvedValue({ models: [{ id: "bound", displayName: "Bound" }] });
+				const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				render(<QueryClientProvider client={client}><CloudSessionChatSurface session={{ ...cloudSession, provider }} /></QueryClientProvider>);
+				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+				await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+				expect(cloudMocks.getSessionAgentAccount).toHaveBeenCalledOnce();
+				expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
+				expect(chat().agentSwitch.modelsPending).toBe(true);
+				expect(chat().models).toEqual([]);
+				await act(async () => {
+					binding.resolve({ agent: provider, accountId: "a-1" });
+					await vi.advanceTimersByTimeAsync(20);
+				});
+				await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+				expect(chat().models).toMatchObject([{ id: "bound" }]);
 			});
 
 			it("keeps a late Cloud default catalog out of a session moved to a different login", async () => {
@@ -4096,7 +4165,8 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ model: "claude-opus-5" }), { idempotencyKey: "model-boot" });
 	});
 
-	it("keeps a picked model the worker cannot run and says so", async () => {
+	it("keeps a resume pick visible but prevents dispatch when the worker rejects it", async () => {
+		cloudMocks.setSessionChatSettings.mockReset().mockResolvedValue({});
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ model: "opus", reasoningEffort: "medium", models: [
 			{ id: "opus", displayName: "Opus", default: true, efforts: ["low", "medium"] },
@@ -4124,8 +4194,9 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(props().configOptions?.find((option: { id: string }) => option.id === "model")?.currentValue).toBe("claude-haiku-cloud"));
 		await waitFor(() => expect(props().commandError).toBe("claude-haiku-cloud isn't available to your Claude Code account in the cloud, so it won't run. Pick another model."));
 		expect(JSON.parse(localStorage.getItem(`cloud-chat-settings:org-1:${session.id}:claude-code`) ?? "{}")).toMatchObject({ model: "claude-haiku-cloud", reasoningEffort: "high" });
-		await props().onSend("go", [], "model-unrunnable");
-		expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ model: "claude-haiku-cloud", reasoningEffort: "high" }), { idempotencyKey: "model-unrunnable" });
+		expect(props().sendBlockedReason).toBe(props().commandError);
+		await expect(props().onSend("go", [], "model-unrunnable")).rejects.toThrow(props().commandError);
+		expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalledWith("org-1", session.id, expect.anything(), { idempotencyKey: "model-unrunnable" });
 		act(() => props().onChooseConfigOption("model", { value: "opus" }));
 		await waitFor(() => expect(props().commandError).toBeUndefined());
 	});

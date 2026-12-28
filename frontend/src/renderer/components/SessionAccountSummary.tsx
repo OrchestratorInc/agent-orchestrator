@@ -436,9 +436,10 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const loading = shown && (accounts.isLoading || current.isLoading);
 	const bound = savedId && current.fetchStatus === "idle" && accounts.isSuccess && accounts.fetchStatus === "idle"
 		? providerAccounts.find((account) => account.id === savedId) : undefined;
+	const agentMismatch = readBinding && current.isSuccess && current.data.agent !== session.provider;
 	const boundAt = bindingId ? current.data?.boundAt : undefined;
 	const accountsPending = readBinding && (accounts.isPending || accounts.fetchStatus !== "idle");
-	return { shown, loading, ownerLoading, bindingPending, bindingId, bound, boundAt, accountsPending, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError };
+	return { shown, loading, ownerLoading, bindingPending, bindingId, bound, boundAt, accountsPending, agentMismatch, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError };
 }
 
 function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {
