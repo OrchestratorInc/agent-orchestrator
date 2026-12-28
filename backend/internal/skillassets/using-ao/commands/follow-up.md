@@ -7,11 +7,11 @@ Orchestrator V2 orchestrator can set follow-ups, from its own session.
 ## Syntax
 
 ```text
-ao follow-up in <duration> [--worker <session-id> [--state <state>]] <instruction>
-ao follow-up in <duration> --user [--unless <event> [--max-attempts <n>]] [--about <ref>] <instruction>
-ao follow-up watch <worker-session-id> --state <state> [--timeout <duration>] <instruction or condition>
-ao follow-up watch --user --state <event> [--about <ref>] <instruction>
-ao follow-up watch --pr <owner/repo#N or link> --state <pr-event> <instruction>
+ao follow-up in <duration> --requested-by <who> [--worker <session-id> [--state <state>]] <instruction>
+ao follow-up in <duration> --requested-by <who> --user [--unless <event> [--max-attempts <n>]] [--about <ref>] <instruction>
+ao follow-up watch <worker-session-id> --requested-by <who> --state <state> [--timeout <duration>] <instruction or condition>
+ao follow-up watch --requested-by <who> --user --state <event> [--about <ref>] <instruction>
+ao follow-up watch --requested-by <who> --pr <owner/repo#N or link> --state <pr-event> <instruction>
 ao follow-up list [--all]
 ao follow-up cancel <id>
 ```
@@ -22,6 +22,35 @@ ao follow-up cancel <id>
 `<event>` is `user_replied` (any message from the user), `question_answered`
 or `user_returned` (the user is back at the app). The text is up to 1000
 characters.
+
+## Who asked for it
+
+`--requested-by` is required when you set one:
+
+- `user`: the user asked for this reminder or watch, in the chat or in their
+  objective or rules. A rule you wrote yourself is not the user asking. It shows
+  in their app, where they can remove it.
+- `orchestrator`: it is your own idea, for your own work. The user never sees
+  it. It wakes you the same way, and what you tell the user after it fires
+  still reaches them.
+
+Ask whether the user would look for it in their list. Being asked to do the
+work is not being asked for the check on it, even in the same message:
+
+| The user says | You set | `--requested-by` |
+| --- | --- | --- |
+| "Remind me later to debug this" | a timer to remind them | `user` |
+| "Tell me when CI finishes on #42" | a PR watch | `user` |
+| "Check on that worker in an hour and tell me" | a timer about the worker | `user` |
+| "Claim these two PRs" | a 2-hour check on the worker | `orchestrator` |
+| "Fix the login bug" | a watch for the worker's done report | `orchestrator` |
+| "I'll decide tomorrow" | a nudge in case they don't answer | `orchestrator` |
+
+One message can need both: "claim #42 and remind me at 5 to test it" is a
+reminder with `user`, and any check you add on the worker is `orchestrator`.
+If you can't tell, use `user`. `--user` is something else: it says a follow-up
+is about the user, not who asked for it. If the user later asks for something
+you already set for yourself, cancel yours and set it again with `user`.
 
 ## When it fires
 
@@ -91,6 +120,31 @@ user's GitHub account can see. `<pr-event>` is:
   counts as new. On a commit with no checks at all it fires once none has
   started for about 10 minutes.
 - `closed`: it was merged or closed.
+- `needs_user`: a person has to act: it is ready for review (checks passed, a
+  person's approval is missing), ready to merge (checks passed, approved if
+  needed, no conflicts), ready except for an update from its base branch, or
+  stuck. Each moment is told once, and again only after the PR stopped being
+  ready. Use this unless you need another event.
+
+### PRs your workers are fixing
+
+Orchestrator already follows these. It sends their CI failures, review comments
+and conflicts to the worker, and keeps one `needs_user` watch on each for you
+(`list` shows it), so you hear of the PR only when it is ready for review, ready
+to merge, or stuck: the worker sat on a problem for 30 minutes, or left it.
+
+- Your own watch on such a PR, for any event but `closed`, joins that watch and
+  adds your instruction to it. The command says so. Setting it twice adds
+  nothing. If both instructions together are over 1000 characters, it is refused
+  and nothing changes: shorten yours, or cancel that watch first.
+- One the user asked for (`--requested-by user`) keeps its exact event, such as
+  "tell me when CI finishes". The user's `needs_user` watch and your own
+  instructions are kept apart, and one wake carries both.
+- If the worker ends or releases the PR, the watch stays, also after it fired,
+  until the PR is merged or closed. Orchestrator looks at the PR on GitHub from
+  then on.
+- These use up none of your PR limit and need no PR watch. Canceling the
+  automatic one does not last while a worker is on the PR: it is set again.
 
 Orchestrator looks about every 5 minutes, or 15 and more when GitHub's hourly
 allowance runs low, because workers' PRs come first. The wake says what happened
@@ -103,15 +157,14 @@ at most 5 different PRs at once unless the user asks for more (see
 watched at once on one computer. There is no `--timeout`; add a timer if you
 also want to look at a set time.
 
-Rely on worker reports for their PRs unless the objective calls for a watch,
-such as testing every new commit on the user's open PRs.
-
 A wake from a follow-up with the user ends like any other: what you write after
 your last command reaches the user, and it still passes the quiet window and
 pause rules.
 
 A follow-up fires once (a nudge up to `--max-attempts` times). `list` shows open ones; `--all` adds fired, timed-out
 canceled and satisfied ones, and marks follow-ups with the user "with you".
+Each line ends with who asked for it, so you can answer when the user asks what
+is running.
 Cancel one you no longer need.
 
 ## Which one to use
@@ -121,7 +174,7 @@ Cancel one you no longer need.
 - You want to hear if one particular worker goes quiet, even though silent workers don't wake you by default: `watch <worker> --state silent`.
 - You need to look again after some time, with nothing to watch for: `in <duration>`.
 - You expect a worker to finish by a time and want to look then either way: `in <duration> --worker <id>`; its done wakes you early.
-- A PR you don't have a worker on must be looked at again once its author acts: `watch --pr <owner/repo#N> --state addressed|new_commits|ci_finished|closed`. Use this instead of a timer or routine that checks one PR.
+- A PR you don't have a worker on must be looked at again once its author acts: `watch --pr <owner/repo#N> --state needs_user|addressed|new_commits|ci_finished|closed`. Use this instead of a timer or routine that checks one PR.
 - You asked the user something that blocks work: `in <duration> --user --unless question_answered --about <ref>`, one nudge.
 - The user said they will do something later: `in <duration> --user --unless user_replied "<what they said>"`.
 - Don't set a follow-up for something that already wakes you, like needs_input or stuck.
@@ -129,12 +182,13 @@ Cancel one you no longer need.
 **Examples:**
 
 ```bash
-ao follow-up in 45m --worker ao-12 "Check whether CI passed on the PR"
-ao follow-up watch ao-12 --state done "Review the PR and merge if green"
-ao follow-up watch ao-12 --state checkpoint --timeout 3h "CI passes on your PR"
-ao follow-up in 2h --user --unless question_answered --about ntf_8c2 "Nudge about B's schema question"
-ao follow-up watch --user --state user_returned "Give the user the release summary"
-ao follow-up watch --pr acme/web#42 --state addressed "Review it again: check that each comment was fixed"
+ao follow-up in 3h --requested-by user "Remind the user to call the bank"
+ao follow-up in 45m --requested-by orchestrator --worker ao-12 "Check whether CI passed on the PR"
+ao follow-up watch ao-12 --requested-by orchestrator --state done "Review the PR and merge if green"
+ao follow-up watch ao-12 --requested-by orchestrator --state checkpoint --timeout 3h "CI passes on your PR"
+ao follow-up in 2h --requested-by orchestrator --user --unless question_answered --about ntf_8c2 "Nudge about B's schema question"
+ao follow-up watch --requested-by user --user --state user_returned "Give the user the release summary"
+ao follow-up watch --requested-by orchestrator --pr acme/web#42 --state addressed "Review it again: check that each comment was fixed"
 ao follow-up list
 ao follow-up cancel fu_3f9a2c1d7e4b
 ```

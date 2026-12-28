@@ -305,7 +305,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 					<SettingsRow label={t("remote.linkOffered")} description={<span className="wrap-anywhere" role="status">{t("remote.linkOfferedDescription", { name: offeredLink.label, address: offeredLink.url })}</span>}>
 						<div className="flex items-center gap-1">
 							<Button onClick={() => setOfferedLink(null)} size="sm" type="button" variant="quiet">{t("usage.plan.dismiss")}</Button>
-							<Button disabled={busy} onClick={() => fillFromLink(offeredLink)} size="sm" type="button" variant="quiet">{t("profile.pictureReplace")}</Button>
+							<Button disabled={busy} onClick={() => fillFromLink(offeredLink)} size="sm" type="button" variant="quiet">{t("remote.linkReplace")}</Button>
 						</div>
 					</SettingsRow>
 				) : null}

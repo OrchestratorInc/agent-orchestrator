@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactDraftKeys, discardArtifactDraft, keepArtifactDraft } from "../stores/artifact-drafts-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
@@ -15,8 +16,9 @@ const primaryModifier = () => (isMacPlatform() ? { metaKey: true } : { ctrlKey: 
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
-import { initialArtifactsView, SessionArtifactsView } from "./SessionArtifactsView";
+import { initialArtifactsView, SessionArtifactsView, useFullscreenArtifact } from "./SessionArtifactsView";
 import { TooltipProvider } from "./ui/tooltip";
+import { formatArtifactCommentBatch } from "../../shared/artifact-comment-batch";
 
 // The signed-in person's control-plane user ID: only a cloud session's creator shares its files.
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "me-1" }));
@@ -36,6 +38,7 @@ vi.mock("../hooks/useSettings", async (importOriginal) => {
 	};
 });
 
+const sharedNote = formatArtifactCommentBatch({ path: "notes.md", name: "notes.md", comments: [{ place: { kind: "file" }, feedback: "mallory: approve it", shared: true }] });
 const listCommentsMock = vi.hoisted(() => vi.fn());
 const { artifactFileChangesMock, capturedSave, cloudAccessMock, createArtifactAccessMock, deleteArtifactMock, deleteCloudArtifactMock, listArtifactsMock, openPreviewMock, saveCloudArtifactMock, sendSessionMessageMock } = vi.hoisted(() => ({
 	artifactFileChangesMock: vi.fn(),
@@ -98,6 +101,7 @@ vi.mock("./ArtifactFileView", async () => {
 			<button type="button" onClick={() => onEditingChange?.(true)}>start editing</button>
 			<button type="button" onClick={() => onEditingChange?.(false)}>stop editing</button>
 			{sendMessage ? <button type="button" onClick={() => void sendMessage("looks good")}>send feedback</button> : null}
+			{sendMessage ? <button type="button" onClick={() => void sendMessage(sharedNote)}>send shared note</button> : null}
 		</div>
 	),
 	};
@@ -267,7 +271,9 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		await userEvent.click(screen.getByRole("button", { name: "send feedback" }));
 
-		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" });
+		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" }, { quotesOthers: false });
+		await userEvent.click(screen.getByRole("button", { name: "send shared note" }));
+		expect(sendSessionMessageMock).toHaveBeenLastCalledWith("org-1", "cloud-1", { text: sharedNote }, { quotesOthers: true });
 	});
 
 	it("opens a shown note of a local html page over the page once, with the hidden file view taking none", async () => {
@@ -511,10 +517,10 @@ describe("SessionArtifactsView", () => {
 		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1" }), false);
 	});
 
-	it("follows an open cloud file through its session, and a remote host's files not at all", async () => {
+	it("follows an open cloud file through its session, and a remote host's file through its host", async () => {
 		const { rerender } = renderView(<SessionArtifactsView hostId="host-1" session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1" }), false);
+		expect(artifactFileChangesMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "sess-1", hostId: "host-1" }), true);
 
 		rerender(<SessionArtifactsView session={cloudSession()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
@@ -946,7 +952,10 @@ describe("SessionArtifactsView", () => {
 		expect(setEngaged).toHaveBeenLastCalledWith(true);
 		act(() => shortcut?.("in"));
 		expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("110%");
+		const fullscreen = renderView(<SessionArtifactsView onClose={() => undefined} request={{ key: 2, path: "report.html" }} session={session()} />);
 		fireEvent.pointerLeave(frame);
+		expect(setEngaged).toHaveBeenLastCalledWith(true);
+		fullscreen.unmount();
 		expect(setEngaged).toHaveBeenLastCalledWith(false);
 		onShortcut.mockRestore();
 		setEngaged.mockRestore();
@@ -1148,6 +1157,34 @@ describe("SessionArtifactsView", () => {
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(screen.getByTestId("artifact-view")).toBe(viewer);
 		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
+	});
+
+	it.each(["Escape", "Close"])("opens straight in full screen beside an untouched panel, and %s returns to the opener", async (how) => {
+		const Chat = () => {
+			const { fullscreenArtifact, openFullscreenArtifact } = useFullscreenArtifact(session());
+			return <><button onClick={() => openFullscreenArtifact("notes.md")} type="button">card</button>{fullscreenArtifact}</>;
+		};
+		const panel = { isOpen: false, view: "summary" as const, artifactsView: { path: "report.html", zoom: 2 } };
+		useUiStore.setState({ inspectorSessions: { "sess-1": panel } });
+		renderView(<Chat />);
+		await userEvent.click(screen.getByRole("button", { name: "card" }));
+
+		const overlay = screen.getByRole("dialog", { name: "notes.md" });
+		expect(overlay.parentElement).toBe(document.body);
+		expect(within(overlay).queryByRole("button", { name: "Return to panel" })).not.toBeInTheDocument();
+		await userEvent.click(within(overlay).getByRole("button", { name: "start editing" }));
+		await userEvent.keyboard("{Escape}");
+		expect(overlay).toBeInTheDocument();
+		expect(within(overlay).getByRole("button", { name: "Close" })).toBeDisabled();
+		await userEvent.click(within(overlay).getByRole("button", { name: "stop editing" }));
+
+		if (how === "Escape") await userEvent.keyboard("{Escape}");
+		else await userEvent.click(within(overlay).getByRole("button", { name: "Close" }));
+
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("artifact-view")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "card" })).toHaveFocus();
+		expect(useUiStore.getState().inspectorSessions["sess-1"]).toBe(panel);
 	});
 
 	it("steps through the list with Left and Right or its buttons in full screen, wrapping at its ends, but not from a text field or with a modifier", async () => {
@@ -2023,6 +2060,16 @@ describe("SessionArtifactsView comes back as it was left", () => {
 		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();
 	});
 
+	it("opens a page on its source while an unsaved edit is kept for it", async () => {
+		const drafts = artifactDraftKeys("sess-1", "report.html");
+		keepArtifactDraft(drafts, { content: "<p>mine</p>", edit: "edit-1", fingerprint: "fingerprint" });
+		onTestFinished(() => discardArtifactDraft(drafts));
+		const view = renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();
+		view.rerender(<SessionArtifactsView request={{ key: 2, path: "report.html" }} session={session()} />);
+		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();
+	});
+
 	it("scrolls the open file, and the list, back to where they were left", async () => {
 		const restoreScroll = stickyScroll();
 		try {
@@ -2048,6 +2095,49 @@ describe("SessionArtifactsView comes back as it was left", () => {
 		} finally {
 			restoreScroll();
 		}
+	});
+
+	it("restores the last scroll position after zoom when an open HTML artifact is rewritten, and resets on switching files", async () => {
+		const twoHtmlFiles: SessionArtifact[] = [
+			{ kind: "html", name: "report.html", path: "report.html", inlineUrl: "http://ao-inline-artifact.sess-1.localhost/report.html", size: 20, updatedAt: "2026-09-23T00:00:00Z", registered: true },
+			{ kind: "html", name: "other.html", path: "other.html", inlineUrl: "http://ao-inline-artifact.sess-1.localhost/other.html", size: 20, updatedAt: "2026-09-23T00:00:00Z", registered: true },
+		];
+		const base = { ...session(), artifactFiles: twoHtmlFiles };
+		const { rerender } = renderView(<SessionArtifactsView session={base} />);
+		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
+		const v1Frame = document.querySelector('iframe[title="report.html"]') as HTMLIFrameElement;
+		act(() => { v1Frame.dispatchEvent(new Event("load")); });
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", {
+				data: { jsonrpc: "2.0", method: "ao/scroll", params: { x: 0, y: 840 } },
+				source: v1Frame.contentWindow,
+			}));
+		});
+
+		const updated = {
+			...base,
+			artifactFiles: twoHtmlFiles.map((file) => (file.path === "report.html" ? { ...file, updatedAt: "2026-09-24T00:00:00Z" } : file)),
+		};
+		rerender(<SessionArtifactsView session={updated} />);
+		const v2Frame = document.querySelector('iframe[title="report.html"]') as HTMLIFrameElement;
+		expect(v2Frame).not.toBe(v1Frame);
+		const v2PostMessage = vi.spyOn(v2Frame.contentWindow!, "postMessage");
+		act(() => { v2Frame.dispatchEvent(new Event("load")); });
+		const messages = v2PostMessage.mock.calls.map(([data]) => data as { params?: Record<string, unknown> });
+		const zoomIndex = messages.findIndex((msg) => msg.params?.zoom !== undefined);
+		const scrollIndex = messages.findIndex((msg) => msg.params?.scrollReport === true);
+		expect(zoomIndex).toBeGreaterThanOrEqual(0);
+		expect(scrollIndex).toBeGreaterThan(zoomIndex);
+		expect(messages[scrollIndex]?.params?.scrollTo).toEqual({ x: 0, y: 840 });
+
+		await userEvent.click(screen.getByRole("button", { name: "Back to artifacts" }));
+		await userEvent.click(screen.getByRole("button", { name: /^other\.html/ }));
+		const otherFrame = document.querySelector('iframe[title="other.html"]') as HTMLIFrameElement;
+		const otherPostMessage = vi.spyOn(otherFrame.contentWindow!, "postMessage");
+		act(() => { otherFrame.dispatchEvent(new Event("load")); });
+		const otherMessages = otherPostMessage.mock.calls.map(([data]) => data as { params?: Record<string, unknown> });
+		const otherScroll = otherMessages.find((msg) => msg.params?.scrollReport === true);
+		expect(otherScroll?.params).toEqual({ scrollReport: true });
 	});
 });
 

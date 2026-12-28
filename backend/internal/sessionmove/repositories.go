@@ -65,11 +65,10 @@ func inDefaultBranch(ctx context.Context, worktree, commit string) (bool, error)
 
 // RefuseOriginAhead refuses to move a checkout at tip on branch when origin's branch has commits tip lacks; the checkout must be fetched.
 func RefuseOriginAhead(ctx context.Context, worktree, branch, tip string) error {
-	line, err := gitLine(ctx, worktree, "ls-remote", "origin", "refs/heads/"+branch)
+	remote, err := originTip(ctx, worktree, branch)
 	if err != nil {
-		return remoteError(err, "")
+		return err
 	}
-	remote, _, _ := strings.Cut(line, "\t")
 	if remote == "" || remote == tip {
 		return nil
 	}
@@ -94,7 +93,7 @@ func InspectRepository(ctx context.Context, worktree string, exclude []string) (
 	if err := FetchOrigin(ctx, worktree); err != nil {
 		return RepositoryState{}, err
 	}
-	c, err := CaptureWorktree(ctx, CaptureOptions{Worktree: worktree, Exclude: exclude, AllowDetached: true})
+	c, err := CaptureForPush(ctx, CaptureOptions{Worktree: worktree, Exclude: exclude, AllowDetached: true})
 	if err != nil {
 		return RepositoryState{}, err
 	}
@@ -138,9 +137,9 @@ func InspectRepository(ctx context.Context, worktree string, exclude []string) (
 
 // originBranches asks origin, as a tracking ref outlives a branch origin deleted.
 func originBranches(ctx context.Context, worktree string) (map[string]string, error) {
-	out, err := runGit(ctx, worktree, nil, nil, "ls-remote", "--heads", "origin")
+	out, err := runRemoteGit(ctx, worktree, "ls-remote", "--heads", "origin")
 	if err != nil {
-		return nil, remoteError(err, out)
+		return nil, err
 	}
 	advertised := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {

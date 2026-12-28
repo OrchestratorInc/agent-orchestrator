@@ -1,10 +1,18 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "../ui/tooltip";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { ChatWorkspace } from "./ChatWorkspace";
+import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { chatFixture } from "../../lib/chat-fixture";
 import { renderChat } from "../../test/render-chat";
+
+function render(ui: ReactElement) {
+	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
+	return { ...result, rerender: (next: ReactElement) => result.rerender(<TooltipProvider>{next}</TooltipProvider>) };
+}
 
 const { dragEnds, dragStarts } = vi.hoisted(() => ({
 	dragEnds: new Map<string, (event: { active: { id: string }; over: { id: string } | null }) => void>(),
@@ -548,4 +556,17 @@ it("does not offer steering for a message that must start a fresh session", () =
 	render(<QueuedMessageDock messages={queuedMessages(["fresh request"]).map(message => ({ ...message, resetContext: true }))} canSteer onPromoteQueuedTurn={onPromoteQueuedTurn} />);
 	expect(screen.queryByRole("button", { name: "Steer this queued message into the running turn" })).not.toBeInTheDocument();
 	expect(screen.getByTestId("queued-message-queued-1")).toHaveTextContent("fresh request");
+});
+
+it("keeps local names for files without sender labels in the same queued turn", () => {
+	const local = ".ao/attachments/attachment-42.txt";
+	const sent = ".ao/attachments/attachment-sent.txt";
+	rememberAttachmentName(local, "local.txt");
+	rememberAttachmentName(sent, "stale.txt");
+	const heading = "Attached files (read these files in the workspace):";
+	render(<QueuedMessageDock messages={queuedMessages([`Check\n\n${heading}\n- ${local}\n\n${heading}\n- ${sent} (name "launch.txt")`])} canSteer onPromoteQueuedTurn={vi.fn()} />);
+	const files = screen.getByTestId("queued-message-files");
+	expect(files).toHaveAttribute("title", "local.txt, launch.txt");
+	expect(files).toHaveTextContent("local.txt");
+	expect(files).toHaveTextContent("launch.txt");
 });

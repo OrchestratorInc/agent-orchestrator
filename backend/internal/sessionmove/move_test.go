@@ -1,6 +1,7 @@
 package sessionmove
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
 )
 
 func TestMoveToCloudAndBack(t *testing.T) {
@@ -58,9 +61,7 @@ func TestMoveToCloudAndBack(t *testing.T) {
 		t.Fatalf("untracked = %v, want %v", untracked, want)
 	}
 
-	if err := PushBranch(t.Context(), f.src, c, GitHubFileLimit); err != nil {
-		t.Fatal(err)
-	}
+	pushAndSettle(t, f.src, c)
 	if got := g(t, f.origin, "rev-parse", "refs/heads/feat/x"); got != c.Commit {
 		t.Fatalf("origin feat/x = %s, want %s", got, c.Commit)
 	}
@@ -90,7 +91,7 @@ func TestMoveToCloudAndBack(t *testing.T) {
 	// and the import fetches and places it.
 	dst := filepath.Join(f.tmp, "dst")
 	g(t, f.tmp, "clone", "-q", "--single-branch", "--branch", "main", "file://"+f.origin, dst)
-	if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); err != nil {
+	if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); err != nil {
 		t.Fatal(err)
 	}
 	checkout := filepath.Join(f.tmp, "dst-session")
@@ -137,11 +138,39 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 	t.Run("fast-forwards an older copy", func(t *testing.T) {
 		dst := clone("ff")
 		g(t, dst, "branch", "feat/x", f.c1)
-		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); err != nil {
+		if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); err != nil {
 			t.Fatal(err)
 		}
 		if got := g(t, dst, "rev-parse", "feat/x"); got != c.Commit {
 			t.Fatalf("feat/x = %s, want %s", got, c.Commit)
+		}
+	})
+	t.Run("goes back where it was, unless it is in use", func(t *testing.T) {
+		dst := clone("undone")
+		place := func() string {
+			was, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return was
+		}
+		if err := UnplaceBranch(t.Context(), dst, "feat/x", c.Commit, place()); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := gitTry(dst, "rev-parse", "-q", "--verify", "refs/heads/feat/x"); err == nil {
+			t.Fatalf("a branch the import made is still at %s", got)
+		}
+		g(t, dst, "branch", "feat/x", f.c1)
+		if err := UnplaceBranch(t.Context(), dst, "feat/x", c.Commit, place()); err != nil {
+			t.Fatal(err)
+		}
+		if got := g(t, dst, "rev-parse", "feat/x"); got != f.c1 {
+			t.Fatalf("feat/x = %s, want %s back", got, f.c1)
+		}
+		was := place()
+		g(t, dst, "switch", "-q", "feat/x")
+		if err := UnplaceBranch(t.Context(), dst, "feat/x", c.Commit, was); !errors.Is(err, ErrBranchCheckedOut) {
+			t.Fatalf("a branch in use: err = %v, want ErrBranchCheckedOut", err)
 		}
 	})
 	t.Run("refuses a diverged branch", func(t *testing.T) {
@@ -151,7 +180,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 		g(t, dst, "commit", "-q", "-am", "theirs")
 		theirs := g(t, dst, "rev-parse", "HEAD")
 		g(t, dst, "switch", "-q", "main")
-		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); !errors.Is(err, ErrDiverged) {
+		if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); !errors.Is(err, ErrDiverged) {
 			t.Fatalf("err = %v, want ErrDiverged", err)
 		}
 		if got := g(t, dst, "rev-parse", "feat/x"); got != theirs {
@@ -161,7 +190,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 	t.Run("refuses a checked-out branch", func(t *testing.T) {
 		dst := clone("checked-out")
 		g(t, dst, "switch", "-q", "-c", "feat/x", f.c1)
-		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); !errors.Is(err, ErrBranchCheckedOut) {
+		if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); !errors.Is(err, ErrBranchCheckedOut) {
 			t.Fatalf("err = %v, want ErrBranchCheckedOut", err)
 		}
 	})
@@ -170,10 +199,77 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 		writeFile(t, filepath.Join(f.src, "local.txt"), "never pushed\n", 0o644)
 		g(t, f.src, "add", "local.txt")
 		g(t, f.src, "commit", "-q", "-m", "local only")
-		if err := ImportBranch(t.Context(), dst, "feat/x", g(t, f.src, "rev-parse", "HEAD")); !errors.Is(err, ErrMissingCommit) {
+		if _, err := ImportBranch(t.Context(), dst, "feat/x", g(t, f.src, "rev-parse", "HEAD")); !errors.Is(err, ErrMissingCommit) {
 			t.Fatalf("err = %v, want ErrMissingCommit", err)
 		}
 	})
+}
+
+// A move that ends after its push leaves the source as it was, and origin ahead
+// by its work. The next one must take the work as it is by then, and never
+// someone else's commit for its own.
+func TestNextMoveFollowsTheWorkAnEndedOnePushed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		meanwhile func(t *testing.T, f fixture)
+		want      error
+	}{
+		"nothing changed": {meanwhile: func(*testing.T, fixture) {}},
+		"changed again": {meanwhile: func(t *testing.T, f fixture) {
+			writeFile(t, filepath.Join(f.src, "notes/more.txt"), "more\n", 0o644)
+		}},
+		"committed here": {meanwhile: func(t *testing.T, f fixture) {
+			g(t, f.src, "add", "-A")
+			g(t, f.src, "commit", "-q", "-m", "mine")
+		}},
+		"thrown away": {meanwhile: func(t *testing.T, f fixture) {
+			g(t, f.src, "checkout", "-q", "--", ".")
+			g(t, f.src, "clean", "-fdq")
+		}},
+		"someone else pushed": {want: ErrRemoteAhead, meanwhile: func(t *testing.T, f fixture) {
+			other := filepath.Join(f.tmp, "other")
+			g(t, f.tmp, "clone", "-q", "--branch", "feat/x", f.origin, other)
+			writeFile(t, filepath.Join(other, "README.md"), "someone else\n", 0o644)
+			g(t, other, "commit", "-q", "-am", "someone else")
+			g(t, other, "push", "-q", "origin", "feat/x")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			writeFile(t, filepath.Join(f.src, "README.md"), "edited\n", 0o644)
+			writeFile(t, filepath.Join(f.src, "notes/new.txt"), "new notes\n", 0o644)
+			first, err := CaptureForPush(t.Context(), CaptureOptions{Worktree: f.src})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := PushBranch(t.Context(), f.src, first, GitHubFileLimit); err != nil {
+				t.Fatal(err)
+			}
+			tc.meanwhile(t, f)
+			base := g(t, f.src, "rev-parse", "HEAD")
+			next, err := CaptureForPush(t.Context(), CaptureOptions{Worktree: f.src})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want != nil {
+				if err := PushBranch(t.Context(), f.src, next, GitHubFileLimit); !errors.Is(err, tc.want) {
+					t.Fatalf("push = %v, want %v", err, tc.want)
+				}
+				return
+			}
+			pushAndSettle(t, f.src, next)
+			if left := g(t, f.src, "status", "--porcelain") + g(t, f.src, "for-each-ref", "refs/ao/"); left != "" {
+				t.Fatalf("the source is not settled: %s", left)
+			}
+			cloud := filepath.Join(f.tmp, "cloud")
+			g(t, f.tmp, "clone", "-q", "--branch", "feat/x", f.origin, cloud)
+			assertSameFiles(t, files(t, cloud), files(t, f.src))
+			for _, commit := range []string{base, first.Commit} {
+				if _, err := gitTry(cloud, "merge-base", "--is-ancestor", commit, "HEAD"); err != nil {
+					t.Fatalf("the branch lost %s: %v", commit, err)
+				}
+			}
+		})
+	}
 }
 
 func TestCheckImportBranch(t *testing.T) {
@@ -260,17 +356,25 @@ func TestCheckPushAccessRefusesMissingCredentials(t *testing.T) {
 	}
 }
 
-func TestCheckPushAccessGivesUpOnAnOriginThatDoesNotAnswer(t *testing.T) {
-	f := newFixture(t)
-	release := make(chan struct{})
+// quietOrigin takes a request and never answers it; gone closes once git's HTTP helper hung up.
+func quietOrigin(t *testing.T) (url string, gone <-chan struct{}) {
+	t.Helper()
+	release, ended := make(chan struct{}), make(chan struct{})
 	origin := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
+			close(ended)
 		case <-release:
 		}
 	}))
-	t.Cleanup(func() { close(release); origin.Close() })
-	g(t, f.src, "remote", "set-url", "--push", "origin", origin.URL+"/acme/app.git")
+	t.Cleanup(func() { close(release); origin.CloseClientConnections(); origin.Close() })
+	return origin.URL + "/acme/app.git", ended
+}
+
+func TestCheckPushAccessGivesUpOnAnOriginThatDoesNotAnswer(t *testing.T) {
+	f := newFixture(t)
+	url, _ := quietOrigin(t)
+	g(t, f.src, "remote", "set-url", "--push", "origin", url)
 	prev := pushAccessTimeout
 	pushAccessTimeout = 500 * time.Millisecond
 	t.Cleanup(func() { pushAccessTimeout = prev })
@@ -281,5 +385,53 @@ func TestCheckPushAccessGivesUpOnAnOriginThatDoesNotAnswer(t *testing.T) {
 	}
 	if err := CheckPushAccess(t.Context(), f.src, c); !errors.Is(err, ErrRemoteUnreachable) {
 		t.Fatalf("CheckPushAccess = %v, want ErrRemoteUnreachable", err)
+	}
+}
+
+func TestFetchAndPushEndWhenOriginGoesQuiet(t *testing.T) {
+	for name, call := range map[string]func(ctx context.Context, src string, c Capture) error{
+		"fetch": func(ctx context.Context, src string, _ Capture) error { return FetchOrigin(ctx, src) },
+		"push": func(ctx context.Context, src string, c Capture) error {
+			return PushBranch(ctx, src, c, GitHubFileLimit)
+		},
+	} {
+		for ending, tc := range map[string]struct {
+			stall, request time.Duration
+			want           error
+		}{
+			"origin stays quiet":  {stall: 500 * time.Millisecond, request: time.Minute, want: ErrRemoteStalled},
+			"the request is over": {stall: time.Minute, request: 500 * time.Millisecond, want: context.DeadlineExceeded},
+		} {
+			t.Run(name+", "+ending, func(t *testing.T) {
+				f := newFixture(t)
+				c, err := CaptureWorktree(t.Context(), CaptureOptions{Worktree: f.src})
+				if err != nil {
+					t.Fatal(err)
+				}
+				url, gone := quietOrigin(t)
+				g(t, f.src, "remote", "set-url", "origin", url)
+				stall, settle := gitrun.StallLimit, gitrun.SettleLimit
+				gitrun.StallLimit, gitrun.SettleLimit = tc.stall, tc.stall
+				t.Cleanup(func() { gitrun.StallLimit, gitrun.SettleLimit = stall, settle })
+				ctx, cancel := context.WithTimeout(t.Context(), tc.request)
+				defer cancel()
+
+				done := make(chan error, 1)
+				go func() { done <- call(ctx, f.src, c) }()
+				select {
+				case err := <-done:
+					if !errors.Is(err, tc.want) {
+						t.Fatalf("%s = %v, want %v", name, err, tc.want)
+					}
+				case <-time.After(20 * time.Second):
+					t.Fatalf("%s is still waiting", name)
+				}
+				select {
+				case <-gone:
+				case <-time.After(10 * time.Second):
+					t.Fatal("git's helper still holds the connection")
+				}
+			})
+		}
 	}
 }
