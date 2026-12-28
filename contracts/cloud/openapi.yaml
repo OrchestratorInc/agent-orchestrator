@@ -13876,7 +13876,11 @@ components:
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
             routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
-            Desktop tab and doesn't poll the desktop. Empty when none apply.
+            Desktop tab and doesn't poll the desktop. repository-requests
+            when a session may ask for a repository outside its project
+            (listProjectRepositoryRequests); without it no new requests are
+            recorded and a client shows none and reads none. Empty when none
+            apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -23708,18 +23712,26 @@ components:
               type: string
               description: >-
                 automation for a message AO sent, not a person: the project's
-                orchestrator, a worker's report, or feedback from the session's
-                pull request. Absent for a person's message.
+                orchestrator, a worker's report, feedback from the session's
+                pull request, or an automation run's opening prompt. Absent for
+                a person's message.
             senderLabel:
               type: string
-              description: With origin automation, who sent the message (Orchestrator, a worker, GitHub).
+              description: >-
+                With origin automation, who sent the message (Orchestrator, a
+                worker, GitHub, or the name of the automation whose run it
+                opened).
             senderSessionId:
               type: string
               format: uuid
               description: >-
                 With origin automation, the session of the agent that sent the
                 message: the orchestrator relaying to its worker, or the worker
-                reporting to its orchestrator. Absent for any other sender.
+                reporting to its orchestrator. Without origin, on a worker's
+                opening message only: the orchestrator whose spawn brief it
+                is. That message stays its person's task (authorUserId), and a
+                client draws it as the orchestrator's brief. Absent for any
+                other sender.
             senderProjectId:
               type: string
               format: uuid
@@ -23727,6 +23739,13 @@ components:
             senderDisplayName:
               type: string
               description: With senderSessionId, that session's name when the message was sent.
+            clientMessageId:
+              type: string
+              description: >-
+                With origin automation, what kind of message AO sent, by its
+                prefix: orchestrator-greeting: for the note that asks a new
+                orchestrator to open its chat, automation-run- (then the run's
+                id) for an automation run's opening prompt.
             displayText:
               type: string
               description: >-

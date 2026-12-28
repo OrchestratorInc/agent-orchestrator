@@ -47,11 +47,14 @@ const ASIDE_STATE_EVENTS = new Set([
 	"chat.aside_deleted",
 ]);
 const TURN_OUTCOME_EVENTS = new Set(["chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted"]);
+/** Another conversation branch is shown: an answered message was edited, or the person switched version. */
 export const CHAT_BRANCH_ACTIVATED_EVENT = "chat.branch_activated";
 const STEER_EVENTS = new Set(["chat.turn_steer_requested", "chat.turn_steered", "chat.turn_steer_failed"]);
 const CHAT_COMPACTED_EVENT = "chat.compacted";
 const QUEUED_STEER_STALE_MS = 90000;
+/** What an approval asks to do, when the worker names it: wording differs for a file change and a command. */
 const APPROVAL_SUBJECT_KINDS: readonly ActivityKind[] = ["command", "file_change", "mcp_tool"];
+// Provider payloads are not renderer types: drop display fields that are not strings.
 const STRING_FIELDS = new Set([
 	"text",
 	"command",
@@ -80,6 +83,8 @@ function asideIdOf(event: CloudClientEvent): string | undefined {
 	const id = eventPayload(event).asideId;
 	return typeof id === "string" && id !== "" ? id : undefined;
 }
+// A step the user stopped reads as stopped, as it does locally; one whose
+// turn ended any other way has no known outcome.
 export function unfinishedCloudActivityStatus(state: ConversationTurn["state"] | undefined): ConversationActivity["status"] {
 	return state === "interrupted" ? "cancelled" : "recovered";
 }
@@ -144,11 +149,13 @@ export function eventText(event: CloudClientEvent): string | undefined {
 	const text = eventPayload(event).text;
 	return typeof text === "string" && text.trim() !== "" ? text : undefined;
 }
+/** chat.turn_steer_requested, chat.turn_steered, chat.turn_steer_failed: the queued turn whose message the steer carries. */
 export function queuedSteerTurnID(event: CloudClientEvent): string | undefined {
 	if (event.type !== "chat.turn_steer_requested" && event.type !== "chat.turn_steered" && event.type !== "chat.turn_steer_failed") return undefined;
 	const queuedTurnID = eventPayload(event).queuedTurnId;
 	return typeof queuedTurnID === "string" && queuedTurnID ? queuedTurnID : undefined;
 }
+/** Who a steer is from: the orchestrator's reads as its message did, anyone else's as the person's. */
 function steerOrigin(payload: ReturnType<typeof eventPayload>): {
 	origin: string;
 	senderDisplayName?: string;
@@ -157,6 +164,7 @@ function steerOrigin(payload: ReturnType<typeof eventPayload>): {
 	pullRequestEvent?: PullRequestAutomation;
 } {
 	if (payload.origin === "automation" && typeof payload.senderSessionId === "string" && payload.senderSessionId) {
+		// Another agent's message (the orchestrator's, a worker's report) steered in: drawn as that agent's row.
 		return {
 			origin: "automation",
 			senderSessionId: payload.senderSessionId,
@@ -165,6 +173,7 @@ function steerOrigin(payload: ReturnType<typeof eventPayload>): {
 		};
 	}
 	if (payload.origin === "automation") {
+		// Pull request feedback steered into the running turn draws as its event.
 		const pullRequestEvent = cloudPullRequestAutomation(payload.automation);
 		return {
 			origin: "automation",
@@ -200,6 +209,7 @@ export function cloudPlan(detail: Record<string, unknown>): ConversationPlan | u
 		...(plan.spansTurns === true ? { spansTurns: true } : {}),
 	};
 }
+/** What a V2 orchestrator told the user, or their "While you were away" summary, as the control plane recorded it. */
 function cloudOrchestratorMessage(raw: unknown): OrchestratorMessageDetail | undefined {
 	if (!raw || typeof raw !== "object") return undefined;
 	const { kind, text, detail, items } = raw as Record<string, unknown>;
@@ -330,6 +340,11 @@ function agentSwitchedActivity(event: CloudClientEvent): ConversationActivity | 
 		createdAt: event.createdAt,
 	};
 }
+/**
+ * Who ended the session, from a chat.turn_interrupted's endedBy: the orchestrator,
+ * the viewer, another person, or nobody known (absent, or a kind this desktop does
+ * not know).
+ */
 export function sessionEndedBy(endedBy: unknown, viewerUserId: string | undefined): SessionEndedBy {
 	if (!endedBy || typeof endedBy !== "object") return { kind: "unknown" };
 	const { kind, userId, name } = endedBy as {
@@ -342,6 +357,11 @@ export function sessionEndedBy(endedBy: unknown, viewerUserId: string | undefine
 	if (kind !== "user") return { kind: "unknown" };
 	return personActor(userId, name, viewerUserId);
 }
+/**
+ * Who stopped the turn, from a chat.turn_interrupted's stoppedBy: the viewer or
+ * another person, or undefined when it names nobody this desktop can read (absent,
+ * malformed, or a kind it does not know), which keeps the plain Stop line.
+ */
 export function turnStoppedBy(stoppedBy: unknown, viewerUserId: string | undefined): TurnStoppedBy | undefined {
 	if (!stoppedBy || typeof stoppedBy !== "object") return undefined;
 	const { kind, userId, name } = stoppedBy as {
@@ -368,6 +388,7 @@ function personActor(
 	const trimmed = typeof name === "string" ? name.trim() : "";
 	return trimmed ? { kind: "user", name: trimmed } : { kind: "user" };
 }
+/** A message "Also send to agent" sent carries its thread: drawn as a card, not its text. */
 function fromAsideItem(payload: Payload): Pick<ConversationMessage, "fromAside"> {
 	const thread = fromAsideOf(payload as Record<string, unknown>);
 	if (!thread) return {};
@@ -377,6 +398,7 @@ function fromAsideItem(payload: Payload): Pick<ConversationMessage, "fromAside">
 			...(thread.quote ? { quote: thread.quote } : {}),
 			...(thread.anchorExcerpt ? { anchorExcerpt: thread.anchorExcerpt } : {}),
 			...(thread.requestText ? { requestText: thread.requestText } : {}),
+			// A framed send says how many comments it covers; an older one doesn't.
 			...(thread.commentCount !== undefined || thread.requestText !== undefined || thread.sinceSent ? { framed: true } : {}),
 			...(thread.sinceSent ? { sinceSent: true, ...(thread.previouslySentAt ? { previouslySentAt: thread.previouslySentAt } : {}) } : {}),
 			...(thread.commentCount !== undefined ? { commentCount: thread.commentCount } : {}),
@@ -385,6 +407,10 @@ function fromAsideItem(payload: Payload): Pick<ConversationMessage, "fromAside">
 		},
 	};
 }
+/**
+ * The people and teams a message or steer named, as its event recorded them,
+ * for drawing chips, and the aside it started (a dashed box with the aside icon).
+ */
 function mentionsOf(payload: Payload): {
 	mentions?: ReturnType<typeof parseEventMentions>;
 	asideId?: string;
@@ -393,6 +419,10 @@ function mentionsOf(payload: Payload): {
 	const asideId = typeof payload.asideId === "string" && payload.asideId !== "" ? payload.asideId : undefined;
 	return { ...(mentions.length > 0 ? { mentions } : {}), ...(asideId ? { asideId } : {}) };
 }
+/**
+ * The name to show on a prompt in a shared session: another participant's,
+ * never the viewer's own, and nothing for a message no person sent.
+ */
 export function promptAuthorName(payload: Payload, viewerUserId: string | undefined): string | undefined {
 	if (!viewerUserId || typeof payload.authorUserId !== "string" || payload.authorUserId === viewerUserId) return undefined;
 	return typeof payload.authorName === "string" && payload.authorName.trim() !== "" ? payload.authorName.trim() : undefined;
@@ -428,9 +458,21 @@ function eventContent(payload: Payload): ConversationContentSummary[] | undefine
 	});
 	return content.length > 0 ? content : undefined;
 }
+/**
+ * Whether the items show any of the conversation: a message, or a step of one
+ * of its turns. Session and pull request updates, comments between people and
+ * an edit whose message is not loaded show none of it.
+ */
 export function showsConversation(items: readonly { kind: string; turnId?: string }[]): boolean {
 	return items.some((item) => item.kind === "message" || item.turnId !== undefined);
 }
+/**
+ * Puts the control plane's hold of a turn at its agent's own usage limit on that
+ * turn: its reset, whether it runs again on its own, and why it could not. Only a
+ * held turn is offered Resume and auto-resume (the chat's limit strip); a usage
+ * limit the control plane does not hold shows as a failure only. A reset that
+ * belongs to an account the session left is not shown, so the strip offers Resume.
+ */
 function cloudHeldUsageLimit(
 	session: CloudSession,
 	turns: ReadonlyMap<string, ConversationTurn>,
@@ -444,11 +486,17 @@ function cloudHeldUsageLimit(
 		...(hold.resetsAt && !hold.accountChanged ? { resetsAt: hold.resetsAt } : {}),
 		...(hold.resumeError ? { resumeError: hold.resumeError } : {}),
 	};
+	// The control plane runs the same turn again, its prompt as it was.
 	turn.providerTurnId = turn.id;
 	if (humanMessages.has(turn.id)) turn.hasHumanPrompt = true;
 	else turn.hasEventPrompt = true;
 	return turn;
 }
+/**
+ * Records on a turn the artifacts its agent created or edited, from the
+ * session's artifact.changed events the agent's own sync appended, as local
+ * Chat's turn.artifacts: they become the turn's artifact cards.
+ */
 function addTurnArtifacts(turn: ConversationTurn, payload: unknown) {
 	const change = payload as {
 		agent?: unknown;
@@ -477,6 +525,7 @@ export function cloudInputActivity(event: CloudClientEvent, turnID: string | und
 	return {
 		kind: "activity",
 		id: `cloud-input-${requestId}`,
+		// An async question stays open after its turn; an orchestrator's keeps its place in it, as on the desktop.
 		turnId: payload.async === true && !orchestrator ? undefined : turnID,
 		sequence: event.sequence,
 		revision: 1,
@@ -512,9 +561,16 @@ function scriptRunActivity(run: ScriptRun, createdAt: string): ConversationActiv
 }
 export type CloudSnapshotOptions = {
 	partial?: boolean;
+	/** Turns on conversation branches not shown (getChatBranches): an edit made on the desktop left them. */
 	hiddenTurnIds?: ReadonlySet<string>;
+	/** When the snapshot is read, for steers of queued messages left unanswered too long. */
 	now?: number;
 };
+/**
+ * The chat of a Cloud session from its events. `partial`: the events are the
+ * newest part of the history (older pages load on demand), so the first of
+ * them is not the session's first.
+ */
 export function cloudConversationSnapshot(
 	session: CloudSession,
 	events: readonly CloudClientEvent[],
@@ -522,13 +578,16 @@ export function cloudConversationSnapshot(
 	{ partial = false, hiddenTurnIds, now }: CloudSnapshotOptions = {},
 ): ConversationSnapshot {
 	const turns = new Map<string, ConversationTurn>();
+	/** Each turn's outcome, or its first event before it has one: which turn is the latest. */
 	const turnEnds = new Map<string, number>();
 	const assistants = new Map<string, ConversationMessage>();
 	let lastAssistant: { scope: string; item: string; attempt: number; steer: number; message: ConversationMessage } | undefined;
 	let lastActivity: ConversationActivity | undefined;
 	const repliesByTurn = new Map<string, ConversationMessage[]>();
+	/** Steers each turn has taken so far, in event order; see the assistant reply key. */
 	const steers = new Map<string, number>();
 	const earlierPlans = new Map<string, ConversationActivity>();
+	// Replies that only restate the failure their attempt ended in, with that failure, by turn, oldest first.
 	const restatedFailures = new Map<
 		string,
 		{
@@ -539,7 +598,12 @@ export function cloudConversationSnapshot(
 	const approvals = new Map<string, ConversationActivity>();
 	const inputs = new Map<string, ConversationActivity>();
 	const retries = new Map<ConversationActivity, number>();
+	// The last event that updated an answer or a step: its timeline sequence stays where it began.
 	const lastUpdated = new WeakMap<ConversationItem, number>();
+	// The latest turn that ran: agent artifact changes belong to it, also
+	// those that sync just after it ends (the worker never holds a turn's end
+	// for its artifact sync), until the next turn starts. A page of history
+	// that begins inside a turn knows it only by that turn's output.
 	let liveTurn: string | undefined;
 	let lastOutputTurn: string | undefined;
 	const activities = new Map<string, ConversationActivity>();
@@ -560,27 +624,52 @@ export function cloudConversationSnapshot(
 				!(item.kind === "message" && item.role === "user") &&
 				!(item.kind === "activity" && (item.activityKind === "error" || item.detail?.event === "provider.failure")),
 		);
+	// A person's message by its turn, for an edit made while it was queued.
 	const humanMessages = new Map<string, ConversationMessage>();
 	const pendingSteers = new Map<string, CloudClientEvent>();
+	// Which turns' prompts and starts are loaded, to tell a turn that ended
+	// before the agent started on it from one that ran.
 	const promptedTurns = new Set<string>();
 	const startedTurns = new Set<string>();
 	const turnStartSequences = new Map<string, number>();
+	// Which turns an agent has taken: the worker reports a turn's capabilities
+	// once its agent opened the turn, before the agent's first output. A worker
+	// can take a turn while it still checks out the project, so a start alone is
+	// not the agent working. capabilityTurns tells a worker that reports them
+	// from an older one that never does.
 	const agentTurns = new Set<string>();
 	const capabilityTurns = new Set<string>();
+	// Which worker (its epoch) took each turn, and the workers whose agent has
+	// opened a turn: a later turn on such a worker finds the project set up
+	// and the agent running, so it is the agent's from its start, as before.
+	// Only a worker's first turn (a new session, a restore, a wake) waits.
 	const turnEpochs = new Map<string, number>();
 	const agentEpochs = new Set<number>();
 	let currentEpoch: number | undefined;
+	// Queued messages the person deleted (turn_interrupted of reason deleted).
 	const withdrawnTurns = new Set<string>();
 	let usage: ConversationUsage | undefined;
+	// Live Setup and Cleanup logs. A run with step events replaces the older
+	// one-line workspace.setup summary the worker still sends after it; workers
+	// that predate step events keep that summary row.
 	const scriptRuns = new Map(groupScriptRuns(events, { sessionEnded: cloudSessionScriptsEnded(session) }).map((run) => [run.runId, run]));
 	const placedRuns = new Set<string>();
 	const unclaimedSetupRuns = [...scriptRuns.values()].filter((run) => run.phase === "setup");
+	// The session's first prompt is recorded before its Setup runs, so the turn
+	// it opens is anchored ahead of Setup and Setup would read after the reply.
+	// A Setup that ran before any turn started sits just above that prompt.
+	// Without the session's start loaded, the first prompt here is not its first.
 	const firstTurnStart = events.find((event) => event.type === "chat.turn_started")?.sequence ?? Infinity;
+	// A turn whose prompt is above the loaded events began before every prompt
+	// here (a prompt queued while it ran sits inside it, ahead of its later
+	// events): it sorts before them, in the order of its first loaded event.
 	const windowStart = events[0]?.sequence ?? 0;
 	const windowSpan = (events.at(-1)?.sequence ?? 0) - windowStart + 2;
 	const firstPrompt = partial ? undefined : events.find((event) => event.type === "chat.user_message")?.sequence;
 	const runSequence = (run: ScriptRun) =>
 		run.phase === "setup" && firstPrompt !== undefined && firstPrompt < run.firstSequence && run.firstSequence < firstTurnStart ? firstPrompt - 0.5 : run.firstSequence;
+	// A steer's aside is anchored on the event its request returned
+	// (chat.turn_steer_requested); its chat.turn_steered finds it by clientMessageId.
 	const steerAsides = new Map<string, string>();
 	for (const event of events) {
 		if (event.type !== "chat.turn_steer_requested") continue;
@@ -593,7 +682,10 @@ export function cloudConversationSnapshot(
 	for (const event of events) {
 		const payload = eventPayload(event);
 		const turnID = typeof payload.turnId === "string" && payload.turnId !== "" ? payload.turnId : undefined;
+		// Comments are between people: they show in the comment pane, never in the conversation.
 		if (event.type === ASIDE_REPLY_EVENT || ASIDE_STATE_EVENTS.has(event.type)) continue;
+		// A branch not shown leaves the conversation, as a local chat's does. A retry there still
+		// used up its failed turn's one retry, which the control plane would answer with it again.
 		if (hiddenTurnIds?.size && hiddenTurnIds.has(turnID ?? "")) {
 			const retryOf = event.type === "chat.user_message" ? payload.retryOfTurnId : undefined;
 			if (typeof retryOf === "string") hiddenRetrySources.add(retryOf);
@@ -616,14 +708,22 @@ export function cloudConversationSnapshot(
 			continue;
 		}
 		if (event.type === "chat.user_message_edited") {
+			// The edit of a message still queued: it reads as edited, in place,
+			// and starts nothing of its own. One whose message is not loaded has
+			// it rewritten already when that page loads.
 			const edited = humanMessages.get(turnID ?? "");
 			const text = payload.text;
 			if (edited && typeof text === "string") {
 				const attachments = eventAttachments(event);
 				edited.text = text;
 				delete edited.content;
+				// An edited thread send (an older app could edit one) is its new text,
+				// not the thread its card showed.
 				delete edited.fromAside;
 				delete edited.continuation;
+				delete edited.senderSessionId;
+				delete edited.senderProjectId;
+				delete edited.senderDisplayName;
 				if (attachments.length > 0) edited.cloudAttachments = attachments;
 				else delete edited.cloudAttachments;
 				edited.revision += 1;
@@ -632,8 +732,13 @@ export function cloudConversationSnapshot(
 		}
 
 		let currentTurn = turnID ? turns.get(turnID) : undefined;
+		// A turn ends at its own outcome; a late event naming it (a steer that failed after it) does not move that.
 		if (turnID && (TURN_OUTCOME_EVENTS.has(event.type) || !currentTurn)) turnEnds.set(turnID, event.sequence);
 		if (turnID && !currentTurn) {
+			// A turn starts with its prompt. One whose first event here is any
+			// other began before the loaded events (a page starts inside the
+			// turn a later prompt queued in, or inside a very long one): it had
+			// started.
 			const startedEarlier = partial && event.type !== "chat.user_message" && event.type !== "chat.turn_started";
 			const promptAbove = partial && event.type !== "chat.user_message";
 			currentTurn = {
@@ -643,15 +748,19 @@ export function cloudConversationSnapshot(
 				...(promptAbove ? { anchorSequence: windowStart - 1 + (event.sequence - windowStart + 1) / windowSpan } : {}),
 			};
 			turns.set(turnID, currentTurn);
+			// Its start is above the loaded events, and so is whatever its agent did.
 			if (startedEarlier) agentTurns.add(turnID);
 		}
 		if (turnID && event.type === "chat.user_message") {
 			promptedTurns.add(turnID);
+			/** chat.user_message: the failed turn a retry sends again. */
 			const retryOf = payload.retryOfTurnId;
 			if (typeof retryOf === "string") currentTurn!.retryOfTurnId = retryOf;
 			if (payload.origin !== "automation") currentTurn!.hasHumanPrompt = true;
+			/** chat.user_message from a parked agent's own background work, which a retry cannot send again. */
 			else if (!payload.agentWake) currentTurn!.hasEventPrompt = true;
 		}
+		/** worker.connected and worker.ready: the epoch of the worker that connected. */
 		if (event.type === "worker.connected" || event.type === "worker.ready") {
 			const epoch = payload.epoch;
 			if (typeof epoch === "number") currentEpoch = epoch;
@@ -671,6 +780,7 @@ export function cloudConversationSnapshot(
 			turnStartSequences.set(turnID, event.sequence);
 			delete turn.usageLimit;
 			if (turn.plan?.steps.length && !turn.plan.earlier) {
+				// The attempt that made the plan is over. Its plan stays where it ended, until this attempt sends one.
 				const row: ConversationActivity = {
 					kind: "activity",
 					id: `cloud-earlier-plan-${turnID}`,
@@ -688,11 +798,18 @@ export function cloudConversationSnapshot(
 				turn.plan = { ...turn.plan, earlier: true };
 			}
 			startedTurns.add(turnID);
+			// A worker took it: the agent was given the message, so a failure is
+			// one a retry may send again (retryTurn refuses any other).
 			turn.providerTurnId = turnID;
+			// A new attempt (a retry, a new worker) waits for its own agent.
 			agentTurns.delete(turnID);
+			/** chat.turn_started: the epoch of the worker that took the turn. */
 			const epoch = payload.workerEpoch;
 			if (typeof epoch === "number") {
 				turnEpochs.set(turnID, epoch);
+				// The worker that took a turn is connected, unless a newer one
+				// connected since: a page that begins after the connection still
+				// knows the current worker.
 				if (currentEpoch === undefined || epoch > currentEpoch) currentEpoch = epoch;
 			} else turnEpochs.delete(turnID);
 			continue;
@@ -713,12 +830,15 @@ export function cloudConversationSnapshot(
 		if (event.type === "chat.assistant_delta") {
 			const text = typeof payload.text === "string" && payload.text !== "" ? payload.text : undefined;
 			if (!text) continue;
+			// Older Cloud workers persisted this Codex CLI status as assistant text.
 			if (session.harness === "codex" && text.trim() === "Reading additional input from stdin...") continue;
 			const { itemId: itemID, attempt } = payload;
 			const steered = turnID ? (steers.get(turnID) ?? 0) : 0;
 			const replyScope = turnID ?? `event-${event.sequence}`;
 			const itemKey = typeof itemID === "string" ? itemID : "reply";
 			const attemptId = typeof attempt === "number" && attempt > 1 ? attempt : 1;
+			// A worker may name its reply items the same on every attempt of a turn, and each attempt's reply is its own.
+			// Ahead of the turn, which never starts with it, so no item id can make two attempts' keys the same.
 			const laterAttempt = attemptId > 1 ? `attempt-${attemptId}-` : "";
 			const cached = lastAssistant?.scope === replyScope && lastAssistant.item === itemKey && lastAssistant.attempt === attemptId && lastAssistant.steer === steered;
 			const key = cached ? "" : `${replyScope.length}:${replyScope}:${attemptId}:${steered}:${itemKey}`;
@@ -753,50 +873,86 @@ export function cloudConversationSnapshot(
 			continue;
 		}
 
+		/**
+		 * chat.turn_interrupted: why a turn ended before it started (deleted,
+		 * interface_switch, steered), or session_ended for a turn its session's end cut
+		 * off; chat.turn_aborted: author_cannot_write for a message the control plane
+		 * did not run, usage_limit for a turn its agent's own usage limit stopped.
+		 */
 		if (turnID && (event.type === "chat.turn_completed" || event.type === "chat.turn_interrupted" || event.type === "chat.turn_aborted")) {
 			const turn = currentTurn!;
+			// Not running any more, but whether it completed, failed or was stopped is still to be read.
 			if (payload.synthetic === true) {
 				if (turn.state === "running" || turn.state === "queued") turn.state = "recovered";
 				continue;
 			}
 			turn.state = event.type === "chat.turn_completed" ? "completed" : event.type === "chat.turn_interrupted" ? "interrupted" : "failed";
 			turn.completedAt = event.createdAt;
+			// The session ended under the turn: nobody stopped it. A control plane
+			// that predates reasons sends none, which keeps reading as a Stop.
 			if (event.type === "chat.turn_interrupted" && payload.reason === "session_ended") {
 				turn.sessionEnded = sessionEndedBy(payload.endedBy, viewerUserId);
 			} else {
 				delete turn.sessionEnded;
 			}
+			// A person's Stop carries no reason; the control plane names who stopped
+			// it, so a teammate's Stop does not read as the viewer's own.
 			const stoppedBy = event.type === "chat.turn_interrupted" && payload.reason === undefined ? turnStoppedBy(payload.stoppedBy, viewerUserId) : undefined;
 			if (stoppedBy) turn.stoppedBy = stoppedBy;
 			else delete turn.stoppedBy;
 			const error = payload.error;
 			turn.errorMessage = typeof error === "string" ? error : undefined;
+			// The cloud sends a quota refusal as its raw failure and never marks it,
+			// so the turn is marked here: it then reads as a usage limit, with the
+			// provider's sentence instead of the transport dump.
 			const limit = turn.state === "failed" && turn.errorMessage ? usageLimitSentence(turn.errorMessage) : undefined;
+			// A control plane that holds the turn at its agent's limit marks it, with the reset it read.
 			const markedLimit = event.type === "chat.turn_aborted" && payload.reason === "usage_limit";
+			/** chat.turn_aborted of reason usage_limit: when the limit resets, when the provider said. */
 			const resetsAt = markedLimit ? payload.resetsAt : undefined;
 			if (limit || markedLimit) {
 				if (limit) turn.errorMessage = limit;
 				turn.usageLimit = { autoResume: false, ...(typeof resetsAt === "string" ? { resetsAt } : {}) };
 			} else if (turn.state === "failed" && turn.errorMessage) {
+				// Any other failed ACP prompt shows the agent's own words, never the
+				// worker's JSON-RPC envelope or the adapter's stderr.
 				turn.errorMessage = cloudTurnFailureMessage(turn.errorMessage) || undefined;
 			}
 			const restated = restatedFailures.get(turnID) ?? [];
 			for (const message of repliesByTurn.get(turnID) ?? []) {
+				// The attempt is over, so its replies are whole; a later attempt streams its own.
 				message.streaming = false;
 				if (turn.state === "failed" && turn.errorMessage && !restated.some((entry) => entry.message === message) && sameSentence(message.text, turn.errorMessage)) {
 					restated.push({ message, failure: turn.errorMessage });
 				}
 			}
 			if (restated.length > 0) restatedFailures.set(turnID, restated);
+			// No agent started on it: its prompt is loaded with no start after it
+			// (a turn starts after its prompt), or it ended at attempt 0, never
+			// claimed, which holds on a page without its prompt too.
+			// The control plane marks a message it did not run (reason
+			// author_cannot_write), which holds on a page holding only its end.
 			const notRun = event.type === "chat.turn_aborted" && payload.reason === "author_cannot_write";
 			const neverStarted = notRun || (!startedTurns.has(turnID) && (promptedTurns.has(turnID) || payload.attempt === 0));
 			if (event.type === "chat.turn_interrupted" && (payload.reason === "deleted" || payload.reason === "steered")) {
+				// Deleted: the person took the queued message back. Steered: it
+				// went into the running turn instead, where its chat.turn_steered
+				// row shows it.
+				// The person took the queued message back: it leaves the
+				// conversation, as a local chat drops a queued message deleted from
+				// its dock. Any other ending (a switch to the terminal, an older
+				// event, a reason this desktop does not know) keeps the person's
+				// text, shown interrupted as local shows a queue its Stop ended.
 				turn.state = "cancelled";
 				delete turn.startedAt;
 				withdrawnTurns.add(turnID);
 			} else if (neverStarted) {
+				// Ended before it ran: it did no work to time (a page without its
+				// prompt took its first event for its start).
 				delete turn.startedAt;
 				if (event.type === "chat.turn_aborted") {
+					// Refused when its turn came: not run, with the reason, rather than
+					// a run that failed.
 					turn.notRun = true;
 					if (turn.errorMessage) {
 						const reason = turn.errorMessage.replace(/^Not run:\s*/i, "");
@@ -884,6 +1040,7 @@ export function cloudConversationSnapshot(
 			}
 			continue;
 		}
+		// What a V2 orchestrator told the user, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
 		if (event.type === "chat.activity") {
 			const value = (payload.activity ?? {}) as {
 				id?: unknown;
@@ -926,6 +1083,7 @@ export function cloudConversationSnapshot(
 			if (typeof value.id !== "string" || typeof value.kind !== "string") continue;
 			const rawDetail = value.detail && typeof value.detail === "object" ? (value.detail as Record<string, unknown>) : {};
 			const detail: ActivityDetail = value.kind === "turn_plan" || value.kind === "usage" || value.kind === "turn_diff" ? rawDetail : safeDetail(rawDetail);
+			// The worker re-sends the whole plan as it changes; the turn keeps the newest.
 			if (value.kind === "turn_plan") {
 				const plan = cloudPlan(detail);
 				if (plan) {
@@ -982,6 +1140,12 @@ export function cloudConversationSnapshot(
 				items.push(activity);
 				continue;
 			}
+			// The worker's one turn notice: the approval mode it ran in place of
+			// one the turn's model does not offer. Only its words are kept, so a
+			// worker row can never name a page or artifact this desktop would open.
+			// A page the agent rendered (ao render, html_render) is the one
+			// exception: the control plane records it, and it is framed only when
+			// it names a render of this session, which the control plane serves.
 			if (value.kind === "system") {
 				const key = `${turnID}:${value.id}`;
 				if (activities.has(key)) continue;
@@ -1043,6 +1207,7 @@ export function cloudConversationSnapshot(
 					id: `cloud-activity-${turnID}:${value.id}`,
 					turnId: turnID,
 					sequence: event.sequence,
+					// The provider's own item id, which a subagent's steps name as their parent.
 					providerItemId: value.id,
 					revision: 1,
 					activityKind: value.kind as ConversationActivity["activityKind"],
@@ -1063,6 +1228,9 @@ export function cloudConversationSnapshot(
 			if (run && !placedRuns.has(run.runId)) {
 				placedRuns.add(run.runId);
 				const activity: ConversationActivity = { ...scriptRunActivity(run, event.createdAt), sequence: runSequence(run) };
+				// Moved above the first prompt: insert it there too, so it leads a
+				// prompt with no turn id (both then share one turn-less timeline
+				// group, kept in item order) as well as one with a turn id.
 				const before = activity.sequence < run.firstSequence ? items.findIndex((item) => item.sequence > activity.sequence) : -1;
 				if (before >= 0) items.splice(before, 0, activity);
 				else items.push(activity);
@@ -1082,6 +1250,9 @@ export function cloudConversationSnapshot(
 		if (event.type === "chat.agent_switched") {
 			const activity = agentSwitchedActivity(event);
 			if (!activity) continue;
+			// A message sent while the switch ran was held for the new agent, which
+			// answers it: the line goes above it, where a local switch (done before
+			// the message is sent) draws it.
 			const held = items.findIndex((item) => item.kind === "message" && item.role === "user" && item.turnId !== undefined && turns.get(item.turnId)?.state === "queued");
 			if (held >= 0) {
 				activity.sequence = items[held].sequence - 0.5;
@@ -1092,6 +1263,7 @@ export function cloudConversationSnapshot(
 			continue;
 		}
 		if (event.type === "workspace.setup") {
+			// The newest setup run that began before this summary is the run it summarizes.
 			let covering = -1;
 			for (let index = 0; index < unclaimedSetupRuns.length; index++) {
 				if (unclaimedSetupRuns[index].firstSequence < event.sequence) covering = index;
@@ -1109,14 +1281,18 @@ export function cloudConversationSnapshot(
 			else pendingSteers.delete(steer);
 		}
 		const text = eventText(event);
+		// A message of only files has no text.
 		const attachments = event.type === "chat.user_message" || event.type === "chat.turn_steered" ? eventAttachments(event) : [];
 		if (!text && attachments.length === 0) continue;
 		if (event.type === "chat.user_message") {
 			const automation = payload.origin === "automation";
+			// A person's message with quotes or file captures reads as they typed it,
+			// with the captures beside it; the agent got them inlined.
 			const content = automation ? undefined : eventContent(payload);
-			const senderSessionId = automation && typeof payload.senderSessionId === "string" ? payload.senderSessionId : undefined;
-			const senderProjectId = automation && typeof payload.senderProjectId === "string" ? payload.senderProjectId : undefined;
-			const senderDisplayName = automation && typeof payload.senderDisplayName === "string" ? payload.senderDisplayName : undefined;
+			const senderSessionId = typeof payload.senderSessionId === "string" && payload.senderSessionId ? payload.senderSessionId : undefined;
+			const senderProjectId = senderSessionId && typeof payload.senderProjectId === "string" ? payload.senderProjectId : undefined;
+			const senderDisplayName = (automation || senderSessionId) && typeof payload.senderDisplayName === "string" ? payload.senderDisplayName : undefined;
+			// A pull request event (failing CI, a review, merge conflicts) draws as that event.
 			const pullRequestEvent = automation ? cloudPullRequestAutomation(payload.automation) : undefined;
 			const message: ConversationMessage = {
 				kind: "message",
@@ -1127,6 +1303,8 @@ export function cloudConversationSnapshot(
 				role: "user",
 				origin: automation ? "automation" : "human",
 				authorName: automation ? undefined : promptAuthorName(payload, viewerUserId),
+				// An empty typed text is not recorded, so a message with captures and
+				// no display text was only the captures, and one with neither only its files.
 				text:
 					automation && typeof payload.displayText === "string"
 						? payload.displayText
@@ -1140,11 +1318,13 @@ export function cloudConversationSnapshot(
 				senderSessionId,
 				senderProjectId,
 				senderDisplayName,
+				// The note that asks a new orchestrator to open its chat is known by this.
 				...(automation && typeof payload.clientMessageId === "string" ? { clientMessageId: payload.clientMessageId } : {}),
 				...(automation ? {} : mentionsOf(payload)),
 				...(automation ? {} : fromAsideItem(payload)),
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
+				/** chat.user_message: a Continue after a Stop. */
 				...(payload.continuation === true ? { continuation: true } : {}),
 				streaming: false,
 				delivery: "accepted",
@@ -1161,6 +1341,7 @@ export function cloudConversationSnapshot(
 
 			const clientMessageID = payload.clientMessageId;
 			const steerMentions = mentionsOf(payload);
+			// A steer of only files names them in its text, for a client that shows text alone.
 			const steerText = attachments.length > 0 && payload.displayText === "" ? "" : (text ?? "");
 			const queuedTurnID = queuedSteerTurnID(event);
 			const steerAside = steerMentions.asideId ?? (typeof clientMessageID === "string" ? steerAsides.get(clientMessageID) : undefined);
@@ -1180,6 +1361,7 @@ export function cloudConversationSnapshot(
 					...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
 					...steerOrigin(payload),
 					clientMessageId: typeof clientMessageID === "string" ? clientMessageID : undefined,
+					// Deleted while the agent was taking it: it got the message anyway.
 					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
 					...steerMentions,
 					...(steerAside ? { asideId: steerAside } : {}),
@@ -1189,6 +1371,7 @@ export function cloudConversationSnapshot(
 			continue;
 		}
 	}
+	// A file change gets its patch from the turn's diff when the worker sent one.
 	for (const activity of activities.values()) {
 		if (activity.activityKind !== "file_change" || !activity.turnId || !Array.isArray(activity.detail?.files)) continue;
 		const files = activity.detail.files;
@@ -1199,9 +1382,11 @@ export function cloudConversationSnapshot(
 			return match ? { ...file, patch: file.patch ?? match.patch } : file;
 		});
 	}
+	// A retry settles once the agent carries on in its turn, or the turn ends, as local Chat's.
 	for (const [retry, through] of retries) {
 		if (retry.status !== "running" || !retry.turnId) continue;
 		const turnState = turns.get(retry.turnId)?.state;
+		// Only the agent's own progress counts: a later error or retry notice is not it carrying on.
 		const resumed = retryResumed(retry, through);
 		if (turnState === "running" && !resumed) continue;
 		retry.status = turnState === "failed" && !resumed ? "failed" : "completed";
@@ -1273,8 +1458,16 @@ export function cloudConversationSnapshot(
 		const turn = turns.get(source);
 		if (turn) turn.hasRetryAttempt = true;
 	}
+	// Each turn's state is the control plane's (see turnLifecycle.ts): a message
+	// stays queued until a worker takes it, however the session looks.
 	const orderedTurns = [...turns.values()];
 	cloudHeldUsageLimit(session, turns, humanMessages);
+	// A running turn no agent has taken yet (sent while the session starts, or
+	// taken by a worker still checking out) reads as getting ready. A worker
+	// that never reports capabilities finished a turn without them; its turns
+	// read as running from their start, as before. That goes by worker: a newer
+	// one that reports them still shows its own start. A turn whose worker is
+	// not known (one too old to say) goes by every such turn.
 	const silentEpochs = new Set<number>();
 	let silentUnknownWorker = false;
 	for (const turn of orderedTurns) {
@@ -1285,24 +1478,34 @@ export function cloudConversationSnapshot(
 	}
 	for (const turn of orderedTurns) {
 		if ((turn.state !== "running" && turn.state !== "queued") || agentTurns.has(turn.id)) continue;
+		// A turn a worker took goes by that worker; one no worker has taken
+		// yet, by the connected worker, if any (a paused session's worker is
+		// gone, so its turn waits for the next one).
 		const epoch = turnEpochs.get(turn.id) ?? (session.runtimeConnected ? currentEpoch : undefined);
 		if (epoch === undefined ? silentUnknownWorker : silentEpochs.has(epoch) || agentEpochs.has(epoch)) continue;
 		turn.agentPending = true;
 	}
 	const activeTurn = orderedTurns.find((turn) => turn.state === "running");
+	// A cloud Claude worker also sends its quota refusal, or the API error that
+	// failed the turn, as the turn's reply. A local turn has no reply there, only
+	// the outcome carrying the sentence, so the echo is dropped and the two read
+	// the same. A reply that says more than the failure stays.
 	const echoesLimit = (item: ConversationItem) => {
 		if (item.kind !== "message" || item.role !== "assistant" || !item.turnId) return false;
 		const turn = turns.get(item.turnId);
 		return Boolean(turn && (turn.usageLimit || turn.state === "failed") && turn.errorMessage && sameSentence(item.text, turn.errorMessage));
 	};
+	// Attempts that each ended in the same failure, or each at a usage limit, say it once, for the latest.
 	const sameFailure = (a: string, b: string) => sameSentence(a, b) || Boolean(usageLimitSentence(a) && usageLimitSentence(b));
 	const repeatedFailures = new Set<ConversationItem>(
 		[...restatedFailures.values()].flatMap((restated) => {
+			// An older event names no attempt, so a later attempt may have added to a reply noted here.
 			const still = restated.filter(({ message, failure }) => sameSentence(message.text, failure));
 			return still.filter((entry, index) => still.slice(index + 1).some((later) => sameFailure(entry.failure, later.failure))).map(({ message }) => message);
 		}),
 	);
 	const hasFailure = orderedTurns.some((turn) => (turn.usageLimit || turn.state === "failed") && turn.errorMessage);
+	// A withdrawn message shows nowhere: not its bubble, its files or its edits.
 	const visible =
 		withdrawnTurns.size || repeatedFailures.size || hasFailure
 			? items.filter((item) => !(item.turnId && withdrawnTurns.has(item.turnId)) && !repeatedFailures.has(item) && !echoesLimit(item))
@@ -1324,6 +1527,7 @@ export function cloudConversationSnapshot(
 	};
 }
 
+// By each turn's last event, not first: a partial page can load a later turn's queued prompt before an earlier turn's end.
 export function cloudContinueTurnId(turns: readonly Pick<ConversationTurn, "id" | "state" | "startedAt">[], turnEnds: ReadonlyMap<string, number>): string {
 	if (turns.some((turn) => turn.state === "queued" || turn.state === "running")) return "";
 	let latest: (typeof turns)[number] | undefined;

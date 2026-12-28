@@ -37,11 +37,27 @@ ao folder delete <folder>
 
 - Only when the user asks. Never make, fill, rename or delete folders on your
   own.
+- A request to organize, group, sort or tidy sessions, or to put them into
+  folders ("make folders here too", "organize these"), asks you to use this
+  command. It is not a feature request: do it yourself, right away. Don't
+  start a worker, open an issue or change code for it. Build or change folder
+  support only when the user explicitly asks for that feature.
+- "Here", "these" and "my sessions" mean your own list: for an orchestrator,
+  the workers in `ao session ls --orchestrator <your-id>`; for a standalone
+  session, the Standalone sessions list.
+- If the list they mean belongs to another orchestrator or another computer,
+  you can't change it from here. Say so, and point them to that orchestrator,
+  by name, or to Orchestrator on that computer, to ask there.
+- Steps:
+  1. Run `ao folder list`, and list those sessions.
+  2. Reuse a folder that fits with `ao folder add`.
+  3. Make only the folders still needed with `ao folder create <name>
+     <session...>`.
+  4. Reply in one line with what went where.
 - An orchestrator may suggest folders, once, when the user seems to lose track
   of their sessions: they ask which session holds something, mix sessions up,
   or say the list is hard to follow. Make them only after the user agrees. A
   few sessions, or one topic, need no folder.
-- Run `ao folder list` first and reuse a folder that fits.
 - Don't rename, delete or empty a folder the user made unless they ask.
 
 ## Example

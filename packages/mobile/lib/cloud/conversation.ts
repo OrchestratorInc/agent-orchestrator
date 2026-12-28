@@ -13,12 +13,28 @@ function str(value: unknown): string | undefined {
 	return typeof value === "string" && value !== "" ? value : undefined;
 }
 export { appendCloudEvents, mergeCloudEvents } from "../../../shared/cloud/chat-history";
+/**
+ * The model a cloud session runs now, for its chat to name with nothing picked
+ * on this phone: `currentModel` (its owner's Chat pick from any device, else
+ * the model it launched with; "" for the agent's own default), as the desktop
+ * reads it (cloudOrchestratorModel). Only a control plane that predates the
+ * field leaves it out, and then the launch model stands in. Undefined is the
+ * agent's default, which the chat names from its worker's list.
+ */
 export function cloudSessionModel(session: Pick<CloudSession, "model" | "currentModel">): string | undefined {
 	const raw = Object.prototype.hasOwnProperty.call(session, "currentModel") ? session.currentModel : session.model;
 	const model = raw?.trim() ?? "";
 	return model && model.toLowerCase() !== "default" ? model : undefined;
 }
-export type CloudSnapshotOptions = { settings?: ConversationSnapshot["settings"]; partial?: boolean; viewerUserId?: string; hiddenTurnIds?: ReadonlySet<string>; now?: number };
+export type CloudSnapshotOptions = {
+	/** The viewer's own model and settings for the composer (stored per session on the phone). */
+	settings?: ConversationSnapshot["settings"];
+	partial?: boolean;
+	/** The reader's control-plane user id: a prompt someone else sent in a shared session names them. */
+	viewerUserId?: string;
+	hiddenTurnIds?: ReadonlySet<string>;
+	now?: number
+};
 
 function settingNotice(event: string, payload: Payload, session: CloudSession): Pick<ConversationActivity, "summary" | "detail"> {
 	const model = str(payload.model)?.trim();
@@ -84,6 +100,7 @@ function mobileItem(item: ConversationItem, session: CloudSession, events: reado
 		delete raw.mentions;
 		delete raw.asideId;
 		delete raw.fromAside;
+		if (raw.origin !== "automation") raw.senderSessionId = raw.senderProjectId = raw.senderDisplayName = undefined;
 		if (raw.content) {
 			const quotes = raw.content.filter((part) => part.type === "excerpt");
 			if (quotes.length) raw.content = quotes;

@@ -1,30 +1,64 @@
 import type { CloudClientEvent as CloudCpClientEvent } from "./conversation-types";
+/**
+ * Live Setup and Cleanup script logs (`workspace.script.step`).
+ *
+ * The worker publishes one event when a step starts, coalesced updates while it
+ * runs (each carrying the latest output tail), one final event per step and,
+ * after a failure, `skipped` for the steps that never ran. This module turns
+ * those events into one view model per run; the panel renders it as-is.
+ *
+ * The payload type is declared here rather than read from the generated cloud
+ * client schema so the renderer stays tolerant of fields added later.
+ */
 export const SCRIPT_STEP_EVENT = "workspace.script.step";
+/**
+ * Session events that only follow a finished Setup run: the worker's
+ * `workspace.setup` summary, sent once the run ends, and `agent.ready`, which
+ * the worker sends only after Setup succeeded. A run still unfinished before
+ * one of them lost its final event and will not move again.
+ */
 export const SCRIPT_RUN_END_EVENTS: ReadonlySet<string> = new Set(["workspace.setup", "agent.ready"]);
 export type ScriptPhase = "setup" | "cleanup";
 export type ScriptStepStatus = "running" | "succeeded" | "failed" | "timed_out" | "skipped";
 export interface ScriptStepEventPayload {
 	phase: ScriptPhase;
 	runId: string;
+	/** 1-based. */
 	step: number;
 	total: number;
+	/** One line, redacted, at most 300 bytes. */
 	command: string;
+	/** Folder of the repository the step ran in; "" is the main repository. */
 	repository: string;
 	status: ScriptStepStatus;
 	exitCode?: number;
 	startedAt?: string;
 	durationMs?: number;
+	/** Redacted, ANSI-stripped tail of combined stdout and stderr (at most 16 KiB). */
 	output?: string;
 	outputTruncated?: boolean;
+	/**
+	 * The reader may not see this step's output (a share grantee outside the
+	 * organization): `output` is empty and the user, groups, folder and log
+	 * path are left out.
+	 */
 	outputHidden?: boolean;
 	logPath?: string;
 	user?: string;
 	groups?: string[];
 	dir?: string;
 	hint?: string;
+	/** The step's time limit in minutes (1 to 120); absent when not known (an older worker or Cleanup hook). */
 	timeoutMinutes?: number;
+	/**
+	 * On a running step's live update: when the step last wrote any output, by
+	 * the control plane's clock (RFC 3339). It moves even when the output's tail
+	 * looks the same (a repeated line, a progress line redrawn with \r). Absent
+	 * from an older control plane or worker.
+	 */
 	outputAt?: string;
 }
+/** A step slot. `pending` is a step the run has not reached (no event yet). */
 export interface ScriptRunStep {
 	step: number;
 	status: ScriptStepStatus | "pending";
@@ -35,19 +69,43 @@ export interface ScriptRunStep {
 	durationMs?: number;
 	output: string;
 	outputTruncated: boolean;
+	/** The output is withheld from this reader; see {@link ScriptStepEventPayload.outputHidden}. */
 	outputHidden: boolean;
 	logPath?: string;
 	user?: string;
 	groups?: string[];
 	dir?: string;
 	hint?: string;
+	/** See {@link ScriptStepEventPayload.timeoutMinutes}. */
 	timeoutMinutes?: number;
+	/**
+	 * While the step runs: when it last wrote any output, by the control
+	 * plane's clock. The newest event's outputAt when it carries one (the
+	 * worker updates a step that keeps writing at least every minute), else
+	 * when that event arrived (an older worker sends an update only when the
+	 * output changes). Both are server times: a worker's clock never counts.
+	 */
 	outputAt?: string;
 }
+/**
+ * `interrupted`: the run never finished and a later run of the same phase
+ * started (a worker restart or a retry), so its running step will not end.
+ * `unknown`: the run never reported its end, but the session moved past it
+ * (a later Setup summary or agent start, or the session's sandbox is gone),
+ * so it is no longer running and its outcome was never received.
+ * `notRun`: every step was reported skipped before any ran (a Cleanup the
+ * control plane could not run before deleting the sandbox).
+ */
 export type ScriptRunStatus = "running" | "succeeded" | "failed" | "interrupted" | "unknown" | "notRun";
 export interface GroupScriptRunsOptions {
+	/** The session's sandbox is gone or AO stopped starting it: nothing runs any more. */
 	sessionEnded?: boolean;
 }
+/**
+ * True once a Cloud session's sandbox is deleted or AO gave up starting it, so
+ * no Setup or Cleanup step of it can still be running. A session being deleted
+ * is not ended yet: its Cleanup runs then.
+ */
 export function cloudSessionScriptsEnded(
 	cloud:
 		| {
@@ -68,9 +126,13 @@ export interface ScriptRun {
 	failedStep?: number;
 	runningStep?: number;
 	startedAt?: string;
+	/** Wall time of a finished run, from its first step's start to its last step's end. */
 	durationMs?: number;
+	/** Sequence of the run's first event: where it sits in the session's history. */
 	firstSequence: number;
+	/** Sequence of its newest event: changes whenever the run does. */
 	lastSequence: number;
+	/** When the control plane recorded its newest event (control plane time). */
 	lastEventAt?: string;
 }
 const statuses = new Set<ScriptStepStatus>(["running", "succeeded", "failed", "timed_out", "skipped"]);
@@ -117,6 +179,7 @@ function timestamp(value: unknown): string | undefined {
 	const at = nonEmpty(value);
 	return at !== undefined && Number.isFinite(Date.parse(at)) ? at : undefined;
 }
+/** A step's time limit as the control plane bounds it (1 to 120 minutes), else undefined. */
 function timeoutMinutes(value: unknown): number | undefined {
 	const minutes = integer(value);
 	return minutes !== undefined && minutes >= 1 && minutes <= 120 ? minutes : undefined;
@@ -132,6 +195,13 @@ export function scriptTimeOf(value: string | undefined): number | undefined {
 	const parsed = Date.parse(value);
 	return Number.isFinite(parsed) ? parsed : undefined;
 }
+/**
+ * Groups `workspace.script.step` events by `runId`, oldest run first. The
+ * newest event per (runId, step) wins: each carries the latest output tail, so
+ * nothing is accumulated. Other event types are ignored, except
+ * {@link SCRIPT_RUN_END_EVENTS}, so callers can pass a session's whole event
+ * list.
+ */
 export function groupScriptRuns(events: readonly CloudCpClientEvent[], { sessionEnded = false }: GroupScriptRunsOptions = {}): ScriptRun[] {
 	const runs = new Map<
 		string,
@@ -203,6 +273,7 @@ export function groupScriptRuns(events: readonly CloudCpClientEvent[], { session
 				output: payload.outputHidden ? "" : (payload.output ?? ""),
 				outputTruncated: payload.outputTruncated === true,
 				outputHidden: payload.outputHidden === true,
+				// Withheld with the output, whatever an older control plane sent.
 				logPath: payload.outputHidden ? undefined : payload.logPath,
 				user: failed && !payload.outputHidden ? payload.user : undefined,
 				groups: failed && !payload.outputHidden ? payload.groups : undefined,
@@ -216,6 +287,7 @@ export function groupScriptRuns(events: readonly CloudCpClientEvent[], { session
 		const allSucceeded = steps.length > 0 && steps.every((step) => step.status === "succeeded");
 		const noneRan = steps.length > 0 && steps.every((step) => step.status === "skipped");
 		const superseded = ordered.slice(index + 1).some(([, later]) => later.phase === run.phase);
+		// Its final event was lost: the session has moved on past the run.
 		const ended = sessionEnded || lastEndSequence > run.lastSequence;
 		const status: ScriptRunStatus =
 			failedStep !== undefined ? "failed" : allSucceeded ? "succeeded" : noneRan ? "notRun" : superseded ? "interrupted" : ended ? "unknown" : "running";
@@ -229,6 +301,7 @@ export function groupScriptRuns(events: readonly CloudCpClientEvent[], { session
 				return stepStart !== undefined && step.durationMs !== undefined ? [stepStart + step.durationMs] : [];
 			});
 			const timed = steps.filter((step) => step.durationMs !== undefined);
+			// An old Cleanup hook reports no times at all: show none rather than 0:00.
 			durationMs =
 				start !== undefined && ends.length > 0 ? Math.max(0, Math.max(...ends) - start) : timed.length > 0 ? timed.reduce((sum, step) => sum + step.durationMs!, 0) : undefined;
 		}
