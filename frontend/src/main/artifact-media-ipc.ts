@@ -117,7 +117,8 @@ export function registerArtifactMediaIpc(deps: ArtifactMediaIpcDeps): () => void
 	/** True once saved, false when the person cancels, null for a URL this does not read. */
 	deps.ipcMain.handle("artifactMedia:save", async (event, input: { url: string; name: string }): Promise<boolean | null> => {
 		if (!deps.isTrustedSender(event.sender)) throw new Error("Untrusted artifact save request.");
-		const open = artifactOpener(event.sender.session, String(input.url), deps, await deps.cloudControlPlaneUrl());
+		const url = String(input.url);
+		const open = artifactOpener(event.sender.session, url, deps, isCloudArtifactUrl(url) ? await deps.cloudControlPlaneUrl() : null);
 		if (!open) return null;
 		// Asked once before the dialog, so an expired link or a missing file is said first.
 		const offered = await withArtifact(open, quitting.signal, (response) => ({
