@@ -6602,16 +6602,21 @@ describe("ChatWorkspace timeline", () => {
 		}
 	});
 
-	it("opens large histories at the latest turn without mounting offscreen messages", async () => {
+	it.each([10, 250])("bounds offscreen turns when opening %i turns and restores the scroll buffer on reading back", async (count) => {
 		stubVirtualTimelineGeometry();
-		const snapshot = chatFixtureLongHistory(250);
+		const snapshot = chatFixtureLongHistory(count);
 		const messages = snapshot.items.filter((item): item is ConversationMessage => item.kind === "message" && item.role === "user");
 		messages[0]!.text = "First historical prompt";
 		messages.at(-1)!.text = "Latest historical prompt";
 		render(<ChatWorkspace snapshot={snapshot} />);
 		expect(screen.getByText("Latest historical prompt")).toBeInTheDocument();
 		expect(screen.queryByText("First historical prompt")).not.toBeInTheDocument();
-		expect(screen.getByRole("log").querySelectorAll("[data-chat-scroll-anchor]").length).toBeLessThan(20);
+		const log = screen.getByRole("log");
+		expect(log.querySelectorAll("[data-chat-scroll-anchor]").length).toBeLessThanOrEqual(4);
+		log.scrollTop = 0;
+		fireEvent.scroll(log);
+		await waitFor(() => expect(screen.getByText("First historical prompt")).toBeInTheDocument());
+		expect(log.querySelector('[data-index="5"]')).toBeInTheDocument();
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 	});
 

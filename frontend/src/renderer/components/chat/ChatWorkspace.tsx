@@ -6002,7 +6002,7 @@ export function Timeline({
 	lastPromptIndexRef.current = lastHumanPromptIndex;
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
 	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
-	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
+	const virtualized = groups.length >= CHAT_VIRTUALIZE_THRESHOLD;
 	// A bubbles chat spaces its turns itself (rowGapsAbove), as padding inside each row,
 	// so a turn that carries on from the one above can sit 2px under it.
 	const eraLook = useContext(BotEraLook);
@@ -6170,7 +6170,11 @@ export function Timeline({
 			lastScrollTop.current = instance.scrollElement.scrollTop;
 		},
 		rangeExtractor: (range) => {
-			const indexes = defaultRangeExtractor(range);
+			const visibleTurns = range.endIndex - range.startIndex + 1;
+			const overscan = pinned && range.endIndex === range.count - 1
+				? Math.min(range.overscan, visibleTurns)
+				: range.overscan;
+			const indexes = defaultRangeExtractor({ ...range, overscan });
 			let added = false;
 			const editing = messageEdit ? groups.findIndex((group) => turnEditing(group, messageEdit)) : -1;
 			if (editing >= 0 && !indexes.includes(editing)) {
