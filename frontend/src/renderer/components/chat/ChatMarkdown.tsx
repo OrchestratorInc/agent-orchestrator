@@ -106,6 +106,8 @@ import { MermaidBlock } from "./MermaidBlock";
 import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { CommandRunOutput, RunCommandButton, useCommandSourceId } from "./CommandRuns";
+import { commandToRun } from "./replyBubbleParts";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
 import { COMPOSER_CHIP_LINK_CLASS, ComposerChipFace, composerChipClass, LinkedSessionChipFace } from "./ComposerChip";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -527,8 +529,11 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 	const positions = excerptElementProps(sourceNode);
 	const grammar = canonicalLanguage(language);
 	const [wrap, setWrap] = useState(preferredWrap);
+	const runSourceId = useCommandSourceId(sourceNode?.properties["data-fence-open"] ? undefined : positions["data-excerpt-start"], language);
+	const command = runSourceId ? commandToRun(code) : "";
 
 	return (
+		<>
 		<div
 			{...positions}
 			className={cn(CHAT_BOX_CLASS, "group/code my-2.5")}
@@ -541,6 +546,7 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 				extra={
 					// Always shown, like every box's copy.
 					<div className="flex items-center gap-0.5">
+						{runSourceId ? <RunCommandButton command={command} sourceId={runSourceId} /> : null}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
@@ -570,6 +576,8 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 				</code>
 			</pre>
 		</div>
+		{runSourceId ? <CommandRunOutput command={command} sourceId={runSourceId} /> : null}
+		</>
 	);
 }
 

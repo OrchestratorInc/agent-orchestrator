@@ -146,6 +146,14 @@ func Build() ([]byte, error) {
 		if err := r.AddOperation(oc); err != nil {
 			return nil, fmt.Errorf("add operation %s %s: %w", op.method, op.path, err)
 		}
+		if op.method == http.MethodPost {
+			switch op.path {
+			case "/api/v1/sessions", "/api/v1/cloud-spawns", "/api/v1/sessions/{sessionId}/send", "/api/v1/sessions/{sessionId}/conversation/steer-or-send":
+				body := r.Spec.Paths.MapOfPathItemValues[op.path].Post.RequestBody.RequestBody
+				body.Content["multipart/form-data"] = openapi31.MediaType{}
+				body.WithDescription("With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order.")
+			}
+		}
 		if op.rawReqBody != "" {
 			if err := setRawRequestBody(r.Spec, op.method, op.path, op.rawReqBody); err != nil {
 				return nil, err
@@ -512,6 +520,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersMovePreviewRepo":                          "MovePreviewRepository",
 	"ControllersMoveExportRequest":                        "MoveExportRequest",
 	"ControllersMoveExportResponse":                       "MoveExportResponse",
+	"ControllersMoveCloneRequest":                         "MoveCloneRequest",
+	"ControllersMoveCloneResponse":                        "MoveCloneResponse",
+	"ControllersMoveProgressResponse":                     "MoveProgressResponse",
+	"ControllersMoveRepositoryProgress":                   "MoveRepositoryProgress",
 	"ControllersMoveImportRequest":                        "MoveImportRequest",
 	"ControllersMoveImportResponse":                       "MoveImportResponse",
 	"ControllersMoveAbandonRequest":                       "MoveAbandonRequest",
@@ -6418,6 +6430,28 @@ func sessionOperations() []operation {
 				{http.StatusOK, controllers.MoveTargetsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/move/clone", id: "cloneForSessionMove", tag: "sessions",
+			summary: "Clone the repositories of a session that moves here, or wait for the clone that runs",
+			reqBody: controllers.MoveCloneRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MoveCloneResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/move/progress", id: "getSessionMoveProgress", tag: "sessions",
+			summary:    "Report how far a move is with each repository on this computer",
+			pathParams: []any{controllers.MoveProgressQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MoveProgressResponse{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},

@@ -17,6 +17,7 @@ import { apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/a
 import { ApprovalCard } from "./ChatTimelineItems";
 import { localEchoContent, Timeline } from "./ChatWorkspace";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
+import { AttachmentPreviewButton } from "./AttachmentPreviewButton";
 import { attachmentURL } from "./messageAttachments";
 import { sideConversationActivity, sideConversationSnapshot, sideQueue, sideTurnContent } from "./sideConversation";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
@@ -74,6 +75,7 @@ export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?:
 const NO_COMPOSER_OPTIONS: SideComposerOptions = {};
 
 export function SideComposer({
+	attachmentSource,
 	draft,
 	onChange,
 	onSend,
@@ -104,6 +106,7 @@ export function SideComposer({
 	agentSwitch,
 	configOptions,
 }: {
+	attachmentSource?: { sessionId: string; apiBaseUrl: string | null };
 	draft: SideChatDraft;
 	onChange: (text: string) => void;
 	onSend: (text: string) => void;
@@ -269,7 +272,7 @@ export function SideComposer({
 											key={file.id}
 											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-caption"
 										>
-											{file.name}
+											<AttachmentPreviewButton path={file.path} name={file.name} mimeType={file.mimeType} source={attachmentSource} />
 											<Button
 												type="button"
 												variant="destructive-ghost"
@@ -785,6 +788,7 @@ export function useIndependentSideChats(
 		setLoadingOlder(false);
 	}, [sessionId, activeId, enabled]);
 	const baseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
+	const attachmentSource = backend === daemonSideChatBackend ? { sessionId, apiBaseUrl: baseUrl } : undefined;
 	const [attachmentRevision, setAttachmentRevision] = useState(0);
 	const sessionRef = useRef(sessionId);
 	sessionRef.current = enabled ? sessionId : "";
@@ -2546,6 +2550,7 @@ export function useIndependentSideChats(
 						) : null}
 						{!readOnly ? <SideComposer
 							{...composerOptions}
+							attachmentSource={attachmentSource}
 							onNavigate={navigateAnnotation}
 							draft={drafts[activeId] ?? emptySideChatDraft()}
 							onChange={(text) => updateDraft(activeId, text)}
@@ -2607,6 +2612,7 @@ export function useIndependentSideChats(
 								queuedMessages.length ? (
 									<>
 										<QueuedMessageDock
+											attachmentSource={attachmentSource}
 											messages={queuedMessages}
 											onCancelQueuedTurn={(turnId) => cancelQueuedTurn(activeId, turnId)}
 											onBeginQueuedEdit={backend.supports.editQueued ? (turnId, text) => {

@@ -696,6 +696,7 @@ var catalog = []catalogTool{
 			"branch":           stringProp("Branch name for the session."),
 			"baseBranch":       stringProp("Branch to start from. Defaults to the project's default branch."),
 			"displayName":      stringProp("Name shown in the sidebar."),
+			"folder":           stringProp("A worker's sidebar folder, by name or id, from ao folder list. A new name makes the folder."),
 			"browserTemporary": map[string]any{"type": "boolean", "description": "true starts its browser signed out and separate from every other session, for example to test as a second customer. Omit it when the task needs the user's sign-ins."},
 			"requestId":        requestIDProp,
 		},
