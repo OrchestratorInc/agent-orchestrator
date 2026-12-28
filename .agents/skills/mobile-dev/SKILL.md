@@ -58,7 +58,7 @@ npx expo start --localhost --port 8090                          # a free port of
 ao device launch aoagents.ao --platform ios --dev-server 8090   # Android: aoagents.dev
 ```
 
-`NO_SAVED_BUILD` means nobody has built this native code yet. Run `bash "$S"/swap-build.sh debug ios` (or `android`; 3 to 12 min) right after that answer, then `ao device install` with the path it prints, which saves it for the project's other sessions. Don't install a debug app from a folder `swap-build.sh native android` has used: it has the test app's id. To pair it on Android, put `AO_MOBILE_APP=aoagents.dev` before `lab.sh connect`.
+`NO_SAVED_BUILD` means nobody has built this native code yet. Run `bash "$S"/swap-build.sh debug ios` (or `android`; 3 to 12 min) right after that answer, then `ao device install` with the path it prints, which saves it for the project's other sessions. To pair it on Android, put `AO_MOBILE_APP=aoagents.dev` before `lab.sh connect`.
 
 ## Proof for each kind of change
 
@@ -79,7 +79,7 @@ bash "$S"/record.sh stop /tmp/before-ios.mp4
 bash "$S"/pr-media.sh pair /tmp/before-ios.mp4 /tmp/after-ios.mp4 /tmp/ios.mp4
 ```
 
-Android is the same with `android` and `.apk`. Record these release builds, not the debug app, which stutters. Installing "after" over "before" keeps the pairing. If the native code changed, build each side natively.
+Android is the same with `android` and `.apk`. Record these release builds, not the debug app, which stutters. Installing "after" over "before" keeps the pairing. If the native code changed, build each side natively: `swap-build.sh help` has the steps.
 
 On Android the swap leaves images and fonts out. If the change adds or replaces one, run `native android` on each commit instead, with `AO_MOBILE_BUILDS` set to a new folder for each so no saved build is reused.
 
@@ -97,6 +97,8 @@ When the captures are ready, post them in the chat (`ao media <file>`, or the fi
 
 Local commits are fine. Nothing is pushed, uploaded or opened, drafts included, until they answer about these captures. A request such as "take it all the way to a PR" sets the goal; it isn't an answer about a look they haven't seen yet. If they ask for a change, make it, capture it again and stop again.
 
+If nobody is there to answer, such as an automation or a scheduled run, the stop still holds: report that you are blocked, attach the captures, and leave the branch local.
+
 ## The pull request
 
 Follow `.agents/skills/pr-description/SKILL.md`, and also include:
@@ -110,5 +112,7 @@ Merging, over-the-air updates and store releases are separate decisions for the 
 ## Demo data only
 
 This repository is public. Record only the lab: no real project names, chats, account names, faces or notifications. Never pair a test build with the Orchestrator you are running in, whatever the README's pairing steps say.
+
+While the lab runs, anyone on the same network who has its password can reach it, and it uses the person's signed-in agent. Tell them once, and run `lab.sh stop` as soon as the work is done.
 
 When something behaves oddly, check [traps.md](references/traps.md) before debugging.

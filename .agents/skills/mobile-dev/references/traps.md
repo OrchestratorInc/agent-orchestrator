@@ -4,7 +4,7 @@
 - Open simulators and emulators only through `ao device open`. One started another way is invisible in the Device tab and may belong to someone else.
 - An emulator's serial can change after it sleeps, and another session's emulator can take the old one. Run `ao device open` again and use the `Device id:` it prints.
 - Look up positions with a fresh `snapshot -i` right before each tap. Rows move when a list updates.
-- After `fill`, check the field's value. Text typed without focus can trigger debug shortcuts. Never print the lab password.
+- After `fill`, check the field's value. Text typed without focus can trigger debug shortcuts. The lab password is a throwaway that `lab.sh pair` prints, but keep it out of recordings and pull requests.
 
 **Builds**
 - Never run `npm install --force`.

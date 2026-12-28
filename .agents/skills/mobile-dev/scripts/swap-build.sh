@@ -19,11 +19,21 @@ The iOS build is for simulators. The Android build is a separate app, "AO Test" 
 so it also installs beside the real app on a phone.
 
 The Android swap carries JavaScript only: for a new image or font, build each side natively.
-Native code must match on both sides. If the change touches it, build each side natively instead.
+Native code must match on both sides. If the change touches it, js says no build exists for one side.
+Then build "before" from a checkout of the merge base, with dependencies installed there:
+
+  git worktree add /tmp/before "$(git merge-base HEAD <upstream>/main)"
+  (cd /tmp/before/packages/mobile && npm ci)
+  AO_MOBILE_CHECKOUT=/tmp/before swap-build.sh native ios
+  AO_MOBILE_CHECKOUT=/tmp/before swap-build.sh js ios . before.app
+  swap-build.sh native ios && swap-build.sh js ios . after.app
+  git worktree remove --force /tmp/before
+
+native regenerates the ios or android folder, so hand edits there are lost and never reach the saved build.
 U
 }
 
-root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+root=$(git -C "${AO_MOBILE_CHECKOUT:-$(dirname "$0")}" rev-parse --show-toplevel)
 mobile="$root/packages/mobile"
 cache=${AO_MOBILE_BUILDS:-/tmp/ao-mobile-builds}
 for name in $(env | sed -n 's/^\(AO_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
@@ -69,7 +79,7 @@ keep() {
 extension() { if [ "$1" = ios ]; then echo app; else echo apk; fi; }
 
 native() {
-	local platform=$1 given=${2:-} out built log
+	local platform=$1 given=${2:-} out built log file saved
 	out="$cache/$platform-$(fingerprint "$mobile" "$platform").$(extension "$platform")"
 	lock "$out"
 	if [ -n "$given" ]; then
@@ -80,13 +90,18 @@ native() {
 		log="$cache/native-$platform.log"
 		: >"$log"
 		echo "Building $platform. Log: $log" >&2
-		logged "$log" npx expo prebuild --platform "$platform"
+		EXPO_NO_GIT_STATUS=1 logged "$log" npx expo prebuild --platform "$platform" --clean
 		if [ "$platform" = ios ]; then
 			logged "$log" xcodebuild -workspace ios/Orchestrator.xcworkspace -scheme Orchestrator -configuration Release \
 				-sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build \
 				ARCHS="$(uname -m)" CODE_SIGN_IDENTITY=- -quiet
 			built=ios/build/Build/Products/Release-iphonesimulator/Orchestrator.app
 		else
+			saved=$(mktemp -d)
+			trap "cd '$mobile' && cp -R '$saved/android' . && rm -rf '$saved'" EXIT
+			for file in android/app/src/main/AndroidManifest.xml android/app/build.gradle android/app/src/main/res/values/strings.xml android/app/google-services.json; do
+				if [ -f "$file" ]; then mkdir -p "$saved/$(dirname "$file")" && cp "$file" "$saved/$file"; fi
+			done
 			perl -0pi -e 's/(expo\.modules\.updates\.ENABLED"\s+android:value=")true/$1false/' android/app/src/main/AndroidManifest.xml
 			grep -q 'updates.ENABLED" android:value="false"' android/app/src/main/AndroidManifest.xml ||
 				{ echo "Could not turn updates off in the Android build" >&2; exit 1; }
@@ -140,7 +155,11 @@ source_tree() {
 	if [ ! -f "$tree/.ready" ]; then
 		rm -rf "$tree"
 		mkdir -p "$tree"
+		chmod 700 "$tree"
 		git -C "$root" archive "$sha" packages | tar -x -C "$tree"
+		for file in "$mobile"/google-services.json "$mobile"/.env*.local; do
+			if [ -f "$file" ]; then cp "$file" "$tree/packages/mobile/"; fi
+		done
 		if cmp -s "$tree/packages/mobile/package-lock.json" "$mobile/package-lock.json" &&
 			git -C "$root" diff --quiet "$sha" -- packages/mobile/patches &&
 			[ -z "$(git -C "$root" ls-files --others -- packages/mobile/patches)" ]; then
