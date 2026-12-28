@@ -4460,7 +4460,7 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 	}, [listId, selectedIndex, query]);
 	return (
 		<>
-			<div className="flex shrink-0 flex-col px-2 pb-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
+			<div className="flex shrink-0 flex-col px-2 pb-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5" data-sidebar-settings-nav="">
 				{state === "collapsed" ? (
 					<SidebarMenu>
 						<SidebarMenuItem>
