@@ -5663,6 +5663,8 @@
 	"usage.limits.openSettings": "Agent-Einstellungen öffnen",
 	"usage.limits.refreshFailed": "Limits konnten nicht aktualisiert werden",
 	"usage.limits.cursorUnavailable": "Cursor meldet Tariflimits nicht an andere Apps. Du findest sie unter <dashboard>cursor.com/dashboard</dashboard> oder mit /usage in der Cursor-CLI.",
+	"usage.quick.title": "Nutzung auf einen Blick",
+	"usage.quick.open": "Nutzung öffnen",
 	"usage.cloudLimits.title": "Cloud-Konten",
 	"usage.cloudLimits.stale": "Möglicherweise veraltet",
 	"usage.cloudLimits.noReading": "Noch kein Messwert. Er erscheint nach der nächsten Cloud-Sitzung dieses Kontos.",
