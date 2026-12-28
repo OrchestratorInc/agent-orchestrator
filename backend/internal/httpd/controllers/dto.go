@@ -701,6 +701,9 @@ type SessionView struct {
 	// may deliberately reuse its terminal handle; clients must still discard the
 	// old attachment when this value changes.
 	TerminalGeneration string `json:"terminalGeneration,omitempty"`
+	// StartedByUser is set when the user started the session themselves. On a
+	// subagent it marks a chat they opened in a tab beside its parent session.
+	StartedByUser bool `json:"startedByUser,omitempty"`
 	// PreviewURL is the browser preview target the desktop app opens for this
 	// session, set via POST /sessions/{sessionId}/preview. Empty (omitted) when
 	// no preview has been requested. Pulled from the json:"-" domain Metadata.
@@ -911,7 +914,9 @@ type SpawnSessionRequest struct {
 	Mode domain.SessionMode `json:"mode,omitempty" enum:"chat,tui"`
 	// ApprovalMode overrides the project/default policy for this spawn.
 	ApprovalMode domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
-	Prompt       string                `json:"prompt,omitempty" maxLength:"102400"`
+	// Prompt is the opening message. A subagent started without one, from outside
+	// any session, is a chat the user opens in a tab beside its parent session.
+	Prompt string `json:"prompt,omitempty" maxLength:"102400"`
 	// Model is an optional agent model override scoped to this single spawn. Empty
 	// keeps the resolved project/role default. The daemon validates that the
 	// selected harness can honor the model before launching.
@@ -4111,6 +4116,7 @@ type MobileStatusResponse struct {
 	SecurePairing            SecurePairingStatus `json:"securePairing"`
 	KeepAwake                KeepAwakeStatus     `json:"keepAwake"`
 	RequireDeviceCredentials bool                `json:"requireDeviceCredentials"`
+	ViewOnly                 bool                `json:"viewOnly"`
 	PasswordLastUsedAt       *time.Time          `json:"passwordLastUsedAt,omitempty"`
 }
 
@@ -4137,6 +4143,11 @@ type PairDeviceResponse struct {
 
 // SetRequireDeviceCredentialsRequest turns the pairing password off or on.
 type SetRequireDeviceCredentialsRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+// SetViewOnlyRequest gives the account's devices view only or full access.
+type SetViewOnlyRequest struct {
 	Enabled bool `json:"enabled"`
 }
 

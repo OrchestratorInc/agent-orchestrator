@@ -10,6 +10,8 @@ export type WrappedSession = {
 	pk: 0 | 1;
 	art: number;
 	w: 0;
+	/** The person started it themselves, rather than an orchestrator or a schedule. */
+	u?: 0 | 1;
 };
 
 export type WrappedStats = {
@@ -28,6 +30,8 @@ export type WrappedStats = {
 	commands: number;
 	prs: number;
 	prs_merged: number;
+	/** False when the person's login is unknown, so the counts cover every linked pull request. */
+	prs_mine?: boolean;
 	additions: number;
 	artifacts: number;
 	models: { id: string; tokens: number; cost: number; sessions: number }[];
@@ -35,5 +39,9 @@ export type WrappedStats = {
 	cached_share: number;
 	cost_usd: number;
 	asked_you: number;
+	/** Agent hours over the time questions were counted. */
+	asked_hours?: number;
+	/** The day question counting began, when that is after the first session. */
+	asked_since?: string | null;
 	per_session: WrappedSession[];
 };

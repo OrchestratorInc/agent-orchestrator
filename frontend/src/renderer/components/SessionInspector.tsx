@@ -250,6 +250,7 @@ export const SessionInspector = memo(function SessionInspector({
 	hostId: hostIdProp,
 	onOpenReviewerTerminal,
 	browserPoppedOut = false,
+	filesMaximized = false,
 	browserAnnotationQueue,
 	isInspectorVisible: isInspectorVisibleProp,
 	onToggleBrowserPopOut,
@@ -293,6 +294,8 @@ export const SessionInspector = memo(function SessionInspector({
 	hostId?: string;
 	onOpenReviewerTerminal?: OpenReviewerTerminal;
 	browserPoppedOut?: boolean;
+	/** The maximized Files view covers the panels docked beside the chat. */
+	filesMaximized?: boolean;
 	browserAnnotationQueue?: BrowserAnnotationQueueModel;
 	/** Overrides InspectorPanelVisibleContext. */
 	isInspectorVisible?: boolean;
@@ -1395,7 +1398,7 @@ export const SessionInspector = memo(function SessionInspector({
 				const host = dockHosts.get(docked);
 				if (!host || !isDockableView(docked)) return null;
 				return createPortal(
-					<InspectorPanelVisibleContext.Provider value={prTabState.active === panelTabId(docked)}>
+					<InspectorPanelVisibleContext.Provider value={prTabState.active === panelTabId(docked) && !filesMaximized}>
 						<div
 							className={cn(
 								"min-h-0 flex-1",

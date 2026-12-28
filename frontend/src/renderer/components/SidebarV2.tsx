@@ -65,7 +65,7 @@ import { useLatestCallback } from "../hooks/useStable";
 import { useCloudLocalAuth } from "../hooks/useCloudLocalAuth";
 import { useLocalSignInDialogStore } from "../stores/local-signin-dialog-store";
 import { useShellMaybe } from "../lib/shell-context";
-import { offlineReason } from "../lib/remote-host-offline";
+import { hostConnectionState, hostStatusText, isHostPending, offlineReason } from "../lib/remote-host-offline";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
 import { setSessionPreviewDragSuppressed, useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
@@ -117,7 +117,7 @@ import { ProjectIcon } from "./ProjectIcon";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { OrchestratorIcon } from "./icons";
 import { Badge } from "./ui/badge";
-import { hostReconnecting, useHostRetry } from "./HostOfflineStatus";
+import { useHostRetry } from "./HostOfflineStatus";
 import { cn } from "../lib/utils";
 import { sessionPRLine } from "../lib/session-pr-line";
 import { isSessionTitleNaming, sessionBranchPresentation } from "../lib/session-branch";
@@ -2128,9 +2128,10 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, consumeDragCl
 	const retry = useHostRetry(host);
 	const label = fold ? fold.label : place.kind === "local" ? t("remote.thisComputer") : place.kind === "cloud" ? t("shell.cloudProjectBadge") : (place.label ?? "");
 	const remote = !fold && place.kind === "host";
-	const away = remote && (host?.status !== "connected" || host.missedCheck === true);
-	const attempting = away && (retry.retrying || host?.status === "connecting" || host?.missedCheck === true || (!host && !listSettled));
-	const reconnecting = away && (retry.retrying || hostReconnecting(host, listSettled));
+	const away = remote && (host?.status !== "connected" || host.missedCheck !== undefined);
+	const attempting = away && (retry.retrying || host?.status === "connecting" || host?.missedCheck !== undefined || (!host && !listSettled));
+	const state = hostConnectionState(host, listSettled);
+	const pending = isHostPending(state);
 	const placeCollapsed = useSidebarViewStore((state) => labelled && !fold && state.collapsedPlaces.includes(place.key));
 	const collapsed = fold ? !fold.open : placeCollapsed;
 	const setPlaceCollapsed = useSidebarViewStore((state) => state.setPlaceCollapsed);
@@ -2191,14 +2192,14 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, consumeDragCl
 	];
 	const status = (
 		<>
-			{attempting ? <span className="shrink-0 text-muted-foreground" role="status">{t("remote.reconnectingUnnamed")}</span> : null}
+			{attempting ? <span className="shrink-0 text-muted-foreground" role="status">{hostStatusText(pending ? state : "connecting", "", t)}</span> : null}
 			{away && !attempting ? (
 				<>
 					<Tooltip>
 						<TooltipTrigger asChild>
-							<span className={cn("inline-flex shrink-0 items-center gap-1", reconnecting ? "text-muted-foreground" : "text-warning")} role="status" tabIndex={0}>
-								{reconnecting ? null : <WifiOff aria-hidden="true" className="size-icon-xs" />}
-								{reconnecting ? t("remote.reconnectingUnnamed") : t("remote.offline")}
+							<span className={cn("inline-flex shrink-0 items-center gap-1", pending ? "text-muted-foreground" : "text-warning")} role="status" tabIndex={0}>
+								{pending ? null : <WifiOff aria-hidden="true" className="size-icon-xs" />}
+								{hostStatusText(state, "", t)}
 							</span>
 						</TooltipTrigger>
 						<TooltipContent className="max-w-72">{offlineReason(host, t)}</TooltipContent>
@@ -2735,7 +2736,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									<SessionStatusDot indicator={indicator} session={orchestrator} />
 								) : unreadCount > 0 ? (
 									<span
-										className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium leading-none tabular-nums text-primary-foreground"
+										className={cn(
+											"inline-flex h-3 min-w-3 shrink-0 items-center justify-center rounded-full bg-primary px-0.5 text-glyph font-medium leading-none tabular-nums text-primary-foreground",
+											detailed && "mb-0.5 mt-auto",
+										)}
 										data-unread-count=""
 									>
 										{unreadBadgeText}
@@ -2914,7 +2918,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 						{folder.collapsed ? null : entries.map(renderRow)}
 					</ProjectFolder>
 				)) : null}
-				{folderScope ? <FolderDraftRow folders={folders} projectRef={projectRef} scope={folderScope} /> : null}
+				{folderScope ? <FolderDraftRow detailed={detailed} folders={folders} projectRef={projectRef} scope={folderScope} /> : null}
 				{arranged.rest.map(renderRow)}
 			</FlatSessionList>
 		</div>
@@ -3571,7 +3575,7 @@ function SessionListView({
 						{folder.collapsed ? null : filed.map((entry) => renderRow(entry, true))}
 					</ProjectFolder>
 				))}
-				<FolderDraftRow flat folders={folders} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} />
+				<FolderDraftRow detailed={detailed} flat folders={folders} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} />
 				{arranged.rest.map((entry) => renderRow(entry))}
 			</FlatSessionList>
 		</div>
@@ -4943,7 +4947,7 @@ function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<typeof us
 	}, [listId, selectedIndex, query]);
 	return (
 		<>
-			<div className="flex shrink-0 flex-col px-2 pb-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
+			<div className="flex shrink-0 flex-col px-2 pb-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5" data-sidebar-settings-nav="">
 				{state === "collapsed" ? (
 					<SidebarMenu>
 						<SidebarMenuItem>
