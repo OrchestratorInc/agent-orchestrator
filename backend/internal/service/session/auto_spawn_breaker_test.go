@@ -430,8 +430,13 @@ func TestAutoSpawnCooldownAdmitsOnlyOneProbeAndRepauses(t *testing.T) {
 		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
 	}
 	now = now.Add(30 * time.Minute)
+	fc.spawnErr = &domain.WorkerLimitError{Limit: 2}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) != "WORKER_LIMIT_REACHED" {
+		t.Fatalf("probe at capacity = %v", err)
+	}
+	fc.spawnErr = sessionmanager.ErrUnsupportedModel
 	_, _, _, err := svc.Spawn(t.Context(), intakeStart)
-	if spawnCode(err) != "UNSUPPORTED_MODEL" || *attempts != 4 {
+	if spawnCode(err) != "UNSUPPORTED_MODEL" || *attempts != 5 {
 		t.Fatalf("probe = %v after %d attempts", err, *attempts)
 	}
 	for i := 0; i < 5; i++ {

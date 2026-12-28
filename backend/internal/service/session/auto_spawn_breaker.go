@@ -110,10 +110,11 @@ func (b *autoSpawnBreaker) current(key autoSpawnKey, settings string) *autoSpawn
 
 // autoSpawnAttempt pins admission identity through synchronous and async outcomes.
 type autoSpawnAttempt struct {
-	key       autoSpawnKey
-	state     *autoSpawnStreak
-	automatic bool
-	settled   bool // guarded by the breaker mutex
+	key        autoSpawnKey
+	state      *autoSpawnStreak
+	automatic  bool
+	priorPause time.Time
+	settled    bool // guarded by the breaker mutex
 	// clears holds, for a manual attempt, the streaks of its launch
 	// configuration under its admitted settings. Its success ends only those,
 	// and only if they were not replaced since.
@@ -152,14 +153,15 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 		streak = &autoSpawnStreak{settings: settings}
 		b.streaks[key] = streak
 	}
-	if !streak.pausedAt.IsZero() {
+	priorPause := streak.pausedAt
+	if !priorPause.IsZero() {
 		if streak.probing || now.Before(streak.pausedAt.Add(autoSpawnCooldown)) {
 			pause := streak.pause(key)
 			return nil, &pause
 		}
 		streak.probing, streak.pausedAt = true, now
 	}
-	return &autoSpawnAttempt{key: key, state: streak, automatic: true}, nil
+	return &autoSpawnAttempt{key: key, state: streak, automatic: true, priorPause: priorPause}, nil
 }
 
 // finish ignores duplicate outcomes and outcomes from a replaced generation.
@@ -189,6 +191,14 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	}
 	streak := b.streaks[attempt.key]
 	if streak != attempt.state {
+		return false
+	}
+	if code == "WORKER_LIMIT_REACHED" {
+		if !attempt.priorPause.IsZero() {
+			streak.probing, streak.pausedAt = false, attempt.priorPause
+		} else if streak.count == 0 {
+			delete(b.streaks, attempt.key)
+		}
 		return false
 	}
 	// An agent's spawn can fail for its own task (a branch that exists, a
@@ -323,7 +333,7 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	if code == "AUTO_SPAWN_PAUSED" {
 		return
 	}
-	if code == "WORKER_LIMIT_REACHED" || code == "SPAWN_CANCELLED" || errors.Is(err, context.Canceled) {
+	if code == "SPAWN_CANCELLED" || errors.Is(err, context.Canceled) {
 		s.autoSpawns.finish(attempt, "", "", s.now())
 		return
 	}
