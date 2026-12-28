@@ -37,7 +37,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if m.chat == nil {
 		return fail(errors.Errorf("%w: chat mode is not available in this build", ports.ErrChatUnsupported))
 	}
-	tabChat := opensTabChat(ctx, cfg)
+	tabChat := cfg.OpensTabChat() && caller.From(ctx) == ""
 	if strings.TrimSpace(cfg.Prompt) == "" && !tabChat {
 		return fail(errors.Errorf("%w: it needs a task", ErrSubagentInvalid))
 	}
@@ -201,12 +201,6 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		}
 	})
 	return rec, len(cfg.Prompt), len(systemPrompt), nil
-}
-
-// opensTabChat reports a subagent start with no task from outside any session: a chat the user opens to type in.
-func opensTabChat(ctx context.Context, cfg ports.SpawnConfig) bool {
-	return cfg.Kind == domain.KindSubagent && strings.TrimSpace(cfg.Prompt) == "" && len(cfg.Attachments) == 0 &&
-		cfg.SenderSessionID == "" && caller.From(ctx) == "" && !cfg.IsolateSubagent && !cfg.AwaitSubagent
 }
 
 func (m *Manager) registerAsyncChatStart(id domain.SessionID, cancel context.CancelFunc) (done func(), ok bool) {
