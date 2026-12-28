@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type FakeHost = { mode?: "v1" | "v2"; patches: string[]; fail?: boolean; hang?: boolean; hold?: Promise<void> };
+type FakeHost = { mode?: "v1" | "v2"; patches: string[]; fail?: boolean; hang?: boolean; hold?: Promise<void>; holdRead?: Promise<void> };
 const { state } = vi.hoisted(() => ({
 	state: { mode: undefined as "v1" | "v2" | undefined, connected: [] as string[], hosts: {} as Record<string, FakeHost> },
 }));
@@ -14,8 +14,13 @@ vi.mock("./useWorkspaceQuery", () => ({ workspaceQueryKeyForHost: (hostId: strin
 vi.mock("../lib/host-clients", () => ({
 	clientForHost: (hostId: string) => {
 		const host = state.hosts[hostId];
+		const read = async () => {
+			const answer = { data: { orchestratorMode: host.mode } };
+			await host.holdRead;
+			return answer;
+		};
 		return {
-			GET: async (_path: string, { signal }: { signal: AbortSignal }) => host.hang ? new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))) : (host.fail ? { error: new Error("down") } : { data: { orchestratorMode: host.mode } }),
+			GET: async (_path: string, { signal }: { signal: AbortSignal }) => host.hang ? new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))) : (host.fail ? { error: new Error("down") } : read()),
 			PATCH: async (_path: string, { body }: { body: { mode: "v1" | "v2" } }) => {
 				host.patches.push(body.mode);
 				await host.hold;
@@ -27,6 +32,7 @@ vi.mock("../lib/host-clients", () => ({
 }));
 
 import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
+import { sendOrchestratorMode } from "../lib/orchestrator-mode-hosts";
 import { useOrchestratorModeHostSync } from "./useOrchestratorModeHostSync";
 
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>;
@@ -141,6 +147,30 @@ describe("useOrchestratorModeHostSync", () => {
 		release();
 		await waitFor(() => expect(state.hosts.a.patches).toEqual(["v2", "v1"]));
 		await waitFor(() => expect(state.hosts.a.mode).toBe("v1"));
+	});
+
+	it("ends on V1 when it is chosen while a new orchestrator's switch to V2 saves, whichever answer comes last", async () => {
+		state.connected = ["a"];
+		state.mode = "v2";
+		window.localStorage.setItem("ao.orchestratorMode.hosts", JSON.stringify({ a: "v2" }));
+		const { rerender } = start();
+		let save = () => {};
+		let answerRead = () => {};
+		state.hosts.a.hold = new Promise((resolve) => { save = resolve; });
+		const startup = sendOrchestratorMode("a", "v2");
+		await waitFor(() => expect(state.hosts.a.patches).toEqual(["v2"]));
+		state.hosts.a.hold = undefined;
+		state.hosts.a.holdRead = new Promise((resolve) => { answerRead = resolve; });
+		state.mode = "v1";
+		rerender();
+		await act(async () => {
+			save();
+			await startup;
+		});
+		await act(async () => answerRead());
+		await waitFor(() => expect(state.hosts.a.patches).toEqual(["v2", "v1"]));
+		await waitFor(() => expect(state.hosts.a.mode).toBe("v1"));
+		await waitFor(() => expect(JSON.parse(window.localStorage.getItem("ao.orchestratorMode.hosts")!).a).toBe("v1"));
 	});
 
 	it("tries a machine that failed again", async () => {

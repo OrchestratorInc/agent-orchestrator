@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudMeQueryKey } from "../lib/cloud-offering";
+import { settingsQueryKey } from "./useSettings";
 import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useEnsureChatOrchestrator } from "./useProjectBot";
 
 const { postMock, getMock, deleteMock, hostPost, hostGet, hostPatch } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn(), hostGet: vi.fn(), hostPatch: vi.fn() }));
@@ -16,7 +17,7 @@ vi.mock("../lib/api-client", () => ({
 
 vi.mock("../lib/host-clients", () => ({
 	clientForHost: () => ({ POST: hostPost, GET: hostGet, PATCH: hostPatch }),
-	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost } : { POST: postMock, GET: getMock, DELETE: deleteMock }),
+	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost, GET: hostGet } : { POST: postMock, GET: getMock, DELETE: deleteMock }),
 }));
 
 const cloud = vi.hoisted(() => ({
@@ -152,6 +153,32 @@ describe("useEnsureChatOrchestrator on a self-hosted machine", () => {
 		expect(startedIn).toEqual([]);
 		await act(() => result.current.refetch());
 		expect(startedIn).toEqual(["v2"]);
+	});
+
+	it("asks the machine itself, and keeps its mode when an orchestrator this window's list lacks already runs there", async () => {
+		const sessions = vi.fn().mockResolvedValueOnce({ error: { message: "database is locked" } }).mockResolvedValue({ data: { sessions: [{ id: "nova-1", kind: "orchestrator" }] } });
+		hostGet.mockImplementation(async (path: string, options: object) => path === "/api/v1/sessions" ? sessions(options) : { data: { orchestratorMode: hostMode } });
+		const { result } = open();
+		await waitFor(() => expect(result.current.error).toEqual({ message: "database is locked" }));
+		expect(startedIn).toEqual([]);
+		await act(() => result.current.refetch());
+		expect(sessions).toHaveBeenLastCalledWith(expect.objectContaining({ params: { query: { project: "nova", orchestratorOnly: true, active: true } } }));
+		expect(hostPatch).not.toHaveBeenCalled();
+		expect(startedIn).toEqual(["v1"]);
+	});
+
+	it("does not switch the machine once this computer went to V1 during the check", async () => {
+		const queryClient = new QueryClient();
+		let answer = (_: object) => {};
+		hostGet.mockImplementation((path: string) => path === "/api/v1/sessions" ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve({ data: { orchestratorMode: hostMode } }));
+		const { result } = renderHook(() => useEnsureChatOrchestrator("nova", { hostId: "box" }, true, true), {
+			wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children),
+		});
+		await waitFor(() => expect(hostGet).toHaveBeenCalledTimes(2));
+		queryClient.setQueryData(settingsQueryKey, { orchestratorMode: "v1" });
+		answer({ data: { sessions: [] } });
+		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+		expect(hostPatch).not.toHaveBeenCalled();
 	});
 });
 

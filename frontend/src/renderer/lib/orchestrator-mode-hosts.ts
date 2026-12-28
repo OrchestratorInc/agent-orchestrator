@@ -52,12 +52,28 @@ export function hostNeedsOrchestratorMode(hostId: HostId, mode: HostOrchestrator
 	return (readSent()[hostId] ?? "v1") !== mode;
 }
 
+/** The last send to each host. The next waits for it, so the answers and the record end on the later choice. */
+const sends = new Map<HostId, Promise<unknown>>();
+
 /**
  * Puts a connected host in this desktop's mode. Resolves to whether the host
  * was changed; a host whose daemon predates V2 is left to be asked again once
- * it is updated.
+ * it is updated. `stillWanted` is asked last, just before a host in the other
+ * mode is changed.
  */
-export async function sendOrchestratorMode(hostId: HostId, mode: HostOrchestratorMode): Promise<boolean> {
+export function sendOrchestratorMode(hostId: HostId, mode: HostOrchestratorMode, stillWanted?: (signal: AbortSignal) => Promise<boolean>): Promise<boolean> {
+	const previous = sends.get(hostId);
+	const send = () => applyOrchestratorMode(hostId, mode, stillWanted);
+	const sent = previous ? previous.then(send, send) : send();
+	sends.set(hostId, sent);
+	const settled = () => {
+		if (sends.get(hostId) === sent) sends.delete(hostId);
+	};
+	void sent.then(settled, settled);
+	return sent;
+}
+
+async function applyOrchestratorMode(hostId: HostId, mode: HostOrchestratorMode, stillWanted?: (signal: AbortSignal) => Promise<boolean>): Promise<boolean> {
 	const client = clientForHost(hostId);
 	const { data, error } = await client.GET("/api/v1/settings", { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 	if (error) throw error;
@@ -66,6 +82,7 @@ export async function sendOrchestratorMode(hostId: HostId, mode: HostOrchestrato
 		writeSent(hostId, mode);
 		return false;
 	}
+	if (stillWanted && !(await stillWanted(AbortSignal.timeout(REQUEST_TIMEOUT_MS)))) return false;
 	writeSent(hostId, UNCONFIRMED);
 	const { error: saveError } = await client.PATCH("/api/v1/settings/orchestrator-mode", { body: { mode }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 	if (saveError) throw saveError;

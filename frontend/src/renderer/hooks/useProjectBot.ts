@@ -14,6 +14,7 @@ import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useSwitchOpenedCloudProjectToV2 } from "./useCloudOrchestratorMode";
+import { type Settings, settingsQueryKey } from "./useSettings";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 export type OrchestratorIdentityView = components["schemas"]["OrchestratorIdentityView"];
@@ -143,6 +144,13 @@ function ensureChatRetryDelay(attempt: number, error: unknown): number {
 	return error instanceof CloudCpError && error.retryAfterMs ? Math.max(backoff, error.retryAfterMs) : backoff;
 }
 
+/** Read from the host itself: this window's list may predate one another computer started. */
+async function hostRunsOrchestrator(hostId: string, projectId: string, signal: AbortSignal): Promise<boolean> {
+	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions", { params: { query: { project: projectId, orchestratorOnly: true, active: true } }, signal });
+	if (error) throw error;
+	return (data.sessions ?? []).some((session) => session.provisionState !== "failed");
+}
+
 /**
  * Brings the project's orchestrator to Chat and keeps asking while a switch
  * runs or the orchestrator is busy. The daemon (or the control plane) does
@@ -150,7 +158,7 @@ function ensureChatRetryDelay(attempt: number, error: unknown): number {
  * that names no orchestrator agent starts one on the agent cloud
  * orchestrators prefer. With switchToV2 the project, or the self-hosted
  * machine it is on, is put in V2 first: an orchestrator that starts in V1
- * never says hello.
+ * never says hello. A machine where one already runs keeps its mode.
  */
 export function useEnsureChatOrchestrator(projectId: string, target: OrchestratorTarget = {}, enabled = true, switchToV2 = false) {
 	const queryClient = useQueryClient();
@@ -189,7 +197,10 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 			}
 			const opened = `${orchestratorTargetKey(target)}/${projectId}`;
 			if (switchToV2 && target.hostId && switched.current !== opened) {
-				if (await sendOrchestratorMode(target.hostId, "v2")) void queryClient.invalidateQueries({ queryKey: ["settings", target.hostId] });
+				const { hostId } = target;
+				const stillWanted = async (signal: AbortSignal) =>
+					!(await hostRunsOrchestrator(hostId, projectId, signal)) && queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode !== "v1";
+				if (await sendOrchestratorMode(hostId, "v2", stillWanted)) void queryClient.invalidateQueries({ queryKey: ["settings", target.hostId] });
 				switched.current = opened;
 			}
 			const { data, error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
