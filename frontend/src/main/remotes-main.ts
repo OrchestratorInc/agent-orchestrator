@@ -207,12 +207,12 @@ export function registerRemotesIpc(
 	const commits = inOrder();
 	const localTarget = inOrder();
 	const hostTails = new Map<string, Promise<void>>();
-	const orderedForHosts = <T>(urls: string[], operation: () => Promise<T>): Promise<T> => {
-		const keys = [...new Set(urls)];
-		const result = Promise.all(keys.map((url) => hostTails.get(url))).then(() => commits.after(operation));
+	const orderedForHosts = <T>(names: string[], operation: () => Promise<T>): Promise<T> => {
+		const keys = [...new Set(names)];
+		const result = Promise.all(keys.map((key) => hostTails.get(key))).then(() => commits.after(operation));
 		const tail = settled(result);
-		for (const url of keys) hostTails.set(url, tail);
-		void tail.then(() => { for (const url of keys) if (hostTails.get(url) === tail) hostTails.delete(url); });
+		for (const key of keys) hostTails.set(key, tail);
+		void tail.then(() => { for (const key of keys) if (hostTails.get(key) === tail) hostTails.delete(key); });
 		return result;
 	};
 	const accountID = async () => {
@@ -590,6 +590,8 @@ export function registerRemotesIpc(
 		await accountHosts("DELETE", path, { account });
 		return false;
 	};
+	// One at a time per host, so taking an older listing off cannot remove a newer one.
+	const publishInOrder = <T>(account: string, hostId: string, operation: () => Promise<T>) => orderedForHosts([`${account}\n${hostId}`], operation);
 	const importAccountHost = async (account: string, host: AccountHost) => {
 		if (!host.hostId || !ACCOUNT_TOKEN.test(host.token ?? "")) throw new ExpectedIpcError("Invalid account host credential.");
 		const local = (await readRemotes(file)).find((entry) => entry.hostId === host.hostId);
@@ -634,14 +636,17 @@ export function registerRemotesIpc(
 		const account = await accountID();
 		const entry = (await owned()).find((saved) => saved.url === url);
 		if (!entry?.hostId) throw new ExpectedIpcError("Host does not belong to this account.");
-		const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
-		const listed = hosts.find((host) => host.hostId === entry.hostId);
-		if (!listed) return false;
-		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during host sync.");
+		const { hostId } = entry;
 		const label = fitHostLabel(name);
-		// A changed token would make AO Cloud replace the machine's tunnel.
-		const published = await publishHost({ url, hostId: listed.hostId, account, earlierRemovals }, { label, url: listed.url, token: listed.token }, accountDirectoryTimeoutMs);
-		if (!published) return true;
+		const outcome = await publishInOrder(account, hostId, async () => {
+			const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
+			if (await accountID() !== account) throw new ExpectedIpcError("Account changed during host sync.");
+			const listed = hosts.find((host) => host.hostId === hostId);
+			if (!listed) return "unlisted";
+			// A changed token would make AO Cloud replace the machine's tunnel.
+			return await publishHost({ url, hostId, account, earlierRemovals }, { label, url: listed.url, token: listed.token }, accountDirectoryTimeoutMs) ? "published" : "removed";
+		});
+		if (outcome !== "published") return outcome === "removed";
 		const renamed = await commits.run(async () => {
 			if (await accountID() !== account) return false;
 			appliedSync = ++startedSyncs;
@@ -685,7 +690,9 @@ export function registerRemotesIpc(
 		if (await accountID() !== issued.account) throw new ExpectedIpcError("Account changed during remote connection.");
 		// No time limit: AO Cloud may first make the machine's tunnel, which can
 		// take more than a minute.
-		if (!await publishHost({ url, hostId: issued.hostId, account: issued.account, earlierRemovals }, issued.registration)) throw hostRemoved();
+		const published = await publishInOrder(issued.account, issued.hostId, () =>
+			publishHost({ url, hostId: issued.hostId, account: issued.account, earlierRemovals }, issued.registration));
+		if (!published) throw hostRemoved();
 	});
 	ipcMain.handle("remotes:setLend", (_event, hostId: string, kind: LendKind, on: boolean) => commits.run(() => setLend(hostId, kind, on === true)));
 	ipcMain.handle("remotes:startMove", async (_event, hostId: string, sessionId: string, input: { projectId?: unknown; transferId?: unknown; stopTurn?: unknown; afterTurn?: unknown }) => {

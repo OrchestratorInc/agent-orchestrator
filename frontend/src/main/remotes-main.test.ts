@@ -845,6 +845,44 @@ describe("registerRemotesIpc", () => {
 		}
 	});
 
+	it("keeps a host paired and linked again while an older removal is still being taken off the account", async () => {
+		const token = "b".repeat(64);
+		const server = createServer((_req, res) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ hostId: "h_workbox", token })); });
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		try {
+			const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+			const file = await tempFile();
+			await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_workbox", label: "workbox", url, password: "old", accountUserId: TEST_ACCOUNT }] }));
+			let listed = false;
+			const waiting: Record<string, () => void> = {};
+			const issued = vi.fn(async () => "h_workbox");
+			const ipc = fakeIpc();
+			registerRemotes(ipc.ipcMain, {
+				file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn, identity: issued, probe: async () => "online",
+				cloudRequest: async (method) => {
+					if (method !== "GET" && !waiting[method]) await new Promise<void>((resolve) => { waiting[method] = resolve; });
+					if (method !== "GET") listed = method === "PUT";
+					return { status: 200, body: method === "GET" ? '{"hosts":[]}' : "" };
+				},
+			});
+			const older = ipc.invoke("remotes:linkAccountHost", url).catch(() => undefined);
+			await vi.waitFor(() => expect(waiting.PUT).toBeDefined());
+			await ipc.invoke("remotes:remove", url);
+			waiting.PUT();
+			await vi.waitFor(() => expect(waiting.DELETE).toBeDefined());
+			await ipc.invoke("remotes:add", { label: "workbox", url, password: "new" });
+			issued.mockClear();
+			const newer = ipc.invoke("remotes:linkAccountHost", url);
+			await vi.waitFor(() => expect(issued).toHaveBeenCalled());
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			waiting.DELETE();
+			await Promise.all([older, newer]);
+			expect(listed).toBe(true);
+		} finally {
+			server.close();
+		}
+	});
+
 	it("keeps a host on the account when another host at its old address is removed during a rename", async () => {
 		const file = await tempFile();
 		const url = "https://old.example";
