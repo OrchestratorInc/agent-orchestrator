@@ -3,6 +3,7 @@ package kimi
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -171,6 +172,8 @@ func ImportedRuntimeEnv(ctx context.Context, home, dataDir, id, workspace, model
 	}
 	key := provider.APIKey
 	if provider.APIKeyEnv != "" {
+		env = maps.Clone(env)
+		dropSavedKimiAPIKey(env)
 		if value, present := env[provider.APIKeyEnv]; present {
 			key = value
 		} else {

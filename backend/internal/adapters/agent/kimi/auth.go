@@ -63,7 +63,11 @@ const kimiSavedKeyModel = "kimi-k3"
 // provider, and a model the user set through the environment, stay in charge.
 func useSavedKimiAPIKey(env map[string]string) {
 	for _, name := range []string{"KIMI_MODEL_NAME", "KIMI_MODEL_API_KEY"} {
-		if strings.TrimSpace(env[name]) != "" || strings.TrimSpace(os.Getenv(name)) != "" {
+		value, launched := env[name]
+		if !launched {
+			value = os.Getenv(name)
+		}
+		if strings.TrimSpace(value) != "" {
 			return
 		}
 	}

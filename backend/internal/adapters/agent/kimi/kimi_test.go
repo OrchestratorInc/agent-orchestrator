@@ -1348,7 +1348,7 @@ func TestAugmentRuntimeEnvUsesSavedAPIKey(t *testing.T) {
 		name               string
 		env                map[string]string
 		legacy, user, ao   string
-		token              string
+		token, daemonModel string
 		wantKey, wantModel string
 	}{
 		{name: "Kimi key", env: kimiKey, wantKey: "saved", wantModel: "kimi-k3"},
@@ -1365,13 +1365,15 @@ func TestAugmentRuntimeEnvUsesSavedAPIKey(t *testing.T) {
 		{name: "provider with a key and a signed-out account", env: kimiKey, ao: strings.Replace(account, `api_key = ""`, `api_key = "own-key"`, 1)},
 		{name: "key for a service only", env: kimiKey, user: "[services.moonshot_search]\napi_key = \"own-key\"\n", wantKey: "saved", wantModel: "kimi-k3"},
 		{name: "unreadable config", env: kimiKey, ao: "[providers"},
+		{name: "model set for the app", env: kimiKey, daemonModel: "other"},
+		{name: "app's model emptied by the project", env: map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_NAME": ""}, daemonModel: "other", wantKey: "saved", wantModel: "kimi-k3"},
 		{name: "project's own values", env: map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_NAME": "mine", "KIMI_MODEL_API_KEY": "own"}, wantKey: "own", wantModel: "mine"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			legacyHome, userHome, dataDir := t.TempDir(), t.TempDir(), t.TempDir()
 			t.Setenv("KIMI_SHARE_DIR", legacyHome)
 			t.Setenv(kimiCodeHomeEnv, userHome)
-			t.Setenv("KIMI_MODEL_NAME", "")
+			t.Setenv("KIMI_MODEL_NAME", tc.daemonModel)
 			t.Setenv("KIMI_MODEL_API_KEY", "")
 			for path, data := range map[string]string{
 				filepath.Join(legacyHome, "config.toml"):                 tc.legacy,
