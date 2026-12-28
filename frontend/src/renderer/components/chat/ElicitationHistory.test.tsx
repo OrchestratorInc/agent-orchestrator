@@ -146,8 +146,10 @@ describe("ElicitationHistory", () => {
 			inputResponse: { action: "accept" },
 		})} /></BubbleReplies.Provider>);
 		expect(screen.getByText("Connect the account")).toBeVisible();
-		// The address reads as its site's chip, as a bare link does in a reply.
-		expect(screen.getByRole("link", { name: "example.com" })).toHaveAttribute("href", "https://example.com/connect");
+		// The chip shows the site; the whole address, which a server chose, is its name and tooltip.
+		const link = screen.getByRole("link", { name: "https://example.com/connect" });
+		expect(link).toHaveTextContent(/^example\.com$/);
+		expect(link).toHaveAttribute("title", "https://example.com/connect");
 		expect(screen.queryByText("Answer unavailable")).not.toBeInTheDocument();
 	});
 

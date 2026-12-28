@@ -97,7 +97,7 @@ describe("MCP tool call", () => {
 		const { container } = render(
 			<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "Fetch", detail: { providerToolName: "WebFetch", toolKind: "fetch", input: { url: "https://docs.anthropic.com/en/api" } } })} />,
 		);
-		const chip = container.querySelector("[data-step-site-chip]");
+		const chip = container.querySelector('[data-step-chip="site"]');
 		expect(chip).toHaveTextContent("docs.anthropic.com");
 		// The row is the button: the chip is drawn inside it, not a second link.
 		expect(chip?.closest("a")).toBeNull();

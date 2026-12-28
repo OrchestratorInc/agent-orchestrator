@@ -27,7 +27,7 @@ import { stagedAttachmentParts } from "./messageAttachments";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { ChatFileIcon } from "./ChatFileIcon";
-import { ArtifactPathCode, ChatLinkHost, ChatMarkdown, ChatSessionLinkOpener, SessionLabelLink, useChatLinkWorkspaces, UserMarkdown } from "./ChatMarkdown";
+import { ArtifactPathCode, ChatLinkHost, ChatMarkdown, ChatSessionLinkOpener, MARKDOWN_LINK_CLASS, SessionLabelLink, useChatLinkWorkspaces, UserMarkdown } from "./ChatMarkdown";
 import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, USER_BODY_CLASS, withoutBotContext } from "./ChatTimelineItems";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { ConversationContentItems } from "./ConversationContentItems";
@@ -486,7 +486,7 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, time
 					<ChatFileIcon path={path} className="shrink-0" />
 					{/* A listed artifact links to its preview; one the session no longer lists stays a name. */}
 					<span className="min-w-0 truncate" title={path}>
-						<ArtifactPathCode text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>
+						<ArtifactPathCode text={artifactReference(path, update.sessionId)} className={MARKDOWN_LINK_CLASS}>{path.split("/").at(-1)}</ArtifactPathCode>
 					</span>
 				</p>
 			))}

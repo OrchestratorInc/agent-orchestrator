@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ComponentProps, type ReactElement } from "react";
+import { createContext, useContext, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Box, Folder } from "@/components/app-icons";
 import { isMarkdownFilePath } from "../../lib/markdown-frontmatter";
@@ -82,12 +82,7 @@ export function ComposerChipFace({ kind, value, label, text, provider }: { kind:
 					? <ComposerFeatureIcon id={feature} className="size-icon-sm shrink-0 self-center" />
 					: <Icon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />}
 			{text !== undefined && text !== label ? (
-				<>
-					<span aria-hidden="true" data-chip-label="" className="min-w-0 overflow-clip text-ellipsis select-none">{label}</span>
-					{/* The sent text lies over the whole chip, invisible like the PDF text layer:
-					    any selection that touches the chip takes all of it, whichever way it runs. */}
-					<span data-chip-text="" className="absolute inset-0 overflow-hidden whitespace-nowrap text-transparent select-all selection:bg-(--color-term-selection-light) selection:text-transparent">{text}</span>
-				</>
+				<ChipLabel label={label}>{text}</ChipLabel>
 			) : <span className="min-w-0 overflow-clip text-ellipsis">{label}</span>}
 		</>
 	);

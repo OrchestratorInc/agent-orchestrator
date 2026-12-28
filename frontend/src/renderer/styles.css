@@ -3262,7 +3262,7 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 
 /* A chip inside markdown set in small text (a plan's explanation, the question dock's
    notes) shrinks with it, so a link does not stand taller than its line. */
-.chat-md-small [data-chat-chip] {
+.chat-md-small :is([data-link-chip], [data-pr-chip]) {
 	height: 1.125rem;
 	gap: 0.1875rem;
 	padding-inline: 0.3125rem;
@@ -5520,13 +5520,13 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 		--bridge-interactive-active: color-mix(in oklch, var(--bot-bubble) 64%, black);
 	}
 
-	& :is([data-message-token], [data-image-chip], [data-mention-chip], [data-pr-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
+	& :is([data-message-token], [data-image-chip], [data-mention-chip], [data-pr-chip], [data-link-chip], [data-named-path], .bg-chat-file, code.text-markdown-code) {
 		background: color-mix(in oklch, var(--bot-bubble) 72%, black);
 		color: var(--color-chat-user-bubble-foreground);
 	}
 
 	& .group:hover > .bg-chat-file,
-	& a:is([data-pr-chip], [data-message-token]):hover,
+	& a:is([data-pr-chip], [data-link-chip], [data-message-token]):hover,
 	& [data-image-chip]:hover {
 		background: color-mix(in oklch, var(--bot-bubble) 64%, black);
 	}
@@ -5813,8 +5813,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 /* Skills, files, mentions and pull requests inside that bubble take its text colour, on a
    faint tint of it: the chips' page colours do not read on the bubble's fill. */
-:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip]),
-:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised :is([data-message-token], [data-mention-chip], [data-pr-chip]) {
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) :is([data-message-token], [data-mention-chip], [data-pr-chip], [data-link-chip]),
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised :is([data-message-token], [data-mention-chip], [data-pr-chip], [data-link-chip]) {
 	background: color-mix(in oklch, currentColor 10%, transparent);
 	color: inherit;
 }

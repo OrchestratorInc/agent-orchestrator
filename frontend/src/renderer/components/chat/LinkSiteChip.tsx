@@ -10,8 +10,8 @@ import { isHostLocalWebLink } from "../../lib/loopback";
 import { canLoadLinkFavicon, preloadLinkFavicon } from "../../lib/link-preload";
 import { useCachedLinkFavicons } from "../../hooks/useLinkPreview";
 import { LinkFavicon } from "../LinkPreviewCard";
-import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { AppLink } from "../AppLink";
+import { ChipLabel } from "./ComposerChip";
 import { GitHubMark, PULL_REQUEST_CHIP_CLASS } from "./PullRequestLink";
 
 /** Where a link points, as a chip or a list row names it: `anthropic.com`, `localhost:3000`. */
@@ -50,6 +50,7 @@ export const LINK_CHIP_CLASS = cn(PULL_REQUEST_CHIP_CLASS, "relative max-w-full"
  */
 export function LinkSiteChipContent({ url, untrusted, children }: { url: string; untrusted?: boolean; children?: ReactNode }) {
 	const issue = githubIssueLabel(url);
+	const label = issue ?? linkSiteLabel(url);
 	return (
 		<>
 			{issue ? <GitHubMark className="size-icon-sm shrink-0 self-center" /> : untrusted ? <LinkFavicon className="size-icon-sm shrink-0 self-center" /> : <LinkSiteIcon url={url} />}
@@ -72,7 +73,7 @@ export function LinkSiteIcon({ url, className }: { url: string; className?: stri
 			faviconDarkUrl={favicons?.faviconDarkUrl}
 			pending={cachedState === undefined && loadable}
 			// Centred on the chip's line, as a pull request's mark is (the chip lines up by baseline).
-			className={cn("size-3.5 shrink-0 self-center", className)}
+			className={cn("size-icon-sm shrink-0 self-center", className)}
 		/>
 	);
 }
@@ -93,7 +94,8 @@ export function SiteLinkChip({ href, children }: { href: string; children?: stri
 			title={href}
 			aria-label={children ? `${children} ${href}` : href}
 			data-chat-chip=""
-			className={cn(PULL_REQUEST_CHIP_CLASS, "max-w-full")}
+			data-link-chip=""
+			className={LINK_CHIP_CLASS}
 		>
 			{children ? (
 				<>

@@ -1,5 +1,5 @@
-import { render as rtlRender, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
 import { linkSiteLabel, SiteLinkChip } from "./LinkSiteChip";

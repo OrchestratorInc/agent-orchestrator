@@ -19,6 +19,8 @@ import { Input } from "../ui/input";
 import { ShortcutCaps } from "../ui/kbd";
 import { Pressable } from "../ui/pressable";
 import { SiteLinkChip } from "./LinkSiteChip";
+import { Textarea } from "../ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 export type InputAction = "accept" | "decline" | "cancel";
 type InputValue = string | number | boolean | string[];

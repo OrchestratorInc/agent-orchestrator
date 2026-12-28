@@ -162,8 +162,10 @@ import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
-import { LinkSiteChipContent } from "./LinkSiteChip";
-import { PULL_REQUEST_CHIP_CLASS } from "./PullRequestLink";
+import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { LINK_CHIP_CLASS, LinkSiteChipContent, LinkSiteIcon } from "./LinkSiteChip";
+import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
+import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
@@ -5372,7 +5374,8 @@ function ProviderErrorLink({ href }: { href: string }) {
 			}}
 			// A bare address reads as its site's chip, as it does in a reply; the whole
 			// address is its tooltip and name, so two pages on one site tell apart.
-			className={PULL_REQUEST_CHIP_CLASS}
+			data-link-chip=""
+			className={LINK_CHIP_CLASS}
 			title={href}
 			aria-label={href}
 		>
@@ -6751,34 +6754,137 @@ function FileLocationLabel({
 	);
 }
 
-/** A link chip's look, without the hover and focus of a link, for a step's fetched site. */
-const STEP_SITE_CHIP_CLASS = "inline-flex h-5 min-w-0 items-baseline gap-1 rounded bg-interactive-active px-1.5 text-control font-medium leading-5 whitespace-nowrap text-foreground outline-none";
-
-function webHost(url: string): string | undefined {
-	try {
-		return new URL(url).host;
-	} catch {
-		return undefined;
-	}
-}
-
 /**
  * What a command step acted on, after its verb: a file, a pattern, a PR number.
  * Styled like a file edit's name. A shortened target keeps the whole one in a tooltip.
  */
-function StepTarget({ text, title }: { text: string; title?: string }) {
-	// A fetched page names its site the way a link to it reads in a reply: the
-	// site's chip. The row is the button, so the chip is drawn, not a second link.
-	const site = title && isWebLink(title) && text === webHost(title);
-	const label = site ? (
-		<span data-chat-chip="" data-step-site-chip="" className={STEP_SITE_CHIP_CLASS} title="">
-			<LinkSiteChipContent url={title} />
+/**
+ * A file or folder a step names, as a small neutral chip with its Files-panel icon.
+ * It opens nothing, so it never takes the file tint that marks a chip you can
+ * click; its tooltip holds the whole path.
+ */
+const STEP_FILE_CHIP_CLASS =
+	"activity-row-target inline-flex min-w-0 max-w-[16rem] items-center gap-[5px] rounded bg-surface py-[2px] pr-[5px] pl-1 text-xs text-muted-foreground outline-none";
+
+const STEP_TARGET_CHIP_CLASS =
+	"activity-row-target inline-flex min-w-0 items-center gap-[5px] rounded bg-surface px-1.5 py-[2px] text-xs text-muted-foreground outline-none";
+
+/** Icons whose target is a short code/CLI/git token that reads best in monospace. */
+const MONO_TARGET_ICONS = new Set<StepIcon>(["search", "find", "git", "commit", "pr", "issue", "release", "run"]);
+
+type StepChip = { kind: "file" | "dir"; path: string; text: string };
+/** A step target drawn as chips, with the plain text (", ", " → ") between them. */
+type StepTargetPart = StepChip | string;
+
+function StepChipView({ chip, ...props }: ComponentPropsWithRef<"span"> & { chip: StepChip }) {
+	// A tooltip trigger hands its ref and handlers to this span.
+	return (
+		<span {...props} data-step-file-chip={chip.kind} className={STEP_FILE_CHIP_CLASS} title="">
+			{chip.kind === "dir" ? (
+				<WorkspaceEntryIcon kind="dir" name={fileBasename(chip.path)} className="size-icon-sm shrink-0" />
+			) : (
+				<ChatFileIcon path={chip.path} />
+			)}
+			<span className="min-w-0 truncate">{chip.text}</span>
 		</span>
-	) : (
-		<span className="min-w-0 truncate text-xs text-foreground/65 outline-none" title="">{text}</span>
 	);
-	// A short target that is shown whole needs no tooltip repeating it.
-	if ((!title || title === text) && text.length <= 48) return label;
+}
+
+function StepSiteChipView({ site, url, ...props }: ComponentPropsWithRef<"span"> & { site: string; url?: string }) {
+	return (
+		<span {...props} data-step-chip="site" className={cn(STEP_TARGET_CHIP_CLASS, "max-w-[14rem]")} title="">
+			{url ? <LinkSiteIcon url={url} className="size-icon-xs" /> : <Globe aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />}
+			<span className="min-w-0 truncate">{site}</span>
+		</span>
+	);
+}
+
+function isWebHostTarget(icon: StepIcon | undefined, text: string | undefined, title: string | undefined): boolean {
+	if (icon !== "web" || !text || text === "URL") return false;
+	return Boolean(title && /^https?:\/\//i.test(title));
+}
+
+function StepTarget({ text, title, site, extraCount, icon, parts, tooltip = true }: {
+	text?: string;
+	title?: string;
+	/** Optional domain chip shown before the query/target (e.g. `site:docs.github.com`). */
+	site?: string;
+	/** Remaining items when a multi-file target or long alternation is trimmed. */
+	extraCount?: number;
+	icon?: StepIcon;
+	/** Set when the target names files or folders. */
+	parts?: StepTargetPart[];
+	/** Disable tooltip wrapper when the row itself handles pointer events (e.g. live row overlay). */
+	tooltip?: boolean;
+}) {
+	const hasSite = Boolean(site);
+	const mono = Boolean(icon && MONO_TARGET_ICONS.has(icon));
+	const webHost = !hasSite && isWebHostTarget(icon, text, title);
+
+	let content: ReactNode;
+	if (parts) {
+		content = parts.length === 1 && typeof parts[0] !== "string" && !extraCount ? (
+			<StepChipView chip={parts[0]!} />
+		) : (
+			<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-control text-muted-foreground">
+				{parts.map((part, index) => typeof part === "string"
+					? <span key={index} className="shrink-0 text-passive">{part.trim()}</span>
+					: <StepChipView key={index} chip={part} />)}
+				{extraCount ? (
+					<span className="shrink-0 text-xs tabular-nums text-passive">+{extraCount}</span>
+				) : null}
+			</span>
+		);
+	} else if (webHost && text) {
+		content = <StepSiteChipView site={text} url={title} />;
+	} else if (hasSite && site) {
+		content = (
+			<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden">
+				<StepSiteChipView site={site} />
+				{text ? (
+					<>
+						{" "}
+						<span
+							data-step-chip="query"
+							className={cn(STEP_TARGET_CHIP_CLASS, "max-w-[15rem]")}
+							title=""
+						>
+							<span className="min-w-0 truncate">{text}</span>
+						</span>
+					</>
+				) : null}
+			</span>
+		);
+	} else if (text) {
+		const chip = (
+			<span
+				data-step-chip={icon === "web" ? "query" : "target"}
+				className={cn(STEP_TARGET_CHIP_CLASS, mono ? "max-w-[18rem] font-mono" : "max-w-[20rem]")}
+				title=""
+			>
+				<span className="min-w-0 truncate">{text}</span>
+			</span>
+		);
+		content = extraCount ? (
+			<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden">
+				{chip}
+				<span className="shrink-0 text-xs tabular-nums text-passive">+{extraCount}</span>
+			</span>
+		) : chip;
+	} else {
+		return null;
+	}
+
+	const tooltipText = title ?? text ?? site;
+	const needsTooltip = tooltip && Boolean(
+		tooltipText && (
+			(title && title !== text) ||
+			hasSite ||
+			Boolean(extraCount) ||
+			(text?.length ?? 0) > 28
+		),
+	);
+	if (!needsTooltip) return content;
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>{content}</TooltipTrigger>
