@@ -2,6 +2,7 @@ import { createHashHistory, createRouter, ErrorComponent, useRouterState } from 
 import type { ErrorComponentProps } from "@tanstack/react-router";
 import type { QueryClient } from "@tanstack/react-query";
 import { DaemonStartupLoader } from "./components/DaemonStartupLoader";
+import { setPendingInputReveal } from "./lib/navigate-to-session";
 import { dismissHoverCards } from "./components/ui/hover-card";
 import { routeTree } from "./routeTree.gen";
 import { reportRouteError, isRouteCancellation } from "./components/RouteErrorCapture";
@@ -55,6 +56,9 @@ export function createAppRouter(queryClient: QueryClient) {
 		// Query's cache is the single source of truth for staleness.
 		defaultPreloadStaleTime: 0,
 		scrollRestoration: true,
+	});
+	router.history.subscribe(({ action, location }) => {
+		setPendingInputReveal(action.type === "PUSH" ? location.state.inputNotification?.nonce : undefined);
 	});
 	// A hover card describes something on the page being left. A chat kept alive
 	// for switching back stays mounted, so its cards would otherwise stay up.

@@ -25,6 +25,7 @@ import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
 import { offerPushAfterTask } from "../lib/pushAfterTask";
+import { InlineBanner } from "../lib/InlineBanner";
 import { ComposerAttachmentTray } from "../lib/chat/ComposerAttachmentTray";
 import type { ComposerImageAsset, PasteOverflow } from "../lib/chat/composerImages";
 import { SpawnComposerControls } from "../lib/spawn-composer-controls";
@@ -62,6 +63,7 @@ import { agentAccountOptions, useAgentAccounts } from "../lib/agentAccounts";
 import { AccountUsageAvatar } from "../lib/AccountUsageAvatar";
 import { chatSheetRoute, type AccountPickerState } from "../lib/chat/chatSheetRegistry";
 import { useValueFeed } from "../lib/useValueFeed";
+import { wheelAccounts } from "../lib/model-wheel-accounts";
 import { SpawnAccountButton } from "../lib/SpawnAccountButton";
 import { useComposerDockRise } from "../lib/chat/composerDock";
 import { FloatingComposerLayout } from "../lib/chat/FloatingComposerLayout";
@@ -1295,6 +1297,14 @@ function SpawnPage() {
 		}));
 	};
 	const openAccounts = useCallback(() => openAccountsRef.current(), []);
+	const reloadSpawnAccounts = spawnAccounts.reload;
+	const pickerAccounts = useMemo(() => wheelAccounts({
+		agent: harness,
+		accounts: spawnAccounts.accounts,
+		selected: shownAccountId,
+		onPick: (id) => { setError(errorAfterEdit); setAccountPick(id); },
+		onOpen: () => void reloadSpawnAccounts().catch(() => undefined),
+	}), [harness, reloadSpawnAccounts, shownAccountId, spawnAccounts.accounts]);
 	// Before the list lands the seed can name a project the picker doesn't list
 	// yet. It shows under its id, the name it was created with, so Start never
 	// sends a task somewhere the picker calls "Choose project".
@@ -1319,10 +1329,10 @@ function SpawnPage() {
 			<Animated.View style={[styles.dock, { paddingBottom: restingInset }, dockRise]}>
 				{hasComposerMessage ? <View style={styles.messages}>
 					{notices.map((notice) => <Text key={notice} style={styles.warn}>{notice}</Text>)}
-					{attachmentError ? <Text style={styles.warn}>{attachmentError}</Text> : null}
+					{attachmentError ? <InlineBanner inComposer tone="warning" icon="warning" title={attachmentError} /> : null}
 					{uploading ? <Text accessibilityLiveRegion="polite" style={styles.status}>{uploadProgress.total > 1 ? `Uploading ${uploadProgress.uploaded + 1} of ${uploadProgress.total}…` : "Uploading…"}</Text> : null}
-					{voice.error ? <Text accessibilityRole="alert" style={styles.warn}>{voice.error}</Text> : null}
-					{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+					{voice.error ? <InlineBanner inComposer tone="warning" icon="warning" title={voice.error} /> : null}
+					{error ? <InlineBanner inComposer tone="danger" icon="error" accessibilityRole="alert" title={error} /> : null}
 					{offerTUI ? <Button title="Create as Terminal UI instead" variant="secondary" icon="terminal" onPress={() => { selectMode("tui"); setOfferTUI(false); setError(null); }} /> : null}
 					{/* Side by side when both show: the dock rides the keyboard, and a
 					    second full-width row pushes the notice under the header. */}
@@ -1364,6 +1374,7 @@ function SpawnPage() {
 					onSelectEffort={edited(selectEffort)}
 					fast={fastToggle}
 					settingsTemplate={settingsTemplate}
+					accounts={pickerAccounts}
 					focused={pageFocused}
 					ultracode={ultracodeToggle}
 					onChoosePhoto={edited(() => { void pickPhotos(); })}
@@ -1431,7 +1442,6 @@ const makeStyles = (t: Theme) =>
 		messages: { gap: space.xs, paddingHorizontal: space.xs },
 		planActions: { flexDirection: "row", gap: space.xs },
 		planAction: { flex: 1 },
-		status: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		status: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		warn: { fontFamily: "DMSans_400Regular", color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	});

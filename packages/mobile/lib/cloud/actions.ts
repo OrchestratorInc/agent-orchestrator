@@ -4,6 +4,7 @@ import { attachmentSizeLabel, base64Bytes, cloudAttachmentLimit, MAX_CLOUD_ATTAC
 import { collectPages, type CloudClient } from "./client";
 import { CloudAuthError, CloudError, cloudErrorMessage, PLAN_REFUSAL_CODES } from "./errors";
 import { cloudOrchestratorLink, cloudSessionRow, cloudStandaloneAgentRow } from "./mapping";
+import { rememberStartApproval } from "./turnSettings";
 import type { CloudApprovalMode, CloudOrganization, CloudProject, CloudProviderConnection, CloudSession, CreateCloudSessionInput, CreateCloudStandaloneAgentInput } from "./types";
 
 // The store's board actions (spawn, archive, restore, launch an orchestrator…)
@@ -113,6 +114,7 @@ async function spawnWorker(context: CloudActionContext, request: CloudSpawnReque
 		const start = { files, wantsChat, harness, key, onProgress: request.onProgress };
 		if (request.standalone) {
 			const created = await startChatWithFiles(context, orgId, body, start, (input, idempotencyKey) => context.client.createStandaloneAgent(orgId, input, idempotencyKey));
+			await rememberStartApproval({ ...created.session, orgId }, body.approvalMode);
 			writes.upsertProject?.(created.project);
 			writes.upsertSession(created.session);
 			void context.refreshSessions();
@@ -120,6 +122,7 @@ async function spawnWorker(context: CloudActionContext, request: CloudSpawnReque
 		}
 		const input: CreateCloudSessionInput = { projectId: request.projectId ?? "", kind: "worker", ...body };
 		const created = await startChatWithFiles(context, orgId, input, start, (next, idempotencyKey) => context.client.createSession(orgId, next, idempotencyKey));
+		await rememberStartApproval({ ...created.session, orgId }, body.approvalMode);
 		writes.upsertSession(created.session);
 		void context.refreshSessions();
 		return cloudSessionRow(created.session);
@@ -128,6 +131,7 @@ async function spawnWorker(context: CloudActionContext, request: CloudSpawnReque
 		// The agent and its own project come back together; the project is
 		// listed now so the new session reads as standalone at once.
 		const created = await withInterfaceFallback(body, key, (input, idempotencyKey) => context.client.createStandaloneAgent(orgId, input, idempotencyKey));
+		await rememberStartApproval({ ...created.session, orgId }, body.approvalMode);
 		writes.upsertProject?.(created.project);
 		writes.upsertSession(created.session);
 		void context.refreshSessions();
@@ -135,6 +139,7 @@ async function spawnWorker(context: CloudActionContext, request: CloudSpawnReque
 	}
 	const input: CreateCloudSessionInput = { projectId: request.projectId ?? "", kind: "worker", ...body };
 	const created = await withInterfaceFallback(input, key, (next, idempotencyKey) => context.client.createSession(orgId, next, idempotencyKey));
+	await rememberStartApproval({ ...created.session, orgId }, body.approvalMode);
 	writes.upsertSession(created.session);
 	void context.refreshSessions();
 	return cloudSessionRow(created.session);

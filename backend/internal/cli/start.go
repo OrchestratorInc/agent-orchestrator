@@ -89,6 +89,9 @@ func newStartCommand(ctx *commandContext) *cobra.Command {
 			"latest release), opens it, and exits.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if ctx.daemonHosted() {
+				return cloudRefusal("ao start opens the desktop app; it is not available in Orchestrator Cloud")
+			}
 			return ctx.runStart(cmd.Context(), cmd, opts)
 		},
 	}

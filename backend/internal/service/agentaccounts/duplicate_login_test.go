@@ -2,6 +2,7 @@ package agentaccounts
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -240,6 +241,18 @@ func TestSameEmailInAnotherOrganizationIsAnotherLogin(t *testing.T) {
 				t.Fatalf("device SameLoginAs = %q, want duplicate=%v", device.SameLoginAs, tc.want)
 			}
 		})
+	}
+}
+
+func TestComputerLoginDuplicatesTheAccountOfItsOwnOrganizationFirst(t *testing.T) {
+	views := []AccountView{
+		{Account: domain.AgentAccount{ID: domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude), Provider: domain.AgentAccountProviderClaude, Email: "a@example.com"}, SignedIn: true, OrgID: "org-team"},
+		{Account: domain.AgentAccount{ID: "org-unknown", Provider: domain.AgentAccountProviderClaude, Home: "/unknown", Email: "a@example.com"}, SignedIn: true},
+		{Account: domain.AgentAccount{ID: "org-team", Provider: domain.AgentAccountProviderClaude, Home: "/team", Email: "a@example.com"}, SignedIn: true, OrgID: "org-team"},
+	}
+	markSameLogin(views)
+	if got := views[0].SameLoginAs; got != "org-team" {
+		t.Fatalf("SameLoginAs = %q, want the account of the same organization", got)
 	}
 }
 
@@ -494,5 +507,75 @@ func TestSignInWithAnAPIKeyIsNotTakenAsWaiting(t *testing.T) {
 	claude.signedInAs[home] = "a@example.com"
 	if status, view, err := svc.VerifyLogin(ctx, start.OperationID); err != nil || status != LoginComplete || view == nil {
 		t.Fatalf("the same sign-in, finished with a subscription = %q %+v %v", status, view, err)
+	}
+}
+
+func TestVerifyLoginOnlyRefreshesPossibleDuplicatesAndTheResult(t *testing.T) {
+	svc, claude, store, root := newDuplicateFixture(t, "device@example.com")
+	codex := &fakeCodex{fakeClaude: fakeClaude{signedInAs: map[string]string{"": "other@example.com"}}}
+	svc.providers[codex.Provider()] = codex
+	unrelated := domain.AgentAccount{ID: "older", Home: filepath.Join(root, "claude", "older"), Provider: claude.Provider(), Email: "other@example.com"}
+	store.accounts = append(store.accounts, unrelated)
+	claude.signedInAs[unrelated.Home] = unrelated.Email
+	id := addSaved(t, svc, claude, root, "new@example.com")
+	if codex.wasChecked("") || claude.wasChecked(unrelated.Home) || !claude.wasChecked("") {
+		t.Errorf("add checked Claude %q, Codex %q", claude.checked, codex.checked)
+	}
+
+	store.defaults[claude.Provider()] = id
+	claude.checked, codex.checked = nil, nil
+	svc = New(store, []ports.AgentAccountProviderCLI{claude, codex}, root, fakeTerminals{}, nil)
+	start, err := svc.StartSignInAgain(t.Context(), id, LoginRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, view, err := svc.VerifyLogin(t.Context(), start.OperationID)
+	if err != nil || status != LoginComplete || view == nil || !view.Default || !view.SignedIn || view.Limits == nil || view.Account.ID != id {
+		t.Fatalf("re-login = %s %+v, %v", status, view, err)
+	}
+	if codex.wasChecked("") || !claude.wasChecked("") || len(claude.checked) != 3 || claude.wasChecked(unrelated.Home) {
+		t.Errorf("re-login checked Claude %q, Codex %q", claude.checked, codex.checked)
+	}
+}
+
+func TestVerifyLoginCancelledRequestCanRetry(t *testing.T) {
+	svc, claude, store, root := newDuplicateFixture(t, "")
+	start, err := svc.StartLogin(t.Context(), claude.Provider(), LoginRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude.signedInAs[filepath.Join(root, "claude", start.OperationID)] = "retry@example.com"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	claude.onIdentity = func(string) { cancel() }
+	if _, _, err := svc.VerifyLogin(ctx, start.OperationID); !errors.Is(err, context.Canceled) || len(store.accounts) != 0 {
+		t.Fatalf("cancelled verification saved %d accounts, error %v", len(store.accounts), err)
+	}
+	status, view, err := svc.VerifyLogin(t.Context(), start.OperationID)
+	if err != nil || status != LoginComplete || view == nil || !view.SignedIn || len(store.accounts) != 1 {
+		t.Fatalf("retry saved %d accounts, status %q view %+v error %v", len(store.accounts), status, view, err)
+	}
+}
+
+func TestCancelWhileCheckingReLoginMismatchKeepsSavedFolder(t *testing.T) {
+	svc, claude, store, root := newDuplicateFixture(t, "device@example.com")
+	id := addSaved(t, svc, claude, root, "original@example.com")
+	svc = New(store, []ports.AgentAccountProviderCLI{claude}, root, fakeTerminals{}, nil)
+	start, err := svc.StartSignInAgain(t.Context(), id, LoginRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := store.accounts[0].Home
+	claude.signedInAs[home] = "different@example.com"
+	claude.onLimits = func() {
+		claude.onIdentity = func(folder string) {
+			if err := svc.CancelLogin(t.Context(), start.OperationID); err != nil || folder != home {
+				t.Errorf("cancel checking %q: %v", folder, err)
+			}
+		}
+	}
+	_, _, err = svc.VerifyLogin(t.Context(), start.OperationID)
+	if !errors.Is(err, ports.ErrAgentAccountLoginUnknown) || claude.signedInAs[home] == "" {
+		t.Fatalf("cancelled re-login signed in as %q, verify error %v", claude.signedInAs[home], err)
 	}
 }

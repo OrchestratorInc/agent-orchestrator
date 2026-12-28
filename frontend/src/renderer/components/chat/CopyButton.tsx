@@ -16,51 +16,50 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 /** Long enough to be noticed, short enough that a second copy reads as a second copy. */
 const CONFIRM_MS = 1400;
 
-export function CopyButton({
-	text,
-	label,
-	/** Icon-only, for places where a word of chrome would be one too many. */
-	compact,
-	/** Overrides the default size (28px icon when compact, 28px text otherwise). */
-	size,
-	className,
-	/** Confirmation once the text is on the clipboard; callers outside Chat pass a localized one. */
-	copiedLabel = "Copied",
-}: {
-	text: string | (() => string);
-	label: string;
-	compact?: boolean;
-	size?: ButtonProps["size"];
-	className?: string;
-	copiedLabel?: string;
-}) {
-	const [copied, setCopied] = useState(false);
+export function useCopyFeedback(key = "") {
+	const [copiedKey, setCopiedKey] = useState<string>();
 	const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
 	useEffect(() => () => clearTimeout(timer.current), []);
 
-	const copy = useCallback(() => {
-		// Through the bridge rather than `navigator.clipboard`: in Electron that
-		// reaches the native clipboard, which does not need the document to be focused
-		// or a permission the renderer cannot prompt for.
-		void aoBridge.clipboard.writeText(typeof text === "function" ? text() : text).then(
-			() => {
-				setCopied(true);
-				clearTimeout(timer.current);
-				timer.current = setTimeout(() => setCopied(false), CONFIRM_MS);
-			},
-			() => {
-				// Clipboard denied. Nothing to say that would not be a guess.
-			},
-		);
-	}, [text]);
+	const confirm = useCallback(() => {
+		setCopiedKey(key);
+		clearTimeout(timer.current);
+		timer.current = setTimeout(() => setCopiedKey(undefined), CONFIRM_MS);
+	}, [key]);
 
+	return { copied: copiedKey === key, confirm, reset: () => setCopiedKey(undefined) };
+}
+
+interface CopyActionProps {
+	label: string;
+	/** Icon-only, for places where a word of chrome would be one too many. */
+	compact?: boolean;
+	/** Overrides the default size (28px icon when compact, 28px text otherwise). */
+	size?: ButtonProps["size"];
+	className?: string;
+	copiedLabel?: string;
+	loading?: boolean;
+}
+
+export function CopyButton({ text, ...props }: CopyActionProps & { text: string | (() => string) }) {
+	const { copied, confirm } = useCopyFeedback();
+	const copy = () => {
+		void aoBridge.clipboard.writeText(typeof text === "function" ? text() : text).then(confirm, () => undefined);
+	};
+	return <CopyAction {...props} copied={copied} copy={copy} />;
+}
+
+export function CopyAction({
+	label, compact, size, className, copiedLabel = "Copied", copied, copy, loading,
+}: CopyActionProps & { copied: boolean; copy: () => void }) {
 	const button = (
 		<Button
 			type="button"
 			variant="quiet"
 			size={size ?? (compact ? "icon-sm" : "sm")}
 			onClick={copy}
+			loading={loading}
 			aria-label={copied ? copiedLabel : label}
 			className={className}
 		>

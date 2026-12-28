@@ -743,10 +743,18 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), res)
 	}
-	return writeClaimPRResult(cmd, res, opts.review)
+	asked := ""
+	if c.daemonHosted() {
+		asked = resolvedRef
+	}
+	return writeClaimPRResult(cmd, res, opts.review, asked)
 }
 
 func (c *commandContext) fetchProjectDetails(ctx context.Context, id string) (projectDetails, error) {
+	if c.host != "" && c.daemonHosted() {
+		defer func(host string) { c.host = host }(c.host)
+		c.host = ""
+	}
 	var res projectGetResult
 	if err := c.getJSON(ctx, "projects/"+url.PathEscape(id), &res); err != nil {
 		return projectDetails{}, err
@@ -754,9 +762,13 @@ func (c *commandContext) fetchProjectDetails(ctx context.Context, id string) (pr
 	return res.Project, nil
 }
 
-func writeClaimPRResult(cmd *cobra.Command, res claimPRResponse, review *bool) error {
+func writeClaimPRResult(cmd *cobra.Command, res claimPRResponse, review *bool, asked string) error {
 	out := cmd.OutOrStdout()
-	if len(res.PRs) == 0 {
+	if len(res.PRs) == 0 && asked != "" {
+		if _, err := fmt.Fprintf(out, "asked session %s to claim PR %s; it runs the claim itself\n", res.SessionID, asked); err != nil {
+			return err
+		}
+	} else if len(res.PRs) == 0 {
 		if _, err := fmt.Fprintf(out, "session %s claimed PR\n", res.SessionID); err != nil {
 			return err
 		}
@@ -1185,9 +1197,17 @@ func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command,
 }
 
 func (c *commandContext) postRestore(ctx context.Context, id string, picks restorePicks) (restoreSessionResponse, error) {
-	var res restoreSessionResponse
-	err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", picks, &res)
-	return res, err
+	var res struct {
+		restoreSessionResponse
+		OK bool `json:"ok"`
+	}
+	if err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", picks, &res); err != nil {
+		return restoreSessionResponse{}, err
+	}
+	if !res.OK || res.SessionID != id || res.Session.ID != id || res.Session.IsTerminated || res.Session.ProvisionState == "failed" {
+		return restoreSessionResponse{}, fmt.Errorf("restore of session %s was not confirmed. Check %s before retrying", id, c.sessionGetCommand(id))
+	}
+	return res.restoreSessionResponse, nil
 }
 
 func (c *commandContext) exitSessionAgent(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
