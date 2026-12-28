@@ -315,6 +315,16 @@ describe("the plugin under Oxlint", () => {
 			["lexical-shadow-bad.tsx", 1, 'const C_CLS = "sidebar-icon-action"; export function A() { const C_CLS = ""; return <Button className={C_CLS} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
 			["var-hoist-block-ok.tsx", 0, 'export function A() { { var c = "sidebar-icon-action"; } return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
 			["var-hoist-if-bad.tsx", 1, 'export function A({ cond }) { if (cond) { var c = "sidebar-icon-action"; } return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
+			["var-redecl-bare-ok.tsx", 0, 'export function A() { var c = "sidebar-icon-action"; var c; return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
+			["var-redecl-same-ok.tsx", 0, 'export function A() { var c = "sidebar-icon-action"; var c = "sidebar-icon-action"; return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
+			["const-in-if-ok.tsx", 0, 'export function A({ ok }) { if (ok) { const c = "sidebar-icon-action"; return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; } return null; }'],
+			["notif-clear-control-ok.tsx", 0, 'export const C = () => <div><NavRowHighlight /><Button className="notification-row-clear rounded-(--radius-control)" size="icon-xs" variant="quiet" /></div>;'],
+			["notif-clear-full-bad.tsx", 1, 'export const C = () => <div><NavRowHighlight /><Button className="notification-row-clear rounded-full" size="icon-xs" variant="quiet" /></div>;'],
+			["cond-important-or-normal-ok.tsx", 0, 'export const C = ({ cond }) => <div><NavRowHighlight /><Button className={cond ? "rounded-sm!" : "rounded-sm"} size="icon-xs" variant="quiet" /></div>;'],
+			["obj-multi-suffix-ok.tsx", 0, 'export const C = () => <Button className={`${cn({ "sidebar-icon-action": true, "text-foreground": true })}-invalid`} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["obj-unresolved-suffix-bad.tsx", 1, 'export const C = ({ cond }) => <Button className={`${cn({ "sidebar-icon-action": true, [cond]: true })}-invalid`} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["cond-literal-ws-bad.tsx", 1, 'export const C = ({ name }) => <Button data-telemetry-id="sidebar.a" size={name === "a b" ? "icon-xs" : "icon-sm"} variant={name === "a  b" ? "link" : "quiet"} />;'],
+			["cond-stateful-call-bad.tsx", 1, 'export const C = ({ next }) => <Button data-telemetry-id="sidebar.a" size={next() ? "icon-xs" : "icon-sm"} variant={next() ? "link" : "quiet"} />;'],
 		];
 		for (const [name, , source] of cases) writeFileSync(join(dir, name), `${source}\n`);
 		const run = spawnSync(

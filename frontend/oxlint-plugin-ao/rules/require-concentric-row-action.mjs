@@ -2,6 +2,7 @@ import { classTokens, parseClass } from "../classes.mjs";
 
 const COMPACT_ICON_BOX_UTILITIES = new Set(["size-5", "size-6", "size-control-xs", "size-control-sm"]);
 const NESTED_RADIUS_UTILITIES = new Set(["rounded-xs", "rounded-sm", "rounded-md", "rounded-(--radius-control-nested)"]);
+const CONTROL_RADIUS_UTILITIES = new Set(["rounded-(--radius-control)", "rounded-[var(--radius-control)]"]);
 const SIDEBAR_FILE_PATTERN = /(?:^|[\\/])Sidebar[^\\/]*\.tsx$/u;
 const ALL_CORNER_RADIUS_PATTERN = /^rounded(?:-(?:none|xs|sm|md|lg|xl|2xl|3xl|4xl|full|\([^)]+\)|\[[^\]]+\]))?$/u;
 const SUBTRACT_NESTED_CALC_PATTERN =
@@ -41,8 +42,10 @@ function isNestedCalcUtility(utility) {
 	return !ZERO_LENGTH_PATTERN.test(calcMatch[1]);
 }
 
-function isNestedRadiusUtility(utility) {
-	return NESTED_RADIUS_UTILITIES.has(utility) || isNestedCalcUtility(utility);
+function classifyRadiusUtility(utility) {
+	if (NESTED_RADIUS_UTILITIES.has(utility) || isNestedCalcUtility(utility)) return "nested";
+	if (CONTROL_RADIUS_UTILITIES.has(utility)) return "control";
+	return "non-nested";
 }
 
 function isCustomConcentricClass(utility, { allowSidebarAction = false } = {}) {
@@ -54,11 +57,15 @@ function isAllCornerRadiusUtility(utility) {
 	return ALL_CORNER_RADIUS_PATTERN.test(utility);
 }
 
-function hasSidebarIconAction(tokens) {
+function hasUnconditionalClass(tokens, className) {
 	for (const token of tokens) {
-		if (isUnconditionalToken(token, (utility) => utility === "sidebar-icon-action")) return true;
+		if (isUnconditionalToken(token, (utility) => utility === className)) return true;
 	}
 	return false;
+}
+
+function hasSidebarIconAction(tokens) {
+	return hasUnconditionalClass(tokens, "sidebar-icon-action");
 }
 
 function hasCompactIconBox(tokens) {
@@ -76,7 +83,7 @@ function hasCustomConcentricClass(tokens, options) {
 }
 
 function emptyRadiusChannel() {
-	return { kind: "none", condNonNested: false };
+	return { kind: "none", condNonNested: false, condControl: false };
 }
 
 function emptyCollected() {
@@ -93,14 +100,17 @@ function addTokens(target, text, unconditional) {
 	for (const token of classTokens(text)) {
 		target.any.add(token);
 		if (isUnconditionalToken(token, isAllCornerRadiusUtility)) {
-			const isNested = isUnconditionalToken(token, isNestedRadiusUtility);
+			const radiusKind = classifyRadiusUtility(parseClass(token).utility);
 			const channel = isImportantToken(token) ? target.importantRadius : target.normalRadius;
 			if (unconditional) {
-				channel.kind = isNested ? "nested" : "non-nested";
+				channel.kind = radiusKind;
 				channel.condNonNested = false;
+				channel.condControl = false;
 				target.always.add(token);
-			} else if (!isNested) {
+			} else if (radiusKind === "non-nested") {
 				channel.condNonNested = true;
+			} else if (radiusKind === "control") {
+				channel.condControl = true;
 			}
 		} else if (unconditional) {
 			target.always.add(token);
@@ -113,10 +123,17 @@ function mergeRadiusChannel(targetChannel, childChannel, unconditional) {
 		if (childChannel.kind !== "none") {
 			targetChannel.kind = childChannel.kind;
 			targetChannel.condNonNested = false;
+			targetChannel.condControl = false;
 		}
 		if (childChannel.condNonNested) targetChannel.condNonNested = true;
-	} else if (childChannel.kind === "non-nested" || childChannel.condNonNested) {
-		targetChannel.condNonNested = true;
+		if (childChannel.condControl) targetChannel.condControl = true;
+	} else {
+		if (childChannel.kind === "non-nested" || childChannel.condNonNested) {
+			targetChannel.condNonNested = true;
+		}
+		if (childChannel.kind === "control" || childChannel.condControl) {
+			targetChannel.condControl = true;
+		}
 	}
 }
 
@@ -130,11 +147,22 @@ function mergeCollected(target, child, unconditional) {
 	mergeRadiusChannel(target.importantRadius, child.importantRadius, unconditional);
 }
 
+function resolveChannelOutcome(channel, controlIsNested) {
+	if (channel.condNonNested || (channel.condControl && !controlIsNested)) return "non-nested";
+	if (channel.kind === "non-nested") return "non-nested";
+	if (channel.kind === "nested") return "nested";
+	if (channel.kind === "control") return controlIsNested ? "nested" : "non-nested";
+	return "none";
+}
+
 function hasEffectiveConcentricRadius(always, normalRadius, importantRadius, options) {
-	if (importantRadius.condNonNested || importantRadius.kind === "non-nested") return false;
-	if (importantRadius.kind === "nested") return true;
-	if (normalRadius.condNonNested || normalRadius.kind === "non-nested") return false;
-	if (normalRadius.kind === "nested") return true;
+	const controlIsNested = hasUnconditionalClass(always, "notification-row-clear");
+	const importantOutcome = resolveChannelOutcome(importantRadius, controlIsNested);
+	if (importantOutcome === "non-nested") return false;
+	if (importantOutcome === "nested") return true;
+	const normalOutcome = resolveChannelOutcome(normalRadius, controlIsNested);
+	if (normalOutcome === "non-nested") return false;
+	if (normalOutcome === "nested") return true;
 	return hasCustomConcentricClass(always, options);
 }
 
@@ -214,13 +242,27 @@ function nearestVarScope(scope) {
 
 function recordDeclarationInScope(declaration, scope, conditional = false) {
 	if (!declaration || declaration.type !== "VariableDeclaration") return;
-	const targetScope = declaration.kind === "var" ? nearestVarScope(scope) : scope;
+	const isVar = declaration.kind === "var";
+	const targetScope = isVar ? nearestVarScope(scope) : scope;
+	const isConditionalVar = isVar && conditional;
 	for (const declarator of declaration.declarations) {
 		if (declarator.id.type === "Identifier") {
 			const name = declarator.id.name;
-			const nextInit = conditional ? null : (declarator.init ?? null);
-			if (declaration.kind === "var" && targetScope.bindings.has(name)) {
-				targetScope.bindings.set(name, null);
+			if (isVar && !declarator.init) {
+				if (!targetScope.bindings.has(name)) targetScope.bindings.set(name, null);
+				continue;
+			}
+			const nextInit = isConditionalVar ? null : (declarator.init ?? null);
+			if (isVar && targetScope.bindings.has(name)) {
+				const prevInit = targetScope.bindings.get(name);
+				const sameStatic =
+					prevInit !== null &&
+					nextInit !== null &&
+					prevInit.type === "Literal" &&
+					nextInit.type === "Literal" &&
+					typeof prevInit.value === "string" &&
+					prevInit.value === nextInit.value;
+				if (!sameStatic) targetScope.bindings.set(name, null);
 			} else {
 				targetScope.bindings.set(name, nextInit);
 			}
@@ -420,13 +462,21 @@ function collectArgList(items, scope, seen, { allowObject, trimStart, trimEnd })
 }
 
 function mergeConditionalRadiusChannel(targetChannel, consequentChannel, alternateChannel) {
-	const consequentNested = consequentChannel.kind === "nested" && !consequentChannel.condNonNested;
-	const alternateNested = alternateChannel.kind === "nested" && !alternateChannel.condNonNested;
+	const consequentNested = consequentChannel.kind === "nested" && !consequentChannel.condNonNested && !consequentChannel.condControl;
+	const alternateNested = alternateChannel.kind === "nested" && !alternateChannel.condNonNested && !alternateChannel.condControl;
 	if (consequentNested && alternateNested) {
 		targetChannel.kind = "nested";
-	} else if (consequentChannel.kind === "non-nested" && alternateChannel.kind === "non-nested") {
+		return;
+	}
+	if (consequentChannel.kind === "control" && alternateChannel.kind === "control" && !consequentChannel.condNonNested && !alternateChannel.condNonNested) {
+		targetChannel.kind = "control";
+		return;
+	}
+	if (consequentChannel.kind === "non-nested" && alternateChannel.kind === "non-nested") {
 		targetChannel.kind = "non-nested";
-	} else if (
+		return;
+	}
+	if (
 		consequentChannel.kind === "non-nested" ||
 		consequentChannel.condNonNested ||
 		alternateChannel.kind === "non-nested" ||
@@ -434,6 +484,22 @@ function mergeConditionalRadiusChannel(targetChannel, consequentChannel, alterna
 	) {
 		targetChannel.condNonNested = true;
 	}
+	if (
+		consequentChannel.kind === "control" ||
+		consequentChannel.condControl ||
+		alternateChannel.kind === "control" ||
+		alternateChannel.condControl
+	) {
+		targetChannel.condControl = true;
+	}
+}
+
+function branchGuaranteesNestedRadius(branch) {
+	const controlIsNested = hasUnconditionalClass(branch.always, "notification-row-clear");
+	const importantOutcome = resolveChannelOutcome(branch.importantRadius, controlIsNested);
+	if (importantOutcome === "non-nested") return false;
+	if (importantOutcome === "nested") return true;
+	return resolveChannelOutcome(branch.normalRadius, controlIsNested) === "nested";
 }
 
 function collectClasses(node, scope, seen = new Set(), { allowObject = false, trimStart = false, trimEnd = false } = {}) {
@@ -499,18 +565,34 @@ function collectClasses(node, scope, seen = new Set(), { allowObject = false, tr
 		case "ArrayExpression":
 			mergeCollected(result, collectArgList(node.elements, scope, seen, { allowObject, trimStart, trimEnd }), true);
 			break;
-		case "ObjectExpression":
+		case "ObjectExpression": {
 			if (!allowObject) break;
+			const entries = [];
 			for (const prop of node.properties) {
-				if (prop.type !== "Property") continue;
-				const keyText = propertyKeyString(prop, scope, seen);
-				if (!keyText) continue;
+				if (prop.type !== "Property") {
+					entries.push({ keyText: null, enabled: null });
+					continue;
+				}
 				const enabled = resolveStaticBoolean(prop.value);
 				if (enabled === false) continue;
-				const clean = stripBoundaryText(keyText, trimStart, trimEnd);
+				const keyText = propertyKeyString(prop, scope, seen);
+				entries.push({ keyText, enabled });
+			}
+			const guaranteed = entries.map(
+				(entry) => entry.enabled === true && entry.keyText !== null && classTokens(entry.keyText).length > 0,
+			);
+			const firstGuaranteed = guaranteed.indexOf(true);
+			const lastGuaranteed = guaranteed.lastIndexOf(true);
+			const startCutoff = firstGuaranteed === -1 ? entries.length - 1 : firstGuaranteed;
+			const endCutoff = lastGuaranteed === -1 ? 0 : lastGuaranteed;
+			for (let index = 0; index < entries.length; index++) {
+				const { keyText, enabled } = entries[index];
+				if (!keyText) continue;
+				const clean = stripBoundaryText(keyText, trimStart && index <= startCutoff, trimEnd && index >= endCutoff);
 				if (clean.length > 0) addTokens(result, clean, enabled === true);
 			}
 			break;
+		}
 		case "LogicalExpression":
 			mergeCollected(result, collectClasses(node.left, scope, seen, { allowObject, trimStart, trimEnd }), false);
 			mergeCollected(result, collectClasses(node.right, scope, seen, { allowObject, trimStart, trimEnd }), false);
@@ -527,6 +609,18 @@ function collectClasses(node, scope, seen = new Set(), { allowObject = false, tr
 			}
 			mergeConditionalRadiusChannel(result.normalRadius, consequent.normalRadius, alternate.normalRadius);
 			mergeConditionalRadiusChannel(result.importantRadius, consequent.importantRadius, alternate.importantRadius);
+			if (
+				result.importantRadius.kind !== "nested" &&
+				result.normalRadius.kind === "none" &&
+				!result.normalRadius.condNonNested &&
+				!result.normalRadius.condControl &&
+				!result.importantRadius.condNonNested &&
+				!result.importantRadius.condControl &&
+				branchGuaranteesNestedRadius(consequent) &&
+				branchGuaranteesNestedRadius(alternate)
+			) {
+				result.normalRadius.kind = "nested";
+			}
 			break;
 		}
 	}
@@ -539,11 +633,48 @@ function jsxAttr(openingElement, name) {
 	);
 }
 
-function conditionKey(node, sourceCode) {
-	return sourceCode.getText(node).replace(/\s+/gu, " ").trim();
+const PURE_UNARY_OPERATORS = new Set(["!", "+", "-", "~", "typeof", "void"]);
+
+function stableConditionKey(node) {
+	if (!node) return null;
+	switch (node.type) {
+		case "Identifier":
+			return `id:${node.name}`;
+		case "Literal":
+			return `lit:${typeof node.value}:${JSON.stringify(node.value)}`;
+		case "ThisExpression":
+			return "this";
+		case "ChainExpression":
+			return stableConditionKey(node.expression);
+		case "UnaryExpression": {
+			if (!PURE_UNARY_OPERATORS.has(node.operator)) return null;
+			const arg = stableConditionKey(node.argument);
+			return arg === null ? null : `un:${node.operator}(${arg})`;
+		}
+		case "BinaryExpression": {
+			const left = stableConditionKey(node.left);
+			const right = stableConditionKey(node.right);
+			return left === null || right === null ? null : `bin:${node.operator}(${left},${right})`;
+		}
+		case "LogicalExpression": {
+			const left = stableConditionKey(node.left);
+			const right = stableConditionKey(node.right);
+			return left === null || right === null ? null : `log:${node.operator}(${left},${right})`;
+		}
+		case "MemberExpression": {
+			const obj = stableConditionKey(node.object);
+			if (obj === null) return null;
+			if (!node.computed) {
+				return node.property.type === "Identifier" ? `mem:${node.optional ? "?" : ""}(${obj},.${node.property.name})` : null;
+			}
+			const prop = stableConditionKey(node.property);
+			return prop === null ? null : `mem:${node.optional ? "?" : ""}(${obj},[${prop}])`;
+		}
+	}
+	return null;
 }
 
-function collectAttrBranches(node, scope, sourceCode, conditions = new Map(), out = []) {
+function collectAttrBranches(node, scope, conditions = new Map(), out = []) {
 	if (!node) {
 		out.push({ value: null, conditions });
 		return out;
@@ -554,26 +685,28 @@ function collectAttrBranches(node, scope, sourceCode, conditions = new Map(), ou
 		return out;
 	}
 	if (node.type === "JSXExpressionContainer") {
-		return collectAttrBranches(node.expression, scope, sourceCode, conditions, out);
+		return collectAttrBranches(node.expression, scope, conditions, out);
 	}
 	if (node.type === "ConditionalExpression") {
-		const key = conditionKey(node.test, sourceCode);
+		const key = stableConditionKey(node.test);
 		const trueConds = new Map(conditions);
-		trueConds.set(key, true);
 		const falseConds = new Map(conditions);
-		falseConds.set(key, false);
-		collectAttrBranches(node.consequent, scope, sourceCode, trueConds, out);
-		collectAttrBranches(node.alternate, scope, sourceCode, falseConds, out);
+		if (key !== null) {
+			trueConds.set(key, true);
+			falseConds.set(key, false);
+		}
+		collectAttrBranches(node.consequent, scope, trueConds, out);
+		collectAttrBranches(node.alternate, scope, falseConds, out);
 		return out;
 	}
 	out.push({ value: null, conditions });
 	return out;
 }
 
-function attrBranches(openingElement, name, scope, sourceCode) {
+function attrBranches(openingElement, name, scope) {
 	const attr = jsxAttr(openingElement, name);
 	if (!attr?.value) return [{ value: null, conditions: new Map() }];
-	return collectAttrBranches(attr.value, scope, sourceCode);
+	return collectAttrBranches(attr.value, scope);
 }
 
 function conditionsConsistent(maps) {
@@ -751,10 +884,10 @@ export default {
 				for (const { opening, scope, ancestors } of buttons) {
 					const classAttr = jsxAttr(opening, "className");
 					const collected = classAttr?.value ? collectClasses(classAttr.value, scope) : emptyCollected();
-					const telemetryBranches = attrBranches(opening, "data-telemetry-id", scope, context.sourceCode);
-					const sizeBranches = attrBranches(opening, "size", scope, context.sourceCode);
-					const variantBranches = attrBranches(opening, "variant", scope, context.sourceCode);
-					const shapeBranches = attrBranches(opening, "shape", scope, context.sourceCode);
+					const telemetryBranches = attrBranches(opening, "data-telemetry-id", scope);
+					const sizeBranches = attrBranches(opening, "size", scope);
+					const variantBranches = attrBranches(opening, "variant", scope);
+					const shapeBranches = attrBranches(opening, "shape", scope);
 					const inNavRow = ancestors.some(({ element, scope: ancestorScope }) => isNavRowHost(element, ancestorScope));
 
 					let reported = null;
