@@ -2217,6 +2217,10 @@ func gitCommitLogChangesArgs(ctx context.Context, root string, revArgs []string,
 	changes := map[string]commitChangeSet{}
 	counts := map[string]map[string][2]int{}
 	for _, row := range rows {
+		if row.DetailsTruncated {
+			row.Statuses = nil
+			row.Counts = nil
+		}
 		commits = append(commits, CommitSummary{SHA: row.SHA, Subject: row.Subject, Author: row.Author, Timestamp: row.Timestamp})
 		changes[row.SHA] = commitChangeSet{statuses: row.Statuses, previous: row.Previous, binary: row.Binary, truncated: row.DetailsTruncated}
 		counts[row.SHA] = row.Counts

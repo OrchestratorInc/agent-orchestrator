@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -300,6 +301,9 @@ func ReadGitLog(ctx context.Context, execute GitExecutor, revArgs []string, inpu
 	}
 	for start := 0; start < len(commits); {
 		args = []string{"log", "--no-walk=unsorted", "--encoding=UTF-8", format, "--raw", "--numstat", "-z", "--find-renames", "--no-color", "--no-ext-diff", "--no-textconv"}
+		if slices.Contains(revArgs, "--first-parent") {
+			args = append(args, "--first-parent")
+		}
 		if input.Raw {
 			args = append(args, "--diff-merges=first-parent", "--no-abbrev")
 		}

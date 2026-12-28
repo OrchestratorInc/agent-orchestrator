@@ -168,7 +168,7 @@ func TestPRCommitListStopsAtTheCapButEveryPRCommitStillOpens(t *testing.T) {
 	}
 }
 
-func TestCommitLogCapsPreserveIDsAndAvailableDetails(t *testing.T) {
+func TestCommitLogCapsKeepIDsAndOnlyCompleteDetails(t *testing.T) {
 	repo := newWorkspaceRepo(t)
 	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
 	// Wide commits exercise caps within raw records and line counts.
@@ -213,6 +213,9 @@ func TestCommitLogCapsPreserveIDsAndAvailableDetails(t *testing.T) {
 			sha := want[i].SHA
 			if commit.SHA != sha || commit.Subject != want[i].Subject {
 				t.Fatalf("cap %d bytes: commit %d identity changed", limit, i)
+			}
+			if changes[sha].truncated && (len(changes[sha].statuses) != 0 || len(counts[sha]) != 0) {
+				t.Fatalf("cap %d bytes: incomplete commit %d exposes files or counts", limit, i)
 			}
 			for path, status := range changes[sha].statuses {
 				if status != wantChanges[sha].statuses[path] {
