@@ -1318,6 +1318,36 @@ describe("HarnessSettingsSection", () => {
 		expect(await screen.findByRole("button", { name: "Complete login terminal" })).toBeInTheDocument();
 	});
 
+	it("refreshes Grok limits without delaying verified browser sign-in", async () => {
+		const initial = { agents: [agentReadiness("grok", "Grok", { authentication: "unauthorized" })] };
+		const method = { id: "browser", label: "Grok account in browser", secret: false };
+		const limits = Promise.withResolvers<void>();
+		const device = { provider: "grok", device: true, loggedIn: true, signedIn: true };
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: initial } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [{ agentId: "grok", action: "login", available: true, launchMode: "terminal", methods: [method] }] } } as never;
+			if (path === "/api/v1/agents/accounts") {
+				await limits.promise;
+				return { data: { accounts: [device] } } as never;
+			}
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/auth/operations") return { data: { id: "", method: method.id, status: "succeeded" } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") return { data: { agent: { id: "grok", authStatus: "authorized" } } } as never;
+			if (path === "/api/v1/agents/readiness/ensure") return { data: { agents: [agentReadiness("grok", "Grok")] } } as never;
+			return { data: undefined } as never;
+		});
+		const { client } = renderSection("grok");
+		await userEvent.click(await screen.findByRole("button", { name: "Login" }));
+		const panel = await screen.findByRole("region", { name: "Sign in to Grok" });
+		await userEvent.click(within(panel).getByRole("button", { name: method.label }));
+		await waitFor(() => expect(panel).not.toBeInTheDocument());
+		expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/accounts", expect.objectContaining({ params: { query: { refresh: true } } }));
+		await act(async () => limits.resolve());
+		expect(client.getQueryData(agentAccountsQueryKey)).toEqual([device]);
+	});
+
 	async function beginCliLogin(savedDefault = false, missingDevice = false, hostId?: string) {
 		accountMocks.enabled = true;
 		const initial = catalogWithInstalled("codex");
