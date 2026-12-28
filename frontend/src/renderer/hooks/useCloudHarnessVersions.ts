@@ -92,8 +92,8 @@ export function useCloudAutoUpdate(): CloudAutoUpdate {
 				...current,
 				agents: current.agents.map((entry) => {
 					const result = results.find(({ agentId }) => agentId === entry.agentId);
-					// Until a read says otherwise, an agent the change did not reach counts as unchanged, so the switch offers it again.
-					return result ? result.entry ?? { ...entry, autoUpdate: !enabled } : entry;
+					// Until a read says otherwise, an agent that could not be turned off counts as on, so the switch offers it again.
+					return result ? result.entry ?? { ...entry, autoUpdate: entry.autoUpdate || !enabled } : entry;
 				}),
 			});
 			const fresh = await queryClient.fetchQuery({ queryKey, queryFn, staleTime: 0 }).catch(() => undefined);

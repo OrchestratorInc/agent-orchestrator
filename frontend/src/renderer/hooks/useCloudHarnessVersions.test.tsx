@@ -161,16 +161,38 @@ describe("useCloudHarnessVersions", () => {
 		});
 
 		it("names an agent that was turned back on while the save was finishing", async () => {
-			const { page, listOrgHarnessVersions } = open(async () => undefined);
+			const { page, queryClient, listOrgHarnessVersions } = open(async () => undefined);
 			page();
 			await toggle();
-			listOrgHarnessVersions.mockImplementation(async () => {
+			listOrgHarnessVersions.mockImplementationOnce(async () => {
 				on.codex = true;
 				return versions();
 			});
 			fireEvent.click(await toggle());
 			expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't change auto-update for Codex.");
 			expect(await toggle()).toBeChecked();
+
+			on.codex = false;
+			await act(() => queryClient.refetchQueries({ queryKey: ["cloud-harness-versions"] }));
+			await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+			expect(await toggle()).not.toBeChecked();
+		});
+
+		it("keeps showing an agent another admin turned on while this turn-on was failing", async () => {
+			on = { "claude-code": false, codex: false, cursor: false };
+			let failSave = () => {};
+			const saved = new Promise<void>((_, reject) => { failSave = () => reject(new CloudCpError("Try again later.", { status: 503 })); });
+			const { page, queryClient, listOrgHarnessVersions } = open(() => saved);
+			page();
+			fireEvent.click(await toggle());
+			await waitFor(async () => expect(await toggle()).toBeDisabled());
+			on.codex = true;
+			await act(() => queryClient.refetchQueries({ queryKey: ["cloud-harness-versions"] }));
+			listOrgHarnessVersions.mockRejectedValueOnce(new CloudCpError("Try again later.", { status: 503 }));
+			await act(async () => failSave());
+			expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't change auto-update for Claude Code");
+			expect(await toggle()).toBeChecked();
+			expect(await toggle()).toHaveAccessibleDescription(expect.stringContaining("On only for Codex."));
 		});
 
 		it("keeps offering to turn off an agent it could not turn off, though the page showed it off", async () => {
