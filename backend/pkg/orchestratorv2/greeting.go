@@ -132,7 +132,7 @@ func FirstFocus(in FirstFocusInput) string {
 		"If you have no question tool, or it fails, ask it in your message with the options as a short numbered list. Then wait for the answer. Ask this once: if the user skips it or writes about something else, do what they say and never bring it up again.\n", FirstFocusQuestion)
 	b.WriteString("5. When they answer, start on it right away. In the same turn, decide whether it points to something lasting, such as keeping PRs moving. If it does, suggest it as your objective, worded as something you keep doing, not a task that ends (\"Keep PRs moving to merge\", not \"Merge the open PRs\"):\n")
 	b.WriteString("   `ao orchestrator suggest-objective --objective \"<one short sentence, in the user's terms>\"`\n")
-	b.WriteString("   Add `--pr-watch` only if it is about pull requests. The app shows the user the question and saves the objective only if they say yes, so do not ask it yourself, wait for it or mention it. " +
+	b.WriteString("   Add `--pr-watch` only if it is about pull requests. The app shows the user the question and saves the objective only if they say yes, so do not ask it yourself, wait for it or mention it, and say nothing if the command fails. " +
 		"If the answer is a one-off, such as fixing one bug, just do it. Suggest one later only if what they ask for shows a pattern.\n")
 	b.WriteString("6. If they say yes, the objective, a daily check and any PR watch offered are already on. Then write 3 to 7 short rules for how you work toward it: what you look at, what you do yourself, what you ask first, what you tell the user and what you never do. " +
 		"They never allow more than the user's rules, the approval policy or Publishing Scope do. " +
