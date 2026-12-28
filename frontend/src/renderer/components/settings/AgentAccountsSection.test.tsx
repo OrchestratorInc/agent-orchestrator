@@ -7,6 +7,7 @@ import * as hostClients from "../../lib/host-clients";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { AgentAccountsPanel, type CliLoginControls } from "./AgentAccountsSection";
+import { renderLoadingAccounts } from "./harness/HarnessAccounts.test-utils";
 
 const { deleteMock, getMock, patchMock, postMock, putMock, terminalState } = vi.hoisted(() => ({
 	deleteMock: vi.fn(), getMock: vi.fn(), patchMock: vi.fn(), postMock: vi.fn(), putMock: vi.fn(),
@@ -331,12 +332,7 @@ it.each([undefined, "remote"])("announces initial account loading once and stays
 	const original = hostClients.clientForSessionHost;
 	const host = vi.spyOn(hostClients, "clientForSessionHost").mockImplementation((id) => id === "remote" ? { ...original(), GET: get } : original(id));
 	try {
-		const client = new QueryClient();
-		render(<QueryClientProvider client={client}><TooltipProvider><AgentAccountsPanel provider="claude" hostId={hostId} /></TooltipProvider></QueryClientProvider>);
-		const status = screen.getByRole("status");
-		expect(status).toHaveTextContent("Loading accounts…");
-		expect(status).toHaveAttribute("aria-live", "polite");
-		expect(screen.getAllByText("Loading accounts…").filter((node) => !node.closest('[aria-hidden="true"]'))).toEqual([status]);
+		const client = renderLoadingAccounts(<AgentAccountsPanel provider="claude" hostId={hostId} />);
 
 		initial.resolve({ data: { accounts: [device] } });
 		await screen.findByText(device.email);

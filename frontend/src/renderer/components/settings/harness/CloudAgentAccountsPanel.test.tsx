@@ -6,6 +6,7 @@ import { appI18n } from "../../../i18n";
 import type { CloudCpAgentAccount } from "../../../lib/cloud-cp";
 import { TooltipProvider } from "../../ui/tooltip";
 import { CloudAgentAccountsPanel } from "./CloudAgentAccountsPanel";
+import { renderLoadingAccounts } from "./HarnessAccounts.test-utils";
 
 const cloud = vi.hoisted(() => ({
 	listAgentAccounts: vi.fn(),
@@ -66,11 +67,7 @@ describe("CloudAgentAccountsPanel", () => {
 		const initial = Promise.withResolvers<unknown>();
 		const poll = Promise.withResolvers<unknown>();
 		cloud.listAgentAccounts.mockReturnValueOnce(initial.promise).mockReturnValueOnce(poll.promise);
-		const client = renderPanel();
-		const status = screen.getByRole("status");
-		expect(status).toHaveTextContent("Loading accounts…");
-		expect(status).toHaveAttribute("aria-live", "polite");
-		expect(screen.getAllByText("Loading accounts…").filter((node) => !node.closest('[aria-hidden="true"]'))).toEqual([status]);
+		const client = renderLoadingAccounts(<CloudAgentAccountsPanel agent="codex" />);
 
 		const result = { agentAccounts: [account({ email: "work@example.test" })] };
 		initial.resolve(result);
