@@ -367,11 +367,13 @@ func (s *Service) SetCanvas(ctx context.Context, enabled bool) (Snapshot, error)
 	return s.Get(ctx)
 }
 
+// BackgroundCIEnabled reports the Background CI setting; a failed read counts as off.
 func (s *Service) BackgroundCIEnabled(ctx context.Context) bool {
 	snapshot, err := s.store.GetAppSettings(ctx)
 	return err == nil && snapshot.BackgroundCI
 }
 
+// SetBackgroundCI turns Background CI on or off.
 func (s *Service) SetBackgroundCI(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetBackgroundCI(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err

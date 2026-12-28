@@ -5639,6 +5639,7 @@ type ClaudeInChromeOverrideDTO struct {
 	On        bool   `json:"on"`
 }
 
+// UpdateBackgroundCIRequest switches Background CI.
 type UpdateBackgroundCIRequest struct {
 	Enabled *bool `json:"enabled"`
 }

@@ -9,8 +9,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
+// PRSubscriptionEvent names a PR change a watch can wait for.
 type PRSubscriptionEvent string
 
+// PR events a watch can fire with. PREventSuperseded is reported, never requested.
 const (
 	PREventCIPassed         PRSubscriptionEvent = "ci_passed"
 	PREventCIFailed         PRSubscriptionEvent = "ci_failed"
@@ -26,8 +28,10 @@ const (
 	PREventSuperseded       PRSubscriptionEvent = "superseded"
 )
 
+// PRSubscriptionStatus is where a watch is between creation and delivery.
 type PRSubscriptionStatus string
 
+// Watch statuses. A pending watch has a reserved delivery not yet acknowledged.
 const (
 	PRSubscriptionPending  PRSubscriptionStatus = "pending"
 	PRSubscriptionActive   PRSubscriptionStatus = "active"
@@ -35,6 +39,7 @@ const (
 	PRSubscriptionCanceled PRSubscriptionStatus = "canceled"
 )
 
+// Watch grace periods and limits.
 const (
 	PRSubscriptionNoChecksGrace = 2 * time.Minute
 	PRSubscriptionReadyGrace    = 45 * time.Second
@@ -42,11 +47,13 @@ const (
 	MaxActivePRSubscriptions    = 25
 )
 
+// Errors returned when a watch cannot be stored.
 var (
 	ErrInvalidPRSubscription      = errors.New("invalid PR subscription")
 	ErrPRSubscriptionLimitReached = errors.New("too many active PR subscriptions")
 )
 
+// AllPRSubscriptionEvents returns every event a caller may request.
 func AllPRSubscriptionEvents() []PRSubscriptionEvent {
 	return []PRSubscriptionEvent{
 		PREventCIPassed,
@@ -63,6 +70,7 @@ func AllPRSubscriptionEvents() []PRSubscriptionEvent {
 	}
 }
 
+// ValidPRSubscriptionEvent reports whether a caller may request e.
 func ValidPRSubscriptionEvent(e PRSubscriptionEvent) bool {
 	switch e {
 	case PREventCIPassed, PREventCIFailed, PREventCIFinished,
@@ -74,6 +82,7 @@ func ValidPRSubscriptionEvent(e PRSubscriptionEvent) bool {
 	return false
 }
 
+// NormalizePRSubscriptionEvents cleans and deduplicates events, refusing an empty or unknown one.
 func NormalizePRSubscriptionEvents(events []PRSubscriptionEvent) ([]PRSubscriptionEvent, error) {
 	if len(events) == 0 {
 		return nil, ErrInvalidPRSubscription
@@ -96,6 +105,7 @@ func NormalizePRSubscriptionEvents(events []PRSubscriptionEvent) ([]PRSubscripti
 	return out, nil
 }
 
+// PRSubscriptionBaseline is the PR state a watch compares new observations against.
 type PRSubscriptionBaseline struct {
 	HeadSHA                string    `json:"headSha,omitempty"`
 	ExplicitHead           bool      `json:"explicitHead,omitempty"`
@@ -112,6 +122,7 @@ type PRSubscriptionBaseline struct {
 	ConversationCommentIDs []string  `json:"conversationCommentIds,omitempty"`
 }
 
+// PRSubscription is a session's one-shot watch on a pull request.
 type PRSubscription struct {
 	ID           string
 	SessionID    SessionID
@@ -131,14 +142,17 @@ type PRSubscription struct {
 	ClosedAt     time.Time
 }
 
+// WantsEvent reports whether the watch asked for e.
 func (s PRSubscription) WantsEvent(e PRSubscriptionEvent) bool {
 	return slices.Contains(s.Events, e)
 }
 
+// WaitsForReadyCI reports whether the watch waits for a CI result that draft PRs may not produce.
 func (s PRSubscription) WaitsForReadyCI() bool {
 	return s.WantsEvent(PREventCIPassed) || s.WantsEvent(PREventCIFinished) || s.WantsEvent(PREventReadyToMerge)
 }
 
+// Validate checks the watch's required fields and that ClosedAt matches its status.
 func (s PRSubscription) Validate() error {
 	if strings.TrimSpace(s.ID) == "" || s.SessionID == "" || strings.TrimSpace(s.PRURL) == "" {
 		return ErrInvalidPRSubscription

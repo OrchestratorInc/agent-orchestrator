@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
+// CreatePRSubscription stores a watch, replacing the session's open one for the same PR and events.
 func (s *Store) CreatePRSubscription(ctx context.Context, sub domain.PRSubscription) (domain.PRSubscription, error) {
 	events, err := domain.NormalizePRSubscriptionEvents(sub.Events)
 	if err != nil {
@@ -83,6 +84,7 @@ func (s *Store) CreatePRSubscription(ctx context.Context, sub domain.PRSubscript
 	return prSubscriptionFromGen(created), nil
 }
 
+// GetPRSubscription returns a watch by ID and whether it exists.
 func (s *Store) GetPRSubscription(ctx context.Context, id string) (domain.PRSubscription, bool, error) {
 	row, err := s.qr.GetPRSubscription(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -94,6 +96,7 @@ func (s *Store) GetPRSubscription(ctx context.Context, id string) (domain.PRSubs
 	return prSubscriptionFromGen(row), true, nil
 }
 
+// ListPRSubscriptionsBySession returns a session's open watches, or all of them with includeClosed.
 func (s *Store) ListPRSubscriptionsBySession(ctx context.Context, sessionID domain.SessionID, includeClosed bool) ([]domain.PRSubscription, error) {
 	var (
 		rows []gen.PRSubscription
@@ -110,6 +113,7 @@ func (s *Store) ListPRSubscriptionsBySession(ctx context.Context, sessionID doma
 	return prSubscriptionsFromGen(rows), nil
 }
 
+// ListActivePRSubscriptionsByPR returns the active and pending watches on a PR.
 func (s *Store) ListActivePRSubscriptionsByPR(ctx context.Context, prURL string) ([]domain.PRSubscription, error) {
 	rows, err := s.qr.ListActivePRSubscriptionsByPR(ctx, prURL)
 	if err != nil {
@@ -118,6 +122,7 @@ func (s *Store) ListActivePRSubscriptionsByPR(ctx context.Context, prURL string)
 	return prSubscriptionsFromGen(rows), nil
 }
 
+// ListActiveSubscribedPRURLs returns the PRs the observer must keep reading for a watch.
 func (s *Store) ListActiveSubscribedPRURLs(ctx context.Context) ([]string, error) {
 	urls, err := s.qr.ListActiveSubscribedPRURLs(ctx)
 	if err != nil {
@@ -126,6 +131,7 @@ func (s *Store) ListActiveSubscribedPRURLs(ctx context.Context) ([]string, error
 	return urls, nil
 }
 
+// HasActivePRSubscriptionsForPR reports whether a watch still needs the PR observed.
 func (s *Store) HasActivePRSubscriptionsForPR(ctx context.Context, prURL string) (bool, error) {
 	has, err := s.qr.HasActivePRSubscriptionsForPR(ctx, prURL)
 	if err != nil {
@@ -134,6 +140,7 @@ func (s *Store) HasActivePRSubscriptionsForPR(ctx context.Context, prURL string)
 	return has, nil
 }
 
+// UpdatePRSubscriptionBaseline saves the state a watch compares against.
 func (s *Store) UpdatePRSubscriptionBaseline(ctx context.Context, id string, baseline domain.PRSubscriptionBaseline) error {
 	raw, err := json.Marshal(baseline)
 	if err != nil {
@@ -150,6 +157,7 @@ func (s *Store) UpdatePRSubscriptionBaseline(ctx context.Context, id string, bas
 	return nil
 }
 
+// ClosePRSubscription closes an open watch and reports whether it was still open.
 func (s *Store) ClosePRSubscription(ctx context.Context, id string, status domain.PRSubscriptionStatus, firedEvent domain.PRSubscriptionEvent, firedSummary string, at time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -166,6 +174,7 @@ func (s *Store) ClosePRSubscription(ctx context.Context, id string, status domai
 	return n > 0, nil
 }
 
+// CancelActivePRSubscriptionsBySession cancels a session's open watches and returns how many.
 func (s *Store) CancelActivePRSubscriptionsBySession(ctx context.Context, sessionID domain.SessionID, at time.Time) (int64, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -222,6 +231,7 @@ func prSubscriptionEventSetKey(events []domain.PRSubscriptionEvent) string {
 	return string(raw)
 }
 
+// ReservePRSubscription ties an active watch to one delivery and reports whether it won the reservation.
 func (s *Store) ReservePRSubscription(ctx context.Context, sub domain.PRSubscription) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -238,11 +248,13 @@ func (s *Store) ReservePRSubscription(ctx context.Context, sub domain.PRSubscrip
 	return n == 1, err
 }
 
+// ListPRSubscriptionDelivery returns the watches reserved for a delivery.
 func (s *Store) ListPRSubscriptionDelivery(ctx context.Context, deliveryID string) ([]domain.PRSubscription, error) {
 	rows, err := s.qr.ListPRSubscriptionDelivery(ctx, deliveryID)
 	return prSubscriptionsFromGen(rows), err
 }
 
+// SettlePRSubscriptionDelivery marks a delivery's watches fired, or active again when acceptedAt is zero.
 func (s *Store) SettlePRSubscriptionDelivery(ctx context.Context, id domain.SessionID, deliveryID string, acceptedAt time.Time) error {
 	if deliveryID == "" {
 		return domain.ErrInvalidPRSubscription

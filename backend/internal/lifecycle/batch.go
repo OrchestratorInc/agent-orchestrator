@@ -88,6 +88,7 @@ func (m *Manager) SetBatchWindow(d time.Duration) {
 	m.batch.window = d
 }
 
+// SetBackgroundCIEnabled wires the Background CI setting read before steering.
 func (m *Manager) SetBackgroundCIEnabled(enabled func(context.Context) bool) {
 	m.batch.mu.Lock()
 	defer m.batch.mu.Unlock()

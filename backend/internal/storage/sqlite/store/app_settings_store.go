@@ -208,6 +208,7 @@ func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) erro
 	return nil
 }
 
+// SetBackgroundCI persists the Background CI switch.
 func (s *Store) SetBackgroundCI(ctx context.Context, enabled bool, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()

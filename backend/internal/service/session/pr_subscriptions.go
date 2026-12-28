@@ -30,6 +30,7 @@ type prSubscriptionDetailsReader interface {
 	GetPRDetails(ctx context.Context, prURL string) (domain.PullRequestDetails, bool, error)
 }
 
+// CreatePRSubscriptionInput is a request to watch a PR; an empty PR means the session's own.
 type CreatePRSubscriptionInput struct {
 	PR      string
 	Events  []domain.PRSubscriptionEvent
@@ -37,6 +38,7 @@ type CreatePRSubscriptionInput struct {
 	HeadSHA string
 }
 
+// CreatePRSubscriptionResult is the new watch with the PR's state when it was created.
 type CreatePRSubscriptionResult struct {
 	Subscription        domain.PRSubscription
 	PROwnerSessionID    domain.SessionID
@@ -46,10 +48,12 @@ type CreatePRSubscriptionResult struct {
 	CurrentHeadSHA      string
 }
 
+// SetBackgroundCIEnabled wires the Background CI setting that gates new watches.
 func (s *Service) SetBackgroundCIEnabled(enabled func(context.Context) bool) {
 	s.backgroundCI = enabled
 }
 
+// CreatePRSubscription starts a watch, refusing while Background CI is off.
 func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID, in CreatePRSubscriptionInput) (CreatePRSubscriptionResult, error) {
 	if s.backgroundCI == nil || !s.backgroundCI(ctx) {
 		return CreatePRSubscriptionResult{}, apierr.Conflict("BACKGROUND_CI_DISABLED", "Background CI is disabled on this machine. Keep waiting in the foreground if a result is required.", nil)
@@ -140,6 +144,7 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 	}, nil
 }
 
+// ListPRSubscriptions returns the session's watches, even while Background CI is off.
 func (s *Service) ListPRSubscriptions(ctx context.Context, id domain.SessionID, includeClosed bool) ([]domain.PRSubscription, error) {
 	subStore, ok := s.store.(prSubscriptionStore)
 	if !ok {
@@ -153,6 +158,7 @@ func (s *Service) ListPRSubscriptions(ctx context.Context, id domain.SessionID, 
 	return subStore.ListPRSubscriptionsBySession(ctx, id, includeClosed)
 }
 
+// CancelPRSubscription cancels an open watch and returns a closed one unchanged.
 func (s *Service) CancelPRSubscription(ctx context.Context, id domain.SessionID, subscriptionID string) (domain.PRSubscription, error) {
 	subStore, ok := s.store.(prSubscriptionStore)
 	if !ok {

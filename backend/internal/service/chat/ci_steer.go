@@ -35,6 +35,7 @@ func allQueuedCINudges(batch []domain.QueuedTurn) bool {
 	return true
 }
 
+// CanSteerCI reports whether a CI failure can join the session's running Chat turn.
 func (s *Service) CanSteerCI(ctx context.Context, id domain.SessionID) bool {
 	c, err := s.Controller(id)
 	if err != nil || s.HasComposerDraft(id) || c.harness == domain.HarnessAgy || c.handoffActive() || !c.busy() {
