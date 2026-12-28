@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, Form, Section } from "@expo/ui/swift-ui";
 import { disabled } from "@expo/ui/swift-ui/modifiers";
 import { Stack } from "expo-router";
@@ -10,6 +9,7 @@ import { FormFooter, formModifiers, FormPasswordField, FormSection, FormTextFiel
 import { Spinner } from "./Spinner";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { useManualConnect, type ManualConnectProps } from "./useManualConnect";
+import { ScreenHost } from "./native-host";
 
 // iOS: a SwiftUI Form on a pushed page. app/connect.tsx titles the bar, which
 // holds the stack's back; Connect (or Save) is the bar's trailing item.
@@ -51,7 +51,7 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 		<>
 			{headerItems}
 			<FormFocusContext value={focus}>
-				<Host style={{ flex: 1 }} colorScheme={scheme}>
+				<ScreenHost style={{ flex: 1 }} colorScheme={scheme}>
 					<Form modifiers={formModifiers(t)}>
 						<Section modifiers={sectionModifiers(t)}>
 							<FormTextField
@@ -112,7 +112,7 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 							</Section>
 						) : null}
 					</Form>
-				</Host>
+				</ScreenHost>
 			</FormFocusContext>
 		</>
 	);

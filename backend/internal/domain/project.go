@@ -46,9 +46,13 @@ type ProjectRecord struct {
 	// IdentityRevision counts changes to the orchestrator's name, objective and
 	// repos, so an orchestrator can be told of them on its next turn.
 	IdentityRevision int64
+	// DefaultColor is the color the orchestrator shows while the user has chosen none, saved once so it never moves.
+	DefaultColor string
 	// Config holds the typed per-project configuration AO resolves at spawn. An
 	// IsZero value means unset.
 	Config ProjectConfig
+	// ConfigRevision identifies the stored config, so a read-edit-write can refuse to overwrite a newer change.
+	ConfigRevision string
 }
 
 // GitStatus tracks whether a workspace child is a usable git repository

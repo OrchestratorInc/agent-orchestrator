@@ -219,3 +219,10 @@ it.each(["no_error_object", "no_stack", "no_app_frames"])("records frame loss: %
  captureExceptionToSentry(error, { unhandled: true });
  expect(capture.mock.calls.at(-1)?.[0].tags.frame_loss).toBe(reason);
 });
+
+it("tags a query failure with its key root hash and drops anything else", () => {
+ captureExceptionToSentry(new Error("Missing queryFn"), { operation: "query", queryKeyHash: "7259d8aa" });
+ expect(capture.mock.calls.at(-1)?.[0].tags.query_key_hash).toBe("7259d8aa");
+ captureExceptionToSentry(new Error("Missing queryFn"), { operation: "query", queryKeyHash: "private-project-id" });
+ expect(capture.mock.calls.at(-1)?.[0].tags.query_key_hash).toBeUndefined();
+});

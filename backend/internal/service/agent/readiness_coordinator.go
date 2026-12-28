@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"slices"
 	"sort"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
@@ -100,6 +102,10 @@ type readinessEntry struct {
 	authFailures    int
 	nextRetryAt     time.Time
 	retryGeneration uint64
+	// installAssumed marks an installed result from a presence pass, which never ran the binary.
+	installAssumed bool
+	// versionRejected marks a full check that found the binary too old, which a presence pass cannot disprove.
+	versionRejected bool
 }
 
 type readinessCall struct {
@@ -197,7 +203,7 @@ func newReadinessCoordinator(cfg readinessCoordinatorConfig) *readinessCoordinat
 		interrupt, canInterrupt := item.Agent.(ports.TurnInterruptKey)
 		canInterrupt = canInterrupt && interrupt.InterruptKey() != ""
 		c.entries[id] = &readinessEntry{snapshot: domain.AgentReadinessSnapshot{
-			ID: id, Label: label, CanStopTurn: canInterrupt,
+			ID: id, Label: label, CanStopTurn: canInterrupt, BuiltIn: item.Harness.BuiltInOn(runtime.GOOS),
 			Installation: domain.AgentInstallationObservation{
 				State: domain.AgentInstallationUnknown, Freshness: domain.AgentReadinessStale,
 				ReasonCode: domain.AgentReadinessReasonNotChecked, Reason: "Installation has not been checked yet.",
@@ -556,6 +562,22 @@ func readinessFailureCategory(snapshot domain.AgentReadinessSnapshot) string {
 	return ""
 }
 
+// reportAuthenticationFailure counts a check that could not finish, or a
+// signed-in CLI whose provider rejected the login. Signed out is not a failure,
+// and callers skip a check the daemon's shutdown cancelled.
+func reportAuthenticationFailure(harness domain.AgentHarness, auth domain.AgentAuthenticationObservation, failed bool) {
+	if failed {
+		failuretelemetry.Check(harness, "auth", auth.ReasonCode)
+		return
+	}
+	for _, step := range auth.Diagnostics {
+		if step.Code == "native_login_rejected" {
+			failuretelemetry.Check(harness, "auth", step.Code)
+			return
+		}
+	}
+}
+
 func isReadinessFailureCode(code string) bool {
 	switch code {
 	case domain.AgentReadinessReasonInstallCheckTimeout,
@@ -575,6 +597,8 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	install := domain.AgentInstallationObservation{}
 	auth := domain.AgentAuthenticationObservation{}
 	installFailed := false
+	installAssumed := false
+	versionRejected := false
 	authFailed := false
 	if !ok {
 		now := c.now()
@@ -582,19 +606,40 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 		installFailed = true
 	} else {
 		if needed&readinessInvalidateInstallation != 0 {
-			install, installFailed = c.checkInstallation(item, presenceOnly)
+			install, versionRejected, installFailed = c.checkInstallation(item, presenceOnly)
+			_, resolvesPresence := item.Agent.(ports.AgentBinaryPresenceResolver)
+			installAssumed = presenceOnly && resolvesPresence
+			if installFailed && c.ctx.Err() == nil {
+				failuretelemetry.Check(item.Harness, "install", install.ReasonCode)
+			}
 		}
 		if !installFailed {
 			state := install.State
 			if needed&readinessInvalidateInstallation == 0 {
 				c.mu.Lock()
 				state = c.entries[id].snapshot.Installation.State
+				installAssumed = c.entries[id].installAssumed
 				c.mu.Unlock()
 			}
 			switch state {
 			case domain.AgentInstallationInstalled:
 				if needed&readinessInvalidateAuthentication != 0 {
 					auth, authFailed = c.checkAuthentication(item, purpose)
+					if auth.ReasonCode == domain.AgentReadinessReasonAuthCheckFailed && installAssumed {
+						install, versionRejected, installFailed = c.checkInstallation(item, false)
+						installAssumed = installFailed
+						needed |= readinessInvalidateInstallation
+						if install.State == domain.AgentInstallationNotInstalled {
+							auth, authFailed = skippedAuthentication(c.now()), false
+						}
+					}
+					if c.ctx.Err() == nil {
+						if installFailed {
+							failuretelemetry.Check(item.Harness, "install", install.ReasonCode)
+						} else {
+							reportAuthenticationFailure(item.Harness, auth, authFailed)
+						}
+					}
 				}
 			case domain.AgentInstallationNotInstalled:
 				auth = skippedAuthentication(c.now())
@@ -610,8 +655,15 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	if needed&readinessInvalidateInstallation != 0 {
 		if installFailed {
 			preserveInstallationFailure(&entry.snapshot.Installation, install)
+			if installAssumed {
+				entry.invalidated |= readinessInvalidateInstallation
+			}
+		} else if entry.versionRejected && installAssumed && install.State == domain.AgentInstallationInstalled {
+			entry.invalidated |= readinessInvalidateInstallation
 		} else {
 			entry.snapshot.Installation = install
+			entry.installAssumed = installAssumed
+			entry.versionRejected = versionRejected
 			if entry.installVersion == call.installVersion &&
 				(!presenceOnly || install.ReasonCode != domain.AgentReadinessReasonInstallIdentityPending) {
 				entry.invalidated &^= readinessInvalidateInstallation
@@ -690,7 +742,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	}
 }
 
-func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent, presenceOnly bool) (domain.AgentInstallationObservation, bool) {
+func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent, presenceOnly bool) (observation domain.AgentInstallationObservation, versionRejected, failed bool) {
 	attempted := c.now()
 	timeout := c.installTimeout
 	if timeout == defaultInstallCheckTimeout {
@@ -712,16 +764,19 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 	} else if resolver, ok := item.Agent.(ports.AgentBinaryResolver); ok {
 		path, err = resolver.ResolveBinary(ctx)
 	} else {
-		return successfulInstallation(attempted, domain.AgentInstallationUnknown, domain.AgentReadinessReasonInstallCheckUnsupported, "Installation checks are not supported for this harness."), false
+		return successfulInstallation(attempted, domain.AgentInstallationUnknown, domain.AgentReadinessReasonInstallCheckUnsupported, "Installation checks are not supported for this harness."), false, false
 	}
 	if errors.Is(err, ports.ErrAgentBinaryIdentityUnknown) {
-		return successfulInstallation(attempted, domain.AgentInstallationUnknown, domain.AgentReadinessReasonInstallIdentityPending, item.Manifest.Name+" is present but its identity has not been confirmed."), false
+		return successfulInstallation(attempted, domain.AgentInstallationUnknown, domain.AgentReadinessReasonInstallIdentityPending, item.Manifest.Name+" is present but its identity has not been confirmed."), false, false
 	}
 	if err == nil && path != "" {
-		return successfulInstallation(attempted, domain.AgentInstallationInstalled, domain.AgentReadinessReasonInstalled, item.Manifest.Name+" is installed."), false
+		if item.Harness.BuiltInOn(runtime.GOOS) {
+			return successfulInstallation(attempted, domain.AgentInstallationInstalled, domain.AgentReadinessReasonInstalled, item.Manifest.Name+" is built into Orchestrator."), false, false
+		}
+		return successfulInstallation(attempted, domain.AgentInstallationInstalled, domain.AgentReadinessReasonInstalled, item.Manifest.Name+" is installed."), false, false
 	}
 	if errors.Is(err, ports.ErrAgentBinaryNotFound) {
-		return successfulInstallation(attempted, domain.AgentInstallationNotInstalled, domain.AgentReadinessReasonNotInstalled, item.Manifest.Name+" is not installed."), false
+		return successfulInstallation(attempted, domain.AgentInstallationNotInstalled, domain.AgentReadinessReasonNotInstalled, item.Manifest.Name+" is not installed."), false, false
 	}
 	var incompatibleVersion *opencode.IncompatibleVersionError
 	if errors.As(err, &incompatibleVersion) {
@@ -729,12 +784,17 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 		if replaced := incompatibleVersion.ReplacedOpenCode1Message(); replaced != "" {
 			message = replaced
 		}
-		return successfulInstallation(attempted, domain.AgentInstallationNotInstalled, domain.AgentReadinessReasonNotInstalled, message), false
+		return successfulInstallation(attempted, domain.AgentInstallationNotInstalled, domain.AgentReadinessReasonNotInstalled, message), false, false
+	}
+	var unsupportedVersion *ports.AgentVersionUnsupportedError
+	if errors.As(err, &unsupportedVersion) {
+		message := fmt.Sprintf("%s %s is too old. Orchestrator needs version %s or newer.", item.Manifest.Name, unsupportedVersion.Installed, unsupportedVersion.Minimum)
+		return successfulInstallation(attempted, domain.AgentInstallationNotInstalled, domain.AgentReadinessReasonNotInstalled, message), true, false
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return failedInstallation(attempted, domain.AgentReadinessReasonInstallCheckTimeout, "Installation check timed out."), true
+		return failedInstallation(attempted, domain.AgentReadinessReasonInstallCheckTimeout, "Installation check timed out."), false, true
 	}
-	return failedInstallation(attempted, domain.AgentReadinessReasonInstallCheckFailed, "Installation check failed."), true
+	return failedInstallation(attempted, domain.AgentReadinessReasonInstallCheckFailed, "Installation check failed."), false, true
 }
 
 func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAgent, purpose domain.AgentReadinessPurpose) (observation domain.AgentAuthenticationObservation, failed bool) {

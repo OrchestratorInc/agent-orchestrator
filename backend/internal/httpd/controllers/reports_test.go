@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,11 +24,13 @@ type fakeReportService struct {
 	reports []domain.ReportRecord
 }
 
-func (f *fakeReportService) ListProject(_ context.Context, projectID domain.ProjectID) ([]domain.ReportRecord, error) {
+func (f *fakeReportService) ListProject(_ context.Context, projectID domain.ProjectID, sessions ...domain.SessionID) ([]domain.ReportRecord, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	return append([]domain.ReportRecord(nil), f.reports...), nil
+	return slices.DeleteFunc(slices.Clone(f.reports), func(r domain.ReportRecord) bool {
+		return len(sessions) > 0 && !slices.Contains(sessions, r.SessionID)
+	}), nil
 }
 
 func (f *fakeReportService) Create(_ context.Context, input reportsvc.CreateInput) (domain.ReportRecord, error) {

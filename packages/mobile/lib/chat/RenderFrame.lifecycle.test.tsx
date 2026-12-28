@@ -22,7 +22,13 @@ vi.mock("expo-router/react-navigation", async () => {
 vi.mock("expo-linking", () => ({ openURL: vi.fn() }));
 vi.mock("../config", () => ({ authHeaders: () => ({ Authorization: "Bearer test" }), httpBase: () => "http://lab:3011", machineIdentity: () => "host.lab-host" }));
 vi.mock("../haptics", () => ({ haptics: { tap: () => {} } }));
-vi.mock("../store", () => ({ useApp: () => ({ config: { host: "lab", httpPort: "3011", muxPort: "", password: "test" }, currentHostId: "lab-host" }) }));
+vi.mock("../store", () => {
+	const app = { config: { host: "lab", httpPort: "3011", muxPort: "", password: "test" }, currentHostId: "lab-host" };
+	return {
+		useApp: () => app,
+		useAppSelector: <T,>(selector: (state: typeof app) => T) => selector(app),
+	};
+});
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#000" });
 	return { useTheme: () => theme, useThemeState: () => ({ scheme: "dark" }), useThemedStyles: (factory: (t: unknown) => unknown) => factory(theme) };

@@ -1,0 +1,5 @@
+{
+	"title": "CLI",
+	"defaultOpen": false,
+	"pages": ["index", "commands"]
+}

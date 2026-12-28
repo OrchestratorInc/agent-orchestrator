@@ -12,7 +12,7 @@ export const OPTION_MENU_ROW =
 	"relative isolate flex min-w-0 items-center gap-2.5 rounded-none px-2 py-1.5 text-control text-muted-foreground outline-none whitespace-nowrap transition-none! before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-md focus:before:bg-interactive-hover focus:text-foreground data-highlighted:before:bg-interactive-hover data-highlighted:text-foreground data-[search-active=true]:before:bg-interactive-hover data-[search-active=true]:text-foreground data-[active=true]:before:bg-interactive-hover data-[active=true]:text-foreground";
 
 export const OPTION_MENU_LABEL =
-	"px-2 py-1.5 text-caption tracking-wide text-passive";
+	"px-2 py-1.5 text-caption text-muted-foreground";
 
 /**
  * The quiet filled trigger both this menu and the Settings pickers wear —
@@ -55,16 +55,22 @@ export function OptionMenu({ modal, ...props }: React.ComponentProps<typeof Drop
 
 export const OptionMenuTrigger = forwardRef<
 	HTMLButtonElement,
-	ButtonHTMLAttributes<HTMLButtonElement> & { showCaret?: boolean; variant?: "secondary" | "ghost" }
->(function OptionMenuTrigger({ className, children, showCaret = true, variant = "secondary", ...props }, ref) {
+	ButtonHTMLAttributes<HTMLButtonElement> & {
+		showCaret?: boolean;
+		variant?: "secondary" | "ghost";
+		/** Why the menu may not open, as the tooltip. The button's `disabled` alone still opens it on a real press. */
+		lockedReason?: string;
+	}
+>(function OptionMenuTrigger({ className, children, showCaret = true, variant = "secondary", lockedReason, title, ...props }, ref) {
 	return (
-		<DropdownMenuPrimitive.Trigger asChild>
-			<button ref={ref} type="button" className={cn("group/option-menu-trigger", variant === "ghost" ? MENU_GHOST_TRIGGER_CHROME : MENU_TRIGGER_CHROME, className)} {...props}>
+		<DropdownMenuPrimitive.Trigger asChild disabled={lockedReason !== undefined}>
+			<button ref={ref} type="button" title={lockedReason ?? title} className={cn("group/option-menu-trigger", variant === "ghost" ? MENU_GHOST_TRIGGER_CHROME : MENU_TRIGGER_CHROME, className)} {...props}>
 				{children}
 				{showCaret ? (
 					<ChevronDown
 						className="size-icon-sm shrink-0 group-data-[state=open]/option-menu-trigger:rotate-180"
 						aria-hidden="true"
+						data-option-caret=""
 					/>
 				) : null}
 			</button>

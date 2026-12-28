@@ -1,8 +1,7 @@
 package domain
 
 // OrchestratorMode is which interface the app shows over the same projects:
-// V1 (projects) or V2 (bots). It is UI-only; the daemon behaves the same in
-// both.
+// V1 (projects) or V2 (bots). V2 also changes the orchestrator prompt and report routing.
 type OrchestratorMode string
 
 const (

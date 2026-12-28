@@ -1,9 +1,9 @@
-import { Host } from "@expo/ui";
 import { Form, Section } from "@expo/ui/swift-ui";
 import { FormFooter, formModifiers, FormSection, FormTextField, sectionModifiers } from "./formFields";
 import { MACHINE_NAME_HINT, type MachineNameFormProps } from "./MachineNameForm.types";
 import { MachineSymbolMenu } from "./MachineSymbolMenu";
 import { useTheme, useThemeState } from "./ThemeProvider";
+import { ScreenHost } from "./native-host";
 
 export { MACHINE_NAME_HINT, type MachineNameFormProps } from "./MachineNameForm.types";
 
@@ -13,7 +13,7 @@ export function MachineNameForm({ name, onChangeName, symbol, onSelectSymbol, ic
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	return (
-		<Host style={{ flex: 1 }} colorScheme={scheme}>
+		<ScreenHost style={{ flex: 1 }} colorScheme={scheme}>
 			<Form modifiers={formModifiers(t)}>
 				<Section footer={<FormFooter>{MACHINE_NAME_HINT}</FormFooter>} modifiers={sectionModifiers(t)}>
 					<FormTextField
@@ -32,6 +32,6 @@ export function MachineNameForm({ name, onChangeName, symbol, onSelectSymbol, ic
 					<MachineSymbolMenu selected={symbol} onSelect={onSelectSymbol} testID="machine-name-symbol" />
 				</FormSection>
 			</Form>
-		</Host>
+		</ScreenHost>
 	);
 }

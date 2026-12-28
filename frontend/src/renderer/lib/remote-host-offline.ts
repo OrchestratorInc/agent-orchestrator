@@ -9,10 +9,10 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
 export const RETRY_FEEDBACK_MS = 700;
 
 /** Why an offline host could not be reached, in words the UI can show. */
-export function offlineReason(host: RemoteHost | undefined, t: TFunction): string {
+export function offlineReason(host: Pick<RemoteHost, "failureReason" | "unreachable" | "missedCheck" | "error"> | undefined, t: TFunction): string {
 	if (host?.failureReason === "unauthorized") return t("remote.hostUnauthorized");
 	if (host?.failureReason === "incompatible") return t("remote.hostIncompatible");
-	if (host?.unreachable) return t("remote.notAnswering");
+	if (host?.unreachable || host?.missedCheck) return t("remote.notAnswering");
 	if (host?.error) return host.error;
 	return t("remote.hostOffline");
 }

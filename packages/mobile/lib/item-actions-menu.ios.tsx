@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, Image, Menu } from "@expo/ui/swift-ui";
 import { accessibilityLabel as a11yLabel, buttonStyle, contentShape, disabled as disabledModifier, frame, shapes, tint } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet, View } from "react-native";
@@ -7,6 +6,7 @@ import { Spinner } from "./Spinner";
 import { symbols } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { iconSize, touchTarget } from "./tokens";
+import { InlineHost } from "./native-host";
 
 /** A per-item "⋯" native pull-down, like desktop's per-comment and per-review menus. */
 export function ItemActionsMenu({ actions, accessibilityLabel, disabled = false, loading = false }: ItemActionsMenuProps) {
@@ -15,9 +15,9 @@ export function ItemActionsMenu({ actions, accessibilityLabel, disabled = false,
 	if (loading) return <View style={styles.slot}><Spinner /></View>;
 	if (!actions.length) return null;
 	return (
-		<Host style={styles.slot} colorScheme={scheme}>
+		<InlineHost style={styles.slot} colorScheme={scheme}>
 			<ItemActionsPullDown actions={actions} accessibilityLabel={accessibilityLabel} disabled={disabled} tintColor={t.textSecondary} />
-		</Host>
+		</InlineHost>
 	);
 }
 

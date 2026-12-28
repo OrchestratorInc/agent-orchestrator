@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -36,7 +37,7 @@ func planWithFreefall(ctx context.Context, wsURL string, req VisionRequest) (Com
 	ctx, cancel := context.WithTimeout(ctx, freefallTimeout)
 	defer cancel()
 
-	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: &http.Client{CheckRedirect: refusePlannerRedirect}})
 	if err != nil {
 		return Command{}, VisionResponse{}, fmt.Errorf("freefall connect: %w", err)
 	}

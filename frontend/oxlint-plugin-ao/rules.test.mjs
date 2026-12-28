@@ -8,6 +8,8 @@ import { parseClass } from "./classes.mjs";
 import { motionTokenMessage } from "./rules/motion-tokens.mjs";
 import { gradientMessage } from "./rules/no-decorative-gradient.mjs";
 import { hoverMotionMessage } from "./rules/no-hover-motion.mjs";
+import { chipAlignOverrideMessage, inlineBaselineAlignMessage } from "./rules/no-misaligned-inline-chip.mjs";
+import { declares, packageOf } from "./rules/no-undeclared-package.mjs";
 import { findUnscopedHasVariants } from "./rules/no-unscoped-has.mjs";
 import { uppercaseMessage } from "./rules/no-uppercase-labels.mjs";
 import { suppressionMessage } from "./rules/require-suppression-reason.mjs";
@@ -74,6 +76,31 @@ describe("ao/no-unscoped-has", () => {
 	});
 });
 
+describe("ao/no-misaligned-inline-chip", () => {
+	it.each([
+		"inline-flex h-5 items-baseline align-middle leading-5",
+		"inline-flex items-baseline hover:align-middle",
+	])("reports align-middle paired with items-baseline (%s)", (classes) => {
+		expect(inlineBaselineAlignMessage(classes)).toMatch(/vertical-align: baseline/);
+	});
+	it.each([
+		"inline-flex h-5 items-baseline leading-5",
+		"inline-flex items-center align-middle",
+		"inline-flex items-baseline align-bottom",
+		"inline-flex items-baseline [&_svg]:align-middle",
+		"inline-flex items-baseline [&:hover_svg]:align-middle",
+		"inline-flex items-baseline *:align-middle",
+	])("leaves %s alone", (classes) => {
+		expect(inlineBaselineAlignMessage(classes)).toBeNull();
+	});
+	it.each(["align-middle select-none", "mx-0.5 align-top", "align-[0.1em]", "align-(--chip-align)", "hover:align-middle", "[.compact_&]:align-middle"])("reports chip align override %s", (classes) => {
+		expect(chipAlignOverrideMessage(classes)).toMatch(/vertical-align: baseline/);
+	});
+	it.each(["mx-0.5 select-none", "align-baseline select-none", "[&_svg]:align-middle"])("leaves chip class %s alone", (classes) => {
+		expect(chipAlignOverrideMessage(classes)).toBeNull();
+	});
+});
+
 describe("ao/require-suppression-reason", () => {
 	it.each([" oxlint-disable-next-line shadcn/no-restyle", " oxlint-disable ao/no-raw-button --  ", " @ts-expect-error", " @ts-ignore: ", " eslint-disable-next-line ao/no-raw-button", " eslint-disable", " eslint-disable-next-line eslint/no-restricted-imports", " eslint-disable-line react-hooks/exhaustive-deps, shadcn/no-restyle"])("reports %j", (comment) => {
 		expect(suppressionMessage(comment)).not.toBeNull();
@@ -85,6 +112,27 @@ describe("ao/require-suppression-reason", () => {
 		" an ordinary comment",
 	])("accepts %j", (comment) => {
 		expect(suppressionMessage(comment)).toBeNull();
+	});
+});
+
+describe("ao/no-undeclared-package", () => {
+	it.each([
+		["react", "react"],
+		["react-dom/server", "react-dom"],
+		["@scope/name/deep.js", "@scope/name"],
+		["./local", null],
+		["@/components/ui/button", null],
+		["fs/promises", null],
+		["node:fs", null],
+		["virtual:thing", null],
+	])("reads the package of %j", (source, name) => {
+		expect(packageOf(source)).toBe(name);
+	});
+	it("accepts a listed package and the package itself, and its types only for a type-only import", () => {
+		const manifest = { name: "@ao/app", dependencies: { react: "1" }, devDependencies: { "@types/hast": "1", "@types/scope__name": "1" } };
+		const missing = (typeOnly) => ["react", "hast", "@scope/name", "@ao/app", "mdast", "constructor"].filter((name) => !declares(manifest, name, typeOnly));
+		expect(missing(true)).toEqual(["mdast", "constructor"]);
+		expect(missing(false)).toEqual(["hast", "@scope/name", "mdast", "constructor"]);
 	});
 });
 
@@ -102,21 +150,43 @@ describe("the plugin under Oxlint", () => {
 				categories: { correctness: "off" },
 				rules: {
 					"ao/no-hover-motion": "error",
+					"ao/no-misaligned-inline-chip": "error",
 					"ao/no-decorative-gradient": "error",
 					"ao/motion-tokens": "error",
 					"ao/no-uppercase-labels": "error",
 					"ao/no-raw-button": "error",
+					"ao/no-undeclared-package": "error",
 					"ao/no-unscoped-has": "error",
 					"ao/require-suppression-reason": "error",
 				},
 			}),
 		);
+		writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { "@types/ws": "1" } }));
 		writeFileSync(
 			join(dir, "fixture.tsx"),
 			[
+				'import type { Data } from "ws";',
+				'import { type RawData } from "ws";',
+				'export type { WebSocket } from "ws";',
+				'type Options = import("ws").ClientOptions;',
+				'import { WebSocketServer } from "ws";',
+				'export { createWebSocketStream } from "ws";',
+				'const load = () => [import("ws"), require("ws")];',
+				'import legacy = require("ws");',
+				'import type legacyTypes = require("ws");',
 				"export function Fixture() {",
 				"\treturn (",
 				'\t\t<div className="hover:scale-105 bg-linear-to-b duration-150 uppercase [body:has([data-open])_&]:hidden">',
+				'\t\t\t<span className="inline-flex h-5 items-baseline align-middle leading-5" />',
+				'\t\t\t<span className={`inline-flex items-baseline ${cond ? "align-middle" : ""}`} />',
+				'\t\t\t<span className={cn(["items-baseline", "align-middle"])} />',
+				'\t\t\t{["items-baseline", "align-middle"].map((c) => <span key={c} className={c} />)}',
+				'\t\t\t<span className={cn(cond ? "items-baseline" : "items-center align-middle")} />',
+				'\t\t\t<span className={cn(cond ? "items-baseline" : "items-center", !cond && "align-middle")} />',
+				'\t\t\t<MentionChip className="align-middle select-none" />',
+				'\t\t\t<MentionChip className={`align-middle${active ? " font-medium" : ""}`} />',
+				'\t\t\t<MentionChip className={`[&_${tag}]:align-middle`} />',
+				'\t\t\t<a className={cn([PULL_REQUEST_CHIP_CLASS, "mx-0.5 align-middle"])} />',
 				"\t\t\t<button type=\"button\">x</button>",
 				"\t\t\t{/* oxlint-disable-next-line ao/no-raw-button -- fixture: a reasoned disable is honoured */}",
 				"\t\t\t<button type=\"button\">y</button>",
@@ -136,7 +206,19 @@ describe("the plugin under Oxlint", () => {
 			"ao(motion-tokens)",
 			"ao(no-decorative-gradient)",
 			"ao(no-hover-motion)",
+			"ao(no-misaligned-inline-chip)",
+			"ao(no-misaligned-inline-chip)",
+			"ao(no-misaligned-inline-chip)",
+			"ao(no-misaligned-inline-chip)",
+			"ao(no-misaligned-inline-chip)",
+			"ao(no-misaligned-inline-chip)",
 			"ao(no-raw-button)",
+			"ao(no-undeclared-package)",
+			"ao(no-undeclared-package)",
+			"ao(no-undeclared-package)",
+			"ao(no-undeclared-package)",
+			"ao(no-undeclared-package)",
+			"ao(no-undeclared-package)",
 			"ao(no-unscoped-has)",
 			"ao(no-uppercase-labels)",
 			"ao(require-suppression-reason)",

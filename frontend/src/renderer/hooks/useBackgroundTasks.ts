@@ -22,12 +22,14 @@ markApiError(missingTaskRoute);
 
 /** The daemon leaves a finished task out of readings this long after it ended. */
 const finishedTaskShownMs = 30_000;
+/** Corrects a change nobody reported. The daemon's own copy expires sooner. */
+const safetyReadMs = 60_000;
 
 /**
  * Only attached providers are inspected; this read never wakes an agent.
  * Over the local event stream, a provider that reports changes is read again
- * only on a change and when a finished task leaves the list, and a chat with
- * no readable provider is read again when its session changes.
+ * on a change, when a finished task leaves the list and once a minute, and a
+ * chat with no readable provider when its session changes and once a minute.
  */
 export function useBackgroundTasks(sessionId: string, enabled: boolean, fast = false, hostId?: string) {
 	const connection = useSyncExternalStore(subscribeEventsConnection, getEventsConnectionState, getEventsConnectionState);
@@ -50,7 +52,9 @@ export function useBackgroundTasks(sessionId: string, enabled: boolean, fast = f
 				&& (reading?.watching || reading?.availability === "unavailable")) {
 				const leaves = reading.tasks.flatMap((task) => task.state === "running" || task.state === "paused" || !task.endedAt
 					? [] : [Date.parse(task.endedAt) + finishedTaskShownMs]);
-				return leaves.length ? Math.max(1_000, Math.min(...leaves) - Date.now()) : false;
+				// Counted from the daemon's sample: a read its copy answered must not postpone this one.
+				const sampledAt = reading.observedAt ? Date.parse(reading.observedAt) : query.state.dataUpdatedAt;
+				return Math.max(1_000, Math.min(sampledAt + safetyReadMs, ...leaves) - Date.now());
 			}
 			return fast ? 2_000 : 5_000;
 		},

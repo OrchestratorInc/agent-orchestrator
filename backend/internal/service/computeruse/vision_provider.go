@@ -142,6 +142,10 @@ func buildVisionPrompts(req VisionRequest) (systemPrompt, userPrompt string) {
 	return systemPrompt, b.String()
 }
 
+func refusePlannerRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 func (s *Service) newVisionProvider(cfg EngineConfig) (VisionProvider, error) {
 	s.mu.Lock()
 	override := s.visionProviderOverride
@@ -151,13 +155,13 @@ func (s *Service) newVisionProvider(cfg EngineConfig) (VisionProvider, error) {
 		return override, nil
 	}
 	if client == nil {
-		client = &http.Client{Timeout: visionHTTPTimeout}
+		client = &http.Client{Timeout: visionHTTPTimeout, CheckRedirect: refusePlannerRedirect}
 	}
 	baseURL := cfg.BaseURL
 	if baseURL == "" {
 		baseURL = defaultBaseURLFor(cfg.Provider)
 	}
-	apiKey := s.resolveAPIKey(cfg.Provider)
+	apiKey := s.resolveAPIKey(cfg)
 
 	switch cfg.Provider {
 	case ProviderAnthropic:

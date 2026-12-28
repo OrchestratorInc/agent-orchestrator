@@ -44,19 +44,19 @@ type TaskStepReport struct {
 }
 
 type TaskResult struct {
-	RunID         string           `json:"runId"`
-	Status        string           `json:"status" enum:"completed,refused,stopped,safety_blocked,dry_run,max_steps,failed"`
-	Summary       string           `json:"summary"`
-	Window        WindowBinding    `json:"window"`
-	PlannerMode   PlannerMode      `json:"plannerMode"`
-	Provider      string           `json:"provider,omitempty"`
-	Model         string           `json:"model,omitempty"`
-	Steps         []TaskStepReport `json:"steps"`
-	Images        []Image          `json:"images"`
-	TotalMS       int64            `json:"totalMs"`
-	InputTokens   int              `json:"inputTokens"`
-	OutputTokens  int              `json:"outputTokens"`
-	Notice        string           `json:"notice,omitempty"`
+	RunID        string           `json:"runId"`
+	Status       string           `json:"status" enum:"completed,refused,stopped,safety_blocked,dry_run,max_steps,failed"`
+	Summary      string           `json:"summary"`
+	Window       WindowBinding    `json:"window"`
+	PlannerMode  PlannerMode      `json:"plannerMode"`
+	Provider     string           `json:"provider,omitempty"`
+	Model        string           `json:"model,omitempty"`
+	Steps        []TaskStepReport `json:"steps"`
+	Images       []Image          `json:"images"`
+	TotalMS      int64            `json:"totalMs"`
+	InputTokens  int              `json:"inputTokens"`
+	OutputTokens int              `json:"outputTokens"`
+	Notice       string           `json:"notice,omitempty"`
 }
 
 type StopSessionResponse struct {
@@ -111,10 +111,7 @@ func (s *Service) RunTask(ctx context.Context, req TaskRequest) (TaskResult, err
 	cfg := s.engineCfg
 	s.mu.Unlock()
 
-	dryRun := cfg.DryRun
-	if req.DryRun != nil {
-		dryRun = *req.DryRun
-	}
+	dryRun := cfg.DryRun || (req.DryRun != nil && *req.DryRun)
 	maxSteps := cfg.MaxSteps
 	if req.MaxSteps > 0 {
 		maxSteps = min(req.MaxSteps, maxAllowedSteps)
@@ -131,7 +128,7 @@ func (s *Service) RunTask(ctx context.Context, req TaskRequest) (TaskResult, err
 		}
 	}
 
-	win, err := resolveTargetWindow(ctx, exec, req)
+	win, err := resolveTargetWindow(ctx, exec, req, dryRun)
 	if err != nil {
 		return TaskResult{}, err
 	}
@@ -647,7 +644,7 @@ func (s *Service) planObservation(
 	return cmd, metric, nil
 }
 
-func resolveTargetWindow(ctx context.Context, exec DeviceExecutor, req TaskRequest) (WindowBinding, error) {
+func resolveTargetWindow(ctx context.Context, exec DeviceExecutor, req TaskRequest, dryRun bool) (WindowBinding, error) {
 	if req.PID > 0 && req.WindowID > 0 {
 		return WindowBinding{
 			PID:      req.PID,
@@ -674,7 +671,7 @@ func resolveTargetWindow(ctx context.Context, exec DeviceExecutor, req TaskReque
 			Geometry: match.Geometry,
 		}, nil
 	}
-	if req.App != "" {
+	if req.App != "" && !dryRun {
 		if err := exec.LaunchApp(ctx, req.SessionID, req.Target, req.App); err != nil {
 			return WindowBinding{}, err
 		}

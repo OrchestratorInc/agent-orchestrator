@@ -230,14 +230,15 @@ describe("WorkspaceReviewPane", () => {
 		expect(header).not.toHaveClass("bg-background");
 	});
 
-	it("shows an empty review as an icon, its message and the way to the file tree", async () => {
+	it("shows an empty review as Ruto's drawing, its message and the way to the file tree", async () => {
 		const onBrowseAll = vi.fn();
 		const data = workspace([]);
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(data, { kind: "unstaged" })} filter="" onBrowseAll={onBrowseAll} sessionId="sess-1" split={false} />);
 		const empty = await screen.findByTestId("empty-message");
 		expect(empty).toHaveClass("flex-1", "justify-center", "items-center");
-		expect(empty.querySelector("svg")).not.toBeNull();
-		expect(empty).toHaveTextContent("No unstaged changes.");
+		expect(empty.querySelector('svg[data-ruto-scene="files"]')).not.toBeNull();
+		expect(within(empty).getByRole("heading", { name: "No unstaged changes" })).toBeInTheDocument();
+		expect(empty).toHaveTextContent("Changes the agent makes show up here.");
 		const browse = screen.getByRole("button", { name: "Browse all files" });
 		await userEvent.click(browse);
 		expect(onBrowseAll).toHaveBeenCalledOnce();
@@ -407,7 +408,7 @@ describe("WorkspaceReviewPane", () => {
 			.mockResolvedValueOnce({ error: { code: "WORKSPACE_SNAPSHOT_STALE", message: "Workspace changed while the diff was loading" }, response: { status: 409 } })
 			.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
 		const pane = (target: ReviewTarget) => <QueryClientProvider client={client}><TooltipProvider><WorkspaceReviewPane annotation={model} target={target} filter="" onBrowseAll={vi.fn()} sessionId="sess-1" split={false} /></TooltipProvider></QueryClientProvider>;
-		const lineFeedback = () => screen.getAllByRole("button", { name: "Add feedback" })[1];
+		const lineFeedback = () => screen.getByRole("button", { name: "Add feedback" });
 		const view = render(pane(reviewTarget(data)));
 		expect(await screen.findByTestId("review-patch")).toHaveTextContent("first");
 		await waitFor(() => expect(shownPartial()).toBe("false"));
@@ -630,7 +631,7 @@ describe("WorkspaceReviewPane", () => {
 			body: expect.objectContaining({ commitSha: "commit-1", paths: ["src/App.tsx"], scope: "committed", workspaceVersion: "workspace-1" }),
 		}));
 		expect(screen.getByTestId("code-view")).toHaveClass("overflow-y-auto");
-		expect(screen.getByTestId("code-view")).toHaveAttribute("data-overflow", "wrap");
+		expect(screen.getByTestId("code-view")).toHaveAttribute("data-overflow", "scroll");
 		expect(screen.getByTestId("code-view")).toHaveAttribute("data-surface-css", expect.stringContaining("--diffs-bg: var(--ao-file-canvas, var(--color-bg-primary))"));
 		await userEvent.click(screen.getByRole("checkbox", { name: "Mark src/App.tsx as viewed" }));
 		expect(screen.getByTestId("code-view").querySelector("[data-collapsed]"))?.toHaveAttribute("data-collapsed", "true");
@@ -851,8 +852,7 @@ describe("WorkspaceReviewPane", () => {
 		expect(await screen.findByTestId("code-view")).toBeInTheDocument();
 		await screen.findByTestId("review-patch");
 		expect(onAllCollapsedChange).toHaveBeenLastCalledWith(false);
-		// The pane carries no title row of its own: the Files header names the review.
-		expect(screen.queryByText(/of 1 viewed/)).not.toBeInTheDocument();
+		expect(screen.getByTestId("review-summary")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Collapse all files" })).not.toBeInTheDocument();
 
 		await userEvent.click(screen.getByRole("button", { name: "collapse" }));
@@ -906,7 +906,8 @@ describe("WorkspaceReviewPane", () => {
 		const { rerender } = render(pane());
 		await screen.findByTestId("review-patch");
 		await userEvent.click(await screen.findByRole("button", { name: "Collapse src/App.tsx" }));
-		await userEvent.click(screen.getAllByRole("button", { name: "Add feedback" })[0]);
+		await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Add feedback" }));
 		expect(model.begin).toHaveBeenCalledWith(expect.objectContaining({ path: "src/App.tsx", side: "file", surface: "review" }));
 		model.targets = [{ path: "src/App.tsx", side: "file", scope: "committed", surface: "review" }];
 		rerender(pane());
@@ -929,12 +930,13 @@ describe("WorkspaceReviewPane", () => {
 		expect(await screen.findByTestId("code-view")).toBeInTheDocument();
 		await screen.findByTestId("review-patch");
 
-		const inlineFeedback = screen.getAllByRole("button", { name: "Add feedback" })[1];
+		const inlineFeedback = screen.getByRole("button", { name: "Add feedback" });
 		expect(screen.getByTestId("code-view")).toHaveAttribute("data-gutter-enabled", "true");
 		expect(inlineFeedback).not.toHaveClass("opacity-0");
 		await userEvent.click(inlineFeedback);
 		expect(model.begin).toHaveBeenCalledWith(expect.objectContaining({ path: "README.md", side: "new", line: 7 }));
-		await userEvent.click(screen.getByRole("button", { name: "Open full file" }));
+		await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Open full file" }));
 		expect(onOpenFile).toHaveBeenCalledWith("README.md", expect.objectContaining({source:expect.objectContaining({kind:"snapshot",commitShas:["commit-1"]}),mode:"file",scope:"committed"}));
 	});
 
@@ -945,7 +947,8 @@ describe("WorkspaceReviewPane", () => {
 		expect(await screen.findByTestId("code-view")).toBeInTheDocument();
 		await screen.findByTestId("review-patch");
 
-		await userEvent.click(screen.getByRole("button", { name: "Open diff in center" }));
+		await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Open diff in center" }));
 		expect(onOpenFile).toHaveBeenCalledWith("src/App.tsx", expect.objectContaining({source:expect.objectContaining({kind:"snapshot",commitShas:["commit-1"]}),mode:"diff",center:true,scope:"committed"}));
 	});
 
@@ -955,8 +958,9 @@ describe("WorkspaceReviewPane", () => {
 		expect(await screen.findByTestId("code-view")).toBeInTheDocument();
 		await screen.findByTestId("review-patch");
 
-		expect(screen.queryByRole("button", { name: "Open diff in center" })).not.toBeInTheDocument();
-		expect(await screen.findByRole("button", { name: "Open full file" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+		expect(screen.queryByRole("menuitem", { name: "Open diff in center" })).not.toBeInTheDocument();
+		expect(await screen.findByRole("menuitem", { name: "Open full file" })).toBeInTheDocument();
 	});
 
 	it("opens a changed diff directly in syntax-aware edit mode", async () => {
@@ -966,7 +970,8 @@ describe("WorkspaceReviewPane", () => {
 		expect(await screen.findByTestId("code-view")).toBeInTheDocument();
 		await screen.findByTestId("review-patch");
 
-		await userEvent.click(screen.getByRole("button", { name: "Edit file" }));
+		await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Edit file" }));
 		expect(onOpenFile).toHaveBeenCalledWith("src/App.tsx", { editing: true, mode: "file", scope: "committed" });
 	});
 
@@ -976,7 +981,8 @@ describe("WorkspaceReviewPane", () => {
 		expect(await screen.findByTestId("code-view")).toBeInTheDocument();
 		await screen.findByTestId("review-patch");
 
-		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+		expect(screen.queryByRole("menuitem", { name: "Edit file" })).not.toBeInTheDocument();
 	});
 
 	it("anchors whole-file feedback directly below the matching file header", async () => {
@@ -1008,7 +1014,8 @@ describe("WorkspaceReviewPane", () => {
 		expect(await screen.findByTestId("code-view")).toBeInTheDocument();
 		await screen.findByTestId("review-patch");
 
-		await userEvent.click(screen.getByRole("button", { name: "Open full file" }));
+		await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Open full file" }));
 		expect(onOpenFile).toHaveBeenCalledWith("README.md", expect.objectContaining({source:expect.objectContaining({kind:"snapshot",commitShas:["commit-1"]}),mode:"file",scope:"committed"}));
 	});
 
@@ -1016,7 +1023,7 @@ describe("WorkspaceReviewPane", () => {
 		const onBrowseAll = vi.fn();
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(workspace([]))} filter="" onBrowseAll={onBrowseAll} sessionId="sess-1" split={false} />);
 
-		expect(screen.getByText("No changed files found.")).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "No changed files" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Unstaged|Staged|Review changes/ })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Browse all files" }));
 		expect(onBrowseAll).toHaveBeenCalledOnce();
@@ -1162,10 +1169,13 @@ describe("WorkspaceReviewPane", () => {
 
 		expect(await screen.findByTestId("code-view")).toBeInTheDocument();
 		await screen.findByTestId("review-patch");
-		expect(screen.getByRole("button", { name: "Edit file" })).toBeDisabled();
-		expect(screen.getAllByRole("button", { name: "Open full file" })).toHaveLength(2);
-		expect(screen.getByRole("button", { name: "Open diff in center" })).toBeInTheDocument();
-		expect(screen.getAllByRole("button", { name: "Add feedback" }).length).toBeGreaterThan(0);
+		expect(screen.getByRole("button", { name: "Open full file" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+		expect(screen.queryByRole("menuitem", { name: "Edit file" })).not.toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "Open full file" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "Open diff in center" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "Add feedback" })).toBeInTheDocument();
+		await userEvent.keyboard("{Escape}");
 		// The image preview reads the worktree, so another branch's image falls back to the placeholder.
 		expect(screen.getByText("Binary file preview is not available.")).toBeInTheDocument();
 		expect(screen.queryByAltText(/version of logo\.png/)).not.toBeInTheDocument();

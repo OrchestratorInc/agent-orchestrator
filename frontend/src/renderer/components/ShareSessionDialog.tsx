@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudSession } from "../lib/cloud-session";
+import { cloudProjectWebLink, cloudSessionWebLink } from "../lib/session-links";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import {
@@ -543,6 +544,16 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 	// General access. Turning link access on makes a Can watch link; anything
 	// that widens it, turns it off, or replaces a link asks first.
 	const restricted = restrictedSentence(t, { scope, workspaceKnown: Boolean(workspace), solo, people: peopleAvailable });
+	// No link, no grant and nobody else in the workspace: the plain link would open only for you.
+	const onlyYou = solo && links.copy.mode === "off" && !links.error && !memberCount.isError && links.projectLinks.length === 0
+		&& (!peopleAvailable || (Boolean(access.data) && !access.isError && entries.length === 0));
+	// Copy link leaving while it has focus would drop focus out of the dialog.
+	const wasOnlyYou = useRef(onlyYou);
+	useLayoutEffect(() => {
+		const hid = onlyYou && !wasOnlyYou.current;
+		wasOnlyYou.current = onlyYou;
+		if (hid && document.activeElement === document.body) contentRef.current?.querySelector<HTMLElement>("[data-general-access-menu]")?.focus();
+	}, [onlyYou]);
 	const turnOnLinks = () => {
 		undoNotice.clearFailure();
 		links.turnOn.mutate({ role: "viewer", modeCap: "read-only", expiry });
@@ -641,7 +652,7 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 	};
 	const announceCopy = () => {
 		const link = links.broadest;
-		const sentence = link ? anyoneSentence(t, scope, link.role) : "";
+		const sentence = link ? anyoneSentence(t, scope, link.role) : restricted;
 		// Changing the text each time makes the region speak again for a second copy.
 		setAnnouncement((before) => `${t("share.linkCopiedSentence", { sentence })}${before.endsWith("​") ? "" : "​"}`);
 	};
@@ -681,7 +692,7 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 		orgId, projectId, projectOnly, standaloneAgent, viewerOnly, scope, scopeSession, switchScope, view, openSettings, closeSettings, staging, canStepBack, stepBack, initialFocus,
 		contentRef, fieldInputRef, copyButtonRef, backButtonRef, ready, peopleAvailable, error, locale: i18n.language,
 		staged, setStaged, stagedRole, setStagedRole, stagedCap, setStagedCap, share, unavailable, submitShare, cancelStaging, ownEntries, myEmail,
-		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, turnOnLinks, askTurnOff, askChange,
+		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, onlyYou, turnOnLinks, askTurnOff, askChange,
 		expiry, setExpiry, askRevoke, checkingRevoke, announcement, announceCopy, askCopy, newTeamFor, setNewTeamFor,
 		confirm, removeJoined, setRemoveJoined, runConfirm, cancelConfirm,
 	};
@@ -874,7 +885,7 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 		orgId, projectId, scope, scopeSession, switchScope, view, openSettings, closeSettings, staging, canStepBack, stepBack,
 		contentRef, fieldInputRef, copyButtonRef, backButtonRef, ready, peopleAvailable, error, locale,
 		staged, setStaged, stagedRole, setStagedRole, stagedCap, setStagedCap, share, unavailable, submitShare, cancelStaging, ownEntries, myEmail,
-		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, turnOnLinks, askTurnOff, askChange,
+		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, onlyYou, turnOnLinks, askTurnOff, askChange,
 		expiry, setExpiry, askRevoke, checkingRevoke, announcement, announceCopy, askCopy, newTeamFor, setNewTeamFor,
 		confirm, removeJoined, setRemoveJoined, runConfirm, cancelConfirm,
 	} = controller;
@@ -975,6 +986,8 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 	const copyLink = (
 		<CopyLinkButton
 			access={links}
+			scope={scope}
+			plainUrl={scopeSession ? cloudSessionWebLink(projectId, scopeSession, orgId) : cloudProjectWebLink(projectId, orgId)}
 			people={peopleAvailable}
 			onCopied={announceCopy}
 			onAsk={askCopy}
@@ -999,7 +1012,7 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 			title={t("share.generalAccess")}
 			sectionId="share-general-access"
 			titleAction={<LinkSettingsButton onClick={() => openSettings("gear")} />}
-			action={copyLink}
+			action={onlyYou ? undefined : copyLink}
 		>
 			{generalAccess}
 			<div ref={setCopyFallbackHost} className="contents" />
@@ -1013,8 +1026,8 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 			<Button type="button" variant="secondary" size={inline ? "sm" : "default"} onClick={cancelStaging}>
 				{t("confirm.cancel")}
 			</Button>
-			<Button type="button" variant="primary" size={inline ? "sm" : "default"} onClick={submitShare} disabled={!ready || share.isPending} data-share-submit="">
-				{share.isPending ? t("share.sharing") : t("share.shareAction")}
+			<Button loading={share.isPending} loadingLabel={t("share.sharing")} type="button" variant="primary" size={inline ? "sm" : "default"} onClick={submitShare} disabled={!ready} data-share-submit="">
+				{t("share.shareAction")}
 			</Button>
 		</div>
 	);

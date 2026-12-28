@@ -785,6 +785,9 @@ describe("sanitizeRendererCapture", () => {
 });
 
 describe("Electron main error sampling and budget", () => {
+	// Only builds other than nightly and stable keep the install sample.
+	const SAMPLED_BUILD = "1.0.1-edge.1";
+	beforeEach(() => vi.stubEnv("AO_ELECTRON_SENTRY_DSN", "https://electron.example/2"));
 	type BeforeSend = (event: ErrorEvent) => ErrorEvent | null;
 	const beforeSendOf = (call = -1) => sdk.init.mock.calls.at(call)?.[0].beforeSend as BeforeSend;
 	const mainError = (fn: string): ErrorEvent => ({ type: undefined, exception: { values: [{ type: "TypeError", stacktrace: { frames: [{ function: fn === "main" ? "startDaemon" : "initMainSentry", lineno: 1 }] } }] } });
@@ -795,12 +798,12 @@ describe("Electron main error sampling and budget", () => {
 		expect(installInErrorSample("ins_sampled_5")).toBe(true);
 		expect(installInErrorSample("ins_unsampled_0")).toBe(false);
 		expect(installInErrorSample("")).toBe(false);
-		await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		await initMainSentry(SAMPLED_BUILD, dataDir, "/tmp/ao-electron-test");
 		expect(beforeSendOf()(mainError("main"))?.tags).toMatchObject({ sample_rate: "0.1" });
 		installId.value = "ins_unsampled_0";
 		const unsampledDir = mkdtempSync(path.join(os.tmpdir(), "ao-sentry-main-"));
 		try {
-			await initMainSentry("1.0.0", unsampledDir, "/tmp/ao-electron-test");
+			await initMainSentry(SAMPLED_BUILD, unsampledDir, "/tmp/ao-electron-test");
 			const beforeSend = beforeSendOf();
 			expect(beforeSend(mainError("main"))).toBeNull();
 			const uncaught: ErrorEvent = { type: undefined, level: "fatal", exception: { values: [{ type: "Error", mechanism: { type: "generic", handled: false } }] } };
@@ -815,7 +818,7 @@ describe("Electron main error sampling and budget", () => {
 		installId.value = "ins_unsampled_0";
 		const unsampledDir = mkdtempSync(path.join(os.tmpdir(), "ao-sentry-main-"));
 		try {
-			const transport = await initMainSentry("1.0.0", unsampledDir, "/tmp/ao-electron-test");
+			const transport = await initMainSentry(SAMPLED_BUILD, unsampledDir, "/tmp/ao-electron-test");
 			const beforeSend = beforeSendOf();
 			const failure = { consentGeneration: "generation-1", kind: "message", message: "safe", tags: { category: "onboarding", code: "agent_install:install_failed", target: "codex" } } as const;
 			for (let sent = 0; sent < 3; sent++) {
@@ -837,7 +840,7 @@ describe("Electron main error sampling and budget", () => {
 		installId.value = "ins_unsampled_0";
 		const unsampledDir = mkdtempSync(path.join(os.tmpdir(), "ao-sentry-main-"));
 		try {
-			await initMainSentry("1.0.0", unsampledDir, "/tmp/ao-electron-test");
+			await initMainSentry(SAMPLED_BUILD, unsampledDir, "/tmp/ao-electron-test");
 			const beforeSend = beforeSendOf();
 			for (const plan of ["free", "none", "unknown", "Pro Plan"]) {
 				setMainSentryPlan(plan);
@@ -852,7 +855,7 @@ describe("Electron main error sampling and budget", () => {
 		}
 	});
 
-	it("sends every non-fatal error from a nightly install at rate 1 through the nightly key", async () => {
+	it("sends every non-fatal error from a nightly or stable install at rate 1", async () => {
 		vi.stubEnv("AO_ELECTRON_SENTRY_DSN", undefined);
 		const nightly = "0.15.10-nightly.202612022056";
 		expect(NIGHTLY_ELECTRON_SENTRY_DSN).not.toBe(DEFAULT_ELECTRON_SENTRY_DSN);
@@ -865,8 +868,11 @@ describe("Electron main error sampling and budget", () => {
 			await initMainSentry(nightly, unsampledDir, "/tmp/ao-electron-test");
 			expect(sdk.init.mock.calls.at(-1)?.[0]).toMatchObject({ dsn: NIGHTLY_ELECTRON_SENTRY_DSN, environment: "nightly" });
 			expect(beforeSendOf()(mainError("main"))?.tags).toMatchObject({ sample_rate: "1" });
-			await initMainSentry("0.15.9", unsampledDir, "/tmp/ao-electron-test");
-			expect(beforeSendOf()(mainError("main"))).toBeNull();
+			for (const stable of ["0.15.9", "0.15.9-rc.1"]) {
+				await initMainSentry(stable, unsampledDir, "/tmp/ao-electron-test");
+				expect(sdk.init.mock.calls.at(-1)?.[0]).toMatchObject({ dsn: DEFAULT_ELECTRON_SENTRY_DSN, environment: "stable" });
+				expect(beforeSendOf()(mainError(stable))?.tags).toMatchObject({ sample_rate: "1" });
+			}
 		} finally {
 			rmSync(unsampledDir, { recursive: true, force: true });
 		}
@@ -1149,4 +1155,15 @@ it("keeps renderer causes, all frames, and closed frame loss tags", async () => 
  expect(event.tags?.frame_loss).toBe("no_stack");
  transport.capture({...request, tags: {frame_loss: "other"}});
  expect(beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent).tags?.frame_loss).toBeUndefined();
+});
+
+it("passes a renderer query key root hash to Sentry and drops anything else", async () => {
+ const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+ const frame = { function: "renderer_frame", filename: "assets/app-abcdefgh.js", lineno: 1 };
+ const request = { consentGeneration: "generation-1", kind: "exception", message: "", tags: { operation: "query", query_key_hash: "7259d8aa" }, exception: { type: "Error", frames: [frame] } } satisfies RendererTelemetryCapture;
+ transport.capture(request);
+ const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
+ expect(beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent).tags?.query_key_hash).toBe("7259d8aa");
+ transport.capture({ ...request, tags: { operation: "query", query_key_hash: "private-project-id" } });
+ expect(beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent).tags?.query_key_hash).toBeUndefined();
 });

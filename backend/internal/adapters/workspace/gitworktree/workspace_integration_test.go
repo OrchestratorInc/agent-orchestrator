@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,6 +109,50 @@ func TestWorkspaceIntegrationRestoreUsesLastCheckedOutBranch(t *testing.T) {
 			}
 			if got := gitOutput(t, git, restored.Path, "branch", "--show-current"); got != tc.want {
 				t.Fatalf("worktree has %q checked out, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWorkspaceIntegrationRestoreAfterFastForwardMerge(t *testing.T) {
+	git := requireGit(t)
+	const sessionBranch, topicBranch = "ao/sess/root", "feature/root"
+	for name, tc := range map[string]struct{ branch, base, want string }{
+		"session branch":        {sessionBranch, "", sessionBranch + "-2"},
+		"branch the agent made": {topicBranch, "", sessionBranch + "-2"},
+		"base branch is gone":   {sessionBranch, "release", sessionBranch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: sessionBranch}
+			info, err := ws.Create(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.branch != sessionBranch {
+				runGit(t, git, info.Path, "switch", "-c", tc.branch)
+			}
+			runGit(t, git, info.Path, "commit", "--allow-empty", "-m", "agent work")
+			runGit(t, git, info.Path, "push", "origin", "HEAD:main", "HEAD:"+tc.branch)
+			head := gitOutput(t, git, info.Path, "rev-parse", "HEAD")
+			if err := ws.Destroy(ctx, info); err != nil {
+				t.Fatal(err)
+			}
+
+			cfg.Path, cfg.LastBranch, cfg.BaseBranch = info.Path, tc.branch, tc.base
+			cfg.MergedHeads = map[string]string{head: head}
+			restored, err := ws.Restore(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOutput(t, git, restored.Path, "branch", "--show-current"); got != tc.want {
+				t.Fatalf("restored on %s, want %s", got, tc.want)
 			}
 		})
 	}
@@ -290,6 +335,7 @@ func TestWorkspaceIntegrationWorkspaceProjectSharesOneRemoteResolutionBudget(t *
 	}
 
 	var fetchDeadlines []time.Time
+	var fetchMu sync.Mutex
 	actualRun := ws.run
 	ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
 		if len(args) >= 3 && args[0] == "-C" && args[2] == "fetch" {
@@ -297,7 +343,9 @@ func TestWorkspaceIntegrationWorkspaceProjectSharesOneRemoteResolutionBudget(t *
 			if !ok {
 				t.Error("workspace project fetch has no shared deadline")
 			}
+			fetchMu.Lock()
 			fetchDeadlines = append(fetchDeadlines, deadline)
+			fetchMu.Unlock()
 			time.Sleep(10 * time.Millisecond)
 			return nil, nil
 		}
@@ -496,6 +544,45 @@ func TestWorkspaceIntegrationCancelledPreparedChildPreservesDirtyPartial(t *test
 	}
 	if info.Worktrees[1].CreationSHA == "" {
 		t.Fatal("preserved child lost creation SHA cleanup fence")
+	}
+}
+
+func TestWorkspaceIntegrationWorkspaceProjectFailedRepoRemovesItsSiblings(t *testing.T) {
+	git := requireGit(t)
+	for _, fresh := range []bool{false, true} {
+		tmp := t.TempDir()
+		rootRepo := setupOriginClone(t, git, filepath.Join(tmp, "root"))
+		apiRepo := setupOriginClone(t, git, filepath.Join(tmp, "api"))
+		webRepo := setupOriginClone(t, git, filepath.Join(tmp, "web"))
+		ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": rootRepo}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		actualRun := ws.run
+		ws.run = func(ctx context.Context, binary string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			if strings.Contains(joined, "worktree add") && strings.Contains(joined, apiRepo) {
+				return nil, errors.New("add refused")
+			}
+			return actualRun(ctx, binary, args...)
+		}
+
+		_, err = ws.CreateWorkspaceProject(context.Background(), ports.WorkspaceProjectConfig{
+			ProjectID: "proj", SessionID: "half-built", Kind: domain.KindWorker,
+			Branch: "ao/half-built", FreshBranch: fresh, RootRepoPath: rootRepo, BaseBranch: "main",
+			Repos: []ports.WorkspaceProjectRepoConfig{
+				{Name: "api", RelativePath: "api", RepoPath: apiRepo, BaseBranch: "main"},
+				{Name: "web", RelativePath: "web", RepoPath: webRepo, BaseBranch: "main"},
+			},
+		})
+		if err == nil {
+			t.Fatalf("fresh=%v: create succeeded with a refused repository", fresh)
+		}
+		for _, repo := range []string{rootRepo, webRepo} {
+			if list := gitOutput(t, git, repo, "worktree", "list", "--porcelain"); strings.Contains(list, "half-built") {
+				t.Fatalf("fresh=%v: worktree left behind in %s:\n%s", fresh, repo, list)
+			}
+		}
 	}
 }
 

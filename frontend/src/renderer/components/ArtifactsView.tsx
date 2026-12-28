@@ -1,13 +1,14 @@
 import { artifactFileIcon } from "./artifact-file-icon";
-import { ChevronDown, ChevronRight, File, Filter, List, Loader2, Package, Pin, Plus, SelectMultiple, Trash2, X } from "@/components/app-icons";
+import { ChevronDown, ChevronRight, File, Filter, List, Package, Pin, Plus, SelectMultiple, Trash2, X } from "@/components/app-icons";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
 import { ScrollArea } from "radix-ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
+import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useTranslation } from "react-i18next";
 import { useCreateArtifactSession } from "../hooks/useCreateArtifactSession";
 import { deleteSessionArtifactFile } from "../hooks/useSessionWorkspaceFiles";
@@ -64,7 +65,9 @@ import { Checkbox } from "./ui/checkbox";
 import { ArtifactPreviewModal } from "./ArtifactPreviewModal";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { FilterChip, ToolbarSearch } from "./PageToolbar";
+import { EmptyState } from "./EmptyState";
 import { Button } from "./ui/button";
+import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -83,6 +86,19 @@ import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useEdgeFadeRef } from "../hooks/useEdgeFade";
 import { GridSpacer, useVirtualGridRows } from "../hooks/useVirtualGridRows";
+import { artifactRenameContext, listArtifactPaths, type ListedArtifact, type ListedArtifactPaths } from "../lib/artifact-note-paths";
+
+/** A row's session's files, all it lists, for which notes kept by path are a file's. */
+type SessionFilesOf = (row: ArtifactRow) => readonly (ListedArtifact & { name: string })[];
+const SessionFilesContext = createContext<SessionFilesOf>((row) => [row]);
+const listedPathsByFiles = new WeakMap<readonly ListedArtifact[], ListedArtifactPaths>();
+
+/** Whether another of the row's session's files was renamed from its path. */
+function notesPathShared(row: ArtifactRow, files: readonly ListedArtifact[]): boolean {
+	let listed = listedPathsByFiles.get(files);
+	if (!listed) listedPathsByFiles.set(files, listed = listArtifactPaths(files));
+	return artifactRenameContext(row, listed).pathShared;
+}
 
 // Three previews a row; narrow panels drop to two, then one.
 const ARTIFACT_GRID_CLASS = "grid grid-cols-1 gap-4 @lg:grid-cols-2 @2xl:grid-cols-3";
@@ -127,7 +143,10 @@ export function ArtifactsView() {
 		setScrollElement(node);
 	}, [edgeFadeRef]);
 	const { t } = useTranslation();
-	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, sharedQuery, cloudArtifacts } = useAllArtifacts();
+	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, sharedQuery, cloudArtifacts, sessionFiles } = useAllArtifacts();
+	// A row's session's files: as its session lists them, or, for one no session lists, its group's rows.
+	const sessionFilesOf = useCallback<SessionFilesOf>((row) => sessionFiles.get(`${row.hostId ?? ""}\u0000${row.sessionId}`)
+		?? groups.flatMap((group) => group.rows).filter((other) => other.sessionId === row.sessionId && (other.hostId ?? "") === (row.hostId ?? "")), [groups, sessionFiles]);
 	const [query, setQuery] = useState("");
 	// Each filter keeps several values at once; an empty list shows every artifact.
 	const [projectIds, setProjectIds] = useState<readonly string[]>([]);
@@ -163,8 +182,15 @@ export function ArtifactsView() {
 	const previewRow = useMemo(() => {
 		if (!preview) return null;
 		const key = artifactKey(preview.row);
-		return groups.flatMap((group) => group.rows).find((row) => artifactKey(row) === key) ?? preview.row;
+		const rows = groups.flatMap((group) => group.rows);
+		// A tracked file renamed while it is open is found by its identity.
+		const { id, sessionId, hostId } = preview.row;
+		return rows.find((row) => artifactKey(row) === key)
+			?? (id ? rows.find((row) => row.id === id && row.sessionId === sessionId && (row.hostId ?? "") === (hostId ?? "")) : undefined)
+			?? preview.row;
 	}, [groups, preview]);
+	// The previewed file's session's files, for which notes kept by path are its own.
+	const previewSessionFiles = useMemo(() => (previewRow && !previewRow.kept ? sessionFilesOf(previewRow) : undefined), [previewRow, sessionFilesOf]);
 	const view = useArtifactsViewStore((state) => state.view);
 	const setView = useArtifactsViewStore((state) => state.setView);
 	const pinnedArtifactIds = useArtifactsViewStore((state) => state.pinnedArtifactIds);
@@ -249,6 +275,10 @@ export function ArtifactsView() {
 	const [selecting, setSelecting] = useState(false);
 	const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
 	const [confirmingBulkDelete, setConfirmingBulkDelete] = useState(false);
+	const selectButtonRef = useRef<HTMLButtonElement>(null);
+	const createButtonRef = useRef<HTMLElement>(null);
+	const bulkDeleteSucceededRef = useRef(false);
+	const restoreBulkDeleteFocus = useRestoreFocusOnClose(confirmingBulkDelete);
 	// A selected file deleted elsewhere leaves the selection as the list
 	// refreshes, so a later file at the same path starts unselected. The
 	// check runs against every artifact, not the filtered cards: the
@@ -301,6 +331,11 @@ export function ArtifactsView() {
 			const results = await Promise.allSettled(rows.map((row) => row.cloud
 				? cloudClient.deleteSessionArtifact(row.cloud.orgId, row.sessionId, row.path).catch((error: unknown) => { throw artifactChangeError(error, t("artifacts.viewOnly")); })
 				: deleteSessionArtifactFile({ path: row.path, sessionId: row.sessionId, hostId: row.hostId })));
+			// Unsent comments on a deleted file have nothing left to point at.
+			rows.forEach((row, index) => {
+				if (results[index]?.status !== "fulfilled") return;
+				useArtifactCommentsStore.getState().pruneArtifact(row.sessionId, row.path, row.hostId, row.id, notesPathShared(row, sessionFilesOf(row)));
+			});
 			const linksLive = await Promise.all(links.map((link, index) => results[index]?.status === "fulfilled" ? link.unpublish() : 0));
 			warnLinksStillLive(t, linksLive.reduce((sum, count) => sum + count, 0));
 			const deleted = rows.filter((_, index) => results[index]?.status === "fulfilled").map(artifactKey);
@@ -325,14 +360,37 @@ export function ArtifactsView() {
 			}
 		},
 		onSuccess: () => {
+			bulkDeleteSucceededRef.current = true;
 			setConfirmingBulkDelete(false);
 			stopSelecting();
 		},
 	});
 	const confirmBulkDelete = () => {
+		bulkDeleteSucceededRef.current = false;
 		bulkDelete.reset();
 		setConfirmingBulkDelete(true);
 	};
+	const focusFallbackControl = useCallback((event: Event) => {
+		const selectButton = selectButtonRef.current;
+		const createControl = createButtonRef.current;
+		const target = selectButton?.isConnected && !selectButton.disabled
+			? selectButton
+			: createControl?.isConnected && !(createControl instanceof HTMLButtonElement && createControl.disabled)
+				? createControl
+				: null;
+		if (!target) return;
+		event.preventDefault();
+		target.focus();
+	}, []);
+	const handleBulkDeleteCloseAutoFocus = useCallback((event: Event) => {
+		if (!bulkDeleteSucceededRef.current) {
+			restoreBulkDeleteFocus(event);
+			if (!event.defaultPrevented) focusFallbackControl(event);
+			return;
+		}
+		bulkDeleteSucceededRef.current = false;
+		focusFallbackControl(event);
+	}, [focusFallbackControl, restoreBulkDeleteFocus]);
 	useEffect(() => {
 		if (!selecting || confirmingBulkDelete) return;
 		const onKeyDown = (event: KeyboardEvent) => {
@@ -461,6 +519,7 @@ export function ArtifactsView() {
 		</Button>
 	) : undefined;
 	const showRecent = recentCards.length > 0;
+	const emptyPage = !workspaceQuery.isLoading && !workspaceQuery.error && !hasArtifacts && !showRecent;
 	const listClass = view === "gallery" ? ARTIFACT_GRID_CLASS : "grid grid-cols-[minmax(0,1fr)] gap-1.5";
 	const libraryList = (
 		<ul ref={grid.listRef} aria-label={t("artifacts.title")} className={listClass}>
@@ -518,6 +577,7 @@ export function ArtifactsView() {
 	);
 
 	return (
+		<SessionFilesContext.Provider value={sessionFilesOf}>
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
 			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Package className="size-icon-sm" aria-hidden="true" />}>{t("artifacts.title")}</PageTopbarTitle>} />
 			<div className="shrink-0 pt-3 pr-4 pl-(--space-4_5)">
@@ -658,21 +718,22 @@ export function ArtifactsView() {
 								{hasArtifacts ? (
 									<Tooltip>
 										<TooltipTrigger asChild>
-											<Button type="button" size="icon-sm" variant="quiet" aria-label={t("artifacts.select")} onClick={() => setSelecting(true)}>
+											<Button ref={selectButtonRef} type="button" size="icon-sm" variant="quiet" aria-label={t("artifacts.select")} onClick={() => setSelecting(true)}>
 												<SelectMultiple aria-hidden="true" className="size-icon-sm" />
 											</Button>
 										</TooltipTrigger>
 										<TooltipContent side="bottom">{t("artifacts.select")}</TooltipContent>
 									</Tooltip>
 								) : null}
-								<CreateArtifactMenu
+								{emptyPage ? null : <CreateArtifactMenu
 									workspaces={workspaces ?? []}
 									create={createArtifact.create}
 									pending={createArtifact.pending}
 									label="new"
 									align="end"
+									triggerRef={createButtonRef}
 									localDisabledReason={createArtifact.agentReady ? undefined : t("artifacts.noAgent.description")}
-								/>
+								/>}
 							</>
 						)}
 					</div>
@@ -721,14 +782,15 @@ export function ArtifactsView() {
 					{/* Radix wraps the content in a display:table box that grows to its widest
 					    row, so long names never truncate and push each row's time out of
 					    view in a narrow panel; a block box keeps the rows to the panel's width. */}
-					<ScrollArea.Viewport ref={fadeRef} className="edge-fade [--edge-fade-end-size:0px] h-full w-full overscroll-contain focus-visible:outline-none [&>div]:block!">
-						<div className="@container pt-3 pr-4 pb-4 pl-(--space-4_5)">
+					<ScrollArea.Viewport ref={fadeRef} className={cn("edge-fade [--edge-fade-end-size:0px] h-full w-full overscroll-contain focus-visible:outline-none [&>div]:block!", emptyPage && "[&>div]:h-full")}>
+						<div className={cn("@container pt-3 pr-4 pb-4 pl-(--space-4_5)", emptyPage && "flex h-full flex-col")}>
 							{workspaceQuery.isLoading ? (
 								<p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">{t("artifacts.loading")}</p>
 							) : workspaceQuery.error ? (
 								<p role="alert" className="px-3 py-8 text-center text-sm text-destructive">{workspaceQuery.error.message}</p>
 							) : !hasArtifacts && !showRecent ? (
-								<EmptyArtifacts workspaces={workspaces ?? []} />
+								// A failed source keeps its error above; the drawing is for a truly empty list.
+								<EmptyArtifacts className="flex-1 justify-center pb-empty-offset-y" illustration={failedHosts.length === 0 && !(sharedQuery.isError && (location === undefined || location === "cloud"))} triggerRef={createButtonRef} workspaces={workspaces ?? []} />
 							) : showSections && showRecent ? (
 								<>
 									<ArtifactsSection
@@ -773,6 +835,7 @@ export function ArtifactsView() {
 			</ScrollArea.Root>
 			<ArtifactPreviewModal
 				artifact={previewRow}
+				sessionArtifacts={previewSessionFiles}
 				projectName={preview?.projectName ?? ""}
 				onClose={() => setPreview(null)}
 				onSharedViewed={recordSharedView}
@@ -795,6 +858,7 @@ export function ArtifactsView() {
 					: t("artifacts.bulkDeleteDescription")}
 				destructive
 				error={bulkDelete.error?.message ?? null}
+				onCloseAutoFocus={handleBulkDeleteCloseAutoFocus}
 				onConfirm={() => bulkDelete.mutate(selectedRows)}
 				onOpenChange={setConfirmingBulkDelete}
 				open={confirmingBulkDelete}
@@ -808,6 +872,7 @@ export function ArtifactsView() {
 				</ul>
 			</ConfirmDialog>
 		</div>
+		</SessionFilesContext.Provider>
 	);
 }
 
@@ -907,6 +972,8 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	const id = artifactKey(row);
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
 	const share = useArtifactShareFile(row);
+	const sessionFilesOf = useContext(SessionFilesContext);
+	const pathShared = !row.kept && notesPathShared(row, sessionFilesOf(row));
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const navigateToSession = useNavigateToSession();
 	const startSession = useStartSessionFromArtifact();
@@ -1012,6 +1079,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 						{row.bundle || row.shared ? null : <DeferredArtifactActionsMenu
 							artifact={row}
 							hostId={row.hostId}
+							notesPathShared={pathShared}
 							session={{ id: row.sessionId, cloud: row.cloud }}
 							iconOnly
 							share={share}
@@ -1041,6 +1109,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 				<DeferredArtifactActionsMenu
 					artifact={row}
 					hostId={row.hostId}
+					notesPathShared={pathShared}
 					session={{ id: row.sessionId, cloud: row.cloud }}
 					iconOnly
 					share={share}
@@ -1055,7 +1124,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	);
 });
 
-function EmptyArtifacts({ workspaces }: { workspaces: readonly WorkspaceSummary[] }) {
+function EmptyArtifacts({ workspaces, illustration = true, className, triggerRef }: { workspaces: readonly WorkspaceSummary[]; illustration?: boolean; className?: string; triggerRef?: RefObject<HTMLElement | null> }) {
 	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const { agentReady, create, pending } = useCreateArtifactSession();
@@ -1064,28 +1133,31 @@ function EmptyArtifacts({ workspaces }: { workspaces: readonly WorkspaceSummary[
 	// Without a local agent a cloud project, which runs its own, can still start one.
 	if (!agentReady && !hasCloudProject) {
 		return (
-			<div className="flex flex-col items-center gap-1 py-24 text-center">
-				<h2 className="text-heading-sm font-semibold text-foreground">{t("artifacts.noAgent.title")}</h2>
-				<p className="max-w-72 text-xs text-muted-foreground">{t("artifacts.noAgent.description")}</p>
-				<Button variant="ghost" size="sm" className="mt-2" onClick={() => openGlobalSettings("harness")}>
-					{t("artifacts.noAgent.action")}
-				</Button>
-			</div>
+			<EmptyState
+				actions={<Button ref={triggerRef ? (node) => { triggerRef.current = node; } : undefined} variant="primary" size="sm" onClick={() => openGlobalSettings("harness")}>{t("artifacts.noAgent.action")}</Button>}
+				className={className}
+				description={t("artifacts.noAgent.description")}
+				title={t("artifacts.noAgent.title")}
+			/>
 		);
 	}
 	return (
-		<div className="flex flex-col items-center gap-1 py-24 text-center">
-			<h2 className="text-heading-sm font-semibold text-foreground">{t("artifacts.empty.title")}</h2>
-			<p className="max-w-72 text-xs text-muted-foreground">{t("artifacts.empty.description")}</p>
-			<CreateArtifactMenu
-				workspaces={workspaces}
-				create={create}
-				pending={pending}
-				className="mt-3"
-				align="center"
-				localDisabledReason={agentReady ? undefined : t("artifacts.noAgent.description")}
-			/>
-		</div>
+		<EmptyState
+			actions={(
+				<CreateArtifactMenu
+					workspaces={workspaces}
+					create={create}
+					pending={pending}
+					align="center"
+					triggerRef={triggerRef}
+					localDisabledReason={agentReady ? undefined : t("artifacts.noAgent.description")}
+				/>
+			)}
+			className={className}
+			description={t("artifacts.empty.description")}
+			scene={illustration ? "artifacts" : undefined}
+			title={t("artifacts.empty.title")}
+		/>
 	);
 }
 
@@ -1101,6 +1173,7 @@ function CreateArtifactMenu({
 	align,
 	className,
 	localDisabledReason,
+	triggerRef,
 }: {
 	workspaces: readonly WorkspaceSummary[];
 	create: (projectId?: string, cloudOrgId?: string) => Promise<void>;
@@ -1110,6 +1183,7 @@ function CreateArtifactMenu({
 	className?: string;
 	/** Why Scratchpad and local projects cannot start a session; cloud projects run their own agent. */
 	localDisabledReason?: string;
+	triggerRef?: RefObject<HTMLElement | null>;
 }) {
 	const { t } = useTranslation();
 	const projectAvatars = useProjectAvatars(workspaces);
@@ -1124,33 +1198,28 @@ function CreateArtifactMenu({
 	const hasCloudProject = projects.some((project) => project.kind === CLOUD_PROJECT_KIND);
 	const disabledReason = localBlocked && !hasCloudProject ? localDisabledReason : undefined;
 	const disabled = pending || Boolean(disabledReason);
+	const setButtonRef = disabledReason || !triggerRef ? undefined : (node: HTMLButtonElement | null) => { triggerRef.current = node; };
 	const trigger =
 		label === "new" ? (
-			<Button type="button" size="icon-sm"
+			<Button ref={setButtonRef} loading={pending} type="button" size="icon-sm"
 				variant="quiet"
 				className={className}
 				disabled={disabled}
-				aria-busy={pending}
 				aria-label={pending ? t("artifacts.creating") : t("artifacts.new")}
 			>
-				{pending ? (
-					<Loader2 aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" />
-				) : (
-					<Plus aria-hidden="true" className="size-icon-sm" />
-				)}
+				<Plus aria-hidden="true" className="size-icon-sm" />
 			</Button>
 		) : (
-			<Button size="sm" className={className} disabled={disabled} aria-busy={pending}>
-				{pending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin text-status-working motion-reduce:animate-none" /> : null}
-				{pending ? t("artifacts.creating") : t("artifacts.create")}
-				{pending ? null : <ChevronDown aria-hidden="true" className="size-icon-sm" />}
+			<Button ref={setButtonRef} loading={pending} loadingLabel={t("artifacts.creating")} size="sm" className={className} disabled={disabled}>
+				{t("artifacts.create")}
+				<ChevronDown aria-hidden="true" className="size-icon-sm" />
 			</Button>
 		);
 	if (disabledReason) {
 		return (
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<span tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
+					<span ref={triggerRef} tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
 						{trigger}
 					</span>
 				</TooltipTrigger>

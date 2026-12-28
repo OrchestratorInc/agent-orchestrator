@@ -139,6 +139,8 @@ describe("filterDisabledModels", () => {
 
 	it("falls back to the full catalog when every model is switched off", () => {
 		expect(filterDisabledModels(catalog, ["a", "b", "c"])).toEqual({ models: catalog, narrowed: false });
+		const locked = [{ id: "a" }, { id: "b", unavailableReason: "Needs Google AI Pro or Ultra" }];
+		expect(filterDisabledModels(locked, ["a"])).toEqual({ models: locked, narrowed: false });
 	});
 
 	it("matches entries through modelID", () => {
