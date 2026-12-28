@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
 )
 
@@ -2866,6 +2867,46 @@ func TestNoFileEditsRunsMCPToolsWithoutAsking(t *testing.T) {
 	})
 	if err != nil || !reflect.DeepEqual(result, map[string]any{"action": "accept"}) || len(conv.pending) != 0 {
 		t.Fatalf("tool call = %#v, %v, pending = %#v", result, err, conv.pending)
+	}
+}
+
+func TestHostedTransportKeepsDetachAndTerminationDistinct(t *testing.T) {
+	for _, action := range []string{"close", "terminate", "hibernate"} {
+		t.Run(action, func(t *testing.T) {
+			stopped, terminated := 0, 0
+			d := NewHosted(HostOptions{Binary: "codex", StartProcess: func(context.Context, string, string, []string) (chatdriver.Transport, error) {
+				return chatdriver.Transport{
+					Stop:      func() error { stopped++; return nil },
+					Terminate: func() error { terminated++; return nil },
+				}, nil
+			}}, nil)
+			proc, err := d.spawn(t.Context(), "codex", t.TempDir(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conv := &conversation{proc: proc}
+			if !conv.PreservesProviderOnClose() {
+				t.Error("hosted provider does not preserve its detach contract")
+			}
+			switch action {
+			case "close":
+				err = conv.Close()
+			case "terminate":
+				err = conv.Terminate()
+			case "hibernate":
+				err = conv.Hibernate()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantStop, wantTerminate := 0, 1
+			if action == "close" {
+				wantStop, wantTerminate = 1, 0
+			}
+			if stopped != wantStop || terminated != wantTerminate {
+				t.Fatalf("stop=%d terminate=%d, want %d/%d", stopped, terminated, wantStop, wantTerminate)
+			}
+		})
 	}
 }
 

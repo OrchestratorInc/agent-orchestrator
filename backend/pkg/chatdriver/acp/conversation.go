@@ -1692,6 +1692,7 @@ func (c *conversation) finishPrompt(
 		c.terminalEventID = eventID
 		c.mu.Unlock()
 	}
+	c.clearNativeTools()
 	c.emit(ports.ChatEvent{
 		Kind: ports.ChatEventTurnCompleted, ProviderEventID: eventID,
 		ProviderTurnID: turnID, TurnState: state, FailureCode: failureCode, Err: turnErr,
@@ -2561,6 +2562,7 @@ func (c *conversation) closeProvider(terminate, closeSession bool) error {
 		sessionID := c.sessionID
 		staleQuestion := c.cancelPendingQuestionLocked()
 		c.mu.Unlock()
+		c.clearNativeTools()
 		stopPendingQuestion(staleQuestion)
 		if persistent && !terminate {
 			closeErr = c.proc.stop()

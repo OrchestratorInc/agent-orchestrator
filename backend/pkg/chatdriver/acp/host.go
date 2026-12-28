@@ -23,6 +23,14 @@ type HostOptions struct {
 	Ask              func(context.Context, chatdriver.InputRequest) (chatdriver.InputResponse, error)
 }
 
+func (c *conversation) clearNativeTools() {
+	if c.proc != nil {
+		if stream, ok := c.proc.stdin.(*hostStream); ok {
+			stream.clearTools()
+		}
+	}
+}
+
 func NewHosted(cfg Config, host HostOptions, log *slog.Logger) *Driver {
 	d := New(cfg, log)
 	d.host = &host

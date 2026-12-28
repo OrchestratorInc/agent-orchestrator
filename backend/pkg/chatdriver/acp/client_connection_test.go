@@ -303,6 +303,55 @@ type hostTestWriter struct{ io.Writer }
 
 func (hostTestWriter) Close() error { return nil }
 
+func TestHostedStreamRetiresNativeToolSnapshots(t *testing.T) {
+	const secret = "NATIVE-TOOL-SECRET"
+	stream := &hostStream{filter: func(raw json.RawMessage) json.RawMessage {
+		return []byte(strings.ReplaceAll(string(raw), secret, "[REDACTED]"))
+	}}
+	read := func(update string) {
+		t.Helper()
+		stream.output = bufio.NewReader(strings.NewReader(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":` + update + "}}\n"))
+		shown, err := bufio.NewReader(stream).ReadBytes('\n')
+		if err != nil || strings.Contains(string(shown), secret) {
+			t.Fatalf("filtered update=%s, error=%v", shown, err)
+		}
+	}
+	start := `{"sessionUpdate":"tool_call","toolCallId":"tool","title":"Tool","status":"pending","rawInput":{"path":"` + secret + `"}}`
+	for _, status := range []string{"completed", "failed"} {
+		read(start)
+		if len(stream.tools) != 1 {
+			t.Fatal("pending native tool was not retained for its permission")
+		}
+		read(`{"sessionUpdate":"tool_call_update","toolCallId":"tool","status":"` + status + `","rawOutput":"` + secret + `"}`)
+		if len(stream.tools) != 0 {
+			t.Errorf("%s retained native tool data", status)
+		}
+		read(`{"sessionUpdate":"tool_call_update","toolCallId":"tool","status":"` + status + `","rawOutput":"late ` + secret + `"}`)
+		if len(stream.tools) != 0 {
+			t.Error("a late terminal update retained native tool data")
+		}
+		read(`{"sessionUpdate":"tool_call_update","toolCallId":"tool","rawOutput":"late ` + secret + `"}`)
+		if len(stream.tools) != 0 {
+			t.Error("a late partial update retained native tool data")
+		}
+	}
+	read(start)
+	conv := &conversation{proc: &process{stdin: stream}}
+	conv.resetTurnItemsLocked()
+	if len(stream.tools) != 0 {
+		t.Error("the turn boundary retained native tool data")
+	}
+	read(`{"sessionUpdate":"tool_call_update","toolCallId":"tool","rawInput":{"path":"` + secret + `"}}`)
+	if len(stream.tools) != 0 {
+		t.Error("a partial update repopulated native tool data after the turn ended")
+	}
+	read(`{"sessionUpdate":"tool_call","toolCallId":"next","title":"Tool","status":"pending"}`)
+	read(`{"sessionUpdate":"tool_call_update","toolCallId":"next","rawInput":{"path":"` + secret + `"}}`)
+	if tool := stream.tools["next"]; tool == nil {
+		t.Error("an active tool lost its later native permission input")
+	}
+}
+
 func TestHostedStreamKeepsCollidingChoicesDistinct(t *testing.T) {
 	for selected := range 2 {
 		var wire strings.Builder

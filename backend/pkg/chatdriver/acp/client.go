@@ -1652,6 +1652,7 @@ func childScoped(prefix, parent string) string {
 }
 
 func (c *conversation) resetTurnItemsLocked() {
+	c.clearNativeTools()
 	c.messages = make(map[string]string)
 	c.steerSegment = 0
 	c.messageSegment = 0

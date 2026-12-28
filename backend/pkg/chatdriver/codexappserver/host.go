@@ -60,7 +60,7 @@ func NewHosted(options HostOptions, log *slog.Logger) *Driver {
 			if err != nil {
 				return nil, err
 			}
-			return &process{stdin: transport.Input, stdout: transport.Output, stop: transport.Stop}, nil
+			return &process{stdin: transport.Input, stdout: transport.Output, stop: transport.Stop, terminate: transport.Terminate}, nil
 		}
 	}
 	return d

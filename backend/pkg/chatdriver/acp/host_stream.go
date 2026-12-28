@@ -262,7 +262,16 @@ func restoreNativeStrings(value any, pairs map[string]string) any {
 	return value
 }
 
-func (s *hostStream) Close() error { return s.input.Close() }
+func (s *hostStream) Close() error {
+	s.clearTools()
+	return s.input.Close()
+}
+
+func (s *hostStream) clearTools() {
+	s.nativeMu.Lock()
+	s.tools = nil
+	s.nativeMu.Unlock()
+}
 
 func (s *hostStream) rememberTools(raw, display []byte) {
 	var original, filtered struct {
@@ -286,19 +295,21 @@ func (s *hostStream) rememberTools(raw, display []byte) {
 		}
 		if call, shown := native.Update.ToolCall, shown.Update.ToolCall; call != nil && shown != nil {
 			key := string(shown.ToolCallId)
-			if changed || s.tools[key] != nil {
+			if toolTerminal(call.Status) {
+				delete(s.tools, key)
+			} else {
 				s.tools[key] = newToolState(call)
 			}
 		}
 		if call, shown := native.Update.ToolCallUpdate, shown.Update.ToolCallUpdate; call != nil && shown != nil {
 			key := string(shown.ToolCallId)
-			tool := s.tools[key]
-			if tool == nil && !changed {
+			if call.Status != nil && toolTerminal(*call.Status) {
+				delete(s.tools, key)
 				return
 			}
+			tool := s.tools[key]
 			if tool == nil {
-				tool = &toolState{id: string(call.ToolCallId)}
-				s.tools[key] = tool
+				return
 			}
 			applyToolUpdate(tool, call)
 		}

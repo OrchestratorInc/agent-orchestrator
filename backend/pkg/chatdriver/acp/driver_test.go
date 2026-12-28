@@ -9886,4 +9886,15 @@ func TestHostedACPApprovalRedactsDisplayAndPreservesNativeChoice(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	for {
+		if event := nextEvent(t, conv.Events()); event.Kind == ports.ChatEventTurnCompleted {
+			break
+		}
+	}
+	stream := conv.proc.stdin.(*hostStream)
+	stream.nativeMu.Lock()
+	defer stream.nativeMu.Unlock()
+	if len(stream.tools) != 0 {
+		t.Fatal("completed prompt retained native tool data")
+	}
 }
