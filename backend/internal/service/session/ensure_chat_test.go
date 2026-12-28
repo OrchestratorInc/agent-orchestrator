@@ -97,6 +97,14 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 	terminal := func(st *fakeStore) {
 		st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "aider"}
 	}
+	exited := func(prompt string) func(*fakeStore) {
+		return func(st *fakeStore) {
+			terminal(st)
+			rec := st.sessions["mer-1"]
+			rec.Activity.State, rec.Metadata.LatestUserPrompt = domain.ActivityExited, prompt
+			st.sessions["mer-1"] = rec
+		}
+	}
 	for _, tc := range []struct {
 		name      string
 		seed      func(*fakeStore)
@@ -125,6 +133,10 @@ func TestEnsureChatOrchestrator(t *testing.T) {
 			startErr: apierr.Conflict("SESSION_AWAITING_DECISION", "waiting on a decision", nil), want: EnsureChatWaiting, wantStart: true},
 		{name: "an agent that cannot hand over is replaced", seed: terminal, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"},
 			want: EnsureChatReady, wantSpawn: true, replaced: true},
+		{name: "a stopped terminal that was never used is replaced", seed: exited(""), status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_MISSING"},
+			want: EnsureChatReady, wantSpawn: true, replaced: true},
+		{name: "a stopped terminal with a conversation is kept", seed: exited("ship it"), status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "NATIVE_SESSION_MISSING"},
+			want: EnsureChatWaiting},
 		{name: "an agent with no chat is left as it is", seed: terminal, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "CHAT_UNSUPPORTED"},
 			want: EnsureChatFailed},
 	} {
@@ -681,4 +693,16 @@ func TestMoveToV2GreetsOnce(t *testing.T) {
 	store.conversation = &domain.ConversationRecord{ID: "c2"}
 	open()
 	expect("back in V2 on an empty chat", "Hi, I'm Ops.")
+
+	svc.MarkOrchestratorsV1(ctx)
+	asleep := st.sessions["mer-1"]
+	c.restoreResult.Session = asleep
+	asleep.Activity.State = domain.ActivityExited
+	st.sessions["mer-1"] = asleep
+	open()
+	expect("back in V2 with a sleeping agent", "only what they will get from you")
+	expect("woken by the switch", "")
+	if len(c.resumed) != 1 {
+		t.Fatalf("resumed = %v, want the switch to wake it once", c.resumed)
+	}
 }

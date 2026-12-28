@@ -315,6 +315,10 @@ func (s *Service) ensureChatOrchestrator(ctx context.Context, projectID domain.P
 			// Its agent runs Chat but cannot take a live session over: a new
 			// orchestrator replaces it on the same agent.
 			return s.startChatOrchestrator(ctx, project, &home)
+		case status.ReasonCode == "NATIVE_SESSION_MISSING" && home.Activity.State == domain.ActivityExited &&
+			home.Metadata.LatestUserPrompt == "" && home.Metadata.LatestUserPromptAt.IsZero():
+			// Its agent stopped before any conversation began, so waiting would never end and there is nothing to move.
+			return s.startChatOrchestrator(ctx, project, &home)
 		case busyReasonCodes[status.ReasonCode]:
 			result.State = EnsureChatWaiting
 		default:

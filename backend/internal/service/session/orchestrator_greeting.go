@@ -82,9 +82,19 @@ func (s *Service) greetMovedOrchestrator(ctx context.Context, project domain.Pro
 	if !s.greets(ctx, project, sess) {
 		return
 	}
-	if _, greeted := s.greetedInV2.LoadOrStore(project.ID, true); !greeted {
-		s.greetOrchestrator(ctx, project, sess, empty)
+	if _, greeted := s.greetedInV2.LoadOrStore(project.ID, true); greeted {
+		return
 	}
+	if sess.Activity.State != domain.ActivityExited {
+		s.greetOrchestrator(ctx, project, sess, empty)
+		return
+	}
+	// A sleeping agent, as after an app restart, greets as it wakes; a greeting of its own here would be a second one.
+	go func() {
+		if _, err := s.ResumeAgent(context.WithoutCancel(ctx), sess.ID); err != nil && s.logger != nil {
+			s.logger.Warn("session: wake moved orchestrator", "projectID", project.ID, "sessionID", sess.ID, "error", err)
+		}
+	}()
 }
 
 // GreetSetUpOrchestrator greets once the user answered or skipped the
