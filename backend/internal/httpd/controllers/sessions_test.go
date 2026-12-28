@@ -53,6 +53,7 @@ type fakeSessionService struct {
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
 	artifactsUnregistered []string
+	artifactsSession      domain.SessionID
 	registerArtifactsErr  error
 	deleted               []domain.SessionID
 	deleteCleanup         []bool
@@ -468,6 +469,7 @@ func (f *fakeSessionService) RegisterArtifacts(_ context.Context, id domain.Sess
 		return sessionsvc.ArtifactRegistration{}, f.registerArtifactsErr
 	}
 	f.artifactsRegistered = append(f.artifactsRegistered, references...)
+	f.artifactsSession = id
 	f.artifactsWorkingDir = workingDir
 	return sessionsvc.ArtifactRegistration{Registered: references, OtherFiles: 2, OtherRootFiles: []string{"draft.md"}}, nil
 }

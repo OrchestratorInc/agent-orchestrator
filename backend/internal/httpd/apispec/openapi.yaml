@@ -41620,6 +41620,10 @@ components:
       type: object
     SideTurn:
       properties:
+        artifacts:
+          items:
+            $ref: '#/components/schemas/SideTurnArtifact'
+          type: array
         clientMessageId:
           type: string
         completedAt:
@@ -41662,6 +41666,16 @@ components:
       - text
       - state
       - createdAt
+      type: object
+    SideTurnArtifact:
+      properties:
+        path:
+          type: string
+        status:
+          type: string
+      required:
+      - path
+      - status
       type: object
     SpawnOrchestratorRequest:
       properties:
