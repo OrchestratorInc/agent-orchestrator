@@ -146,9 +146,9 @@ type ConfigRequest struct {
 	Harness       domain.ReviewerHarness
 	InterfaceMode domain.ReviewerInterfaceMode
 	Config        domain.AgentConfig
-	// EffortNamed marks an effort the request itself carries. One inherited
-	// from settings is dropped when the named model lacks it.
-	EffortNamed bool
+	// Named is the part of Config the request itself carries. An effort that is
+	// not in it is dropped when the named model lacks it.
+	Named domain.AgentConfig
 }
 
 // Engine is the core code-review engine.
@@ -1340,8 +1340,7 @@ func (e *Engine) resolveNamedConfig(ctx stdctx.Context, worker domain.SessionRec
 		return config, nil
 	}
 	resolved, err := e.resolve(ctx, ConfigRequest{
-		ProjectID: worker.ProjectID, Harness: harness, InterfaceMode: mode, Config: config,
-		EffortNamed: strings.TrimSpace(named.Effort) != "",
+		ProjectID: worker.ProjectID, Harness: harness, InterfaceMode: mode, Config: config, Named: named,
 	})
 	if err != nil {
 		return config, errors.Errorf("%w: reviewer config: %w", ErrInvalid, err)

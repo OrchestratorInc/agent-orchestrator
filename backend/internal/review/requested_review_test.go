@@ -834,6 +834,32 @@ func TestMergeReviewerAgentConfigKeepsOneModelChoice(t *testing.T) {
 	}
 }
 
+func TestTriggerNamedAmpChoiceReplacesTheSavedOne(t *testing.T) {
+	for name, tc := range map[string]struct{ saved, named, want domain.AgentConfig }{
+		"mode over saved model": {domain.AgentConfig{Model: "high"}, domain.AgentConfig{Mode: "low"}, domain.AgentConfig{Mode: "low"}},
+		"model over saved mode": {domain.AgentConfig{Mode: "high"}, domain.AgentConfig{Model: "low"}, domain.AgentConfig{Model: "low"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			worker := liveWorker()
+			worker.ReviewerHarness, worker.ReviewerConfig = domain.ReviewerAmp, tc.saved
+			launcher := &fakeLauncher{}
+			eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			var asked ConfigRequest
+			eng.resolve = func(_ context.Context, req ConfigRequest) (domain.AgentConfig, error) {
+				asked = req
+				return req.Config, nil
+			}
+			res, err := eng.TriggerWithOptions(context.Background(), "mer-1", TriggerOptions{Config: tc.named})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if asked.Config != tc.want || asked.Named != tc.named || launcher.gotSpec.AgentConfig != tc.want || len(res.CreatedRuns) != 1 || res.CreatedRuns[0].ReviewerModel != "low" {
+				t.Fatalf("checked %+v, launched %+v, recorded %+v; want %+v", asked, launcher.gotSpec.AgentConfig, res.CreatedRuns, tc.want)
+			}
+		})
+	}
+}
+
 func TestTriggerNamedChoicesFailBeforeStarting(t *testing.T) {
 	running := requestedRun("run-1", domain.ReviewerCodex, domain.ReviewRunRunning, domain.VerdictNone, 1)
 	running.PRURL, running.TargetSHA = "https://github.com/o/app/pull/7", "sha-app"

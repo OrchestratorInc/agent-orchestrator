@@ -764,7 +764,7 @@ func reviewerConfigResolver(mgr *sessionmanager.Manager) func(context.Context, r
 		if req.InterfaceMode == domain.ReviewerInterfaceChat {
 			mode = domain.SessionModeChat
 		}
-		return mgr.ResolveNamedConfig(ctx, req.ProjectID, domain.AgentHarness(req.Harness), mode, req.Config, req.EffortNamed)
+		return mgr.ResolveNamedConfig(ctx, req.ProjectID, domain.AgentHarness(req.Harness), mode, req.Config, req.Named)
 	}
 }
 

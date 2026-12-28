@@ -952,6 +952,27 @@ func TestReviewTriggerReceiptConfirmsTheFocusedRequest(t *testing.T) {
 	}
 }
 
+func TestSamePullRequestComparesWebAndAPIForms(t *testing.T) {
+	const web, api = "https://github.com/o/r/pull/7", "https://api.github.com/repos/o/r/pulls/7"
+	for _, tc := range []struct {
+		got, want string
+		same      bool
+	}{
+		{api, web, true},
+		{"https://GitHub.com/O/R/pull/7/", api, true},
+		{"https://ghe.test/o/r/pull/7", "https://ghe.test/api/v3/repos/o/r/pulls/7", true},
+		{"https://api.github.com/repos/o/r/pulls/8", api, false},
+		{"https://github.com/o/r/pull/8", api, false},
+		{"https://github.com/o/other/pull/7", api, false},
+		{"", api, false},
+		{"https://gitlab.test/o/r/-/merge_requests/8", "https://gitlab.test/o/r/-/merge_requests/7", false},
+	} {
+		if same := samePullRequest(tc.got, tc.want); same != tc.same {
+			t.Errorf("samePullRequest(%q, %q) = %v, want %v", tc.got, tc.want, same, tc.same)
+		}
+	}
+}
+
 func TestAgentModelsListsWhatThePickerOffers(t *testing.T) {
 	cfg := setReviewEnv(t)
 	t.Setenv("AO_PROJECT_ID", "")

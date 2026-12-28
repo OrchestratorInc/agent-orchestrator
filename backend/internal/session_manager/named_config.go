@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -14,7 +15,15 @@ import (
 // spawn uses, without starting anything. Unlike a spawn it never substitutes:
 // a named choice the launch cannot run on is an error. An effort that was not
 // named is dropped when the model lacks it.
-func (m *Manager) ResolveNamedConfig(ctx context.Context, projectID domain.ProjectID, harness domain.AgentHarness, mode domain.SessionMode, config ports.AgentConfig, effortNamed bool) (ports.AgentConfig, error) {
+func (m *Manager) ResolveNamedConfig(ctx context.Context, projectID domain.ProjectID, harness domain.AgentHarness, mode domain.SessionMode, config, named ports.AgentConfig) (ports.AgentConfig, error) {
+	if named.Mode != "" {
+		if modelcatalog.Base(string(harness)).SelectionMode != ports.ModelSelectionModeList {
+			return config, errors.Errorf("%w: %s has no modes; name a model instead", ErrUnsupportedModel, harness)
+		}
+		if named.Model != "" && !strings.EqualFold(named.Model, named.Mode) {
+			return config, errors.Errorf("%w: %s takes one of model %q and mode %q, not both", ErrUnsupportedModel, harness, named.Model, named.Mode)
+		}
+	}
 	model := strings.TrimSpace(config.Model)
 	if err := validateSpawnModel(harness, model); err != nil {
 		return config, errors.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
@@ -34,7 +43,7 @@ func (m *Manager) ResolveNamedConfig(ctx context.Context, projectID domain.Proje
 		EffortOverride: true, AgentConfig: ports.AgentConfig{Model: model, Effort: config.Effort},
 	}
 	resolved, err := m.resolveAgentConfigOnce(ctx, spawn, project.Config)
-	if err != nil && !effortNamed && errors.Is(err, ports.ErrUnsupportedEffort) {
+	if err != nil && strings.TrimSpace(named.Effort) == "" && errors.Is(err, ports.ErrUnsupportedEffort) {
 		spawn.AgentConfig.Effort = ""
 		resolved, err = m.resolveAgentConfigOnce(ctx, spawn, project.Config)
 	}
