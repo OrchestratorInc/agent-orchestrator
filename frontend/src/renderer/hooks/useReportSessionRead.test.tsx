@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import type { WorkspaceSession } from "../types/workspace";
-import { useReportSessionRead } from "./useReportSessionRead";
+import { useReportSessionRead, useReportSessionViewed } from "./useReportSessionRead";
 
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
@@ -155,5 +155,26 @@ describe("useReportSessionRead", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("useReportSessionViewed", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		localPost.mockClear();
+		bridge.attended = true;
+		bridge.listeners.clear();
+	});
+	afterEach(() => { vi.useRealTimers(); });
+
+	it("reports a session with nothing unread while it is on screen, and stops once the app is left", async () => {
+		renderHook(() => useReportSessionViewed(unread({ unread: false, replyAt: undefined })));
+		await settle();
+		expect(localPost).toHaveBeenCalledExactlyOnceWith(readPath, { params: { path: { sessionId: "w1" } }, body: { viewed: true } });
+		act(() => vi.advanceTimersByTime(5 * 60_000));
+		expect(localPost).toHaveBeenCalledTimes(2);
+		act(() => bridge.set(false));
+		act(() => vi.advanceTimersByTime(30 * 60_000));
+		expect(localPost).toHaveBeenCalledTimes(2);
 	});
 });

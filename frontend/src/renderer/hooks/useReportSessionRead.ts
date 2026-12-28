@@ -7,6 +7,7 @@ import { useMainViewVisible } from "../lib/main-view-visibility";
 import type { WorkspaceSession } from "../types/workspace";
 
 const RETRY_MS = 10_000;
+const VIEWED_MS = 5 * 60_000;
 
 function useSeen(): boolean {
 	const mainViewVisible = useMainViewVisible();
@@ -56,4 +57,21 @@ export function useReportSessionRead(session: WorkspaceSession | undefined, host
 			retryLater();
 		}
 	}, [hostId, id, replyAt, retry, seen]);
+}
+
+// Tells the session's machine it is on screen, which keeps a merged worker from being archived.
+export function useReportSessionViewed(session: WorkspaceSession | undefined, hostId?: string): void {
+	const seen = useSeen();
+	const id = session?.cloud ? undefined : session?.id;
+	useEffect(() => {
+		if (!seen || !id) return;
+		const report = async () => {
+			const client = hostId ? clientForHost(hostId as HostId) : apiClient;
+			await client.POST("/api/v1/sessions/{sessionId}/read", { params: { path: { sessionId: id } }, body: { viewed: true } });
+		};
+		const send = () => void report().catch(() => undefined);
+		send();
+		const timer = setInterval(send, VIEWED_MS);
+		return () => clearInterval(timer);
+	}, [hostId, id, seen]);
 }

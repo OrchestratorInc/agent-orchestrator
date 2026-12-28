@@ -57,6 +57,10 @@ func (s *transitionLifecycleStore) ListPRsBySession(context.Context, domain.Sess
 	return nil, nil
 }
 
+func (*transitionLifecycleStore) SessionReadStates(context.Context, []domain.SessionID) (map[domain.SessionID]domain.SessionReadState, error) {
+	return nil, nil
+}
+
 func (s *transitionLifecycleStore) ListPRReviews(context.Context, string) ([]domain.PullRequestReview, error) {
 	return nil, nil
 }

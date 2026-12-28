@@ -269,6 +269,7 @@ type SessionReadStateStore interface {
 	SessionReadStates(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.SessionReadState, error)
 	MarkSessionRead(ctx context.Context, id domain.SessionID, upTo time.Time) error
 	MarkSessionUnread(ctx context.Context, id domain.SessionID) error
+	MarkSessionViewed(ctx context.Context, id domain.SessionID, at time.Time) error
 }
 
 // SessionLatestMessageReader reads chat sessions' newest transcript text in
@@ -2621,7 +2622,7 @@ func (c *SessionsController) markRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !in.valid() {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "READ_CHANGE_REQUIRED", "set exactly one of upTo or unread", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "READ_CHANGE_REQUIRED", "set exactly one of upTo, unread or viewed", nil)
 		return
 	}
 	sess, err := c.Svc.Get(r.Context(), sessionID(r))
@@ -2629,9 +2630,12 @@ func (c *SessionsController) markRead(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	if in.Unread {
+	switch {
+	case in.Viewed:
+		err = c.ReadStates.MarkSessionViewed(r.Context(), sess.ID, time.Now())
+	case in.Unread:
 		err = c.ReadStates.MarkSessionUnread(r.Context(), sess.ID)
-	} else {
+	default:
 		err = c.ReadStates.MarkSessionRead(r.Context(), sess.ID, *in.UpTo)
 	}
 	if err != nil {

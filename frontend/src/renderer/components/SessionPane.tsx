@@ -1,4 +1,5 @@
 import { useChatViewLease } from "../hooks/useChatViewLease";
+import { useReportSessionViewed } from "../hooks/useReportSessionRead";
 import type { Theme } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { ComposerTakesFocusContext } from "./chat/ChatComposer";
@@ -31,6 +32,7 @@ export function SessionPane({
 }) {
 	// A pane off screen sits in a hidden Activity, which lets the lease go.
 	useChatViewLease(session.id, session.hostId, session.mode === "chat" && !session.cloud && daemonReady);
+	useReportSessionViewed(session, session.hostId);
 	if (session.mode === "chat") {
 		return (
 			<SessionTopbarOmit>

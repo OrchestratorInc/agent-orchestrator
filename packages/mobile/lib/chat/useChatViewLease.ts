@@ -2,9 +2,10 @@ import type { ServerConfig } from "../config";
 import { useEffect, useRef, useState } from "react";
 import { useIsFocused, useNavigation, useRoute } from "expo-router";
 import { AppState, Platform } from "react-native";
-import { apiRequest } from "../api";
+import { apiRequest, markSessionViewed } from "../api";
 
 let viewSequence = 0;
+const VIEWED_MS = 5 * 60_000;
 
 type StackRoute = { key: string; name: string; params?: object };
 
@@ -49,6 +50,22 @@ export function useOnScreen(): boolean {
 		return () => { for (const remove of unsubscribe) remove(); };
 	}, [key, navigation]);
 	return focused || coveredOnlyBySheets(navigation.getState()?.routes, key);
+}
+
+/** Tells the machine this session is on screen, in any mode. */
+export function useReportSessionViewed(config: ServerConfig | null, sessionId: string | undefined): void {
+	const viewing = useOnScreen();
+	useEffect(() => {
+		if (!config || !sessionId || !viewing) return;
+		const report = () => { if (AppState.currentState === "active") void markSessionViewed(config, sessionId).catch(() => {}); };
+		report();
+		const timer = setInterval(report, VIEWED_MS);
+		const subscription = AppState.addEventListener("change", report);
+		return () => {
+			clearInterval(timer);
+			subscription.remove();
+		};
+	}, [config, sessionId, viewing]);
 }
 
 /**
