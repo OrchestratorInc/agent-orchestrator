@@ -3785,7 +3785,7 @@ const ACTIVITY_LABEL_KEYS = {
 
 // The words take their mark's colour, so a glance down the right edge sorts
 // the list: blue is working, pink is fixing CI, amber is a question, red is
-// something to fix, green is ready. A review is yours to do but nothing is wrong, so it stays quiet.
+// something to fix, green is ready, purple is merged. A review is yours to do but nothing is wrong, so it stays quiet.
 const ACTIVITY_LABEL_TONE = {
 	working: "text-status-working",
 	fixing_ci: "text-status-validating",
@@ -3793,7 +3793,7 @@ const ACTIVITY_LABEL_TONE = {
 	attention: "text-destructive",
 	ready: "text-status-ready",
 	review: "text-muted-foreground",
-	merged: "text-passive",
+	merged: "text-status-merged",
 } as const;
 
 function attentionLabelKey(displayStatus: string | undefined) {

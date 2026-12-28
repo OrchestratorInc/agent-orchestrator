@@ -321,14 +321,15 @@ type PRPromptFacts = {
 
 /**
  * The one lifecycle a PR reads as when both the live PR row and a cached
- * summary are at hand. An ended PR stays ended: the row's merged or closed
- * wins, then a summary that saw it end first; otherwise the summary's richer
- * state (it knows drafts), else the row's. Its icon and its status both read
- * this, so a merged icon never sits beside "Mergeable".
+ * summary are at hand. An ended PR stays ended: merged on either wins, then
+ * the row's closed; otherwise the summary's richer state (it knows drafts),
+ * else the row's. Its icon and its status both read this, so a merged icon
+ * never sits beside "Mergeable".
  */
 export function prResolvedLifecycle(pr: DashboardPR, summary?: SessionPRSummary): PRLifecycle {
 	const own = prLifecycle(pr);
-	if (own === "merged" || own === "closed") return own;
+	if (own === "merged" || summary?.state === "merged") return "merged";
+	if (own === "closed") return own;
 	return summary?.state ?? own;
 }
 

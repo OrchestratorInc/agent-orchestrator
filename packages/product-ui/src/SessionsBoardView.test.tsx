@@ -844,7 +844,7 @@ describe("SessionsBoardView", () => {
 		expect(status?.querySelector(".rounded-full")).toBeNull();
 	});
 
-	it("paints a merged PR purple inside the Ready lane", () => {
+	it.each(["Merged", undefined])("paints a merged PR purple inside the Ready lane (display status %s)", (displayStatus) => {
 		const { container } = render(
 			<SessionCardView
 				externalLink={ExternalLink}
@@ -860,7 +860,7 @@ describe("SessionsBoardView", () => {
 				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
 				session={{
 					...baseSession,
-					displayStatus: "Merged",
+					displayStatus,
 					kanbanColumn: "ready",
 					status: "merged",
 				}}

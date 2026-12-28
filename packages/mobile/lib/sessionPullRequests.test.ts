@@ -86,8 +86,8 @@ describe("pullRequestRows with a stale summary", () => {
 		expect(row).toMatchObject({ lifecycle: "closed", glyph: "git-pull-request-closed", status: { text: "Closed" } });
 	});
 
-	it("draws a summary that saw the merge first with the merged icon too", () => {
-		const [row] = pullRequestRows([pr(9137, "open")], (n) => mergedSummary(n));
+	it.each(["open", "closed"] as const)("draws a summary that saw the merge first with the merged icon over a row still %s", (state) => {
+		const [row] = pullRequestRows([pr(9137, state)], (n) => mergedSummary(n));
 		expect(row).toMatchObject({ lifecycle: "merged", glyph: "git-merge", glyphTone: "merged", status: { text: "Merged" } });
 	});
 });

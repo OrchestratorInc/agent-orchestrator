@@ -815,7 +815,7 @@ describe("Sessions and orchestrators", () => {
 		expect(row.querySelector("[data-session-activity] [data-session-pin-inline]")).not.toBeNull();
 	});
 
-	it("shows Fixing CI in validating tone when an active session is fixing CI failures", () => {
+	it("gives a detailed row's activity words their mark's tone", () => {
 		useSidebarViewStore.setState({ density: "detailed" });
 		const activeProject: WorkspaceSummary = {
 			...workspace,
@@ -835,9 +835,15 @@ describe("Sessions and orchestrators", () => {
 					displayStatus: "Fixing CI failures",
 					activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" },
 				},
+				{ ...session, id: "proj-1-merged", title: "landed work", kanbanColumn: "ready", displayStatus: "Merged" },
+				{ ...session, id: "proj-1-ready", title: "ready work", kanbanColumn: "ready", displayStatus: "Mergeable" },
 			],
 		};
 		renderSidebar({ workspaces: [activeProject] });
+
+		const activityOf = (title: string) => screen.getByRole("button", { name: `Open ${title}` }).querySelector("[data-session-activity]");
+		expect(activityOf("landed work")).toHaveClass("text-status-merged");
+		expect(activityOf("ready work")).toHaveClass("text-status-ready");
 
 		const workingActivity = screen.getByRole("button", { name: "Open build feature" }).querySelector("[data-session-activity]");
 		expect(workingActivity).toHaveAttribute("data-session-activity", "working");
