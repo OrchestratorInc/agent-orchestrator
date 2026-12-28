@@ -9,15 +9,17 @@ import (
 )
 
 // copilotAuthFingerprint names the login Copilot's ACP model list belongs to:
-// the token variables Copilot reads first, a custom provider, and the accounts
-// recorded in config.json. Copilot rewrites the rest of that file as it runs,
-// so only the account entries count. Only a digest is returned.
+// which token variables are set, a custom provider, and the accounts recorded
+// in config.json. Copilot rewrites the rest of that file as it runs, so only
+// the account entries count. Token values are never read into the digest.
 func copilotAuthFingerprint(env map[string]string) string {
 	hash := sha256.New()
-	for _, name := range []string{"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL"} {
-		digest := sha256.Sum256([]byte(envValue(env, name)))
-		_, _ = hash.Write(digest[:])
+	for _, name := range []string{"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"} {
+		if envValue(env, name) != "" {
+			_, _ = hash.Write([]byte(name + ";"))
+		}
 	}
+	_, _ = hash.Write([]byte("provider=" + envValue(env, "COPILOT_PROVIDER_BASE_URL") + ";"))
 	_, _ = hash.Write(copilotLoginIdentity(env))
 	return hex.EncodeToString(hash.Sum(nil)[:8])
 }
