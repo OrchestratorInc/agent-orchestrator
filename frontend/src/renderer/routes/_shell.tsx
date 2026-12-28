@@ -317,12 +317,14 @@ function LocalSessionHost() {
 	const cloudOrgId = org?.id;
 	const liveSessionId = projectSession?.sessionId ?? scratchpadSessionId;
 	const liveProjectId = projectSession?.projectId;
-	const historyPending = useSwitchHistoryRead(liveSessionId);
-	const { sessionId, projectId } = useHeldSession(liveSessionId, liveProjectId, historyPending);
+	const linked = useRouterState({ select: (state) => state.location.state?.linkedSession });
+	const liveScope = linked && linked.sessionId === liveSessionId && linked.projectId === liveProjectId ? linked.scope : undefined;
+	const historyPending = useSwitchHistoryRead(liveScope === "cloud" ? undefined : liveSessionId);
+	const { sessionId, projectId, linkScope } = useHeldSession(liveSessionId, liveProjectId, historyPending, liveScope);
 	useSessionOpenTiming(liveSessionId, sessionId);
 	const view = useMemo(
-		() => (sessionId ? <SessionView cloudOrgId={cloudOrgId} projectId={projectId} sessionId={sessionId} /> : null),
-		[cloudOrgId, projectId, sessionId],
+		() => (sessionId ? <SessionView cloudOrgId={cloudOrgId} projectId={projectId} sessionId={sessionId} linkScope={linkScope} /> : null),
+		[cloudOrgId, projectId, sessionId, linkScope],
 	);
 	if (!sessionId) return null;
 	return (
@@ -441,7 +443,7 @@ function shellRouteKind(pathname: string): "home" | "new" | "settings" | "" {
 declare module "@tanstack/history" {
 	interface HistoryState {
 		scopeReset?: boolean;
-		linkedCloudSession?: { projectId: string; sessionId: string };
+		linkedSession?: { projectId: string; sessionId: string; scope: "cloud" | "local" };
 	}
 }
 
@@ -1900,9 +1902,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				if (artifact) useUiStore.getState().requestWorkspaceFileOpen(sessionId, artifact.path, hostId, "artifact");
 				const route = sessionNavigateTarget(projectId, sessionId, hostId);
 				// A draft confirmation can delay the commit beyond this list snapshot.
-				void navigate(delivery.destination === "cloud"
-					? { ...route, state: { linkedCloudSession: { projectId, sessionId } } }
-					: route);
+				if (delivery.destination && route.to === "/projects/$projectId/sessions/$sessionId") {
+					const scope = delivery.destination === "cloud" ? "cloud" : "local";
+					void navigate({ ...route, state: { linkedSession: { projectId, sessionId, scope } } });
+				} else void navigate(route);
 			});
 			if (delivery.destination && delivery.destination !== "cloud") return open(target.projectId, target.sessionId, delivery.destination.hostId);
 			const listed = local[0]?.entry ?? remote.sort((a, b) => b.lastUsed - a.lastUsed)[0]?.entry;
@@ -1949,7 +1952,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				});
 				return;
 			}
-			if (!fromChat && chatLink.current) delivery.destination = workspace.kind === CLOUD_PROJECT_KIND ? "cloud" : { hostId: workspace.hostId, path: workspace.path };
+			if (fromChat || chatLink.current || workspace.kind === CLOUD_PROJECT_KIND) delivery.destination = workspace.kind === CLOUD_PROJECT_KIND ? "cloud" : { hostId: workspace.hostId, path: workspace.path };
 			open(target.projectId, target.sessionId, workspace.hostId);
 		},
 		[cancelSessionLink, cloudAccount, cloudClient, cloudEnabled, cloudLookupPending, cloudOrg, cloudReady, handleProjectDeepLink, machineStillHas, navigate, readForLink, remoteFailedHostIds, remoteHosts, sessionDeepLinksReady, sharedListHas, t],

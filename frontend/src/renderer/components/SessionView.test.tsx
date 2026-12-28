@@ -120,7 +120,6 @@ async function chooseSessionAction(name: string) {
 }
 type BlockerLocations = { current: { pathname: string }; next: { pathname: string } };
 const routeBlockerState = vi.hoisted(() => ({
-	linkedCloudSession: undefined as { projectId: string; sessionId: string } | undefined,
 	/** The unsafe chat draft blocker. */
 	options: undefined as
 		| {
@@ -146,8 +145,7 @@ vi.mock("@tanstack/react-router", () => ({
 		else routeBlockerState.options = options as NonNullable<typeof routeBlockerState.options>;
 	},
 	// No router here: the view reads as not routed, so it takes no session panes.
-	useRouterState: ({ select }: { select: (state: { matches: { params: object }[]; location: { state: typeof routeBlockerState } }) => unknown }) =>
-		select({ matches: [], location: { state: routeBlockerState } }),
+	useRouterState: ({ select }: { select: (state: { matches: { params: object }[] }) => unknown }) => select({ matches: [] }),
 }));
 
 vi.mock("../lib/platform", () => ({
@@ -1179,7 +1177,6 @@ describe("SessionView", () => {
 			setChatDraftBoundary(sessionId, "composer", undefined);
 			setChatDraftBoundary(sessionId, "inline-edit", undefined);
 		}
-		routeBlockerState.linkedCloudSession = undefined;
 		routeBlockerState.options = undefined;
 		routeBlockerState.files = undefined;
 		inspectorVisibilityRenders.length = 0;
@@ -1778,11 +1775,17 @@ describe("SessionView", () => {
 	});
 
 	it("does not substitute a local worker that appeared while a verified Cloud link awaited confirmation", () => {
-		routeBlockerState.linkedCloudSession = { projectId: "proj-1", sessionId: "sess-1" };
-		// The only listed holder when the route commits is local.
-		render(<SessionView cloudOrgId="cloud-org" projectId="proj-1" sessionId="sess-1" />);
-		expect(screen.queryByTestId("terminal-center")).not.toBeInTheDocument();
+		render(<SessionView cloudOrgId="cloud-org" projectId="proj-1" sessionId="sess-1" linkScope="cloud" />);
+		expect(screen.getByTestId("session-missing")).toBeInTheDocument();
 		expect(workspaceSessionLookup).toHaveBeenLastCalledWith("sess-1", undefined, false);
+	});
+
+	it("does not switch a local link to Cloud if only its Cloud twin remains", () => {
+		const session = { ...workerSession("sess-1"), cloud: { orgId: "cloud-org" } };
+		workspaceQueryState.data = [{ id: "proj-1", name: "Cloud project", kind: "cloud", path: "", sessions: [session] }];
+		render(<SessionView cloudOrgId="cloud-org" projectId="proj-1" sessionId="sess-1" linkScope="local" />);
+		expect(screen.getByTestId("session-missing")).toBeInTheDocument();
+		expect(cloudSessionLookup).toHaveBeenLastCalledWith("cloud-org", "sess-1", false);
 	});
 
 	it("uses the project route to distinguish local and Cloud sessions with the same ID", () => {

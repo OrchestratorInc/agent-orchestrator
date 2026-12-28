@@ -232,9 +232,10 @@ vi.mock("../lib/bridge", () => ({
 }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
-	useWorkspaceQuery: () => {
+	useWorkspaceQuery: (options?: { includeCloud?: boolean }) => {
 		useShellMockState();
-		return shellMocks.state.workspaceQuery;
+		const query = shellMocks.state.workspaceQuery;
+		return options?.includeCloud === false ? { ...query, data: query.data.filter((entry) => entry.kind !== "cloud") } : query;
 	},
 	useWorkspacePolling: () => undefined,
 	useRemoteWorkspaces: () => {
@@ -2215,9 +2216,22 @@ describe("shell session deep links", () => {
 		return {
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId, sessionId },
-			state: { linkedCloudSession: { projectId, sessionId } },
+			state: { linkedSession: { projectId, sessionId, scope: "cloud" } },
 		};
 	}
+
+	it("preserves the Cloud destination selected from a listed match in local Chat", async () => {
+		const url = "ao://sessions/proj-cloud/worker";
+		const getSession = vi.fn();
+		setupCloudChat({ getSession }, url);
+		shellMocks.state.chatSource = undefined;
+		const cloud = { id: "proj-cloud", kind: "cloud", cloudOrgId: "org-1", sessions: [{ id: "worker" }] } as unknown as WorkspaceSummary;
+		setWorkspaces([...workspaces, cloud]);
+		await renderShellWithReadyDaemon();
+		fireEvent.click(screen.getByRole("link", { name: url }));
+		expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith(cloudLinkTarget("proj-cloud", "worker"));
+		expect(getSession).not.toHaveBeenCalled();
+	});
 
 	it("opens the same unlisted session from Cloud Chat and an external link", async () => {
 		const url = "ao://sessions/proj-cloud/sess-cloud";
@@ -2331,6 +2345,7 @@ describe("shell session deep links", () => {
 		expect(shellMocks.navigate).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },
+			state: { linkedSession: { projectId: "proj-1", sessionId: "sess-1", scope: "local" } },
 		});
 		click(ambiguous);
 		expect(shellMocks.navigate).toHaveBeenCalledTimes(1);
@@ -2975,10 +2990,7 @@ describe("shell session deep links", () => {
 				</Suspense>,
 			);
 		});
-		expect(shellMocks.navigate).toHaveBeenCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-shared", sessionId: "sess-shared" },
-		});
+		expect(shellMocks.navigate).toHaveBeenCalledWith(cloudLinkTarget("proj-shared", "sess-shared"));
 		expect(useUiStore.getState().globalToast).toBeNull();
 	});
 
