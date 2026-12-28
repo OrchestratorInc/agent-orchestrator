@@ -360,6 +360,10 @@ SELECT
     pr.state_changed_at,
     pr.ci_observed_at,
     last_review.submitted_at AS last_review_at,
+    pr.title,
+    pr.additions,
+    pr.deletions,
+    pr.changed_files,
     EXISTS (
         SELECT 1
         FROM pr_comment
@@ -550,6 +554,10 @@ SELECT
     pr.state_changed_at,
     pr.ci_observed_at,
     last_review.submitted_at AS last_review_at,
+    pr.title,
+    pr.additions,
+    pr.deletions,
+    pr.changed_files,
     EXISTS (
         SELECT 1
         FROM pr_comment

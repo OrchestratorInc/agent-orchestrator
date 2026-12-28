@@ -588,6 +588,10 @@ SELECT
     pr.state_changed_at,
     pr.ci_observed_at,
     last_review.submitted_at AS last_review_at,
+    pr.title,
+    pr.additions,
+    pr.deletions,
+    pr.changed_files,
     EXISTS (
         SELECT 1
         FROM pr_comment
@@ -713,6 +717,10 @@ type ListPRFactsBySessionRow struct {
 	StateChangedAt           sql.NullTime
 	CIObservedAt             sql.NullTime
 	LastReviewAt             sql.NullTime
+	Title                    string
+	Additions                int64
+	Deletions                int64
+	ChangedFiles             int64
 	ExternalComments         bool
 	ReviewComments           bool
 	ExternalApproved         bool
@@ -752,6 +760,10 @@ func (q *Queries) ListPRFactsBySession(ctx context.Context, sessionID domain.Ses
 			&i.StateChangedAt,
 			&i.CIObservedAt,
 			&i.LastReviewAt,
+			&i.Title,
+			&i.Additions,
+			&i.Deletions,
+			&i.ChangedFiles,
 			&i.ExternalComments,
 			&i.ReviewComments,
 			&i.ExternalApproved,
@@ -852,6 +864,10 @@ SELECT
     pr.state_changed_at,
     pr.ci_observed_at,
     last_review.submitted_at AS last_review_at,
+    pr.title,
+    pr.additions,
+    pr.deletions,
+    pr.changed_files,
     EXISTS (
         SELECT 1
         FROM pr_comment
@@ -978,6 +994,10 @@ type ListPRFactsBySessionsRow struct {
 	StateChangedAt           sql.NullTime
 	CIObservedAt             sql.NullTime
 	LastReviewAt             sql.NullTime
+	Title                    string
+	Additions                int64
+	Deletions                int64
+	ChangedFiles             int64
 	ExternalComments         bool
 	ReviewComments           bool
 	ExternalApproved         bool
@@ -1015,6 +1035,10 @@ func (q *Queries) ListPRFactsBySessions(ctx context.Context, jsonEach interface{
 			&i.StateChangedAt,
 			&i.CIObservedAt,
 			&i.LastReviewAt,
+			&i.Title,
+			&i.Additions,
+			&i.Deletions,
+			&i.ChangedFiles,
 			&i.ExternalComments,
 			&i.ReviewComments,
 			&i.ExternalApproved,

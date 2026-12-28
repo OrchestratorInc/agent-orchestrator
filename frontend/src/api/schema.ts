@@ -13888,6 +13888,13 @@ export interface components {
             status: "unknown" | "queued" | "in_progress" | "passed" | "failed" | "skipped" | "cancelled";
             url?: string;
         };
+        SessionPRCheckCounts: {
+            cancelled: number;
+            failed: number;
+            passed: number;
+            running: number;
+            skipped: number;
+        };
         SessionPRComment: {
             author: string;
             body: string;
@@ -13909,8 +13916,12 @@ export interface components {
             url?: string;
         };
         SessionPRFacts: {
+            additions?: number;
+            changedFiles?: number;
+            checks?: components["schemas"]["SessionPRCheckCounts"];
             /** @enum {string} */
             ci: "unknown" | "pending" | "passing" | "failing";
+            deletions?: number;
             /** @enum {string} */
             mergeability: "unknown" | "mergeable" | "conflicting" | "blocked" | "unstable";
             number: number;
@@ -13920,6 +13931,7 @@ export interface components {
             stackParent?: number;
             /** @enum {string} */
             state: "draft" | "open" | "merged" | "closed";
+            title?: string;
             /** Format: date-time */
             updatedAt: string;
             url: string;

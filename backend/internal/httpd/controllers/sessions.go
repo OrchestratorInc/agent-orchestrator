@@ -3938,9 +3938,17 @@ func artifactRawURL(r *http.Request, id domain.SessionID, filePath string) (stri
 func sessionPRFacts(prs []domain.PRFacts) []SessionPRFacts {
 	out := make([]SessionPRFacts, 0, len(prs))
 	for _, pr := range prs {
-		out = append(out, SessionPRFacts{URL: pr.URL, Number: pr.Number, State: prState(pr), CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: pr.ReviewComments, UpdatedAt: pr.UpdatedAt, StackParent: pr.StackParent})
+		out = append(out, SessionPRFacts{URL: pr.URL, Number: pr.Number, State: prState(pr), CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: pr.ReviewComments, UpdatedAt: pr.UpdatedAt, StackParent: pr.StackParent, Title: pr.Title, Additions: pr.Additions, Deletions: pr.Deletions, ChangedFiles: pr.ChangedFiles, Checks: sessionPRCheckCounts(pr.Checks)})
 	}
 	return out
+}
+
+func sessionPRCheckCounts(counts domain.PRCheckCounts) *SessionPRCheckCounts {
+	if counts == (domain.PRCheckCounts{}) {
+		return nil
+	}
+	out := SessionPRCheckCounts(counts)
+	return &out
 }
 
 func sessionPRSummaries(prs []sessionsvc.PRSummary) []SessionPRSummary {
