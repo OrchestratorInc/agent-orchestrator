@@ -3,7 +3,19 @@ import { accessSync, closeSync, constants, lstatSync, openSync } from "node:fs";
 import { Socket } from "node:net";
 import path from "node:path";
 import { isAppImageMountPath, systemToolEnv } from "./linux-url-handler";
+import type { AppLocale } from "../shared/ui-locale";
+import { trayCatalogs, type TrayMessageKey } from "./tray-catalog.generated";
 import type { RelaunchMarker } from "./update-relaunch-flag";
+
+let messages = trayCatalogs.en;
+
+export function setAppImageLocale(locale: AppLocale): void {
+	messages = trayCatalogs[locale] ?? trayCatalogs.en;
+}
+
+export function appImageMessage(key: TrayMessageKey): string {
+	return messages[key];
+}
 
 export function getAppImageInstallBlocker(image: string | undefined): string | undefined {
 	if (image === undefined) return undefined;
@@ -11,9 +23,9 @@ export function getAppImageInstallBlocker(image: string | undefined): string | u
 	const extracted = appDir && path.basename(appDir).startsWith("appimage_extracted_") &&
 		process.execPath.startsWith(appDir + path.sep);
 	if (!isAppImageMountPath(process.execPath) && !extracted) {
-		return "Orchestrator is running outside this AppImage. Open the Orchestrator AppImage directly to update it.";
+		return messages["settings.updates.appImage.direct"];
 	}
-	const blocker = "Orchestrator can't replace its AppImage. Check that the file exists and you can write to it and its folder, then reopen it and try again.";
+	const blocker = messages["settings.updates.appImage.blocked"];
 	try {
 		if (!path.isAbsolute(image) || isAppImageMountPath(image) || !lstatSync(image).isFile()) return blocker;
 		accessSync(image, constants.W_OK | constants.X_OK);
@@ -36,7 +48,7 @@ if [ "$3" -ef /proc/self/fd/3 ]; then
 	wait_for_window "$1" "$2" "$4"
 fi
 /bin/rm -f -- "$1"
-message="Orchestrator didn't reopen after updating. Open the updated AppImage to continue."
+message="$5"
 /usr/bin/notify-send Orchestrator "$message" ||
 	/usr/bin/zenity --warning --title=Orchestrator --text="$message" ||
 	/usr/bin/kdialog --sorry "$message" ||
@@ -53,6 +65,7 @@ export function watchAppImageRelaunch(
 		try {
 			const watcher = spawn("/bin/sh", [
 				"-c", watchRelaunch, "ao-update", marker.file, marker.contents, image, String(delaySeconds),
+				messages["settings.updates.appImage.reopen"],
 			], { detached: true, cwd: "/", env: systemToolEnv(process.env), stdio: ["pipe", "ignore", "ignore", fd] });
 			watcher.on("error", (error) => console.warn("Could not verify the AppImage restart", error));
 			if (watcher.stdin instanceof Socket) watcher.stdin.unref();

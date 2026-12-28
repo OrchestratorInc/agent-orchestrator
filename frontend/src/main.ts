@@ -15,6 +15,7 @@ import { syncMacWindowButtons } from "./main/window-chrome";
 import { MAC_INTERFACE_V2_EDGE_EXTRA, MAC_TRAFFIC_LIGHT_ROW_HEIGHT, MAC_WINDOW_BUTTON_X, MAC_WINDOW_BUTTON_RADIUS } from "./shared/window-chrome";
 import { finishUpdateQuit } from "./main/update-quit";
 import { acknowledgeMacUpdateRestart } from "./main/mac-update-progress";
+import { setAppImageLocale } from "./main/linux-update-relaunch";
 import { consumeUpdateRelaunchFlag } from "./main/update-relaunch-flag";
 import {
 	app,
@@ -1651,6 +1652,11 @@ async function createWindowInternal(): Promise<void> {
 			browserQuitRequested,
 		};
 		const quitTeardownActive = isChatDraftQuitTeardownActive(quitTeardownState);
+		// A window close must not replace the pending restart's draft-flush callback.
+		if (!quitTeardownActive && process.platform === "linux" && isUpdateRestartRequested()) {
+			event.preventDefault();
+			return;
+		}
 		// A close only hides to the tray when the tray is up; without it, a close
 		// leaves the app on Windows and Linux.
 		if (!quitTeardownActive && (process.platform !== "darwin" || trayController)) quitTelemetry.begin("window_close");
@@ -5004,6 +5010,7 @@ ipcMain.handle("uiSettings:get", async (): Promise<UiSettings> => {
 	const result = !runFile ? coerceUiSettings(settings) : await writeUiSettings(path.dirname(runFile), settings);
 	trayController?.setLocale(result.locale);
 	cachedUiLocale = result.locale;
+	setAppImageLocale(cachedUiLocale);
 	notificationsEnabled = result.notificationsEnabled;
 	soundNotificationsEnabled = result.soundNotificationsEnabled;
 	terminalShellPreference = result.terminalShell;
@@ -5935,6 +5942,7 @@ void app.whenReady().then(async () => {
 	]);
 	keybindingOverrides = loadedKeybindings;
 	cachedUiLocale = initialUiSettings.locale;
+	setAppImageLocale(cachedUiLocale);
 
 	registerRendererProtocol();
 	// Frames in the shell show pages the app didn't make, such as other people's shared pages:
