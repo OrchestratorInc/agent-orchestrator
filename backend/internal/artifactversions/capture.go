@@ -210,7 +210,7 @@ const maxScans = 3
 // scan lists the session's artifact files as Track does, before a version is
 // saved: saving a renamed file at its new path first would start a new artifact
 // there, and the file would lose its ID, registration and history. So a scan
-// that cannot finish is ErrScanFailed here. The caller holds mu.
+// that cannot finish is ErrScanFailed here.
 func (c *Capturer) scan(ctx context.Context, sess domain.SessionRecord) ([]domain.SessionArtifactFile, error) {
 	for attempt := 1; ; attempt++ {
 		rows, err := c.store.ListSessionArtifacts(ctx, sess.ID)
@@ -226,6 +226,13 @@ func (c *Capturer) scan(ctx context.Context, sess domain.SessionRecord) ([]domai
 		}
 		return files, nil
 	}
+}
+
+// Scan brings the session's artifact rows up to date with its files, for a
+// caller that must not act on rows that miss a rename.
+func (c *Capturer) Scan(ctx context.Context, sess domain.SessionRecord) error {
+	_, err := c.scan(ctx, sess)
+	return err
 }
 
 // scanAll is scan for a caller that then saves each file on its own.

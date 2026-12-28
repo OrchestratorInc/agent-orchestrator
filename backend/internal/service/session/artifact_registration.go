@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -58,7 +59,7 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 	}
 	// A file renamed since the last scan must move its row first: registering
 	// its new path would start a new artifact there.
-	if err := s.trackArtifacts(ctx, rec); err != nil {
+	if err := s.scanArtifacts(ctx, rec); err != nil {
 		s.emitArtifactRegisterFailed(source, domain.ArtifactRegisterInternal)
 		return ArtifactRegistration{}, errors.Errorf("scan artifacts of %s: %w", id, err)
 	}
@@ -94,16 +95,11 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 	return result, nil
 }
 
-func (s *Service) trackArtifacts(ctx context.Context, rec domain.SessionRecord) error {
+func (s *Service) scanArtifacts(ctx context.Context, rec domain.SessionRecord) error {
 	if s.artifactTracker == nil {
 		return nil
 	}
-	rows, err := s.store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{rec.ID})
-	if err != nil {
-		return err
-	}
-	_, err = s.artifactTracker.Track(ctx, rec, rows[rec.ID])
-	return err
+	return s.artifactTracker.Scan(ctx, rec)
 }
 
 // MissingSharedFiles returns the share record keys, of those given for the
@@ -117,7 +113,7 @@ func (s *Service) MissingSharedFiles(ctx context.Context, id domain.SessionID, k
 	if err != nil {
 		return nil, err
 	}
-	if err := s.trackArtifacts(ctx, rec); err != nil {
+	if err := s.scanArtifacts(ctx, rec); err != nil {
 		return nil, errors.Errorf("scan artifacts of %s: %w", id, err)
 	}
 	rows, err := s.store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{id})
@@ -125,9 +121,12 @@ func (s *Service) MissingSharedFiles(ctx context.Context, id domain.SessionID, k
 		return nil, err
 	}
 	dir := s.artifactDirOf(rec)
-	gone := func(path string) bool {
+	exists := func(path string) (bool, error) {
 		_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path)))
-		return errors.Is(err, fs.ErrNotExist)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return false, nil
+		}
+		return err == nil, err
 	}
 	var missing []string
 	for _, key := range keys {
@@ -135,11 +134,22 @@ func (s *Service) MissingSharedFiles(ctx context.Context, id domain.SessionID, k
 		if !ok {
 			continue
 		}
-		found := path != "" && !gone(path)
+		var paths []string
+		if path != "" {
+			paths = append(paths, path)
+		}
 		for _, row := range rows[id] {
 			if (artifactID != "" && row.ID == artifactID) || (path != "" && slices.Contains(row.PreviousPaths, path)) {
-				found = found || !gone(row.Path)
+				paths = append(paths, row.Path)
 			}
+		}
+		found := false
+		for _, path := range paths {
+			there, err := exists(path)
+			if err != nil {
+				return nil, errors.Errorf("check shared file of %s: %w", id, err)
+			}
+			found = found || there
 		}
 		if !found {
 			missing = append(missing, key)

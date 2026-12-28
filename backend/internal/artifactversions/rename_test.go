@@ -258,6 +258,37 @@ func TestSaveScansAgainWhenTheRowsChangedAndSavesNothingUnscanned(t *testing.T) 
 	}
 }
 
+// Registering, or telling which shared files are gone, must not go by rows
+// that miss a rename because another scan changed them first.
+func TestRegisteringAndMissingFilesScanAgainWhenTheRowsChanged(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("draft.html", "one")
+	h.tick()
+	before := h.register("draft.html")
+	key := sessionartifacts.ArtifactRecordKey("https://cp.test", string(h.sess.ID), before.ID)
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.store, DataDir: h.cap.dataDir, ArtifactTracker: h.cap})
+	h.rename("draft.html", "report.html")
+
+	h.cap.store = &busyStore{versionStore: h.store, conflicts: 2 * maxScans}
+	if _, err := svc.RegisterArtifacts(h.ctx, h.sess.ID, "", []string{"report.html"}); !errors.Is(err, ErrScanFailed) {
+		t.Fatalf("register without a scan err = %v", err)
+	}
+	if missing, err := svc.MissingSharedFiles(h.ctx, h.sess.ID, []string{key}); !errors.Is(err, ErrScanFailed) {
+		t.Fatalf("missing without a scan = %v, %v", missing, err)
+	}
+	h.cap.store = &busyStore{versionStore: h.store, conflicts: 1}
+	if missing, err := svc.MissingSharedFiles(h.ctx, h.sess.ID, []string{key}); err != nil || len(missing) != 0 {
+		t.Fatalf("missing after a retried scan = %v, %v", missing, err)
+	}
+	if _, err := svc.RegisterArtifacts(h.ctx, h.sess.ID, "", []string{"report.html"}); err != nil {
+		t.Fatal(err)
+	}
+	if after := h.row("report.html"); after.ID != before.ID {
+		t.Fatalf("artifact = %+v, want %+v", after, before)
+	}
+}
+
 // A capture whose scan fails records nothing and leaves the edit for the next.
 func TestCaptureRecordsNothingWhenTheScanFails(t *testing.T) {
 	h := newHarness(t)
