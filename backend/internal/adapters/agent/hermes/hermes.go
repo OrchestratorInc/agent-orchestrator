@@ -885,7 +885,7 @@ func (p *Plugin) sessionCommand(ctx context.Context, cfg ports.LaunchConfig, con
 			cmd = append(cmd, "--create-if-missing")
 		}
 	} else if cfg.Prompt == "" {
-		if err := os.WriteFile(unusedLaunchPath(cfg.DataDir, cfg.SessionID), []byte(conversation), 0o600); err != nil {
+		if err := markLaunchUnused(cfg.DataDir, cfg.SessionID, conversation); err != nil {
 			return nil, err
 		}
 	}
@@ -920,14 +920,39 @@ func newSessionTitle(data, id string) (string, error) {
 	return title, nil
 }
 
-// unusedLaunchPath names the untitled launch that has had no message yet: Hermes deletes such a session on exit.
-func unusedLaunchPath(data, id string) string {
-	return filepath.Join(sessionDir(data, id), "unused-launch")
+// unusedLaunchFile names the untitled launch that has had no message yet: Hermes deletes such a session on exit.
+const unusedLaunchFile = "unused-launch"
+
+func openSessionDirs(data string) (*os.Root, error) {
+	return os.OpenRoot(filepath.Join(data, "agents", "hermes"))
+}
+
+func markLaunchUnused(data, id, title string) error {
+	root, err := openSessionDirs(data)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return root.WriteFile(filepath.Join(id, unusedLaunchFile), []byte(title), 0o600)
 }
 
 func launchUnused(data, id, title string) bool {
-	b, err := os.ReadFile(unusedLaunchPath(data, id))
+	root, err := openSessionDirs(data)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	b, err := root.ReadFile(filepath.Join(id, unusedLaunchFile))
 	return err == nil && string(b) == title
+}
+
+func markLaunchUsed(data, id string) {
+	root, err := openSessionDirs(data)
+	if err != nil {
+		return
+	}
+	defer func() { _ = root.Close() }()
+	_ = root.Remove(filepath.Join(id, unusedLaunchFile))
 }
 
 // launchMarkerEnv travels in the NODE_* client environment Hermes freezes with each session it creates.
@@ -1745,7 +1770,7 @@ func (*Plugin) titledSessionID(ctx context.Context, data, id, title string) (str
 	if launchUnused(data, id, title) {
 		var used bool
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=?)", nativeID).Scan(&used); err == nil && used {
-			_ = os.Remove(unusedLaunchPath(data, id))
+			markLaunchUsed(data, id)
 		}
 	}
 	return nativeID, nil
