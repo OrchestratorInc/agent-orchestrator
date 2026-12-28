@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -140,31 +138,46 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 	})
 
 	cmd.AddCommand(&cobra.Command{
-		Use:   "complete [request-id]",
-		Short: "Mark an approved request as completed with results",
+		Use:   "dispatch [request-id]",
+		Short: "Dispatch an approved request to the linked host for execution",
+		Long: "Sends the approved test request to the linked host's daemon for\n" +
+			"constrained execution. The host runs the test with the pinned build\n" +
+			"and returns host-authenticated results. The requesting session cannot\n" +
+			"self-certify success.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sessionID, err := deviceSessionID()
+			if err != nil {
+				return err
+			}
+			path := "sessions/" + url.PathEscape(sessionID) + "/device-test-requests/" + url.PathEscape(args[0]) + "/dispatch"
+			var resp struct {
+				Request deviceTestRequestDTO `json:"request"`
+			}
+			if err := ctx.postJSON(cmd.Context(), path, nil, &resp); err != nil {
+				return err
+			}
+			if *jsonOutput {
+				return writeJSON(cmd.OutOrStdout(), resp)
+			}
+			return writeDeviceTestRequest(cmd.OutOrStdout(), resp.Request)
+		},
+	})
+
+	cmd.AddCommand(&cobra.Command{
+		Use:   "result [request-id]",
+		Short: "Retrieve the host-authenticated results of a completed request",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sessionID, err := deviceSessionID()
 			if err != nil {
 				return err
 			}
-			resultData, err := io.ReadAll(os.Stdin)
-			if err != nil {
-				return fmt.Errorf("read result from stdin: %w", err)
-			}
-			var result json.RawMessage
-			if len(strings.TrimSpace(string(resultData))) > 0 {
-				if !json.Valid(resultData) {
-					return usageError{fmt.Errorf("stdin must be valid JSON")}
-				}
-				result = resultData
-			}
-			body := map[string]any{"result": result}
-			path := "sessions/" + url.PathEscape(sessionID) + "/device-test-requests/" + url.PathEscape(args[0]) + "/complete"
+			path := "sessions/" + url.PathEscape(sessionID) + "/device-test-requests/" + url.PathEscape(args[0]) + "/result"
 			var resp struct {
 				Request deviceTestRequestDTO `json:"request"`
 			}
-			if err := ctx.postJSON(cmd.Context(), path, body, &resp); err != nil {
+			if err := ctx.getJSON(cmd.Context(), path, &resp); err != nil {
 				return err
 			}
 			if *jsonOutput {
