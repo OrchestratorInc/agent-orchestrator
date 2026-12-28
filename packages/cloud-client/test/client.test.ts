@@ -82,7 +82,7 @@ describe("CloudClient", () => {
     await client.closeSessionSignIn("org/1", "s/1", "in/1");
     await client.declineSessionSignIn("org/1", "s/1", "in/1");
     await client.listSavedSignIns("org/1", "project/1");
-    await client.deleteSavedSignIns("org/1", "project/1", "saved/1");
+    await client.deleteSavedSignIn("org/1", "project/1", "saved/1");
     await client.deleteSavedSignIns("org/1", "project/1");
     const session = "https://cloud.test/api/cloud/v1/orgs/org%2F1/sessions/s%2F1/sign-ins";
     const project = "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/sign-ins";
