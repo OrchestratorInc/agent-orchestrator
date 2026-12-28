@@ -94,7 +94,7 @@ test("@P0 files filter and review rows stay clear of each other in a narrow insp
 	await stubWorkspaceFiles(page);
 	await page.goto(`/#/projects/ao-demo/sessions/${sessionId}`);
 	const inspector = await openInspector(page);
-	await openInspectorPanel(page, "files");
+	await openInspectorPanel(page, "changes");
 	await inspector.getByRole("button", { name: "Filter files" }).click();
 	await expect(page.getByRole("button", { name: `Collapse ${filePath}` })).toBeVisible();
 
@@ -128,7 +128,7 @@ test("@P0 files filter stays below open tabs while focused", async ({ page }) =>
 	await page.goto(`/#/projects/ao-demo/sessions/${sessionId}`);
 	const inspector = await openInspector(page);
 	await openInspectorPanel(page, "reviews");
-	await openInspectorPanel(page, "files");
+	await openInspectorPanel(page, "changes");
 	await inspector.getByRole("button", { name: "Filter files" }).click();
 	await expect(inspector.getByRole("tab", { name: "Reviews" })).toBeVisible();
 	const filter = inspector.getByRole("textbox", { name: "Filter files" });
@@ -143,7 +143,7 @@ test("@P0 collapsed files keep feedback usable and toggle the all-files icon", a
 	await stubWorkspaceFiles(page);
 	await page.goto(`/#/projects/ao-demo/sessions/${sessionId}`);
 	const inspector = await openInspector(page);
-	await openInspectorPanel(page, "files");
+	await openInspectorPanel(page, "changes");
 	const options = inspector.getByRole("button", { name: "View options" });
 	await options.click();
 	const collapseAll = page.getByRole("menuitem", { name: "Collapse all files", exact: true });

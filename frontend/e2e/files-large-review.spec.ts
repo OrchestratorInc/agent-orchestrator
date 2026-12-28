@@ -39,7 +39,7 @@ test("@P0 thousands of changed files stay bounded and responsive", async ({ page
 		Object.assign(window, { finishReviewHeartbeat: () => { active = false; return gaps; } });
 	});
 	const started = Date.now();
-	await openInspectorPanel(page, "files");
+	await openInspectorPanel(page, "changes");
 	await expect(inspector.getByText("Files 1–96 of 5123")).toBeVisible();
 	await expect.poll(() => requested.flat().length).toBe(96);
 	const openedMs = Date.now() - started;

@@ -143,7 +143,7 @@ test("a Markdown artifact thumbnail hides behind a file tab @T0", async ({ page 
 async function openFilesTab(page: Page, id: string, project: string, selectedPath = filePath) {
 	await page.goto(`${origin}/#/projects/${project}/sessions/${id}`, { waitUntil: "domcontentloaded" });
 	const inspector = await openInspector(page);
-	await openInspectorPanel(page, "files");
+	await openInspectorPanel(page, "changes");
 	await expect(page.getByRole("button", { name: `Collapse ${selectedPath}` })).toBeVisible();
 	await expect(row(page, REVIEW, 4)).toBeVisible();
 	return inspector;

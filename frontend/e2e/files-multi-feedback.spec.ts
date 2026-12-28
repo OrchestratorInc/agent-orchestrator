@@ -67,7 +67,7 @@ test("@P0 inline comments on several lines and files send one at a time or all t
 	await stubWorkspace(page, sent);
 	await page.goto(`/#/projects/ao-demo/sessions/${sessionId}`);
 	const inspector = await openInspector(page);
-	await openInspectorPanel(page, "files");
+	await openInspectorPanel(page, "changes");
 	await expect(page.getByRole("button", { name: `Collapse ${goFile}` })).toBeVisible();
 
 	await commentOnLine(page, "func first() {}", "Rename first.");

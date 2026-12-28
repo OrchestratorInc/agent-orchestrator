@@ -72,7 +72,7 @@ test("@P0 Files grows back after a narrow-window tab switch", async ({ page }) =
 	await page.setViewportSize({ width: 1440, height: 720 });
 	await page.goto("/#/projects/ao-demo/sessions/demo-working");
 	const inspector = await openInspector(page);
-	await openInspectorPanel(page, "files");
+	await openInspectorPanel(page, "changes");
 	await inspector.getByRole("button", { name: "Filter files" }).click();
 	const filter = inspector.getByRole("textbox", { name: "Filter files" });
 	await expect(filter).toBeVisible();
