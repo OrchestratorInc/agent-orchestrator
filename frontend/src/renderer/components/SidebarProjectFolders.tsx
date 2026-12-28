@@ -439,7 +439,7 @@ function ProjectRootDrop({ id, projectRef }: { id: string; projectRef: RefObject
 /**
  * Drags sessions within and between one list's folders, and the folders among themselves. A line between rows places the
  * session there; a lit folder files it. `children` gets whether a drag is on, and the folder that would take the drop.
- * Dropping in the Pinned folder pins a session; dragging a pinned one anywhere else unpins it, then files it where it landed.
+ * Dropping in the Pinned folder pins a session; dragging a pinned one anywhere else unpins it and files it where it landed.
  * A session `canFile` refuses (another computer's or a Cloud one) is only ever unpinned, or moved within its own group.
  */
 export function ProjectFolderDrag({ scope, folders, arranged, pinnedFolderId, sessionOf, canFile = fileable, projectRef, onPlace, onRootOver, children }: {
@@ -533,10 +533,18 @@ export function ProjectFolderDrag({ scope, folders, arranged, pinnedFolderId, se
 		}
 		if (homeOf(sessionKey) === pinnedFolderId) {
 			void queueDrop(sessionKey, home, async () => {
+				// Filed at once, so the row never shows in its old folder while the unpin saves.
+				const before = folderOfSession(queryClient, scope, sessionKey) ?? PROJECT_ROOT_DROP_ID;
 				const saved = unpinSession(session);
 				place();
-				await saved;
-				await file(sessionKey, home);
+				const filed = file(sessionKey, home);
+				try {
+					await saved;
+				} catch (error) {
+					if (await filed) await file(sessionKey, before);
+					throw error;
+				}
+				await filed;
 			}, false).catch(failed);
 			return;
 		}

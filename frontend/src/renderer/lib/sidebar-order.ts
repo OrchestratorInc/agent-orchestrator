@@ -131,6 +131,12 @@ export function placeInGroupOrder(order: GroupOrder, { key, pinned, id, edge }: 
 	return { ...order, [part]: next };
 }
 
+/** Adds the rows a list shows but its order does not place yet, on top as they show; one whose pin is still saving keeps its old slot too. */
+export function coverGroupOrder(order: GroupOrder, shown: GroupOrder): GroupOrder {
+	const cover = (saved: readonly string[], keys: readonly string[]) => [...keys.filter((key) => !saved.includes(key)), ...saved];
+	return { pinned: cover(order.pinned, shown.pinned), rest: cover(order.rest, shown.rest) };
+}
+
 /** Where a session is now in one part of its group, to put it back there. */
 export function placeOfSession(order: GroupOrder, key: string, pinned: boolean): SessionPlace | null {
 	const part = pinned ? order.pinned : order.rest;

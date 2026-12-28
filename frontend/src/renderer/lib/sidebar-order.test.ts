@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
-import { buildSidebarSessionOrder, dropZoneAt, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, folderDropZones, orderGroupSessions, pinnedFirst, pruneGroupOrder, sessionDropZones, splitGroupOrder } from "./sidebar-order";
+import { buildSidebarSessionOrder, coverGroupOrder, dropZoneAt, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, folderDropZones, orderGroupSessions, pinnedFirst, placeInGroupOrder, pruneGroupOrder, sessionDropZones, splitGroupOrder } from "./sidebar-order";
 
 function row(id: string, pinnedAt?: string, kind: WorkspaceSession["kind"] = "worker"): WorkspaceSession {
 	return {
@@ -84,6 +84,12 @@ describe("pinnedFirst", () => {
 	it("ignores pins for items that are not listed", () => {
 		expect(pinnedFirst(["a", "b"], (id) => id, ["gone"])).toEqual(["a", "b"]);
 	});
+});
+
+it("places a row beside one whose pin is still saving, and keeps that one's old slot for a refused save", () => {
+	const saved = { pinned: ["old-pin"], rest: ["a", "saving", "b"] };
+	const covered = coverGroupOrder(saved, { pinned: ["saving", "old-pin"], rest: ["a", "b"] });
+	expect(placeInGroupOrder(covered, { key: "old-pin", pinned: true, id: "saving", edge: "before" })).toEqual({ pinned: ["old-pin", "saving"], rest: ["a", "saving", "b"] });
 });
 
 describe("drop zones", () => {

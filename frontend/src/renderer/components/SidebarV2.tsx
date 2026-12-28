@@ -137,7 +137,7 @@ import { useWorkspaceMembers } from "../hooks/useTeams";
 import type { CloudCpOrgMember } from "../lib/cloud-cp";
 import { PersonAvatar, TeamTile } from "./teams/TeamVisuals";
 import { isUrgentMarker } from "../hooks/useSidebarGroup";
-import { applyOrder, arrangeProjectSessions, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, pinnedFolderId, placeInGroupOrder, placeOfSession, type GroupOrder, type SessionPlace } from "../lib/sidebar-order";
+import { applyOrder, arrangeProjectSessions, coverGroupOrder, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, pinnedFolderId, placeInGroupOrder, placeOfSession, type GroupOrder, type SessionPlace } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useSettings } from "../hooks/useSettings";
@@ -964,7 +964,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			seedSessionOrders(false);
 			view.setSessionSort("manual");
 		}
-		return placeSession(STANDALONE_SESSIONS_GROUP, place);
+		return placeSession(STANDALONE_SESSIONS_GROUP, listEntries, place);
 	});
 	const reorderListEntries = useLatestCallback((next: string[]) => reorderSessionGroup(STANDALONE_SESSIONS_GROUP, listEntries, next));
 	const pendingPinOf = (mutation: { state: { variables: unknown } }) => (mutation.state.variables as WorkspaceSession | undefined)?.id ?? "";
@@ -1881,7 +1881,7 @@ function OrchestratorsSection({
 			view.setSessionOrders(shownWorkerOrders(false));
 			setOrchestratorOrder([...pinnedKeys, ...listedIds]);
 		}
-		return placeSession(owner, place);
+		return placeSession(owner, workersByProject.get(owner) ?? [], place);
 	});
 
 	const onDragStart = useCallback(({ active }: DragStartEvent) => {
@@ -3058,8 +3058,9 @@ function entryGroupOrder(keys: readonly string[], entries: readonly SidebarListE
 }
 
 /** Moves one session in its group's saved order, and returns how to put it back. */
-function placeSession(group: string, place: SessionPlace): () => void {
-	const orderNow = () => useSidebarViewStore.getState().sessionOrders[group] ?? EMPTY_GROUP_ORDER;
+function placeSession(group: string, entries: readonly SidebarListEntry[], place: SessionPlace): () => void {
+	const shown = entryGroupOrder(entries.map((entry) => entry.key), entries);
+	const orderNow = () => coverGroupOrder(useSidebarViewStore.getState().sessionOrders[group] ?? EMPTY_GROUP_ORDER, shown);
 	const save = (to: SessionPlace) => useSidebarViewStore.getState().setSessionOrders({ [group]: placeInGroupOrder(orderNow(), to) });
 	const from = placeOfSession(orderNow(), place.key, place.pinned);
 	save(place);
