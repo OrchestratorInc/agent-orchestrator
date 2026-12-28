@@ -2,7 +2,7 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { Cloud, Folder, FolderOpen, FolderPlus, Monitor, Plus, Smartphone, StickyNote } from "@/components/app-icons";
+import { Cloud, Folder, FolderPlus, Monitor, Plus, Smartphone, StickyNote } from "@/components/app-icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -1210,11 +1210,11 @@ function NewChatFolderPicker({ folders, choice, disabled, onChange }: { folders:
 				}}
 				disabled={disabled}
 				menuAlign="start"
-				menuClassName="menu-keeps-icons max-h-72 w-48"
+				menuClassName="max-h-72 w-48"
 				triggerVariant="ghost"
+				// oxlint-disable-next-line shadcn/require-static-classes -- the tray's shared pill (TRIGGER_CLASS), as on the project picker beside it
 				triggerClassName={cn(TRIGGER_CLASS, "w-fit shrink-0")}
 				showCaret={false}
-				menuItemClassName="gap-2! [&_svg]:text-current!"
 				action={{
 					label: t("shell.newFolder"),
 					icon: <FolderPlus aria-hidden="true" className="size-icon-sm shrink-0" />,
@@ -1225,12 +1225,6 @@ function NewChatFolderPicker({ folders, choice, disabled, onChange }: { folders:
 						<Folder aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 						<span className="min-w-0 truncate">{label}</span>
 					</span>
-				)}
-				renderMenuItem={(option) => (
-					<>
-						{option.value ? <Folder aria-hidden="true" className="size-icon-md shrink-0" /> : <FolderOpen aria-hidden="true" className="size-icon-md shrink-0" />}
-						<span className="min-w-0 truncate">{option.label}</span>
-					</>
 				)}
 			/>
 			<NewFolderDialog
