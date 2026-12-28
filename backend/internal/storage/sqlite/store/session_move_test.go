@@ -214,6 +214,17 @@ func TestMovePlacementsStayUntilTheirBranchIsSettled(t *testing.T) {
 	}
 	want("m-1", "/api")
 	want("m-2")
+	// An old import that is answered again took nothing from a newer one.
+	for moveID, at := range map[string]time.Time{"m-4": long, "m-5": time.Now()} {
+		if err := s.RecordMovePlacement(ctx, moveID, domain.MovePlacement{Repo: "/cli", Branch: "feat/x", Tip: moveID, Was: "before"}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ForgetMovePlacements(ctx, "m-4"); err != nil {
+		t.Fatal(err)
+	}
+	want("m-4")
+	want("m-5", "/cli")
 	if err := s.ForgetMovePlacement(ctx, "m-1", domain.MovePlacement{Repo: "/api", Branch: "feat/x", Tip: "tip", Was: "before"}); err != nil {
 		t.Fatal(err)
 	}

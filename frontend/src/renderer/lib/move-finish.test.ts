@@ -244,9 +244,11 @@ describe("finishCancel", () => {
 		}
 	});
 
-	it("leaves the agent stopped for a newer move another desktop started", async () => {
+	it("asks again while another desktop's move holds the session, which can still fail", async () => {
 		const side = sides({}, { "resume-agent": { error: { code: "SESSION_MOVING" }, response: { status: 409 } } });
-		expect(await finishCancel(toCloud, side.deps)).toEqual({ agentStopped: false });
+		expect(await finishCancel(toCloud, side.deps)).toBe("retry");
+		const moved = sides({}, { "resume-agent": { error: { code: "SESSION_MOVED" }, response: { status: 409 } } });
+		expect(await finishCancel(toCloud, moved.deps)).toEqual({ agentStopped: false });
 		expect(side.POST).toHaveBeenLastCalledWith(expect.stringContaining("resume-agent"), expect.objectContaining({ params: { path: { sessionId: "app-1" }, query: { cancelledMoveId: "m-1" } } }));
 	});
 

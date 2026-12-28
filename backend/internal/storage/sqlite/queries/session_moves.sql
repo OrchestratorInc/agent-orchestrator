@@ -32,10 +32,11 @@ WHERE excluded.was <> excluded.tip;
 SELECT repo, branch, tip, was FROM move_placements WHERE move_id = ? ORDER BY repo, branch;
 
 -- name: DeleteMovePlacements :exec
--- Also what other moves recorded for the branches this one took.
+-- Also what other moves recorded before this one took their branches.
 DELETE FROM move_placements WHERE EXISTS (
     SELECT 1 FROM move_placements AS own
     WHERE own.move_id = ? AND own.repo = move_placements.repo AND own.branch = move_placements.branch
+      AND own.placed_at >= move_placements.placed_at
 );
 
 -- name: DeleteMovePlacement :exec

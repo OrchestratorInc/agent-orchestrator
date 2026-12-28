@@ -3,11 +3,13 @@ package sessionmove
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -158,32 +160,49 @@ func exportedBranch(ctx context.Context, worktree string) (string, bool) {
 	return strings.TrimPrefix(head, "refs/heads/"), err == nil && exported == head
 }
 
+// lockMark is what this package writes in an index lock. settling lets one
+// call hold such a lock at a time, so one found is from a daemon that stopped.
+const lockMark = "Orchestrator settles a session that moved\n"
+
+var settling sync.Mutex
+
+// lockIndex takes git's own lock of index.
+func lockIndex(index string) (release func(), err error) {
+	name := index + ".lock"
+	release = func() { _ = os.Remove(name) }
+	lock, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		if left, _ := os.ReadFile(name); string(left) == lockMark {
+			return release, nil
+		}
+		return nil, &IndexLockedError{Lock: name}
+	}
+	if err != nil {
+		return nil, errors.Errorf("lock the index: %w", err)
+	}
+	_, err = lock.WriteString(lockMark)
+	if err = errors.Join(err, lock.Close()); err != nil {
+		release()
+		return nil, errors.Errorf("lock the index: %w", err)
+	}
+	return release, nil
+}
+
 // adoptPushed moves the branch and the index to pushed unless that would lose
 // something. It holds git's own lock of the index meanwhile, so nothing is
 // staged, committed or switched between the check and the change.
 func adoptPushed(ctx context.Context, worktree, branch, pushed string) error {
+	settling.Lock()
+	defer settling.Unlock()
 	index, err := indexFile(ctx, worktree)
 	if err != nil {
 		return err
 	}
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(index); err == nil {
-		mode = info.Mode().Perm()
-	}
-	lock, err := os.OpenFile(index+".lock", os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
-	if errors.Is(err, os.ErrExist) {
-		return &IndexLockedError{Lock: index + ".lock"}
-	}
+	release, err := lockIndex(index)
 	if err != nil {
-		return errors.Errorf("lock the index: %w", err)
+		return err
 	}
-	installed := false
-	defer func() {
-		if !installed {
-			_ = lock.Close()
-			_ = os.Remove(lock.Name())
-		}
-	}()
+	defer release()
 	if now, ok := exportedBranch(ctx, worktree); !ok || now != branch {
 		return ctx.Err()
 	}
@@ -199,7 +218,8 @@ func adoptPushed(ctx context.Context, worktree, branch, pushed string) error {
 	if err != nil || tip != base && tip != pushed {
 		return err
 	}
-	if staged, err := onlyStaged(ctx, worktree, base, pushed); err != nil || staged {
+	staged, behind, err := stagedSince(ctx, worktree, base, pushed)
+	if err != nil || staged && (tip != pushed || len(behind) == 0) {
 		return err
 	}
 	settled, cleanup, err := copyIndex(ctx, worktree)
@@ -212,36 +232,56 @@ func adoptPushed(ctx context.Context, worktree, branch, pushed string) error {
 			return errors.Errorf("%w: %w", ErrBranchMoved, err)
 		}
 	}
-	if _, err := runGit(ctx, worktree, []string{"GIT_INDEX_FILE=" + settled}, nil, "-c", "core.splitIndex=false", "reset", "-q"); err != nil {
+	reset, paths := []string{"--literal-pathspecs", "-c", "core.splitIndex=false", "reset", "-q"}, io.Reader(nil)
+	if staged {
+		// An earlier try moved the branch alone; what was staged since stays.
+		reset, paths = append(reset, "--pathspec-from-file=-", "--pathspec-file-nul"), strings.NewReader(strings.Join(behind, "\x00"))
+	}
+	if _, err := runGit(ctx, worktree, []string{"GIT_INDEX_FILE=" + settled}, paths, reset...); err != nil {
 		return err
 	}
-	if err := copyIndexTo(lock, settled); err != nil {
-		return err
-	}
-	if err := os.Rename(lock.Name(), index); err != nil {
-		return err
-	}
-	installed = true
-	return nil
+	return replaceIndex(index, settled)
 }
 
-// onlyStaged reports whether the index holds a version of a file that is
-// neither in base nor in pushed.
-func onlyStaged(ctx context.Context, worktree, base, pushed string) (bool, error) {
-	unlike := map[string]int{}
+// replaceIndex puts the index at from in place of index, whose lock is held.
+func replaceIndex(index, from string) error {
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(index); err == nil {
+		mode = info.Mode().Perm()
+	}
+	next, err := os.OpenFile(index+".ao-settled", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	if err := copyIndexTo(next, from); err != nil {
+		_ = os.Remove(next.Name())
+		return err
+	}
+	return os.Rename(next.Name(), index)
+}
+
+// stagedSince reports whether the index holds a version of a file that is
+// neither in base nor in pushed, and which other files are not as in pushed.
+func stagedSince(ctx context.Context, worktree, base, pushed string) (staged bool, behind []string, err error) {
+	unlikeBase := map[string]bool{}
 	for _, commit := range []string{base, pushed} {
 		out, err := runGit(ctx, worktree, nil, nil, "diff", "--cached", "--name-only", "--no-renames", "-z", commit, "--")
 		if err != nil {
-			return false, err
+			return false, nil, err
 		}
-		for _, path := range strings.Split(out, "\x00") {
-			unlike[path]++
-			if path != "" && unlike[path] == 2 {
-				return true, nil
+		for _, path := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
+			switch {
+			case path == "":
+			case commit == base:
+				unlikeBase[path] = true
+			case unlikeBase[path]:
+				staged = true
+			default:
+				behind = append(behind, path)
 			}
 		}
 	}
-	return false, nil
+	return staged, behind, nil
 }
 
 // onOrigin reports whether origin's branch has commit. Whoever continues the

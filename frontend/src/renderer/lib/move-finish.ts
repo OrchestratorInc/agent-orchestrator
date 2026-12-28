@@ -222,9 +222,9 @@ const CANCEL_CALL_MS = 20_000;
 const AGENT_START_MS = 60_000;
 
 /** The answers of resume-agent that leave nothing to start. */
-const AGENT_SETTLED = new Set(["AGENT_NOT_EXITED", "SESSION_MOVING", "SESSION_TERMINATED", "SESSION_MOVED", "SESSION_NOT_FOUND"]);
-/** The ones that ask to wait. */
-const AGENT_BUSY = new Set(["AGENT_EXIT_IN_PROGRESS", "AGENT_RESUME_IN_PROGRESS", "SESSION_OPERATION_IN_PROGRESS", "INTERFACE_TRANSITION_IN_PROGRESS"]);
+const AGENT_SETTLED = new Set(["AGENT_NOT_EXITED", "SESSION_TERMINATED", "SESSION_MOVED", "SESSION_NOT_FOUND"]);
+/** The ones that ask to wait; another move that holds the session can still fail, and starts no agent then. */
+const AGENT_BUSY = new Set(["AGENT_EXIT_IN_PROGRESS", "AGENT_RESUME_IN_PROGRESS", "SESSION_MOVING", "SESSION_OPERATION_IN_PROGRESS", "INTERFACE_TRANSITION_IN_PROGRESS"]);
 
 /** Refusals Cloud gives a create only after it looked for a session under its key: none was made. */
 const NOTHING_CREATED = new Set(["branch_in_use", "SANDBOX_QUOTA_EXCEEDED", "artifact_import_incomplete", ...PLAN_REFUSAL_CODES]);

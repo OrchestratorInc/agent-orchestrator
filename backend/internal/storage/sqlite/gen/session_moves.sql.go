@@ -49,10 +49,11 @@ const deleteMovePlacements = `-- name: DeleteMovePlacements :exec
 DELETE FROM move_placements WHERE EXISTS (
     SELECT 1 FROM move_placements AS own
     WHERE own.move_id = ? AND own.repo = move_placements.repo AND own.branch = move_placements.branch
+      AND own.placed_at >= move_placements.placed_at
 )
 `
 
-// Also what other moves recorded for the branches this one took.
+// Also what other moves recorded before this one took their branches.
 func (q *Queries) DeleteMovePlacements(ctx context.Context, moveID string) error {
 	_, err := q.db.ExecContext(ctx, deleteMovePlacements, moveID)
 	return err

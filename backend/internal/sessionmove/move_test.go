@@ -566,6 +566,24 @@ func TestSettlingKeepsWhatTheMoveDidNotTake(t *testing.T) {
 			}
 		}
 	})
+	t.Run("staged after the daemon stopped halfway", func(t *testing.T) {
+		f, c := edited(t)
+		writeFile(t, filepath.Join(f.src, "other.txt"), "staged since\n", 0o644)
+		g(t, f.src, "add", "other.txt")
+		writeFile(t, filepath.Join(f.src, "other.txt"), "written since\n", 0o644)
+		g(t, f.src, "update-ref", "refs/heads/feat/x", c.Commit)
+		lock := g(t, f.src, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")
+		writeFile(t, lock, lockMark, 0o644)
+		if err := SettlePushed(t.Context(), f.src); err != nil {
+			t.Fatal(err)
+		}
+		if got := g(t, f.src, "status", "--porcelain"); got != "AM other.txt" || g(t, f.src, "show", ":other.txt") != "staged since" {
+			t.Fatalf("status = %q, staged %q", got, g(t, f.src, "show", ":other.txt"))
+		}
+		if _, err := os.Stat(lock); !os.IsNotExist(err) {
+			t.Fatalf("the index is still locked: %v", err)
+		}
+	})
 	t.Run("merging since", func(t *testing.T) {
 		f, _ := edited(t)
 		g(t, f.src, "branch", "other", g(t, f.src, "commit-tree", "-m", "other", "-p", "HEAD", "HEAD^{tree}"))

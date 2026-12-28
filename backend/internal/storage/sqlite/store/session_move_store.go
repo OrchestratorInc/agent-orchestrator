@@ -88,7 +88,8 @@ func (s *Store) ForgetMovePlacement(ctx context.Context, moveID string, placed d
 }
 
 // ForgetMovePlacements drops what is kept for the branches of a move that
-// stay, whichever move recorded it.
+// stay, also what another move recorded before it. A newer move's stays, as an
+// old import can be answered again.
 func (s *Store) ForgetMovePlacements(ctx context.Context, moveID string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
