@@ -124,9 +124,10 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
-	it("keeps measured Codex zeroes and drops only the unqualified empty bucket", async () => {
+	it("keeps measured Codex zeroes across token renewal and drops only the unqualified empty bucket", async () => {
+		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [account({ validatedAt: new Date().toISOString() })] });
 		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
-			accountId: "a-1", agent: "codex", observedAt: new Date().toISOString(), windows: [
+			accountId: "a-1", agent: "codex", observedAt: new Date(Date.now() - 60_000).toISOString(), windows: [
 				{ id: "codex:Limit", label: "Limit", usedPercent: 0 },
 				{ id: "codex:Weekly", label: "Weekly", durationMinutes: 10080, usedPercent: 0 },
 			],

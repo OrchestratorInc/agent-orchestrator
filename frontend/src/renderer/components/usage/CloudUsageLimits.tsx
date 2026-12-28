@@ -25,7 +25,11 @@ export function isCloudLimitAgent(agent: string): boolean {
 
 export function cloudReadingFor(account: CloudCpAgentAccount, reading?: CloudCpAgentAccountLimits) {
 	if (!reading || reading.accountId !== account.id || reading.agent !== account.agent || !hasCloudPlanLimits(account)) return;
-	if (!Number.isFinite(Date.parse(reading.observedAt)) || (account.validatedAt && Date.parse(reading.observedAt) < Date.parse(account.validatedAt))) return;
+	const observed = Date.parse(reading.observedAt);
+	if (!Number.isFinite(observed)) return;
+	// A setup token is replaced on sign-in. Renewable providers can advance
+	// validatedAt without changing logins, so their readings remain applicable.
+	if (account.agent === "claude-code" && account.credentialType === "oauth_token" && account.validatedAt && observed < Date.parse(account.validatedAt)) return;
 	return { ...reading, windows: reportedWindows(reading.windows, account.agent) };
 }
 
