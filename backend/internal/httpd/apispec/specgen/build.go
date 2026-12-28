@@ -3579,7 +3579,6 @@ func agentOperations() []operation {
 	// codexPluginErrors are the failures every Codex plugin route can answer.
 	codexPluginErrors := []respUnit{
 		{http.StatusBadRequest, envelope.APIError{}},
-		{http.StatusNotFound, envelope.APIError{}},
 		{http.StatusConflict, envelope.APIError{}},
 		{http.StatusServiceUnavailable, envelope.APIError{}},
 		{http.StatusNotImplemented, envelope.APIError{}},
@@ -3730,9 +3729,8 @@ func agentOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/agents/codex/plugins", id: "getCodexPlugins", tag: "agents",
-			summary:    "List Codex's installed plugins and its plugin marketplaces",
-			pathParams: []any{controllers.CodexPluginsOverviewQuery{}},
-			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginsOverviewResponse{}}}, codexPluginErrors...),
+			summary: "List Codex's installed plugins and the plugin marketplaces on this computer",
+			resps:   append([]respUnit{{http.StatusOK, controllers.CodexPluginsOverviewResponse{}}}, codexPluginErrors...),
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/agents/codex/plugins/search", id: "searchCodexPlugins", tag: "agents",
@@ -3743,7 +3741,7 @@ func agentOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/agents/codex/plugins/detail", id: "getCodexPluginDetail", tag: "agents",
 			summary:    "Read what one Codex plugin brings: skills, tool servers, apps and hooks",
-			pathParams: []any{controllers.CodexPluginIDQuery{}},
+			pathParams: []any{controllers.CodexPluginRefQuery{}},
 			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginDetailResponse{}}}, codexPluginErrors...),
 		},
 		{
