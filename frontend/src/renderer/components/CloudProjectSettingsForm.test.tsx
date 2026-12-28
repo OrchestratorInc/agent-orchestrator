@@ -959,6 +959,12 @@ describe("Cloud project settings", () => {
 			await act(async () => answer?.());
 			await waitFor(() => expect(toggle).toBeEnabled());
 			expect(toggle).not.toBeChecked();
+			showSection(view, "agents");
+			await waitFor(() => expect(screen.queryByRole("switch", { name: label })).not.toBeInTheDocument());
+			mocks.get.mockRejectedValueOnce(new CloudCpError("offline", { status: 0, code: "network" }));
+			showSection(view, "general");
+			await waitFor(() => expect(screen.getByRole("switch", { name: label })).toBeEnabled());
+			expect(screen.getByRole("switch", { name: label })).not.toBeChecked();
 		});
 
 		it.each([

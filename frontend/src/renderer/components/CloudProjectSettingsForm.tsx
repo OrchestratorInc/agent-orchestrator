@@ -221,7 +221,10 @@ function PullRequestApprovalSwitch({ project, locked }: { project: CloudCpProjec
 		mutationFn: (allowPullRequestApproval: boolean) => client.updateProjectSettings(project.orgId, project.id, { config: { allowPullRequestApproval } }),
 		onSuccess: async (response) => {
 			await queryClient.cancelQueries({ queryKey: approvals.queryKey });
-			queryClient.setQueryData(approvals.queryKey, response.project.config?.allowPullRequestApproval ?? false);
+			const allowPullRequestApproval = response.project.config?.allowPullRequestApproval ?? false;
+			queryClient.setQueryData(approvals.queryKey, allowPullRequestApproval);
+			queryClient.setQueryData<CloudCpProject>(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), (current) =>
+				current && { ...current, config: { ...current.config, allowPullRequestApproval } });
 		},
 		onError: async (error, wanted) => {
 			const forbidden = error instanceof CloudCpError && error.status === 403 && error.code === "forbidden";

@@ -3084,7 +3084,7 @@
 	"settings.project.orchestratorSettingsUnavailable": "Не удалось прочитать настройки оркестратора",
 	"settings.project.autoReviewToggle": "Автоматически проверять PR",
 	"settings.project.pullRequestApproval": "Разрешить агентам одобрять pull request",
-	"settings.project.pullRequestApprovalDescription": "Если выключено, агенты могут комментировать и запрашивать изменения, но не одобрять pull request и не отклонять ревью. Изменить это может только владелец или администратор организации.",
+	"settings.project.pullRequestApprovalDescription": "Если настройка включена, агенты могут одобрять pull request или отменять ревью от имени того, кто дал поручение, через его аккаунт GitHub. Одобрение может засчитываться как обязательное ревью. Если настройка выключена, агенты могут только комментировать и запрашивать изменения. Изменить настройку может только владелец или администратор организации.",
 	"settings.cloudProject.pullRequestApprovalForbidden": "Разрешить агентам одобрять pull request может только владелец или администратор организации, поэтому настройка не изменена.",
 	"settings.cloudProject.pullRequestApprovalUnconfirmed": "Не удалось подтвердить это изменение, поэтому агенты, возможно, могут одобрять pull request. Чтобы точно запретить это, выключите настройку ещё раз.",
 	"settings.project.workersRequestReviewDescription": "Если включено, новые воркеры запускают ревью своего PR в Orchestrator, когда он готов, и после каждого исправления. Если выключено, воркеры запрашивают разрешение перед запуском ревью.",

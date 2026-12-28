@@ -4605,7 +4605,7 @@
 	"inspector.workersNeedYou_other": "{{count}} 个需要你处理",
 	"settings.project.autoReviewToggle": "Auto review PRs",
 	"settings.project.pullRequestApproval": "允许智能体批准拉取请求",
-	"settings.project.pullRequestApprovalDescription": "关闭时，智能体可以评论和请求更改，但不能批准拉取请求或驳回审查。只有组织所有者或管理员可以更改此设置。",
+	"settings.project.pullRequestApprovalDescription": "开启后，智能体可以使用请求者的 GitHub 账号批准拉取请求或撤销审查。批准可计入必需的审查次数。关闭时，智能体只能评论和请求更改。只有组织所有者或管理员可以更改此设置。",
 	"settings.cloudProject.pullRequestApprovalForbidden": "只有组织所有者或管理员可以允许智能体批准拉取请求，因此未更改此设置。",
 	"settings.cloudProject.pullRequestApprovalUnconfirmed": "无法确认此更改，因此智能体可能可以批准拉取请求。要确保它们不能批准，请再次关闭此设置。",
 	"settings.project.workersRequestReviewDescription": "When enabled, new workers start an Orchestrator review of their own PR once it is ready, and again after each fix. When disabled, workers ask before starting one.",

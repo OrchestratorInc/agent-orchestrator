@@ -3122,7 +3122,7 @@
 	"settings.project.orchestratorSettingsUnavailable": "Unable to read orchestrator settings",
 	"settings.project.autoReviewToggle": "Auto review PRs",
 	"settings.project.pullRequestApproval": "Allow agents to approve pull requests",
-	"settings.project.pullRequestApprovalDescription": "When off, agents can comment and request changes, but not approve or dismiss a review. Only an organization owner or admin can change this.",
+	"settings.project.pullRequestApprovalDescription": "When on, agents can use the requester's GitHub account to approve pull requests or dismiss reviews. An approval can count as a required review. When off, agents can only comment and request changes. Only an organization owner or admin can change this setting.",
 	"settings.cloudProject.pullRequestApprovalForbidden": "Only an organization owner or admin can let agents approve pull requests, so this setting was not changed.",
 	"settings.cloudProject.pullRequestApprovalUnconfirmed": "Could not confirm this change, so agents may be able to approve pull requests. To be sure they cannot, turn it off again.",
 	"settings.project.workersRequestReviewDescription": "When enabled, new workers start an Orchestrator review of their own PR once it is ready, and again after each fix. When disabled, workers ask before starting one.",
