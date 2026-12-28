@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// ReceiptStore reads recorded intake and its turn.
 type ReceiptStore interface {
 	ConversationMessageByClientID(context.Context, string, string) (StoredMessage, bool, error)
 	TurnByID(context.Context, string) (Turn, error)
@@ -23,6 +24,8 @@ type ReceiptStore interface {
 // Empty text identifies receipts dispatched by older daemons.
 const FileReferenceQuotedPath = "ao_file_reference_quoted_path_v1"
 
+// ClientPayloadHash retains the desktop chat contract.
+//
 // clientPayloadHash binds a client message ID to the request as received,
 // before AO may append worker reports or edit a queued message.
 func ClientPayloadHash(msg ports.ChatUserMessage) (string, error) {
@@ -67,6 +70,7 @@ func clientPayloadContent(content []ports.ChatContent) []ports.ChatContent {
 	return content
 }
 
+// LegacyMessageMatches compares intake recorded before payload hashes existed.
 func LegacyMessageMatches(existing domain.ConversationMessage, msg ports.ChatUserMessage) bool {
 	if existing.Text != msg.Text || existing.Origin != NormalizeOrigin(msg.Origin) || existing.Continuation != msg.Continuation {
 		return false
@@ -92,6 +96,8 @@ func LegacyMessageMatches(existing domain.ConversationMessage, msg ports.ChatUse
 	return err == nil && bytes.Equal(canonical, content)
 }
 
+// SentMessageReceipt retains the desktop chat contract.
+//
 // sentMessageReceipt validates a retry without starting or contacting its provider.
 func SentMessageReceipt(ctx context.Context, st ReceiptStore, conversationID string, msg ports.ChatUserMessage, recoverOnly bool) (domain.ConversationTurn, bool, error) {
 	if existing, found, err := st.ConversationMessageByClientID(
@@ -122,6 +128,7 @@ func SentMessageReceipt(ctx context.Context, st ReceiptStore, conversationID str
 	return domain.ConversationTurn{}, false, nil
 }
 
+// NormalizeOrigin supplies the default origin for a chat message.
 func NormalizeOrigin(origin domain.MessageOrigin) domain.MessageOrigin {
 	switch origin {
 	case domain.MessageOriginHuman, domain.MessageOriginAutomation,
@@ -132,6 +139,7 @@ func NormalizeOrigin(origin domain.MessageOrigin) domain.MessageOrigin {
 	}
 }
 
+// MessageAlreadyRecorded reports durable intake for a client identity.
 func MessageAlreadyRecorded(ctx context.Context, store ReceiptStore, conversationID, clientMessageID string) bool {
 	_, found, err := store.ConversationMessageByClientID(ctx, conversationID, clientMessageID)
 	return err == nil && found

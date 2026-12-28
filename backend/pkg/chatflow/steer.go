@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// Desktop chat values retain their existing identities.
 var (
 	// ErrSteerUnsupported reports a driver whose provider cannot take guidance into
 	// a running turn. Permanent for that harness — a client should stop offering the
@@ -87,6 +88,7 @@ type storedSteerRejection struct {
 	cause   error
 }
 
+// SteerProviderInput retains the desktop chat contract.
 type SteerProviderInput struct {
 	Text          string
 	Content       []ports.ChatContent
@@ -98,8 +100,10 @@ type SteerProviderInput struct {
 	AnswerEdited bool
 }
 
+// Error retains the desktop refusal identity.
 func (e storedSteerRejection) Error() string { return e.message }
 
+// Unwrap retains the desktop chat contract.
 func (e storedSteerRejection) Unwrap() error { return e.cause }
 
 // maxSteerSummaryRunes bounds the one-line label a steer lands on the timeline
@@ -107,6 +111,7 @@ func (e storedSteerRejection) Unwrap() error { return e.cause }
 // what a collapsed row shows.
 const maxSteerSummaryRunes = 120
 
+// EncodeSteerDeliveryRequest retains the desktop chat contract.
 func EncodeSteerDeliveryRequest(msg ports.ChatUserMessage) (string, error) {
 	encoded, err := json.Marshal(steerDeliveryRequest{
 		Text: msg.Text, Content: msg.Content, Excerpts: msg.Excerpts, Origin: NormalizeOrigin(msg.Origin),
@@ -127,6 +132,7 @@ func EncodeSteerDeliveryRequest(msg ports.ChatUserMessage) (string, error) {
 	return string(encoded), nil
 }
 
+// ReplaySteerDelivery retains the desktop chat contract.
 func ReplaySteerDelivery(
 	delivery domain.ConversationSteerDelivery,
 	requestJSON string,
@@ -173,6 +179,7 @@ func replaySteerRejection(delivery domain.ConversationSteerDelivery) error {
 	return storedSteerRejection{message: delivery.RejectionMessage, cause: cause}
 }
 
+// ClassifySteerRejection retains the desktop chat contract.
 func ClassifySteerRejection(
 	err error,
 ) (domain.ConversationSteerRejectionKind, bool, error) {
@@ -195,6 +202,7 @@ func ClassifySteerRejection(
 	return "", false, classified
 }
 
+// MakeSteerActivity retains the desktop chat contract.
 func MakeSteerActivity(
 	id string,
 	msg ports.ChatUserMessage,
@@ -264,6 +272,8 @@ func MakeSteerActivity(
 	}, nil
 }
 
+// SteerItemID retains the desktop chat contract.
+//
 // steerItemID is the dedupe key for a recorded steer, or empty when the caller
 // supplied no idempotency handle and every request is a distinct piece of guidance.
 func SteerItemID(clientMessageID string) string {
@@ -273,6 +283,8 @@ func SteerItemID(clientMessageID string) string {
 	return "steer:" + clientMessageID
 }
 
+// SteerSummary retains the desktop chat contract.
+//
 // steerSummary reduces guidance to a one-line label. The full text stays in the
 // detail payload, so this only decides what a collapsed row reads like.
 func SteerSummary(text string) string {
@@ -294,6 +306,8 @@ type providerRefusal interface {
 	ChatRefusal() bool
 }
 
+// Classify retains the desktop chat contract.
+//
 // classify folds a driver error into the typed vocabulary above.
 func Classify(err error) error {
 	if err == nil {
@@ -315,10 +329,16 @@ type deliveryRequestSettings struct {
 	Approval ports.PermissionMode `json:"approval,omitempty"`
 }
 
+// ErrControllerHandoff reports a send attempted after a controller handoff has
+// closed source intake. The client should retain the draft and retry after the
+// session_updated event announces the target mode.
 var ErrControllerHandoff = ports.ErrChatControllerHandoff
 
+// ErrNoActiveTurn reports an interrupt with nothing to cancel.
 var ErrNoActiveTurn = errors.New("no active turn")
 
+// ErrProviderRefused retains the desktop refusal identity.
 var ErrProviderRefused = errors.New("the agent refused the request")
 
+// ProviderRefusal is the existing desktop chat type.
 type ProviderRefusal = providerRefusal

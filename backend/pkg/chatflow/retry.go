@@ -40,12 +40,16 @@ var ErrRetryUnsupported = errors.New("current agent cannot retry this prompt con
 // ErrUsageLimitAutoResumeInvalid rejects a source that cannot safely resume.
 var ErrUsageLimitAutoResumeInvalid = errors.New("usage-limit auto-resume is unavailable")
 
+// ErrTurnRunning retains the desktop refusal identity.
 var ErrTurnRunning = errors.New("cannot roll back while a turn is running")
 
+// RetryClientMessagePrefix identifies newly created retry attempts.
 const RetryClientMessagePrefix = "retry-attempt/"
 
+// RetryPrompt is the existing desktop chat type.
 type RetryPrompt = domain.RetryPrompt
 
+// RetryStore records uniquely linked retry attempts.
 type RetryStore interface {
 	TurnByID(context.Context, string) (Turn, error)
 	RetryPrompt(context.Context, string, string) (RetryPrompt, error)
@@ -54,6 +58,7 @@ type RetryStore interface {
 	AppendReviewRetryUserMessage(context.Context, string, SessionID, string, string, StoredMessage, string, string, time.Time) (bool, error)
 }
 
+// RetryOperations supplies current settings, content and dispatch effects.
 type RetryOperations struct {
 	Handoff         func() bool
 	RefreshActive   func() bool
@@ -68,12 +73,15 @@ type RetryOperations struct {
 	Dispatch        func(context.Context, string, Message, time.Time, bool, []string, []string) (Turn, error)
 	Resolved        func(Turn, string)
 }
+
+// Retrier applies desktop failed-turn retry rules.
 type Retrier struct {
 	Scope      Scope
 	Store      RetryStore
 	Operations RetryOperations
 }
 
+// Retry validates and records one retry before dispatch.
 func (r Retrier) Retry(ctx context.Context, turnID string, armVersion *int64, resolution string) (domain.ConversationTurn, error) {
 	if r.Operations.Handoff() || r.Operations.RefreshActive() {
 		return domain.ConversationTurn{}, ErrControllerHandoff

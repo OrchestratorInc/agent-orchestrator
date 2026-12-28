@@ -12,10 +12,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // ErrUsageLimitResetUnknown refuses scheduling without a known reset deadline.
-var ErrUsageLimitResetUnknown = errors.New("the provider did not report a known usage-limit reset time")
+var ErrUsageLimitResetUnknown = chatflow.ErrUsageLimitResetUnknown
 
 const usageLimitAutoResumeBackoff = 30 * time.Second
 
@@ -402,48 +403,6 @@ func (s *Service) backfillUsageLimitReset(ctx context.Context, conversationID, p
 		case <-time.After(usageLimitAutoResumeBackoff):
 		}
 	}
-}
-
-func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, sessionID domain.SessionID) error {
-	if source.State != domain.TurnStateFailed || source.RolledBackAt != nil || source.UsageLimit == nil || source.HandledBySessionID != sessionID {
-		return errors.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
-	}
-	if source.UsageLimit.ResetsAt == nil {
-		return ErrUsageLimitResetUnknown
-	}
-	return validateUsageLimitRetry(ctx, turns, store, source, true)
-}
-
-func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, events bool) error {
-	prompt, err := turns.RetryPrompt(ctx, source.ConversationID, source.ID)
-	if err != nil {
-		return err
-	}
-	if !prompt.ActiveLineage {
-		return ErrRetryStaleBranch
-	}
-	if prompt.Origin != domain.MessageOriginHuman && (!events || prompt.Origin != domain.MessageOriginAutomation) {
-		return ErrTurnNotRetryable
-	}
-	if source.ProviderTurnID == "" {
-		return ErrRetryDeliveryUncertain
-	}
-	if _, retried, err := turns.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); err != nil {
-		return err
-	} else if retried {
-		return errors.Errorf("%w: this turn already has a retry", ErrUsageLimitAutoResumeInvalid)
-	}
-	latest, err := store.LatestAutoResumeTurn(ctx, source.ConversationID)
-	if err != nil {
-		return err
-	}
-	if latest.ID != source.ID {
-		if prompt.Origin == domain.MessageOriginAutomation && latest.State == domain.TurnStateRunning {
-			return ErrTurnRunning
-		}
-		return errors.Errorf("%w: a newer turn superseded this prompt", ErrUsageLimitAutoResumeInvalid)
-	}
-	return nil
 }
 
 // retryUsageLimitTurn uses RetryTurn's durable idempotency and provider dispatch,

@@ -4701,15 +4701,12 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		c.mu.Lock()
 		stoppedByDaemon := c.daemonStoppedTurn != "" && c.daemonStoppedTurn == event.ProviderTurnID
 		c.mu.Unlock()
-		releaseQueue := settledTurnState(event) == domain.TurnStateCompleted ||
-			(stoppedByDaemon && settledTurnState(event) == domain.TurnStateInterrupted) ||
-			errors.Is(event.Err, ports.ErrChatPromptStalled)
-		if !releaseQueue && !reauthRequired && c.userWaits(ctx) {
-			_, background := c.backgroundTurn(ctx, event.ProviderTurnID)
-			if background || stoppedByDaemon {
-				releaseQueue = releaseHeldQueue(ctx, c.store, c.conversation.ID) == nil
-			}
-		}
+		releaseQueue := chatflow.ReleaseQueueAfterTurn(ctx, settledTurnState(event), stoppedByDaemon, event.Err, reauthRequired,
+			c.userWaits, func(ctx context.Context) bool {
+				_, background := c.backgroundTurn(ctx, event.ProviderTurnID)
+				return background
+			},
+			func(ctx context.Context) error { return releaseHeldQueue(ctx, c.store, c.conversation.ID) })
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
 		if c.onTurnFinished != nil && c.reviewID == "" && !reauthRequired && event.ProviderTurnID != "" &&
 			settledTurnState(event) == domain.TurnStateCompleted {

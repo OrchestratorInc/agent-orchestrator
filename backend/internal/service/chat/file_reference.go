@@ -205,4 +205,7 @@ func replayFileReferences(raw string) ([]ports.ChatContent, bool) {
 	return captures, incomplete
 }
 
+// FileReferenceQuotedPath marks the prompt format in the existing content text
+// field, not in the public reference DTO.
+// Empty text identifies receipts dispatched by older daemons.
 const FileReferenceQuotedPath = chatflow.FileReferenceQuotedPath

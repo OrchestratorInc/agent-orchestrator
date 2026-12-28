@@ -11,15 +11,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 const (
-	redelivered = "\n\n" + orchestratorv2.RedeliveredNote
+	redelivered = chatflow.Redelivered
 	resumed     = chatflow.Resumed
 )
 
-const undeliveredReason = "The agent may not have received this message. If it does not answer, send it again."
+const undeliveredReason = chatflow.UndeliveredReason
 
 // errStopNotWanted reports a turn left running because the user's message no longer waits, or a question opened.
 var errStopNotWanted = errors.New("the running turn no longer keeps the user's message waiting")
@@ -56,87 +55,6 @@ func (c *Controller) putsUserFirst(ctx context.Context) bool {
 
 func (c *Controller) goesFirst(ctx context.Context, msg ports.ChatUserMessage) bool {
 	return domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) && c.putsUserFirst(ctx)
-}
-
-// sendUserFirstLocked records the message before steering it, so a refused steer leaves it queued rather than lost.
-func (c *Controller) sendUserFirstLocked(ctx context.Context, msg ports.ChatUserMessage) (domain.ConversationTurn, PromoteQueuedTurnResult, error) {
-	since := time.Now()
-	turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
-	if err != nil || turn.State != domain.TurnStateQueued || msg.Parked {
-		return turn, PromoteQueuedTurnResult{}, err
-	}
-	current, err := c.store.TurnByID(ctx, turn.ID)
-	if err != nil {
-		c.log.Warn("chat: the user's message stays queued", "session", c.sessionID, "turn", turn.ID, "error", err)
-		return turn, PromoteQueuedTurnResult{}, nil //nolint:nilerr // the message is already saved
-	}
-	if current.State != domain.TurnStateQueued {
-		return current, PromoteQueuedTurnResult{}, nil
-	}
-	c.mu.Lock()
-	running := c.pendingTurnID
-	c.mu.Unlock()
-	if running == "" {
-		return turn, PromoteQueuedTurnResult{}, nil
-	}
-	lead, background := c.backgroundTurn(ctx, running)
-	if msg.QueuedProviderSwitch == "" && c.nextTypedTurn(ctx) == turn.ID {
-		note := ""
-		if background {
-			note = orchestratorv2.UserSteerNote
-		}
-		promoted, err := c.promoteQueuedTurnLocked(ctx, turn.ID, note)
-		switch {
-		case err == nil:
-			turn.State, turn.ProviderTurnID = domain.TurnStateRunning, promoted.ProviderTurnID
-			c.closeAskQuestions(context.WithoutCancel(ctx), msg)
-			c.watchUserMessage(lead, turn.ID, since, false)
-			return turn, promoted, nil
-		case errors.Is(err, ErrPromotionUncertain):
-			turn.State, turn.ErrorMessage = domain.TurnStateFailed, undeliveredReason
-			return turn, PromoteQueuedTurnResult{}, nil
-		case errors.Is(err, ErrNoActiveTurn):
-			return turn, PromoteQueuedTurnResult{}, nil
-		}
-		c.log.Info("chat: the running turn cannot take the user's message", "session", c.sessionID, "turn", turn.ID, "error", err)
-	}
-	hold, err := c.store.SteerHold(ctx, c.conversation.ID, lead.TurnID)
-	switch {
-	case background && err == nil && !hold.Asking && c.preemptLocked(context.WithoutCancel(ctx), lead, turn.ID, true):
-	case background || msg.QueuedProviderSwitch == "":
-		c.watchUserMessage(lead, turn.ID, since, background)
-	}
-	return turn, PromoteQueuedTurnResult{}, nil
-}
-
-// backgroundTurn reports a running turn the user neither started nor steered.
-func (c *Controller) backgroundTurn(ctx context.Context, providerTurnID string) (domain.TurnStart, bool) {
-	lead, found, err := c.store.TurnStart(ctx, c.conversation.ID, providerTurnID)
-	if err != nil || !found || lead.UserSent() {
-		return lead, false
-	}
-	steered, err := c.store.UserSteeredTurn(ctx, lead.TurnID)
-	return lead, err == nil && !steered
-}
-
-func (c *Controller) nextTypedTurn(ctx context.Context) string {
-	queue, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
-	if err != nil {
-		return ""
-	}
-	if i := slices.IndexFunc(queue, typedByUser); i >= 0 {
-		return queue[i].TurnID
-	}
-	return ""
-}
-
-func (c *Controller) userWaits(ctx context.Context) bool {
-	if !c.putsUserFirst(ctx) {
-		return false
-	}
-	c.settleRedeliveries(ctx)
-	queue, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
-	return err == nil && slices.ContainsFunc(queue, func(q domain.QueuedTurn) bool { return typedByUser(q) || resumesUser(q) })
 }
 
 // preemptLocked queues the running turn's input again before stopping it, so a crash in between loses nothing.
@@ -224,22 +142,6 @@ func (c *Controller) undoStopLocked(ctx context.Context, lead domain.TurnStart) 
 	return undone
 }
 
-// usersTurn reports a turn the user started, or one that took a message of theirs.
-func (c *Controller) usersTurn(ctx context.Context, lead domain.TurnStart) (bool, error) {
-	if lead.UserSent() {
-		return true, nil
-	}
-	hold, err := c.store.SteerHold(ctx, c.conversation.ID, lead.TurnID)
-	if err != nil || hold.Joined {
-		return hold.Joined, err
-	}
-	turn, err := c.store.TurnByID(ctx, lead.TurnID)
-	if err != nil || turn.RetryOfTurnID == "" {
-		return false, err
-	}
-	return c.store.UserSteeredTurn(ctx, turn.RetryOfTurnID)
-}
-
 // watchUserMessage stops the running turn once one of its tool calls has kept the user's message from the agent past
 // the limit, counted from since. anyStep stops it at the limit whatever it is doing. An open approval or question restarts the wait.
 func (c *Controller) watchUserMessage(lead domain.TurnStart, messageTurnID string, since time.Time, anyStep bool) {
@@ -286,78 +188,4 @@ func (c *Controller) watchUserMessage(lead domain.TurnStart, messageTurnID strin
 
 func shareTool(a, b []string) bool {
 	return slices.ContainsFunc(a, func(id string) bool { return slices.Contains(b, id) })
-}
-
-// keepsUserWaiting reports whether the user's message still waits for the running turn, in the queue or unread in it.
-func (c *Controller) keepsUserWaiting(ctx context.Context, turnID, messageTurnID string) (domain.SteerHold, bool) {
-	running, err := c.store.TurnByID(ctx, turnID)
-	if err != nil || running.State != domain.TurnStateRunning {
-		return domain.SteerHold{}, false
-	}
-	hold, err := c.store.SteerHold(ctx, c.conversation.ID, turnID)
-	if err != nil {
-		c.log.Warn("chat: read what holds the user's message", "session", c.sessionID, "turn", turnID, "error", err)
-		return hold, false
-	}
-	if slices.Contains(hold.Untaken, messageTurnID) {
-		return hold, true
-	}
-	message, err := c.store.TurnByID(ctx, messageTurnID)
-	return hold, err == nil && message.State == domain.TurnStateQueued
-}
-
-// settleRedeliveries cancels a queued redelivery whose turn completed before it could be stopped, and queues the
-// user's messages a stopped turn never took.
-func (c *Controller) settleRedeliveries(ctx context.Context) {
-	queue, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
-	if err != nil {
-		return
-	}
-	for _, q := range queue {
-		if typedByUser(q) || (!resumesUser(q) && !strings.HasSuffix(q.Text, redelivered)) {
-			continue
-		}
-		turn, err := c.store.TurnByID(ctx, q.TurnID)
-		if err != nil || turn.RetryOfTurnID == "" {
-			continue
-		}
-		source, err := c.store.TurnByID(ctx, turn.RetryOfTurnID)
-		if err != nil || !source.State.Terminal() {
-			continue
-		}
-		if source.State != domain.TurnStateCompleted {
-			if err := c.store.ReturnHeldSteers(ctx, c.conversation.ID, source.ID, c.now()); err != nil {
-				c.log.Error("chat: queue the user's message again", "session", c.sessionID, "turn", source.ID, "error", err)
-			}
-			continue
-		}
-		if err := c.store.CancelQueuedTurnByID(ctx, c.conversation.ID, q.TurnID, c.now()); err != nil {
-			c.log.Warn("chat: drop redelivery of a completed turn", "session", c.sessionID, "turn", q.TurnID, "error", err)
-		}
-	}
-}
-
-// orderUserFirst puts the user's messages first, then their earlier requests that those stopped, then background input.
-func (c *Controller) orderUserFirst(ctx context.Context) {
-	c.settleRedeliveries(ctx)
-	queue, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
-	if err != nil {
-		return
-	}
-	before := queuedBatchIDs(queue)
-	rank := func(q domain.QueuedTurn) int {
-		switch {
-		case typedByUser(q):
-			return 0
-		case resumesUser(q):
-			return 1
-		}
-		return 2
-	}
-	slices.SortStableFunc(queue, func(a, b domain.QueuedTurn) int { return rank(a) - rank(b) })
-	if after := queuedBatchIDs(queue); !slices.Equal(before, after) {
-		if err := c.store.ReorderQueuedTurns(ctx, c.conversation.ID, after); err != nil {
-			c.log.Warn("chat: put the user's messages first", "session", c.sessionID, "error", err)
-		}
-	}
 }

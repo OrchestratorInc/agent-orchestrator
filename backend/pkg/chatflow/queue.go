@@ -37,6 +37,7 @@ type QueuedMessageEdit struct {
 	ExpectedRevision *int64
 }
 
+// QueueStore persists queued content, revisions and order atomically.
 type QueueStore interface {
 	QueuedEditDelivery(context.Context, string, string) (string, bool, error)
 	QueuedTurnMessage(context.Context, string, string) (StoredMessage, error)
@@ -45,6 +46,7 @@ type QueueStore interface {
 	ReorderQueuedTurns(context.Context, string, []string) error
 }
 
+// Queue applies queued-message commands within the caller’s serialization boundary.
 type Queue struct {
 	Store          QueueStore
 	ConversationID string
@@ -173,6 +175,7 @@ func (q Queue) ReorderQueuedTurns(ctx context.Context, turnIDs []string) error {
 	return nil
 }
 
+// QueuedEditDelivery retains the desktop chat contract.
 func QueuedEditDelivery(turnID string, edit QueuedMessageEdit) (domain.ConversationQueuedEditDelivery, error) {
 	if edit.ClientMessageID == "" {
 		return domain.ConversationQueuedEditDelivery{}, nil

@@ -12,11 +12,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// Handoff retains the desktop chat contract.
+//
 // controllerHandoff is the controller's dispatch gate. Keeping the lifecycle in
 // one state avoids invalid combinations such as "handoff=true, drain=false"
 // meaning either an interrupt transition or an idle branch mutation.
 type Handoff uint8
 
+// Desktop chat values retain their existing identities.
 const (
 	HandoffNone Handoff = iota
 	HandoffDrain
@@ -25,15 +28,20 @@ const (
 	HandoffHibernate
 )
 
+// QueueStop retains the cutoff and optional agent scope of a Stop.
 type QueueStop struct {
 	Cutoff  time.Time
 	Harness domain.AgentHarness
 }
 
+// QueuedSwitchInterrupted retains the desktop chat contract.
+//
 // queuedSwitchInterrupted is why a message sent to another agent failed when the
 // chat moved to another interface before its switch could run.
 const QueuedSwitchInterrupted = "The chat moved before this message could switch agents. Send it again."
 
+// QueuedClientIDs retains the desktop chat contract.
+//
 // queuedClientIDs returns the client message ids of a claimed queued batch.
 func QueuedClientIDs(batch []domain.QueuedTurn) []string {
 	ids := make([]string, 0, len(batch)+1)
@@ -48,14 +56,18 @@ type batchInputError struct {
 	cause  error
 }
 
+// InvalidBatchInput attributes invalid queued input to its source turn.
 func InvalidBatchInput(turnID string, cause error) error {
 	return batchInputError{turnID: turnID, cause: cause}
 }
 
+// Error retains the desktop refusal identity.
 func (e batchInputError) Error() string { return fmt.Sprintf("queued turn %s: %v", e.turnID, e.cause) }
 
+// Unwrap retains the desktop chat contract.
 func (e batchInputError) Unwrap() error { return e.cause }
 
+// InvalidBatchTurn reads the source turn from an invalid-batch error.
 func InvalidBatchTurn(err error) (string, bool) {
 	var target batchInputError
 	if errors.As(err, &target) {
@@ -64,6 +76,7 @@ func InvalidBatchTurn(err error) (string, bool) {
 	return "", false
 }
 
+// DrainStore claims and settles durable queued batches.
 type DrainStore interface {
 	CancelQueuedTurns(context.Context, string, time.Time, time.Time, domain.AgentHarness) error
 	ListQueuedBatch(context.Context, string, int) ([]QueuedTurn, error)
@@ -72,6 +85,7 @@ type DrainStore interface {
 	FailQueuedBatch(context.Context, string, []string, string, time.Time, bool) error
 }
 
+// DrainState captures the controller gates and pending queue stops.
 type DrainState struct {
 	PauseDrain bool
 	Stops      []*QueueStop
@@ -79,6 +93,7 @@ type DrainState struct {
 	Handoff    Handoff
 }
 
+// DrainOperations supplies queue readiness and delivery effects.
 type DrainOperations struct {
 	Begin            func(bool) DrainState
 	RemoveStop       func(*QueueStop)
@@ -97,6 +112,7 @@ type DrainOperations struct {
 	Now              func() time.Time
 }
 
+// Drainer applies desktop queue-draining rules.
 type Drainer struct {
 	Scope      Scope
 	Store      DrainStore
@@ -104,6 +120,7 @@ type Drainer struct {
 	Logger     *slog.Logger
 }
 
+// Drain claims queued work only when its gates permit dispatch.
 func (d Drainer) Drain(ctx context.Context, allowDispatch bool, limit int, checkEndpointRefresh bool) error {
 	if d.Logger == nil {
 		d.Logger = slog.Default()

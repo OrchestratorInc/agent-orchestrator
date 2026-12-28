@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// SendStore records intake and reads durable duplicate receipts.
 type SendStore interface {
 	ReceiptStore
 	NextQueuedTurn(context.Context, string) (QueuedTurn, error)
@@ -18,8 +19,10 @@ type SendStore interface {
 	AppendReviewUserMessage(context.Context, string, SessionID, string, string, StoredMessage, string, time.Time) (bool, error)
 }
 
+// SendState contains the controller gates that affect intake.
 type SendState struct{ Handoff, PauseDrain bool }
 
+// SendOperations supplies readiness facts and delivery effects.
 type SendOperations struct {
 	State               func() SendState
 	WaitingForResume    func(context.Context) bool
@@ -40,6 +43,7 @@ type SendOperations struct {
 	Dispatch            func(context.Context, string, Message, time.Time, bool, []string, []string) (Turn, error)
 }
 
+// Sender applies desktop message intake and dispatch rules.
 type Sender struct {
 	Scope      Scope
 	Store      SendStore
@@ -47,6 +51,8 @@ type Sender struct {
 	Logger     *slog.Logger
 }
 
+// Send records a message before choosing its next delivery step.
+//
 // followerClientIDs are the client message ids of the queued followers, which
 // the provider's acceptance reports along with msg's (see reportDispatched).
 func (s Sender) Send(
