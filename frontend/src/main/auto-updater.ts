@@ -283,6 +283,7 @@ let stagedInCurrentProcess = false;
 let macRestartPreparation: Promise<UpdateInstallResult> | undefined;
 let suppressFallbackCheckError: { emitted: boolean } | undefined;
 let updateRestartRequested = false;
+let appImageCacheReset: Promise<void> | undefined;
 let appImageInstall: {
   image: string;
   installer: string;
@@ -1798,6 +1799,10 @@ async function runSerializedUpdaterOperation(
     if (appImageInstall) {
       if (operation === "automatic-check") return;
       throw new AoError("UPDATE_NOT_READY", appImageMessage("shell.restarting"));
+    }
+    if (appImageCacheReset) {
+      await appImageCacheReset;
+      appImageCacheReset = undefined;
     }
     if (nativePreparationBlocked) {
       recordUpdateDiagnostic("operation-blocked", { requestedOperation: operation }, nativePreparationBlocked);
@@ -3325,8 +3330,8 @@ function appImageInstaller(image: string): string | undefined {
   if (!installer || !path.isAbsolute(installer) || path.resolve(installer) === path.resolve(image)) return;
   try {
     const file = lstatSync(installer);
-    if (!file.isFile() || !file.size) return;
-    accessSync(installer, fsConstants.R_OK | fsConstants.X_OK);
+    if (!file.isFile() || !file.size || !(file.mode & 0o100)) return;
+    accessSync(installer, fsConstants.R_OK);
     return installer;
   } catch {
     return undefined;
@@ -3338,6 +3343,7 @@ function requireAppImageInstaller(image: string, expected?: string): string {
   if (installer && (!expected || installer === expected)) return installer;
   discardStagedBuild();
   autoUpdater.autoInstallOnAppQuit = false;
+  appImageCacheReset = clearPendingUpdateCache();
   throw new AoError("UPDATE_NOT_READY", appImageMessage("settings.updates.appImage.missing"));
 }
 
