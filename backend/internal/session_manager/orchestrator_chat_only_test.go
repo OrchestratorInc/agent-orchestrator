@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -74,6 +75,22 @@ func TestV2MovesATerminalOrchestratorToChat(t *testing.T) {
 				t.Fatalf("mode = %q after %+v, want chat", rec.Mode, latest)
 			}
 		})
+	}
+}
+
+func TestV2LeavesAnEarlierTerminalOrchestratorAlone(t *testing.T) {
+	ctx := context.Background()
+	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)
+	asOrchestrator(store)
+	newer := store.sessions["session-1"]
+	newer.ID, newer.Mode, newer.CreatedAt = "session-2", domain.SessionModeChat, newer.CreatedAt.Add(time.Hour)
+	store.sessions["session-2"] = newer
+	setOrchestratorMode(manager, domain.OrchestratorModeV2)
+	if err := manager.MoveTerminalOrchestratorsToChat(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _ := store.GetLatestSessionInterfaceTransition(ctx, "session-1"); found {
+		t.Fatal("the project's earlier terminal orchestrator was moved to chat beside its newer one")
 	}
 }
 

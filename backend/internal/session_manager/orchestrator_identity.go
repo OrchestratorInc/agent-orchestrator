@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -260,9 +261,20 @@ func (m *Manager) MoveTerminalOrchestratorsToChat(ctx context.Context) error {
 		return err
 	}
 	for _, rec := range recs {
-		m.moveTerminalOrchestratorToChat(ctx, rec)
+		if !replacedOrchestrator(rec, recs) {
+			m.moveTerminalOrchestratorToChat(ctx, rec)
+		}
 	}
 	return nil
+}
+
+// replacedOrchestrator reports whether the project has a newer running orchestrator, as when the user reopened its
+// earlier terminal in V1. Moving that one to Chat too would give the project two.
+func replacedOrchestrator(rec domain.SessionRecord, recs []domain.SessionRecord) bool {
+	return rec.Kind == domain.KindOrchestrator && slices.ContainsFunc(recs, func(other domain.SessionRecord) bool {
+		return other.Kind == domain.KindOrchestrator && other.ProjectID == rec.ProjectID && !other.IsTerminated &&
+			other.Activity.State != domain.ActivityExited && other.CreatedAt.After(rec.CreatedAt)
+	})
 }
 
 // moveTerminalOrchestratorToChat starts the switch once the orchestrator's turn ends. One that cannot switch stays in
@@ -297,7 +309,9 @@ func (m *Manager) RefreshOrchestratorPrompts(ctx context.Context, projectID doma
 	}
 	var errs []error
 	for _, rec := range recs {
-		m.moveTerminalOrchestratorToChat(ctx, rec)
+		if !replacedOrchestrator(rec, recs) {
+			m.moveTerminalOrchestratorToChat(ctx, rec)
+		}
 		if !liveOrchestratorChat(rec) {
 			continue
 		}
