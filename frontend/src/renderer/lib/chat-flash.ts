@@ -7,8 +7,8 @@
 /** How long the tint lasts; the CSS animation runs for the same time. */
 export const CHAT_FLASH_MS = 1600;
 
-/** The surface the tint paints: a message's bubble (or a tagged message's dashed box) when it has one, else the message. */
-const BUBBLE_SELECTOR = ".cursor-chat-human-message, [data-chat-focus-bubble], [data-chat-aside-box]";
+/** The surface the tint paints: a message's bubble (a tagged message's dashed box, a question's card) when it has one, else the message. */
+const BUBBLE_SELECTOR = ".cursor-chat-human-message, [data-chat-focus-bubble], [data-chat-aside-box], .chat-question-card";
 
 let current: { surface: HTMLElement; timer: number } | undefined;
 

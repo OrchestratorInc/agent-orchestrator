@@ -651,6 +651,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				OldestSequence:                   rows.OldestSequence,
 				HasMoreBefore:                    rows.HasMoreBefore,
 				AfterSequence:                    rows.AfterSequence,
+				OpenQuestions:                    rows.OpenQuestions,
 			}, nil
 		}),
 		Drivers: chatDrivers,
