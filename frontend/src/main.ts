@@ -1965,7 +1965,6 @@ async function createWindowInternal(): Promise<void> {
 
 function createWindow(): Promise<void> {
 	if (createWindowPromise) return createWindowPromise;
-	if (getShellWebContents()) return Promise.resolve();
 	// A background quit hid the Dock icon; bring it back with the window.
 	void app.dock?.show();
 	windowRequestedAt = Date.now();
