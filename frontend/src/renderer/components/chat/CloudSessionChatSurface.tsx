@@ -1731,13 +1731,6 @@ export function CloudSessionChatSurface({
 	const updateSettings = (picks: CloudTurnSettings, evenLocked = false) => {
 		if (settingsLocked && !evenLocked) return;
 		const { approvalMode: mode, unsavedApproval: unsaved, ...before } = settingsLocked ? ownSettings : settingsRef.current.settings;
-		if (resumeCatalog && picks.model && picks.model !== before.model) {
-			setResumePick({ scope: JSON.stringify(modelScope), model: picks.model });
-			if (!picks.approvalMode || picks.approvalMode === mode) return;
-			picks = { ...before, approvalMode: picks.approvalMode };
-		} else {
-			setResumePick(undefined);
-		}
 		const picked = picks.approvalMode !== undefined && picks.approvalMode !== mode;
 		const { unsaved: unsavedApproval } = picked
 			// With the stream down, the kept mode is the one Cloud held when last read.
@@ -2036,7 +2029,17 @@ export function CloudSessionChatSurface({
 			model: pendingModel,
 			reasoningEffort: settings.reasoningEffort ?? pendingEffort,
 		}, [pendingEffort, pendingModel, pendingPick, settings]);
+	const chooseModelSettings = (picks: CloudTurnSettings) => {
+		if (settingsLocked || (resumePick && picks.model === resumePick.model)) return;
+		if (resumeCatalog && picks.model && picks.model !== settingsRef.current.settings.model) {
+			setResumePick({ scope: JSON.stringify(modelScope), model: picks.model });
+			return;
+		}
+		setResumePick(undefined);
+		updateSettings(picks);
+	};
 	const confirmResumePick = useEffectEvent((model: string) => {
+		setResumePick(undefined);
 		updateSettings({ ...settingsRef.current.settings, model, reasoningEffort: undefined, fastMode: undefined });
 	});
 	useLayoutEffect(() => {
@@ -2363,8 +2366,7 @@ export function CloudSessionChatSurface({
 			if (shown && !afterSwitch && listed.blockedReason) throw new Error(listed.blockedReason);
 			const turnModel = cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
-			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" &&
-				(modelsQuery.data?.modes?.includes("plan") || (lock.unrecognised && !modelsQuery.data))
+			const mode = !shown ? undefined : selectedSettings.executionMode === "plan"
 				? "read-only" : lock.settingsLocked ? undefined : cloud.permissionMode;
 			const composerEpoch = !shown ? undefined : settingsRef.current.key === settingsKey ? leaseRef.current.epoch : ownEpoch;
 			const request = {
@@ -2875,14 +2877,20 @@ export function CloudSessionChatSurface({
 	const resumeHeldLimit = useMutation({
 		mutationFn: async ({ turnId, pick, settings }: { turnId: string; pick?: PendingAgentSwitch; settings?: CloudTurnSettings; on?: string }) => {
 			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
-			if (!pick && listedModelsRef.current.blockedReason) throw new Error(listedModelsRef.current.blockedReason);
+			const agent = agentsRef.current.get(session.id);
+			const checkModel = () => {
+				if (agentsRef.current.get(session.id) !== agent) throw new Error(appI18n.t("agentSwitch.switching"));
+				const reason = settingsRef.current.key === settingsKey ? listedModelsRef.current.blockedReason : modelBlockedReason;
+				if (reason) throw new Error(reason);
+			};
+			if (!pick) checkModel();
 			if (pick) {
 				await startPickedSwitch(pick);
 				await cloudSwitch.finished(pick.harness);
 			} else if (settings) {
 				// The control plane runs the turn on the model it has for the session, which an earlier save may not have reached.
 				await shareSettings.mutateAsync(settings);
-				if (listedModelsRef.current.blockedReason) throw new Error(listedModelsRef.current.blockedReason);
+				checkModel();
 			}
 			return client.resumeSessionAgentUsageLimit(cloud.orgId, session.id, turnId);
 		},
@@ -3615,7 +3623,7 @@ export function CloudSessionChatSurface({
 					return;
 				}
 				if (!("value" in choice)) return;
-				if (id === "model") updateSettings({
+				if (id === "model") chooseModelSettings({
 					...settingsRef.current.settings, model: choice.value, reasoningEffort: undefined,
 					fastMode: cloudCatalogModel(listedModels, choice.value)?.supportsFast ? settingsRef.current.settings.fastMode : undefined,
 				});
@@ -3629,15 +3637,18 @@ export function CloudSessionChatSurface({
 				// The settings bar sends the shown settings back with every change,
 				// so only a pick from the approval menu changes the approval mode,
 				// even when it is the shown default.
-				const approvalMode = picked === "approvalMode" ? next.approvalMode : current.approvalMode;
+				if (picked === "approvalMode") {
+					updateSettings({ ...current, approvalMode: next.approvalMode });
+					return;
+				}
 				// The model and effort shown while the worker's list loads come back
 				// too; they are the session's, not a pick, so they are not saved.
 				const shownOnly = (key: "model" | "reasoningEffort") =>
 					current[key] === undefined && next[key] !== undefined && next[key] === pendingSettings?.[key];
-				updateSettings({
+				chooseModelSettings({
 					...current,
 					...next,
-					approvalMode,
+					approvalMode: current.approvalMode,
 					...(shownOnly("model") ? { model: undefined } : {}),
 					...(shownOnly("reasoningEffort") ? { reasoningEffort: undefined } : {}),
 				});
