@@ -286,13 +286,14 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
  * session's creator sees it: the accounts are theirs, and only they may move it. */
 export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLogin = false, liveUserId }: { readLogin?: boolean; liveUserId?: string } = {}) {
 	const { t } = useTranslation();
-	const { agentAccounts, isError: offeringError } = useCloudOffering();
+	const { agentAccounts, isError: offeringError, isLoading: offeringLoading } = useCloudOffering();
 	const meUserId = useCloudMeUserId(Boolean(session.cloud));
 	const orgId = session.cloud?.orgId;
 	const creator = session.cloud?.createdByUserId;
 	const loginUserId = meUserId || liveUserId;
 	const privateAgent = Boolean(orgId && !session.cloud?.shared && isCloudAgent(session.provider));
 	const ownerPending = privateAgent && !session.isTerminated && !meUserId && !offeringError;
+	const ownerLoading = ownerPending && offeringLoading && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
 	const ownLogin = Boolean(privateAgent && loginUserId &&
 		(creator === loginUserId || (meUserId && !agentAccounts && !creator)));
 	const ownsAccounts = ownLogin && agentAccounts && !session.isTerminated;
@@ -342,7 +343,7 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const loading = shown && (accounts.isLoading || current.isLoading);
 	const bound = savedId && current.fetchStatus === "idle" && accounts.isSuccess && accounts.fetchStatus === "idle"
 		? providerAccounts.find((account) => account.id === savedId) : undefined;
-	return { shown, loading, bindingPending, bindingId, bound, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError };
+	return { shown, loading, ownerLoading, bindingPending, bindingId, bound, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError };
 }
 
 function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {
