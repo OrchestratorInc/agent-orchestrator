@@ -29,11 +29,9 @@ import (
 //     default mode and prompts on --output, which AO then denies.
 //   - `ao review submit`: a prefix rule would admit any --session and any
 //     --reviews file, skipping the worker-session pin the matcher enforces.
-//   - `gh api --method POST .../reviews`: a blanket Bash(gh:*) rule would admit
-//     merges, closes, and arbitrary API mutations that a prefix deny list
-//     cannot enumerate (flag spellings, flag order, graphql).
-//
-// Both submit commands therefore go through the matcher only.
+//     It therefore goes through the matcher only.
+//   - `gh api --method POST .../reviews`: AO posts the review itself, so the
+//     reviewer needs no GitHub write and the matcher admits none.
 var ReviewerAllowedTools = []string{
 	"Read",
 	"Grep",
@@ -99,9 +97,12 @@ var ReviewerDisallowedTools = []string{
 // anything, and models pick either one for apostrophes in review text.
 const reviewerSubmitJSONLiteral = `'[^']*(?:(?:'\\''|'"'"')[^']*)*'`
 
-// Both transports accept only the same two downstream commands.
-const reviewerSubmitCommand = `(?:` + ports.ReviewPostCommandPattern +
-	`|ao review submit --session (?P<session>[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*) ` + ports.ReviewRunArgsPattern + `)`
+// reviewerCommentArgs matches repeated inline comment groups. Paths and bodies
+// are plain words or single-quoted literals, so they expand nothing.
+const reviewerCommentArgs = `(?: --comment-path (?:[A-Za-z0-9_./@+-]+|` + reviewerSubmitJSONLiteral + `) --comment-line (?:LEFT:)?[0-9]+ --comment-body ` + reviewerSubmitJSONLiteral + `)*`
+
+// Both transports accept only the submit command.
+const reviewerSubmitCommand = `ao review submit --session (?P<session>[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*) ` + ports.ReviewRunArgsPattern + reviewerCommentArgs
 
 var reviewerSubmitPipe = regexp.MustCompile(`^printf '%s' ` + reviewerSubmitJSONLiteral + ` \| ` + reviewerSubmitCommand + `$`)
 var reviewerSubmitHeredoc = regexp.MustCompile(`^` + reviewerSubmitCommand + ` <<'` + ports.ReviewSubmitHeredocDelimiter + `'\n(?P<body>(?s:.*\n)?)` + ports.ReviewSubmitHeredocDelimiter + `\n?$`)

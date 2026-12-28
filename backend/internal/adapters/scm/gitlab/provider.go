@@ -246,13 +246,19 @@ func (p *Provider) AuthenticatedIdentity(ctx context.Context) (ports.SCMIdentity
 //
 // A host that is neither gitlab.com nor in the allowlist returns an error.
 func (p *Provider) AuthenticatedIdentityForHost(ctx context.Context, host string) (ports.SCMIdentity, error) {
+	return p.identityForHost(ctx, host, false)
+}
+
+// identityForHost skips the cached account when refresh is set: the user may
+// have signed in to another one since.
+func (p *Provider) identityForHost(ctx context.Context, host string, refresh bool) (ports.SCMIdentity, error) {
 	key := NormalizeHost(host)
 	p.identityMu.Lock()
 	defer p.identityMu.Unlock()
 	if p.hostIdentities == nil {
 		p.hostIdentities = make(map[string]ports.SCMIdentity)
 	}
-	if ident, ok := p.hostIdentities[key]; ok {
+	if ident, ok := p.hostIdentities[key]; ok && !refresh {
 		return ident, nil
 	}
 

@@ -204,6 +204,9 @@ type ReviewTask struct {
 	RunID     string
 	PRURL     string
 	TargetSHA string
+	// BaseSHA is the PR's merge base, set only for a GitLab merge request: a
+	// reviewer may not run glab to look it up.
+	BaseSHA string
 }
 
 // ReviewCommandSpec is how to launch a reviewer: the argv, any extra env, and

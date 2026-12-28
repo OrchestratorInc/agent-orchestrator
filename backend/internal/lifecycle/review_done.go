@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -379,6 +380,11 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 // Use the persisted completion time so a restart cannot extend the grace period.
 func (m *Manager) reviewDoneMessage(ctx context.Context, run domain.ReviewRun) (string, bool, error) {
 	msg := formatReviewDoneNotice(run)
+	// The reviewer may still correct a refused post, and the notice should name the posted review.
+	unposted := slices.Contains([]domain.ReviewPublishState{domain.ReviewPublishPending, domain.ReviewPublishPublishing, domain.ReviewPublishFailed}, run.PublishState)
+	if run.Status == domain.ReviewRunCompleted && unposted && run.EndedAt != nil && m.clock().Before(run.EndedAt.Add(reviewNoticeObserveGrace)) {
+		return "", false, nil
+	}
 	if run.Status != domain.ReviewRunCompleted || run.GithubReviewID == "" {
 		return msg, true, nil
 	}

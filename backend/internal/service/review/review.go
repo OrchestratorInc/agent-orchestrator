@@ -92,6 +92,7 @@ type Service struct {
 	store              Store
 	requester          ports.SCMReviewRequester
 	resolver           ports.SCMReviewResolver
+	publisher          ports.SCMReviewPublisher
 	clock              func() time.Time
 	telemetry          ports.EventSink
 	codexOperationGate ports.CodexOperationGate
@@ -132,6 +133,9 @@ type Store interface {
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	TransitionReviewRun(ctx context.Context, id string, from []domain.ReviewRunStatus, to domain.ReviewRunStatus, patch domain.ReviewRunPatch) (bool, error)
+	ResubmitReviewRunAfterFailedPublish(ctx context.Context, id, body string, findings []domain.ReviewFinding) (bool, error)
+	ClaimReviewRunPublication(ctx context.Context, id string) (bool, error)
+	FinishReviewRunPublication(ctx context.Context, id string, state domain.ReviewPublishState, publishError, githubReviewID string) error
 	ListPRsBySession(ctx context.Context, id domain.SessionID) ([]domain.PullRequest, error)
 	ListPRReviews(ctx context.Context, prURL string) ([]domain.PullRequestReview, error)
 	ListPRComments(ctx context.Context, prURL string) ([]domain.PullRequestComment, error)
@@ -167,6 +171,8 @@ type BranchPRs struct {
 // prRefreshTimeout bounds the provider fetch a trigger waits for before
 // falling back to the PR facts AO already has.
 const prRefreshTimeout = 10 * time.Second
+
+const reviewPublishTimeout = 20 * time.Second
 
 // Option customizes the review service.
 type Option func(*Service)
@@ -211,6 +217,12 @@ func WithClock(clock func() time.Time) Option {
 // WithReviewRequester wires provider-backed re-review requests.
 func WithReviewRequester(requester ports.SCMReviewRequester) Option {
 	return func(s *Service) { s.requester = requester }
+}
+
+// WithReviewPublisher lets the daemon post submitted reviews to the PR with its
+// own credentials, so a reviewer needs no write access.
+func WithReviewPublisher(publisher ports.SCMReviewPublisher) Option {
+	return func(s *Service) { s.publisher = publisher }
 }
 
 // WithReviewResolver wires provider-backed review-thread resolution.
@@ -882,6 +894,7 @@ type SubmittedReview struct {
 	RunID          string
 	Verdict        domain.ReviewVerdict
 	Body           string
+	Findings       []domain.ReviewFinding
 	GithubReviewID string
 }
 
@@ -915,10 +928,12 @@ func (s *Service) SubmitMany(ctx context.Context, workerID domain.SessionID, rev
 	if s.store == nil {
 		return nil, errors.Errorf("review service store is not configured")
 	}
+	// Posting a batch can outlast the request; every outcome must still be recorded and returned.
+	submitCtx := context.WithoutCancel(ctx)
 	runs := make([]domain.ReviewRun, 0, len(reviews))
 	var supersededRunIDs []string
 	for _, review := range reviews {
-		run, err := s.submitOne(ctx, workerID, review)
+		run, err := s.submitOne(submitCtx, workerID, review)
 		if err != nil {
 			// A newer trigger or lifecycle cancellation may have made one queued
 			// run terminal while the reviewer was working. That run is no longer
@@ -952,7 +967,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 	if !verdict.Valid() {
 		return domain.ReviewRun{}, errors.Errorf("%w: verdict must be %q or %q", ErrInvalid, domain.VerdictApproved, domain.VerdictChangesRequested)
 	}
-	if verdict == domain.VerdictChangesRequested && body == "" {
+	if verdict == domain.VerdictChangesRequested && strings.TrimSpace(body) == "" {
 		return domain.ReviewRun{}, errors.Errorf("%w: a changes_requested review requires a body", ErrInvalid)
 	}
 	run, ok, err := s.store.GetReviewRun(ctx, runID)
@@ -978,10 +993,19 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 			return domain.ReviewRun{}, errors.Errorf("%w: worker session %q", ErrNotFound, workerID)
 		}
 		now := s.clock()
+		publishState := domain.ReviewPublishNone
+		switch {
+		case githubReviewID != "":
+			publishState = domain.ReviewPublishPublished
+		case s.publisher != nil && run.Harness.SubmitsOnly():
+			publishState = domain.ReviewPublishPending
+		}
 		patch := domain.ReviewRunPatch{
 			Verdict:          verdict,
 			Body:             &body,
 			GithubReviewID:   &githubReviewID,
+			Findings:         review.Findings,
+			PublishState:     publishState,
 			AutoInjectReview: &session.AutoInjectReview,
 			EndedAt:          &now,
 		}
@@ -1000,10 +1024,13 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		run.Verdict = verdict
 		run.Body = body
 		run.GithubReviewID = githubReviewID
+		run.Findings = review.Findings
+		run.PublishState = publishState
 		run.AutoInjectReview = session.AutoInjectReview
 		if githubReviewID != "" && s.reviewRefresher != nil {
 			s.reviewRefresher.RequestReviewRefresh(run.PRURL)
 		}
+		s.publish(ctx, &run)
 		// Only on the real running -> completed transition. Re-submitting an
 		// already-completed run returns early below, so telemetry stays idempotent
 		// the same way the store does.
@@ -1011,7 +1038,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 			"harness":            string(run.Harness),
 			"verdict":            string(verdict),
 			"duration_ms":        s.clock().Sub(run.CreatedAt).Milliseconds(),
-			"posted_to_provider": githubReviewID != "",
+			"posted_to_provider": run.GithubReviewID != "",
 			// Which pass produced this verdict. A manual and an automatic review
 			// mean different things about how the feature is being used, and the
 			// verdict split between them is the whole question.
@@ -1028,17 +1055,101 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		if run.Verdict != verdict {
 			return domain.ReviewRun{}, errors.Errorf("%w: review run %q already recorded verdict %q", ErrInvalid, runID, run.Verdict)
 		}
+		if run.PublishState == domain.ReviewPublishFailed && githubReviewID == "" {
+			if body == "" {
+				body = run.Body
+			}
+			if _, err := s.store.ResubmitReviewRunAfterFailedPublish(ctx, run.ID, body, review.Findings); err != nil {
+				return domain.ReviewRun{}, err
+			}
+			run.PublishState, run.PublishError = domain.ReviewPublishPending, ""
+			s.publish(ctx, &run)
+			break
+		}
 		if body != "" && body != run.Body {
 			return domain.ReviewRun{}, errors.Errorf("%w: review run %q already recorded a different body", ErrInvalid, runID)
 		}
 		if githubReviewID != "" && githubReviewID != run.GithubReviewID {
 			return domain.ReviewRun{}, errors.Errorf("%w: review run %q already recorded GitHub review id %q", ErrInvalid, runID, run.GithubReviewID)
 		}
+		s.publish(ctx, &run)
 	default:
 		return domain.ReviewRun{}, errors.Errorf("%w: review run %q is not running", errRunSuperseded, runID)
 	}
 	s.emitReviewNotification(ctx, run)
 	return run, nil
+}
+
+// publish posts a run whose publication is pending. Only the caller that claims the
+// run posts, and an unclear provider answer is recorded as uncertain instead of
+// being retried, so a review is never posted twice.
+func (s *Service) publish(ctx context.Context, run *domain.ReviewRun) {
+	if s.publisher == nil || run.PublishState != domain.ReviewPublishPending {
+		return
+	}
+	claimed, err := s.store.ClaimReviewRunPublication(ctx, run.ID)
+	if err != nil {
+		return
+	}
+	// The stored run may carry a newer submission's body and findings than this caller's.
+	stored, ok, err := s.store.GetReviewRun(ctx, run.ID)
+	if err == nil && ok {
+		*run = stored
+	}
+	if !claimed {
+		return
+	}
+	state, publishErr, reviewID := domain.ReviewPublishFailed, "could not read the recorded review", ""
+	if err == nil && ok {
+		state, publishErr, reviewID = s.postReview(ctx, *run)
+	}
+	if err := s.store.FinishReviewRunPublication(ctx, run.ID, state, publishErr, reviewID); err != nil {
+		slog.Warn("record review publication", "run", run.ID, "err", err)
+		return
+	}
+	run.PublishState, run.PublishError = state, publishErr
+	if reviewID == "" {
+		return
+	}
+	run.GithubReviewID = reviewID
+	if s.reviewRefresher != nil {
+		s.reviewRefresher.RequestReviewRefresh(run.PRURL)
+	}
+}
+
+func (s *Service) postReview(ctx context.Context, run domain.ReviewRun) (domain.ReviewPublishState, string, string) {
+	ctx, cancel := context.WithTimeout(ctx, reviewPublishTimeout)
+	defer cancel()
+	prs, err := s.store.ListPRsBySession(ctx, run.SessionID)
+	if err != nil {
+		return domain.ReviewPublishFailed, err.Error(), ""
+	}
+	pr, ok := selectRereviewPR(prs, run.PRURL)
+	if !ok {
+		return domain.ReviewPublishFailed, "the pull request is not tracked for this worker", ""
+	}
+	ref, err := reviewRequestRef(pr)
+	if err != nil {
+		return domain.ReviewPublishFailed, err.Error(), ""
+	}
+	body := strings.TrimSpace(run.Body)
+	if body == "" {
+		body = "Approved."
+	}
+	if !domain.HasReviewRunMarker(body) {
+		body += "\n\n" + domain.ReviewRunMarker(run.ID)
+	}
+	result, err := s.publisher.PublishReview(ctx, ports.SCMReviewPostRequest{PR: ref, RunID: run.ID, StartedAt: run.CreatedAt, CommitID: run.TargetSHA, Body: body, Findings: run.Findings})
+	switch {
+	case err == nil:
+		return domain.ReviewPublishPublished, "", result.ID
+	case errors.Is(err, ports.ErrSCMUnsupported):
+		return domain.ReviewPublishNone, "", ""
+	case errors.Is(err, ports.ErrSCMOutcomeUnknown):
+		return domain.ReviewPublishUncertain, err.Error(), ""
+	default:
+		return domain.ReviewPublishFailed, err.Error(), ""
+	}
 }
 
 func (s *Service) emitReviewNotification(ctx context.Context, run domain.ReviewRun) {

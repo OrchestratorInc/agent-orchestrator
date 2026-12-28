@@ -745,6 +745,26 @@ func TestReviewCompletionGoesToRequesterEvenAfterFeedback(t *testing.T) {
 	}
 }
 
+func TestReviewDoneWaitsForACorrectedPost(t *testing.T) {
+	m, st, msg := newNoticeManager(t)
+	ended := time.Now()
+	m.clock = func() time.Time { return ended }
+	run := doneRun("run", domain.ReviewRunCompleted, domain.VerdictChangesRequested, "", "summary")
+	run.EndedAt, run.PublishState = &ended, domain.ReviewPublishFailed
+	st.runs = []domain.ReviewRun{run}
+	m.SweepReviewDoneNotices(ctx)
+	if len(msg.msgs) != 0 {
+		t.Fatalf("announced a refused post before its correction: %v", msg.msgs)
+	}
+	st.runs[0].PublishState, st.runs[0].GithubReviewID = domain.ReviewPublishPublished, "777"
+	st.reviews[donePR] = []domain.PullRequestReview{observedReview("777")}
+	m.SweepReviewDoneNotices(ctx)
+	if len(msg.msgs) != 1 {
+		t.Fatalf("messages = %v, want one", msg.msgs)
+	}
+	assertContains(t, msg.msgs[0], donePR+"#pullrequestreview-777")
+}
+
 func TestReviewDoneChangesRequestedBeforeSCMObservation(t *testing.T) {
 	for _, observed := range []bool{true, false} {
 		t.Run(fmt.Sprintf("observed_%t", observed), func(t *testing.T) {
