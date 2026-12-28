@@ -156,7 +156,7 @@ describe("CloudSessionChatSurface event stream", () => {
 		view.unmount();
 	});
 
-	it("after a reconnect whose history read hangs, shows a reply at once and a long replay only when it has caught up", async () => {
+	it("after a reconnect whose history read hangs, shows a reply at once, or soon if the clock is off, and a long replay only when it has caught up", async () => {
 		const view = renderView(<CloudSessionChatSurface session={session} />);
 		await waitFor(() => expect(chatStream()?.emit).toBeDefined());
 		cloudMocks.listChatEvents.mockReturnValue(new Promise(() => undefined));
@@ -167,18 +167,24 @@ describe("CloudSessionChatSurface event stream", () => {
 			await act(async () => { await vi.advanceTimersByTimeAsync(2_200); });
 			expect(streams.at(-1)).not.toBe(previous);
 		};
-		const newestAfter = async (sequence: number, ageMs: number, waitMs = 3_000) => {
-			const event = { sessionId: session.id, sequence, type: "chat.assistant_delta", payload: { text: "more" }, createdAt: new Date(Date.now() - ageMs).toISOString() };
-			act(() => streams.at(-1)!.emit!({ type: "chunk", data: `data: ${JSON.stringify(event)}\n\n` }));
+		let sequence = 3;
+		const newestAfter = async (count: number, ageMs: number, waitMs = 3_000) => {
+			const createdAt = new Date(Date.now() - ageMs).toISOString();
+			const data = Array.from({ length: count }, () => `data: ${JSON.stringify({ sessionId: session.id, sequence: ++sequence, type: "chat.assistant_delta", payload: { text: "more" }, createdAt })}\n\n`).join("");
+			act(() => streams.at(-1)!.emit!({ type: "chunk", data }));
 			await act(async () => { await vi.advanceTimersByTimeAsync(waitMs); });
 			return view.queryClient.getQueryData<{ sequence: number }[]>(["cloud-chat-events", "org-1", session.id])?.at(-1)?.sequence;
 		};
 		await reconnect();
-		expect(await newestAfter(4, 0, 200)).toBe(4);
+		expect(await newestAfter(1, 0, 200)).toBe(4);
 		await reconnect();
-		expect(await newestAfter(5, 20 * 60_000)).toBe(4);
-		expect(await newestAfter(6, 10 * 60_000)).toBe(4);
-		expect(await newestAfter(7, 1_000, 200)).toBe(7);
+		expect(await newestAfter(60, 20 * 60_000)).toBe(4);
+		expect(await newestAfter(60, 10 * 60_000)).toBe(4);
+		expect(await newestAfter(1, 1_000, 200)).toBe(125);
+		await reconnect();
+		const clockAheadMs = 60_000;
+		expect(await newestAfter(5, clockAheadMs, 200)).toBe(125);
+		expect(await newestAfter(1, clockAheadMs, 2_500)).toBe(131);
 		view.unmount();
 	});
 

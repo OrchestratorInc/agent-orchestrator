@@ -99,7 +99,8 @@ describe("loadCloudChatHistory", () => {
 	it.each([
 		["asks again when a read hangs", [Infinity, Infinity, 1_000], 46_000, 3],
 		["takes a slow read's answer when it lands before the next one's", [20_000, 20_000], 20_000, 2],
-		["keeps a slow read when the one beside it fails", [20_000, -1_000], 20_000, 2],
+		["keeps a slow read when the one beside it fails", [20_000, -1_000, Infinity], 20_000, 3],
+		["asks again soon when later reads fail beside one that hangs", [Infinity, -500, -500, 200], 18_200, 4],
 	])("%s", async (_, answers, takes, asks) => {
 		vi.useFakeTimers();
 		onTestFinished(() => { vi.useRealTimers(); });

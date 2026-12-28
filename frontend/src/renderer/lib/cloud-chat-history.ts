@@ -26,6 +26,8 @@ export const CLOUD_CHAT_PAGE_TIMEOUT_MS = 15_000;
 const CLOUD_CHAT_PAGE_TIMEOUT_MAX_MS = 60_000;
 /** How long a chat's read waits for a page before it asks again, beside the requests still running. */
 const CLOUD_CHAT_PAGE_WAITS_MS = [15_000, 30_000, 60_000, 60_000];
+/** How soon it asks again when the newest request fails while earlier ones still run. */
+const CLOUD_CHAT_PAGE_RETRY_MS = 1_000;
 
 type ChatEventsClient = Pick<CloudCpClient, "listChatEvents">;
 
@@ -115,20 +117,25 @@ export function cloudChatHistoryPartial(queryClient: QueryClient, orgId: string,
 }
 
 
-/** Asks again when no answer comes in time, so a hung request cannot stall the chat, and takes whichever answer lands first. */
+/** Asks again when no answer comes in time, or soon after a failure beside a request still running, so a hung request cannot stall the chat. Takes whichever answer lands first. */
 async function firstAnswer<T>(ask: () => Promise<T>): Promise<T> {
 	const late = Symbol("late");
 	const asked: Promise<T>[] = [];
 	for (const waitMs of CLOUD_CHAT_PAGE_WAITS_MS) {
-		asked.push(ask());
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		try {
-			const answer = await Promise.race([Promise.any(asked), new Promise<typeof late>((resolve) => { timer = setTimeout(() => resolve(late), waitMs); })]);
-			if (answer !== late) return answer as T;
-		} catch (error) {
-			throw error instanceof AggregateError ? error.errors.at(-1) : error;
-		} finally {
-			clearTimeout(timer);
+		const until = Date.now() + waitMs;
+		while (Date.now() < until) {
+			const newest = ask();
+			asked.push(newest);
+			const timers: ReturnType<typeof setTimeout>[] = [];
+			const after = (ms: number) => new Promise<typeof late>((resolve) => { timers.push(setTimeout(() => resolve(late), ms)); });
+			try {
+				const answer = await Promise.race([Promise.any(asked), after(until - Date.now()), newest.catch(() => after(CLOUD_CHAT_PAGE_RETRY_MS))]);
+				if (answer !== late) return answer as T;
+			} catch (error) {
+				throw error instanceof AggregateError ? error.errors.at(-1) : error;
+			} finally {
+				timers.forEach(clearTimeout);
+			}
 		}
 	}
 	throw new DOMException("Orchestrator Cloud did not answer in time.", "TimeoutError");
