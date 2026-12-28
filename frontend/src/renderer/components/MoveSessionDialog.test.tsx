@@ -1145,6 +1145,7 @@ describe("moving a Cloud session to this computer", () => {
 		const cancelPath = "/api/v1/sessions/move/cancel";
 		const clonePath = "/api/v1/sessions/move/clone";
 		const importPath = "/api/v1/sessions/move/import";
+		const askedAs = (call: number) => (cloud.exportSessionMove.mock.calls[call] as unknown as [string, string, { newMoveId: string }])[2].newMoveId;
 		const steps = () => daemon.postCalls.map((call) => call.path.split("/").at(-1));
 		const stays = "Fix login stays in the cloud, as it was.";
 		const tooLate = "The session already runs on this computer, so the move can't be cancelled any more.";
@@ -1196,7 +1197,8 @@ describe("moving a Cloud session to this computer", () => {
 			await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalled());
 			await user.click(cancelButton());
 			await waitFor(() => expect(useUiStore.getState().moveSessionTarget).toBeNull());
-			expect(cloud.cancelSessionMove.mock.calls[0].slice(0, 2)).toEqual(["org-1", "cloud-1"]);
+			// Cloud has not named the export yet, so the cancel has the name it was asked for under.
+			expect(cloud.cancelSessionMove.mock.calls[0].slice(0, 3)).toEqual(["org-1", "cloud-1", askedAs(0)]);
 			// Cloud starts it itself, once the export has ended.
 			expect(cloud.restartSessionAgent).not.toHaveBeenCalled();
 			expect(cloud.deleteSession).not.toHaveBeenCalled();
@@ -1205,6 +1207,37 @@ describe("moving a Cloud session to this computer", () => {
 				title: "Move cancelled",
 				body: `${stays} The move stopped the agent in the middle of a turn. Tell it to go on. feat/login may already be on GitHub, with any uncommitted files as a commit. app is already cloned into ~/ao/projects and stays as a project here.`,
 			});
+		});
+
+		it("before Cloud answered an app that closed, names the export that one asked for", async () => {
+			let refuse: (error: unknown) => void = () => undefined;
+			cloud.exportSessionMove.mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
+			cloud.cancelSessionMove.mockImplementation(async () => {
+				refuse(new CloudCpError("cancelled", { status: 409, code: "MOVE_CANCELLED" }));
+				return { branchMayBePushed: false, agentStopped: false };
+			});
+			const closed = renderHere();
+			await userEvent.setup().click(await screen.findByRole("button", { name: "Move to this computer" }));
+			await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalledTimes(1));
+			closed.unmount();
+			const user = await startMove();
+			await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalledTimes(2));
+			expect(askedAs(1)).toBe(askedAs(0));
+			await user.click(cancelButton());
+			await waitFor(() => expect(cloud.cancelSessionMove).toHaveBeenCalled());
+			expect(cloud.cancelSessionMove.mock.calls[0][2]).toBe(askedAs(0));
+			await waitFor(() => expect(useUnsettledMoveHereStore.getState().moves).toEqual({}));
+		});
+
+		it("on a second try, names that one", async () => {
+			cloud.exportSessionMove.mockRejectedValueOnce(new CloudCpError("push rejected", { status: 409 })).mockReturnValue(new Promise(() => undefined));
+			const user = await startMove();
+			await user.click(await screen.findByRole("button", { name: "Try again" }));
+			await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalledTimes(2));
+			expect(askedAs(1)).not.toBe(askedAs(0));
+			await user.click(cancelButton());
+			await waitFor(() => expect(cloud.cancelSessionMove).toHaveBeenCalled());
+			expect(cloud.cancelSessionMove.mock.calls[0][2]).toBe(askedAs(1));
 		});
 
 		it("while the session starts here, cancels this computer's part first and names the export", async () => {
@@ -1223,7 +1256,7 @@ describe("moving a Cloud session to this computer", () => {
 			await waitFor(() => expect(steps()).toContain("import"));
 			await user.click(cancelButton());
 			await waitFor(() => expect(useUiStore.getState().moveSessionTarget).toBeNull());
-			expect(cloud.cancelSessionMove.mock.calls[0]).toMatchObject(["org-1", "cloud-1", { moveId: "exp-1" }]);
+			expect(cloud.cancelSessionMove.mock.calls[0].slice(0, 3)).toEqual(["org-1", "cloud-1", "exp-1"]);
 			expect(useUiStore.getState().globalToast?.body).toContain("The uncommitted files are also on GitHub, as commit 3f2a91c on feat/login.");
 			expect(useUnsettledMoveHereStore.getState().moves).toEqual({});
 			expect(cloud.deleteSession).not.toHaveBeenCalled();
@@ -1385,11 +1418,11 @@ describe("moving a Cloud session to this computer", () => {
 		expect(await screen.findByText("The files that would be deleted with the Cloud session changed. Check the list, then try again.")).toBeTruthy();
 		expect(screen.getByText("notes/")).toBeTruthy();
 		expect(screen.getByText("and 100 more")).toBeTruthy();
-		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-1" });
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-1", newMoveId: expect.any(String) });
 		expect(cloud.deleteSession).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Try again" }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
-		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-2" });
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-2", newMoveId: expect.any(String) });
 	});
 
 	it("agrees only to the files it showed, when the preview was read again behind a failed attempt", async () => {
@@ -1406,7 +1439,7 @@ describe("moving a Cloud session to this computer", () => {
 		await waitFor(() => expect(cloud.previewSessionMove).toHaveBeenCalledTimes(2));
 		await user.click(await screen.findByRole("button", { name: "Try again" }));
 		await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalledTimes(2));
-		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "seen" });
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "seen", newMoveId: expect.any(String) });
 	});
 
 	it("stays closable while it reads the changed files again, and reads them again when that fails", async () => {

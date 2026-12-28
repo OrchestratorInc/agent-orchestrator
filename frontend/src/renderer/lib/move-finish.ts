@@ -61,6 +61,7 @@ export type CancelledMove = (
 			cloudSessionId: string;
 			/** Cloud was asked for the session, which stops its agent there. */
 			exportAsked: boolean;
+			/** The move Cloud cancels: another computer may move the session by then. */
 			exportMoveId?: string;
 			/** The project the move cloned, which stays. */
 			cloned?: { project: string; path: string };
@@ -303,13 +304,12 @@ async function sessionMade(cloud: NonNullable<CancelDeps["cloud"]>, { orgId, req
 }
 
 async function putBackInCloud(move: CancelledMove & { kind: "cancel-here" }, { cloud, accountId }: CancelDeps): Promise<CancelOutcome> {
-	if (!move.exportAsked) return { agentStopped: false };
+	if (!move.exportAsked || !move.exportMoveId) return { agentStopped: false };
 	if (move.accountId && move.accountId !== accountId) return "other-account";
 	if (!cloud) return "retry";
 	try {
-		const { agentStopped, branchMayBePushed } = await cloud.cancelSessionMove(move.orgId, move.cloudSessionId, {
+		const { agentStopped, branchMayBePushed } = await cloud.cancelSessionMove(move.orgId, move.cloudSessionId, move.exportMoveId, {
 			signal: AbortSignal.timeout(AGENT_START_MS),
-			...(move.exportMoveId ? { moveId: move.exportMoveId } : {}),
 		});
 		return { agentStopped, mayBePushed: branchMayBePushed };
 	} catch (error) {
@@ -552,6 +552,8 @@ export interface UnsettledMoveHere {
 	projectId?: string;
 	/** An export Orchestrator Cloud is still running for this move (a 202), which Try again waits on. */
 	exportMoveId?: string;
+	/** The id Cloud was last asked to export under, which it may hold the session for. */
+	newExportId?: string;
 	/** An import of this move got no clear answer: Cloud's agent stays stopped until it is reconciled. */
 	importUnsettled?: boolean;
 }

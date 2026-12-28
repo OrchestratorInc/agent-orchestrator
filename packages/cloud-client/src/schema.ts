@@ -17333,6 +17333,8 @@ export interface operations {
             query?: {
                 /** @description An export already started (from a 202): wait on it and answer with its result instead of starting another. */
                 moveId?: string;
+                /** @description The id for the export this call starts, chosen by the caller, so that it can cancel the move (move/cancel) before this answers. Repeated while that export holds the session, the call answers with it; once cancelled under this id, with 409 MOVE_CANCELLED. While another move holds the session, or when this id's export ended, the answer has another moveId. Ignored with a moveId, and by a control plane from before session.moveCancel. */
+                newMoveId?: string;
                 /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
                 copyArtifacts?: boolean;
                 /** @description true when the caller carries every repository of the session (SessionMoveExport.manifest.repositories). Without it a session of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them never moves only one. A session of one repository answers the same either way. Send it only when /me offering.features lists session.repositories. */
@@ -17473,9 +17475,9 @@ export interface operations {
     };
     cancelSessionMove: {
         parameters: {
-            query?: {
-                /** @description Cancels only this move/export. Without it, the session's latest. */
-                moveId?: string;
+            query: {
+                /** @description The move to cancel: its export's moveId, or the newMoveId the export was asked for with. One that has not started yet never starts. Another move that holds the session is left alone. */
+                moveId: string;
             };
             header?: never;
             path: {

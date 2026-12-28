@@ -473,11 +473,13 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	const storedHere = useRef(wasCancelled(keptHere?.moveId) ? undefined : keptHere).current;
 	const cancelPending = useUnfinishedMoveStore((state) => state.moves.some((move) => move.kind === "cancel-here" && unsettledMoveHereKey(move.orgId, move.cloudSessionId) === hereKey));
 	/** What a cancel says of the move: Cloud was asked for the session, under which id, and that a turn was running. */
-	const facts = useRef<{ exportAsked: boolean; exportMoveId?: string; turn?: boolean }>({ exportAsked: storedHere !== undefined, exportMoveId: storedHere?.exportMoveId }).current;
+	const facts = useRef<{ exportAsked: boolean; exportMoveId?: string; turn?: boolean }>({ exportAsked: storedHere !== undefined, exportMoveId: storedHere?.exportMoveId ?? storedHere?.newExportId }).current;
 	// An import that may have started a session here; an export alone only lends its id.
 	const savedHere = storedHere?.projectId ? storedHere : undefined;
 	// An export Orchestrator Cloud is still running for this move: Try again waits on it.
 	const exportMove = useRef<string | undefined>(storedHere?.exportMoveId);
+	// Kept while Cloud may hold the session for it, so that Try again asks for the same export.
+	const newExport = useRef<string | undefined>(storedHere?.newExportId);
 	// An import of this move got no clear answer: a session may run here, so
 	// every later attempt keeps Cloud's agent stopped until it is reconciled.
 	// A saved project means an import was sent (onImport saves it just before
@@ -578,7 +580,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	const looseFiles = preview.data?.looseFiles;
 	const transcript = ["claude-code", "codex", "opencode", "cursor"].includes(session.provider) ? preview.data?.transcript : undefined;
 	// Cloud has a part in it once it was asked for the session.
-	const canCancel = confirmed.current?.cancellable === true && (!facts.exportAsked || offering.features.includes(CLOUD_MOVE_CANCEL_FEATURE));
+	const canCancel = confirmed.current?.cancellable === true && (!facts.exportAsked || (facts.exportMoveId !== undefined && offering.features.includes(CLOUD_MOVE_CANCEL_FEATURE)));
 
 	const refresh = () => {
 		void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(LOCAL_HOST) });
@@ -644,15 +646,21 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 		setExportRunning(false);
 		// Keeps what a relaunch needs to finish this move: its id, a running
 		// export and the project an import ran in.
-		const keep = (change: { projectId?: string; exportMoveId?: string; importUnsettled?: boolean }) => {
+		const keep = (change: { projectId?: string; exportMoveId?: string; newExportId?: string; importUnsettled?: boolean }) => {
 			const next = { ...useUnsettledMoveHereStore.getState().moves[hereKey], moveId, ...change };
-			useUnsettledMoveHereStore.getState().set(hereKey, next.projectId || next.exportMoveId ? next : undefined);
+			useUnsettledMoveHereStore.getState().set(hereKey, next.projectId || next.exportMoveId || next.newExportId ? next : undefined);
 		};
+		// A build that named no export may have left one holding the session: only its answer says which.
+		if (!exportMove.current && !(facts.exportAsked && facts.exportMoveId === undefined)) {
+			newExport.current ??= crypto.randomUUID();
+			facts.exportMoveId = newExport.current;
+		}
 		try {
 			const moved = await run((signal) => moveSessionHere(
 				{
 					...agreed.input,
 					...(exportMove.current ? { exportMoveId: exportMove.current } : {}),
+					...(newExport.current ? { newExportId: newExport.current } : {}),
 					...(importUnsettled.current ? { importUnsettled: true } : {}),
 				},
 				{
@@ -661,6 +669,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 					signal,
 					onStep: (next) => {
 						facts.exportAsked ||= next !== "clone";
+						if (next === "stop") keep({ newExportId: newExport.current });
 						setSteps((current) => stepsReaching(current, next));
 						setStep(next);
 					},
@@ -684,7 +693,9 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 						if (!id) setExportRunning(false);
 					},
 					onExported: (id) => {
+						newExport.current = id;
 						facts.exportMoveId = id;
+						keep({ newExportId: id });
 					},
 					onExportRunning: () => setExportRunning(true),
 				},
@@ -714,7 +725,10 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			// Kept only while the import here may have started a session, or
 			// Orchestrator Cloud may still be running the export.
 			const unsettled = failure instanceof MoveError && (failure.step === "import" || failure.step === "export") && failure.followUp !== undefined;
-			if (!unsettled) useUnsettledMoveHereStore.getState().set(hereKey, undefined);
+			if (!unsettled) {
+				useUnsettledMoveHereStore.getState().set(hereKey, undefined);
+				if (!(failure instanceof MoveError && failure.step === "import" && !failure.rolledBack)) newExport.current = undefined;
+			}
 			setExportRunning(false);
 			if (failure instanceof MoveError && failure.code === MOVE_LOOSE_FILES) {
 				readPreviewAgain();

@@ -787,6 +787,8 @@ export async function moveSessionHere(
 		cloudKeepsArtifacts: boolean;
 		/** An export Cloud is still running for this move (a 202): Try again waits on it. */
 		exportMoveId?: string;
+		/** The id for the export this starts, which a cancel names before Cloud answers. */
+		newExportId?: string;
 		/** The session's branch, as Cloud's preview named it, for what a failed export may have pushed. */
 		branch?: string;
 		/**
@@ -840,7 +842,8 @@ export async function moveSessionHere(
 	const several = input.repositories ? { repositories: true } : {};
 	let exported: CloudCpMoveExportResponse;
 	try {
-		const exporting = deps.cloud.exportSessionMove(orgId, cloudSessionId, exportMoveId || input.repositories || input.looseFilesId ? { ...(exportMoveId ? { moveId: exportMoveId } : {}), ...several, ...(input.looseFilesId ? { looseFilesId: input.looseFilesId } : {}) } : undefined);
+		const named = exportMoveId ? { moveId: exportMoveId } : input.newExportId ? { newMoveId: input.newExportId } : undefined;
+		const exporting = deps.cloud.exportSessionMove(orgId, cloudSessionId, named || input.repositories || input.looseFilesId ? { ...named, ...several, ...(input.looseFilesId ? { looseFilesId: input.looseFilesId } : {}) } : undefined);
 		let answer = await unlessCancelled(signal, moveCancelled("export"), exporting, CANCEL_GRACE_MS);
 		while (exportRunning(answer)) {
 			exportMoveId = answer.moveId;

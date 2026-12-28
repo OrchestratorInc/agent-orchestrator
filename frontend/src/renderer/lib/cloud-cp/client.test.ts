@@ -976,13 +976,13 @@ describe("move export", () => {
 		expect(fetchImpl.mock.calls[2]?.[0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/export?moveId=exp-1&copyArtifacts=true");
 	});
 
-	it("cancels the latest move, or only the one it is given", async () => {
+	it("asks for an export under an id of its own, and cancels the move that id names", async () => {
 		const fetchImpl = vi.fn().mockImplementation(async () => json({ branchMayBePushed: true, agentStopped: false }, 200));
 		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
-		expect(await client.cancelSessionMove("org", "s")).toEqual({ branchMayBePushed: true, agentStopped: false });
-		await client.cancelSessionMove("org", "s", { moveId: "exp-1" });
-		const url = "https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move/cancel";
-		expect((fetchImpl.mock.calls as Array<[string, RequestInit]>).map(([to, init]) => [init.method, to])).toEqual([["POST", url], ["POST", `${url}?moveId=exp-1`]]);
+		await client.exportSessionMove("org", "s", { newMoveId: "exp-1" });
+		expect(await client.cancelSessionMove("org", "s", "exp-1")).toEqual({ branchMayBePushed: true, agentStopped: false });
+		const url = "https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/move";
+		expect((fetchImpl.mock.calls as Array<[string, RequestInit]>).map(([to, init]) => [init.method, to])).toEqual([["POST", `${url}/export?newMoveId=exp-1&copyArtifacts=true`], ["POST", `${url}/cancel?moveId=exp-1`]]);
 	});
 
 	it("keeps a timed-out export's details", async () => {

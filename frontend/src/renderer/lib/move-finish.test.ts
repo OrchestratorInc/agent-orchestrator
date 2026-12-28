@@ -193,7 +193,7 @@ describe("finishCancel", () => {
 		const side = sides();
 		expect(await finishCancel(toHere, side.deps)).toEqual({ agentStopped: false, mayBePushed: true });
 		expect(side.asked).toEqual(["cancel", "cancelSessionMove"]);
-		expect(side.cloud.cancelSessionMove.mock.calls[0]).toMatchObject(["org-1", "cloud-9", { moveId: "exp-1" }]);
+		expect(side.cloud.cancelSessionMove.mock.calls[0].slice(0, 3)).toEqual(["org-1", "cloud-9", "exp-1"]);
 		const untouched = sides();
 		expect(await finishCancel({ ...toHere, exportAsked: false }, untouched.deps)).toEqual({ agentStopped: false });
 		expect(untouched.asked).toEqual(["cancel"]);
@@ -326,7 +326,7 @@ describe("useFinishUnfinishedMoves", () => {
 	});
 
 	describe("a cancelled move an app that closed left behind", () => {
-		const cancelled: CancelledMove = { kind: "cancel-here", cloudSessionId: "cloud-9", moveId: "m-2", orgId: "org-1", accountId: "user-a", title: "Fix login", branch: "feat/x", exportAsked: true };
+		const cancelled: CancelledMove = { kind: "cancel-here", cloudSessionId: "cloud-9", moveId: "m-2", orgId: "org-1", accountId: "user-a", title: "Fix login", branch: "feat/x", exportAsked: true, exportMoveId: "exp-2" };
 		const cancelSessionMove = vi.fn();
 		beforeEach(() => {
 			cancelReply.current = {};
