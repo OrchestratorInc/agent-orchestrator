@@ -9,15 +9,53 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/githubci/githubcitest"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
 func TestWatchedPRCurrentChecks(t *testing.T) {
+	for _, test := range githubcitest.Cases() {
+		t.Run(test.Name, func(t *testing.T) {
+			pr := map[string]any{"commits": map[string]any{"nodes": []any{map[string]any{
+				"commit": map[string]any{"statusCheckRollup": test.Rollup},
+			}}}}
+			if got := ciSummaryFromGraphQL(pr); got != test.Board {
+				t.Fatalf("board = %q, want %q", got, test.Board)
+			}
+			want := map[contract.CIState]string{
+				contract.CIPassing: ports.WatchedCIPassed, contract.CIFailing: ports.WatchedCIFailed,
+				contract.CIPending: ports.WatchedCIPending,
+			}[test.Finished]
+			if got := watchedPR(pr).CI; got != want {
+				t.Fatalf("finished = %q, want %q", got, want)
+			}
+		})
+	}
+
 	checks := []any{actionsCheckRun("Go", "lint", "FAILURE", 1), actionsCheckRun("Go", "lint", "SUCCESS", 2)}
 	rollup := map[string]any{"state": "FAILURE", "contexts": map[string]any{"nodes": checks}}
 	commit := map[string]any{"commit": map[string]any{"statusCheckRollup": rollup}}
 	pr := map[string]any{"commits": map[string]any{"nodes": []any{commit}}}
 	if got := watchedPR(pr).CI; got != ports.WatchedCIPassed {
 		t.Fatal(got)
+	}
+	oldBuild := actionsCheckRun("Go", "build", "", 1)
+	oldBuild["status"] = "IN_PROGRESS"
+	build := actionsCheckRun("Go", "build", "", 2)
+	rollup["contexts"] = map[string]any{"nodes": []any{actionsCheckRun("Go", "lint", "FAILURE", 2), oldBuild, build}}
+	for _, status := range []string{"QUEUED", "IN_PROGRESS"} {
+		build["status"] = status
+		if got := watchedPR(pr).CI; got != ports.WatchedCIPending {
+			t.Fatalf("watch with failed lint and %s build = %q, want pending", status, got)
+		}
+		if got := ciSummaryFromGraphQL(pr); got != domain.CIFailing {
+			t.Fatalf("board with failed lint and %s build = %q, want failing", status, got)
+		}
+	}
+	build["status"], build["conclusion"] = "COMPLETED", "SUCCESS"
+	if got := watchedPR(pr).CI; got != ports.WatchedCIFailed {
+		t.Fatalf("watch after current build finished = %q, want failed", got)
 	}
 	failedRun := func(checks ...any) string {
 		rollup["contexts"] = map[string]any{"nodes": checks}
@@ -121,5 +159,32 @@ func TestFetchWatchedPRsReadsChecksPastTheFirstPage(t *testing.T) {
 				t.Fatalf("spend saw %d responses, want every one of %d", len(spent), answered)
 			}
 		})
+	}
+}
+
+func TestWatchedPRReadsWhatStillNeedsAPerson(t *testing.T) {
+	pr := map[string]any{"headRefOid": "new", "reviewDecision": "CHANGES_REQUESTED", "latestOpinionatedReviews": map[string]any{"nodes": []any{
+		map[string]any{"state": "CHANGES_REQUESTED", "commit": map[string]any{"oid": "old"}, "author": map[string]any{"login": "ann"}},
+	}}}
+	if needs := watchedPR(pr).Needs; !needs.Rereview || !needs.CommentsUnread {
+		t.Fatalf("needs = %+v, want another review and unread comments", needs)
+	}
+	pr["latestOpinionatedReviews"].(map[string]any)["pageInfo"] = map[string]any{"hasNextPage": true}
+	if watchedPR(pr).Needs.Rereview {
+		t.Fatal("ready for another review although some reviews were not read")
+	}
+	if needs := watchedPR(map[string]any{"mergeable": "MERGEABLE", "mergeStateStatus": "BEHIND"}).Needs; needs.Merge != prwatch.MergeBehind {
+		t.Fatalf("merge = %q, want behind", needs.Merge)
+	}
+	human := map[string]any{"login": "ann", "__typename": "User"}
+	bot := map[string]any{"login": "lint", "__typename": "Bot"}
+	thread := func(resolved bool, line any, author map[string]any) any {
+		return map[string]any{"isResolved": resolved, "path": "a.go", "line": line, "comments": map[string]any{"nodes": []any{map[string]any{"author": author}}}}
+	}
+	got := watchedThreads(map[string]any{"totalCount": float64(5), "nodes": []any{
+		thread(false, float64(3), human), thread(false, nil, human), thread(false, float64(3), bot), thread(false, nil, bot), thread(true, float64(3), human),
+	}})
+	if got.Actionable != 3 {
+		t.Fatalf("actionable = %d, want 3", got.Actionable)
 	}
 }

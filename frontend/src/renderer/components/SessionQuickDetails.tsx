@@ -30,7 +30,7 @@ import {
 	Settings2,
 } from "@/components/app-icons";
 import { useOrchestratorV2Cached } from "../hooks/useOrchestratorMode";
-import { useCloudCp } from "../hooks/useCloudCp";
+import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
@@ -40,15 +40,16 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
+import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
+import { useCloudPRAccess } from "../hooks/useCloudPRDetails";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
 import { labelForHost } from "../lib/host-clients";
 import { useShellMaybe } from "../lib/shell-context";
-import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { moveKey, useMoveStore } from "../lib/move-runner";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -59,7 +60,6 @@ import {
 	isOrchestratorSession,
 	sessionDeliverables,
 	sessionIsActive,
-	sessionWorkspaceReady,
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
 	type PRState,
@@ -164,32 +164,14 @@ function uncommittedWorkspaceFiles(data: WorkspaceFilesResponse) {
  * The Changes row's totals. The workspace compares the branch with where it
  * left its base, which still counts work that has merged since. So once every
  * PR of the session is merged or closed (`shipped`), only what is not
- * committed yet counts; a Cloud session has no such split and keeps its totals.
+ * committed yet counts.
  */
 function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, shipped: boolean, hostId?: string) {
-	const localEnabled = !orchestrator && !session.cloud && !session.needsResume && sessionWorkspaceReady(session);
-	const localQuery = useQuery({
-		...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId),
-		enabled: localEnabled,
-		refetchInterval: false,
+	const filesReady = useSessionFilesReady(session);
+	const { data } = useQuery({
+		...sessionWorkspaceFilesQueryOptions(session.id, undefined, sessionHostId(session, hostId)),
+		enabled: !orchestrator && filesReady,
 	});
-	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp(Boolean(session.cloud));
-	const cloudOrgId = session.cloud?.orgId;
-	const cloudQuery = useQuery({
-		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session.id, "summary"],
-		enabled: !orchestrator && cloudReady && Boolean(session.cloud) && Boolean(cloudOrgId) && session.runtimeConnected === true,
-		refetchInterval: 5_000,
-		queryFn: () => cloudClient.getWorkspaceReview(cloudOrgId!, session.id),
-	});
-
-	if (session.cloud) {
-		const summary = cloudQuery.data?.summary;
-		return summary
-			? { files: summary.files, additions: summary.additions, deletions: summary.deletions, loaded: true }
-			: { files: 0, additions: 0, deletions: 0, loaded: false };
-	}
-
-	const data: WorkspaceFilesResponse | undefined = localQuery.data;
 	if (!data) {
 		// The session's own list is the whole branch too, so it says nothing here.
 		const fallback = shipped ? [] : (session.changedFiles ?? []);
@@ -279,6 +261,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		session.cloud ? session.autoInjectCI === true : false,
 		hostId,
 	);
+	const prWrites = useCloudPRAccess(session).writes;
 	const prSummary = (pr: PullRequestFacts) => {
 		const summaries = scmSummary.data?.prs;
 		if (!summaries || summaries.length === 0) return undefined;
@@ -549,7 +532,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{/* Where it runs, and the moves to the other places */}
 			{!orchestrator ? <QuickMoveMenu session={!hostId || hostId === LOCAL_HOST || session.hostId === hostId ? session : { ...session, hostId }} /> : null}
 
-			{summaryGone ? <QuickAccountRow hostId={hostId} session={session} /> : null}
+			{summaryGone || botSessions ? <QuickAccountRow hostId={hostId} session={session} /> : null}
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
@@ -598,9 +581,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							};
 							const links = prLinkEntries(pr.url, summary);
 							const copies = prCopyEntries(pr.url, summary);
-							// A Cloud PR merges through the control plane, from its card on the provider.
-							return summary && !session.cloud
-								? <QuickPRRow copies={copies} facts={pr} hostId={hostId} key={pr.url || pr.number} links={links} pr={summary} row={row} sessionId={session.id} />
+							return summary && prWrites
+								? <QuickPRRow cloud={session.cloud} copies={copies} facts={pr} hostId={hostId} key={pr.url || pr.number} links={links} pr={summary} row={row} sessionId={session.id} />
 								: <QuickRow {...row} key={pr.url || pr.number} menuEntries={[...links, { kind: "separator", id: "pr-copy-sep" }, ...copies]} />;
 						})}
 						{limitedPrs.hiddenCount > 0 ? (
@@ -720,6 +702,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								muted={routine.paused}
 								onClick={() => jumpTo("summary")}
 								testId="quick-details-bot-routine"
+								title={`${routine.name} · ${routine.scheduleText}`}
+								truncateMeta
 							/>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
@@ -1133,7 +1117,8 @@ function QuickChecksRing({ fraction }: { fraction: number }) {
  * Close sits at the end and confirms too. A queued PR is on its way and a
  * stacked layer merges with its stack from the PR tab, so neither shows Merge.
  */
-function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
+function QuickPRRow({ cloud, copies, facts, hostId, links, pr, row, sessionId }: {
+	cloud?: WorkspaceSession["cloud"];
 	copies: MenuEntry[];
 	facts: PullRequestFacts;
 	hostId?: string;
@@ -1146,17 +1131,17 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [confirm, setConfirm] = useState<{ kind: "admin"; expectedHeadSha: string } | { kind: "close" } | null>(null);
 	const closeConfirm = () => setConfirm(null);
-	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm);
-	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm);
+	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm, cloud);
+	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm, cloud);
 	const busy = merge.isPending || change.isPending;
 	const toastError = (title: string) => (error: unknown) => showGlobalToast(title, error instanceof Error ? error.message : undefined, "error");
-	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr);
+	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr) && (!cloud || prMergeRoute(pr) === "ao");
 	// Read only for a PR the row could merge.
 	const canMerge = mergeable && prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
 	const blockReason = mergeable && !canMerge ? prSummaryBlockReason(pr) : undefined;
 	// Asked only for a blocked GitHub PR, when the row shows, so the menu opens on its final rows.
 	// Bypassing skips checks and reviews, not conflicts, so a conflicting PR never offers it.
-	const { canBypass, loading } = usePRMergeAccess(pr, hostId, mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
+	const { canBypass, loading } = usePRMergeAccess(pr, hostId, !cloud && mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
 	const stateChange = (action: "ready" | "reopen") => () => change.mutate(action, { onError: toastError(t(`pr.state.failed.${action}`, { number: pr.number })) });
 	const actions: MenuEntry[] = [];
 	// Each merge reads the method last picked for the repository in the PR tab
@@ -1222,6 +1207,8 @@ type QuickRowProps = {
 	labelDetail?: string;
 	/** The label alone on one line; the meta, and `metaEnd` at its far end, on a second line under it. */
 	stacked?: boolean;
+	/** A long meta ends in an ellipsis instead of squeezing the label out. */
+	truncateMeta?: boolean;
 	metaEnd?: ReactNode;
 	count?: number;
 	meta?: ReactNode;
@@ -1254,6 +1241,7 @@ function QuickRow({
 	testId,
 	title,
 	stacked = false,
+	truncateMeta = false,
 	metaEnd,
 	menuEntries,
 	menuLoading = false,
@@ -1309,15 +1297,15 @@ function QuickRow({
 					</span>
 				</span>
 			) : (
-				<span className="flex min-w-0 items-center gap-2">
+				<span className={cn("flex min-w-0 items-center gap-2", truncateMeta && "max-w-3/5 shrink-0")}>
 					{icon}
 					<span className="truncate">{label}</span>
 					{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
 				</span>
 			)}
-			{stacked ? null : <span className="flex shrink-0 items-center gap-1.5">
+			{stacked ? null : <span className={cn("flex items-center gap-1.5", truncateMeta ? "min-w-0" : "shrink-0")}>
 				{badge ? <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" /> : null}
-				{meta ? <span className={cn("text-xs", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
+				{meta ? <span className={cn("text-xs", truncateMeta && "truncate", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
 				{count !== undefined && count > 0 ? (
 					<span className="font-mono text-xs tabular-nums text-passive group-hover:text-muted-foreground">{count}</span>
 				) : null}

@@ -21,6 +21,7 @@ import { useAgentAuthPlans, useStartAgentAuth } from "../../hooks/useAgentAuth";
 import { useDocumentFlag } from "../../hooks/useElementFlag";
 import {
 	type AgentReadiness,
+	type AgentReadinessPurpose,
 	agentReadinessQueryKey,
 	cacheAgentReadiness,
 	ensureAgentReadiness,
@@ -65,6 +66,7 @@ import {
 } from "../../lib/onboarding-telemetry";
 import type { OnboardingMissing, OnboardingRunKind } from "../../lib/onboarding-telemetry-schema";
 import { usesPreviewWorkspaceData } from "../../lib/preview-mode";
+import { skipIntroScreens } from "../../lib/skip-intro-screens";
 import { useShell } from "../../lib/shell-context";
 import { cn } from "../../lib/utils";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
@@ -190,7 +192,7 @@ export function FirstRunOnboarding({ shellReady = true }: {
 	// frame, before the daemon or the project list can answer.
 	const [launchOpened] = useState(() => useUiStore.getState().firstRunLaunch);
 	const endFirstRunLaunch = useUiStore((state) => state.endFirstRunLaunch);
-	const [status, setStatus] = useState<"loading" | "pending" | "seen">(launchOpened ? "pending" : "loading");
+	const [status, setStatus] = useState<"loading" | "pending" | "seen">(launchOpened ? "pending" : skipIntroScreens ? "seen" : "loading");
 	const [open, setOpen] = useState(launchOpened);
 	// Whether the person has moved through the flow (or resumed it past its
 	// start on a later launch), reported by the flow itself.
@@ -217,7 +219,7 @@ export function FirstRunOnboarding({ shellReady = true }: {
 		!sharedWorkspaces.isLoading;
 
 	useEffect(() => {
-		if (launchOpened) return;
+		if (launchOpened || skipIntroScreens) return;
 		let mounted = true;
 		void aoBridge.appState.getFirstRunProjectPrompt()
 			.then((next) => { if (mounted) setStatus(next); })
@@ -423,7 +425,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	const cloud = useCloudSession();
 	const toolsGate = useSystemRequirementsGate();
 	const ghAuth = useGitHubAuthRequirement();
-	const agentReadiness = useAgentReadinessQuery();
+	const agentReadiness = useAgentReadinessQuery(true, undefined, { followFirstChecks: true });
 	const attentive = useWindowAttention();
 	useEnsureAgentReadiness({
 		agentIds: ["opencode-v2"],
@@ -1183,9 +1185,9 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	const [authError, setAuthError] = useState<string | null>(null);
 	const [checking, setChecking] = useState(false);
 
-	const refresh = useCallback(async (agentIds: string[] = []) => {
+	const refresh = useCallback(async (agentIds: string[] = [], purpose: AgentReadinessPurpose = "display") => {
 		try {
-			cacheAgentReadiness(queryClient, await ensureAgentReadiness(agentIds, "display"));
+			cacheAgentReadiness(queryClient, await ensureAgentReadiness(agentIds, purpose));
 		} catch {
 			await readiness.refetch();
 		}
@@ -1375,8 +1377,11 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 				.filter(({ agent, state }) => !awaitingSignIn.length || state === "signin" ||
 					(agent.id === "opencode-v2" && agent.installation.state === "installed"))
 				.map(({ agent }) => agent.id);
+			const stillChecking = rows.filter((row) => row.state === "checking").map((row) => row.agent.id);
 			await Promise.all([
 				verifyAgentSignIn(queryClient, awaitingSignIn, () => refresh(refreshIds)),
+				// Display checks wait out the daemon's retry delay; launch checks run now.
+				stillChecking.length ? refresh(stillChecking, "launch") : undefined,
 				queryClient.invalidateQueries({ queryKey: systemRequirementsQueryKey }),
 				ghAuth.refetch(),
 			]);

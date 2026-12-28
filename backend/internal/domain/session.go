@@ -341,7 +341,8 @@ type CloudOrigin struct {
 	SessionID   string `json:"sessionId"`
 	Name        string `json:"name"`
 	ProjectName string `json:"projectName"`
-	Walled      bool   `json:"walled"`
+	// Walled means the owner had to allow the Cloud session first. AO Cloud reads it.
+	Walled bool `json:"walled"`
 }
 
 // SessionMetadata is the typed, off-status metadata for a session: operational
@@ -503,12 +504,14 @@ type SessionRecord struct {
 	IdentityRevisionTold int64 `json:"-"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
-	ClientRequestID        string       `json:"-"`
-	ClientRequestHash      string       `json:"-"`
-	ClientRequestCommitted bool         `json:"-"`
-	IssueID                IssueID      `json:"issueId,omitempty"`
-	Kind                   SessionKind  `json:"kind"`
-	Harness                AgentHarness `json:"harness,omitempty"`
+	ClientRequestID        string `json:"-"`
+	ClientRequestHash      string `json:"-"`
+	ClientRequestCommitted bool   `json:"-"`
+	// FileIn is the folder a new session is filed in as its row is written, made then when it is new.
+	FileIn  *SessionFolder `json:"-"`
+	IssueID IssueID        `json:"issueId,omitempty"`
+	Kind    SessionKind    `json:"kind"`
+	Harness AgentHarness   `json:"harness,omitempty"`
 	// ReviewerHarness is this session's preferred reviewer. Empty delegates to
 	// the project configuration.
 	ReviewerHarness   ReviewerHarness `json:"reviewerHarness,omitempty" enum:"claude-code,codex,copilot,cursor,kilocode,opencode,opencode-v2,kiro,pi,agy,devin,droid,kimi,kimchi,muse,amp,aider,grok,crush,auggie,cline,autohand"`

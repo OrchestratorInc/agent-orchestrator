@@ -53,6 +53,7 @@ const SESSION_PROTOCOL_MIME_TYPE = "x-scheme-handler/ao";
 
 function ignoreFromVitePackage(file: string): boolean {
 	if (!file) return false;
+	if (file === "/.vite/build/wrapped-worker.js") return true;
 	// Release source maps are uploaded to Sentry, never shipped (vite.sentry.ts).
 	if (file.startsWith("/.vite")) return file.endsWith(".map");
 	return true;
@@ -473,6 +474,7 @@ const config: ForgeConfig = {
 		new VitePlugin({
 			build: [
 				{ entry: "src/main.ts", config: "vite.main.config.ts", target: "main" },
+				{ entry: "src/main/wrapped-worker.ts", config: "vite.main.config.ts", target: "main" },
 				{ entry: "src/preload.ts", config: "vite.preload.config.ts", target: "preload" },
 				{ entry: "src/annotate-preload.ts", config: "vite.preload.config.ts", target: "preload" },
 				{ entry: "src/privacy-guide-preload.ts", config: "vite.preload.config.ts", target: "preload" },

@@ -23,6 +23,7 @@ import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { EASE_OUT, MOTION_S } from "../lib/motion";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import { useShellMaybe } from "../lib/shell-context";
 import { captureRendererEvent } from "../lib/telemetry";
 import { cn } from "../lib/utils";
@@ -474,6 +475,8 @@ function ArchiveOnMergePreview() {
 	);
 }
 
+const noticeOff = usesPreviewWorkspaceData || skipIntroScreens;
+
 export function ArchiveOnMergeNotice() {
 	const { t } = useTranslation();
 	const shell = useShellMaybe();
@@ -486,11 +489,11 @@ export function ArchiveOnMergeNotice() {
 	const { settings } = useSettings();
 
 	const [firstRunPrompt, setFirstRunPrompt] = useState<"loading" | "pending" | "seen">(() =>
-		seen || usesPreviewWorkspaceData ? "seen" : "loading",
+		seen || noticeOff ? "seen" : "loading",
 	);
 
 	useEffect(() => {
-		if (seen || usesPreviewWorkspaceData) return;
+		if (seen || noticeOff) return;
 		let mounted = true;
 		void aoBridge.appState.getFirstRunProjectPrompt()
 			.then((status) => {
@@ -510,7 +513,7 @@ export function ArchiveOnMergeNotice() {
 
 	// Brand-new installs start with archive-on-merge by default and never saw the old toggle.
 	useEffect(() => {
-		if (seen || usesPreviewWorkspaceData || !daemonReady || !isNewInstall) return;
+		if (seen || noticeOff || !daemonReady || !isNewInstall) return;
 		markSeen();
 	}, [daemonReady, isNewInstall, markSeen, seen]);
 
@@ -519,7 +522,7 @@ export function ArchiveOnMergeNotice() {
 		firstRunOnboardingOpen ||
 		(firstRunPrompt === "pending" && (!workspaceQuery.isSuccess || projectCount === 0));
 
-	const open = !seen && !usesPreviewWorkspaceData && daemonReady && !waitingForBlockingFlow;
+	const open = !seen && !noticeOff && daemonReady && !waitingForBlockingFlow;
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 
 	useLayoutEffect(() => {

@@ -18,6 +18,7 @@ ao remote off
 ao remote pair
 ao remote devices
 ao remote devices revoke <ID> | --all
+ao remote view-only on|off
 ```
 
 ## Commands
@@ -35,6 +36,7 @@ ao remote devices revoke <ID> | --all
 | `remote pair` | Print the address and a one-time pairing code. One device can use the code, within 10 minutes; it gets its own token. |
 | `remote devices` | List what can reach this machine: devices with their own token, phones still on the pairing password, and the linked account's devices as one shared row. |
 | `remote devices revoke` | Revoke one device by its ID, or with `--all` every device and the pairing password. After `--all`, a signed-in machine is added back to the account. |
+| `remote view-only` | `on` lets the user's devices and the account's other machines see this machine's projects, sessions and terminals but not send, start, stop, type or change anything. Orchestrator Cloud agents also cannot start or message sessions here. `off` gives them full access again. Changing it is allowed only on this machine. |
 
 Releases before these commands name them `ao remote-host status`, `enable`,
 `disable`, `link`, `pair` and `devices`, and have no `ao login` or `ao hosts`.

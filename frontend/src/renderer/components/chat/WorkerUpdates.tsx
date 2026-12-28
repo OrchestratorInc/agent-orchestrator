@@ -10,8 +10,9 @@
  */
 
 import { Bot, CalendarClock, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, GitPullRequest, Layers, Tag, Terminal } from "@/components/app-icons";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import type { Options } from "react-markdown";
@@ -19,8 +20,12 @@ import { prQuickStatus } from "../../lib/pr-display";
 import { getSessionRowMarker, sessionNeedsInput } from "../../lib/session-presentation";
 import { isSessionLink, remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
-import { isSteer, type BatchedDelivery, type ConversationItem, type ConversationMessage } from "../../types/conversation";
+import { isSteer, type BatchedDelivery, type ConversationItem, type ConversationMessage, type SenderHost } from "../../types/conversation";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
+import { useChatAttachmentSource } from "./chat-image-source";
+import { stagedAttachmentParts } from "./messageAttachments";
+import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
+import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatLinkHost, ChatMarkdown, ChatSessionLinkOpener, SessionLabelLink, useChatLinkWorkspaces, UserMarkdown } from "./ChatMarkdown";
 import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, USER_BODY_CLASS, withoutBotContext } from "./ChatTimelineItems";
@@ -31,7 +36,9 @@ import { markdownPreviewLines } from "./AsideMarker";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import { BotMascot } from "../bots/BotMascot";
 import { projectBotTarget, useProjectOrchestratorBot } from "../projectbots/ProjectBotsSidebar";
-import { useCachedRemoteSession } from "../../hooks/useWorkspaceQuery";
+import { prefetchRemoteHostLists, useLocalSession, useRemoteHostSession, type SenderSource } from "../../hooks/useWorkspaceQuery";
+import { useMachineId } from "../../hooks/useHostMove";
+import { LOCAL_HOST } from "../../lib/hosts";
 import { sessionNavigateTarget } from "../../lib/navigate-to-session";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { AgentAvatar } from "../AgentAvatar";
@@ -49,7 +56,38 @@ export interface WorkerUpdate {
 	sessionId?: string;
 	projectId?: string;
 	body: string;
+	paths?: string[];
+	names?: Record<string, string>;
+	cloudAttachments?: ConversationMessage["cloudAttachments"];
 	createdAt: string;
+}
+
+function agentParts(text: string, cloudAttachments?: ConversationMessage["cloudAttachments"]) {
+	const { body, attachments, names } = stagedAttachmentParts(text);
+	return { body, paths: attachments.length ? attachments : undefined, names, cloudAttachments };
+}
+
+function AgentFiles({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
+	const { t } = useTranslation();
+	const source = useChatAttachmentSource();
+	if (!files.paths?.length && !files.cloudAttachments?.length) return null;
+	return (
+		<AttachmentStrip className="my-1">
+			{source && files.paths ? (
+				<StagedAttachmentItems paths={files.paths} names={files.names} sessionId={source.sessionId} apiBaseUrl={source.baseUrl ?? null} ariaLabel={t("chat.attachment.list")} className="contents" />
+			) : null}
+			<CloudMessageAttachments attachments={files.cloudAttachments} className="contents" />
+		</AttachmentStrip>
+	);
+}
+
+function AgentBody({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
+	return (
+		<>
+			<AgentFiles files={files} />
+			<Folded watch={files.body}><AgentProse text={files.body} /></Folded>
+		</>
+	);
 }
 
 const REPORTS_HEADER = "Reports since your previous turn:";
@@ -130,7 +168,7 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			name: item.detail?.senderDisplayName?.trim() || sender,
 			sessionId: sender,
 			projectId: item.detail?.senderProjectId,
-			body: stripSteerSenderPrefix(item.detail?.text ?? item.summary, sender).trim(),
+			...agentParts(stripSteerSenderPrefix(item.detail?.text ?? item.summary, sender).trim(), item.detail?.cloudAttachments),
 			createdAt: item.createdAt,
 		}];
 	}
@@ -143,7 +181,7 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			name: item.senderDisplayName?.trim() || prefix?.[2]?.trim() || sender,
 			sessionId: sender,
 			projectId: item.senderProjectId,
-			body: stripSteerSenderPrefix(item.text, sender).trim(),
+			...agentParts(stripSteerSenderPrefix(item.text, sender).trim(), item.cloudAttachments),
 			createdAt: item.createdAt,
 		}];
 	}
@@ -164,9 +202,29 @@ export const relayedVia = cachedBy((item): { name: string; body: string; automat
 	const via = VIA_PREFIX.exec(text);
 	const name = stored?.trim() || via?.[1]?.trim();
 	const clientMessageId = item.kind === "message" ? item.clientMessageId : item.detail?.clientMessageId;
-	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: stored?.trim() ?? "", body: text, automation: true };
+	const label = item.kind === "message" ? item.senderLabel : item.detail?.senderLabel;
+	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: (stored ?? label)?.trim() ?? "", body: text, automation: true };
 	return name ? { name, body: via ? text.slice(via[0].length) : text } : null;
 });
+
+/** The machine, session and project a relayed message's sender named, when it ran on another machine. */
+export function senderHostOf(item: ConversationItem): SenderHost | undefined {
+	const host = item.kind === "message" ? item.senderHost : item.kind === "activity" ? item.detail?.senderHost : undefined;
+	return host?.hostId && host.sessionId ? host : undefined;
+}
+
+/** Reads the lists of every connected machine a chat's relayed senders ran on, so their cards draw resolved. */
+export function usePreloadSenderHosts(items: readonly ConversationItem[] | undefined): void {
+	const queryClient = useContext(QueryClientContext);
+	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
+	const hostIds = useMemo(() => [...new Set((items ?? []).flatMap((item) => senderHostOf(item)?.hostId ?? []))].join("\n"), [items]);
+	useEffect(() => {
+		if (!hostIds || !queryClient) return;
+		for (const hostId of hostIds.split("\n")) {
+			if (hosts.some((host) => host.hostId === hostId && host.status === "connected")) prefetchRemoteHostLists(queryClient, hostId);
+		}
+	}, [hostIds, hosts, queryClient]);
+}
 
 export function isTaskTitleUpdate(item: ConversationItem): boolean {
 	return item.kind === "message" && item.role === "user" && item.origin !== "human" && item.text.startsWith(TITLE_UPDATE);
@@ -416,6 +474,7 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, time
 	const name = <span className="block truncate">{update.name === update.sessionId ? session?.title || update.name : update.name}</span>;
 	const details = (
 		<>
+			<AgentFiles files={update} />
 			{artifacts.map((path) => (
 				<p key={path} className="ml-6 flex h-6 min-w-0 items-center gap-1.5 text-muted-foreground">
 					<ChatFileIcon path={path} className="shrink-0" />
@@ -818,17 +877,23 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 				: exactName
 					? AGENT_LABELS[exactName]
 					: via.name;
-		const images = item.kind === "activity" ? (item.detail?.content ?? []).filter((content) => content.type === "image") : [];
-		const body = <Folded watch={via.body}><AgentProse text={via.body} /></Folded>;
+		const files = agentParts(via.body, item.kind === "message" ? item.cloudAttachments : item.detail?.cloudAttachments);
+		const images = item.kind === "activity" && !files.paths ? (item.detail?.content ?? []).filter((content) => content.type === "image") : [];
+		const body = <AgentBody files={files} />;
 		const bubble = (
 			<SenderBubble avatar={<SenderAvatar provider={grokBot ? "grok" : harness} terminal={terminal} />} name={name} kind={grokBot ? t("chat.sender.externalBot") : undefined} createdAt={item.createdAt} queued={queued}>
 				{body}
 			</SenderBubble>
 		);
-		const remote = terminal || grokBot || harness ? null : REMOTE_SENDER.exec(via.name);
+		const senderHost = senderHostOf(item);
+		const remote = senderHost || terminal || grokBot || harness ? null : REMOTE_SENDER.exec(via.name);
 		return (
 			<>
-				{remote ? (
+				{senderHost ? (
+					<HostSender sender={senderHost} createdAt={item.createdAt} queued={queued} fallback={bubble}>
+						{body}
+					</HostSender>
+				) : remote ? (
 					<RemoteSender sessionId={remote[1]!} senderName={via.name} createdAt={item.createdAt} queued={queued} fallback={bubble}>
 						{body}
 					</RemoteSender>
@@ -844,21 +909,27 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 			</>
 		);
 	}
-	if (!update || !source) return <>{children}</>;
+	if (!update) return <>{children}</>;
+	if (!source) {
+		if (!update.paths?.length && !update.cloudAttachments?.length) return <>{children}</>;
+		return (
+			<SenderBubble avatar={<SenderAvatar />} name={update.name} href={sessionHref(update)} createdAt={update.createdAt} queued={queued}>
+				<AgentBody files={update} />
+			</SenderBubble>
+		);
+	}
 	const { session, workspace } = source;
 	const name = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title || update.name;
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });
 	const kind = senderKind(t, source, projectId);
 	const row = (
 		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={kind} createdAt={update.createdAt} queued={queued}>
-			<Folded watch={update.body}><AgentProse text={update.body} /></Folded>
+			<AgentBody files={update} />
 		</SenderBubble>
 	);
 	return session.kind === "orchestrator" && workspace.identity && href ? (
 		<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={update.createdAt} fallback={row}>
-			<Folded watch={update.body}>
-				<AgentProse text={update.body} />
-			</Folded>
+			<AgentBody files={update} />
 		</OrchestratorSender>
 	) : row;
 }
@@ -889,29 +960,43 @@ export function isOpeningBrief(message: ConversationMessage): boolean {
  * drawn as that agent's message, as {@link FromAgent} draws what it sends later:
  * its bot's mascot and name, or its avatar and name. Under it, the task's title
  * and the brief's first line, the whole brief one click away. A sender the
- * session list cannot find keeps `children`, the user's bubble.
+ * session list cannot find (still loading, or not this viewer's to open) draws
+ * as an unlinked orchestrator row, never as the person whose task it is.
  */
-export function OpeningBrief({ message, queued, status, open, onOpenChange, children }: {
+export function OpeningBrief({ message, queued, status, open, onOpenChange }: {
 	message: ConversationMessage;
 	queued?: boolean;
 	/** Where the brief's turn stands (a login refusal), under the card as under the bubble. */
 	status?: ReactNode;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	children: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const title = useContext(OpeningBriefTitle);
 	const projectId = useContext(ChatProject);
 	const source = useWorkerSource(message.senderSessionId?.trim(), message.senderProjectId);
-	if (!source) return <>{children}</>;
+	const files = agentParts(humanVisibleText(message.text), message.cloudAttachments);
+	const summary = (
+		<>
+			<AgentFiles files={files} />
+			<BriefSummary messageId={message.id} title={title} body={files.body} open={open} onOpenChange={onOpenChange} />
+		</>
+	);
+	if (!source) {
+		return (
+			<div className="min-w-0" data-chat-focus-id={message.id}>
+				<SenderBubble avatar={<SenderAvatar />} name={t("shell.orchestrator")} createdAt={message.createdAt} queued={queued}>
+					{summary}
+				</SenderBubble>
+				{status ? <div className="mt-1 flex items-center">{status}</div> : null}
+			</div>
+		);
+	}
 	const { session, workspace } = source;
 	const orchestrator = session.kind === "orchestrator";
 	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
 	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
 	const kind = senderKind(t, source, projectId);
-	const body = humanVisibleText(message.text);
-	const summary = <BriefSummary messageId={message.id} title={title} body={body} open={open} onOpenChange={onOpenChange} />;
 	const row = (
 		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={kind} createdAt={message.createdAt} queued={queued}>
 			{summary}
@@ -986,39 +1071,89 @@ function storedSenderName(name: string): string {
 }
 
 /**
- * A message a session on one of the saved machines sent here, drawn as that
- * session's own sender (its bot's mascot and name) and opening it on that
- * machine. One the machine's last list does not have keeps `fallback`.
+ * A message a session on another machine sent here, named by that machine's
+ * host id: drawn as that session's own sender (its bot's mascot and name, or
+ * its orchestrator's), under the machine's current name, and opening it there.
+ * A machine this desktop does not know keeps `fallback`.
+ */
+function HostSender({ sender, createdAt, queued, fallback, children }: { sender: SenderHost; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
+	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
+	const saved = hosts.find((host) => host.hostId === sender.hostId);
+	const thisComputer = useMachineId(!saved) === sender.hostId;
+	if (thisComputer) return <LocalHostSender sender={sender} createdAt={createdAt} queued={queued} fallback={fallback}>{children}</LocalHostSender>;
+	if (!saved) return <>{fallback}</>;
+	const unlisted = <UnlistedSender hostId={saved.hostId} hostLabel={saved.label} sender={sender} createdAt={createdAt} queued={queued}>{children}</UnlistedSender>;
+	return (
+		<RemoteHostSender hostId={saved.hostId} hostLabel={saved.label} connected={saved.status === "connected"} sessionId={sender.sessionId} createdAt={createdAt} queued={queued} fallback={unlisted}>
+			{children}
+		</RemoteHostSender>
+	);
+}
+
+function LocalHostSender({ sender, createdAt, queued, fallback, children }: { sender: SenderHost; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
+	const source = useLocalSession(sender.sessionId);
+	if (!source) return <>{fallback}</>;
+	return <RemoteSessionSender hostId={LOCAL_HOST} source={source} createdAt={createdAt} queued={queued}>{children}</RemoteSessionSender>;
+}
+
+/** A sender on a known machine whose lists do not have it (yet): its session id, under the machine's current name. */
+function UnlistedSender({ hostId, hostLabel, sender, createdAt, queued, children }: { hostId: string; hostLabel: string; sender: SenderHost; createdAt: string; queued?: boolean; children: ReactNode }) {
+	const { t } = useTranslation();
+	const navigate = useNavigate();
+	const { projectId, sessionId } = sender;
+	const open = useCallback(() => void navigate(sessionNavigateTarget(projectId, sessionId, hostId)), [hostId, navigate, projectId, sessionId]);
+	const bubble = (
+		<SenderBubble avatar={<SenderAvatar />} name={sessionId} href={sessionHref({ sessionId, projectId })} linkHostId={hostId} kind={t("shell.runsOnHost", { host: hostLabel })} createdAt={createdAt} queued={queued}>
+			{children}
+		</SenderBubble>
+	);
+	return projectId ? <ChatSessionLinkOpener projectId={projectId} sessionId={sessionId} open={open}>{bubble}</ChatSessionLinkOpener> : bubble;
+}
+
+/**
+ * A message a session on one of the saved machines sent here, matched by the
+ * machine name in its sender label (a message from before senders carried
+ * their machine's host id). One no saved machine matches keeps `fallback`.
  */
 function RemoteSender({ sessionId, senderName, createdAt, queued, fallback, children }: { sessionId: string; senderName: string; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
 	const hosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
 	const matches = hosts.filter((host) => storedSenderName(`${sessionId} on ${host.label}`) === senderName);
 	if (matches.length !== 1) return <>{fallback}</>;
-	return <RemoteHostSender hostId={matches[0]!.hostId} hostLabel={matches[0]!.label} sessionId={sessionId} createdAt={createdAt} queued={queued} fallback={fallback}>{children}</RemoteHostSender>;
+	const host = matches[0]!;
+	return <RemoteHostSender hostId={host.hostId} hostLabel={host.label} connected={host.status === "connected"} sessionId={sessionId} createdAt={createdAt} queued={queued} fallback={fallback}>{children}</RemoteHostSender>;
 }
 
-function RemoteHostSender({ hostId, hostLabel, sessionId, createdAt, queued, fallback, children }: { hostId: string; hostLabel: string; sessionId: string; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
-	const listed = useCachedRemoteSession(hostId, sessionId);
-	if (!listed) return <>{fallback}</>;
-	return <RemoteSessionSender hostId={hostId} hostLabel={hostLabel} workspace={listed.workspace} session={listed.session} createdAt={createdAt} queued={queued}>{children}</RemoteSessionSender>;
+function RemoteHostSender({ hostId, hostLabel, connected, sessionId, createdAt, queued, fallback, children }: { hostId: string; hostLabel: string; connected: boolean; sessionId: string; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
+	const source = useRemoteHostSession(hostId, sessionId, { fetch: connected });
+	if (!source) return <>{fallback}</>;
+	return <RemoteSessionSender hostId={hostId} hostLabel={hostLabel} source={source} createdAt={createdAt} queued={queued}>{children}</RemoteSessionSender>;
 }
 
-function RemoteSessionSender({ hostId, hostLabel, workspace, session, createdAt, queued, children }: { hostId: string; hostLabel: string; workspace: WorkspaceSummary; session: WorkspaceSession; createdAt: string; queued?: boolean; children: ReactNode }) {
+/**
+ * A session on another machine (or on this computer, when this chat is on
+ * another machine) as the sidebar draws it: an orchestrator as its bot, a
+ * worker under its orchestrator's mascot, opening on that machine.
+ */
+function RemoteSessionSender({ hostId, hostLabel, source, createdAt, queued, children }: { hostId: string; hostLabel?: string; source: SenderSource; createdAt: string; queued?: boolean; children: ReactNode }) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const { workspace, session, owner } = source;
 	const orchestrator = session.kind === "orchestrator";
 	const projectBot = useProjectOrchestratorBot(workspace);
+	const ownerBot = useProjectOrchestratorBot(owner ?? workspace);
 	const bot = orchestrator ? projectBot : undefined;
+	const mascot = bot ?? ownerBot;
 	const showsBot = Boolean(bot);
 	const open = useCallback(
 		() => void navigate(showsBot ? projectBotTarget(workspace) : sessionNavigateTarget(workspace.id, session.id, hostId)),
 		[hostId, navigate, session.id, showsBot, workspace],
 	);
 	const name = bot?.name || (orchestrator ? t("shell.orchestrator") : session.title || session.id);
-	const avatar = bot ? <BotMascot color={bot.color} size="sm" /> : <SenderAvatar provider={session.provider} />;
+	const avatar = mascot ? <BotMascot color={mascot.color} size="sm" /> : <SenderAvatar provider={session.provider} />;
+	const kind = hostLabel ? t("shell.runsOnHost", { host: hostLabel }) : senderKind(t, source, undefined);
 	return (
 		<ChatSessionLinkOpener projectId={workspace.id} sessionId={session.id} open={open}>
-			<SenderBubble avatar={avatar} name={name} href={sessionHref({ sessionId: session.id, projectId: workspace.id })} linkHostId={hostId} kind={t("shell.runsOnHost", { host: hostLabel })} createdAt={createdAt} queued={queued}>
+			<SenderBubble avatar={avatar} name={name} href={sessionHref({ sessionId: session.id, projectId: workspace.id })} linkHostId={hostId} kind={kind} createdAt={createdAt} queued={queued}>
 				{children}
 			</SenderBubble>
 		</ChatSessionLinkOpener>
