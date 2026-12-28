@@ -3085,7 +3085,7 @@ html[data-new-desktop-ui] :is(.activity-step-line, .activity-row-toggle[data-ste
 
 /* A box with more below it: a straight arm, rounded above and below where it leaves the line. */
 .activity-step-line .activity-step-branch:not(:nth-last-child(1 of .activity-step-branch))::before,
-.activity-step-line [data-step-repeats] > :has(~ .activity-step-branch, ~ * .activity-step-branch) .activity-step-branch::before {
+.activity-step-line [data-step-repeats] > [data-step-earlier-call]:has(~ .activity-step-branch, ~ * .activity-step-branch) .activity-step-branch::before {
 	top: calc(var(--step-head) - var(--step-stroke) / 2 - var(--step-fillet));
 	left: calc(var(--step-stroke) - var(--step-text));
 	width: calc(var(--step-text) - var(--step-stroke) - 2px);

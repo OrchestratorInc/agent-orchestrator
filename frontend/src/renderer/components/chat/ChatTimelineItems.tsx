@@ -3512,7 +3512,7 @@ function GenericActivityRow({
 									{/* The row itself is the last call's target; each earlier call's
 									    output is its own, so a reveal finds and marks that call. */}
 									{repeats.map((each) => (
-										<div key={each.id} className="min-w-0" data-chat-activity-id={each.id}>
+										<div key={each.id} data-step-earlier-call="" className="min-w-0" data-chat-activity-id={each.id}>
 											<GenericActivityBody activity={each} />
 										</div>
 									))}
