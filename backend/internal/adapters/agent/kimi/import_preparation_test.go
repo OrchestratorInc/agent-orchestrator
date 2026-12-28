@@ -434,15 +434,17 @@ func TestKimiImportedRuntimeNeverUsesTheSavedKeyAsItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("KIMI_MODEL_NAME", "")
-	t.Setenv("KIMI_MODEL_API_KEY", "")
 	for name, tc := range map[string]struct {
+		app  string
 		env  map[string]string
 		want string
 	}{
-		"saved key":         {map[string]string{"KIMI_API_KEY": "saved"}, ""},
-		"project's own key": {map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_API_KEY": "own"}, "own"},
+		"saved key":                  {"", map[string]string{"KIMI_API_KEY": "saved"}, ""},
+		"project's own key":          {"", map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_API_KEY": "own"}, "own"},
+		"app's key turned off there": {"app", map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_API_KEY": ""}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Setenv("KIMI_MODEL_API_KEY", tc.app)
 			(&Plugin{}).AugmentRuntimeEnv(tc.env, t.TempDir())
 			got, _, err := ImportedRuntimeEnv(t.Context(), ref.ConfigDir, r.DataDir, r.NativeSessionID, r.LaunchCWD, "", tc.env)
 			if got["AO_KIMI_IMPORT_API_KEY"] != tc.want || (err == nil) != (tc.want != "") {

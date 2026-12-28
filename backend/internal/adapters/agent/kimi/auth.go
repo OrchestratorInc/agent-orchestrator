@@ -97,11 +97,11 @@ func useSavedKimiAPIKey(env map[string]string) {
 
 // dropSavedKimiAPIKey undoes useSavedKimiAPIKey for an imported conversation,
 // which runs its own provider. The session manager selects the imported home
-// only after the first augmentation, so the key may already be in env.
+// only after the first augmentation, so the key may already be in env. Empty
+// values, not missing ones, keep the app's own from coming back.
 func dropSavedKimiAPIKey(env map[string]string) {
 	if key := savedKimiAPIKey(env); key != "" && env["KIMI_MODEL_API_KEY"] == key && env["KIMI_MODEL_NAME"] == kimiSavedKeyModel {
-		delete(env, "KIMI_MODEL_API_KEY")
-		delete(env, "KIMI_MODEL_NAME")
+		env["KIMI_MODEL_API_KEY"], env["KIMI_MODEL_NAME"] = "", ""
 	}
 }
 
