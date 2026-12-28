@@ -20,7 +20,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 	"log/slog"
 	"slices"
 	"sort"
@@ -33,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 const (
@@ -2955,7 +2955,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	c.queuedSwitchAsked = false
 	c.mu.Unlock()
 
-	if busy || pauseDrain {
+	if !chatflow.ClaimQueuedAllowed(false, busy, pauseDrain) {
 		// Something already claimed the agent, or SwitchAndContinue is holding the
 		// queue until the replacement turn is dispatched ahead of it.
 		return nil
@@ -2978,7 +2978,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	if !allowDispatch || c.waitingForResume(ctx) {
 		return nil
 	}
-	if held, err := c.queueHeld(ctx); err != nil || held {
+	if held, err := c.queueHeld(ctx); err != nil || !chatflow.ClaimQueuedAllowed(held, false, false) {
 		return err
 	}
 	// The provider cannot take a prompt while a rollback is unsettled. Queued work

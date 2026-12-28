@@ -3,7 +3,6 @@ package chat
 import (
 	"cmp"
 	"context"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
@@ -355,13 +355,7 @@ func (c *Controller) orderUserFirst(ctx context.Context) {
 	}
 	before := queuedBatchIDs(queue)
 	rank := func(q domain.QueuedTurn) int {
-		switch {
-		case typedByUser(q):
-			return 0
-		case resumesUser(q):
-			return 1
-		}
-		return 2
+		return chatflow.QueuePriority(typedByUser(q), resumesUser(q))
 	}
 	slices.SortStableFunc(queue, func(a, b domain.QueuedTurn) int { return rank(a) - rank(b) })
 	if after := queuedBatchIDs(queue); !slices.Equal(before, after) {

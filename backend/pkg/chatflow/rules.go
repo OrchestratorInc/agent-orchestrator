@@ -20,6 +20,20 @@ func DuplicateMatches(stored, requested string, legacyMatches bool) bool {
 // BatchEntry contains the boundaries that decide which waiting messages run together.
 type BatchEntry struct{ Boundary, UserSent, Resumed bool }
 
+// QueuePriority puts the user's messages before resumed requests and background input.
+func QueuePriority(userSent, resumed bool) int {
+	if userSent {
+		return 0
+	}
+	if resumed {
+		return 1
+	}
+	return 2
+}
+
+// ClaimQueuedAllowed keeps waiting work behind a hold or an occupied controller.
+func ClaimQueuedAllowed(held, busy, paused bool) bool { return !held && !busy && !paused }
+
 // BatchSize keeps the first message and stops before a different delivery group.
 func BatchSize(queue []BatchEntry, userFirst bool) int {
 	if len(queue) == 0 {
@@ -46,6 +60,7 @@ func RetrySourceEligible(state string, rolledBack bool) bool { return state == "
 // RetryDecision identifies the first refusal of a durable retry prompt.
 type RetryDecision uint8
 
+// RetryAllowed and the refusals preserve retry validation precedence.
 const (
 	RetryAllowed RetryDecision = iota
 	RetryStaleBranch
@@ -75,6 +90,7 @@ func UsageResumeDue(enabled bool, reset *time.Time, requiresVerification bool, n
 // SteerDisposition decides whether a reserved queued message was delivered, released or held.
 type SteerDisposition uint8
 
+// SteerDelivered, SteerReleased and SteerHeld preserve delivery uncertainty.
 const (
 	SteerDelivered SteerDisposition = iota
 	SteerReleased
