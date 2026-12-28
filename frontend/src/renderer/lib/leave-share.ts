@@ -69,6 +69,7 @@ export function withoutLeftShare(workspaces: readonly WorkspaceSummary[], target
 			sessions: workspace.sessions.filter((session) => session.id !== target.sessionId),
 			shared: {
 				byName: lead.byName,
+				byAvatarUrl: lead.byAvatarUrl,
 				viaTeamName: lead.viaTeamName,
 				...(wholeProject ? { wholeProject } : {}),
 				sessions: sessionShares,

@@ -12,6 +12,7 @@ import { resolveDaemonFromPort, type DaemonProbe, type DaemonProber } from "../s
 import { daemonExitReason } from "../shared/daemon-exit-reason";
 import { bundledDaemonMissingMessage } from "../shared/daemon-launch";
 import { childStdioDrained } from "./child-stdio-drained";
+import { finishUpdateQuit } from "./update-quit";
 import { browserDaemonOwnershipDecision, browserRuntimeRecoveryDecision, keepAliveForReplacement, portHolderPidToReplace, shouldReplaceDaemonForStartup } from "../shared/daemon-takeover";
 
 const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
@@ -70,7 +71,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		return child;
 	});
 	const ipc = new Map<string, () => Promise<unknown> | unknown>();
-	const app = Object.assign(new EventEmitter(), { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn() });
+	const app = Object.assign(new EventEmitter(), { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn(), exit: vi.fn(), getPath: () => "/owned/electron" });
 	const fetch = vi.fn(async (_url: string, _init: RequestInit): Promise<Response> => new Response(null, { status: 204 }));
 	const replace = vi.fn(async () => undefined);
 	const inspect = vi.fn(async (_launch?: unknown, _probe?: DaemonProber): Promise<unknown> => null);
@@ -122,7 +123,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		remoteRegistry: { closeAll: async () => undefined }, cloudAgentProxy: { close: async () => undefined }, cloudDesktopProxy: { close: async () => undefined },
 		telemetryPolicyController: null,
 		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
-		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
+		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(), finishUpdateQuit,
 		isUpdateRestartRequested: () => updateRestart, preserveAgentsOnQuit: false, systemSessionEnding: false,
 		quitTelemetry,
 	});
@@ -147,6 +148,9 @@ function setup(platform: "linux" | "win32" = "linux") {
 		scopeLaunchFailed: () => vm.runInContext("daemonScopeLaunchFailed", context),
 		rejectRuntime: () => vm.runInContext('handleBrowserRuntimeRejection("invalid-token")', context),
 		quit: () => app.emit("before-quit", { preventDefault: vi.fn() }),
+		hangBrowserCleanup(mainWindow: { isDestroyed: () => boolean; destroy: () => void }) {
+			Object.assign(context, { mainWindow, browserCleanupComplete: false, disposeAllBrowserViewHosts: () => new Promise<void>(() => {}) });
+		},
 		crash(code: number | null = 1, signal: string | null = null) { children.at(-1)!.emit("exit", code, signal); },
 	};
 }
@@ -167,6 +171,20 @@ describe("main.ts quit telemetry wiring", () => {
 		event.resolve();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+
+	it("leaves no window without browser handlers when quit cleanup hangs, and still exits", async () => {
+		const h = setup();
+		const mainWindow = { isDestroyed: () => false, destroy: vi.fn() };
+		h.hangBrowserCleanup(mainWindow);
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.app.quit).toHaveBeenCalledOnce();
+		expect(mainWindow.destroy).not.toHaveBeenCalled();
+		h.quit();
+		expect(mainWindow.destroy).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(h.app.exit).toHaveBeenCalledExactlyOnceWith(0);
 	});
 
 	it("names an update restart and never holds it for the quit event", async () => {

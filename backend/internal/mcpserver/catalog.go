@@ -208,10 +208,11 @@ func (s *server) actsOnOwnSubagent(ctx context.Context, t catalogTool, args map[
 		Session struct {
 			Kind            string `json:"kind"`
 			ParentSessionID string `json:"parentSessionId"`
+			StartedByUser   bool   `json:"startedByUser"`
 		} `json:"session"`
 	}
 	err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &target)
-	return err == nil && target.Session.Kind == string(domain.KindSubagent) && target.Session.ParentSessionID == caller
+	return err == nil && target.Session.Kind == string(domain.KindSubagent) && target.Session.ParentSessionID == caller && !target.Session.StartedByUser
 }
 
 type callerSettings struct {

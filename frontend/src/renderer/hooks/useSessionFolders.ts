@@ -165,6 +165,12 @@ export function deleteFolder(queryClient: QueryClient, scope: FolderScope, folde
 		clientForSessionHost(scope.hostId).DELETE("/api/v1/projects/{id}/session-folders/{folderId}", { params: { path: { id: scope.projectId, folderId } } }));
 }
 
+/** The folder a session is filed in now, as last saved or shown; null for none. */
+export function folderOfSession(queryClient: QueryClient, scope: FolderScope, sessionKey: string): string | null {
+	const hosted = queryClient.getQueryData<HostFolders>(sessionFoldersQueryKey(scope.hostId));
+	return (hosted && foldersOf(hosted, scope.key)?.find((folder) => folder.sessionKeys.includes(sessionKey))?.id) ?? null;
+}
+
 /** A null folder returns the session to the project's own list. */
 export function moveSessionToFolder(queryClient: QueryClient, scope: FolderScope, sessionKey: string, folderId: string | null) {
 	return change(queryClient, scope, (folders) => filed(folders, [sessionKey], folderId), () =>

@@ -3,6 +3,7 @@ import { type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction,
 import { useTranslation } from "react-i18next";
 import { type CloneProgress, usePreparedClone } from "../../hooks/usePreparedClone";
 import { checkRepo, isRepoFolderRefusal } from "../../hooks/useRepoSetup";
+import { useOrchestratorRepoFolders } from "../../hooks/useProjectBot";
 import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
@@ -484,10 +485,11 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 			.map((workspace) => ({ path: workspace.path, name: workspace.name })),
 		[workspaces, host?.id, bot.id],
 	);
+	const orchestratorFolders = useOrchestratorRepoFolders(workspaces, host?.id, workspaces.find((workspace) => projectBotViewId(workspace) === bot.id)?.id);
 	// A cloud orchestrator's repos are GitHub repositories (keyed by URL): the
 	// ones the organization's GitHub App grants, or folders that join as one.
 	const cloud = Boolean(sources);
-	const folderCandidates = useMemo(() => botRepoCandidates(host ? [] : ops.recentRepos, projects), [host, ops.recentRepos, projects]);
+	const folderCandidates = useMemo(() => botRepoCandidates(host ? [] : ops.recentRepos, [...projects, ...orchestratorFolders]), [host, ops.recentRepos, orchestratorFolders, projects]);
 	const candidates = useMemo(
 		() => (sources ? sources.granted.map((repo) => ({ path: repo.url, name: repo.fullName, lastUsed: false })) : folderCandidates),
 		[folderCandidates, sources],

@@ -82,6 +82,7 @@ import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { QuickSessionControls } from "./SessionInspector";
 import { QuickAccountRow } from "./SessionQuickAccount";
+import { QuickRowSkeleton } from "./SessionQuickRowSkeleton";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
@@ -525,9 +526,14 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</Pressable>
 			) : null}
 
-			{/* The chat fills this once it has its connectors. Empty, it holds the row's height so nothing below moves;
-			    a bot's card holds none, so its name sits right above its rows. */}
-			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} data-quick-details-connectors-slot="" /> : null}
+			{/* The chat fills the inner div once it has its connectors; until then the skeleton stands in for the row
+			    (styles.css hides it once the row is there). A bot's card holds no room: its chat may never fill the row. */}
+			{connectorsRef ? (
+				<div data-quick-details-connectors-slot="">
+					<div ref={connectorsRef} />
+					{heading ? null : <QuickRowSkeleton />}
+				</div>
+			) : null}
 
 			{/* Where it runs, and the moves to the other places */}
 			{!orchestrator ? <QuickMoveMenu session={!hostId || hostId === LOCAL_HOST || session.hostId === hostId ? session : { ...session, hostId }} /> : null}
@@ -702,6 +708,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								muted={routine.paused}
 								onClick={() => jumpTo("summary")}
 								testId="quick-details-bot-routine"
+								title={`${routine.name} · ${routine.scheduleText}`}
+								truncateMeta
 							/>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
@@ -1205,6 +1213,8 @@ type QuickRowProps = {
 	labelDetail?: string;
 	/** The label alone on one line; the meta, and `metaEnd` at its far end, on a second line under it. */
 	stacked?: boolean;
+	/** A long meta ends in an ellipsis instead of squeezing the label out. */
+	truncateMeta?: boolean;
 	metaEnd?: ReactNode;
 	count?: number;
 	meta?: ReactNode;
@@ -1237,6 +1247,7 @@ function QuickRow({
 	testId,
 	title,
 	stacked = false,
+	truncateMeta = false,
 	metaEnd,
 	menuEntries,
 	menuLoading = false,
@@ -1292,15 +1303,15 @@ function QuickRow({
 					</span>
 				</span>
 			) : (
-				<span className="flex min-w-0 items-center gap-2">
+				<span className={cn("flex min-w-0 items-center gap-2", truncateMeta && "max-w-3/5 shrink-0")}>
 					{icon}
 					<span className="truncate">{label}</span>
 					{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
 				</span>
 			)}
-			{stacked ? null : <span className="flex shrink-0 items-center gap-1.5">
+			{stacked ? null : <span className={cn("flex items-center gap-1.5", truncateMeta ? "min-w-0" : "shrink-0")}>
 				{badge ? <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" /> : null}
-				{meta ? <span className={cn("text-xs", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
+				{meta ? <span className={cn("text-xs", truncateMeta && "truncate", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
 				{count !== undefined && count > 0 ? (
 					<span className="font-mono text-xs tabular-nums text-passive group-hover:text-muted-foreground">{count}</span>
 				) : null}
