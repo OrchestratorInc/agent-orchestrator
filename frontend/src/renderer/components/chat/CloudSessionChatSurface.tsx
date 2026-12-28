@@ -1,3 +1,4 @@
+import type { ConversationActivity as CloudActivity, ConversationMessage as CloudMessage, ConversationContentSummary as CloudContent } from "../../../../../packages/shared/cloud/conversation-types";
 import { cloudConversationSnapshot as projectCloudConversation, cloudContinueTurnId, eventPayload, queuedSteerTurnID, queuedSteerStale, steerKey, showsConversation} from "../../../../../packages/shared/cloud/conversation";
 export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } from "../../../../../packages/shared/cloud/conversation";
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
@@ -59,7 +60,7 @@ import { cloudSessionScriptsEnded, groupScriptRuns, type ScriptRun } from "../..
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn, SystemEventDetail, TurnSettings } from "../../types/conversation";
+import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import { isOrchestratorSession, type SessionProvisionStep, type WorkspaceSession } from "../../types/workspace";
 import { daemonTurnIds } from "./background-turns";
@@ -783,6 +784,7 @@ function modelUnavailableActivity(event: CloudCpClientEvent, sessionAgent: strin
 	const payload = eventPayload(event);
 	const model = typeof payload.model === "string" ? payload.model.trim() : "";
 	if (!model) return undefined;
+	/** session.model_unavailable: the agent whose account lacks the model. */
 	const harness = typeof payload.harness === "string" && payload.harness ? payload.harness : sessionAgent;
 	const used = payload.reason === "plan" && typeof payload.usedModel === "string" ? payload.usedModel : "";
 	return {
@@ -802,6 +804,7 @@ function settingUnavailableActivity(event: CloudCpClientEvent, sessionAgent: str
 	const model = typeof payload.model === "string" ? payload.model.trim() : "";
 	const effort = typeof payload.effort === "string" ? payload.effort.trim() : "";
 	const agent = agentLabel(typeof payload.harness === "string" && payload.harness ? payload.harness : sessionAgent);
+	/** session.effort_unavailable: the effort left out, and "reviewer" when it was the reviewer's. */
 	const isEffort = event.type === "session.effort_unavailable";
 	if (isEffort ? !effort : !model) return undefined;
 	return {
@@ -1095,12 +1098,18 @@ export function toSnapshot(
 		events,
 		viewerUserId,
 		{ partial, hiddenTurnIds: branches?.hiddenTurnIds, now },
-	) as unknown as ConversationSnapshot;
+	);
 	let bySequence: Map<number, CloudCpClientEvent> | undefined;
 	const ownPrompts = new Set<number>();
 	if (editable) for (const event of events) {
 		if (event.type === "chat.user_message" && eventPayload(event).authorUserId === viewerUserId) ownPrompts.add(event.sequence);
 	}
+	// A turn the usage enforcer cut off when it paused the session for the
+	// plan's limit no longer runs: the sandbox is frozen. A newer control plane
+	// ends it (chat.turn_interrupted of reason plan_limit); an older one leaves
+	// only its plan_limit_paused notice, read here, so the chat stops saying
+	// Thinking. When the session resumes, the same turn starts again (a new
+	// chat.turn_started after the notice) and reads as running.
 	const planPausedTurns = new Set<string>();
 	const notice = session.cloud?.desiredState === "paused" ? latestPlanPauseNotice(events) : undefined;
 	if (session.cloud?.desiredState === "paused" && (notice || isPlanPausedReason(session.cloud.pausedReason))) {
@@ -1126,13 +1135,17 @@ export function toSnapshot(
 	) : []);
 	const steeringTurns = new Set<string>();
 	for (const turn of snapshot.turns) {
+		// Keyed by the turn alone: as older pages load, a turn first seen
+		// partway gains its prompt, and the reader's view stays on it.
 		turn.groupKey = `turn:${turn.id}`;
-		const projected = turn as ConversationTurn & { steering?: boolean };
-		if (projected.steering && !pausedSteeringTurns.has(turn.id)) steeringTurns.add(turn.id);
-		delete projected.steering;
+		if (turn.steering && !pausedSteeringTurns.has(turn.id)) steeringTurns.add(turn.id);
+		delete turn.steering;
 	}
 	const items: ConversationItem[] = [];
-	for (const item of snapshot.items) {
+	for (const projected of snapshot.items) {
+		const item: ConversationItem = projected as
+			| (Omit<CloudActivity, "detail"> & Pick<ConversationActivity, "detail">)
+			| (Omit<CloudMessage, "content"> & { content?: (Omit<CloudContent, "fileReference"> & Pick<ConversationContentSummary, "fileReference">)[] });
 		if (item.kind === "activity" && item.detail?.event === "steer" && item.detail.pending && planPausedTurns.has(item.turnId ?? "")) continue;
 		if (item.kind === "message" && item.role === "user") {
 			if (item.turnId && steeringTurns.has(item.turnId)) continue;
@@ -1142,6 +1155,7 @@ export function toSnapshot(
 				item.id = item.turnId;
 				item.delivery = "sending";
 			}
+			// The control plane edits and runs again a person's own typed text.
 			if (editable && item.origin !== "automation" && !item.content && !item.fromAside && ownPrompts.has(item.sequence)) item.editAvailable = true;
 		}
 		let shown: ConversationItem | undefined = item;
@@ -1172,9 +1186,18 @@ export function toSnapshot(
 		}
 		if (shown) items.push(shown);
 	}
-	snapshot.items = items;
+	// The turn its agent's usage limit holds keeps the queue behind it: nothing in it is the worker's yet.
 	const held = session.cloud?.agentUsageLimit;
 	const heldLimit = held && snapshot.turns.some((turn) => turn.id === held.turnId && turn.state === "failed");
+	// The first durable send may wait briefly for the worker to claim it. It is
+	// the active request; only later messages should appear in the queue. While
+	// the project's Setup runs, or after the checkout, Setup or the agent's start
+	// failed, it is not: nothing works on it until the workspace is ready, and
+	// the startup checklist (cloudStartupChecklist) shows that instead.
+	// Only while a worker is coming for it: a session whose start failed, that
+	// is paused, or whose state is unknown has none, so its messages stay
+	// queued (the shared model's delivery), but for one just sent here to wake it. The promoted message is not the
+	// worker's until chat.turn_started: it cannot be stopped or steered.
 	const facts = cloudSessionFacts(session);
 	const workerComing = facts ? cloudWorkerComingForMessages(cloudDelivery(facts)) : true;
 	const next = snapshot.turns.find((turn) => turn.state === "queued");
@@ -1182,6 +1205,8 @@ export function toSnapshot(
 		if (workerComing || wakingTurnIds?.has(next.id)) {
 			next.state = "running";
 			next.unclaimed = true;
+			// Its working time starts once a Setup it waited on ended, not when
+			// it was sent: Setup time is not agent time.
 			const setupEnd = groupScriptRuns(events, { sessionEnded: cloudSessionScriptsEnded(session.cloud) })
 				.filter((run) => run.phase === "setup" && run.status !== "running")
 				.at(-1)?.lastEventAt;
@@ -1189,13 +1214,18 @@ export function toSnapshot(
 		}
 	}
 	for (const turn of snapshot.turns) if (turn.state !== "running") delete turn.agentPending;
-	snapshot.controller = { state: snapshot.turns.some((turn) => turn.state === "running") ? "busy" : "ready" };
-	snapshot.settings = {};
-	if (editable) snapshot.capabilities = [...(snapshot.capabilities ?? []), "prompt_replay", "embedded_context"];
-	if (branches && branches.activeBranchId !== "main") snapshot.activeBranchId = branches.activeBranchId;
-	if (branches?.branchPoints.length) snapshot.branchPoints = branches.branchPoints;
-	snapshot.supportsFileReferences = true;
-	return snapshot;
+	// A Cloud edit starts the agent afresh from a record of the turns before it.
+	if (editable) snapshot.capabilities = [...snapshot.capabilities, "prompt_replay", "embedded_context"];
+	return {
+		...snapshot,
+		items,
+		controller: { state: snapshot.turns.some((turn) => turn.state === "running") ? "busy" : "ready" },
+		settings: {},
+		...(branches && branches.activeBranchId !== "main" ? { activeBranchId: branches.activeBranchId } : {}),
+		...(branches?.branchPoints.length ? { branchPoints: branches.branchPoints } : {}),
+		// File captures reach a Cloud agent inlined in the message text.
+		supportsFileReferences: true,
+	};
 }
 
 // Where a boat, Freestyle (and Docker) sandbox checks the repository out.

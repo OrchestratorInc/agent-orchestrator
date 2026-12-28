@@ -2,6 +2,7 @@ import type { FromAside as CloudCpFromAside, TimelineMention, ExcerptSnapshot, E
 type ChatExcerptRange = { start: number; end: number; offsetUnit: "utf-16" };
 const EXCERPT_TURN_BYTES = 16 * 1024;
 const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+/** The thread a user message carries when "Also send to agent" sent it, or undefined. */
 export function fromAsideOf(payload: Record<string, unknown> | null | undefined): CloudCpFromAside | undefined {
 	const value = payload?.fromAside;
 	if (!value || typeof value !== "object") return undefined;
@@ -31,6 +32,7 @@ export function fromAsideOf(payload: Record<string, unknown> | null | undefined)
 		comments,
 	};
 }
+/** The mentions an event records, each with the name it had when sent; anything malformed is left out. */
 export function parseEventMentions(value: unknown): TimelineMention[] {
 	if (!Array.isArray(value)) return [];
 	return value.flatMap((entry): TimelineMention[] => {
@@ -76,6 +78,7 @@ export function isExcerptSnapshot(value: unknown): value is ChatExcerptSnapshot 
 				["user", "assistant"].every((role) => s.turn!.messages.filter((m) => m.role === role).reduce((n, m) => n + utf8Bytes(m.text), 0) <= EXCERPT_TURN_BYTES + 12)))
 	);
 }
+/** Empty readable text is valid only for a captured diagram with raw context. */
 export function isFlowchartOnlySnapshot(snapshot: Omit<ExcerptSnapshot, "version"> | undefined): boolean {
 	return (
 		snapshot?.badgeOnly === true &&

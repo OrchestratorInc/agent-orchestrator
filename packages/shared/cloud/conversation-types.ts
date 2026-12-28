@@ -38,7 +38,6 @@ export type ConversationTurn = {
 	artifacts?: TurnArtifactChange[];
 	plan?: ConversationPlan;
 	usageLimit?: ConversationUsageLimit;
-	failureCode?: string;
 	retryOfTurnId?: string;
 	hasRetryAttempt?: boolean;
 	steering?: boolean;
@@ -54,7 +53,7 @@ export type ConversationTurn = {
 };
 export type ConversationUsageLimit = {
 	autoResume: boolean;
-	resetsAt?: string | null;
+	resetsAt?: string;
 	resumeError?: string;
 };
 export type DeliveryState = "queued" | "sending" | "accepted" | "uncertain" | "failed";
@@ -134,7 +133,7 @@ export type ConversationMessage = {
 export type DecisionOption = {
 	id: string;
 	label: string;
-	kind?: string;
+	kind?: "allow_once" | "allow_always" | "reject_once" | "reject_always";
 };
 export type FileChange = DiffFile & {
 	oldText?: string;
@@ -216,41 +215,27 @@ export type ConversationActivity = {
 	createdAt: string;
 };
 export type ConversationItem = ConversationMessage | ConversationActivity;
-export type ConversationUsage = {
+export interface ConversationUsage {
 	contextUsed: number;
+	/** 0 when the provider would not state a window for this model. */
 	contextWindow: number;
+	/** The conversation's cumulative spend, which is a different question from
+	 *  fullness: it grows without bound while context rises and falls. */
 	inputTokens: number;
 	outputTokens: number;
 	cachedTokens: number;
 	totalTokens: number;
+	/** Cumulative provider-reported money, when the account reports it. */
 	cost?: number | null;
 	currency?: string;
-};
+}
 export type SessionEndedBy =
-	| {
-			kind: "orchestrator";
-	  }
-	| {
-			kind: "automation";
-	  }
-	| {
-			kind: "you";
-	  }
-	| {
-			kind: "user";
-			name?: string;
-	  }
-	| {
-			kind: "unknown";
-	  };
-export type TurnStoppedBy =
-	| {
-			kind: "you";
-	  }
-	| {
-			kind: "user";
-			name?: string;
-	  };
+	| { kind: "orchestrator" }
+	| { kind: "automation" }
+	| { kind: "you" }
+	| { kind: "user"; name?: string }
+	| { kind: "unknown" };
+export type TurnStoppedBy = { kind: "you" } | { kind: "user"; name?: string };
 export type CloudAttachment = {
 	id: string;
 	fileName: string;
@@ -280,6 +265,10 @@ export type FromAside = {
 export type CloudClientEvent = {
 	sequence: number;
 	type: string;
+	/**
+	 * chat.user_message: the model and effort the message was sent with.
+	 * session.model_unavailable: the project's model the account lacks.
+	 */
 	payload: unknown;
 	createdAt: string;
 	sessionId: string;
