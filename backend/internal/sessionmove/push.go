@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -124,11 +123,8 @@ func PushBranch(ctx context.Context, worktree string, c Capture, maxFileBytes in
 // ErrOperationInProgress: git can call such a folder clean, and the archive
 // would remove it.
 func SettlePushed(ctx context.Context, worktree string) error {
-	var exit *exec.ExitError
-	if _, err := gitLine(ctx, worktree, "rev-parse", "--git-dir"); errors.As(err, &exit) {
-		return ctx.Err() // no folder or no repository is left to settle
-	} else if err != nil {
-		return err
+	if repositoryGone(worktree) {
+		return nil
 	}
 	if err := refuseOperation(ctx, worktree); err != nil {
 		return err
@@ -148,6 +144,24 @@ func SettlePushed(ctx context.Context, worktree string) error {
 		return err
 	}
 	return markPushed(ctx, worktree, branch, "")
+}
+
+// repositoryGone reports whether nothing is left to settle: no folder, no .git
+// in it, or a .git file that names a folder that is gone. Any other trouble
+// git has with the worktree can pass.
+func repositoryGone(worktree string) bool {
+	dotGit := filepath.Join(worktree, ".git")
+	info, err := os.Stat(dotGit)
+	if err != nil || info.IsDir() {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	data, _ := os.ReadFile(dotGit)
+	dir, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(worktree, dir)
+	}
+	_, err = os.Stat(dir)
+	return ok && errors.Is(err, os.ErrNotExist)
 }
 
 // exportedBranch returns the branch the worktree is on, when its last export pushed that one.

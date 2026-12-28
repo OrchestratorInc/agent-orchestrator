@@ -3,6 +3,7 @@ package sessionmove
 import (
 	"context"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -89,13 +90,17 @@ func PlaceBranch(ctx context.Context, repo, branch, tip string, record func(was 
 	if err := record(was); err != nil || was == tip {
 		return err
 	}
-	_, err = runGit(ctx, repo, nil, nil, "update-ref", "refs/heads/"+branch, tip, was)
+	_, err = runGit(ctx, repo, nil, nil, "update-ref", "--create-reflog", "-m", placedMessage, "refs/heads/"+branch, tip, was)
 	return err
 }
 
+// placedMessage is what PlaceBranch leaves in the branch's reflog.
+const placedMessage = "ao move: place"
+
 // UnplaceBranch puts branch back where PlaceBranch found it. One no longer at
-// tip stays: it was never placed, or has moved on since. It refuses one a
-// worktree has checked out.
+// tip stays: it was never placed, or has moved on since. So does one whose
+// reflog lacks PlaceBranch's entry, as in another repository that took this
+// one's path. It refuses one a worktree has checked out.
 func UnplaceBranch(ctx context.Context, repo, branch, tip, was string) error {
 	at, err := gitLine(ctx, repo, "rev-parse", "-q", "--verify", "refs/heads/"+branch)
 	var exit *exec.ExitError
@@ -104,6 +109,10 @@ func UnplaceBranch(ctx context.Context, repo, branch, tip, was string) error {
 	}
 	if at != tip {
 		return ctx.Err()
+	}
+	log, err := runGit(ctx, repo, nil, nil, "-c", "log.showSignature=false", "reflog", "show", "--format=%H %gs", "refs/heads/"+branch, "--")
+	if err != nil || !slices.Contains(strings.Split(log, "\n"), tip+" "+placedMessage) {
+		return err
 	}
 	if err := RefuseCheckedOut(ctx, repo, branch); err != nil {
 		return err

@@ -355,6 +355,21 @@ describe("useFinishUnfinishedMoves", () => {
 		unmount();
 	});
 
+	it("names the folder that is busy now, and stops once none is", async () => {
+		const busy = (message: string) => ({ error: { code: "MOVE_FOLDER_BUSY", message }, response: { status: 503 } });
+		const shown = () => useUiStore.getState().globalToasts.map((toast) => toast.body);
+		useUiStore.getState().clearGlobalToast();
+		useUnfinishedMoveStore.setState({ moves: [] });
+		useUnfinishedMoveStore.getState().add(complete);
+		for (const [reply, bodies] of [[busy("api is busy"), ["api is busy"]], [busy("docs is busy"), ["docs is busy"]], [{}, []]] as const) {
+			completeReply.current = reply;
+			const { unmount } = renderHook(() => useFinishUnfinishedMoves());
+			await waitFor(() => expect(shown()).toEqual(bodies));
+			unmount();
+		}
+		expect(useUnfinishedMoveStore.getState().moves).toEqual([]);
+	});
+
 	it("stops retrying and says so once when the Cloud copy was used again", async () => {
 		const deleteSession = vi.fn(async () => { throw new CloudCpError("used again", { status: 409, code: "MOVE_COPY_IN_USE" }); });
 		cloudCp.current = { client: { deleteSession }, userId: "user-a" };

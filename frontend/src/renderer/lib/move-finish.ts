@@ -143,6 +143,7 @@ export const useUnfinishedMoveStore = create<UnfinishedMoveStore>((set, get) => 
 		const moves = get().moves.filter((m) => key(m) !== key(move));
 		saveMoves(moves);
 		set({ moves });
+		tellBusy(move);
 	},
 	tried: (move) => {
 		const moves = get().moves.map((m) => (key(m) === key(move) ? { ...m, attempts: (m.attempts ?? 0) + 1 } : m));
@@ -480,10 +481,7 @@ export function useFinishUnfinishedMoves() {
 						reportGaveUp(move, outcome === "retry" ? undefined : outcome.busy);
 					} else {
 						store().tried(move);
-						if (outcome !== "retry" && !toldBusy.has(key(move))) {
-							toldBusy.add(key(move));
-							useUiStore.getState().showGlobalToast(appI18n.t("move.completeFailed"), outcome.busy, { tone: "info", durationMs: 0, dismissible: true });
-						}
+						tellBusy(move, outcome === "retry" ? undefined : outcome.busy);
 					}
 				}
 			} finally {
@@ -519,8 +517,22 @@ let finishLoopRunning = false;
 /** The moves already said to wait for another account, so that is said once each. */
 const toldOtherAccount = new Set<string>();
 
-/** The moves already said to wait for the person, so that is said once each. */
-const toldBusy = new Set<string>();
+/** What each move was last said to wait for, so that is said once each. */
+const toldBusy = new Map<string, string>();
+
+/** Says what the person has to end before the move can finish, in place of what was said before; without a reason nothing is left to end. */
+function tellBusy(move: UnfinishedMove | CancelledMove, reason?: string) {
+	if (toldBusy.get(key(move)) === reason) return;
+	const { globalToasts, dismissGlobalToast, showGlobalToast } = useUiStore.getState();
+	const dedupeKey = `move-busy:${key(move)}`;
+	if (reason) {
+		toldBusy.set(key(move), reason);
+		showGlobalToast(appI18n.t("move.completeFailed"), reason, { tone: "info", durationMs: 0, dismissible: true, dedupeKey });
+	} else {
+		toldBusy.delete(key(move));
+		for (const toast of globalToasts) if (toast.dedupeKey === dedupeKey) dismissGlobalToast(toast.nonce);
+	}
+}
 
 /** Resets the loop's module state; tests only. */
 export function resetFinishLoopForTests() {

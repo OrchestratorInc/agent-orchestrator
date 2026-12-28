@@ -176,6 +176,14 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 		if got := g(t, dst, "rev-parse", "feat/x"); got != f.c1 {
 			t.Fatalf("feat/x = %s, want %s back", got, f.c1)
 		}
+		other := clone("another repository at its path")
+		g(t, other, "branch", "feat/x", c.Commit)
+		if err := UnplaceBranch(t.Context(), other, "feat/x", c.Commit, f.c1); err != nil {
+			t.Fatal(err)
+		}
+		if got := g(t, other, "rev-parse", "feat/x"); got != c.Commit {
+			t.Fatalf("a branch no import placed went to %s", got)
+		}
 		was := place()
 		g(t, dst, "switch", "-q", "feat/x")
 		if err := UnplaceBranch(t.Context(), dst, "feat/x", c.Commit, was); !errors.Is(err, ErrBranchCheckedOut) {
@@ -582,6 +590,13 @@ func TestSettlingKeepsWhatTheMoveDidNotTake(t *testing.T) {
 		}
 		if _, err := os.Stat(lock); !os.IsNotExist(err) {
 			t.Fatalf("the index is still locked: %v", err)
+		}
+	})
+	t.Run("with a repository git cannot read", func(t *testing.T) {
+		f, _ := edited(t)
+		writeFile(t, filepath.Join(f.src, ".git", "config"), "[broken\n", 0o644)
+		if err := SettlePushed(t.Context(), f.src); err == nil {
+			t.Fatal("settled a repository git could not read")
 		}
 	})
 	t.Run("merging since", func(t *testing.T) {

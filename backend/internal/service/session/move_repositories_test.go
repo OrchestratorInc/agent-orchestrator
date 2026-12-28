@@ -965,7 +965,11 @@ func TestCancellingTwoInterruptedMovesPutsTheBranchBack(t *testing.T) {
 	for _, order := range [][]string{{"m-1", "m-2"}, {"m-2", "m-1"}} {
 		repo, tip := pushedBranch(t)
 		first, branch := moveGit(t, repo, "rev-parse", tip+"^"), importManifest(tip).Branch
-		moveGit(t, repo, "update-ref", "refs/heads/"+branch, tip)
+		for _, at := range []string{first, tip} {
+			if err := sessionmove.PlaceBranch(ctx, repo, branch, at, func(string) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
 		st := newFakeStore()
 		st.movePlacements = map[string][]domain.MovePlacement{
 			"m-1": {{Repo: repo, Branch: branch, Tip: first}},
