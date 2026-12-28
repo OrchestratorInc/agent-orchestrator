@@ -67,6 +67,7 @@ type IngestResult struct {
 
 type disposableIngestorStore interface {
 	GetUsageDisposableSource(context.Context, int64) (domain.UsageDisposableSource, bool, error)
+	ListUsageSourcesForBinding(context.Context, int64) ([]domain.UsageSourceRecord, error)
 	MarkUsageDisposableSourceConflict(context.Context, int64, time.Time) error
 	UpdateUsageDisposableSourceState(context.Context, int64, domain.UsageDisposableCleanupState, time.Time) error
 	RestoreUsageSourceComplete(context.Context, int64, time.Time) error
@@ -171,16 +172,21 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 					return result, restoreErr
 				}
 			}
+			settled := false
 			if source.BindingState == domain.UsageBindingFinalizing {
 				completed, completeErr := i.completeBinding(ctx, source.Source.BindingID, now)
 				if completeErr != nil {
 					return result, completeErr
 				}
-				if completed {
-					source.BindingState = domain.UsageBindingComplete
+				settled = completed
+			} else {
+				var settleErr error
+				settled, settleErr = i.disposableBindingSettled(ctx, source)
+				if settleErr != nil {
+					return result, settleErr
 				}
 			}
-			if disp.CleanupState == domain.UsageDisposablePending && source.BindingState == domain.UsageBindingComplete {
+			if disp.CleanupState == domain.UsageDisposablePending && settled {
 				if i.removeEmptyClaudeProjectDir(source.Source.ArtifactPath) {
 					retryAt := now.Add(retryDelay(1))
 					result.RetryAt = &retryAt
@@ -248,9 +254,17 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 				_ = i.markDisposableConflict(ctx, source.Source.ID, now)
 			} else if source.Source.LastErrorCode == domain.UsageErrorArtifactReplaced {
 				_ = i.updateDisposableState(ctx, source.Source.ID, domain.UsageDisposableRetained, now)
-			} else if source.BindingState == domain.UsageBindingComplete && !disp.HadConflict {
-				closeFile()
-				result.More, result.RetryAt = i.removeDisposableTranscript(ctx, now, source.Source, source.Source.ByteOffset, snapshot)
+			} else if !disp.HadConflict {
+				settled, settleErr := i.disposableBindingSettled(ctx, source)
+				if settleErr != nil {
+					retryAt := now.Add(retryDelay(1))
+					result.RetryAt = &retryAt
+					return result, nil
+				}
+				if settled {
+					closeFile()
+					result.More, result.RetryAt = i.removeDisposableTranscript(ctx, now, source.Source, source.Source.ByteOffset, snapshot)
+				}
 			}
 		}
 		return result, nil
@@ -856,6 +870,32 @@ func (i *Ingestor) restoreDisposableComplete(ctx context.Context, sourceID int64
 		return nil
 	}
 	return ds.RestoreUsageSourceComplete(ctx, sourceID, now)
+}
+
+func (i *Ingestor) disposableBindingSettled(ctx context.Context, source domain.UsageSourceContext) (bool, error) {
+	if source.BindingState == domain.UsageBindingComplete {
+		return true, nil
+	}
+	if source.BindingState != domain.UsageBindingPartial {
+		return false, nil
+	}
+	ds, ok := i.store.(disposableIngestorStore)
+	if !ok {
+		return false, nil
+	}
+	sources, err := ds.ListUsageSourcesForBinding(ctx, source.Source.BindingID)
+	if err != nil {
+		return false, err
+	}
+	if len(sources) == 0 {
+		return false, nil
+	}
+	for _, item := range sources {
+		if item.State != domain.UsageSourceComplete {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func cleanupClaimPath(artifactPath string) (string, error) {

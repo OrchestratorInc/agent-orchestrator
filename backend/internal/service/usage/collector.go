@@ -882,7 +882,29 @@ func (c *Collector) RecordBackgroundTask(
 	if err != nil {
 		return err
 	}
-	paths, err := filepath.Glob(filepath.Join(c.roots.ClaudeProjects, claudeProjectDirName(resolved), "*.jsonl"))
+	projectDir := filepath.Join(c.roots.ClaudeProjects, claudeProjectDirName(resolved))
+	projectInfo, err := os.Lstat(projectDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if !projectInfo.Mode().IsDir() {
+		return nil
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(c.roots.ClaudeProjects)
+	if err != nil {
+		return err
+	}
+	resolvedProjectDir, err := filepath.EvalSymlinks(projectDir)
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(filepath.Dir(resolvedProjectDir)) != filepath.Clean(resolvedRoot) {
+		return nil
+	}
+	paths, err := filepath.Glob(filepath.Join(resolvedProjectDir, "*.jsonl"))
 	if err != nil || len(paths) == 0 {
 		return err
 	}
@@ -900,18 +922,32 @@ func (c *Collector) RecordBackgroundTask(
 		filepath.Base(filepath.Dir(resolved)) == "background-tasks"
 	var errs []error
 	for _, path := range paths {
+		entryInfo, lstatErr := os.Lstat(path)
+		if lstatErr != nil {
+			errs = append(errs, lstatErr)
+			continue
+		}
+		if !entryInfo.Mode().IsRegular() {
+			continue
+		}
 		resolvedPath, resolveErr := filepath.EvalSymlinks(path)
 		if resolveErr != nil {
 			errs = append(errs, resolveErr)
 			continue
 		}
+		if filepath.Clean(filepath.Dir(resolvedPath)) != filepath.Clean(resolvedProjectDir) {
+			continue
+		}
+		nativeID := strings.TrimSuffix(filepath.Base(resolvedPath), ".jsonl")
+		metaID, metaCWD, metaOK := readClaudeTranscriptMeta(ctx, resolvedPath)
+		trustedFile := trustedWorkspace && metaOK && metaID == nativeID && sameWorkspacePath(metaCWD, resolved)
 		errs = append(errs, c.recordHook(ctx, sessionID, HookSignal{
 			Event:           BackgroundTaskEvent,
 			Harness:         harness,
-			NativeSessionID: strings.TrimSuffix(filepath.Base(resolvedPath), ".jsonl"),
+			NativeSessionID: nativeID,
 			TranscriptPath:  resolvedPath,
 			ProviderHint:    route.ProviderHint,
-		}, trustedWorkspace))
+		}, trustedFile))
 	}
 	return errors.Join(errs...)
 }

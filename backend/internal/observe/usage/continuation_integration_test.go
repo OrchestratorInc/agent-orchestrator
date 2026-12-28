@@ -104,7 +104,7 @@ func TestCollectorCountsABackgroundTaskWithoutFinalizingTheWorker(t *testing.T) 
 		return '-'
 	}, resolved)
 	writeLine(t, filepath.Join(claudeRoot, projectDir, "title-call.jsonl"),
-		`{"type":"assistant","uuid":"u1","message":{"id":"msg-t","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":40,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":6}}}`+"\n")
+		`{"type":"assistant","sessionId":"title-call","cwd":`+strconv.Quote(resolved)+`,"uuid":"u1","message":{"id":"msg-t","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":40,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":6}}}`+"\n")
 	titlePath := filepath.Join(claudeRoot, projectDir, "title-call.jsonl")
 	workerPath := filepath.Join(claudeRoot, "encoded-worker", "worker-root.jsonl")
 	writeLine(t, workerPath,
@@ -243,7 +243,7 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 			return '-'
 		}, resolved)
 		path := filepath.Join(claudeRoot, dirName, id+".jsonl")
-		writeLine(t, path, `{"type":"assistant","uuid":"u1","message":{"id":"msg-`+id+`","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":`+strconv.Itoa(tokens)+`,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
+		writeLine(t, path, `{"type":"assistant","sessionId":`+strconv.Quote(id)+`,"cwd":`+strconv.Quote(resolved)+`,"uuid":"u1","message":{"id":"msg-`+id+`","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":`+strconv.Itoa(tokens)+`,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
 		mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, workspace))
 		binding, ok, err := store.GetUsageBinding(ctx, session.ID, session.Harness, id)
 		if err != nil || !ok {
@@ -360,7 +360,9 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		path, binding, _ := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-coord", 19)
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			if _, err := os.Stat(path); os.IsNotExist(err) {
+			_, fileErr := os.Stat(path)
+			_, dirErr := os.Stat(filepath.Dir(path))
+			if os.IsNotExist(fileErr) && os.IsNotExist(dirErr) {
 				break
 			}
 			time.Sleep(15 * time.Millisecond)
@@ -855,6 +857,186 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		mustNoError(t, err)
 		if !found || disp.CleanupState != domain.UsageDisposablePending {
 			t.Fatalf("unread missing disposable state = found:%v %+v, want pending", found, disp)
+		}
+	})
+
+	t.Run("symlink alias in title project never binds or deletes external transcript", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		personalPath := filepath.Join(claudeRoot, "personal-project", "personal.jsonl")
+		writeLine(t, personalPath, `{"type":"assistant","sessionId":"personal","cwd":"/personal","uuid":"p1","message":{"id":"msg-p","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
+		workspace := filepath.Join(t.TempDir(), "background-tasks", "title-alias")
+		mustNoError(t, os.MkdirAll(workspace, 0o700))
+		resolved, err := filepath.EvalSymlinks(workspace)
+		mustNoError(t, err)
+		dirName := strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+				return r
+			}
+			return '-'
+		}, resolved)
+		titleDir := filepath.Join(claudeRoot, dirName)
+		mustNoError(t, os.MkdirAll(titleDir, 0o700))
+		aliasPath := filepath.Join(titleDir, "alias.jsonl")
+		if err := os.Symlink(personalPath, aliasPath); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, workspace))
+		if _, ok, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "personal"); err != nil || ok {
+			t.Fatalf("symlink target unexpectedly bound: ok=%v err=%v", ok, err)
+		}
+		if _, ok, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "alias"); err != nil || ok {
+			t.Fatalf("symlink alias unexpectedly bound: ok=%v err=%v", ok, err)
+		}
+		if _, err := os.Stat(personalPath); err != nil {
+			t.Fatalf("personal transcript missing: %v", err)
+		}
+
+		linkedWorkspace := filepath.Join(t.TempDir(), "background-tasks", "title-linked-dir")
+		mustNoError(t, os.MkdirAll(linkedWorkspace, 0o700))
+		linkedResolved, err := filepath.EvalSymlinks(linkedWorkspace)
+		mustNoError(t, err)
+		linkedDirName := strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+				return r
+			}
+			return '-'
+		}, linkedResolved)
+		mustNoError(t, os.Symlink(filepath.Dir(personalPath), filepath.Join(claudeRoot, linkedDirName)))
+		mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, linkedWorkspace))
+		if _, ok, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "personal"); err != nil || ok {
+			t.Fatalf("symlinked project dir target unexpectedly bound: ok=%v err=%v", ok, err)
+		}
+		if _, err := os.Stat(personalPath); err != nil {
+			t.Fatalf("personal transcript missing after symlinked project dir: %v", err)
+		}
+	})
+
+	t.Run("unrelated transcript inside title project is never marked disposable", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		workspace := filepath.Join(t.TempDir(), "background-tasks", "title-unrelated")
+		mustNoError(t, os.MkdirAll(workspace, 0o700))
+		resolved, err := filepath.EvalSymlinks(workspace)
+		mustNoError(t, err)
+		dirName := strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+				return r
+			}
+			return '-'
+		}, resolved)
+		otherCWD := filepath.Join(t.TempDir(), "personal-repo")
+		path := filepath.Join(claudeRoot, dirName, "unrelated.jsonl")
+		writeLine(t, path, `{"type":"assistant","sessionId":"unrelated","cwd":`+strconv.Quote(otherCWD)+`,"uuid":"u1","message":{"id":"msg-u","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":7,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
+		mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, workspace))
+		binding, ok, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "unrelated")
+		if err != nil || !ok {
+			t.Fatalf("binding ok=%v err=%v", ok, err)
+		}
+		sources, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		if _, found, err := store.GetUsageDisposableSource(ctx, sources[0].ID); err != nil || found {
+			t.Fatalf("unrelated transcript marked disposable: found=%v err=%v", found, err)
+		}
+		current := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
+		first, err := ingestor.Ingest(ctx, sources[0].ID)
+		mustNoError(t, err)
+		if first.RetryAt != nil {
+			current = *first.RetryAt
+			_, err = ingestor.Ingest(ctx, sources[0].ID)
+			mustNoError(t, err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("unrelated transcript in title project was deleted: %v", err)
+		}
+	})
+
+	t.Run("settled partial binding retries transient cleanup failure while error sibling retains file", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		workspace := filepath.Join(t.TempDir(), "background-tasks", "title-partial")
+		mustNoError(t, os.MkdirAll(workspace, 0o700))
+		resolved, err := filepath.EvalSymlinks(workspace)
+		mustNoError(t, err)
+		dirName := strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+				return r
+			}
+			return '-'
+		}, resolved)
+		path := filepath.Join(claudeRoot, dirName, "title-partial.jsonl")
+		writeLine(t, path, `{"type":"assistant","sessionId":"title-partial","cwd":`+strconv.Quote(resolved)+`,"uuid":"u1","message":{"id":"msg-partial","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":11,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n{bad-json")
+		mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, workspace))
+		binding, ok, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "title-partial")
+		if err != nil || !ok {
+			t.Fatalf("binding ok=%v err=%v", ok, err)
+		}
+		sources, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+
+		failClaimOpen := true
+		current := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
+		ingestor.openTranscript = func(p string) (*os.File, error) {
+			if failClaimOpen && strings.Contains(filepath.Base(p), ".ao-cleanup-") {
+				return nil, errors.New("transient claim open error")
+			}
+			return os.Open(p)
+		}
+		var res IngestResult
+		for range 3 {
+			res, err = ingestor.Ingest(ctx, sources[0].ID)
+			mustNoError(t, err)
+			if res.RetryAt != nil {
+				current = *res.RetryAt
+			}
+		}
+		afterFirstCleanup, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "title-partial")
+		mustNoError(t, err)
+		if afterFirstCleanup.State != domain.UsageBindingPartial {
+			t.Fatalf("binding state = %s, want partial", afterFirstCleanup.State)
+		}
+		if res.RetryAt == nil {
+			t.Fatal("expected retry after transient claim-open failure on partial binding")
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("transcript missing after transient claim-open failure: %v", err)
+		}
+
+		failClaimOpen = false
+		_, err = ingestor.Ingest(ctx, sources[0].ID)
+		mustNoError(t, err)
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("settled partial disposable transcript was not deleted on retry: %v", err)
+		}
+		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+			t.Fatalf("empty project dir was not deleted on retry: %v", err)
+		}
+		disp, found, err := store.GetUsageDisposableSource(ctx, sources[0].ID)
+		mustNoError(t, err)
+		if !found || disp.CleanupState != domain.UsageDisposableDeleted {
+			t.Fatalf("disposable state after partial retry = found:%v %+v, want deleted", found, disp)
+		}
+
+		errPath, errBinding, errSource := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-partial-sib", 12)
+		_, err = store.InsertUsageSource(ctx, domain.UsageSourceRecord{
+			BindingID:       errBinding.ID,
+			Kind:            domain.UsageSourceClaudeSubagent,
+			NativeSessionID: "title-partial-sib",
+			SubagentID:      "agent-err",
+			ArtifactPath:    filepath.Join(filepath.Dir(errPath), "sub.jsonl"),
+			FileIdentity:    "sub-err-id",
+			State:           domain.UsageSourceError,
+			LastErrorCode:   domain.UsageErrorSourceReadFailed,
+			UpdatedAt:       current,
+		})
+		mustNoError(t, err)
+		_, err = store.MarkUsageSourceState(ctx, errSource.ID, domain.UsageSourceComplete, "", nil, current)
+		mustNoError(t, err)
+		_, err = store.UpdateUsageBindingState(ctx, errBinding.ID, domain.UsageBindingPartial, domain.UsageErrorArtifactMissing, current)
+		mustNoError(t, err)
+		_, err = ingestor.Ingest(ctx, errSource.ID)
+		mustNoError(t, err)
+		if _, err := os.Stat(errPath); err != nil {
+			t.Fatalf("partial binding with error sibling deleted disposable transcript: %v", err)
 		}
 	})
 }
