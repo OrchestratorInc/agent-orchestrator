@@ -134,7 +134,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
 import { botFaceKey, useBotFace } from "../stores/bot-face-store";
-import { isSessionUnread, sessionReadKey, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
+import { isSessionUnread, sessionReadKey, sharedReadState, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { orchestratorActivityTime, sharedSessionsGroup, STANDALONE_SESSIONS_GROUP, useSidebarViewStore, type SidebarDensity, type SidebarOrchestratorSort, type SidebarSessionSort } from "../stores/sidebar-view-store";
 import { useWorkspaceMembers } from "../hooks/useTeams";
 import type { CloudCpOrgMember } from "../lib/cloud-cp";
@@ -2541,10 +2541,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const active = botViewActive || sessionOpen;
 	useMarkBotChatRead(sessionOpen ? orchestrator : undefined, lastMessage?.assistantMessageTimes);
 	const readKey = orchestrator ? sessionReadKey(orchestrator) : "";
-	const readUntil = useSessionReadStore((state) => (orchestrator ? (state.readAt[readKey] ?? state.baseline) : Number.POSITIVE_INFINITY));
-	const sessionUnread = Boolean(orchestrator && Number.isFinite(Date.parse(orchestrator.updatedAt)) && Date.parse(orchestrator.updatedAt) > readUntil);
-	const { count: unreadCount, capped: unreadCapped } = orchestrator
-		? countUnreadAssistantMessages(lastMessage, readUntil, sessionUnread)
+	const readHere = useSessionReadStore((state) => state.readAt[readKey] ?? state.baseline);
+	const read = orchestrator && sharedReadState(orchestrator, readHere);
+	const { count: unreadCount, capped: unreadCapped } = read
+		? countUnreadAssistantMessages(lastMessage, read.readUntil, read.unread)
 		: { count: 0, capped: false };
 	const unreadBadgeText = unreadCount > 99 ? "99+" : unreadCapped ? `${unreadCount}+` : String(unreadCount);
 	const rowIndicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
