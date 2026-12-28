@@ -4096,6 +4096,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// No stopPropagation: the shell's window listener must still see the drop
 		// to reset its drag tracking. preventDefault tells it the drop is taken.
 		if (acceptDroppedFiles(Array.from(event.dataTransfer?.files ?? []))) event.preventDefault();
+		else if (typeof event.dataTransfer?.getData === "function") onDraftPaste?.(event.dataTransfer.getData("text/plain"));
 	}
 
 	/**

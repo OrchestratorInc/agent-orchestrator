@@ -392,7 +392,7 @@ describe("shared session chat", () => {
 describe("useSharedDraft", () => {
 	const publishSessionDraft = vi.fn<(orgId: string, sessionId: string, draft: { text: string }) => Promise<void>>();
 	const client = { publishSessionDraft } as unknown as Parameters<typeof useSharedDraft>[0]["client"];
-	const open = (sessionId: string) => renderHook((props: { sessionId: string }) => useSharedDraft({ client, orgId: "org-1", active: true, ...props }), { initialProps: { sessionId } });
+	const open = (sessionId: string, active = true) => renderHook((props: { sessionId: string; active?: boolean }) => useSharedDraft({ client, orgId: "org-1", active, ...props }), { initialProps: { sessionId } as { sessionId: string; active?: boolean } });
 	const sent = () => publishSessionDraft.mock.calls.map(([, sessionId, draft]) => [sessionId, draft.text]);
 
 	beforeEach(() => {
@@ -415,6 +415,16 @@ describe("useSharedDraft", () => {
 		await act(async () => { result.current.noteDraft("f"); result.current.noteDraft("for b"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 		await act(async () => { finish(); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 		expect(sent()).toEqual([["draft-a", "for a"], ["draft-b", "for b"], ["draft-a", ""]]);
+	});
+
+	it("keeps text written while alone private when someone else arrives, and shares what is typed from then on", async () => {
+		const { result, rerender } = open("draft-alone", false);
+		await act(async () => { result.current.noteDraft("s"); result.current.noteDraft("salary 90k"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		expect(sent()).toEqual([]);
+		await act(async () => { rerender({ sessionId: "draft-alone", active: true }); });
+		await act(async () => { result.current.noteDraft("salary 90k ok"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { result.current.noteDraft(""); result.current.noteDraft("salary 90k"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		expect(sent().map(([, text]) => text)).toEqual([PASTED_MARK, `${PASTED_MARK} ok`, "", PASTED_MARK]);
 	});
 
 	it("removes a deleted draft again until the server has it gone, also after the chat was closed", async () => {

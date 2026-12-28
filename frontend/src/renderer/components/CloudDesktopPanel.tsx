@@ -237,6 +237,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	const [owner, setOwner] = useState<"none" | "person">("none");
 	const [holderUserId, setHolderUserId] = useState<string>();
 	const [pointer, setPointer] = useState<{ x: number; y: number; down: boolean }>();
+	const shownToRef = useRef(people);
+	shownToRef.current = people;
 	const holder = owner === "person" && !holding ? people?.find((person) => person.userId === holderUserId) : undefined;
 	const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 800 });
 	const dimensionsRef = useRef(dimensions);
@@ -362,7 +364,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 							setDimensions({ width: msg.width, height: msg.height });
 						}
 					} else if (msg.type === "pointer") {
-						setPointer({ x: msg.x, y: msg.y, down: Boolean(msg.down) });
+						if (shownToRef.current?.length) setPointer({ x: msg.x, y: msg.y, down: Boolean(msg.down) });
 					} else if (msg.type === "error" && msg.message) {
 						setErrorText(msg.message);
 					}

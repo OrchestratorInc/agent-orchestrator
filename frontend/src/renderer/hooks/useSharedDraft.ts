@@ -4,12 +4,14 @@ import { splitCloudAttachmentReferences } from "../lib/cloud-attachments";
 import { editSharedDraft, EMPTY_SHARED_DRAFT, readableDraft, rememberPaste, type SharedDraft } from "../lib/shared-draft";
 
 /** At most how often a draft is shared while its writer types. */
-export const DRAFT_PUBLISH_MS = 300;
+export const DRAFT_PUBLISH_MS = 1_000;
 /** How long after the last keystroke someone still counts as typing. */
 export const TYPING_IDLE_MS = 5_000;
 /** How often an open draft is shared again; the server drops one after a minute. */
 export const DRAFT_KEEP_MS = 20_000;
 const RETRY_MS = 2_000;
+/** A draft that did not change is asked for again after this long: a server closing its long polls answers at once. */
+const READ_AGAIN_MS = 1_000;
 /** The server drops a draft this long after it was last shared. */
 const DRAFT_EXPIRES_MS = 60_000;
 /** Typing starts with one character: a longer text this window has not seen written was restored, and may hold a paste. */
@@ -142,8 +144,10 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 		const text = splitCloudAttachmentReferences(full).text;
 		const edited = text !== draft.current.text;
 		const restored = !keptDrafts.has(sessionId) && text.length > UNSEEN_DRAFT_CHARS;
-		draft.current = restored
-			? { ...draft.current, text, pasted: [[0, text.length]], fresh: 0 }
+		// What someone wrote while alone was not meant for whoever opens the session next.
+		const writtenAlone = edited && !now.current.active && text !== "";
+		draft.current = restored || writtenAlone
+			? { ...editSharedDraft(draft.current, text), pasted: [[0, text.length]] }
 			: editSharedDraft(draft.current, text);
 		keptDrafts.set(sessionId, draft.current);
 		caret.current = Math.min(position ?? text.length, text.length);
@@ -206,8 +210,10 @@ export function useReadDraft({ client, orgId, sessionId, userId }: {
 				try {
 					const answer = await client.readSessionDraft(orgId, sessionId, userId, revision, { signal: stop.signal });
 					if (stop.signal.aborted) return;
+					const unchanged = revision === answer.draft.revision;
 					revision = answer.draft.revision;
 					setDraft(answer.draft);
+					if (unchanged) await new Promise((resolve) => setTimeout(resolve, READ_AGAIN_MS));
 				} catch (error) {
 					if (stop.signal.aborted || (error instanceof CloudCpError && (error.status === 403 || error.status === 404))) {
 						if (!stop.signal.aborted) setDraft(undefined);
