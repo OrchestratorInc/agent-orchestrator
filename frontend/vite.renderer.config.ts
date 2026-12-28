@@ -3,6 +3,7 @@
 // (package.json test script) because it only auto-discovers vite.config.*.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vitest/config";
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite";
 import { fileURLToPath, URL } from "node:url";
@@ -119,11 +120,14 @@ const CLOUD_CP_WS_ORIGINS = CLOUD_CP_ORIGINS.map((origin) => origin.replace(/^ht
 export function inlineScriptHashes(html: string): string[] {
 	const hashes: string[] = [];
 	for (const match of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) {
-		const hash = createHash("sha256").update(match[1]).digest("base64");
+		const hash = createHash("sha256").update(match[1].replace(/\r\n/g, "\n")).digest("base64");
 		hashes.push(`'sha256-${hash}'`);
 	}
 	return hashes;
 }
+
+/** Wrapped is framed with srcdoc, which inherits this policy, so its own script needs a hash here too. */
+const WRAPPED_PAGE = fileURLToPath(new URL("./src/renderer/components/wrapped/template.html", import.meta.url));
 
 export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: readonly string[] = []): string {
 	const scriptSrc = [
@@ -208,7 +212,7 @@ const injectCspMeta: Plugin = {
 					tag: "meta",
 					attrs: {
 						"http-equiv": "Content-Security-Policy",
-						content: contentSecurityPolicy("build", inlineScriptHashes(html)),
+						content: contentSecurityPolicy("build", [...inlineScriptHashes(html), ...inlineScriptHashes(readFileSync(WRAPPED_PAGE, "utf8"))]),
 					},
 					injectTo: "head-prepend",
 				},
