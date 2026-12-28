@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -155,7 +156,8 @@ func plainFolderProject(project domain.ProjectRecord, rec domain.SessionRecord) 
 }
 
 // copyForkFiles copies the source's artifacts into the fork's artifact
-// folder, as of the forked turn when the fork has one, and its message
+// folder, as of the forked turn when the fork has one, registers the ones
+// registered there, and copies its message
 // attachments into the fork's own store.
 func (m *Manager) copyForkFiles(ctx context.Context, fork *ports.SpawnFork, id domain.SessionID, artifactDir string) error {
 	if artifactDir != "" {
@@ -168,8 +170,57 @@ func (m *Manager) copyForkFiles(ctx context.Context, fork *ports.SpawnFork, id d
 		if err != nil {
 			return err
 		}
+		if err := m.registerForkArtifacts(ctx, fork, id, artifactDir); err != nil {
+			return err
+		}
 	}
 	return m.copyForkAttachments(ctx, fork, id)
+}
+
+type artifactRegistrar interface {
+	ListSessionArtifactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.SessionArtifactRecord, error)
+	AddSessionArtifacts(ctx context.Context, id domain.SessionID, registrations []domain.SessionArtifactRegistration, registeredAt time.Time) ([]string, bool, error)
+}
+
+// registerForkArtifacts registers the copied files that were registered in the
+// source by the forked turn. They are new artifacts of the fork, so the
+// source's published links stay its own.
+func (m *Manager) registerForkArtifacts(ctx context.Context, fork *ports.SpawnFork, id domain.SessionID, dir string) error {
+	store, ok := m.store.(artifactRegistrar)
+	if !ok || fork.SourceSessionID == "" {
+		return nil
+	}
+	rows, err := store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{fork.SourceSessionID})
+	if err != nil {
+		return errors.Errorf("list artifacts of %s: %w", fork.SourceSessionID, err)
+	}
+	olderTurn := !fork.ArtifactsAsOf.IsZero() || fork.ArtifactsTurnID != ""
+	var registrations []domain.SessionArtifactRegistration
+	for _, row := range rows[fork.SourceSessionID] {
+		if row.RegisteredAt == nil || (!fork.ArtifactsAsOf.IsZero() && row.RegisteredAt.After(fork.ArtifactsAsOf)) {
+			continue
+		}
+		paths := []string{row.Path}
+		if olderTurn {
+			// A later turn may have renamed it; the newest earlier path is last.
+			for _, previous := range slices.Backward(row.PreviousPaths) {
+				paths = append(paths, previous)
+			}
+		}
+		for _, path := range paths {
+			if registration, err := sessionartifacts.Registrable(dir, path); err == nil {
+				registrations = append(registrations, registration)
+				break
+			}
+		}
+	}
+	if len(registrations) == 0 {
+		return nil
+	}
+	if _, _, err := store.AddSessionArtifacts(ctx, id, registrations, m.clock()); err != nil {
+		return errors.Errorf("register artifacts of %s: %w", id, err)
+	}
+	return nil
 }
 
 // copyForkArtifacts copies the source's artifact files into the fork's own
