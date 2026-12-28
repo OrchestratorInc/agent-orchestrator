@@ -171,13 +171,22 @@ func TestSessionFolders(t *testing.T) {
 	}
 	tokenSpawn.Header.Set("content-type", "application/json")
 	tokenSpawn.Header.Set("Authorization", "Bearer "+docsOnly.Secret)
-	refused, err := httpClient.Do(tokenSpawn)
+	tokenRes, err := httpClient.Do(tokenSpawn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = refused.Body.Close()
-	if refused.StatusCode != http.StatusForbidden {
-		t.Fatalf("a docs-only token filed a worker in shop's list: HTTP %d", refused.StatusCode)
+	var tokenWorker struct {
+		Session struct {
+			ID string `json:"id"`
+		} `json:"session"`
+	}
+	decodeErr := json.NewDecoder(tokenRes.Body).Decode(&tokenWorker)
+	_ = tokenRes.Body.Close()
+	if tokenRes.StatusCode != http.StatusCreated || decodeErr != nil {
+		t.Fatalf("a docs-only token's spawn: HTTP %d, %v", tokenRes.StatusCode, decodeErr)
+	}
+	if got := d.folders(docs)["Token made"]; !slices.Equal(got, []string{tokenWorker.Session.ID}) {
+		t.Fatalf("a token's worker is filed in its own project's folder: docs folders %v", d.folders(docs))
 	}
 	expect("a token reaches no folder outside its grant", shop, map[string][]string{"Checkout redesign": {a, b}, "Bug fixes": {c}, "Other repositories": {abroad, placed}, "Spikes": {spike}})
 	d.mustAO(lead, shop, "folder", "delete", "Other repositories")
