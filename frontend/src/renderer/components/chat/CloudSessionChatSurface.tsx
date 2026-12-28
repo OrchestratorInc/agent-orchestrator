@@ -1097,8 +1097,11 @@ export function toSnapshot(
 		{ partial, hiddenTurnIds: branches?.hiddenTurnIds, now },
 	) as unknown as ConversationSnapshot;
 	const bySequence = new Map<number, CloudCpClientEvent>();
+	const ownPrompts = new Set<number>();
 	for (const event of events) {
-		if (event.type === "chat.user_message" || event.type.startsWith("session.") || event.type === "workspace.setup") bySequence.set(event.sequence, event);
+		if (event.type === "chat.user_message") {
+			if (editable && eventPayload(event).authorUserId === viewerUserId) ownPrompts.add(event.sequence);
+		} else if (event.type.startsWith("session.") || event.type === "workspace.setup") bySequence.set(event.sequence, event);
 	}
 	const planPausedTurns = new Set<string>();
 	const notice = session.cloud?.desiredState === "paused" ? latestPlanPauseNotice(events) : undefined;
@@ -1135,14 +1138,13 @@ export function toSnapshot(
 		if (item.kind === "activity" && item.detail?.event === "steer" && item.detail.pending && planPausedTurns.has(item.turnId ?? "")) continue;
 		if (item.kind === "message" && item.role === "user") {
 			if (item.turnId && steeringTurns.has(item.turnId)) continue;
-			const payload = eventPayload(bySequence.get(item.sequence)!);
 			const sentId = item.turnId ? sentIds?.get(item.turnId) : undefined;
 			if (item.origin !== "automation" && sentId) item.clientMessageId = sentId;
 			if (item.turnId?.startsWith(LOCAL_TURN_PREFIX)) {
 				item.id = item.turnId;
 				item.delivery = "sending";
 			}
-			if (editable && item.origin !== "automation" && !item.content && !item.fromAside && payload.authorUserId === viewerUserId) item.editAvailable = true;
+			if (editable && item.origin !== "automation" && !item.content && !item.fromAside && ownPrompts.has(item.sequence)) item.editAvailable = true;
 		}
 		let shown: ConversationItem | undefined = item;
 		if (item.kind === "activity" && item.activityKind === "system") {

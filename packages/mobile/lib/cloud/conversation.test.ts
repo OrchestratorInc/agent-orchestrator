@@ -208,6 +208,12 @@ describe("cloud conversation projection", () => {
 		expect(snapshot.items[0]).toMatchObject({ activityKind: "command", status: "completed", summary: "npm test", detail: { output: "ok 1\nok 2\n", command: "npm test" } });
 		expect(snapshot.items[1]).toMatchObject({ activityKind: "file_change", detail: { files: [{ path: "a.ts", patch: expect.stringContaining("+new") }] } });
 		expect(snapshot.turns[0].diff?.files).toEqual([expect.objectContaining({ path: "a.ts", additions: 2, deletions: 1 })]);
+		for (const reserved of [7, "render", "steer", "workspace.script.run", "session.model_unavailable"]) {
+			const opaque = cloudConversationSnapshot(session(), [event("chat.activity", { turnId: "opaque", activity: {
+				id: "opaque", kind: "command", status: "completed", summary: "echo hi", detail: { command: "echo hi", event: reserved, pending: true, scriptRun: { status: "running" }, payload: { model: "missing" } },
+			} })]);
+			expect(opaque.items).toContainEqual(expect.objectContaining({ activityKind: "command", summary: "echo hi", detail: expect.objectContaining({ command: "echo hi" }) }));
+		}
 	});
 
 	it("reads the worker's plan, context use, subagent parents, exit codes and approval subject", () => {
