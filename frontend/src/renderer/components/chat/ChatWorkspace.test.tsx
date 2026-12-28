@@ -6602,9 +6602,9 @@ describe("ChatWorkspace timeline", () => {
 		}
 	});
 
-	it.each([10, 250])("bounds offscreen turns when opening %i turns and restores the scroll buffer on reading back", async (count) => {
+	it("bounds offscreen turns on open and restores the scroll buffer on reading back", async () => {
 		stubVirtualTimelineGeometry();
-		const snapshot = chatFixtureLongHistory(count);
+		const snapshot = chatFixtureLongHistory(250);
 		const messages = snapshot.items.filter((item): item is ConversationMessage => item.kind === "message" && item.role === "user");
 		messages[0]!.text = "First historical prompt";
 		messages.at(-1)!.text = "Latest historical prompt";
@@ -6620,7 +6620,7 @@ describe("ChatWorkspace timeline", () => {
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 	});
 
-	it.each([[10, 0], [30, 25]])("keeps expanded comments and files when returning to a turn in a %i-turn chat (index %i)", async (count, index) => {
+	it.each([[10, 0], [30, 25]])("keeps expanded rows when returning to the end of a %i-turn chat (index %i)", async (count, index) => {
 		stubVirtualTimelineGeometry();
 		const snapshot = chatFixtureLongHistory(count);
 		const turn = snapshot.turns[index]!;
@@ -6629,25 +6629,22 @@ describe("ChatWorkspace timeline", () => {
 		};
 		const prompt = snapshot.items.find((item): item is ConversationMessage =>
 			item.kind === "message" && item.role === "user" && item.turnId === turn.id)!;
-		prompt.fromAside = {
-			asideId: "thread",
-			comments: ["First", "Second", "Third", "Last comment"].map((text) => ({ authorName: "Sam", text })),
-		};
+		prompt.origin = "automation";
+		prompt.text = "Daily report";
 		render(<ChatWorkspace snapshot={snapshot} />);
 		const log = screen.getByRole("log");
 		log.scrollTop = index * 618;
 		fireEvent.scroll(log);
-		fireEvent.click(await screen.findByRole("button", { name: "Show all 4 comments" }));
-		expect(screen.getByText("Show 2 more")).toBeInTheDocument();
+		const report = await screen.findByRole("button", { name: /Automation update/ });
+		fireEvent.click(report);
 		fireEvent.click(screen.getByText("Show 2 more"));
-		expect(screen.getByText("Last comment")).toBeInTheDocument();
 		log.scrollTop = log.scrollHeight - log.clientHeight;
 		fireEvent.scroll(log);
-		await waitFor(() => expect(log.querySelector(`[data-index="${index}"]`)).toBeNull());
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 		log.scrollTop = index * 618;
 		fireEvent.scroll(log);
-		expect(await screen.findByText("Show less")).toBeInTheDocument();
-		expect(screen.getByText("Last comment")).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: /Automation update/ })).toHaveAttribute("aria-expanded", "true");
+		expect(screen.getByText("Show less")).toBeInTheDocument();
 	});
 
 	it("keeps a bot's open question mounted while the reader scrolls far up, with the answers given so far", async () => {

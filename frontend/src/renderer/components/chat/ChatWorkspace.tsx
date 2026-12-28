@@ -4743,7 +4743,8 @@ export function Timeline({
 	// Coming back to a chat the reader left mid-history reopens there, not at the end.
 	const pendingReading = useRef<ReadingPosition | undefined>(readingPositions.get(uiSessionId));
 	const pinnedRef = useRef(!pendingReading.current);
-	const [pinned, setPinned] = useState(!pendingReading.current);
+	const [followState, setFollowState] = useState<"opening" | "following" | "reading">(pendingReading.current ? "reading" : "opening");
+	const pinned = followState !== "reading";
 	const getScroller = useCallback(() => scroller.current, []);
 	// A bubbles chat keeps its newest bubble still while a reply streams above it (useScrollFollow).
 	const followsBubbles = Boolean(useContext(BubbleReplies));
@@ -4790,7 +4791,7 @@ export function Timeline({
 	}, []);
 	const setPinnedNow = useCallback((next: boolean) => {
 		pinnedRef.current = next;
-		setPinned(next);
+		setFollowState(next ? "following" : "reading");
 	}, []);
 	// The reader took over (scrolled up, opened a disclosure): stop following.
 	const releaseFollow = useCallback(() => {
@@ -6002,7 +6003,7 @@ export function Timeline({
 	lastPromptIndexRef.current = lastHumanPromptIndex;
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
 	const preview = useMemo(() => hoveredGroup && groupPreview(hoveredGroup), [hoveredGroup]);
-	const virtualized = groups.length >= CHAT_VIRTUALIZE_THRESHOLD;
+	const virtualized = groups.length > CHAT_VIRTUALIZE_THRESHOLD;
 	// A bubbles chat spaces its turns itself (rowGapsAbove), as padding inside each row,
 	// so a turn that carries on from the one above can sit 2px under it.
 	const eraLook = useContext(BotEraLook);
@@ -6171,10 +6172,9 @@ export function Timeline({
 		},
 		rangeExtractor: (range) => {
 			const visibleTurns = range.endIndex - range.startIndex + 1;
-			const overscan = pinned && range.endIndex === range.count - 1
-				? Math.min(range.overscan, visibleTurns)
-				: range.overscan;
-			const indexes = defaultRangeExtractor({ ...range, overscan });
+			const indexes = defaultRangeExtractor(followState === "opening" && range.endIndex === range.count - 1
+				? { ...range, overscan: Math.min(range.overscan, visibleTurns) }
+				: range);
 			let added = false;
 			const editing = messageEdit ? groups.findIndex((group) => turnEditing(group, messageEdit)) : -1;
 			if (editing >= 0 && !indexes.includes(editing)) {
@@ -8719,7 +8719,6 @@ const TurnGroup = memo(function TurnGroup({
 		return command ? [{ command, failed: item.status === "failed" }] : [];
 	});
 	const showResults = group.outcome?.state === "completed" && Boolean(copyableMessageId);
-	const filesKey = `${group.key}:files`;
 	return (
 		<TurnCommandRuns.Provider value={commandRuns}>
 		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
@@ -8727,10 +8726,6 @@ const TurnGroup = memo(function TurnGroup({
 		<div className="relative flex min-w-0 flex-col gap-2.5" data-bubble-stack={bubbleReplies ? "" : undefined}>
 			<TurnResults
 				diff={showResults ? group.diff : undefined}
-				filesDisclosure={showResults && group.diff ? {
-					expanded: Boolean(activityDisclosureOverrides[filesKey]),
-					onChange: (open) => onActivityDisclosureChange(filesKey, open),
-				} : undefined}
 				reportedArtifacts={showResults ? group.artifacts : undefined}
 				items={group.items}
 				onReview={onOpenFiles}
@@ -8949,10 +8944,6 @@ const TimelineItem = memo(function TimelineItem({
 				>
 				<HumanMessage
 					message={item}
-					threadDisclosure={item.fromAside && disclosureKey && onDisclosureChange ? {
-						expanded: disclosureOpen,
-						onChange: (open) => onDisclosureChange(disclosureKey, open),
-					} : undefined}
 					sessionId={sessionId}
 					apiBaseUrl={apiBaseUrl}
 					queued={queued}

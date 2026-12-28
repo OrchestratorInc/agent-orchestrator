@@ -1907,7 +1907,6 @@ function QueuedPromptButtons({ action }: { action: QueuedPromptAction }) {
 
 export function HumanMessage({
 	message,
-	threadDisclosure,
 	sessionId,
 	apiBaseUrl = getApiBaseUrl(),
 	queued,
@@ -1933,7 +1932,6 @@ export function HumanMessage({
 	status,
 }: {
 	message: ConversationMessage;
-	threadDisclosure?: RowDisclosure;
 	/** The staged paths are relative to this session's workspace. */
 	sessionId: string;
 	/** The live daemon origin; passed by the timeline so daemon restarts refresh images. */
@@ -2108,7 +2106,7 @@ export function HumanMessage({
 						</AttachmentStrip>
 					) : null}
 					{message.fromAside ? (
-						<FromCommentThreadCard thread={message.fromAside} disclosure={threadDisclosure} />
+						<FromCommentThreadCard thread={message.fromAside} />
 					) : aside ? (
 						<div className="flex max-w-[min(78%,560px)] flex-col items-start gap-1" data-chat-aside={aside}>
 							<div className={asideBoxClass(queued)} data-chat-aside-box="" data-queued={queued ? "" : undefined}>
@@ -2187,13 +2185,6 @@ export function HumanMessage({
 	);
 }
 
-type RowDisclosure = { expanded: boolean; onChange: (expanded: boolean) => void };
-
-function useRowDisclosure(disclosure?: RowDisclosure): RowDisclosure {
-	const [expanded, onChange] = useState(false);
-	return disclosure ?? { expanded, onChange };
-}
-
 /** How many comments a "From a comment thread" card shows before "Show all". */
 export const FROM_THREAD_COMMENTS_SHOWN = 3;
 
@@ -2206,13 +2197,9 @@ export const FROM_THREAD_COMMENTS_SHOWN = 3;
  * control plane has no separate request (it was the last comment), so it
  * starts at the quote.
  */
-export function FromCommentThreadCard({ thread, className, disclosure }: {
-	thread: NonNullable<ConversationMessage["fromAside"]>;
-	className?: string;
-	disclosure?: RowDisclosure;
-}) {
+export function FromCommentThreadCard({ thread, className }: { thread: NonNullable<ConversationMessage["fromAside"]>; className?: string }) {
 	const { t } = useTranslation();
-	const { expanded, onChange: setExpanded } = useRowDisclosure(disclosure);
+	const [expanded, setExpanded] = useState(false);
 	const total = thread.commentCount ?? thread.comments.length + (thread.omittedComments ?? 0);
 	const hidden = Math.max(0, thread.comments.length - FROM_THREAD_COMMENTS_SHOWN);
 	const shown = expanded ? thread.comments : thread.comments.slice(0, FROM_THREAD_COMMENTS_SHOWN);
@@ -2258,7 +2245,7 @@ export function FromCommentThreadCard({ thread, className, disclosure }: {
 					aria-expanded={expanded}
 					className="w-fit"
 					data-from-comment-toggle=""
-					onClick={() => setExpanded(!expanded)}
+					onClick={() => setExpanded((value) => !value)}
 					size="xs"
 					type="button"
 					variant="link"
@@ -6010,7 +5997,6 @@ function fileChangeIcon(status: DiffStatus): StepIcon {
  */
 export function TurnResults({
 	children,
-	filesDisclosure,
 	diff,
 	reportedArtifacts,
 	items,
@@ -6019,7 +6005,6 @@ export function TurnResults({
 	onOpenArtifact,
 }: {
 	children?: ReactNode;
-	filesDisclosure?: RowDisclosure;
 	/** Absent for an agent that reports no diffs, or a turn that only wrote artifacts. */
 	diff?: TurnDiff;
 	/** The artifacts the daemon saw the turn create or edit. */
@@ -6047,7 +6032,7 @@ export function TurnResults({
 			{split.artifacts.length > 0 && source ? (
 				<TurnArtifacts artifacts={split.artifacts} sessionId={source.sessionId} cloud={source.cloud} onOpenArtifact={onOpenArtifact} />
 			) : null}
-			{files && !hideChanges ? <TurnChangedFiles diff={files} disclosure={filesDisclosure} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
+			{files && !hideChanges ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
 		</>
 	);
 }
@@ -6131,14 +6116,12 @@ export function TurnArtifacts({
  */
 export function TurnChangedFiles({
 	diff,
-	disclosure,
 	live,
 	onReview,
 	onOpenFile,
 	items,
 }: {
 	diff: TurnDiff;
-	disclosure?: RowDisclosure;
 	live?: boolean;
 	/** Opens the session Files inspector for the full workspace diff. */
 	onReview?: () => void;
@@ -6153,7 +6136,7 @@ export function TurnChangedFiles({
 }) {
 	const { t } = useTranslation();
 	const bubbleReplies = useContext(BubbleReplies);
-	const { expanded, onChange: setExpanded } = useRowDisclosure(disclosure);
+	const [expanded, setExpanded] = useState(false);
 	const openFileDefault = useChatFileDefaultOpen();
 	const pathHints = useMemo(() => turnPathHints(items), [items]);
 	if (diff.files.length === 0) return null;
@@ -6324,7 +6307,7 @@ export function TurnChangedFiles({
 
 			{hidden > 0 ? (
 				<Pressable
-					onClick={() => setExpanded(!expanded)}
+					onClick={() => setExpanded((prev) => !prev)}
 					aria-expanded={expanded}
 					className="flex w-full items-center gap-1.5 px-3 pb-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
 				>
