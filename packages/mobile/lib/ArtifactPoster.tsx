@@ -88,8 +88,11 @@ function Preview(props: PreviewProps) {
 		return refreshFrame(cacheKey, { backend, sessionId, path }, setAttempt, { previous: previousKey, deferWarm: true });
 	}, [verified, backend, sessionId, path, cacheKey, previousKey, setAttempt]);
 
+	const lastRefresh = useRef(retries);
 	useLayoutEffect(() => {
-		if (retries) retryFrame(cacheKey, setAttempt);
+		const changed = retries !== lastRefresh.current;
+		lastRefresh.current = retries;
+		if (changed && retries) retryFrame(cacheKey, setAttempt);
 	}, [retries, cacheKey, setAttempt]);
 
 	if (!allowed) return null;

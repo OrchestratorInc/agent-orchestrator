@@ -64,11 +64,15 @@ private final class ArtifactFrameView: ExpoView {
     CATransaction.commit()
   }
 
-  private static func isUniform(_ pixels: UnsafePointer<UInt8>) -> Bool {
-    let center = (48 * 96 + 48) * 4
-    for y in 1..<95 {
-      for x in 1..<95 {
-        let offset = (y * 96 + x) * 4
+  private static func isUniform(_ pixels: UnsafePointer<UInt8>, width: Int, height: Int) -> Bool {
+    let center = ((height / 2) * width + width / 2) * 4
+    for y in 0..<height {
+      for x in 0..<width {
+        let offset = (y * width + x) * 4
+        if (x == 0 || y == 0 || x == width - 1 || y == height - 1)
+          && pixels[offset + 3] < pixels[center + 3] {
+          continue
+        }
         for channel in 0..<4 {
           if abs(Int(pixels[offset + channel]) - Int(pixels[center + channel])) > 3 {
             return false
@@ -87,19 +91,26 @@ private final class ArtifactFrameView: ExpoView {
       return
     }
     func finish(_ image: UIImage?) {
-      guard let image, let cg = image.cgImage,
-            let context = CGContext(data: nil, width: 96, height: 96, bitsPerComponent: 8,
-                                    bytesPerRow: 384, space: CGColorSpaceCreateDeviceRGB(),
-                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-            let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else {
+      guard let image, let cg = image.cgImage else {
         promise.resolve(nil)
         return
       }
-      context.interpolationQuality = .none
-      context.draw(cg, in: CGRect(x: 0, y: 0, width: 96, height: 96))
       let frame = PosterFrame(image)
       frame.viewport = size
-      frame.uniform = page && Self.isUniform(pixels)
+      if page {
+        let width = cg.width
+        let height = cg.height
+        guard width > 0, height > 0, width * height <= 524288,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else {
+          promise.resolve(nil)
+          return
+        }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        frame.uniform = Self.isUniform(pixels, width: width, height: height)
+      }
       promise.resolve(frame)
     }
     let format = UIGraphicsImageRendererFormat()

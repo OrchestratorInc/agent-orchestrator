@@ -225,6 +225,17 @@ describe("useVerifiedFor", () => {
 			});
 			expect(images(renderer!)).toHaveLength(0);
 			expect(renderer!.root.findByProps({ poster: 7 })).toBeDefined();
+			await act(async () => { renderer!.unmount(); });
+			for (let i = 0; i < 5; i++) {
+				await act(async () => { renderer = create(card(1)); });
+				await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+				expect(renderer!.root.findByProps({ poster: 7 })).toBeDefined();
+				expect(images(renderer!)).toHaveLength(0);
+				await act(async () => { renderer!.unmount(); });
+			}
+			await act(async () => { renderer = create(card(1)); });
+			await act(async () => { renderer!.update(card(2)); });
+			expect(images(renderer!)).toHaveLength(1);
 		} finally {
 			vi.doUnmock("expo");
 			vi.doUnmock("react-native");
