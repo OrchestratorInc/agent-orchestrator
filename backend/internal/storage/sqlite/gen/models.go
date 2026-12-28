@@ -299,6 +299,17 @@ type ChatAttachmentLease struct {
 	Accepting      int64
 }
 
+type CloudSessionAccess struct {
+	CloudSessionID  string
+	OrgID           string
+	Name            string
+	ProjectName     string
+	Request         string
+	OutsideFeedback string
+	State           string
+	AskedAt         time.Time
+}
+
 type CodexAccountSwitch struct {
 	ID                     string
 	SourceAccountID        string
@@ -895,6 +906,11 @@ type ReviewRun struct {
 	CancelRequestedAt       sql.NullTime
 	EndedAt                 sql.NullTime
 	RequesterSessionID      domain.SessionID
+}
+
+type ScmViewerLogin struct {
+	Scope string
+	Login string
 }
 
 type Session struct {

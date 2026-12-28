@@ -745,6 +745,19 @@ func v2WorkerSubagentsPrompt(chat, usersOwn bool) string {
 	return text[:i] + "Only the orchestrator starts other workers: when work needs its own branch and pull request, say so in a --blocked report."
 }
 
+func subagentRole(tabChat, isolated bool) string {
+	if tabChat {
+		return tabChatPrompt
+	}
+	return subagentPrompt(isolated)
+}
+
+const tabChatPrompt = "## Your Chat\n\n" +
+	"The user opened this chat in a tab beside another agent's session. You work for the user directly: do what they ask here and answer them here. " +
+	"Nothing you write is sent to that session.\n\n" +
+	"You share that session's folder and branch, and its agent may be editing them: change only what the user asks for. " +
+	"Do not commit, push or open pull requests unless the user asks."
+
 func subagentPrompt(isolated bool) string {
 	folder := "Other agents may be editing this folder: change only what the task needs. " +
 		"Do not commit, push or open pull requests unless the task says to."
@@ -756,28 +769,6 @@ func subagentPrompt(isolated bool) string {
 		"You are a subagent. Another agent's session started you to do one task. " +
 		"Do the task yourself. Your final message is your result and is sent back to that session, so make it complete.\n\n" +
 		folder + " Start subagents of your own only when the task says to."
-}
-
-func walledSystemPrompt(rules, timeZone string) string {
-	sections := []string{`## Your Task
-
-A Cloud agent started this session on its owner's computer to do one task. Do the task yourself, stay in this repository, and verify your work. The owner reads your final message in this chat, so make it complete. The Cloud agent sees this session's status and branch, not your messages.`, `## What Works Here
-
-This session is walled off from the rest of the computer.
-
-- Available: this worktree, ` + "`$TMPDIR`" + `, git for this repository, and downloads from the npm and Go registries.
-- Not available, so do not try them: the ` + "`ao`" + ` command, ` + "`gh`" + `, a browser, the screen, servers on localhost, other websites, and other files on this computer.
-
-If the task needs something that is not available, say so in your final message. Do not work around it.`, `## Git
-
-Commit your work. Push your own branch only when the task asks for it. You cannot open a pull request from here.`}
-	if rules = strings.TrimSpace(rules); rules != "" {
-		sections = append(sections, "## Project Rules\n"+rules)
-	}
-	if zone := timeZonePrompt(timeZone); zone != "" {
-		sections = append(sections, zone)
-	}
-	return strings.Join(sections, "\n\n")
 }
 
 // objectivePrompt states a V1 orchestrator's objective. Only the user edits it; the
