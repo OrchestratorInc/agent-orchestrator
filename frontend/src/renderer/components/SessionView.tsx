@@ -184,6 +184,7 @@ import {
 	markSessionArchived,
 	toCloudWorkspaceSession,
 	useCloudSessionQuery,
+	useRemoteHostWorkspacesQuery,
 	useRemoteSessionProject,
 	useRemoteWorkspaces,
 	sameActivityIgnoringClock,
@@ -1063,8 +1064,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const prSummaries = prSummaryQuery.data?.prs;
 	const routedHostIds = useMemo(() => (hostId ? [hostId] : undefined), [hostId]);
 	const remoteWorkspaces = useRemoteWorkspaces({ enabled: false, cachedHostIds: routedHostIds }).data;
-	const remoteSessionWorkspace = hostId ? remoteWorkspaces?.find((workspace) => workspace.hostId === hostId && workspace.id === session?.workspaceId) : undefined;
-	const claimantSession = remoteSessionWorkspace?.sessions.find((candidate) => candidate.id === session?.id) ?? session;
+	const remoteCachedWorkspaces = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: false }).data;
+	const remoteSessionWorkspace = hostId
+		? remoteWorkspaces?.find((workspace) => workspace.hostId === hostId && workspace.id === session?.workspaceId) ??
+			remoteCachedWorkspaces?.find((workspace) => workspace.id === session?.workspaceId)
+		: undefined;
+	const remoteListedSession = remoteSessionWorkspace?.sessions.find((candidate) => candidate.id === session?.id);
+	const claimantSession = remoteListedSession && session && Date.parse(remoteListedSession.updatedAt) > Date.parse(session.updatedAt) ? remoteListedSession : session;
 	const chatPROwners = useChatPROwners(claimantSession, (routedWorkspace ?? sessionWorkspace ?? remoteSessionWorkspace)?.sessions, prSummaries);
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
