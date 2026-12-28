@@ -853,3 +853,29 @@ WHERE source_id = ? AND had_conflict = 0;
 UPDATE usage_sources
 SET state = 'complete', failure_count = 0, last_error_code = '', next_retry_at = NULL, updated_at = ?
 WHERE id = ? AND (state <> 'complete' OR last_error_code <> '' OR failure_count <> 0 OR next_retry_at IS NOT NULL);
+
+-- name: RetainDisposableUsageSourcesByPath :execrows
+UPDATE usage_disposable_sources
+SET cleanup_state = 'retained', updated_at = ?
+WHERE cleanup_state = 'pending'
+  AND had_conflict = 0
+  AND source_id IN (
+      SELECT id FROM usage_sources WHERE artifact_path = ?
+  );
+
+-- name: CanDeleteUsageDisposableSource :one
+SELECT CAST(EXISTS (
+    SELECT 1
+    FROM usage_disposable_sources uds
+    JOIN usage_sources us ON us.id = uds.source_id
+    WHERE uds.source_id = sqlc.arg(source_id)
+      AND us.artifact_path = sqlc.arg(artifact_path)
+      AND uds.cleanup_state = 'pending'
+      AND uds.had_conflict = 0
+      AND NOT EXISTS (
+          SELECT 1
+          FROM usage_sources other
+          WHERE other.artifact_path = sqlc.arg(artifact_path)
+            AND other.id <> sqlc.arg(source_id)
+      )
+) AS INTEGER);

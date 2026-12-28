@@ -710,12 +710,20 @@ func (c *Collector) recordHook(ctx context.Context, sessionID domain.SessionID, 
 			return errors.Errorf("usage: unsupported harness %q", session.Harness)
 		}
 		deleteAfterIngest := false
-		if trustedBackgroundIdentity != "" && signal.Event == BackgroundTaskEvent && kind == domain.UsageSourceClaudeMain {
-			owned, ownErr := c.store.HasUsageSourceByPath(ctx, mainArtifact.path)
-			if ownErr != nil {
-				return ownErr
+		if kind == domain.UsageSourceClaudeMain {
+			if signal.Event != BackgroundTaskEvent {
+				if disposableStore, ok := c.store.(disposableUsageSourceStore); ok {
+					if retainErr := disposableStore.RetainDisposableUsageSourcesByPath(ctx, mainArtifact.path, now); retainErr != nil {
+						return retainErr
+					}
+				}
+			} else if trustedBackgroundIdentity != "" {
+				owned, ownErr := c.store.HasUsageSourceByPath(ctx, mainArtifact.path)
+				if ownErr != nil {
+					return ownErr
+				}
+				deleteAfterIngest = !owned && mainArtifact.identity == trustedBackgroundIdentity
 			}
-			deleteAfterIngest = !owned && mainArtifact.identity == trustedBackgroundIdentity
 		}
 		changed, err := c.registerHookSource(
 			ctx,
@@ -2157,6 +2165,7 @@ func initialCodexParserState(nativeSessionID, directParentID string) (string, er
 type disposableUsageSourceStore interface {
 	InsertDisposableUsageSource(context.Context, domain.UsageSourceRecord, time.Time) (domain.UsageSourceRecord, error)
 	GetUsageDisposableSource(context.Context, int64) (domain.UsageDisposableSource, bool, error)
+	RetainDisposableUsageSourcesByPath(context.Context, string, time.Time) error
 }
 
 func (c *Collector) completedDisposableClaudeBinding(ctx context.Context, binding domain.UsageBindingRecord) (bool, error) {

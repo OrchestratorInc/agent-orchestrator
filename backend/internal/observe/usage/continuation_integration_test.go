@@ -1154,6 +1154,123 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 			t.Fatalf("appended record lost before ingestion: %s", string(data))
 		}
 	})
+
+	t.Run("regular session opening disposable transcript revokes cleanup permission", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-resumed", 14)
+		now := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }, ClaudeProjects: claudeRoot})
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if first.RetryAt == nil {
+			t.Fatal("expected finalization wait before cleanup")
+		}
+
+		resumedSession, err := store.CreateSession(ctx, domain.SessionRecord{
+			ProjectID: session.ProjectID,
+			Kind:      domain.KindWorker,
+			Harness:   domain.HarnessClaudeCode,
+			Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: now},
+			Metadata:  domain.SessionMetadata{AgentSessionID: "title-resumed"},
+			CreatedAt: now,
+			UpdatedAt: now,
+		})
+		mustNoError(t, err)
+		mustNoError(t, collector.RecordHook(ctx, resumedSession.ID, usagesvc.HookSignal{
+			Event:           "session-start",
+			Harness:         domain.HarnessClaudeCode,
+			NativeSessionID: "title-resumed",
+			TranscriptPath:  path,
+			ProviderHint:    "anthropic",
+		}))
+		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
+		mustNoError(t, err)
+		if !found || disp.CleanupState != domain.UsageDisposableRetained {
+			t.Fatalf("regular session-start did not revoke cleanup: found=%v %+v", found, disp)
+		}
+
+		now = *first.RetryAt
+		_, err = ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		afterBinding, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, binding.NativeRootID)
+		mustNoError(t, err)
+		if afterBinding.State != domain.UsageBindingComplete {
+			t.Fatalf("original background binding = %+v, want complete", afterBinding)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("resumed transcript deleted after regular session opened it: %v", err)
+		}
+
+		racePath, _, raceSource := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-revoke-race", 14)
+		raceNow := time.Unix(1700000000, 0).UTC()
+		raceIngestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return raceNow }, ClaudeProjects: claudeRoot})
+		raceFirst, err := raceIngestor.Ingest(ctx, raceSource.ID)
+		mustNoError(t, err)
+		raceIngestor.beforeCleanupDelete = func() {
+			mustNoError(t, store.RetainDisposableUsageSourcesByPath(ctx, racePath, raceNow))
+		}
+		raceNow = *raceFirst.RetryAt
+		_, err = raceIngestor.Ingest(ctx, raceSource.ID)
+		mustNoError(t, err)
+		if _, err := os.Stat(racePath); err != nil {
+			t.Fatalf("transcript deleted despite revocation right before delete: %v", err)
+		}
+	})
+
+	t.Run("non-ErrNotExist open failure preserves completed source state and resumes cleanup", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-perm-retry", 17)
+		now := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }, ClaudeProjects: claudeRoot})
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		updated, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		mustNoError(t, store.ApplyUsageChunk(ctx, source.ID, updated[0].ByteOffset, updated[0].UpdatedAt, domain.SourceCursorState{
+			ByteOffset:      updated[0].ByteOffset,
+			State:           domain.UsageSourceComplete,
+			ParserStateJSON: updated[0].ParserStateJSON,
+			UpdatedAt:       now,
+		}, nil))
+		completed, err := store.CompleteUsageBindingIfSettled(ctx, binding.ID, now)
+		mustNoError(t, err)
+		if !completed {
+			t.Fatal("expected binding to complete")
+		}
+
+		failOpen := true
+		ingestor.openTranscript = func(p string) (*os.File, error) {
+			if failOpen {
+				return nil, os.ErrPermission
+			}
+			return os.Open(p)
+		}
+		now = *first.RetryAt
+		retryRes, err := ingestor.Ingest(ctx, source.ID)
+		if !errors.Is(err, os.ErrPermission) || retryRes.RetryAt == nil {
+			t.Fatalf("permission open result = (%+v, %v), want RetryAt and ErrPermission", retryRes, err)
+		}
+		afterErr, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		if afterErr[0].State != domain.UsageSourceComplete {
+			t.Fatalf("permission error downgraded completed source state: %+v", afterErr[0])
+		}
+
+		failOpen = false
+		_, err = ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("cleanup did not resume after permission recovered: %v", err)
+		}
+		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+			t.Fatalf("empty project dir remained after permission recovered: %v", err)
+		}
+		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
+		mustNoError(t, err)
+		if !found || disp.CleanupState != domain.UsageDisposableDeleted {
+			t.Fatalf("disposable state after permission recovery = found:%v %+v, want deleted", found, disp)
+		}
+	})
 }
 
 type failDisposableLookupStore struct {

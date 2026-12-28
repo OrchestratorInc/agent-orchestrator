@@ -232,11 +232,25 @@ func (s *Store) InsertUsageSource(ctx context.Context, rec domain.UsageSourceRec
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	row, err := s.qw.InsertUsageSource(ctx, usageSourceInsertParams(rec))
+	var inserted domain.UsageSourceRecord
+	err := s.inTx(ctx, "insert usage source", func(q *gen.Queries) error {
+		row, err := q.InsertUsageSource(ctx, usageSourceInsertParams(rec))
+		if err != nil {
+			return err
+		}
+		if _, err := q.RetainDisposableUsageSourcesByPath(ctx, gen.RetainDisposableUsageSourcesByPathParams{
+			UpdatedAt:    timeOrNow(rec.UpdatedAt),
+			ArtifactPath: rec.ArtifactPath,
+		}); err != nil {
+			return err
+		}
+		inserted = usageSourceFromGen(row)
+		return nil
+	})
 	if err != nil {
 		return domain.UsageSourceRecord{}, errors.Errorf("insert usage source for binding %d generation %d: %w", rec.BindingID, rec.Generation, err)
 	}
-	return usageSourceFromGen(row), nil
+	return inserted, nil
 }
 
 // InsertDisposableUsageSource atomically registers a new source eligible for
@@ -331,6 +345,41 @@ func (s *Store) RestoreUsageSourceComplete(ctx context.Context, sourceID int64, 
 	return nil
 }
 
+// RetainDisposableUsageSourcesByPath revokes pending cleanup permission for every source at artifactPath.
+func (s *Store) RetainDisposableUsageSourcesByPath(ctx context.Context, artifactPath string, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.qw.RetainDisposableUsageSourcesByPath(ctx, gen.RetainDisposableUsageSourcesByPathParams{
+		UpdatedAt:    timeOrNow(at),
+		ArtifactPath: artifactPath,
+	})
+	if err != nil {
+		return errors.Errorf("retain disposable usage sources by path: %w", err)
+	}
+	return nil
+}
+
+// DeleteVerifiedDisposableSource serializes the final ownership check and file
+// removal against source registration and revocation on the same store.
+func (s *Store) DeleteVerifiedDisposableSource(ctx context.Context, sourceID int64, artifactPath string, deleteFn func() error) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	canDelete, err := s.qw.CanDeleteUsageDisposableSource(ctx, gen.CanDeleteUsageDisposableSourceParams{
+		SourceID:     sourceID,
+		ArtifactPath: artifactPath,
+	})
+	if err != nil {
+		return false, errors.Errorf("check disposable usage source %d before delete: %w", sourceID, err)
+	}
+	if canDelete == 0 {
+		return false, nil
+	}
+	if err := deleteFn(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // ReplaceUsageSource atomically retires one source generation and inserts its
 // replacement so startup or watcher reconciliation can never observe a gap.
 func (s *Store) ReplaceUsageSource(
@@ -368,6 +417,12 @@ func (s *Store) ReplaceUsageSource(
 			CleanupState: string(domain.UsageDisposableRetained),
 			UpdatedAt:    timeOrNow(at),
 			SourceID:     oldSourceID,
+		}); err != nil {
+			return err
+		}
+		if _, err := q.RetainDisposableUsageSourcesByPath(ctx, gen.RetainDisposableUsageSourcesByPathParams{
+			UpdatedAt:    timeOrNow(at),
+			ArtifactPath: rec.ArtifactPath,
 		}); err != nil {
 			return err
 		}

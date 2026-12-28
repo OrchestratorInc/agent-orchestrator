@@ -131,6 +131,36 @@ func (q *Queries) AggregateUsageBySessionHarnessModel(ctx context.Context, sessi
 	return items, nil
 }
 
+const canDeleteUsageDisposableSource = `-- name: CanDeleteUsageDisposableSource :one
+SELECT CAST(EXISTS (
+    SELECT 1
+    FROM usage_disposable_sources uds
+    JOIN usage_sources us ON us.id = uds.source_id
+    WHERE uds.source_id = ?1
+      AND us.artifact_path = ?2
+      AND uds.cleanup_state = 'pending'
+      AND uds.had_conflict = 0
+      AND NOT EXISTS (
+          SELECT 1
+          FROM usage_sources other
+          WHERE other.artifact_path = ?2
+            AND other.id <> ?1
+      )
+) AS INTEGER)
+`
+
+type CanDeleteUsageDisposableSourceParams struct {
+	SourceID     int64
+	ArtifactPath string
+}
+
+func (q *Queries) CanDeleteUsageDisposableSource(ctx context.Context, arg CanDeleteUsageDisposableSourceParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, canDeleteUsageDisposableSource, arg.SourceID, arg.ArtifactPath)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const completeUsageBindingIfSettled = `-- name: CompleteUsageBindingIfSettled :execrows
 UPDATE usage_bindings
 SET state = CASE
@@ -1985,6 +2015,29 @@ type RestoreUsageSourceCompleteParams struct {
 
 func (q *Queries) RestoreUsageSourceComplete(ctx context.Context, arg RestoreUsageSourceCompleteParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, restoreUsageSourceComplete, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const retainDisposableUsageSourcesByPath = `-- name: RetainDisposableUsageSourcesByPath :execrows
+UPDATE usage_disposable_sources
+SET cleanup_state = 'retained', updated_at = ?
+WHERE cleanup_state = 'pending'
+  AND had_conflict = 0
+  AND source_id IN (
+      SELECT id FROM usage_sources WHERE artifact_path = ?
+  )
+`
+
+type RetainDisposableUsageSourcesByPathParams struct {
+	UpdatedAt    time.Time
+	ArtifactPath string
+}
+
+func (q *Queries) RetainDisposableUsageSourcesByPath(ctx context.Context, arg RetainDisposableUsageSourcesByPathParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, retainDisposableUsageSourcesByPath, arg.UpdatedAt, arg.ArtifactPath)
 	if err != nil {
 		return 0, err
 	}

@@ -70,6 +70,7 @@ type disposableIngestorStore interface {
 	MarkUsageDisposableSourceConflict(context.Context, int64, time.Time) error
 	UpdateUsageDisposableSourceState(context.Context, int64, domain.UsageDisposableCleanupState, time.Time) error
 	RestoreUsageSourceComplete(context.Context, int64, time.Time) error
+	DeleteVerifiedDisposableSource(context.Context, int64, string, func() error) (bool, error)
 }
 
 // Ingestor incrementally processes registered transcript files when a usage
@@ -204,6 +205,12 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 			}
 			return result, nil
 		}
+		if isDisposable && !disp.HadConflict && disp.CleanupState == domain.UsageDisposablePending &&
+			source.Source.State == domain.UsageSourceComplete {
+			retryAt := now.Add(retryDelay(1))
+			result.RetryAt = &retryAt
+			return result, err
+		}
 		return i.retrySource(ctx, source.Source, domain.UsageErrorArtifactMissing, now, nil)
 	}
 	fileClosed := false
@@ -216,6 +223,12 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 	defer closeFile()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
+		if err != nil && isDisposable && !disp.HadConflict && disp.CleanupState == domain.UsageDisposablePending &&
+			source.Source.State == domain.UsageSourceComplete {
+			retryAt := now.Add(retryDelay(1))
+			result.RetryAt = &retryAt
+			return result, err
+		}
 		return i.retrySource(ctx, source.Source, domain.UsageErrorArtifactMissing, now, nil)
 	}
 	if err := ctx.Err(); err != nil {
@@ -961,7 +974,19 @@ func (i *Ingestor) removeDisposableTranscript(
 	if i.beforeCleanupDelete != nil {
 		i.beforeCleanupDelete()
 	}
-	if err := handle.removeVerified(committedOffset, committed); err != nil {
+	deleteFn := func() error {
+		return handle.removeVerified(committedOffset, committed)
+	}
+	if ds, ok := i.store.(disposableIngestorStore); ok {
+		var deleted bool
+		deleted, err = ds.DeleteVerifiedDisposableSource(ctx, source.ID, source.ArtifactPath, deleteFn)
+		if err == nil && !deleted {
+			return false, nil
+		}
+	} else {
+		err = deleteFn()
+	}
+	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return i.finishDisposableDeleted(ctx, now, source)
 		}
