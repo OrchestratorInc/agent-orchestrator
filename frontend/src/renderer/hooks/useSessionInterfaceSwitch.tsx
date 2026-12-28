@@ -481,6 +481,9 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	const disabledReason = interfaceSwitch.isLoading
 		? "Checking whether this agent can switch interfaces…"
 		: blockedReason || interfaceSwitch.status?.reason || interfaceSwitch.statusError;
+	// Keep startup Retry available while Cloud recovers the first switch.
+	const switchBusy = interfaceSwitch.starting || activeTransition || chatLeaveLocked ||
+		(isCloud && interfaceSwitch.transition?.phase === "recovery_required");
 	// While a switch runs, the control is its status, with cancel on hover. Only
 	// a Cloud session's creator may cancel its agent switch or its move to
 	// another account, both of which run on the creator's logins; anyone else
@@ -497,7 +500,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		mayStartFresh={session.provider === "hermes"}
 		supported={showStatus || (Boolean(interfaceSwitch.status?.supported) && (isCloud || !chatLeaveLocked))}
 		disabledReason={disabledReason}
-		pending={interfaceSwitch.starting || activeTransition || chatLeaveLocked}
+		pending={switchBusy}
 		transition={showStatus ? interfaceSwitch.transition : undefined}
 		cancelling={interfaceSwitch.cancelling}
 		cancelError={interfaceSwitch.cancelError}
@@ -601,7 +604,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		switchPending: Boolean(switchControl && (interfaceSwitch.starting || showStatus || chatLeaveLocked)),
 		// For a menu: the same switch as a plain action, absent while one is running.
 		switchAction: session && showAction && !showStatus ? {
-			disabled: !(Boolean(interfaceSwitch.status?.supported) && (isCloud || !chatLeaveLocked)) || interfaceSwitch.starting || activeTransition || chatLeaveLocked,
+			disabled: !(Boolean(interfaceSwitch.status?.supported) && (isCloud || !chatLeaveLocked)) || switchBusy,
 			reason: disabledReason,
 			run: request,
 		} : undefined,

@@ -152,6 +152,9 @@ const cancellablePhases = new Set<SessionInterfaceTransition["phase"]>([
 ]);
 
 const liveTransitionPoll = 250;
+// Cloud keeps the switch until a worker confirms a controller is ready.
+// Recovery can wait for a sandbox to start, so check less often.
+const cloudRecoveryPoll = 5_000;
 
 // A missing or not-yet-current native identity is transient while the
 // terminal's session-start hook is arriving, and a missing workspace clears
@@ -195,7 +198,7 @@ function sessionGone(error: unknown): boolean {
  * clears the failure count, and a new phase or reason opens a fresh readiness
  * window, so a newly started transition never inherits a spent budget.
  */
-export function interfaceTransitionRefetchInterval(query: InterfaceTransitionPollQuery): number | false {
+export function interfaceTransitionRefetchInterval(query: InterfaceTransitionPollQuery, cloud = false): number | false {
 	const { state } = query;
 	const status = state.data;
 	const readinessKey = `${status?.transition?.phase ?? ""}|${status?.reasonCode ?? ""}`;
@@ -215,10 +218,11 @@ export function interfaceTransitionRefetchInterval(query: InterfaceTransitionPol
 	const consecutiveFailures = state.errorUpdateCount - budget.failureBase;
 	// Sign-in-required failures cannot recover through timer retries.
 	if (state.error instanceof CloudCpAuthError) return false;
+	const recovering = cloud && status?.transition?.phase === "recovery_required";
 	const delay = interfaceTransitionPollDelay({
 		blocked: interfaceTransitionNeedsRestart(status?.transition),
-		live: interfaceTransitionIsActive(status?.transition),
-		livePollMs: liveTransitionPoll,
+		live: recovering || interfaceTransitionIsActive(status?.transition),
+		livePollMs: recovering ? cloudRecoveryPoll : liveTransitionPoll,
 		readinessPending: Boolean(status?.reasonCode && readinessReasonCodes.has(status.reasonCode)),
 		readinessAttempts: state.dataUpdateCount - budget.readinessBase,
 		consecutiveFailures,
@@ -308,14 +312,15 @@ function useSessionInterfaceTransitionStatusQuery(
 					sessionInterfaceTransitionQueryKey(sessionId as string, context, cloudCp),
 				);
 				const previousTransition = previous?.transition;
+				const wasPending = interfaceTransitionIsActive(previousTransition) || previousTransition?.phase === "recovery_required";
 				const endedAccountMove = transitionStatus.transition ? undefined
-					: previousTransition?.targetAccountId && interfaceTransitionIsActive(previousTransition)
+					: previousTransition?.targetAccountId && wasPending
 						? previousTransition : previous?.endedAccountMove;
 				// Cloud omits completed transitions from status. Keep the handoff
 				// visible until the workspace session list reflects its target mode;
 				// otherwise the old surface flashes after the loader disappears.
 				const completedTransition = !transitionStatus.transition && previousTransition && !previousTransition.targetAccountId &&
-					(interfaceTransitionIsActive(previousTransition) || previousTransition.phase === "completed") &&
+					(wasPending || previousTransition.phase === "completed") &&
 					sessionResponse.session.interfaceMode === previousTransition.targetMode
 					? { ...previousTransition, phase: "completed" as const }
 					: undefined;
@@ -336,7 +341,7 @@ function useSessionInterfaceTransitionStatusQuery(
 			if (error) throw error;
 			return data as SessionInterfaceTransitionStatus;
 		},
-		refetchInterval: interfaceTransitionRefetchInterval,
+		refetchInterval: (query) => interfaceTransitionRefetchInterval(query, isCloud),
 		// The poll schedule owns retries; a per-fetch retry would double every
 		// attempt the failure budget counts.
 		retry: false,
@@ -544,7 +549,7 @@ export function useSessionInterfaceTransition(
 		cloudOrgId,
 	);
 
-	const transitionActive = interfaceTransitionIsActive(transition);
+	const transitionActive = interfaceTransitionIsActive(transition) || (isCloud && transition?.phase === "recovery_required");
 	const transitionID = transition?.id ?? query.data?.endedAccountMove?.id;
 	const transitionKey =
 		sessionId && transitionID ? JSON.stringify([...statusKey, transitionID]) : "";
