@@ -10,7 +10,11 @@ import type { CloudArtifactShareList } from "./cloud/types";
 // list from Orchestrator Cloud. A record is only a hint: a file shows a link
 // only when the person's own list has it active (see verifiedShareLink).
 
-const RECORDS_KEY = "ao.artifactShareLinks.v1";
+const RECORDS_KEY = "ao.artifactShareLinks.v2";
+/** v1 also held links guessed for Cloud files by name and content, which can be another session's. */
+const OLD_RECORDS_KEY = "ao.artifactShareLinks.v1";
+/** How the key of a Cloud file's record starts (see recordKey and cloudArtifactsBackend's key). */
+const CLOUD_RECORD_PREFIX = '["[\\"cloud\\",';
 /** Per link the phone published a page to: each file the page used, with its SHA-256 then. */
 const PAGE_FILES_KEY = "ao.artifactSharePageFiles.v1";
 /** How long a read of the person's links is reused before asking again. */
@@ -41,14 +45,21 @@ function recordKey(host: string, sessionId: string, path: string): string {
 	return JSON.stringify([host, sessionId, path]);
 }
 
+async function readRecords(key: string): Promise<Records | null> {
+	const raw = await AsyncStorage.getItem(key);
+	const parsed: unknown = raw ? JSON.parse(raw) : null;
+	return parsed && typeof parsed === "object" ? parsed as Records : null;
+}
+
+/** v1's records but the Cloud ones, where a guess can't be told from a publish. */
+async function readOldRecords(): Promise<Records> {
+	const old = await readRecords(OLD_RECORDS_KEY) ?? {};
+	return Object.fromEntries(Object.entries(old).filter(([key]) => !key.startsWith(CLOUD_RECORD_PREFIX)));
+}
+
 /** The phone's publish records; an unreadable store reads as none. */
 export function loadShareRecords(): Promise<Records> {
-	records ??= AsyncStorage.getItem(RECORDS_KEY)
-		.then((raw) => {
-			const parsed: unknown = raw ? JSON.parse(raw) : {};
-			return parsed && typeof parsed === "object" ? parsed as Records : {};
-		})
-		.catch(() => ({}));
+	records ??= readRecords(RECORDS_KEY).then((found) => found ?? readOldRecords()).catch(() => ({}));
 	return records;
 }
 
@@ -70,15 +81,6 @@ export function recordedShareId(all: Records, host: string, sessionId: string, a
 		if (id) return id;
 	}
 	return undefined;
-}
-
-/** Remembers which link each file is (found in the person's list), in one write. */
-export function rememberShareLinks(host: string, sessionId: string, links: ReadonlyArray<{ path: string; shareId: string }>, since: number): Promise<void> {
-	return serially(async () => {
-		const all = await loadShareRecords();
-		if (since !== generation) return;
-		await saveRecords({ ...all, ...Object.fromEntries(links.map(({ path, shareId }) => [recordKey(host, sessionId, path), shareId])) });
-	});
 }
 
 /** The files each page link was published with, by link id; an unreadable store reads as none. */
@@ -129,7 +131,7 @@ export function forgetShareRecords(): Promise<void> {
 	pageFiles = Promise.resolve({});
 	// After any write already under way, so its save can't land after the removal.
 	return serially(async () => {
-		await Promise.all([AsyncStorage.removeItem(RECORDS_KEY), AsyncStorage.removeItem(PAGE_FILES_KEY)]);
+		await Promise.all([AsyncStorage.removeItem(RECORDS_KEY), AsyncStorage.removeItem(OLD_RECORDS_KEY), AsyncStorage.removeItem(PAGE_FILES_KEY)]);
 	});
 }
 

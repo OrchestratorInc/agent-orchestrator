@@ -208,8 +208,7 @@ function ArtifactShareContent() {
 		discard();
 	}, [discard]);
 
-	// A Cloud file's link came from the person's own list, so it counts as the file's.
-	const link = loaded ? verifiedShareLink(loaded.shares.shares, { recordedShareId: loaded.recordedShareId, machineUrl: loaded.artifact.reportedShareUrl ?? (cloud ? loaded.artifact.shareUrl : undefined) }) : undefined;
+	const link = loaded ? verifiedShareLink(loaded.shares.shares, { recordedShareId: loaded.recordedShareId, machineUrl: loaded.artifact.reportedShareUrl }) : undefined;
 	const prepared = loaded?.snapshot;
 	// Its content, its name (a machine's file), or a file the page uses: Republish updates the link.
 	const published = link ? loaded?.pageFiles[link.id] : undefined;
