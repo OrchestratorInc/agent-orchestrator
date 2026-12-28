@@ -178,7 +178,7 @@ export function useSessionBrowserLink(
 			}
 			const workspacePath = workspaceFilePath(uri, workspacePaths);
 			if (!webLink && !workspacePath && !isPotentialWorkspaceFileLink(uri)) return;
-			openPreview(beside ? reference : uri, workspacePath);
+			openPreview(beside ? `./${reference}` : uri, workspacePath);
 		},
 		[active, cloud, hostId, onUnownedFile, openInBrowser, queryClient, session?.id, session?.kind, setInspectorOpen, setInspectorView, showGlobalToast, viewedBrowser, workspacePaths],
 	);

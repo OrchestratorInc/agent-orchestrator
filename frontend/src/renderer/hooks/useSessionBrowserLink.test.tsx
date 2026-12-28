@@ -183,10 +183,10 @@ describe("useSessionBrowserLink", () => {
 		});
 
 		it("asks the daemon for the file an HTML link names, without its fragment or encoding", async () => {
-			const { openDefault } = openBeside("docs/user%20guide.html#setup");
+			const { openDefault } = openBeside("./release:notes/user%20guide.html#setup");
 			await waitFor(() => expect(postMock).toHaveBeenCalledExactlyOnceWith("/api/v1/sessions/{sessionId}/preview", {
 				params: { path: { sessionId: "sess-1" } },
-				body: { url: "docs/user guide.html", requireWorkspaceFile: true },
+				body: { url: "./release:notes/user guide.html", requireWorkspaceFile: true },
 			}));
 			expect(openDefault).not.toHaveBeenCalled();
 		});
