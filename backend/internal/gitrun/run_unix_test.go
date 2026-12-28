@@ -20,7 +20,7 @@ func fakeGit(t *testing.T, script string) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	stall, settle := StallLimit, SettleLimit
-	StallLimit, SettleLimit = time.Second, 10*time.Second
+	StallLimit, SettleLimit = time.Second, 5*time.Second
 	t.Cleanup(func() { StallLimit, SettleLimit = stall, settle })
 }
 
@@ -28,6 +28,8 @@ func TestRunEndsOnlyASilentCommand(t *testing.T) {
 	folder := t.TempDir()
 	fakeGit(t, `case "$1" in
 silent) sleep 30 ;;
+listing) sleep 2; echo 'c0ffee refs/heads/main' ;;
+answering) sleep 2; printf 'Receiving objects:  10%% (1/9)\r' >&2; sleep 30 ;;
 prepared) echo 'Counting objects: 100% (1/1), done.' >&2; sleep 30 ;;
 moving) for i in 1 2 3 4 5 6; do printf 'Receiving objects:  %s%% (1/9)\r' $i >&2; sleep 0.3; done ;;
 writing) for i in 1 2 3 4 5 6; do echo more >> "$2/lfs"; sleep 0.3; done ;;
@@ -40,6 +42,8 @@ esac`)
 		want    error
 	}{
 		{command: "silent", want: ErrStalled},
+		{command: "listing"},
+		{command: "answering", want: ErrStalled},
 		{command: "prepared", want: ErrStalled},
 		{command: "moving"},
 		{command: "writing", folder: folder},

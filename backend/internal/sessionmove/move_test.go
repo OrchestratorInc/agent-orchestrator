@@ -410,9 +410,9 @@ func TestFetchAndPushEndWhenOriginGoesQuiet(t *testing.T) {
 				}
 				url, gone := quietOrigin(t)
 				g(t, f.src, "remote", "set-url", "origin", url)
-				prev := gitrun.StallLimit
-				gitrun.StallLimit = tc.stall
-				t.Cleanup(func() { gitrun.StallLimit = prev })
+				stall, settle := gitrun.StallLimit, gitrun.SettleLimit
+				gitrun.StallLimit, gitrun.SettleLimit = tc.stall, tc.stall
+				t.Cleanup(func() { gitrun.StallLimit, gitrun.SettleLimit = stall, settle })
 				ctx, cancel := context.WithTimeout(t.Context(), tc.request)
 				defer cancel()
 
