@@ -291,14 +291,15 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const { agentAccounts, isError: offeringError, isLoading: offeringLoading } = useCloudOffering();
 	const { loading: cloudStarting } = useCloudCp(Boolean(session.cloud));
 	// Only watches the read useCloudCp makes, which stays "loading" after that read fails.
-	const { error: settingsError } = useSettings(undefined, false);
+	const { settings, error: settingsError } = useSettings(undefined, false);
+	const startupFailed = !settings && Boolean(settingsError);
 	const meUserId = useCloudMeUserId(Boolean(session.cloud));
 	const orgId = session.cloud?.orgId;
 	const creator = session.cloud?.createdByUserId;
 	const loginUserId = meUserId || liveUserId;
 	const privateAgent = Boolean(orgId && !session.cloud?.shared && isCloudAgent(session.provider));
 	const ownerPending = privateAgent && !session.isTerminated && !meUserId && !offeringError;
-	const ownerLoading = ownerPending && ((cloudStarting && !settingsError) || offeringLoading) && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
+	const ownerLoading = ownerPending && ((cloudStarting && !startupFailed) || offeringLoading) && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
 	const ownLogin = Boolean(privateAgent && loginUserId &&
 		(creator === loginUserId || (meUserId && !agentAccounts && !creator)));
 	const ownsAccounts = ownLogin && agentAccounts && !session.isTerminated;
