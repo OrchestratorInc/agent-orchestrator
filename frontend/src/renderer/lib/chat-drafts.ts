@@ -1,6 +1,6 @@
 import { isExcerptSnapshot, isFlowchartOnlySnapshot, type ChatExcerptSnapshot } from "../../shared/chat-excerpt";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
-import type { ConversationContentSummary } from "../types/conversation";
+import type { ApprovalMode, ConversationContentSummary } from "../types/conversation";
 import type { ComposerMention } from "./cloud-mentions";
 import { isCloudAttachmentReference } from "./cloud-attachment-reference";
 
@@ -98,6 +98,7 @@ export type ChatDraftDeliveryState = "dispatching" | "accepted";
 
 export interface CloudSwitchTarget {
 	harness: string;
+	approvalMode?: ApprovalMode;
 	model?: string;
 	effort?: string;
 	mode?: "read-only" | "standard" | "trusted";
@@ -863,6 +864,7 @@ function isComposerDelivery(value: unknown): value is ChatComposerDelivery {
 	if (target !== undefined && (!target || typeof target.harness !== "string" || !target.harness ||
 		(target.model !== undefined && typeof target.model !== "string") ||
 		(target.effort !== undefined && typeof target.effort !== "string") ||
+		(target.approvalMode !== undefined && !["default", "accept-edits", "auto", "bypass-permissions"].includes(target.approvalMode)) ||
 		(target.mode !== undefined && !["read-only", "standard", "trusted"].includes(target.mode)) ||
 		(target.transitionId !== undefined && typeof target.transitionId !== "string"))) return false;
 	return (

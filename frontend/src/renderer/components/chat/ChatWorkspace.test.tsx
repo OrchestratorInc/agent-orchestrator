@@ -3060,7 +3060,7 @@ describe("ChatWorkspace timeline", () => {
 
 	it("retries a switched draft with its original transition after restart and restores it on conflict", async () => {
 		const snapshot = { ...idleSnapshot(chatFixtureEmpty), sessionId: "switch-recovery" };
-		const pick = { harness: "codex", model: "gpt-6.3-astra", effort: "high" };
+		const pick = { harness: "codex", model: "gpt-6.3-astra", effort: "high", approvalMode: "accept-edits" as const };
 		const agentSwitch = { projectId: "p", cloudOrgId: "org", pending: pick, onPendingChange: vi.fn() };
 		const onSend = vi.fn().mockImplementationOnce(async (...args) => {
 			expect(args[8].bind("first-switch")).toBe(true);
@@ -10695,6 +10695,16 @@ describe("durable queued edits", () => {
 		// A reviewer's chat beside the session is not the session's own.
 		render(<ChatWorkspace snapshot={queuedSnapshot()} onSend={vi.fn()} primarySessionSurface={false} />);
 		expect(hasChatSurface("queued-draft-session")).toBe(false);
+	});
+
+	it("keeps a plan block in force while editing the queue", async () => {
+		const save = vi.fn();
+		render(<ChatWorkspace snapshot={queuedSnapshot()} onSend={vi.fn()} onEditQueuedTurn={save} sendBlockedReason="Plan limit" />);
+		await userEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
+		await typeInLexicalEditor(screen.getByLabelText("Message the agent"), " updated");
+		expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+		await userEvent.keyboard("{Enter}");
+		expect(save).not.toHaveBeenCalled();
 	});
 
 	it("hides unrelated Cloud detail when an edited queue entry disappears", async () => {

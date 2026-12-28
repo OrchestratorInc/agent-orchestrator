@@ -704,6 +704,7 @@ export interface ChatWorkspaceProps {
 	/** Overrides the ordinary empty-chat hint, without changing artifact or orchestrator guidance. */
 	emptyComposerPlaceholder?: string;
 	sendBlockedReason?: string;
+	nextMessageBlockedReason?: string;
 	/** The snapshot is a saved copy, so its controller state says nothing about the agent now. */
 	savedCopy?: boolean;
 	/** The host missed its checks and this chat's last read failed: say it is reconnecting, not that the read broke. */
@@ -1155,7 +1156,8 @@ function ChatWorkspaceContent({
 	composerNotice,
 	composerLockedPlaceholder,
 	emptyComposerPlaceholder,
-	sendBlockedReason,
+	sendBlockedReason: blockedReason,
+	nextMessageBlockedReason,
 	savedCopy = false,
 	hostAway = false,
 	importBlock,
@@ -2085,7 +2087,8 @@ function ChatWorkspaceContent({
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
 	const pendingPick = agentSwitch?.cloudOrgId ? agentSwitch.pending : undefined;
 	const pendingCloudSwitch = useMemo(() => pendingPick && ({
-		harness: pendingPick.harness, model: pendingPick.model, effort: switchEffort(pendingPick), mode: session?.cloud?.permissionMode,
+		harness: pendingPick.harness, model: pendingPick.model, effort: switchEffort(pendingPick),
+		mode: session?.cloud?.permissionMode, approvalMode: pendingPick.approvalMode,
 	}), [pendingPick, session?.cloud?.permissionMode]);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
 	const steer = useCallback(
@@ -2827,6 +2830,7 @@ function ChatWorkspaceContent({
 	// A bot's chat stays open while its agent is stopped: a send resumes it (sendCommand).
 	const stoppedLocksComposer = snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues &&
 		!terminated && !startupReconnecting && (session?.provisionState === "failed" || (!resumingAgent && !bot));
+	const sendBlockedReason = blockedReason ?? (queueEdit ? undefined : nextMessageBlockedReason);
 	const composerDisabled = !queueEdit?.clientMessageId && (
 		orchestratorBlocksComposer ||
 		(openingStarting && !session && !followUpWhileOpening) ||

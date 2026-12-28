@@ -1293,7 +1293,7 @@ function otherAgentSource(
 	if (listsModelVariants(harness)) {
 		// With no model picked, the agent's default is shown as chosen; it is what starts.
 		return variantSource(listed, pending?.model ?? listed.find((model) => model.hint === "default")?.id, agentLabel(harness), (variant, modelLabel) => onPick({
-			harness, model: variant.id, modelLabel, shownEffort: variant.effort, fast: variant.fast, thinking: variant.thinking,
+			harness, model: variant.id, modelLabel, shownEffort: variant.effort, fast: variant.fast, thinking: variant.thinking, approvalMode: pending?.approvalMode,
 		}), t);
 	}
 	const chosen = pending ? pending.model ?? "" : undefined;
