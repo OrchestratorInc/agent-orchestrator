@@ -4670,9 +4670,10 @@ function splitToolImages(value: unknown) {
 		const hasImageMime = typeof source?.media_type === "string" && /^image\//i.test(source.media_type);
 		const sourceData = hasImageMime ? inlineToolImageData(source.data, structuredResult) : undefined;
 		const directData = record.type === "image" ? inlineToolImageData(record.data, structuredResult) : undefined;
-		const imageSource = hasImageMime && (sourceData !== undefined || (record.type === "image" && source.type === "base64" && source.data == null));
-		const imageBlock = record.type === "image" && (directData !== undefined
-			|| (record.data == null && (imageSource || typeof record.mimeType === "string" || typeof record.bytes === "number")));
+		const stub = record.type === "image" && record.data == null && (!structuredResult || record.truncated === true);
+		const imageSource = hasImageMime && (sourceData !== undefined || (stub && source.type === "base64" && source.data == null));
+		const imageBlock = (record.type === "image" && (directData !== undefined || (record.data == null && imageSource)))
+			|| (stub && (typeof record.mimeType === "string" || typeof record.bytes === "number"));
 		let rest: Record<string, unknown> | undefined;
 		if (imageBlock || imageSource) {
 			const payload = directData ?? sourceData;

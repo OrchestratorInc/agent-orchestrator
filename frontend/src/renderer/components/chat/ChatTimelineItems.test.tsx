@@ -1331,6 +1331,7 @@ describe("MCP tool rows", () => {
 		const asset = { type: "image", data: { width: 1024, height: 768, caption: "sample" } };
 		const references = [
 			{ type: "image", data: "https://cdn.example.com/photo.jpg" },
+			{ type: "image", uri: "file:///input.png", mimeType: "image/png", bytes: 1087 },
 			{ type: "image", mimeType: "image/png", data: "/api/images/42?size=small" },
 			{ type: "image", mimeType: "image/png", data: "screenshots/chart.png" },
 		];
