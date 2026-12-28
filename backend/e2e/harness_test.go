@@ -35,6 +35,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
 const gateEnv = "AO_CHAT_E2E"
@@ -113,6 +115,7 @@ func startDaemon(t *testing.T, dataDir string) *daemon {
 	t.Helper()
 	bin := buildDaemon(t)
 	port := freePort(t)
+	runPath := filepath.Join(dataDir, "running.json")
 
 	logPath := filepath.Join(t.TempDir(), fmt.Sprintf("daemon-%d.log", port))
 	logFile, err := os.Create(logPath)
@@ -123,7 +126,7 @@ func startDaemon(t *testing.T, dataDir string) *daemon {
 	cmd := exec.Command(bin, "daemon")
 	cmd.Env = append(os.Environ(),
 		"AO_DATA_DIR="+dataDir,
-		"AO_RUN_FILE="+filepath.Join(dataDir, "running.json"),
+		"AO_RUN_FILE="+runPath,
 		"AO_PORT="+strconv.Itoa(port),
 		// Never inherit a desktop-stamped export setting from the shell that
 		// runs the tests; a test daemon must not report to PostHog.
@@ -142,24 +145,25 @@ func startDaemon(t *testing.T, dataDir string) *daemon {
 	d := &daemon{
 		t:       t,
 		dataDir: dataDir,
-		port:    port,
-		baseURL: fmt.Sprintf("http://127.0.0.1:%d/api/v1", port),
 		logPath: logPath,
 		cmd:     cmd,
 		pgid:    cmd.Process.Pid,
 	}
 	t.Cleanup(d.kill)
-	d.waitReady()
+	d.waitReady(runPath)
 	// Kill this daemon's sessions before it goes away. A TUI session's host lives
 	// outside the data dir and outlives the daemon, so without this the machine
 	// accumulates panes that later collide by name. Best-effort: the crash
-	// scenarios kill the daemon on purpose and these calls simply fail.
+	// scenarios kill the daemon on purpose.
 	t.Cleanup(d.killAllSessions)
 	return d
 }
 
 // killAllSessions tears down every session this daemon still considers live.
 func (d *daemon) killAllSessions() {
+	if d.cmd == nil {
+		return
+	}
 	var list struct {
 		Sessions []struct {
 			ID           string `json:"id"`
@@ -177,10 +181,19 @@ func (d *daemon) killAllSessions() {
 	}
 }
 
-func (d *daemon) waitReady() {
+func (d *daemon) waitReady(runPath string) {
 	d.t.Helper()
 	deadline := time.Now().Add(45 * time.Second)
-	for time.Now().Before(deadline) {
+	for ; time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		info, err := runfile.Read(runPath)
+		if err != nil {
+			d.t.Fatal(err)
+		}
+		if info == nil || info.PID != d.cmd.Process.Pid || info.Port <= 0 {
+			continue
+		}
+		d.port = info.Port
+		d.baseURL = fmt.Sprintf("http://127.0.0.1:%d/api/v1", d.port)
 		var settings struct {
 			DefaultSessionMode string   `json:"defaultSessionMode"`
 			ChatHarnesses      []string `json:"chatHarnesses"`
@@ -188,9 +201,8 @@ func (d *daemon) waitReady() {
 		if status, err := d.call("GET", "/settings", nil, &settings); err == nil && status == http.StatusOK {
 			return
 		}
-		time.Sleep(200 * time.Millisecond)
 	}
-	d.t.Fatalf("daemon never became ready on :%d\n%s", d.port, d.tailLog())
+	d.t.Fatalf("daemon pid %d never became ready (port %d)\n%s", d.cmd.Process.Pid, d.port, d.tailLog())
 }
 
 // stop shuts the daemon down the way a user quitting the app would.
@@ -224,6 +236,9 @@ func (d *daemon) kill() {
 }
 
 func (d *daemon) waitPortFree() {
+	if d.port == 0 {
+		return
+	}
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", d.port), 200*time.Millisecond)
