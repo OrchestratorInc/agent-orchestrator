@@ -2,6 +2,7 @@ import * as ImagePicker from "expo-image-picker";
 import { checkedThumbnail } from "./usePreviewItems";
 import { localPreview } from "./localPreview";
 import type { ComposerImageAsset } from "./composerImages";
+import { downscalePhotos } from "./photoDownscale";
 
 type Selection = { token: string; count: number; index: number; thumbnail?: string; uri?: string; mimeType?: string };
 type Picker = { addListener(name: string, callback: (selection: Selection) => void): { remove(): void } };
@@ -31,8 +32,10 @@ export async function pickWithPreviews(options: ImagePicker.ImagePickerOptions, 
 	try {
 		const request = { ...options, localSelectionToken: token };
 		const picked = await ImagePicker.launchImageLibraryAsync(request);
-		if (!picked.canceled) finish(picked.assets);
-		return { picked, previewed: Boolean(supply) };
+		if (picked.canceled) return { picked, previewed: Boolean(supply) };
+		const assets = await downscalePhotos(picked.assets, { base64: Boolean(options.base64) });
+		finish(assets);
+		return { picked: { ...picked, assets }, previewed: Boolean(supply) };
 	} finally {
 		listening = false;
 		subscription?.remove();

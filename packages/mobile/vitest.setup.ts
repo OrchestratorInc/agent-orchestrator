@@ -31,3 +31,9 @@ vi.mock("expo-keep-awake", () => ({
 vi.mock("expo-image", () => ({
 	Image: "Image",
 }));
+
+// expo-image-manipulator reaches expo-modules-core too. Every composer that picks photos loads it.
+vi.mock("expo-image-manipulator", () => ({
+	ImageManipulator: { manipulate: vi.fn() },
+	SaveFormat: { JPEG: "jpeg", PNG: "png", WEBP: "webp" },
+}));
