@@ -14,19 +14,25 @@ export type ElsewhereSession = {
 	project?: string;
 	createdAt: string;
 	orchestrator: boolean;
-	prs: { url: string; state: string }[];
+	/** Known to be started by the person, not by an orchestrator or a schedule. */
+	mine: boolean;
+	prs: { url: string; state: string; updatedAt: string }[];
 	artifacts: number;
 };
 
-export const fromHost = (hostId: string, session: HostSession): ElsewhereSession => ({
+// The lists date a change only by its latest update, so one from a later year is not claimed for this one.
+const after = (year: number, updatedAt: string) => new Date(updatedAt).getFullYear() > year;
+
+export const fromHost = (hostId: string, session: HostSession, year: number): ElsewhereSession => ({
 	id: session.id,
 	box: hostId,
 	where: 1,
 	project: session.projectId || undefined,
 	createdAt: session.createdAt,
 	orchestrator: session.kind === "orchestrator",
+	mine: session.startedByUser === true,
 	prs: session.prs ?? [],
-	artifacts: (session.artifactFiles ?? []).filter((file) => file.registered !== false).length,
+	artifacts: (session.artifactFiles ?? []).filter((file) => file.registered !== false && !after(year, file.updatedAt)).length,
 });
 
 const fromCloud = (session: CloudCpSession): ElsewhereSession => ({
@@ -36,30 +42,50 @@ const fromCloud = (session: CloudCpSession): ElsewhereSession => ({
 	project: session.projectId || undefined,
 	createdAt: session.createdAt,
 	orchestrator: session.kind === "orchestrator",
+	// The list names the person for a worker their orchestrator started too.
+	mine: false,
 	prs: session.prs ?? [],
 	artifacts: session.artifactCount ?? 0,
 });
 
+export type Deadline = <T>(work: Promise<T>) => Promise<T>;
+
+/** One wait shared by every source, so slow ones do not add up. */
+export function deadline(ms: number): Deadline {
+	const late = new Promise<never>((_, reject) => { setTimeout(() => reject(new DOMException("No answer in time", "TimeoutError")), ms); });
+	late.catch(() => undefined);
+	return (work) => Promise.race([work, late]);
+}
+
 /**
  * Every Cloud session this person started, in all their organizations. An
- * organization lists its other members' sessions too; those are not part of
- * this person's year. One that moved to a computer is counted there.
+ * organization lists its other members' sessions too, and those their guests
+ * asked for; they are not part of this person's year. One that moved to a
+ * computer is counted there.
  */
-export async function readCloudSessions(client: Pick<CloudCpClient, "me" | "listSessions">): Promise<{ sessions: ElsewhereSession[]; unreached: boolean }> {
-	const me = await client.me();
-	const read = await Promise.allSettled(me.organizations.map(async (org) => {
+export async function readCloudSessions(client: Pick<CloudCpClient, "me" | "listSessions">, inTime: Deadline): Promise<{ sessions: ElsewhereSession[]; unreached: boolean }> {
+	const me = await inTime(client.me());
+	const read = await Promise.all(me.organizations.map(async (org) => {
 		const mine: ElsewhereSession[] = [];
+		let unreached = false;
 		let cursor: string | undefined;
 		do {
-			const { items, page } = await client.listSessions(org.id, { limit: 100, ...(cursor ? { cursor } : {}) });
-			for (const session of items) if (session.createdByUserId === me.user.id && !session.movedAway) mine.push(fromCloud(session));
-			cursor = page.hasMore ? page.nextCursor : undefined;
+			const list = await inTime(client.listSessions(org.id, { limit: 100, ...(cursor ? { cursor } : {}) })).catch(() => null);
+			if (!list) {
+				unreached = true;
+				break;
+			}
+			for (const session of list.items) {
+				const forGuest = session.requestedBy && session.requestedBy.userId !== me.user.id;
+				if (session.createdByUserId === me.user.id && !forGuest && !session.movedAway) mine.push(fromCloud(session));
+			}
+			cursor = list.page.hasMore ? list.page.nextCursor : undefined;
 		} while (cursor);
-		return mine;
+		return { mine, unreached };
 	}));
 	return {
-		sessions: read.flatMap((result) => (result.status === "fulfilled" ? result.value : [])),
-		unreached: read.some((result) => result.status === "rejected"),
+		sessions: read.flatMap((org) => org.mine),
+		unreached: read.some((org) => org.unreached),
 	};
 }
 
@@ -92,13 +118,24 @@ const NOTHING_HERE = {
 /**
  * Adds sessions from other machines to this computer's year. Dates, pull
  * requests and artifacts then cover every machine; hours, commands, tokens and
- * models stay this computer's, as the lists do not carry them.
+ * models stay this computer's, as the lists do not carry them. A session named
+ * in `moved` is counted where it started, so only its pull requests are added.
  */
-export function withElsewhere(local: WrappedStats | null, listed: readonly ElsewhereSession[], year: number, unreached = false): WrappedStats | null {
-	const sessions = listed
+export function withElsewhere(local: WrappedStats | null, listed: readonly ElsewhereSession[], year: number, unreached = false, moved: ReadonlySet<string> = new Set()): WrappedStats | null {
+	const dated = listed
 		.map((session) => ({ ...session, at: new Date(session.createdAt) }))
 		.filter((session) => session.at.getFullYear() === year);
-	if (sessions.length === 0) return local && (unreached ? { ...local, unreached } : local);
+	const sessions = dated.filter((session) => !moved.has(`${session.box}/${session.id}`));
+
+	// Two sessions, or two machines, can work on one pull request. Only this computer knows whose it is.
+	const here = new Map(local?.links?.prs);
+	const prs = new Map<string, boolean>();
+	const isMerged = (pr: ElsewhereSession["prs"][number]) => pr.state === "merged" && !after(year, pr.updatedAt);
+	for (const session of dated) for (const pr of session.prs) if (here.get(pr.url) !== "") prs.set(pr.url, prs.get(pr.url) || isMerged(pr));
+	const added = [...prs.keys()].filter((url) => !here.has(url));
+	const newlyMerged = [...prs].filter(([url, merged]) => merged && here.get(url) !== "m");
+
+	if (sessions.length === 0 && (!local || (added.length === 0 && newlyMerged.length === 0))) return local && (unreached ? { ...local, unreached } : local);
 
 	const base = local ?? NOTHING_HERE;
 	const localFirst = local ? Date.parse(local.first_day) / DAY : 0;
@@ -111,17 +148,13 @@ export function withElsewhere(local: WrappedStats | null, listed: readonly Elsew
 	const last = Math.max(...perDay.keys());
 	const [busiest, busiestCount] = [...perDay].reduce((best, entry) => (entry[1] > best[1] ? entry : best));
 
-	// Two sessions can work on one pull request.
-	const prs = new Map<string, boolean>();
-	for (const session of sessions) for (const pr of session.prs) prs.set(pr.url, prs.get(pr.url) || pr.state === "merged");
-
 	const records = [
 		...base.per_session.map((session: WrappedSession) => ({ ...session, d: session.d + localFirst - first })),
-		...sessions.map((session): WrappedSession => ({
+		...sessions.map((session) => ({ ...session, prs: session.prs.filter((pr) => prs.has(pr.url)) })).map((session): WrappedSession => ({
 			d: dayNumber(session.at) - first,
 			h: session.at.getHours(),
 			o: session.orchestrator ? 1 : 0,
-			pr: session.prs.some((pr) => pr.state === "merged") ? "m" : session.prs.length > 0 ? "o" : "",
+			pr: session.prs.some(isMerged) ? "m" : session.prs.length > 0 ? "o" : "",
 			cmd: 0,
 			tok: 0,
 			m: -1,
@@ -129,6 +162,7 @@ export function withElsewhere(local: WrappedStats | null, listed: readonly Elsew
 			pk: 0,
 			art: session.artifacts,
 			w: session.where,
+			u: session.mine ? 1 : 0,
 		})),
 	].sort((a, b) => a.d - b.d || a.h - b.h);
 
@@ -149,8 +183,9 @@ export function withElsewhere(local: WrappedStats | null, listed: readonly Elsew
 		days: Array.from({ length: last - first + 1 }, (_, k): [string, number] => [isoOf(first + k), perDay.get(first + k) ?? 0]),
 		active_days: perDay.size,
 		busiest_day: { date: isoOf(busiest), sessions: busiestCount },
-		prs: base.prs + prs.size,
-		prs_merged: base.prs_merged + [...prs.values()].filter(Boolean).length,
+		prs: base.prs + added.length,
+		prs_merged: base.prs_merged + newlyMerged.length,
+		prs_mine: Boolean(local?.prs_mine) && added.length === 0,
 		prs_local: base.prs,
 		artifacts: base.artifacts + sessions.reduce((total, session) => total + session.artifacts, 0),
 		per_session: records,

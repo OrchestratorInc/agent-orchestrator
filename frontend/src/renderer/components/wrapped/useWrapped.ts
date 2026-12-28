@@ -1,19 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useConnectedHosts } from "../../hooks/useHostConnection";
-import { apiClient } from "../../lib/api-client";
+import type { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { clientForHost } from "../../lib/host-clients";
 import { useShellMaybe } from "../../lib/shell-context";
-import { fromHost, readCloudSessions, withElsewhere, type ElsewhereSession } from "./elsewhere";
+import { deadline, fromHost, readCloudSessions, withElsewhere } from "./elsewhere";
 
 const YEAR = 2026;
-/** How long the page waits for a machine to connect, and then for each source to answer. */
+/** How long the page waits for a machine to connect, and then for every source to answer. */
 const PATIENCE = 10_000;
-
-const inTime = <T>(work: Promise<T>): Promise<T> =>
-	Promise.race([work, new Promise<never>((_, reject) => { setTimeout(() => reject(new DOMException("No answer in time", "TimeoutError")), PATIENCE); })]);
+/** Nothing was found, but somewhere could not be read, so the year may not be empty. */
+export const WRAPPED_UNREACHED = "WRAPPED_UNREACHED";
 
 async function listSessions(client: Pick<typeof apiClient, "GET">) {
 	const { data, error } = await client.GET("/api/v1/sessions");
@@ -23,7 +23,7 @@ async function listSessions(client: Pick<typeof apiClient, "GET">) {
 
 /** The person's year on this computer, their other machines and Orchestrator Cloud. */
 export function useWrapped() {
-	const cloud = useCloudCp();
+	const cloud = useCloudCp(true, { bindAccount: true });
 	const connected = useConnectedHosts();
 	const shell = useShellMaybe();
 	const saved = shell?.remoteHosts;
@@ -35,8 +35,8 @@ export function useWrapped() {
 	const settling = cloud.loading || shell?.remoteHostsSettled === false || Boolean(saved?.some((host) => host.status === "connecting"));
 
 	return useQuery({
-		// Not keyed by what is connected: a machine that comes or goes must not restart the show.
-		queryKey: ["wrapped"],
+		// Keyed by account, but not by what is connected: a machine that comes or goes must not restart the show.
+		queryKey: ["wrapped", cloud.userId],
 		enabled: waited || !settling,
 		staleTime: Infinity,
 		gcTime: 0,
@@ -44,23 +44,24 @@ export function useWrapped() {
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
 		queryFn: async () => {
-			const [stats, here, cloudRead, ...hosts] = await Promise.allSettled([
+			const inTime = deadline(PATIENCE);
+			const [stats, cloudRead, ...hosts] = await Promise.allSettled([
 				aoBridge.wrapped.stats(),
-				inTime(listSessions(apiClient)),
-				cloud.ready ? inTime(readCloudSessions(cloud.client)) : Promise.resolve({ sessions: [], unreached: false }),
+				cloud.ready ? readCloudSessions(cloud.client, inTime) : Promise.resolve({ sessions: [], unreached: false }),
 				...connected.map((hostId) => inTime(listSessions(clientForHost(hostId))).then((sessions) => ({ hostId, sessions }))),
 			]);
 			if (stats.status === "rejected") throw stats.reason;
 			const answered = hosts.flatMap((host) => (host.status === "fulfilled" ? [host.value] : []));
-			// A session moved to Cloud is still listed where it started; it counts once, there.
-			const moved = new Set([...(here.status === "fulfilled" ? here.value : []), ...answered.flatMap((host) => host.sessions)].flatMap((session) => (session.movedTo ? [session.movedTo.sessionId] : [])));
+			// A moved session is still listed where it started; it counts once, there.
+			const moved = new Set(stats.value?.links?.moved);
+			for (const { sessions } of answered) for (const { movedTo } of sessions) if (movedTo) moved.add(`${movedTo.orgId}/${movedTo.sessionId}`);
 			const inCloud = cloudRead.status === "fulfilled" ? cloudRead.value : { sessions: [], unreached: true };
-			const elsewhere: ElsewhereSession[] = [
-				...answered.flatMap(({ hostId, sessions }) => sessions.map((session) => fromHost(hostId, session))),
-				...inCloud.sessions.filter((session) => !moved.has(session.id)),
-			];
+			const elsewhere = [...answered.flatMap(({ hostId, sessions }) => sessions.map((session) => fromHost(hostId, session, YEAR))), ...inCloud.sessions];
 			const offline = saved?.some((host) => !answered.some(({ hostId }) => hostId === host.hostId)) ?? false;
-			return withElsewhere(stats.value, elsewhere, YEAR, inCloud.unreached || offline || answered.length < hosts.length);
+			const unreached = settling || inCloud.unreached || offline || answered.length < hosts.length;
+			const year = withElsewhere(stats.value, elsewhere, YEAR, unreached, moved);
+			if (!year && unreached) throw new AoError(WRAPPED_UNREACHED, "Some machines or Orchestrator Cloud could not be read.");
+			return year;
 		},
 	});
 }

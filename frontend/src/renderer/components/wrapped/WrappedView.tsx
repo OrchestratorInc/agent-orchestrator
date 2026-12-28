@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { sentryErrorCode } from "../../../../../packages/shared/telemetry/ao-error";
 import type { WrappedStats } from "../../../shared/wrapped";
 import { WandSparkles } from "../app-icons";
 import { EmptyState } from "../EmptyState";
@@ -7,9 +8,9 @@ import { PageTopbar, PageTopbarTitle } from "../PageTopbar";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import template from "./template.html?raw";
-import { useWrapped } from "./useWrapped";
+import { useWrapped, WRAPPED_UNREACHED } from "./useWrapped";
 
-function pageFor(stats: WrappedStats): string {
+function pageFor({ links: _links, ...stats }: WrappedStats): string {
 	const data = JSON.stringify(stats).replace(/</g, "\\u003c");
 	return template.replace("/*DATA*/null", () => data);
 }
@@ -30,7 +31,7 @@ export default function WrappedView() {
 				{stats.isError ? (
 					<EmptyState
 						title={t("wrapped.error")}
-						description={t("wrapped.check")}
+						description={sentryErrorCode(stats.error) === WRAPPED_UNREACHED ? undefined : t("wrapped.check")}
 						actions={<Button variant="secondary" onClick={() => void stats.refetch()}>{t("appError.tryAgain")}</Button>}
 					/>
 				) : null}

@@ -18,6 +18,13 @@ export type WrappedSession = {
 	u?: 0 | 1;
 };
 
+export type WrappedLinks = {
+	/** By URL: merged, opened, or "" for one left out of the counts. */
+	prs: [url: string, state: "" | "m" | "o"][];
+	/** Sessions counted here that continue elsewhere, as "machine or organization/session". */
+	moved: string[];
+};
+
 export type WrappedStats = {
 	year: number;
 	sessions: number;
@@ -48,6 +55,8 @@ export type WrappedStats = {
 	/** The day question counting began, when that is after the first session. */
 	asked_since?: string | null;
 	per_session: WrappedSession[];
+	/** What tells this computer's pull requests and sessions apart from the same ones listed elsewhere. Never put in the page. */
+	links?: WrappedLinks;
 	/** Pull requests from this computer's sessions; the counts above then cover every machine. */
 	prs_local?: number;
 	/** Sessions that ran somewhere other than this computer. */
