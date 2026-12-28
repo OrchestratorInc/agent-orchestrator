@@ -153,9 +153,11 @@ const getSnapshot = () => snapshot;
 /** Aborts once `accountId` is no longer the signed-in account, also after the caller unmounts. */
 export function watchSignedInAccount(accountId: string): { signal: AbortSignal; stop: () => void } {
   const controller = new AbortController();
-  const stop = subscribe(() => {
+  const check = () => {
     if (snapshot.session?.user.id !== accountId) controller.abort();
-  });
+  };
+  const stop = subscribe(check);
+  check();
   return { signal: controller.signal, stop };
 }
 
