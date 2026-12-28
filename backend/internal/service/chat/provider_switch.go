@@ -512,16 +512,9 @@ func (s *Service) applyPicksToActiveTarget(ctx context.Context, id domain.Sessio
 		return false, err
 	}
 	defer release()
-	current := controller.Settings()
-	picked, err := pickedSettings(ctx, controller, request)
+	unchanged, err := s.commitPicks(ctx, controller, id, request)
 	if err != nil {
 		return false, err
-	}
-	unchanged := picked == current
-	if !unchanged {
-		if _, err := s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), picked); err != nil {
-			return false, picksRefused(request, err)
-		}
 	}
 	controller.mu.Lock()
 	running := controller.pendingTurnID != ""
@@ -541,6 +534,22 @@ func (s *Service) applyPicksToActiveTarget(ctx context.Context, id domain.Sessio
 		result.Warnings = append(result.Warnings, "the running turn keeps its old settings; the next turn uses the new ones (--force stops it now)")
 	}
 	return true, nil
+}
+
+// commitPicks holds the settings from read to write, so request changes only what it names.
+func (s *Service) commitPicks(ctx context.Context, controller *Controller, id domain.SessionID, request domain.ProviderSwitchRequest) (unchanged bool, err error) {
+	if err := controller.settingsGate.lock(ctx); err != nil {
+		return false, err
+	}
+	defer controller.settingsGate.unlock()
+	picked, err := pickedSettings(ctx, controller, request)
+	if err != nil || picked == controller.Settings() {
+		return err == nil, err
+	}
+	if _, err := s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), picked); err != nil {
+		return false, picksRefused(request, err)
+	}
+	return false, nil
 }
 
 // pickedSettings is the chat's settings with request's model, effort and

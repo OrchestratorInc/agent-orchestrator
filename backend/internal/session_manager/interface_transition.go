@@ -296,7 +296,7 @@ func (m *Manager) StartInterfaceTransition(
 	if !created {
 		return transition, ErrInterfaceTransitionInProgress
 	}
-	if err := m.launchInterfaceTransition(ctx, &transition); err != nil {
+	if err := m.launchInterfaceTransition(ctx, transition); err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
 	return transition, nil
@@ -304,7 +304,7 @@ func (m *Manager) StartInterfaceTransition(
 
 // launchInterfaceTransition fences a Chat source and starts the handoff worker
 // for a freshly claimed transition.
-func (m *Manager) launchInterfaceTransition(ctx context.Context, transition *domain.SessionInterfaceTransition) error {
+func (m *Manager) launchInterfaceTransition(ctx context.Context, transition domain.SessionInterfaceTransition) error {
 	if transition.SourceMode == domain.SessionModeChat {
 		handoff, ok := m.chat.(chatHandoffLauncher)
 		if !ok {
@@ -327,8 +327,12 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition *dom
 		}
 		if resumer, ok := m.chat.(accountMoveResumer); err == nil && ok && transition.ResumeTurnID != "" {
 			// Another resume may have run the request before the source was armed. None can from here.
-			if transition.ResumeTurnID, err = resumer.UsageLimitedTurnID(ctx, transition.SessionID); err != nil {
-				m.abortSourceHandoff(*transition)
+			pending, readErr := resumer.ResumePending(ctx, transition.SessionID, transition.ResumeTurnID)
+			if err = readErr; err == nil && !pending {
+				err = ErrResumeTurnChanged
+			}
+			if err != nil {
+				m.abortSourceHandoff(transition)
 			}
 		}
 		if err != nil {
@@ -346,7 +350,7 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition *dom
 	m.transitionMu.Lock()
 	m.transitions[transition.SessionID] = run
 	m.transitionMu.Unlock()
-	go m.runInterfaceTransition(runCtx, *transition, run)
+	go m.runInterfaceTransition(runCtx, transition, run)
 	return nil
 }
 

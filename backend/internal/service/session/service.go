@@ -2573,7 +2573,7 @@ func mapSessionError(err error) error {
 		// steer-or-send gives, so clients can offer a resume instead of a 500.
 		return apierr.Conflict("CHAT_CONTROLLER_NOT_READY",
 			"the agent controller for this session is not running", nil)
-	case errors.Is(err, chatsvc.ErrNoUsageLimitedTurn):
+	case errors.Is(err, chatsvc.ErrNoUsageLimitedTurn), errors.Is(err, sessionmanager.ErrResumeTurnChanged):
 		return apierr.Conflict("CHAT_USAGE_LIMIT_NOT_HELD", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrNotChatMode):
 		return apierr.Conflict("SESSION_MODE_MISMATCH", "Only a Chat session can resume a usage-limited request", nil)

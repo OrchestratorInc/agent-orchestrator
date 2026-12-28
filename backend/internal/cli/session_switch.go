@@ -560,10 +560,15 @@ func refusedWithCode(err error, code string) bool {
 	return errors.As(err, &responseErr) && responseErr.ErrorBody.Code == code
 }
 
-// resumeUsageLimit runs the request the session's usage limit stopped again, once
-// the switch before it has let go of the chat, unless a later one changed want.
+// resumeUsageLimit runs the request the session's usage limit stopped again. One
+// that names its turn waits until the move before it has let go of the chat; one
+// that does not would outlive someone else's move.
 func (c *commandContext) resumeUsageLimit(ctx context.Context, id string, want usageLimitResume) error {
-	err := c.retryWhileCode(ctx, []string{"SESSION_STARTUP_PENDING", "CHAT_INTERFACE_TRANSITION"}, func() error {
+	var wait []string
+	if want.TurnID != "" {
+		wait = []string{"SESSION_STARTUP_PENDING", "CHAT_INTERFACE_TRANSITION"}
+	}
+	err := c.retryWhileCode(ctx, wait, func() error {
 		return c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/conversation/usage-limit/resume", want, nil)
 	})
 	if err != nil && switchOutcomeUnknown(err) {

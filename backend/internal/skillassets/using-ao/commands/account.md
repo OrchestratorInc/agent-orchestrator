@@ -83,13 +83,16 @@ queued there. A session with no request stopped at a limit is refused with
 The resume is for that request on that account only. If a later switch moves
 the session first, it is refused with `CHAT_RESUME_MOVED`: check
 `ao account show <session-id>` and the chat before you resume it.
+`CHAT_RESUME_QUEUED` means the request waits in the queue to run again and was
+not sent yet.
 
 If the move worked and the resume did not, run the same command again: it does
 not move the session twice. If the command exits `4`, do not run it again: the
-move goes on, and the daemon resumes the request itself about 15 seconds after
-it completes. The daemon does not remember this across a restart. If it
-restarted in between, check `ao account show <session-id>` and the chat, and run
-the command again if the request is still stopped. `--json` prints `resumed`
+move goes on, and the daemon tries to resume the request itself about 15 seconds
+after it completes. If the agent cannot take the request, the daemon tries for
+about 45 seconds more, then leaves it and the queue waiting. It does not
+remember this across a restart. So check `ao account show <session-id>` and the
+chat, and run the command again if the request is still stopped. `--json` prints `resumed`
 once the request runs again. `--resume` does not go with `--stop-turn`, nor with
 your own session.
 

@@ -423,11 +423,13 @@ stopped request in its handoff note and carries on with it, and messages queued
 behind it are kept. A `-m` message is sent after it as a request of its own, once
 the switch has resumed the stopped one. `--resume` does not go with `--force` or
 `--from`. With no agent or setting named, it runs the stopped request again
-where the session is.
+where the session is. That is refused while the session is moving: rerun it once
+the move ends.
 
 With `--model`, `--effort` or `--permission` on the same agent, `--resume` makes
 the change and runs the stopped request on it once, ahead of the messages queued
-behind it. If either cannot be done, neither is. A model outside the agent's
+behind it. If either cannot be done, neither is, unless the daemon stops in
+between: then the new settings can stay with the request still stopped. A model outside the agent's
 list is refused, and so is a session that has ended: restore it first. Running
 the same command again after it worked is refused and changes nothing.
 

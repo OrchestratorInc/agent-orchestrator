@@ -20,6 +20,9 @@ const ResumeSwitchPrompt = "The previous agent hit its usage limit before it cou
 // ErrResumeMoved is a resume whose account or agent the session has since left.
 var ErrResumeMoved = errors.New("the session is on another account or agent now, so its request was not run there. Check the chat before resuming it")
 
+// ErrResumeQueued is a stopped request whose retry was recorded but not sent.
+var ErrResumeQueued = errors.New("the request waits in the queue to run again and has not been sent yet. Check the chat before sending it again")
+
 // UsageLimitResume is what a resume was asked for. An empty field takes what the
 // session has when it runs; a set one that no longer holds refuses the resume.
 type UsageLimitResume struct {
@@ -60,34 +63,63 @@ func (s *Service) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionI
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	return controller.retryTurnLocked(ctx, turnID, nil, LimitResolvedRetried)
+	return resumeLocked(ctx, controller, turnID)
 }
 
-// admitResumeLocked names the turn want resumes, or refuses it. A move cannot
-// change the account until the caller releases sendMu: it takes that first.
-func (s *Service) admitResumeLocked(ctx context.Context, controller *Controller, want UsageLimitResume) (string, error) {
+func resumeLocked(ctx context.Context, controller *Controller, turnID string) (domain.ConversationTurn, error) {
+	turn, err := controller.retryTurnLocked(ctx, turnID, nil, LimitResolvedRetried)
+	if err == nil && turn.State == domain.TurnStateQueued {
+		err = ErrResumeQueued
+	}
+	return turn, err
+}
+
+// DrainQueuedOnAccount is DrainQueued, refused once a move takes the session off accountID.
+func (s *Service) DrainQueuedOnAccount(ctx context.Context, id domain.SessionID, accountID string) error {
+	controller, err := s.Controller(id)
+	if err != nil {
+		return err
+	}
+	controller.sendMu.Lock()
+	defer controller.sendMu.Unlock()
+	if err := s.stayedOnAccountLocked(ctx, controller, accountID); err != nil {
+		return err
+	}
+	return controller.drainLockedWithLimit(ctx, true, 1)
+}
+
+// stayedOnAccountLocked refuses a session that is moving or no longer on
+// accountID. A move cannot change the account until the caller releases sendMu:
+// it takes that first.
+func (s *Service) stayedOnAccountLocked(ctx context.Context, controller *Controller, accountID string) error {
 	if _, moving, err := activeTransition(ctx, s.store, controller.sessionID); err != nil {
-		return "", err
+		return err
 	} else if moving || controller.handoffActive() {
-		return "", ErrControllerHandoff
+		return ErrControllerHandoff
+	}
+	if accountID == "" {
+		return nil
+	}
+	s.handoffMu.Lock()
+	accounts := s.handoff.accounts
+	s.handoffMu.Unlock()
+	if accounts == nil {
+		return errors.New("the session's account cannot be read")
+	}
+	account, err := accounts.SessionAccountID(ctx, controller.sessionID, controller.harness)
+	if err == nil && account != accountID {
+		err = ErrResumeMoved
+	}
+	return err
+}
+
+// admitResumeLocked names the turn want resumes, or refuses it.
+func (s *Service) admitResumeLocked(ctx context.Context, controller *Controller, want UsageLimitResume) (string, error) {
+	if err := s.stayedOnAccountLocked(ctx, controller, want.AccountID); err != nil {
+		return "", err
 	}
 	if want.Harness != "" && want.Harness != controller.harness {
 		return "", ErrResumeMoved
-	}
-	if want.AccountID != "" {
-		s.handoffMu.Lock()
-		accounts := s.handoff.accounts
-		s.handoffMu.Unlock()
-		if accounts == nil {
-			return "", errors.New("the session's account cannot be read")
-		}
-		account, err := accounts.SessionAccountID(ctx, controller.sessionID, controller.harness)
-		if err != nil {
-			return "", err
-		}
-		if account != want.AccountID {
-			return "", ErrResumeMoved
-		}
 	}
 	if want.TurnID != "" {
 		if _, retried, err := s.store.RetryTurnIDForSource(ctx, controller.conversation.ID, want.TurnID); err != nil || retried {
@@ -163,7 +195,7 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 		}
 		result.SettingsUpdated = true
 	}
-	_, err = controller.retryTurnLocked(ctx, admitted, nil, LimitResolvedRetried)
+	_, err = resumeLocked(ctx, controller, admitted)
 	if err != nil && result.SettingsUpdated {
 		_, undo := s.setTurnSettingsLocked(context.WithoutCancel(ctx), controller, owner, previous)
 		err = errors.Join(err, undo)
@@ -191,7 +223,11 @@ func latestLimitedTurn(ctx context.Context, turns Store, conversationID string) 
 // ResumePending reports whether the usage-limited turnID still waits to run again.
 func (s *Service) ResumePending(ctx context.Context, id domain.SessionID, turnID string) (bool, error) {
 	turn, limited, err := s.limitedTurn(ctx, id)
-	return limited && turn.ID == turnID, err
+	if err != nil || !limited || turn.ID != turnID {
+		return false, err
+	}
+	_, retried, err := s.store.RetryTurnIDForSource(ctx, turn.ConversationID, turnID)
+	return err == nil && !retried, err
 }
 
 // QueueWaitsForResume reports whether the chat's queue waits behind a request a

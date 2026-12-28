@@ -1125,6 +1125,11 @@ func (c chatLauncher) ResumeUsageLimitedTurn(ctx context.Context, id domain.Sess
 	return err
 }
 
+// DrainChatQueueOnAccount is DrainChatQueue unless the session has left accountID.
+func (c chatLauncher) DrainChatQueueOnAccount(ctx context.Context, id domain.SessionID, accountID string) error {
+	return c.svc.DrainQueuedOnAccount(ctx, id, accountID)
+}
+
 // RecordInterfaceTransitionBoundary shows a degraded handoff's boundary notice
 // in the Chat timeline without sending it to the agent.
 func (c chatLauncher) RecordInterfaceTransitionBoundary(ctx context.Context, id domain.SessionID, transitionID, summary string) error {

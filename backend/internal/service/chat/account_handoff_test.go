@@ -1297,6 +1297,9 @@ func TestResumeStaysWithItsTurnAndAccount(t *testing.T) {
 	refused(first, chatsvc.ErrControllerHandoff)
 	h.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
 	refused(first, chatsvc.ErrResumeMoved)
+	if err := h.svc.DrainQueuedOnAccount(ctx, testSession, handoffTarget); !errors.Is(err, chatsvc.ErrResumeMoved) {
+		t.Fatalf("delivering the queue for the earlier move = %v", err)
+	}
 	refused(chatsvc.UsageLimitResume{AccountID: handoffTarget}, chatsvc.ErrResumeMoved)
 	refused(chatsvc.UsageLimitResume{Harness: domain.HarnessClaudeCode}, chatsvc.ErrResumeMoved)
 	refused(chatsvc.UsageLimitResume{TurnID: "another-turn", AccountID: "acct-c"}, chatsvc.ErrNoUsageLimitedTurn)
@@ -1381,6 +1384,86 @@ func TestResumeWithPicksKeepsANewerSettingsChange(t *testing.T) {
 				t.Fatalf("replay ran on %q, %v", retry.Model, err)
 			}
 		})
+	}
+}
+
+func TestAResumeThatWasNotSentIsNotReportedAsSent(t *testing.T) {
+	ctx := t.Context()
+	var broken *undispatchedStore
+	h := newHarnessWithConversationAndStoreForHarness(t, nil, func(st *sqlite.Store) chatsvc.Store {
+		broken = &undispatchedStore{Store: st}
+		return broken
+	}, domain.HarnessCodex)
+	source := failUsageLimitedTurnBehindQueue(t, h, "queued note")
+	broken.fail.Store(true)
+	if _, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, chatsvc.UsageLimitResume{}); err == nil {
+		t.Fatal("a resume that could not be dispatched succeeded")
+	}
+	broken.fail.Store(false)
+	if _, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, chatsvc.UsageLimitResume{}); !errors.Is(err, chatsvc.ErrResumeQueued) {
+		t.Fatalf("resume of a queued retry = %v", err)
+	}
+	if _, _, err := h.svc.ResumeWithPicks(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, Model: "picked", ResumeTurnID: source.ID}, nil); !errors.Is(err, chatsvc.ErrResumeQueued) {
+		t.Fatalf("resume of a queued retry on another model = %v", err)
+	}
+	if pending, err := h.svc.ResumePending(ctx, testSession, source.ID); err != nil || pending {
+		t.Fatalf("pending with a queued retry = %v, %v", pending, err)
+	}
+}
+
+type undispatchedStore struct {
+	*sqlite.Store
+	fail atomic.Bool
+}
+
+func (s *undispatchedStore) MarkTurnDispatching(ctx context.Context, turnID string) error {
+	if s.fail.Load() {
+		return errors.New("database is locked")
+	}
+	return s.Store.MarkTurnDispatching(ctx, turnID)
+}
+
+type editedWhileListingModels struct {
+	*fakeConversation
+	onList func()
+}
+
+func (c *editedWhileListingModels) ListConfigOptions(context.Context) ([]ports.ChatConfigOption, error) {
+	if edit := c.onList; edit != nil {
+		c.onList = nil
+		edit()
+	}
+	return nil, nil
+}
+
+func (c *editedWhileListingModels) SetConfigOption(context.Context, string, ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	return nil, nil
+}
+
+func TestSwitchOnOneAgentKeepsANewerSettingsChange(t *testing.T) {
+	ctx := t.Context()
+	conv := &editedWhileListingModels{fakeConversation: newFakeConversation()}
+	h := newHarnessWithConversationAndStoreForHarness(t, conv, func(st *sqlite.Store) chatsvc.Store { return st }, domain.HarnessCodex)
+	edited := make(chan error, 1)
+	conv.onList = func() {
+		go func() {
+			_, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ReasoningEffort: "high"})
+			edited <- err
+		}()
+		time.Sleep(200 * time.Millisecond)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, Model: "picked", IdempotencyKey: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-edited; err != nil {
+		t.Fatal(err)
+	}
+	controller, err := h.svc.ControllerForOwner(domain.SessionConversationOwner(testSession))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := controller.Settings(); got.ReasoningEffort != "high" {
+		t.Fatalf("settings = %+v, want the newer effort", got)
 	}
 }
 

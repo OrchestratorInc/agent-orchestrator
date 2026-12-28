@@ -607,6 +607,11 @@ func TestSessionSwitchResume(t *testing.T) {
 		t.Fatalf("nothing to resume: calls = %+v err = %v", calls, err)
 	}
 
+	calls, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.resumeCode = "CHAT_INTERFACE_TRANSITION" }, "--resume")
+	if err == nil || len(calls.resumes) != 1 {
+		t.Fatalf("resume during someone else's move: calls = %+v err = %v", calls, err)
+	}
+
 	calls, _, err = run(t, 0, "", none, "codex", "--resume", "--force")
 	if ExitCode(err) != 2 || len(calls.switches) != 0 {
 		t.Fatalf("--resume --force: calls = %+v err = %v", calls, err)
