@@ -224,7 +224,7 @@ func TestAccountListAcceptsOpenCodeAgent(t *testing.T) {
 	if got, err := accountProvider("opencode"); err != nil || got != "opencode" {
 		t.Fatalf("accountProvider(opencode) = %q, %v, want opencode", got, err)
 	}
-	if _, err := accountProvider("aider"); err == nil || !strings.Contains(err.Error(), "claude-code, codex, agy, or opencode") {
+	if _, err := accountProvider("aider"); err == nil || !strings.Contains(err.Error(), "claude-code, codex, agy, opencode, or grok") {
 		t.Fatalf("accountProvider(aider) err = %v, want the accepted agents listed", err)
 	}
 }
