@@ -53,6 +53,8 @@ type InstallScriptCommand struct {
 	Isolated bool
 }
 
+var ErrInstallerDownload = errors.New("installer download failed before execution")
+
 // InstallScriptResult records display-safe evidence about a downloaded script.
 type InstallScriptResult struct {
 	SHA256 string

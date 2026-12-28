@@ -431,8 +431,7 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 		plan.deferredReason = plan.Reason
 		plan.Unsupported, plan.Reason = false, ""
 	}
-	managedQwenPrefix := operation == AgentOperationReinstall && plan.Target == TargetQwen && plan.Method == "npm" && plan.daemonPrefixRejected && !plan.daemonRuntimeRejected
-	if operation == AgentOperationInstall || (plan.Unsupported && !managedQwenPrefix) {
+	if operation == AgentOperationInstall || plan.Unsupported {
 		return plan
 	}
 	installScript := plan.Script
@@ -440,9 +439,6 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 	if operation == AgentOperationReinstall {
 		if record, ok := s.readManagedRecord(plan.Target); ok && s.managedRecordMatchesPlan(record, plan) {
 			managed := s.planManagedOMP(plan, record.Version)
-			if managedQwenPrefix {
-				managed.Unsupported, managed.Reason = false, ""
-			}
 			if managed.Unsupported {
 				return managed
 			}
@@ -465,9 +461,6 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 				plan.Command, plan.Prepare = argv, nil
 				return plan
 			}
-		}
-		if plan.Unsupported {
-			return plan
 		}
 		switch plan.Method {
 		case "homebrew":

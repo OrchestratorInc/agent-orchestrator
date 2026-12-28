@@ -64,7 +64,7 @@ func TestRunInstallScriptDownloadRetries(t *testing.T) {
 				t.Fatalf("attempts = %d, error = %v", attempts, err)
 			}
 			if test.wantError {
-				if !strings.Contains(err.Error(), "installer was not run") || strings.Contains(output.String(), "script-ran") {
+				if !errors.Is(err, ports.ErrInstallerDownload) || !strings.Contains(err.Error(), "installer was not run") || strings.Contains(output.String(), "script-ran") {
 					t.Fatalf("error = %v, output = %q", err, output.String())
 				}
 			} else if strings.Count(output.String(), "script-ran") != 1 {

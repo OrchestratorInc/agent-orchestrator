@@ -661,7 +661,10 @@ func operationPlanFor(plans map[string]Plan, method string) Plan {
 	return Plan{Method: method, Unsupported: true, Reason: "This installation method is no longer detected."}
 }
 
-var lastResortInstallers = map[Target]bool{TargetHermes: true, TargetQwen: true}
+// lastResortInstallers are official installers that clone a source repository
+// rather than fetch a release artifact, so an available package manager is
+// recommended ahead of them.
+var lastResortInstallers = map[Target]bool{TargetHermes: true}
 
 func recommendedPlanIndex(plans []Plan) int {
 	for index, plan := range plans {
@@ -839,16 +842,6 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 	if method == "" {
 		plans := planner.agentMethodPlans(target, operation)
 		plan = plans[recommendedPlanIndex(plans)]
-		if target == TargetQwen && operation == AgentOperationReinstall {
-			if record, managed := s.readManagedRecord(target); managed {
-				for _, reinstall := range plans {
-					if s.managedRecordMatchesPlan(record, reinstall) {
-						plan = reinstall
-						break
-					}
-				}
-			}
-		}
 		if operation == AgentOperationUpdate {
 			if owner, ok := s.owningUpdatePlan(ctx, target, plans); ok {
 				plan = owner
@@ -1565,6 +1558,29 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	stopProgress()
 	if interrupted() {
 		return
+	}
+	if operation == AgentOperationInstall && plan.Method == "official-installer" && errors.Is(runErr, ports.ErrInstallerDownload) {
+		if planner, err := s.newRequestPlanner(ctx); err == nil {
+			for _, fallback := range planner.agentMethodPlans(plan.Target, operation) {
+				if fallback.Unsupported || fallback.Method == "official-installer" || fallback.Package == "" {
+					continue
+				}
+				s.mu.Lock()
+				job.Method = fallback.Method
+				job.Command = displayCommand(fallback)
+				job.ExpectedDestination = fallback.ExpectedDestination
+				job.Notice = fallback.Notice
+				job.Progress = nil
+				s.mu.Unlock()
+				fmt.Fprintf(out, "\n%v. Continuing with %s.\n", runErr, installMethodLabel(fallback.Method))
+				if err := s.transitionAgentJob(job, StatusInstalling, out.String(), "", ""); err != nil {
+					s.finishAgentJob(job, StatusFailed, "", err.Error(), "")
+					return
+				}
+				s.runAgentOperation(ctx, fallback, operation, job, baseline)
+				return
+			}
+		}
 	}
 	installConfirmed := runErr != nil && devinOutput != nil && devinOutput.Confirmed()
 	// Autohand's Windows installer can finish replacing the CLI, then fail
