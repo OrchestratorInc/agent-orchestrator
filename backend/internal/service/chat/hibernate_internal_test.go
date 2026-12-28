@@ -42,8 +42,8 @@ func TestOpenChatsSkipsClosedViews(t *testing.T) {
 }
 
 func TestWakeTimedOutRetriesAHistoryLoadThatHitItsAttemptLimit(t *testing.T) {
-	expired, cancel := context.WithCancel(context.Background())
-	cancel()
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
 	// The ACP driver reports the attempt's own deadline as a context error.
 	attemptTimeout := fmt.Errorf("%w: %w after %v: %w",
 		ports.ErrChatHistoryLoadFailed, errNativeHistoryLoadAttemptTimeout, nativeHistoryLoadAttemptLimit,
@@ -71,14 +71,27 @@ type agentAnswer struct{ error }
 func (agentAnswer) FailureCause() string { return "agent_error" }
 
 func TestWakeTimedOutKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
-	expired, cancel := context.WithCancel(context.Background())
-	cancel()
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
 	answer := fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, agentAnswer{errors.New("invalid params")})
 	if wakeTimedOut(expired, answer) {
 		t.Fatal("an answer the agent sent back was retried once the wake deadline passed")
 	}
 	if !wakeTimedOut(expired, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, errors.New("peer disconnected"))) {
 		t.Fatal("a failure the agent did not answer was not retried past the wake deadline")
+	}
+}
+
+func TestWakeTimedOutSkipsCancellation(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, expire := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer expire()
+	if wakeTimedOut(expired, fmt.Errorf("initialize: %w", context.Canceled)) {
+		t.Fatal("a canceled request was retried after the wake deadline passed")
+	}
+	if wakeTimedOut(cancelled, context.DeadlineExceeded) || wakeTimedOut(cancelled, errors.New("peer disconnected")) {
+		t.Fatal("a canceled wake was retried")
 	}
 }
 
@@ -97,8 +110,8 @@ func TestWakeTimedOutRetriesAnInitializeThatHitItsOwnDeadline(t *testing.T) {
 // An answer the agent sent back keeps its meaning even when a deadline error
 // also ended up in the chain, so the wake does not ask the agent again.
 func TestWakeTimedOutKeepsAnAgentAnswerThatArrivedWithADeadline(t *testing.T) {
-	expired, cancel := context.WithCancel(context.Background())
-	cancel()
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
 	answer := fmt.Errorf("%w: %w", context.DeadlineExceeded, agentAnswer{errors.New("refused")})
 	if wakeTimedOut(context.Background(), answer) || wakeTimedOut(expired, answer) {
 		t.Fatal("an answer the agent sent back was retried because a deadline was also in the chain")
@@ -124,8 +137,8 @@ func (r answeringRefresher) RefreshHistory(ctx context.Context) ([]ports.ChatEve
 // does not load the history again. A refresh with no answer still is.
 func TestRefreshAttemptKeepsAnAgentAnswerThatArrivedAfterItsLimit(t *testing.T) {
 	defer SetNativeHistoryLoadAttemptLimit(10 * time.Millisecond)()
-	expired, cancel := context.WithCancel(context.Background())
-	cancel()
+	expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
 
 	refusal := agentAnswer{errors.New("history refused")}
 	_, err := refreshNativeHistoryAttempt(context.Background(), answeringRefresher{err: refusal})

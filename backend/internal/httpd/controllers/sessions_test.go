@@ -73,6 +73,7 @@ type fakeSessionService struct {
 	sent                       string
 	sentAttachment             *ports.SpawnAttachment
 	sentDeliveryOptions        ports.MessageDeliveryOptions
+	deliveryState              ports.MessageDeliveryState
 	delegationInput            sessionsvc.DelegateTaskInput
 	delegationErr              error
 	sendErr                    error
@@ -521,6 +522,13 @@ func (f *fakeSessionService) SendWithOptions(_ context.Context, _ domain.Session
 	f.sentAttachment = attachment
 	f.sentDeliveryOptions = options
 	return f.sendErr
+}
+
+func (f *fakeSessionService) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
+	if err := f.SendWithOptions(ctx, id, message, attachment, options); err != nil {
+		return "", err
+	}
+	return f.deliveryState, nil
 }
 
 func (f *fakeSessionService) DelegateTask(_ context.Context, in sessionsvc.DelegateTaskInput) (sessionsvc.DelegateTaskOutcome, error) {
@@ -1365,6 +1373,21 @@ func TestSessionsAPI_URLOpensTheSessionOnThisMachine(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_SendReceiptCarriesTheLinkAndTheDeliveryState(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.deliveryState = ports.MessageDeliveryDispatched
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, HostID: "h_1"}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"go","senderSessionId":"ao-2"}`)
+	var got controllers.SendSessionMessageResponse
+	mustJSON(t, body, &got)
+	if status != http.StatusOK || got.URL != "https://orchestrator.inc/open/session/ao/ao-1?host=h_1" || got.Delivery != "dispatched" {
+		t.Fatalf("send = %d %s, want both the session link and delivery dispatched", status, body)
+	}
+}
+
 func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	svc := newFakeSessionService()
 	s := svc.sessions["ao-1"]
@@ -2094,6 +2117,32 @@ func TestSessionsAPI_SpawnRejectsUnknownExplicitMode(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusBadRequest, "SESSION_MODE_INVALID")
 	if len(svc.sessions) != 1 {
 		t.Fatalf("invalid mode created a session: %#v", svc.sessions)
+	}
+}
+
+func TestSessionsAPI_CloudSpawn(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	post := func(kind, project string, walled bool) (string, int, string) {
+		svc.lastSpawn = ports.SpawnConfig{}
+		body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-spawns", fmt.Sprintf(`{"projectId":"ao","kind":%q,"clientRequestId":"r1","walled":%t,"origin":{"sessionId":"c1","name":"n","projectName":%q}}`, kind, walled, project))
+		return string(body), status, svc.lastSpawn.ClientRequestHash
+	}
+	_, status, walled := post("worker", "p", true)
+	if status != http.StatusCreated || !svc.lastSpawn.Walled {
+		t.Fatalf("walled start: status %d, spawn %+v", status, svc.lastSpawn)
+	}
+	if _, _, again := post("worker", "p", true); again != walled {
+		t.Fatal("an identical retry changed its request hash")
+	}
+	if _, _, full := post("worker", "p", false); full == walled {
+		t.Fatal("a walled and an unwalled start share a request hash")
+	}
+	if body, status, hash := post("orchestrator", "p", true); status != http.StatusUnprocessableEntity || hash != "" {
+		t.Fatalf("walled orchestrator: status %d %s", status, body)
+	}
+	if body, status, hash := post("worker", strings.Repeat("p", 201), true); status != http.StatusBadRequest || hash != "" {
+		t.Fatalf("long project name: status %d %s", status, body)
 	}
 }
 
@@ -5549,6 +5598,26 @@ func TestSessionsAPI_SendCarriesUserAuthorshipSeparatelyFromDelivery(t *testing.
 	}
 	if !svc.sentDeliveryOptions.AuthoredByUser {
 		t.Fatal("send dropped user-authored delivery fact")
+	}
+}
+
+func TestSessionsAPI_SendReportsTheDeliveryState(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.deliveryState = ports.MessageDeliveryQueued
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"Also update the changelog.","senderSessionId":"ao-2"}`)
+	var got controllers.SendSessionMessageResponse
+	if status != http.StatusOK || json.Unmarshal(body, &got) != nil || got.Delivery != "queued" || !got.OK {
+		t.Fatalf("send = %d %s, want 200 with delivery queued", status, body)
+	}
+
+	// A sender that reports no state (the plain path) leaves the field out, so
+	// older clients and the documented default both read it as accepted.
+	svc.deliveryState = ""
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"hi","userAuthored":true}`)
+	if status != http.StatusOK || strings.Contains(string(body), `"delivery"`) {
+		t.Fatalf("send = %d %s, want 200 without a delivery field", status, body)
 	}
 }
 

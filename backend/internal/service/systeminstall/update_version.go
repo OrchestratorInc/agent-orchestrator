@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
 )
 
@@ -47,20 +48,16 @@ func versionSchemeFor(target Target) versionScheme {
 
 var hermesVersionToken = regexp.MustCompile(`^Hermes Agent (v\d[^ \r\n]*)`)
 
-var grokPublicVersionToken = regexp.MustCompile(`\bpublic (v?\d[^ ,)\r\n]*)`)
-
 // installedVersionText narrows a version probe's output to the text naming the
 // installed release. Hermes's --version also prints its release date and its
 // Python and SDK versions, and its Homebrew build reports a stale built-in
 // version, so a Homebrew Cellar path's version wins, then the banner's token.
 // A tagless source checkout's `vgit.<sha>` banner names the release tag at
-// that commit. Grok's unified build prints an internal version and the public
-// release, "grok 2.0.21 (87734434fd21, public 1.0.112)"; the public one is the
-// release npm and x.ai/cli/stable publish.
+// that commit.
 func installedVersionText(target Target, resolvedPath, output string) string {
 	if target == TargetGrok {
-		if m := grokPublicVersionToken.FindStringSubmatch(output); m != nil {
-			return m[1]
+		if version := grok.BannerVersion(output); version != "" {
+			return version
 		}
 		return output
 	}

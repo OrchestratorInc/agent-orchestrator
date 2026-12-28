@@ -56,7 +56,6 @@ import {
 	DialogContent,
 	DialogTitle,
 	settingsDialogBodyClass,
-	settingsDialogContentClass,
 	settingsDialogFooterClass,
 	settingsDialogHeaderClass,
 } from "./ui/dialog";
@@ -552,7 +551,7 @@ function StepRow({ goal, step, after, onEdit, onError, onOpenWorker }: { goal: G
 function FormField({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
 	return (
 		<div className="flex flex-col gap-1.5">
-			<Label htmlFor={htmlFor} className="text-xs font-medium text-muted-foreground">
+			<Label htmlFor={htmlFor}>
 				{label}
 			</Label>
 			{children}
@@ -564,7 +563,7 @@ function SwitchField({ label, checked, onChange }: { label: string; checked: boo
 	const id = useId();
 	return (
 		<div className="flex items-center justify-between gap-3">
-			<Label htmlFor={id} className="text-control font-normal text-foreground">
+			<Label htmlFor={id}>
 				{label}
 			</Label>
 			<Switch id={id} checked={checked} onCheckedChange={onChange} />
@@ -609,21 +608,21 @@ function NewGoalDialog({ open, onOpenChange, projects, onCreated }: { open: bool
 	};
 	return (
 		<Dialog open={open} onOpenChange={(next) => !create.isPending && onOpenChange(next)}>
-			<DialogContent showCloseButton={false} className={cn(settingsDialogContentClass, "w-[min(520px,calc(100vw-24px))]")}>
+			<DialogContent showCloseButton={false} className="w-dialog-xl max-h-svh overflow-hidden">
 				<form
-					className="flex min-h-0 flex-col"
+					className="flex min-h-0 max-h-(--size-settings-dialog-max-h) flex-col"
 					onSubmit={(event) => {
 						event.preventDefault();
 						submit();
 					}}
 				>
-					<div className={cn(settingsDialogHeaderClass, "border-b-0 p-5 pb-2")}>
-						<DialogTitle className="settings-dialog-title text-base">{t("goals.new")}</DialogTitle>
+					<div className={cn(settingsDialogHeaderClass, "border-b-0 p-1 pb-2")}>
+						<DialogTitle>{t("goals.new")}</DialogTitle>
 					</div>
-					<div className={cn(settingsDialogBodyClass, "gap-4 px-5 pt-2 pb-3")}>
+					<div className={cn(settingsDialogBodyClass, "gap-4 px-1 pt-2 pb-3")}>
 						<FormField label={t("goals.field.project")} htmlFor={ids.project}>
 							<Select value={chosenProject} onValueChange={setProjectId}>
-								<SelectTrigger id={ids.project} size="sm" className="w-full text-control">
+								<SelectTrigger id={ids.project} size="sm" className="w-full">
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent position="popper" side="bottom" align="start" sideOffset={4} className="max-h-64">
@@ -658,7 +657,7 @@ function NewGoalDialog({ open, onOpenChange, projects, onCreated }: { open: bool
 								value={objective}
 								onChange={(event) => setObjective(event.target.value)}
 								placeholder={t("goals.field.objectivePlaceholder")}
-								className="min-h-24 text-control"
+								className="min-h-24"
 							/>
 						</FormField>
 						<FormField label={t("goals.field.criteria")} htmlFor={ids.criteria}>
@@ -667,18 +666,18 @@ function NewGoalDialog({ open, onOpenChange, projects, onCreated }: { open: bool
 								value={criteria}
 								onChange={(event) => setCriteria(event.target.value)}
 								placeholder={t("goals.field.criteriaPlaceholder")}
-								className="min-h-16 text-control"
+								className="min-h-16"
 							/>
 						</FormField>
 						<div className="flex flex-col gap-3">
 							<SwitchField label={t("goals.field.requireApproval")} checked={requireApproval} onChange={setRequireApproval} />
 							<SwitchField label={t("goals.field.pauseOnFailure")} checked={pauseOnFailure} onChange={setPauseOnFailure} />
 							<div className="flex items-center justify-between gap-3">
-								<Label htmlFor={ids.parallel} className="text-control font-normal text-foreground">
+								<Label htmlFor={ids.parallel}>
 									{t("goals.field.maxParallel")}
 								</Label>
 								<Select value={maxParallel} onValueChange={setMaxParallel}>
-									<SelectTrigger id={ids.parallel} size="sm" className="w-20 text-control">
+									<SelectTrigger id={ids.parallel} size="sm" className="w-20">
 										<SelectValue />
 									</SelectTrigger>
 									<SelectContent position="popper" side="bottom" align="end" sideOffset={4}>
@@ -697,7 +696,7 @@ function NewGoalDialog({ open, onOpenChange, projects, onCreated }: { open: bool
 							</p>
 						) : null}
 					</div>
-					<div className={cn(settingsDialogFooterClass, "gap-2 border-t-0 p-4 pt-1")}>
+					<div className={cn(settingsDialogFooterClass, "gap-2 border-t-0 p-0 pt-1")}>
 						<DialogClose asChild>
 							<Button type="button" variant="secondary" disabled={create.isPending}>
 								{t("goals.cancel")}
@@ -743,26 +742,26 @@ function StepDialog({ goal, step, onClose }: { goal: Goal; step: GoalStep | "new
 	};
 	return (
 		<Dialog open={step !== null} onOpenChange={(next) => !next && !pending && onClose()}>
-			<DialogContent showCloseButton={false} className={cn(settingsDialogContentClass, "w-[min(520px,calc(100vw-24px))]")}>
+			<DialogContent showCloseButton={false} className="w-dialog-xl max-h-svh overflow-hidden">
 				<form
-					className="flex min-h-0 flex-col"
+					className="flex min-h-0 max-h-(--size-settings-dialog-max-h) flex-col"
 					onSubmit={(event) => {
 						event.preventDefault();
 						submit();
 					}}
 				>
-					<div className={cn(settingsDialogHeaderClass, "border-b-0 p-5 pb-2")}>
-						<DialogTitle className="settings-dialog-title text-base">{editing ? t("goals.editStep") : t("goals.addStep")}</DialogTitle>
+					<div className={cn(settingsDialogHeaderClass, "border-b-0 p-1 pb-2")}>
+						<DialogTitle>{editing ? t("goals.editStep") : t("goals.addStep")}</DialogTitle>
 					</div>
-					<div className={cn(settingsDialogBodyClass, "gap-4 px-5 pt-2 pb-3")}>
+					<div className={cn(settingsDialogBodyClass, "gap-4 px-1 pt-2 pb-3")}>
 						<FormField label={t("goals.field.stepTitle")} htmlFor={ids.title}>
-							<Input id={ids.title} autoFocus required value={title} onChange={(event) => setTitle(event.target.value)} className="text-control" />
+							<Input id={ids.title} autoFocus required value={title} onChange={(event) => setTitle(event.target.value)} />
 						</FormField>
 						<FormField label={t("goals.field.stepDetail")} htmlFor={ids.detail}>
-							<Textarea id={ids.detail} value={detail} onChange={(event) => setDetail(event.target.value)} className="min-h-24 text-control" />
+							<Textarea id={ids.detail} value={detail} onChange={(event) => setDetail(event.target.value)} className="min-h-24" />
 						</FormField>
 						<FormField label={t("goals.field.criteria")} htmlFor={ids.criteria}>
-							<Textarea id={ids.criteria} value={criteria} onChange={(event) => setCriteria(event.target.value)} className="min-h-16 text-control" />
+							<Textarea id={ids.criteria} value={criteria} onChange={(event) => setCriteria(event.target.value)} className="min-h-16" />
 						</FormField>
 						{others.length > 0 ? (
 							<fieldset className="flex flex-col gap-2">
@@ -777,8 +776,8 @@ function StepDialog({ goal, step, onClose }: { goal: Goal; step: GoalStep | "new
 												checked={checked}
 												onCheckedChange={(next) => setDependsOn((current) => (next ? [...current, other.key] : current.filter((key) => key !== other.key)))}
 											/>
-											<Label htmlFor={id} className="min-w-0 truncate text-control font-normal text-foreground">
-												{other.title}
+											<Label htmlFor={id} className="min-w-0">
+												<span className="truncate">{other.title}</span>
 											</Label>
 										</div>
 									);
@@ -791,7 +790,7 @@ function StepDialog({ goal, step, onClose }: { goal: Goal; step: GoalStep | "new
 							</p>
 						) : null}
 					</div>
-					<div className={cn(settingsDialogFooterClass, "gap-2 border-t-0 p-4 pt-1")}>
+					<div className={cn(settingsDialogFooterClass, "gap-2 border-t-0 p-0 pt-1")}>
 						<DialogClose asChild>
 							<Button type="button" variant="secondary" disabled={pending}>
 								{t("goals.cancel")}

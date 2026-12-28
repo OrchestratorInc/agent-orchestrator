@@ -63,33 +63,30 @@ real_ao="$root/real-ao"
 cp "$first/resources/daemon/ao" "$real_ao"
 chmod +x "$real_ao"
 real_ao_q="'$(printf '%s' "$real_ao" | sed "s/'/'\\\\''/g")'"
-mkdir -p "$root/stub/resources/daemon" "$root/stub/resources/acp-runtime/node/bin" "$root/stub/resources/tmux/bin"
+mkdir -p "$root/stub/resources/daemon" "$root/stub/resources/acp-runtime/node/bin"
 printf '#!/bin/sh\nexec %s "$@"\n' "$real_ao_q" > "$root/stub/resources/daemon/ao"
 printf '#!/bin/sh\nexit 0\n' > "$root/stub/resources/daemon/ao-chat-host"
 printf '#!/bin/sh\nexit 0\n' > "$root/stub/resources/daemon/ao-mcp"
 printf '#!/bin/sh\necho "v24.0.0"\n' > "$root/stub/resources/acp-runtime/node/bin/node"
-printf '#!/bin/sh\necho "tmux 3.5a"\n' > "$root/stub/resources/tmux/bin/tmux"
 chmod +x \
 	"$root/stub/resources/daemon/ao" \
 	"$root/stub/resources/daemon/ao-chat-host" \
 	"$root/stub/resources/daemon/ao-mcp" \
-	"$root/stub/resources/acp-runtime/node/bin/node" \
-	"$root/stub/resources/tmux/bin/tmux"
+	"$root/stub/resources/acp-runtime/node/bin/node"
 stub_bundle="$root/stub.tar.gz"
 tar -czf "$stub_bundle" -C "$root/stub" resources
 stub_digest="$(sha "$stub_bundle")"
 
-# 2. The daemon runs from the link, with the bundled tmux and Node.
+# 2. The daemon runs from the link, with the bundled Node.
 export PATH="$HOME/.local/bin:$PATH"
 ao serve --json > "$root/serve.json" || { cat "$root/serve.json"; fail "ao serve"; }
 grep -q '"url"' "$root/serve.json" || fail "ao serve printed no url"
 ao status --json > "$root/status.json"
 grep -Eq '"state": ?"ready"' "$root/status.json" || { cat "$root/status.json"; fail "daemon not ready"; }
-# The daemon finds its Node runtime and tmux beside the path it reports.
+# The daemon finds its Node runtime beside the path it reports.
 # shellcheck disable=SC2020
 exe="$(tr ',{}' '\n\n\n' < "$root/status.json" | sed -n 's/.*"executablePath": *"\([^"]*\)".*/\1/p' | head -n 1)"
 [[ -f "$(dirname "$(dirname "$exe")")/acp-runtime/node/bin/node" ]] || fail "no acp-runtime beside the daemon's path $exe"
-[[ -x "$(dirname "$(dirname "$exe")")/tmux/bin/tmux" ]] || fail "no tmux beside the daemon's path $exe"
 pass "ao serve: daemon ready on port $AO_PORT, runtime found beside $exe"
 
 # 3. Re-run while the daemon runs: a new release, the running one is kept.
@@ -477,6 +474,15 @@ ln -s "$stub_bundle" "$root/rel/latest/download/ao-host-$tos-$tarch.tar.gz"
 if AO_INSTALL_BASE_URL="file://$root/rel" AO_INSTALL_API_URL="file://$root/noapi" sh "$installer" >"$root/api.out" 2>&1; then fail "installed with no checksum"; fi
 grep -q "did not answer with its checksum" "$root/api.out" || { cat "$root/api.out"; fail "unanswered-API message"; }
 pass "an unanswered release API is reported as such"
+# macOS 27's curl exits 0 on an HTTP error when --retry is set, leaving no file.
+mkdir -p "$root/zerocurl"
+printf '#!/bin/sh\n/usr/bin/curl "$@" || exit 0\n' > "$root/zerocurl/curl"
+chmod +x "$root/zerocurl/curl"
+if PATH="$root/zerocurl:$PATH" AO_INSTALL_BASE_URL="file://$root/rel" AO_INSTALL_API_URL="file://$root/noapi" sh "$installer" >"$root/zero.out" 2>&1; then fail "installed with no checksum (curl exits 0)"; fi
+grep -q "did not answer with its checksum" "$root/zero.out" || { cat "$root/zero.out"; fail "missing-checksum message (curl exits 0)"; }
+if PATH="$root/zerocurl:$PATH" AO_INSTALL_BASE_URL="file://$root/norel" sh "$installer" >"$root/zero.out" 2>&1; then fail "installed a missing package (curl exits 0)"; fi
+grep -q "could not download" "$root/zero.out" || { cat "$root/zero.out"; fail "missing-package message (curl exits 0)"; }
+pass "a failed download is noticed even when curl exits 0"
 
 # 23. A download cut off partway runs nothing: the body only runs from main's last line.
 size="$(wc -c < "$installer" | tr -d ' ')"
@@ -510,21 +516,211 @@ if HOME="$root/emptyhome" sh "$installer" --bundle "$stub_bundle" --sha256 "$(pr
 [[ -z "$(ls -A "$root/emptyhome")" ]] || { find "$root/emptyhome"; fail "a refused install left folders behind"; }
 pass "a refused install leaves no empty folders"
 
-# 26. A program other than ao running from a release (the bundled tmux outlives the
-# daemon) keeps that release when it would otherwise be pruned.
+# 26. A program other than ao running from a release keeps that release when it would otherwise be pruned.
 kh="$root/keephome"
 mkdir -p "$kh"
-HOME="$kh" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install for the tmux check"
+HOME="$kh" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install for the running program check"
 # shellcheck disable=SC2012 # release folder names are timestamps
 oldest="$(cd "$kh/.ao/host/releases" && pwd -P)/$(ls "$kh/.ao/host/releases" | head -n 1)"
-# The release's own tmux server, as a daemon leaves it, on a socket of its own.
-held_tmux=("$oldest/resources/tmux/bin/tmux" -S "$root/held.sock")
-TERM=xterm "${held_tmux[@]}" new-session -d "sleep 300" || fail "start the release's tmux"
-for _ in 1 2 3; do HOME="$kh" sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "upgrade for the tmux check"; done
-[[ -d "$oldest" ]] || { "${held_tmux[@]}" kill-server; fail "pruned a release its tmux server still runs from"; }
-"${held_tmux[@]}" kill-server 2>/dev/null || true
+"$oldest/resources/acp-runtime/node/bin/node" -e 'setTimeout(() => {}, 300000)' &
+held=$!
+for _ in 1 2 3; do HOME="$kh" sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "upgrade for the running program check"; done
+[[ -d "$oldest" ]] || { kill "$held"; fail "pruned a release a program still runs from"; }
+kill "$held"
+wait "$held" 2>/dev/null || true
 HOME="$kh" sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "upgrade after the program ended"
 [[ ! -d "$oldest" ]] || fail "kept a release nothing runs from any more"
-pass "a release its tmux server still runs from is kept until the server ends"
+pass "a release a program still runs from is kept until the program ends"
+
+# 27. Nightly asset probes bound both per-probe header wait and total lookup time,
+# while preserving 404 fallback and successful nightly lookup.
+python3 - "$installer" "$bundle" "$digest" "$root" <<'PY' || fail "nightly probe timeout and fallback checks"
+import http.server
+import json
+import os
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+
+installer, bundle, digest, root = sys.argv[1:5]
+with open(bundle, "rb") as f:
+    bundle_bytes = f.read()
+
+state = {"tags": [], "modes": {}}
+
+class NightlyHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_HEAD(self):
+        self._handle(head=True)
+    def do_GET(self):
+        self._handle(head=False)
+    def _handle(self, head):
+        if self.path.startswith("/api/releases"):
+            body = json.dumps([{"tag_name": t} for t in state["tags"]]).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+            return
+        if self.path.endswith(".sha256"):
+            body = f"{digest}  asset\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+            return
+        mode = "404"
+        for tag, m in state["modes"].items():
+            if f"/download/{tag}/" in self.path:
+                mode = m
+                break
+        if mode == "hang":
+            time.sleep(30)
+            return
+        if mode == "200":
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(bundle_bytes)))
+            self.end_headers()
+            if not head:
+                self.wfile.write(bundle_bytes)
+            return
+        if mode == "503":
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+class ReusableServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+
+srv = ReusableServer(("127.0.0.1", 0), NightlyHandler)
+port = srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+def run_nightly(name, probe_t, lookup_t):
+    h = os.path.join(root, f"nightly-{name}")
+    os.makedirs(h, exist_ok=True)
+    env = {
+        "HOME": h,
+        "PATH": os.environ["PATH"],
+        "AO_INSTALL_BASE_URL": f"http://127.0.0.1:{port}/rel",
+        "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
+        "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": str(probe_t),
+        "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": str(lookup_t),
+    }
+    t0 = time.monotonic()
+    p = subprocess.run(["sh", installer, "--nightly"], env=env, capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr, time.monotonic() - t0
+
+try:
+    state["tags"] = ["v0.1.0-nightly.1"]
+    state["modes"] = {"v0.1.0-nightly.1": "hang"}
+    rc, out, dt = run_nightly("hang1", 1, 5)
+    assert rc != 0 and "timed out looking up nightly release" in out, (rc, dt, out)
+    assert dt < 4.0, f"single probe took too long: {dt:.2f}s"
+
+    state["tags"] = [f"v0.1.0-nightly.{i}" for i in range(1, 5)]
+    state["modes"] = {t: "hang" for t in state["tags"]}
+    rc, out, dt = run_nightly("hang4", 2, 3)
+    assert rc != 0 and "timed out looking up nightly release" in out, (rc, dt, out)
+    assert dt < 5.5, f"multi-candidate lookup exceeded shared deadline: {dt:.2f}s"
+
+    state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
+    state["modes"] = {"v0.1.0-nightly.1": "404", "v0.1.0-nightly.2": "200"}
+    rc, out, dt = run_nightly("fallback", 2, 10)
+    assert rc == 0 and "v0.1.0-nightly.2" in out, (rc, out)
+
+    state["modes"] = {"v0.1.0-nightly.1": "404", "v0.1.0-nightly.2": "404"}
+    rc, out, dt = run_nightly("all404", 2, 10)
+    assert rc != 0 and "no nightly release has" in out, (rc, out)
+
+    state["tags"] = ["v0.1.0-nightly.1"]
+    state["modes"] = {"v0.1.0-nightly.1": "503"}
+    rc, out, dt = run_nightly("err503", 2, 10)
+    assert rc != 0 and "HTTP 503" in out and "no nightly release has" not in out, (rc, out)
+
+    state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
+    state["modes"] = {"v0.1.0-nightly.1": "503", "v0.1.0-nightly.2": "hang"}
+    rc, out, dt = run_nightly("503thenhang", 1, 5)
+    assert rc != 0 and "HTTP 503" in out and "timed out looking up nightly release" not in out, (rc, out)
+
+    state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
+    state["modes"] = {"v0.1.0-nightly.1": "hang", "v0.1.0-nightly.2": "200"}
+    rc, out, dt = run_nightly("hangthen200", 1, 5)
+    assert rc != 0 and "timed out looking up nightly release" in out, (rc, out)
+
+    state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
+    state["modes"] = {"v0.1.0-nightly.1": "503", "v0.1.0-nightly.2": "200"}
+    rc, out, dt = run_nightly("503then200", 2, 10)
+    assert rc != 0 and "HTTP 503" in out, (rc, out)
+
+    state["tags"] = ["v0.1.0-nightly.3"]
+    state["modes"] = {"v0.1.0-nightly.3": "200"}
+    rc, out, dt = run_nightly("padded", "002", "008")
+    assert rc == 0 and "v0.1.0-nightly.3" in out, (rc, out)
+
+    state["tags"] = ["v0.1.0-nightly.3"]
+    state["modes"] = {"v0.1.0-nightly.3": "200"}
+    rc, out, dt = run_nightly("ok", 2, 10)
+    assert rc == 0 and "v0.1.0-nightly.3" in out, (rc, out)
+
+    file_rel = os.path.join(root, "file-rel")
+    asset_name = os.path.basename(bundle)
+    tag2_dir = os.path.join(file_rel, "download", "v0.1.0-nightly.2")
+    os.makedirs(tag2_dir, exist_ok=True)
+    with open(os.path.join(tag2_dir, asset_name), "wb") as f:
+        f.write(bundle_bytes)
+    with open(os.path.join(tag2_dir, asset_name + ".sha256"), "w") as f:
+        f.write(f"{digest}  {asset_name}\n")
+    state["tags"] = ["v0.1.0-nightly.1", "v0.1.0-nightly.2"]
+    h_file = os.path.join(root, "nightly-file")
+    os.makedirs(h_file, exist_ok=True)
+    p = subprocess.run(
+        ["sh", installer, "--nightly"],
+        env={
+            "HOME": h_file,
+            "PATH": os.environ["PATH"],
+            "AO_INSTALL_BASE_URL": f"file://{file_rel}",
+            "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
+            "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
+            "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
+        },
+        capture_output=True,
+        text=True,
+    )
+    file_out = p.stdout + p.stderr
+    assert p.returncode == 0 and "v0.1.0-nightly.2" in file_out, (p.returncode, file_out)
+
+    state["tags"] = ["v0.1.0-nightly.1"]
+    h_file_missing = os.path.join(root, "nightly-file-missing")
+    os.makedirs(h_file_missing, exist_ok=True)
+    p_missing = subprocess.run(
+        ["sh", installer, "--nightly"],
+        env={
+            "HOME": h_file_missing,
+            "PATH": os.environ["PATH"],
+            "AO_INSTALL_BASE_URL": f"file://{file_rel}",
+            "AO_INSTALL_API_URL": f"http://127.0.0.1:{port}/api",
+            "AO_INSTALL_NIGHTLY_PROBE_TIMEOUT": "2",
+            "AO_INSTALL_NIGHTLY_LOOKUP_TIMEOUT": "10",
+        },
+        capture_output=True,
+        text=True,
+    )
+    missing_out = p_missing.stdout + p_missing.stderr
+    assert p_missing.returncode != 0 and "no nightly release has" in missing_out, (p_missing.returncode, missing_out)
+finally:
+    srv.shutdown()
+PY
+pass "nightly asset probes bound per-probe and overall lookup time with 404 fallback"
 
 printf 'install.sh: all checks passed\n'

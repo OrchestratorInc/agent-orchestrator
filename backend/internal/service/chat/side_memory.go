@@ -25,8 +25,6 @@ var (
 	ErrSideLaunchUnclaimed = errors.New("desktop launch has not claimed side chats")
 	// ErrSideIdempotencyConflict indicates that a request key was reused for another question.
 	ErrSideIdempotencyConflict = errors.New("side request key belongs to another question")
-	// ErrSideNameLimit indicates that the highest open default name is already 99.
-	ErrSideNameLimit = errors.New("side chat numbering has reached 99; close or rename the highest-numbered tab before creating another")
 )
 
 // memorySideStore is deliberately process-local. Electron owns recovery across
@@ -376,9 +374,6 @@ func (m *memorySideStore) CreateSideConversation(_ context.Context, side domain.
 		}
 		side.Label = "Side Chat"
 		if open {
-			if largest >= 99 {
-				return domain.SideConversation{}, false, ErrSideNameLimit
-			}
 			side.Label = fmt.Sprintf("Side Chat %d", largest+1)
 		}
 	}
@@ -410,6 +405,9 @@ func (m *memorySideStore) SideConversationByCreateKey(_ context.Context, session
 	return domain.SideConversation{}, false, nil
 }
 
+// maxSideChatNumber keeps a renamed tab's huge number from overflowing the next one.
+const maxSideChatNumber = 1_000_000
+
 func sideChatNumber(label string) int {
 	if label == "Side Chat" {
 		return 1
@@ -418,7 +416,7 @@ func sideChatNumber(label string) int {
 		return 0
 	}
 	number, err := strconv.Atoi(strings.TrimPrefix(label, "Side Chat "))
-	if err != nil || number < 1 || number > 99 {
+	if err != nil || number < 1 || number > maxSideChatNumber {
 		return 0
 	}
 	return number

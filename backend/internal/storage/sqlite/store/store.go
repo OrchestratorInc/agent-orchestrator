@@ -25,11 +25,13 @@ import (
 // never writes change_log, it only reads it for the CDC poller.
 type Store struct {
 	stopTimestampRepair   func()
+	stopCheckpoints       func() error
 	writeDB               *sql.DB
 	readDB                *sql.DB
 	qw                    *gen.Queries // bound to the single writer connection
 	qr                    *gen.Queries // bound to the reader pool
 	writeMu               *contextMutex
+	autoResumeProbes      map[autoResumeProbe]int
 	usageTelemetryAllowed func() bool
 	// The session search index lives in its own file, search.db
 	// (storage/sqlite/search_db.go), and is optional: nothing outside search
@@ -218,11 +220,12 @@ func (s *Store) conversationReader(ctx context.Context) *gen.Queries {
 // NewStore wraps an opened writer + reader *sql.DB (see Open) as a Store.
 func NewStore(writeDB, readDB *sql.DB) *Store {
 	return &Store{
-		writeDB: writeDB,
-		readDB:  readDB,
-		qw:      gen.New(utcTimes{writeDB}),
-		qr:      gen.New(utcTimes{readDB}),
-		writeMu: newContextMutex(),
+		writeDB:          writeDB,
+		readDB:           readDB,
+		qw:               gen.New(utcTimes{writeDB}),
+		qr:               gen.New(utcTimes{readDB}),
+		writeMu:          newContextMutex(),
+		autoResumeProbes: make(map[autoResumeProbe]int),
 	}
 }
 
@@ -250,7 +253,13 @@ func (s *Store) Close() error {
 	if s.stopTimestampRepair != nil {
 		s.stopTimestampRepair()
 	}
-	err := s.writeDB.Close()
+	var err error
+	if s.stopCheckpoints != nil {
+		err = s.stopCheckpoints()
+	}
+	if e := s.writeDB.Close(); e != nil && err == nil {
+		err = e
+	}
 	if e := s.readDB.Close(); e != nil && err == nil {
 		err = e
 	}

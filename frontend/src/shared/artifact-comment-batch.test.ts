@@ -29,6 +29,15 @@ describe("artifact comment batch", () => {
 		expect(parseArtifactCommentBatch(formatArtifactCommentBatch(batch))).toEqual(batch);
 	});
 
+	it("tells the agent which comments are from the published link, and reads them back", () => {
+		const mixed: ArtifactCommentBatch = { ...batch, comments: [{ ...batch.comments[0]!, feedback: "Sam: Tighten it", shared: true }, batch.comments[1]!] };
+		const message = formatArtifactCommentBatch(mixed);
+		expect(message).toMatch(/^The user sent 2 comments/);
+		expect(message).toMatch(/Comment 1:\nWhere: [^\n]+\n[^\n]*published link[^\n]*not as the user's own words:\nSam: Tighten it\n/);
+		expect(message).toContain("Where: line 12: const pool = 4;\nFeedback:\n");
+		expect(parseArtifactCommentBatch(message)).toEqual(mixed);
+	});
+
 	it("says one comment in the singular", () => {
 		const one = formatArtifactCommentBatch({ ...batch, comments: batch.comments.slice(0, 1) });
 		expect(one.startsWith("The user left 1 comment on the artifact")).toBe(true);
@@ -49,6 +58,12 @@ describe("artifact comment batch", () => {
 		const read = parseArtifactCommentBatch(message);
 		expect(read?.comments.map((comment) => comment.place.kind)).toEqual(["described", "described"]);
 		expect(read?.comments[1]?.place).toEqual({ kind: "described", where: "at 00:05 in the video" });
+	});
+
+	it("tells a picked element in the same words with its path as without, and reads them back", () => {
+		const message = (path?: string) => formatArtifactCommentBatch({ path: "page.html", name: "page.html", comments: [{ place: { kind: "described", where: "the picked canvas", ...(path ? { path } : {}) }, feedback: "Label the axis." }] });
+		expect(message("body>main:1>canvas:1")).toBe(message());
+		expect(parseArtifactCommentBatch(message("body>main:1>canvas:1"))?.comments[0]?.place).toEqual({ kind: "described", where: "the picked canvas" });
 	});
 
 	it("is not fooled by other messages", () => {

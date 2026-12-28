@@ -22,6 +22,7 @@ import (
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -106,8 +107,13 @@ type fakeModelCache struct {
 }
 
 type fakeSessionUsageLookup struct {
+	usage   map[domain.AgentHarness]domain.HarnessSessionUsage
 	records []domain.SessionRecord
 	err     error
+}
+
+func (f fakeSessionUsageLookup) ListHarnessSessionUsage(context.Context, []domain.AgentHarness) (map[domain.AgentHarness]domain.HarnessSessionUsage, error) {
+	return f.usage, f.err
 }
 
 func (f fakeSessionUsageLookup) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
@@ -649,7 +655,8 @@ func (a fixedBinaryAgent) ResolveBinary(context.Context) (string, error) { retur
 // The migration test launches this test binary as the OpenCode ACP provider.
 func TestMain(m *testing.M) {
 	if wantHome := os.Getenv("AO_TEST_OPENCODE_CATALOG_HOME"); wantHome != "" {
-		if len(os.Args) != 2 || os.Args[1] != "acp" || os.Getenv("XDG_DATA_HOME") != wantHome {
+		if len(os.Args) != 2 || os.Args[1] != "acp" || os.Getenv("XDG_DATA_HOME") != filepath.Dir(wantHome) ||
+			os.Getenv("OPENCODE_DB") != filepath.Join(wantHome, "opencode", "opencode.db") {
 			fmt.Fprintln(os.Stderr, "expected an ACP probe in the migrated data home")
 			os.Exit(1)
 		}
@@ -1569,10 +1576,9 @@ func TestListRanksAgentsByRetainedSessionUsage(t *testing.T) {
 		harnessAgent("codex", "Codex", nil),
 		harnessAgent("goose", "Goose", nil),
 	})
-	svc.sessions = fakeSessionUsageLookup{records: []domain.SessionRecord{
-		{Harness: domain.AgentHarness("claude-code"), CreatedAt: newer},
-		{Harness: domain.AgentHarness("codex"), CreatedAt: older},
-		{Harness: domain.AgentHarness("codex"), CreatedAt: newer},
+	svc.sessions = fakeSessionUsageLookup{usage: map[domain.AgentHarness]domain.HarnessSessionUsage{
+		domain.HarnessClaudeCode: {Count: 1, LastUsedAt: newer},
+		domain.HarnessCodex:      {Count: 2, LastUsedAt: newer},
 	}}
 
 	got, err := svc.List(context.Background())
@@ -3074,6 +3080,10 @@ func TestWarmModelCatalogsStartsAsynchronously(t *testing.T) {
 // Catalog browsing must not wait on recency hints used only by task pickers.
 type forbiddenCatalogSessionLookup struct{}
 
+func (forbiddenCatalogSessionLookup) ListHarnessSessionUsage(context.Context, []domain.AgentHarness) (map[domain.AgentHarness]domain.HarnessSessionUsage, error) {
+	panic("catalog-only read queried session usage")
+}
+
 func (forbiddenCatalogSessionLookup) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
 	panic("catalog-only read scanned session history")
 }
@@ -3257,5 +3267,115 @@ func TestModelsAppliesModelGateWithoutCachingItsResult(t *testing.T) {
 	}
 	if strings.Contains(stored.CatalogJSON, "requiresVersion") {
 		t.Fatalf("revalidation cached the gated catalog: %s", stored.CatalogJSON)
+	}
+}
+
+type effortProbingModelDiscoverer struct {
+	*fakeModelDiscoverer
+	probeCalls  atomic.Int32
+	probedModel string
+	probeErr    error
+}
+
+func (d *effortProbingModelDiscoverer) ProbeModelEfforts(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelEfforts, error) {
+	d.probeCalls.Add(1)
+	d.probedModel = request.Model
+	if d.probeErr != nil {
+		return ports.AgentModelEfforts{}, d.probeErr
+	}
+	<-ctx.Done()
+	return ports.AgentModelEfforts{}, ctx.Err()
+}
+
+func TestModelEffortProbeTimeoutPreservesTheDiscoveredModelList(t *testing.T) {
+	previous := modelEffortProbeTimeout
+	modelEffortProbeTimeout = 10 * time.Millisecond
+	t.Cleanup(func() { modelEffortProbeTimeout = previous })
+
+	base := successfulModelDiscoverer()
+	base.catalog = ports.AgentModelCatalog{
+		SelectionMode: ports.ModelSelectionCatalog,
+		Models: []ports.AgentModelInfo{
+			{ID: "opencode-go/muse-ember-1.1", Label: "Muse Ember 1.1", Provider: "opencode-go", IsDefault: true, Efforts: []string{"low", "high"}, DefaultEffort: "high"},
+			{ID: "opencode-go/deepseek-v4.1-flash", Label: "DeepSeek V4.1 Flash", Provider: "opencode-go"},
+		},
+		AllowCustom: false,
+		Source:      "acp",
+	}
+	discoverer := &effortProbingModelDiscoverer{fakeModelDiscoverer: base}
+	svc := newService([]agentregistry.HarnessAgent{
+		harnessAgent("opencode-v2", "OpenCode 2", nil),
+	}, &fakeModelCache{}, discoverer)
+
+	before, err := svc.Models(context.Background(), "opencode-v2", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discoverer.probeCalls.Load() != 0 {
+		t.Fatal("model discovery probed efforts")
+	}
+	if _, err := svc.ProbeModelEfforts(context.Background(), "opencode-v2", "opencode-go/deepseek-v4.1-flash"); err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("effort probe error = %v, want context deadline exceeded", err)
+	}
+	if discoverer.probedModel != "opencode-go/deepseek-v4.1-flash" {
+		t.Fatalf("probed model = %q, want the selected model", discoverer.probedModel)
+	}
+	if discoverer.discoverCalls.Load() != 1 {
+		t.Fatalf("discoveries = %d, want the effort lookup not to rediscover", discoverer.discoverCalls.Load())
+	}
+	after, err := svc.Models(context.Background(), "opencode-v2", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after.Models, before.Models) || len(after.Models) != 2 {
+		t.Fatalf("models after probe timeout = %#v, want preserved %#v", after.Models, before.Models)
+	}
+}
+
+func TestModelEffortProbeUnavailableMapsToNotImplemented(t *testing.T) {
+	unavailable := fmt.Errorf("ACP model effort probe is unavailable: %w", ports.ErrModelEffortProbeUnavailable)
+	for name, discoverer := range map[string]ports.AgentModelDiscoverer{
+		"discoverer without a probe": successfulModelDiscoverer(),
+		"harness without a probe": &effortProbingModelDiscoverer{
+			fakeModelDiscoverer: successfulModelDiscoverer(),
+			probeErr:            unavailable,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := newService([]agentregistry.HarnessAgent{
+				harnessAgent("opencode-v2", "OpenCode 2", nil),
+			}, &fakeModelCache{}, discoverer)
+			_, err := svc.ProbeModelEfforts(context.Background(), "opencode-v2", "opencode-go/deepseek-v4.1-flash")
+			var apiErr *apierr.Error
+			if !errors.As(err, &apiErr) || apiErr.Kind != apierr.KindNotImplemented || apiErr.Code != "MODEL_EFFORT_PROBE_UNAVAILABLE" {
+				t.Fatalf("effort probe error = %#v (%v), want MODEL_EFFORT_PROBE_UNAVAILABLE", err, err)
+			}
+		})
+	}
+}
+
+func TestModelEffortProbeWaitsForADiscoverySlot(t *testing.T) {
+	previous := modelEffortProbeTimeout
+	modelEffortProbeTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { modelEffortProbeTimeout = previous })
+
+	discoverer := &effortProbingModelDiscoverer{fakeModelDiscoverer: successfulModelDiscoverer()}
+	svc := newService([]agentregistry.HarnessAgent{
+		harnessAgent("opencode-v2", "OpenCode 2", nil),
+	}, &fakeModelCache{}, discoverer)
+	// Hold both global discovery slots so the probe must wait for one.
+	svc.discoverySlots <- struct{}{}
+	svc.discoverySlots <- struct{}{}
+	defer func() {
+		<-svc.discoverySlots
+		<-svc.discoverySlots
+	}()
+
+	_, err := svc.ProbeModelEfforts(context.Background(), "opencode-v2", "opencode-go/deepseek-v4.1-flash")
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("effort probe error = %v, want context deadline exceeded while waiting for a slot", err)
+	}
+	if discoverer.probeCalls.Load() != 0 {
+		t.Fatalf("probe calls = %d, want none while both discovery slots are busy", discoverer.probeCalls.Load())
 	}
 }

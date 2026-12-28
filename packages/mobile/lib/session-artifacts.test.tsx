@@ -40,9 +40,8 @@ vi.mock("./useArtifactsBackend", () => ({ useArtifactsBackend: () => ({ backend:
 vi.mock("./useSessionArtifacts", () => ({
 	useSessionArtifacts: () => ({ artifacts: null, loading: false, error: undefined, reload: vi.fn(), markDeleted: vi.fn() }),
 }));
-vi.mock("./store", () => ({
-	HostScope: ({ children }: { children: React.ReactNode }) => children,
-	useApp: () => ({
+vi.mock("./store", () => {
+	const currentApp = () => ({
 		currentHostId: "host-1",
 		refreshHost: fixtures.refreshHost,
 		// What an app switch leaves behind: never read as offline (see machineState).
@@ -52,8 +51,14 @@ vi.mock("./store", () => ({
 		error: fixtures.error,
 		errorStatus: fixtures.errorStatus,
 		config: null,
-	}),
-}));
+	});
+	return {
+		HostScope: ({ children }: { children: React.ReactNode }) => children,
+		useApp: currentApp,
+		useAppSnapshot: () => currentApp,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof currentApp>) => T) => selector(currentApp()),
+	};
+});
 vi.mock("./ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#888" });
 	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };

@@ -16,10 +16,18 @@
  * fading at whichever edge has more to show. Once every step is done the list folds
  * to its header — the count already says how it went — and opens again if the agent
  * re-plans, unless the reader folded or opened it themselves: their choice sticks.
+ * It folds the same way when the turn stops short of the plan (a failure, a stop, a
+ * usage limit): the row that says why is then the end of the turn, and the header
+ * keeps the count and the step it stopped on.
+ *
+ * A plan an attempt of the turn left behind when it ended is not the running
+ * attempt's plan. It is named as earlier and starts folded, in a row where that
+ * attempt ended, until the running attempt sends a plan of its own.
  */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useTranslation } from "react-i18next";
 import { ChevronDown } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -55,32 +63,41 @@ const BODY_SPRING = { type: "spring", ...SHELL_SPRING } as const;
 export const TurnPlan = memo(function TurnPlan({
 	plan,
 	live,
+	earlier,
+	stopped,
 	stateKey,
 }: {
 	plan: ConversationPlan;
+	/** An attempt of the turn that is over left this plan: it is earlier work, folded until the reader opens it. */
+	earlier?: boolean;
 	/** The turn is still running, so the plan can still change. */
 	live?: boolean;
+	/** The turn ended before its plan did (it failed, was stopped or hit a limit), and its last row says so. */
+	stopped?: boolean;
 	/** Keeps the reader's open or folded choice across remounts, such as the turn's id. */
 	stateKey?: string;
 }) {
+	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const done = plan.steps.filter((step) => step.status === "completed").length;
 	const allDone = plan.steps.length > 0 && done === plan.steps.length;
-	const [expanded, setExpanded] = useState(() => (stateKey ? chosenOpen.get(stateKey) : undefined) ?? !allDone);
-	const wasAllDone = useRef(allDone);
+	const settled = allDone || Boolean(stopped);
+	const [expanded, setExpanded] = useState(() => (stateKey ? chosenOpen.get(stateKey) : undefined) ?? (!settled && !earlier));
+	const wasSettled = useRef(settled);
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const followed = useRef(false);
 	const activeStep = activeStepIndex(plan);
 
-	// Fold when the last step is ticked, open again if the agent re-plans. Only on
-	// the change, and never over the reader's own choice: a plan they folded stays
-	// folded however the agent revises it, and one they opened stays open.
+	// Fold when the last step is ticked or the turn stops short of it, open again if
+	// the agent re-plans or the turn runs again. Only on the change, and never over
+	// the reader's own choice: a plan they folded stays folded however the agent
+	// revises it, and one they opened stays open.
 	useEffect(() => {
-		if (wasAllDone.current === allDone) return;
-		wasAllDone.current = allDone;
+		if (wasSettled.current === settled) return;
+		wasSettled.current = settled;
 		if (stateKey && chosenOpen.has(stateKey)) return;
-		setExpanded(!allDone);
-	}, [allDone, stateKey]);
+		setExpanded(!settled);
+	}, [settled, stateKey]);
 
 	const toggle = useCallback(() => {
 		rememberChoice(stateKey, !expanded);
@@ -126,7 +143,7 @@ export const TurnPlan = memo(function TurnPlan({
 	if (plan.steps.length === 0) return null;
 	const total = plan.steps.length;
 	// Folded, the header still says where the agent is.
-	const currentStep = !expanded && !allDone ? plan.steps[activeStep]?.text : undefined;
+	const currentStep = !expanded && !allDone && !earlier ? plan.steps[activeStep]?.text : undefined;
 
 	return (
 		<section
@@ -145,7 +162,7 @@ export const TurnPlan = memo(function TurnPlan({
 				className="group/plan flex h-10 w-full items-center gap-2.5 px-3"
 			>
 				<PlanProgress done={done} total={total} />
-				<span className="shrink-0 text-sm font-medium text-foreground">Plan</span>
+				<span className="shrink-0 text-sm font-medium text-foreground">{earlier ? t("chat.plan.earlier") : "Plan"}</span>
 				<span className="min-w-0 flex-1 truncate text-left text-sm text-muted-foreground" title={currentStep}>
 					{currentStep}
 				</span>

@@ -102,6 +102,15 @@ type ReviewerReusePolicy interface {
 	ReviewProcessReusable() bool
 }
 
+// ReviewerPolicyVersion is implemented by interactive reviewer adapters whose
+// launch-time policy (such as CLI permission flags) is required by the current
+// task prompt. AO stamps the version for each terminal launch and replaces a
+// live pane whose recorded policy version is missing or outdated rather than
+// reusing it via Notify.
+type ReviewerPolicyVersion interface {
+	ReviewPolicyVersion() string
+}
+
 // ReviewerPromptReadinessProvider lets an interactive reviewer describe when
 // its terminal prompt is ready for InitialMessage injection. Reviewers without
 // this capability receive a conservative startup delay from the launcher.

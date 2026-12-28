@@ -14,7 +14,7 @@ export function sessionWorkerMessageMaxBytes(session: Pick<WorkspaceSession, "cl
 }
 
 /**
- * Sends a message to the session's worker agent the way its mode takes one:
+ * Forwards review comments to the session's worker agent the way its mode takes a message:
  * Cloud through the control plane, a chat session as a conversation message,
  * a terminal session as typed input.
  */
@@ -22,7 +22,7 @@ export function useSendToSessionWorker(session: WorkspaceSession, hostId?: strin
 	const { client: cloudClient } = useCloudCp();
 	return async (message: string, fallbackError: string) => {
 		if (session.cloud) {
-			await cloudClient.sendSessionMessage(session.cloud.orgId, session.id, { text: message });
+			await cloudClient.sendSessionMessage(session.cloud.orgId, session.id, { text: message }, { quotesOthers: true });
 			return;
 		}
 		if (session.mode === "chat") {

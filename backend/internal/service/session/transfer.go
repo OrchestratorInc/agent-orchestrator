@@ -19,6 +19,7 @@ import (
 // Session Manager; focused fakes need not implement it.
 type transferCommander interface {
 	ConfirmReceive(ctx context.Context, t domain.SessionTransfer, rec domain.SessionRecord, effects []sessionmanager.ReceiveEffect) (bool, []string, error)
+	MidTurnForMove(ctx context.Context, id domain.SessionID) (bool, error)
 	PrepareTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination, stopTurn bool) (domain.SessionTransfer, error)
 	CancelReceive(ctx context.Context, transferID string) error
 	CancelTransfer(ctx context.Context, id domain.SessionID, transferID string) error
@@ -44,7 +45,17 @@ func (s *Service) transfers() (transferCommander, error) {
 	return tc, nil
 }
 
-// PrepareTransfer stops the session's agent, pushes its branch and uncommitted
+// MidTurnForMove reports whether moving the session now would cut its work off.
+func (s *Service) MidTurnForMove(ctx context.Context, id domain.SessionID) (bool, error) {
+	tc, err := s.transfers()
+	if err != nil {
+		return false, err
+	}
+	busy, err := tc.MidTurnForMove(ctx, id)
+	return busy, transferError(err)
+}
+
+// PrepareTransfer stops the session's agent, bundles its branch and uncommitted
 // work, exports its conversation, and returns what the destination needs.
 // sourceLabel names this machine as the user sees it; empty uses MachineName.
 // dest names the machine the session is moving to, for the pending marker.
@@ -70,6 +81,9 @@ func (s *Service) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		return domain.SessionTransfer{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	t.Artifacts = s.artifactTotals(ctx, rec)
+	if t.Branch != "" {
+		rec.Metadata.Branch = t.Branch
+	}
 	if s.remoteHandoffNote != nil {
 		if t.HandoffNote, err = s.remoteHandoffNote(ctx, rec, t.Source.Label); err != nil {
 			s.logger.Warn("transfer: handoff note failed; using the task only", "sessionID", id, "error", err)
@@ -296,11 +310,11 @@ func transferError(err error) error {
 	case errors.Is(err, ports.ErrTransferFetch):
 		return apierr.Conflict("TRANSFER_FETCH_FAILED", "Could not bring in the moved work: "+transferDetail(err, ports.ErrTransferFetch), nil)
 	case errors.Is(err, ports.ErrDetachedHead):
-		return apierr.Conflict("TRANSFER_DETACHED_HEAD", fmt.Sprintf("The session's folder is not on its branch %s. Switch back to it, then move the session.", transferDetail(err, ports.ErrDetachedHead)), nil)
+		return apierr.Conflict("TRANSFER_DETACHED_HEAD", "The session's folder has no branch checked out. Check out a branch, then move the session.", nil)
 	case errors.Is(err, sessionmanager.ErrSessionMovedToHost), errors.Is(err, sessionmanager.ErrSessionMoved):
 		return apierr.Conflict("SESSION_MOVED", msg, nil)
 	case errors.Is(err, sessionmanager.ErrTransferPending):
-		return apierr.Conflict("TRANSFER_PENDING", msg, nil)
+		return withAPICause(apierr.Conflict("TRANSFER_PENDING", msg, nil), err)
 	case errors.Is(err, sessionmanager.ErrTransferNotPending):
 		return apierr.Conflict("TRANSFER_NOT_PENDING", msg, nil)
 	case errors.Is(err, sessionmanager.ErrClientRequestConflict):
@@ -314,7 +328,7 @@ func transferError(err error) error {
 	case errors.Is(err, ports.ErrWorkspaceBranchInvalid):
 		return apierr.Invalid("TRANSFER_UNSUPPORTED", msg, nil)
 	}
-	// Receive spawns a session, so spawn failures (missing tmux, agent binary) keep their codes.
+	// Receive spawns a session, so spawn failures (a missing agent binary) keep their codes.
 	mapped := mapSessionError(err)
 	var apiErr *apierr.Error
 	if errors.As(mapped, &apiErr) {

@@ -5,6 +5,7 @@ package sessionmanager
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -45,7 +47,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
-	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // Sentinel errors returned by the Session Manager; callers match them with
@@ -221,10 +223,6 @@ const (
 	EnvIssueID   = "AO_ISSUE_ID"
 	// EnvRuntimeLaunchID identifies the current supervised agent generation.
 	EnvRuntimeLaunchID = "AO_RUNTIME_LAUNCH_ID"
-	// EnvSupervisedProcess tells terminal runtimes that the AO supervisor owns
-	// this launch. When it exits, tmux must park on a non-interpreting input sink
-	// instead of exposing its historical interactive-shell fallback.
-	EnvSupervisedProcess = "AO_SUPERVISED_PROCESS"
 	// EnvDataDir tells a spawned agent's AO hook commands where the store lives.
 	EnvDataDir = "AO_DATA_DIR"
 	// EnvPermissionMode tells hook commands which AO approval policy applies.
@@ -415,6 +413,7 @@ type Store interface {
 	GetSessionCleanupFacts(ctx context.Context, id domain.SessionID) (domain.SessionCleanupRecord, bool, error)
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error)
 	ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error)
 	// DeleteSession removes a session row only if it is still in seed state
 	// (no workspace, runtime handle, agent session id, or prompt; not
@@ -447,6 +446,7 @@ type Store interface {
 	PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error)
 	DeleteTaskPreparation(ctx context.Context, id domain.SessionID) (bool, error)
 	ClearTaskPreparationChat(ctx context.Context, id domain.SessionID) error
+	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
 }
 
 // conversationSettingsStore is the narrow optional read boundary for deriving
@@ -514,6 +514,8 @@ type Manager struct {
 	accountOverrideMu           sync.Mutex
 	accountOverrides            map[domain.SessionID]string
 	attachments                 *attachmentstore.Store
+	activeFileSends             sync.Map // [session, client message ID] currently being written
+	attachmentReclaimMu         sync.Mutex
 	attachmentSuffix            func() (string, error)
 	dataDir                     string
 	runFilePath                 string
@@ -666,8 +668,7 @@ type Manager struct {
 	connectors        func(context.Context, SessionConnectorsInput) []ports.ChatMCPServerConfig
 	aoMCPMu           sync.Mutex
 	aoMCP             func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)
-	// devicesOffered reports whether devices are on (Developer mode) and the
-	// user opted in; nil is off.
+	// devicesOffered reports whether the user opted in to devices; nil is off.
 	devicesMu      sync.Mutex
 	devicesOffered func() bool
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
@@ -1244,7 +1245,7 @@ type BrowserCapabilityIssuer interface {
 }
 
 // sendConfirmConfig bounds the best-effort activity-confirmation loop run after
-// Send. AO has no delivery ack: ao send returns 200 the moment tmux send-keys
+// Send. AO has no delivery ack: ao send returns 200 the moment the terminal write
 // exits 0, and for a large multiline paste the single Enter may not submit the
 // prompt — so UserPromptSubmit never fires and the orchestrator cannot tell the
 // worker started. confirmActive observes the durable Activity.State (written by
@@ -1451,6 +1452,16 @@ func New(d Deps) *Manager {
 	m.messenger = sessionguard.New(d.Store, d.Messenger, m.logger)
 	m.messenger.SetInputLease(m)
 	m.messenger.SetStartupSignalGate(m.harnessStartupSignalGatesInput)
+	m.messenger.SetTerminalMessageEncoder(func(rec domain.SessionRecord, message string) (string, error) {
+		if m.agents != nil {
+			if agent, ok := m.agents.Agent(rec.Harness); ok {
+				if encoder, ok := agent.(ports.AgentTerminalMessageEncoder); ok {
+					return encoder.EncodeTerminalMessage(message)
+				}
+			}
+		}
+		return message, nil
+	})
 	return m
 }
 
@@ -1503,6 +1514,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	project, err := m.loadProject(ctx, cfg.ProjectID)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+	}
+	if cfg.StandsInForRole && domain.SameAgent(cfg.Harness, roleOverride(cfg.Kind, project.Config).Harness) {
+		if cfg.Kind == domain.KindOrchestrator {
+			project.Config.Orchestrator.Harness = cfg.Harness
+		} else {
+			project.Config.Worker.Harness = cfg.Harness
+		}
 	}
 	cfg = m.withSavedModelDefault(ctx, cfg, project.Config)
 	if err := m.repairOwnedRoot(ctx, project); err != nil {
@@ -1619,6 +1637,20 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Harness == "" {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
 	}
+	if cfg.Walled {
+		if cfg.Harness != domain.HarnessClaudeCode {
+			return domain.SessionRecord{}, 0, 0, ports.ErrWalledHarness
+		}
+		if cfg.Kind != domain.KindWorker || projectKind != domain.ProjectKindSingleRepo {
+			return domain.SessionRecord{}, 0, 0, ports.ErrWalledUnsupported
+		}
+		if err := box.Check(ctx); err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+		}
+		cfg.RequestedMode = domain.SessionModeChat
+		cfg.AgentConfig.Permissions = domain.PermissionModeBypassPermissions
+		cfg.TaskPreparation, cfg.Fork = "", nil
+	}
 	releaseHarness, err := m.beginHarnessUse(cfg.Harness)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
@@ -1631,7 +1663,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// Reject an unknown harness before any durable state is created. Doing this
 	// after CreateSession would leave a terminated orphan row and waste a
 	// worktree on a spawn that can never launch.
-	if _, ok := m.agents.Agent(cfg.Harness); !ok {
+	spawnAgent, ok := m.agents.Agent(cfg.Harness)
+	if !ok {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness)
 	}
 	// A chat-only harness has no terminal interface, so Chat is its only mode
@@ -1711,7 +1744,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 					errors.Is(err, ports.ErrChatDriverUnavailable) ||
 					errors.Is(err, ports.ErrChatDriverIncompatible) ||
 					errors.Is(err, ports.ErrChatAuthRequired)
-				if modeExplicitlyRequested || !fallbackAllowed ||
+				// An agent too old for Chat is worth updating, so a task asks
+				// instead of quietly opening a terminal; an orchestrator keeps starting.
+				updateRequired := errors.Is(err, ports.ErrChatAgentUpdateRequired) && cfg.Kind != domain.KindOrchestrator
+				if modeExplicitlyRequested || updateRequired || !fallbackAllowed ||
 					errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", agentlaunch.RedactError(err, project.Config.Env))
 				}
@@ -1733,6 +1769,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			cfg.AgentConfigResolved = true
 		}
 	}
+	if refuser, refuses := spawnAgent.(ports.AgentStartRefuser); refuses && mode == domain.SessionModeTUI {
+		if err := refuser.RefuseTerminalStart(); err != nil {
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+		}
+	}
 	// Resolve inherited effort too, so a harness that cannot use it stores the
 	// provider default instead of advertising a level it never launched with.
 	// Pi, Prime Agent, and OMP also validate against the model catalog so a
@@ -1741,7 +1782,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// resolveAgentConfig which clears effort for harnesses that do not support it,
 	// so non-effort harnesses with an inherited effort reach this gate, resolve
 	// it to empty, and store the corrected config durably.
-	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || strings.TrimSpace(cfg.AgentConfig.Effort) != "" || strings.TrimSpace(agentConfig.Effort) != "") {
+	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || cfg.Harness == domain.HarnessFreebuff || strings.TrimSpace(cfg.AgentConfig.Effort) != "" || strings.TrimSpace(agentConfig.Effort) != "") {
 		checked := BeginSpawnStep(ctx, SpawnStepModelCheck)
 		resolved, err := m.resolveTUIAgentConfig(ctx, cfg, project.Config, agentConfig)
 		checked(err)
@@ -1760,14 +1801,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// adapter so `ao spawn --agent amp --model high` launches Amp with `--mode
 	// high`, while metadata keeps the original resolved Model for the API view.
 	adapterConfig := normalizeAgentConfigForHarness(cfg.Harness, agentConfig)
-
-	// A chat session runs no agent inside a terminal runtime, so the terminal
-	// prerequisites are not its concern.
-	if mode == domain.SessionModeTUI {
-		if err := m.validateRuntimePrerequisites(); err != nil {
-			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
-		}
-	}
 
 	asyncChat := cfg.Async && mode == domain.SessionModeChat && m.chat != nil && (cfg.Kind == domain.KindOrchestrator || cfg.Kind == domain.KindWorker)
 	resolvedSelection := agentConfig
@@ -1942,7 +1975,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	queuedPrompt := ""
 	if asyncChat {
-		queuedPrompt = appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments))
+		queuedPrompt = attachmentstore.AppendReferences(prompt, spawnAttachmentRefs(cfg.Attachments), ports.AttachmentNames(cfg.Attachments)...)
 	}
 	if prep != nil {
 		// A synchronous spawn can be promoted as ready only after the hidden
@@ -2147,7 +2180,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAttachments, err)
 		}
-		prompt = appendAttachmentReferences(prompt, refs)
+		prompt = attachmentstore.AppendReferences(prompt, refs, ports.AttachmentNames(cfg.Attachments)...)
+	}
+
+	if cfg.BeforeStart != nil {
+		cfg.BeforeStart(ctx, rec)
 	}
 
 	// Everything above is shared: project, harness, prompts, seed row, worktree,
@@ -2265,6 +2302,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		launchPrompt = note
 	}
 	launchCfg := ports.LaunchConfig{
+		Env:              env,
 		DataDir:          m.dataDir,
 		SessionID:        string(id),
 		WorkspacePath:    ws.Path,
@@ -2275,7 +2313,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		IssueID:          string(cfg.IssueID),
 		Config:           adapterConfig,
 		Permissions:      adapterConfig.Permissions,
-		Env:              env,
 	}
 	delivery, err := agent.GetPromptDeliveryStrategy(ctx, launchCfg)
 	if err != nil {
@@ -2291,6 +2328,12 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		launchCfg.Prompt = ""
 	}
+	releaseStartup, err := acquireAgentStartup(ctx, agent, launchCfg)
+	if err != nil {
+		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrepare, err)
+	}
+	defer releaseStartup()
 	var argv []string
 	if transferNativeID != "" {
 		argv, err = transferRestoreArgv(ctx, agent, transferNativeID, launchCfg)
@@ -2318,8 +2361,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	// Pre-flight: confirm argv[0] actually exists on PATH (or as an absolute
 	// path the adapter returned) BEFORE handing the launch to the runtime.
-	// tmux happily creates a session+pane around a missing command, so an
-	// unresolved binary would leak through as a "live" session that never ran.
 	argv = m.terminalConnectors(ctx, agent, cfg.Harness, id, cfg.ProjectID, ws.Path, argv, env)
 	if err := m.validateAgentBinary(argv); err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
@@ -2357,6 +2398,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrRuntimeCreate, agentlaunch.RedactError(err, project.Config.Env))
+	}
+
+	if err := m.initializeAgentTerminal(ctx, agent, launchCfg, handle); err != nil {
+		runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
+		workspaceDestroyed := m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, rec, ws, workspaceProject, runtimeDestroyed)
+		m.markSpawnFailedTerminatedAfterFailure(ctx, id, runtimeDestroyed && workspaceDestroyed)
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrepare, err)
 	}
 
 	metadata := domain.SessionMetadata{
@@ -2412,6 +2460,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	if delivery == ports.PromptDeliveryAfterStart {
 		if err := m.deliverAfterStartPrompt(ctx, agent, launchCfg, handle, id, afterStartPrompt); err != nil {
+			m.logger.Warn("initial native prompt delivery failed", "sessionID", id, "error", agentlaunch.RedactError(err, launchCfg.Env))
 			runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
 			workspaceDestroyed := m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, rec, ws, workspaceProject, runtimeDestroyed)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, runtimeDestroyed && workspaceDestroyed)
@@ -2578,14 +2627,17 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
 		!cfg.EffortOverride && requested.Effort == ""
 	// Role or project settings may carry a stale Pi, Prime Agent, OMP, Open
-	// Interpreter, or OpenCode effort that the selected model does not advertise.
+	// Interpreter, OpenCode, or Freebuff effort that the selected model does not
+	// advertise.
 	// Clear it instead of failing the launch; terminals let the CLI judge levels
 	// the catalog cannot confirm. A level the request carries itself (a flagged
 	// override, or a nonempty effort in the spawn request) is explicit and still
 	// validated, so an unsupported choice is rejected rather than silently dropped.
 	inheritedCatalogEffort := !cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "" &&
 		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP ||
-			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2)
+			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessPerplexity || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2 ||
+			cfg.Harness == domain.HarnessFreebuff)
+	freebuffExplicitEffort := cfg.EffortOverride || (strings.TrimSpace(requested.Effort) != "" && !cfg.EffortFromSettings)
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
 	if cfg.EffortOverride {
@@ -2633,7 +2685,11 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		return resolved, nil
 	}
 	if m.modelCatalog == nil {
-		if validateClaudeModel {
+		if cfg.Harness == domain.HarnessFreebuff && !freebuffExplicitEffort {
+			resolved.Effort = ""
+			return resolved, nil
+		}
+		if validateClaudeModel || cfg.Harness == domain.HarnessFreebuff {
 			return ports.AgentConfig{}, errors.Errorf("%w: model catalog is unavailable", ports.ErrModelCapabilitiesUnavailable)
 		}
 		if clearUnconfirmedInheritedEffort {
@@ -2652,6 +2708,17 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	catalog, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
 	if err != nil || !savedCatalogCovers(catalog, modelID, resolved.Effort) {
 		m.refreshModelCatalogInBackground(cfg.Harness, cfg.ProjectID)
+	}
+	if cfg.Harness == domain.HarnessFreebuff && resolved.Effort != "" && !freebuffCatalogConfirmsEffort(catalog, err, modelID, resolved.Effort) {
+		// Freebuff has no CLI that judges effort later, so only a current catalog may confirm it.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ports.AgentConfig{}, errors.Errorf("model catalog: %w", ctxErr)
+		}
+		if freebuffExplicitEffort {
+			return ports.AgentConfig{}, errors.Errorf("%w: cannot confirm reasoning effort %q for Freebuff model %q", ports.ErrModelCapabilitiesUnavailable, resolved.Effort, modelID)
+		}
+		resolved.Effort = ""
+		return resolved, nil
 	}
 	if err != nil {
 		// Only the spawn's own cancellation stops the launch here.
@@ -2722,6 +2789,10 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 			return resolved, nil
 		}
 		return ports.AgentConfig{}, errors.Errorf("%w %q for model %q", ports.ErrUnsupportedEffort, resolved.Effort, modelID)
+	}
+	if cfg.Harness == domain.HarnessFreebuff && resolved.Model == "" {
+		// Freebuff selects effort through the chosen native model's picker.
+		resolved.Model = modelID
 	}
 	return resolved, nil
 }
@@ -2958,7 +3029,7 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 	if err != nil {
 		return "", "", false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
 	}
-	mode, err := m.savedApprovalMode(ctx, conversation)
+	mode, err := m.savedApprovalMode(ctx, parent.Kind, conversation)
 	if err != nil {
 		return "", "", false, false, err
 	}
@@ -3268,6 +3339,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			RequireNewBranch: cfg.RequireNewBranch,
 			BaseBranch:       baseBranch,
 			BaseRef:          baseRefs[filepath.Clean(project.Path)],
+			Walled:           cfg.Walled,
 		}
 		if cfg.Fork != nil {
 			return m.createForkWorkspace(ctx, cfg.Fork, workspaceCfg)
@@ -3313,6 +3385,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		Branch:           branch,
 		FreshBranch:      cfg.TaskPreparation != "" || cfg.RequireNewBranch,
 		RequireNewBranch: cfg.RequireNewBranch,
+		ReuseBranch:      cfg.MovedHere,
 		RootRepoPath:     project.Path,
 		BaseBranch:       project.Config.WorktreeBaseBranch(),
 		BaseRef:          baseRefs[filepath.Clean(project.Path)],
@@ -3942,17 +4015,17 @@ func expectedWorkspaceRefusal(err error) bool {
 // started this cleanup, so its failure is the app's to show. dropRestoreMarker
 // is false only for workspace projects, whose rows are left as non-restorable
 // inventory for the same retry.
-func (m *Manager) terminateWithPreservedWorkspace(ctx context.Context, rec domain.SessionRecord, refusal cleanupRefusal, cause error, dropRestoreMarker bool) error {
+func (m *Manager) terminateWithPreservedWorkspace(ctx context.Context, rec domain.SessionRecord, result KillResult, refusal cleanupRefusal, cause error, dropRestoreMarker bool) (KillResult, error) {
 	if cause != nil && !expectedWorkspaceRefusal(cause) {
 		m.logger.Warn("kill: workspace teardown failed; worktree preserved", "sessionID", rec.ID, "error", cause)
 	}
-	if err := m.recordTermination(ctx, rec.ID, dropRestoreMarker); err != nil {
-		return err
+	if err := m.recordKillTermination(ctx, rec.ID, dropRestoreMarker, &result); err != nil {
+		return result, err
 	}
 	if err := m.recordWorkspaceCleanupResult(ctx, rec, refusal, false); err != nil {
 		m.logger.Warn("record preserved workspace", "sessionID", rec.ID, "error", err)
 	}
-	return nil
+	return result, nil
 }
 
 // killTeardownBudget bounds each detached teardown phase around cleanup scripts.
@@ -3977,6 +4050,10 @@ const terminalIntentBudget = 15 * time.Second
 // terminated. Deliberately detached from the teardown budget — see
 // terminalIntentBudget.
 func (m *Manager) recordTermination(ctx context.Context, id domain.SessionID, dropRestoreMarker bool) error {
+	return m.recordKillTermination(ctx, id, dropRestoreMarker, &KillResult{})
+}
+
+func (m *Manager) recordKillTermination(ctx context.Context, id domain.SessionID, dropRestoreMarker bool, result *KillResult) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalIntentBudget)
 	defer cancel()
 	var markerErr error
@@ -3986,6 +4063,7 @@ func (m *Manager) recordTermination(ctx context.Context, id domain.SessionID, dr
 	if err := m.lcm.MarkTerminated(ctx, id); err != nil {
 		return errors.Errorf("kill %s: %w", id, errors.Join(err, markerErr))
 	}
+	result.terminated = true
 	m.forgetSerializedInput(id)
 	m.cleanupSystemPromptDir(id)
 	if markerErr != nil {
@@ -3998,18 +4076,25 @@ func (m *Manager) recordTermination(ctx context.Context, id domain.SessionID, dr
 type KillResult struct {
 	Freed          bool
 	CleanupPending bool
+	terminated     bool
 }
 
 // Kill waits for workspace retirement for internal callers that depend on it.
 func (m *Manager) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
-	result, err := m.kill(ctx, id, cleanupNow)
+	result, err := m.kill(ctx, id, cleanupNow, nil)
 	return result.Freed, err
+}
+
+// KillMerged archives a merged worker only if its original controller is still current.
+func (m *Manager) KillMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (bool, error) {
+	result, err := m.kill(ctx, id, cleanupNow, &owner)
+	return result.terminated, err
 }
 
 // RequestKill stops the agent and persists terminal intent before returning.
 // Configured cleanup commands use the daemon's existing background workers.
 func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillResult, error) {
-	return m.kill(ctx, id, cleanupInBackground)
+	return m.kill(ctx, id, cleanupInBackground, nil)
 }
 
 // stopSessionController tears down a session's one controller for a kill,
@@ -4045,7 +4130,7 @@ const (
 	keepWorkspace
 )
 
-func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCleanup) (KillResult, error) {
+func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCleanup, expectedOwner *domain.SessionControllerOwner) (KillResult, error) {
 	// Teardown deliberately stops riding the caller's context. Kill runs a
 	// sequence (stop the agent, tear the controller down, mark the row
 	// terminated, drop the worktree) where being cancelled partway leaves a session
@@ -4061,8 +4146,10 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	}
 	ctx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), budget)
 	defer cancelTeardown()
-	if err := m.cancelAsyncChatSpawn(ctx, id); err != nil {
-		return KillResult{}, errors.Errorf("kill %s: cancel provisioning: %w", id, err)
+	if expectedOwner == nil {
+		if err := m.cancelAsyncChatSpawn(ctx, id); err != nil {
+			return KillResult{}, errors.Errorf("kill %s: cancel provisioning: %w", id, err)
+		}
 	}
 
 	if err := m.beginKillOperation(ctx, id); err != nil {
@@ -4087,8 +4174,8 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if err != nil {
 		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
-	if !ok {
-		return KillResult{}, nil // already gone: benign race
+	if !ok || (expectedOwner != nil && (rec.ControllerOwner() != *expectedOwner || rec.IsPinned || rec.MidTurnForMergeArchive() || m.chatStartPending(rec))) {
+		return KillResult{}, nil
 	}
 	if err := m.EndSubagents(ctx, id); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: end subagents: %w", id, err)
@@ -4128,6 +4215,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	// one in the same race window. A runtime that cannot be confirmed dead
 	// stops Kill here — same shape as a dirty-workspace refusal — rather than
 	// letting the worktree disappear out from under it.
+	var result KillResult
 	var releaseTerminals func()
 	defer func() {
 		if releaseTerminals != nil {
@@ -4139,7 +4227,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		if err != nil {
 			// Same shape as the dirty-workspace refusal below: the worktree is
 			// left alone and the session is still terminated.
-			return KillResult{}, m.terminateWithPreservedWorkspace(ctx, rec, refusedShellTerminalOpen, err, true)
+			return m.terminateWithPreservedWorkspace(ctx, rec, result, refusedShellTerminalOpen, err, true)
 		}
 		releaseTerminals = release
 	}
@@ -4152,25 +4240,25 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if ws.Path != "" {
 		// Persist terminal intent before user commands can wait indefinitely.
 		// Workspace-project rows remain inventory for a later cleanup retry.
-		if err := m.recordTermination(ctx, id, !workspaceProject); err != nil {
-			return KillResult{}, err
+		if err := m.recordKillTermination(ctx, id, !workspaceProject, &result); err != nil {
+			return result, err
 		}
 		if cleanup == keepWorkspace {
 			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
-			return KillResult{}, nil
+			return result, nil
 		}
 		if cleanup == cleanupInBackground {
 			project, err := m.loadSessionProject(ctx, rec)
 			if err != nil {
-				return KillResult{}, err
+				return result, err
 			}
 			repoCleanup, err := m.reposWithCleanup(ctx, project)
 			if err != nil {
-				return KillResult{}, err
+				return result, err
 			}
 			if project.Kind.WithDefault() != domain.ProjectKindScratch && (len(project.Config.PreRemove) > 0 || len(repoCleanup) > 0) {
 				if err := m.recordWorkspaceCleanup(ctx, rec, domain.DispositionPending, "", false); err != nil {
-					return KillResult{}, err
+					return result, err
 				}
 				// cleanupOne takes its own terminal guard. Keep the agent-operation
 				// guard throughout so neither restore nor retry can overlap this job.
@@ -4193,11 +4281,11 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 						m.logger.Error("record background workspace cleanup", "sessionID", id, "error", err)
 					}
 				})
-				return KillResult{CleanupPending: true}, nil
+				return KillResult{CleanupPending: true, terminated: true}, nil
 			}
 		}
 		if err := m.runPreRemove(rec, ws.Path); err != nil {
-			return KillResult{}, err
+			return result, err
 		}
 		// Give workspace removal its own budget after untimed user commands.
 		cancelTeardown()
@@ -4210,7 +4298,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if workspaceProject {
 		reclaim, err := m.destroyWorkspaceProjectRows(ctx, workspaceProjectRows)
 		if err != nil {
-			return KillResult{}, m.terminateWithPreservedWorkspace(ctx, rec, cleanupRefusalFor(err), err, false)
+			return m.terminateWithPreservedWorkspace(ctx, rec, result, cleanupRefusalFor(err), err, false)
 		}
 		freed = reclaim != ""
 		if freed {
@@ -4218,7 +4306,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		}
 	} else if ws.Path != "" {
 		if err := m.workspace.Destroy(ctx, ws); err != nil {
-			return KillResult{}, m.terminateWithPreservedWorkspace(ctx, rec, cleanupRefusalFor(err), err, true)
+			return m.terminateWithPreservedWorkspace(ctx, rec, result, cleanupRefusalFor(err), err, true)
 		}
 		freed = true
 		m.cleanupAgentWorkspace(ctx, rec, ws.Path)
@@ -4228,8 +4316,8 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	// happen after teardown reads the rows; dirty-preserved rows return above
 	// and are left as non-restorable inventory.
 	if ws.Path == "" || workspaceProject {
-		if err := m.recordTermination(ctx, id, true); err != nil {
-			return KillResult{}, err
+		if err := m.recordKillTermination(ctx, id, true, &result); err != nil {
+			return result, err
 		}
 	}
 	// Record the outcome so `ao session cleanup` and its dry-run skip a
@@ -4239,7 +4327,8 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	} else if ws.Path == "" {
 		m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
 	}
-	return KillResult{Freed: freed}, nil
+	result.Freed = freed
+	return result, nil
 }
 
 // RetireForReplacement terminates a live orchestrator and releases its branch
@@ -4370,10 +4459,14 @@ func (m *Manager) stopPreviewBestEffort(ctx context.Context, id domain.SessionID
 }
 
 func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.SessionRecord) error {
-	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI || strings.TrimSpace(rec.Metadata.AgentSessionID) == "" {
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI {
 		return nil
 	}
+	nativeID := strings.TrimSpace(rec.Metadata.AgentSessionID)
 	if m.agents == nil {
+		if nativeID == "" {
+			return nil
+		}
 		return errors.Errorf("%w: %s", ErrUnknownHarness, rec.Harness)
 	}
 	agent, ok := m.agents.Agent(rec.Harness)
@@ -4384,12 +4477,23 @@ func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.Session
 	if !ok {
 		return nil
 	}
+	if nativeID == "" {
+		resolver, ok := agent.(ports.AgentNativeSessionResolver)
+		if !ok {
+			return nil
+		}
+		resolved, found, err := resolver.ResolveNativeSessionID(ctx, ports.NativeSessionResolveConfig{DataDir: m.dataDir, SessionID: rec.ID, LaunchID: rec.Metadata.RuntimeLaunchID})
+		if err != nil || !found {
+			return err
+		}
+		nativeID = resolved
+	}
 	return terminator.TerminateNativeSession(ctx, ports.SessionRef{
 		ID:            string(rec.ID),
 		WorkspacePath: rec.Metadata.WorkspacePath,
 		DataDir:       m.dataDir,
 		Metadata: map[string]string{
-			ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID,
+			ports.MetadataKeyAgentSessionID: nativeID,
 		},
 	})
 }
@@ -4950,6 +5054,7 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	open := ok && mover.HasChatView(id)
 	result, err := m.resumeAgentWithMode(ctx, id, false, nil)
 	if err == nil {
+		m.returnMovedQueue(id)
 		m.moveTerminalOrchestratorToChat(ctx, result.Session)
 	}
 	if !open || !errors.Is(err, ports.ErrChatUsageLimited) || !mover.MoveUsageLimitedSession(ctx, id) {
@@ -4964,6 +5069,7 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	if !m.chat.HasLiveChatController(id) {
 		return result, err
 	}
+	m.returnMovedQueue(id)
 	rec, err := m.getRecord(context.WithoutCancel(ctx), id)
 	return RestoreResult{Session: rec, Mode: RestoreModeNative}, err
 }
@@ -5316,6 +5422,11 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			ctx, operation, rec, project, ws, requireNativeHistory, false, prepareOnSwitch, reservedGeneration, historyPolicy,
 		)
 	}
+	rec, releaseMove, err := m.moveToOpenCode2(ctx, operation, rec, project, ws.Path)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	defer releaseMove()
 	launch := launchSource{env: project.Config.Env}
 	preparedImportEnv := rec.Metadata.ImportSource != nil && rec.NeedsImportResume()
 	if preparedImportEnv && forceFresh {
@@ -5404,6 +5515,15 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoredWorkspaceContext(rec, forceFresh), false); err != nil {
 		return RestoreResult{}, relaunchFailed("agent hooks", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
+	releaseStartup, err := acquireAgentStartup(ctx, agent, ports.LaunchConfig{
+		DataDir: m.dataDir, SessionID: string(rec.ID), WorkspacePath: launchPath,
+		Kind: rec.Kind, Config: agentConfig, Permissions: agentConfig.Permissions, Env: env,
+		SystemPrompt: systemPrompt, SystemPromptFile: systemPromptFile,
+	})
+	if err != nil {
+		return RestoreResult{}, errors.Errorf("%s %s: prepare native startup: %w", operation, rec.ID, err)
+	}
+	defer releaseStartup()
 	if requireNativeHistory && !forceFresh {
 		if probe, ok := agent.(ports.AgentInterfaceHandoffHistoryProbe); ok {
 			ref := ports.SessionRef{ID: string(rec.ID), WorkspacePath: launchPath, DataDir: m.dataDir, Metadata: nativeRestoreMetadata(rec)}
@@ -5465,6 +5585,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrNotResumable)
 	}
 	launchCfg := ports.LaunchConfig{
+		Env:              env,
 		DataDir:          m.dataDir,
 		SessionID:        string(rec.ID),
 		WorkspacePath:    launchPath,
@@ -5475,7 +5596,6 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		Config:           agentConfig,
 		Permissions:      agentConfig.Permissions,
 		NativeSessionID:  freshNativeSessionID,
-		Env:              env,
 	}
 	afterStartPrompt := rec.Metadata.Prompt
 	if delivery == ports.PromptDeliveryAfterStart && mode != RestoreModeNative {
@@ -5590,6 +5710,12 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			return RestoreResult{}, relaunchFailed("agent start check", errors.Errorf("%s %s: resumed agent did not start: %w", operation, rec.ID, startErr))
 		}
 	}
+	if err := m.initializeAgentTerminal(ctx, agent, launchCfg, handle); err != nil {
+		m.destroySpawnRuntimeAfterFailure(ctx, handle)
+		m.cleanupSystemPromptDir(rec.ID)
+		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
+	}
+
 	metadata := domain.SessionMetadata{
 		ImportSource:              rec.Metadata.ImportSource,
 		Permissions:               rec.Metadata.Permissions,
@@ -5636,6 +5762,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			afterStartPrompt = "" // restore native state without replaying a user turn
 		}
 		if err := m.deliverAfterStartPrompt(ctx, agent, launchCfg, handle, rec.ID, afterStartPrompt); err != nil {
+			m.logger.Warn("restored native prompt delivery failed", "sessionID", rec.ID, "error", agentlaunch.RedactError(err, launchCfg.Env))
 			m.destroySpawnRuntimeAfterFailure(ctx, handle)
 			// A provider switch brings the source back itself, so its session
 			// must not be ended here.
@@ -5673,18 +5800,9 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 func (m *Manager) restartRuntime(ctx context.Context, handle ports.RuntimeHandle, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
 	alive, err := m.runtime.IsAlive(ctx, handle)
 	if err != nil {
-		if !errors.Is(err, ports.ErrRuntimeUnavailable) {
-			return ports.RuntimeHandle{}, errors.Errorf("probe existing runtime: %w", err)
-		}
-		// The runtime infrastructure itself is gone (e.g. the tmux server was
-		// killed). Restore/restart is exactly the recovery path for that
-		// outage, so proceed as "no existing runtime" and create a fresh one.
-		alive = false
+		return ports.RuntimeHandle{}, errors.Errorf("probe existing runtime: %w", err)
 	}
 	if alive {
-		if restarter, ok := m.runtime.(ports.RuntimeRestarter); ok {
-			return restarter.Restart(ctx, handle, cfg)
-		}
 		if err := m.runtime.Destroy(ctx, handle); err != nil {
 			return ports.RuntimeHandle{}, errors.Errorf("destroy existing runtime: %w", err)
 		}
@@ -5938,16 +6056,10 @@ func (m *Manager) terminalSurvived(ctx context.Context, rec domain.SessionRecord
 		return false, nil
 	}
 	alive, err := m.runtime.IsAlive(ctx, handle)
-	switch {
-	case err == nil:
-		return alive, nil
-	case errors.Is(err, ports.ErrRuntimeUnavailable):
-		// Normal after a machine reboot: the runtime is conclusively gone,
-		// so the caller relaunches in place.
-		return false, nil
-	default:
+	if err != nil {
 		return false, errors.Errorf("reconcile %s: probe: %w", rec.ID, err)
 	}
+	return alive, nil
 }
 
 func (m *Manager) relaunchCommitted(before, after domain.SessionRecord) bool {
@@ -6028,7 +6140,7 @@ func (m *Manager) preserveFailedReconcileRelaunch(ctx context.Context, before do
 	return false, errors.New("session changed while recording failed relaunch")
 }
 
-// reconcileReap kills the leaked tmux session of a session the DB already marks
+// reconcileReap kills the leaked runtime of a session the DB already marks
 // terminated. This covers the teardown that marked the row terminated but failed
 // to kill the runtime (e.g. ForceDestroy/Destroy errored after MarkTerminated).
 // Destroy is idempotent, so an already-gone session is a no-op.
@@ -6039,9 +6151,6 @@ func (m *Manager) reconcileReap(ctx context.Context, rec domain.SessionRecord) e
 	}
 	alive, err := m.runtime.IsAlive(ctx, handle)
 	if err != nil {
-		if errors.Is(err, ports.ErrRuntimeUnavailable) {
-			return nil // no server means no leaked session to reap
-		}
 		return errors.Errorf("reconcile reap %s: probe: %w", rec.ID, err)
 	}
 	if !alive {
@@ -6166,6 +6275,7 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 		m.logger.Error("reconcile: transition-message delivery deferred for retry", "error", err)
 	}
 	m.wakeTransitionMessageDispatcher()
+	m.returnMovedQueues()
 	return nil
 }
 
@@ -7051,19 +7161,40 @@ func (m *Manager) Send(ctx context.Context, id domain.SessionID, message string,
 // SendWithOptions delivers a message with caller-supplied authorship facts that
 // are independent of the mechanism AO uses to carry it.
 func (m *Manager) SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error {
+	_, err := m.SendWithDeliveryState(ctx, id, message, attachment, options)
+	return err
+}
+
+// SendWithDeliveryState is SendWithOptions that also reports what AO knows
+// about the message's delivery when the send returns (see
+// ports.MessageDeliveryState). It is empty only when the send failed.
+func (m *Manager) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
 	if attachment != nil {
-		// Reuses StageAttachments rather than a bespoke writer: it already owns the
-		// empty-workspace guard (refusing beats writing under the daemon's cwd),
-		// randomized naming safe for a session sent to repeatedly, directory
-		// creation, and the git-exclude step.
-		refs, err := m.StageAttachments(ctx, id, []ports.SpawnAttachment{*attachment})
+		file := *attachment
+		if handle := options.ClientMessageID; handle != "" {
+			// A retried inline attachment must name the same file before
+			// fileDelivery compares the complete message with its receipt.
+			unlock, err := m.attachments.LockDelivery(ctx, id, handle)
+			if err != nil {
+				return "", err
+			}
+			defer unlock()
+			digest := sha256.Sum256([]byte(fmt.Sprintf("inline:%q:%q:%q:%q:%x", id, handle, file.Ext, file.Upload, sha256.Sum256(file.Data))))
+			file.Fingerprint = fmt.Sprintf("%x", digest[:16])
+		}
+		refs, err := m.StageAttachments(ctx, id, []ports.SpawnAttachment{file})
 		if err != nil {
-			return errors.Errorf("send %s: attachment: %w", id, err)
+			return "", errors.Errorf("send %s: attachment: %w", id, err)
+		}
+		if options.ClientMessageID != "" {
+			defer func() {
+				_, _ = m.UpdateAttachmentLeases(context.WithoutCancel(ctx), id, refs, nil)
+			}()
 		}
 		message = appendAttachmentReferences(message, refs)
 	}
 	options.InteractionAt = m.clock()
-	return m.send(ctx, id, message, "", options)
+	return m.sendWithConfirmationStop(ctx, id, message, options.ClientMessageID, options, nil)
 }
 
 // SendWithClientMessageID delivers an automated message under a caller-chosen
@@ -7074,8 +7205,12 @@ func (m *Manager) SendWithClientMessageID(ctx context.Context, id domain.Session
 	return m.send(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock()})
 }
 
-// SendBotAutomationPrompt admits a prompt to Chat without deferring it across an interface switch.
-func (m *Manager) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error {
+// SendAutomationPrompt delivers a run's prompt under its automation's name. One a
+// bot owns goes to Chat without being deferred across an interface switch.
+func (m *Manager) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {
+	if ownerID == "" {
+		return m.send(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), SenderName: automationName})
+	}
 	if store, ok := m.store.(interfaceTransitionStore); ok {
 		if _, active, err := store.GetActiveSessionInterfaceTransition(ctx, id); err != nil {
 			return err
@@ -7083,7 +7218,7 @@ func (m *Manager) SendBotAutomationPrompt(ctx context.Context, id domain.Session
 			return ErrInterfaceTransitionInProgress
 		}
 	}
-	_, handled, err := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), ExpectedOwnerID: ownerID})
+	_, handled, err := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), ExpectedOwnerID: ownerID, SenderName: automationName})
 	if err != nil {
 		return err
 	}
@@ -7154,7 +7289,7 @@ func (m *Manager) sendSemanticTerminal(ctx context.Context, rec domain.SessionRe
 	stopConfirmation := func(stopCtx context.Context) (bool, error) {
 		return receipts.SemanticDeliveryAccepted(stopCtx, id, launchID, clientMessageID)
 	}
-	if err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, ports.MessageDeliveryOptions{}, stopConfirmation); err != nil {
+	if _, err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, ports.MessageDeliveryOptions{}, stopConfirmation); err != nil {
 		// A pane write whose activity confirmation could not be observed is not
 		// fatal here: SendSemantic's own durable acceptance loop below is
 		// authoritative and correlates this exact message through its submission
@@ -7373,7 +7508,8 @@ func (m *Manager) StopTUITurn(ctx context.Context, id domain.SessionID) error {
 // retries. Ordinary callers leave it empty; the outbox preserves the key across
 // restart, rollback, and even a second overlapping handoff.
 func (m *Manager) send(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) error {
-	return m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil)
+	_, err := m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil)
+	return err
 }
 
 func (m *Manager) sendWithConfirmationStop(
@@ -7382,26 +7518,49 @@ func (m *Manager) sendWithConfirmationStop(
 	message, clientMessageID string,
 	options ports.MessageDeliveryOptions,
 	stop confirmationStopCheck,
-) error {
+) (state ports.MessageDeliveryState, resultErr error) {
 	// A controller transition deliberately has a short interval with no writer.
 	// Queue internal/lifecycle sends durably instead of racing either controller
 	// or dropping coordination work; the transition worker drains this outbox
 	// only after the target controller is active.
 	if queued, err := m.queueDuringInterfaceTransition(ctx, id, message, clientMessageID, options); err != nil {
-		return errors.Errorf("send %s: interface transition: %w", id, err)
+		return "", errors.Errorf("send %s: interface transition: %w", id, err)
 	} else if queued {
-		return nil
+		return ports.MessageDeliveryQueued, nil
 	}
-	// Chat mode has no pane to type into, so it does not go through the messenger
-	// at all. Without this branch the send reached the runtime guard and was
-	// refused as "missing runtime handles" — true of the handles, wrong about the
-	// session, and it left `ao send` and orchestrator-to-worker relay unable to
-	// reach a chat worker.
-	if _, handled, err := m.sendChat(ctx, id, message, clientMessageID, options); handled {
-		return err
+	var receipt *attachmentstore.FileReceipt
+	if options.ClientMessageID != "" {
+		key := [2]string{string(id), options.ClientMessageID}
+		if _, active := m.activeFileSends.LoadOrStore(key, struct{}{}); active {
+			return "", ErrDeliveryUnconfirmed
+		}
+		defer m.activeFileSends.Delete(key)
+		var accepted bool
+		var err error
+		receipt, accepted, err = m.fileDelivery(ctx, id, message, options)
+		if err != nil {
+			return "", err
+		}
+		if accepted {
+			return ports.MessageDeliveryAccepted, nil
+		}
 	}
 
-	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
+	if receipt != nil && receipt.Chat {
+		return m.sendChatFile(ctx, id, message, options, receipt)
+	}
+	if receipt == nil {
+		if _, handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options); handled || err != nil {
+			return state, err
+		}
+	}
+
+	// The provider envelope may replace a long message with a pointer.
+	// Keep the original file references for the terminal acceptance check.
+	originalMessage := message
+	if receipt != nil && !options.AuthoredByUser {
+		message = domain.WrapSessionDelivery(receipt.DeliveryID, message)
+	} else if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
 		deliveryID := clientMessageID
 		if deliveryID == "" {
 			deliveryID = "session-send:" + m.newLaunchID()
@@ -7410,7 +7569,7 @@ func (m *Manager) sendWithConfirmationStop(
 	}
 	message, err := m.prepareOutboundMessage(ctx, id, message)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if options.InteractionAt.IsZero() {
 		options.InteractionAt = m.clock()
@@ -7463,36 +7622,110 @@ func (m *Manager) sendWithConfirmationStop(
 	if strings.TrimSpace(message) != "" {
 		composerBusy = m.composerBusyCheck()
 	}
+	// A checkpoint naming this id before the write belongs to an earlier send
+	// of the same envelope, so it cannot show that this one was taken up.
+	repeated := false
+	if check := composerBusy; check != nil {
+		composerBusy = func(checkCtx context.Context, rec domain.SessionRecord) (bool, func()) {
+			repeated = semanticMessageAccepted(rec, evidence.coordinationID)
+			return check(checkCtx, rec)
+		}
+	}
 	// Keystrokes accepted after this instant were typed while or after this send
 	// wrote; confirmActive must not press Enter on them. Wall time, like the
 	// terminal gate's lastInputAt.
 	inputBaseline := time.Now()
-	outcome, err := m.messenger.DeliverWithComposerCheck(ctx, id, message, composerBusy, afterWrite)
+	var reserve func(context.Context, domain.SessionRecord) error
+	var terminalLeases chatAttachmentLeaseStore
+	var held []string
+	reserved := false
+	if receipt != nil {
+		reserve = func(writeCtx context.Context, rec domain.SessionRecord) error {
+			if rec.Mode == domain.SessionModeChat {
+				return ErrInterfaceTransitionInProgress
+			}
+			receipt.InteractionAt = options.InteractionAt
+			receipt.LaunchID = rec.Metadata.RuntimeLaunchID
+			receipt.NeedsConfirmation = m.harnessNudgeSafe(rec.Harness)
+			// A persisted reservation can survive a restart and suppress
+			// another paste. Protect the files before it becomes visible.
+			if leases, ok := m.chatAttachmentLeases(); ok {
+				terminalLeases = leases
+				names, err := leases.HoldChatAttachmentLeases(writeCtx, id, []string{originalMessage})
+				if err != nil {
+					return err
+				}
+				held = names
+			}
+			if err := receipt.Save(writeCtx, true); err != nil {
+				return errors.Errorf("reserve terminal file delivery: %w", err)
+			}
+			reserved = true
+			return nil
+		}
+		prompt := afterWrite
+		afterWrite = func(writeCtx context.Context) error {
+			receipt.Written = true
+			if err := receipt.Save(context.WithoutCancel(writeCtx), false); err != nil {
+				return errors.Errorf("record terminal file delivery: %w", err)
+			}
+			if prompt != nil {
+				return prompt(writeCtx)
+			}
+			return nil
+		}
+	}
+	outcome, err := m.messenger.DeliverWithReservation(ctx, id, message, reserve, composerBusy, afterWrite)
+	// On refusal remove the reservation before releasing its files.
+	if reserved && outcome != sessionguard.Sent {
+		if cancelErr := receipt.Cancel(context.WithoutCancel(ctx)); cancelErr != nil {
+			return "", errors.Join(err, errors.Errorf("release terminal file delivery: %w", cancelErr))
+		}
+	}
+	// A terminal has no conversation insert to commit its leases. Once
+	// the write was attempted its files must survive even a lost reply.
+	if len(held) > 0 {
+		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatAttachmentCleanupTimeout)
+		if settleErr := terminalLeases.SettleChatAttachmentHolds(settleCtx, id, held, outcome == sessionguard.Sent); settleErr != nil {
+			m.logger.Warn("could not settle terminal attachment holds", "sessionID", id, "error", settleErr)
+		}
+		cancel()
+	}
 	if err != nil {
-		return errors.Errorf("send %s: %w", id, err)
+		return "", errors.Errorf("send %s: %w", id, err)
+	}
+	if receipt != nil && outcome == sessionguard.Sent {
+		defer func() {
+			if resultErr == nil {
+				receipt.Done = true
+				if err := receipt.Save(context.WithoutCancel(ctx), false); err != nil {
+					state, resultErr = "", errors.Errorf("complete terminal file delivery: %w", err)
+				}
+			}
+		}()
 	}
 	switch outcome {
 	case sessionguard.SuppressedComposerBusy:
-		return errors.Errorf("send %s: %w", id, ErrComposerBusy)
+		return "", errors.Errorf("send %s: %w", id, ErrComposerBusy)
 	case sessionguard.SuppressedNotFound:
-		return errors.Errorf("send %s: %w", id, ErrNotFound)
+		return "", errors.Errorf("send %s: %w", id, ErrNotFound)
 	case sessionguard.SuppressedTerminated:
-		return errors.Errorf("send %s: %w", id, ErrTerminated)
+		return "", errors.Errorf("send %s: %w", id, ErrTerminated)
 	case sessionguard.SuppressedExited:
-		return errors.Errorf("send %s: %w", id, ErrAgentExited)
+		return "", errors.Errorf("send %s: %w", id, ErrAgentExited)
 	case sessionguard.SuppressedAwaitingUser:
-		return errors.Errorf("send %s: %w", id, ErrAwaitingDecision)
+		return "", errors.Errorf("send %s: %w", id, ErrAwaitingDecision)
 	case sessionguard.SuppressedStartupPending:
-		return errors.Errorf("send %s: %w", id, ErrStartupPending)
+		return "", errors.Errorf("send %s: %w", id, ErrStartupPending)
 	case sessionguard.SuppressedInputGated:
-		return errors.Errorf("send %s: %w", id, ErrOperationInProgress)
+		return "", errors.Errorf("send %s: %w", id, ErrOperationInProgress)
 	}
 	// Chat and transition queues persist interaction in their acceptance transaction.
 	// Only direct terminal sends need this separate fact; outbox replay already has it.
-	if options.SenderSessionID != "" && clientMessageID == "" {
+	if options.SenderSessionID != "" && (clientMessageID == "" || options.ClientMessageID != "") {
 		if recorder, ok := m.store.(ports.SessionInteractionRecorder); ok {
 			if err := recorder.RecordSessionInteraction(context.WithoutCancel(ctx), id, options.SenderSessionID, options.InteractionAt); err != nil {
-				return errors.Errorf("record interaction: %w", err)
+				return "", errors.Errorf("record interaction: %w", err)
 			}
 		}
 	}
@@ -7504,6 +7737,14 @@ func (m *Manager) sendWithConfirmationStop(
 	// satisfy both; every other harness opts out via EmitsBlockedActivity —
 	// see ports.BlockedActivitySignaler.
 	rec, ok, err := m.store.GetSession(ctx, id)
+	if receipt != nil {
+		if !receipt.NeedsConfirmation {
+			return ports.MessageDeliveryAccepted, nil
+		}
+		if err != nil || !ok || rec.Metadata.RuntimeLaunchID != receipt.LaunchID {
+			return "", ErrDeliveryUnconfirmed
+		}
+	}
 	if err != nil {
 		// This lookup only decides whether the harness is confirm-eligible; a
 		// failure here cannot tell, so confirmation is skipped and the already
@@ -7511,17 +7752,42 @@ func (m *Manager) sendWithConfirmationStop(
 		// still fail the send with ErrDeliveryUnconfirmed once it runs. Log so a
 		// store error is not swallowed silently.
 		m.logger.Warn("send: confirm skipped, session lookup failed", "sessionID", id, "error", err)
-		return nil
+		return ports.MessageDeliveryAccepted, nil
 	}
 	if !ok {
-		return nil
+		return ports.MessageDeliveryAccepted, nil
 	}
 	if m.harnessNudgeSafe(rec.Harness) {
-		if err := m.confirmActiveWithStop(ctx, m.messenger, id, evidence, inputBaseline, stop); err != nil {
-			return errors.Errorf("send %s: %w", id, err)
+		confirmed, err := m.confirmActiveWithStop(ctx, m.messenger, id, evidence, inputBaseline, stop)
+		if err != nil {
+			return "", errors.Errorf("send %s: %w", id, err)
+		}
+		if receipt != nil && !confirmed {
+			return "", ErrDeliveryUnconfirmed
+		}
+		// Observed activity alone cannot be attributed to this message: the
+		// session may already have been in a turn, or another send may have
+		// started one around this write. Only this delivery's own durable
+		// marker shows that this message was taken up.
+		if confirmed && !repeated && m.deliveryEvidenceRecorded(ctx, id, evidence) {
+			return ports.MessageDeliverySeenActive, nil
 		}
 	}
-	return nil
+	return ports.MessageDeliveryAccepted, nil
+}
+
+// deliveryEvidenceRecorded reports whether the session now carries an
+// acceptance marker tied to this exact message: the coordination checkpoint
+// naming this delivery's id. A user prompt's LatestUserPromptAt is shared by
+// every send, so a concurrent send's write can advance it; it is enough to
+// stop nudging, but not to say this message was taken up. A failed read
+// proves nothing.
+func (m *Manager) deliveryEvidenceRecorded(ctx context.Context, id domain.SessionID, evidence deliveryEvidence) bool {
+	if evidence.coordinationID == "" {
+		return false
+	}
+	rec, ok, err := m.store.GetSession(ctx, id)
+	return err == nil && ok && semanticMessageAccepted(rec, evidence.coordinationID)
 }
 
 func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string) (string, error) {
@@ -7650,7 +7916,7 @@ func (e deliveryEvidence) accepted(rec domain.SessionRecord) bool {
 	return false
 }
 
-func (m *Manager) confirmActiveWithStop(ctx context.Context, guard *sessionguard.Guard, id domain.SessionID, evidence deliveryEvidence, inputBaseline time.Time, stop confirmationStopCheck) error {
+func (m *Manager) confirmActiveWithStop(ctx context.Context, guard *sessionguard.Guard, id domain.SessionID, evidence deliveryEvidence, inputBaseline time.Time, stop confirmationStopCheck) (bool, error) {
 	return m.confirmActiveWithNudge(ctx, id, evidence, stop, func(nudgeCtx context.Context) (sessionguard.Outcome, error) {
 		accepted := false
 		outcome, err := guard.DeliverWithComposerCheck(nudgeCtx, id, "", func(_ context.Context, rec domain.SessionRecord) (bool, func()) {
@@ -7674,21 +7940,21 @@ func (m *Manager) confirmActiveWithStop(ctx context.Context, guard *sessionguard
 
 type confirmationStopCheck func(context.Context) (bool, error)
 
-func (m *Manager) confirmActiveWithNudge(ctx context.Context, id domain.SessionID, evidence deliveryEvidence, stop confirmationStopCheck, nudge func(context.Context) (sessionguard.Outcome, error)) error {
+func (m *Manager) confirmActiveWithNudge(ctx context.Context, id domain.SessionID, evidence deliveryEvidence, stop confirmationStopCheck, nudge func(context.Context) (sessionguard.Outcome, error)) (bool, error) {
 	for attempt := 1; ; attempt++ {
 		if m.confirmationStopRequested(ctx, id, attempt, stop) {
-			return nil
+			return false, nil
 		}
 		outcome, err := m.waitForActive(ctx, id, evidence)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if outcome == waitActive {
-			return nil
+			return true, nil
 		}
 		if outcome == waitBlocked {
 			m.logger.Info("send: session awaiting a decision; skipping Enter nudge", "sessionID", id, "attempt", attempt)
-			return nil
+			return false, nil
 		}
 		if attempt >= m.sendConfirm.maxAttempts {
 			// A submission can land between the final poll and this decision,
@@ -7699,10 +7965,10 @@ func (m *Manager) confirmActiveWithNudge(ctx context.Context, id domain.SessionI
 			// coordination delivery ID), so it cannot be satisfied by unrelated
 			// activity.
 			if rec, ok, readErr := m.store.GetSession(ctx, id); readErr == nil && ok && evidence.accepted(rec) {
-				return nil
+				return true, nil
 			}
 			m.logger.Warn("send: activity confirmation budget exhausted", "sessionID", id, "attempts", attempt)
-			return ErrDeliveryUnconfirmed
+			return false, ErrDeliveryUnconfirmed
 		}
 		// Timed out with budget remaining: the previous Enter did not land.
 		// Nudge again with an Enter-only send. Deliver re-reads state
@@ -7712,19 +7978,19 @@ func (m *Manager) confirmActiveWithNudge(ctx context.Context, id domain.SessionI
 		// per-poll check inside waitForActive cannot cover; a store failure
 		// inside the guard fails closed (no Enter on an unknown state).
 		if m.confirmationStopRequested(ctx, id, attempt, stop) {
-			return nil
+			return false, nil
 		}
 		nudgeOutcome, nudgeErr := nudge(ctx)
 		if nudgeErr != nil {
 			m.logger.Warn("send: confirm re-send failed", "sessionID", id, "attempt", attempt, "error", nudgeErr)
-			return nudgeErr
+			return false, nudgeErr
 		}
 		if nudgeOutcome != sessionguard.Sent {
 			// Not necessarily blocked: the session may also have become active,
 			// terminated, or vanished since the poll — the outcome says which.
 			// The mutation-safe switch path additionally suppresses active turns.
 			m.logger.Info("send: session unavailable before nudge; skipping Enter nudge", "sessionID", id, "attempt", attempt, "outcome", nudgeOutcome.String())
-			return nil
+			return false, nil
 		}
 	}
 }
@@ -8087,8 +8353,11 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		AutomationRunID:     cfg.AutomationRunID,
 		OwnerID:             cfg.AutomationOwnerID,
 		OwnerName:           cfg.AutomationOwnerName,
+		CloudOrigin:         cfg.CloudOrigin,
+		BrowserTemporary:    cfg.BrowserTemporary,
 		ClientRequestID:     cfg.ClientRequestID,
 		ClientRequestHash:   cfg.ClientRequestHash,
+		FileIn:              cfg.FileIn,
 		Kind:                cfg.Kind,
 		CreatedAt:           now,
 		UpdatedAt:           now,
@@ -8317,20 +8586,7 @@ func (m *Manager) cleanupAttachments(ctx context.Context, id domain.SessionID) {
 // appendAttachmentReferences appends a block listing the attached file paths so
 // the agent knows to read them. Placed after the human's brief.
 func appendAttachmentReferences(prompt string, refs []string) string {
-	if len(refs) == 0 {
-		return prompt
-	}
-	var b strings.Builder
-	b.WriteString(prompt)
-	if strings.TrimSpace(prompt) != "" {
-		b.WriteString("\n\n")
-	}
-	b.WriteString("Attached files (read these files in the workspace for context):")
-	for _, ref := range refs {
-		b.WriteString("\n- ")
-		b.WriteString(ref)
-	}
-	return b.String()
+	return attachmentstore.AppendReferences(prompt, refs)
 }
 
 // buildSpawnTexts returns the user-facing prompt and the system prompt to
@@ -8439,6 +8695,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 			return "", err
 		}
 		cfg.ProjectRules = rules
+		if rec.CloudOrigin != nil && rec.CloudOrigin.Walled {
+			return walledSystemPrompt(rules, userTimeZone(ctx, m.dataDir)), nil
+		}
 	default:
 		return "", nil
 	}
@@ -8525,15 +8784,15 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	pointer := "## Using the ao CLI\n\n" +
 		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. When using `ao`, read only the relevant guide; `SKILL.md` there lists them. To report Orchestrator bugs, read `" + bugTriageFile + "`.\n\n" +
 		m.browserSection()
-	// Device tools are described only while devices are on (the desktop's
-	// Developer mode) and the user turned device support on: describing tools
-	// that refuse every call would steer the agent away from the simctl/adb it
-	// still has.
+	// Device tools are described only once the user turned device support on:
+	// describing tools that refuse every call would steer the agent away from
+	// the simctl/adb it still has.
 	if m.devicesAreOffered() {
 		pointer += "\n\n## AO Device panel\n\n" +
 			"For mobile app work, read `commands/device.md` and use `ao device open` to get an iOS Simulator or Android Emulator for this session; the user watches and taps it in the Device tab. " +
 			"Build with the project's own tools, then drive the device with the agent-device command `ao device open` prints; it is already bound to this session's device, so run it with a subcommand and nothing else. " +
-			"Do not boot simulators or emulators directly with `xcrun simctl boot` or `emulator`: a device opened outside `ao device` is invisible to the user and may belong to another session."
+			"Do not boot simulators or emulators directly with `xcrun simctl boot` or `emulator`: a device opened outside `ao device` is invisible to the user and may belong to another session. " +
+			"Do not create them either: `ao device open --own`, or `--model \"iPhone 17 Pro\"`, makes one for this session and Orchestrator deletes it after the session ends."
 	}
 	if !chat {
 		return pointer
@@ -8783,7 +9042,8 @@ const artifactOutputPrompt = "## Artifact Output\n\n" +
 const routineWorkerPrompt = "## Routine Run\n\n" +
 	"You run one scheduled routine for this project's orchestrator. Nobody watches this session: the user does not see it, and it is removed about an hour after your result is delivered. " +
 	"Your workspace is a fresh checkout of the project's repositories on a throwaway branch. " +
-	"Do the routine's task, then run `ao report --done --note \"<result>\"` once. The note is your whole result: the user reads it as you wrote it, so put everything in it, up to 4000 characters, with what needs attention first. " +
+	"If this routine owns a PR/MR, its task requires CI to pass on the latest push before reporting done, because that report starts session cleanup. " +
+	"Do the routine's task, then run `ao report --done --note \"<result>\"` once. The note is your whole result, so include everything the task asks for, within 4000 characters, and leave out how you checked. The user reads it as you wrote it. " + orchestratorv2.ReplyRule + " " +
 	"Write a file or open a PR only when the routine's task asks for one. Then register the file with `ao artifact add <path>` and add `--artifact <path>`, or add `--pr-created <url>`, to the same report. " +
 	"The orchestrator can read this conversation for more detail until the session is removed. " +
 	"Do not push, open a PR/MR, or change anything outside this checkout unless the routine's task says to. " +
@@ -9211,7 +9471,8 @@ func HookPATH(executable func() (string, error), getenv func(string) string, pro
 // .worktreeinclude names, then run any post-create commands. Symlinks go first
 // so the explicit project setting wins over the repository's file. Any step
 // failing aborts the spawn so a half-provisioned workspace never launches an
-// agent.
+// agent. A walled session gets neither links nor copies, because it could push
+// a file such as .env.
 func (m *Manager) provisionWorkspace(ctx context.Context, project domain.ProjectRecord, sessionID domain.SessionID, workspacePath string) error {
 	return m.provisionWorkspaceWith(ctx, project, sessionID, workspacePath, attributionFromSettings, "")
 }
@@ -9242,10 +9503,13 @@ func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.Pro
 	} else if _, statErr := os.Lstat(filepath.Join(project.Path, ".worktreeinclude")); !errors.Is(statErr, fs.ErrNotExist) {
 		filesnapshot.InvalidatePreparedClean(workspacePath)
 	}
-	if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
-		return err
+	walled := box.Root(workspacePath) != ""
+	if !walled {
+		if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
+			return err
+		}
 	}
-	if project.Kind.WithDefault() != domain.ProjectKindScratch {
+	if !walled && project.Kind.WithDefault() != domain.ProjectKindScratch {
 		if err := copyWorktreeInclude(ctx, project, workspacePath, m.workspace); err != nil {
 			return err
 		}
@@ -9662,7 +9926,97 @@ func (m *Manager) deliverAfterStartPrompt(ctx context.Context, agent ports.Agent
 	if prompt == "" {
 		return nil
 	}
-	return m.deliverStartedInput(ctx, id, prompt)
+	confirmer, confirms := agent.(ports.AgentAfterStartSubmitConfirmer)
+	if confirms && confirmer.PrimesAfterStartSubmit() {
+		readScreen, ok := currentStyledScreen(m.runtime)
+		if !ok {
+			return errors.New("first-turn priming requires current styled terminal output")
+		}
+		empty, ok := agent.(ports.EmptyComposerDetector)
+		if !ok {
+			return errors.New("first-turn priming requires native empty-composer detection")
+		}
+		output, err := readScreen(ctx, handle, 100)
+		if err != nil {
+			return errors.Errorf("read first-turn priming output: %w", err)
+		}
+		if !empty.ComposerIsEmpty(output) {
+			return errors.New("first-turn priming requires a confirmed empty native composer")
+		}
+		if err := m.deliverStartedInput(ctx, id, ""); err != nil {
+			return errors.Errorf("prime first-turn input: %w", err)
+		}
+	}
+	if err := m.deliverStartedInput(ctx, id, prompt); err != nil {
+		return errors.Errorf("type first-turn input: %w", err)
+	}
+	if !confirms {
+		return nil
+	}
+	return m.confirmAfterStartSubmit(ctx, confirmer, cfg, handle, id, prompt)
+}
+
+const afterStartSubmitMaxRetries = 3
+
+// Timings for confirmAfterStartSubmit; variables so tests can shorten them.
+var (
+	afterStartSubmitTimeout = 30 * time.Second
+	afterStartSubmitPoll    = 250 * time.Millisecond
+	afterStartDraftSettle   = 1500 * time.Millisecond
+)
+
+// confirmAfterStartSubmit requires native acceptance of the exact first turn.
+func (m *Manager) confirmAfterStartSubmit(ctx context.Context, confirmer ports.AgentAfterStartSubmitConfirmer, cfg ports.LaunchConfig, handle ports.RuntimeHandle, id domain.SessionID, prompt string) error {
+	readScreen, ok := currentStyledScreen(m.runtime)
+	if !ok {
+		return errors.New("first-turn submission requires current styled terminal output")
+	}
+	deadline := time.NewTimer(afterStartSubmitTimeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(afterStartSubmitPoll)
+	defer ticker.Stop()
+	var draftSince time.Time
+	retries := 0
+	var last ports.AfterStartSubmitState
+	for {
+		output, err := readScreen(ctx, handle, 100)
+		if err != nil {
+			return errors.Errorf("read first-turn submission output: %w", err)
+		}
+		last, err = confirmer.AfterStartSubmitState(ctx, cfg, output, prompt)
+		if err != nil {
+			return errors.Errorf("confirm first-turn native acceptance: %w", err)
+		}
+		switch last {
+		case ports.AfterStartSubmitted:
+			return nil
+		case ports.AfterStartDraftPending:
+			if draftSince.IsZero() {
+				draftSince = time.Now()
+			} else if time.Since(draftSince) >= afterStartDraftSettle {
+				if retries == afterStartSubmitMaxRetries {
+					return errors.Errorf("first turn stayed unsent in the native composer after %d Enter retries", retries)
+				}
+				if err := m.deliverStartedInput(ctx, id, ""); err != nil {
+					return err
+				}
+				retries++
+				draftSince = time.Time{}
+			}
+		default:
+			draftSince = time.Time{}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			if last == ports.AfterStartDraftPending {
+				return errors.New("first turn stayed unsent in the native composer")
+			}
+			return errors.New("first-turn native acceptance could not be confirmed")
+		case <-ticker.C:
+		}
+	}
 }
 
 func (m *Manager) waitForAfterStartCommand(ctx context.Context, selector ports.AgentAfterStartCommand, cfg ports.LaunchConfig, handle ports.RuntimeHandle) error {
@@ -10034,6 +10388,7 @@ func freshLaunchArgv(ctx context.Context, agent ports.Agent, id domain.SessionID
 	// meta.Prompt in argv; after-start agents receive it via the messenger once
 	// the runtime is live.
 	launchCfg := ports.LaunchConfig{
+		Env:              env,
 		DataDir:          dataDir,
 		SessionID:        string(id),
 		WorkspacePath:    workspacePath,
@@ -10044,7 +10399,6 @@ func freshLaunchArgv(ctx context.Context, agent ports.Agent, id domain.SessionID
 		Config:           agentConfig,
 		Permissions:      agentConfig.Permissions,
 		NativeSessionID:  nativeSessionID,
-		Env:              env,
 	}
 	delivery, err := agent.GetPromptDeliveryStrategy(ctx, launchCfg)
 	if err != nil {
@@ -10126,20 +10480,9 @@ func AugmentRuntimePATHForLaunchBinary(ctx context.Context, env map[string]strin
 	agentlaunch.AugmentRuntimePATHForLaunchBinary(ctx, env, argv, lookPath, pinnedDir)
 }
 
-func (m *Manager) validateRuntimePrerequisites() error {
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		return nil
-	}
-	if resolution, err := tmuxbin.ResolveWith(os.Getenv("AO_TMUX_BINARY"), m.executable, m.lookPath); err != nil || resolution.Path == "" {
-		return errors.Errorf("%w: tmux required on macOS but Orchestrator's configured, bundled, or system tmux was not found", ports.ErrRuntimePrerequisite)
-	}
-	return nil
-}
-
 func runsSupervised(agent ports.Agent) bool {
 	// Refresh-capable providers need the exact-generation supervisor's
 	// foreground-process proof for command protection and startup checks.
-	// An exit races into the non-interpreting tmux sink rather than a shell.
 	if refresher, ok := agent.(ports.AgentTerminalVersionRefresher); ok && refresher.SupportsTerminalVersionRefresh() {
 		return true
 	}
@@ -10176,7 +10519,6 @@ func (m *Manager) wrapAgentProcessWithLaunchID(agent ports.Agent, id domain.Sess
 	if !force && !runsSupervised(agent) {
 		return argv, nil
 	}
-	env[EnvSupervisedProcess] = "1"
 	executable, err := m.executable()
 	if err != nil {
 		return nil, errors.Errorf("resolve ao executable: %w", err)
@@ -10227,6 +10569,19 @@ func firstNonEmptyString(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// freebuffCatalogConfirmsEffort reports whether a readable, current catalog lists the selected model (or its default) with a known effort list.
+func freebuffCatalogConfirmsEffort(catalog ports.AgentModelCatalog, err error, modelID, effort string) bool {
+	if err != nil || catalog.Stale || effort == "" {
+		return false
+	}
+	for _, item := range catalog.Models {
+		if (modelID == "" && item.IsDefault) || (modelID != "" && item.ID == modelID) {
+			return true
+		}
+	}
+	return false
 }
 
 // savedCatalogCovers reports whether a saved model catalog can answer a launch's

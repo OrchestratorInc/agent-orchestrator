@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -78,6 +79,11 @@ func (s *fakeStore) ListAllSessions(ctx context.Context) ([]domain.SessionRecord
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]domain.SessionRecord(nil), s.sessions...), nil
+}
+
+func (s *fakeStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	records, err := s.ListAllSessions(ctx)
+	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool { return rec.IsTerminated }), err
 }
 
 func (s *fakeStore) GetProject(_ context.Context, id string) (domain.ProjectRecord, bool, error) {
@@ -1981,8 +1987,55 @@ func TestPoll_StoresDetailsReadForAnOtherwiseUnchangedPR(t *testing.T) {
 	if len(w.checks) != 0 || w.reviewMode != ports.ReviewWritePreserve {
 		t.Fatalf("details write touched checks/reviews: checks=%d mode=%v", len(w.checks), w.reviewMode)
 	}
-	if len(lc.observed) != 0 {
-		t.Fatalf("lifecycle notified %d times for a details-only write", len(lc.observed))
+	// Details read late can carry a conversation comment, so the lifecycle
+	// sees them once; its nudges dedupe anything it already sent.
+	if len(lc.observed) != 1 {
+		t.Fatalf("lifecycle notified %d times for a details-only write, want once", len(lc.observed))
+	}
+	// The lifecycle learns the account the agent posts as.
+	if lc.observed[0].Viewer != "alice" {
+		t.Fatalf("observation viewer = %q, want the SCM identity alice", lc.observed[0].Viewer)
+	}
+}
+
+// A relay of late details that fails stays pending, so a later poll that
+// carries no details still runs the lifecycle until it succeeds.
+func TestPoll_RetriesAFailedRelayOfLateDetails(t *testing.T) {
+	obsValue := testObs(1)
+	obsValue.PR.UpdatedAtProvider = time.Unix(50, 0).UTC()
+	store, provider, _ := detailsPollFixture(obsValue)
+	read := obsValue
+	read.PR.Details = &domain.PullRequestDetails{Description: "body"}
+	provider.observations[prKey(testRepo, 1)] = read
+	lc := &fakeLifecycle{err: errors.New("send failed")}
+	obs := newTestObserver(store, provider, lc, time.Unix(100, 0).UTC())
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !obs.hasPendingLifecycle(store.writes[0].pr) {
+		t.Fatal("a failed relay of late details was not kept pending")
+	}
+	if got, ok := obs.Cache.RepoPRListETag[prKey(testRepo, 0)]; ok {
+		t.Fatalf("repo ETag advanced to %q with the relay still owed", got)
+	}
+	// The details are stored now, so the next read carries none.
+	provider.observations[prKey(testRepo, 1)] = obsValue
+	lc.err = nil
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.observed) != 1 {
+		t.Fatalf("lifecycle ran %d times after the failure cleared, want once", len(lc.observed))
+	}
+	if obs.hasPendingLifecycle(store.writes[0].pr) {
+		t.Fatal("relay still pending after it succeeded")
+	}
+	// Nothing pending: an unchanged poll leaves the lifecycle alone.
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lc.observed) != 1 {
+		t.Fatalf("lifecycle ran %d times on an unchanged poll, want once", len(lc.observed))
 	}
 }
 

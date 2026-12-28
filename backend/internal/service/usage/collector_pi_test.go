@@ -19,6 +19,11 @@ func (s *countingPiSessionStore) ListAllSessions(ctx context.Context) ([]domain.
 	return s.collectorStore.ListAllSessions(ctx)
 }
 
+func (s *countingPiSessionStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	s.listCalls++
+	return s.collectorStore.ListLiveSessions(ctx)
+}
+
 func TestDefaultSourceRootsIncludesPiSessions(t *testing.T) {
 	home := t.TempDir()
 	dataDir := filepath.Join(home, "ao-data")
