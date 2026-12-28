@@ -3,7 +3,6 @@ package session
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -29,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/gitreview"
 )
 
 const (
@@ -2610,24 +2610,7 @@ func workspaceFileDiff(ctx context.Context, root, base, rel string, status Works
 }
 
 func syntheticAddedFileDiff(rel, content string) string {
-	lines := strings.SplitAfter(content, "\n")
-	if len(lines) == 1 && lines[0] == "" {
-		lines = nil
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "diff --git a/%s b/%s\n", rel, rel)
-	b.WriteString("new file mode 100644\n")
-	b.WriteString("--- /dev/null\n")
-	fmt.Fprintf(&b, "+++ b/%s\n", rel)
-	fmt.Fprintf(&b, "@@ -0,0 +1,%d @@\n", len(lines))
-	for _, line := range lines {
-		b.WriteByte('+')
-		b.WriteString(line)
-		if !strings.HasSuffix(line, "\n") {
-			b.WriteByte('\n')
-		}
-	}
-	return b.String()
+	return gitreview.AddedFileDiff(rel, content)
 }
 
 func confinedWorkspaceFile(root, rel string) (string, os.FileInfo, error) {

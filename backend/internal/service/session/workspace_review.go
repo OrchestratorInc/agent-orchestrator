@@ -17,6 +17,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/gitreview"
 )
 
 const (
@@ -616,75 +618,46 @@ func readWorktreeRevision(ctx context.Context, root, rel string) ([]byte, int64,
 }
 
 func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, bool, bool, error) {
-	absent := func(err error) ([]byte, int64, bool, bool, error) {
-		if retryableGitRead(err) {
-			return nil, 0, false, false, err
-		}
-		return nil, 0, false, false, nil
+	commandFailed := false
+	execute := func(ctx context.Context, command gitreview.Command) error {
+		err := executeWorkspaceGit(ctx, root, command)
+		commandFailed = err != nil
+		return err
 	}
-	entry, found, err := readGitEntry(ctx, root, spec)
-	if err != nil || !found {
-		return absent(err)
-	}
-	if entry.kind == "commit" {
-		data := []byte("Subproject commit " + entry.object + "\n")
-		return data, int64(len(data)), true, false, nil
-	}
-	if entry.kind != "blob" {
-		return absent(nil)
-	}
-	if entry.size == "" {
-		if entry.size, err = gitWorkspaceOutput(ctx, root, "cat-file", "-s", entry.object); err != nil {
-			return absent(err)
-		}
-	}
-	size, err := strconv.ParseInt(strings.TrimSpace(entry.size), 10, 64)
+	result, err := gitreview.ReadRevision(ctx, execute, spec, gitreview.RevisionOptions{Limit: maxWorkspaceRevisionBytes})
 	if err != nil {
-		return nil, 0, false, false, errors.Errorf("parse workspace revision size: %w", err)
+		if commandFailed && !retryableGitRead(err) {
+			return nil, 0, false, false, nil
+		}
+		return nil, 0, false, false, errors.WithStack(err)
 	}
-	if size > maxWorkspaceRevisionBytes {
-		return nil, size, true, true, nil
-	}
-	out, err := gitWorkspaceOutput(ctx, root, "cat-file", "blob", entry.object)
-	if err != nil {
-		return absent(err)
-	}
-	return []byte(out), size, true, false, nil
+	return result.Data, result.Size, result.Exists, result.Truncated, nil
 }
 
-// gitEntry is a tree or index entry; the index does not record a size.
 type gitEntry struct{ kind, object, size string }
 
-// readGitEntry finds the entry at exactly spec's path, never one below it.
 func readGitEntry(ctx context.Context, root, spec string) (gitEntry, bool, error) {
-	rev, path, _ := strings.Cut(spec, ":")
-	if path == "" {
-		return gitEntry{}, false, nil
-	}
-	args := []string{"--literal-pathspecs", "ls-tree", "-l", "-z", "--full-tree", rev, "--", path}
-	if rev == "" {
-		args = []string{"--literal-pathspecs", "ls-files", "-s", "-z", "--full-name", "--", path}
-	}
-	out, err := gitWorkspaceOutput(ctx, root, args...)
-	if err != nil {
-		return gitEntry{}, false, err
-	}
-	meta, name, _ := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
-	fields := strings.Fields(meta)
-	switch {
-	case name != path:
-		return gitEntry{}, false, nil
-	case rev != "" && len(fields) == 4:
-		return gitEntry{kind: fields[1], object: fields[2], size: fields[3]}, true, nil
-	case rev == "" && len(fields) == 3 && fields[2] == "0":
-		kind := "blob"
-		if fields[0] == "160000" {
-			kind = "commit"
+	entry, found, err := gitreview.ReadEntry(ctx, func(ctx context.Context, command gitreview.Command) error {
+		return executeWorkspaceGit(ctx, root, command)
+	}, spec)
+	return gitEntry{kind: entry.Kind, object: entry.Object, size: entry.Size}, found, err
+}
+
+func executeWorkspaceGit(ctx context.Context, root string, request gitreview.Command) error {
+	cmd := workspaceGitCommand(ctx, root, request.Args...)
+	cmd.Env = append(cmd.Env, request.Env...)
+	cmd.Stdin = request.Stdin
+	cmd.Stdout = request.Stdout
+	stderr := &cappedWorkspaceOutput{limit: 64 * 1024}
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		if workspaceRepoUnavailable(root) {
+			return errors.Errorf("workspace git command: %w", ports.ErrWorkspaceRepoUnavailable)
 		}
-		return gitEntry{kind: kind, object: fields[1]}, true, nil
-	default:
-		return gitEntry{}, false, nil
+		return classifyWorkspaceGitError(ctx, root, strings.Join(request.Args, "\x00"), err, strings.TrimSpace(stderr.buffer.String()))
 	}
+	noteWorkspaceGitReadOK(root, strings.Join(request.Args, "\x00"))
+	return nil
 }
 
 // worktreeGitlinkRevision is the pointer git diff prints for a submodule's working tree.
