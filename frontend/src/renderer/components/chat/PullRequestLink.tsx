@@ -122,7 +122,7 @@ export function TurnPullRequestContent({ pullRequest }: { pullRequest: TurnPullR
 					{data && (data.additions > 0 || data.deletions > 0) ? (
 						<span className="shrink-0 font-mono">
 							<span className="text-success">+{data.additions}</span>{" "}
-							<span className="text-destructive">&minus;{data.deletions}</span>
+							<span className="text-destructive">−{data.deletions}</span>
 						</span>
 					) : null}
 				</span>

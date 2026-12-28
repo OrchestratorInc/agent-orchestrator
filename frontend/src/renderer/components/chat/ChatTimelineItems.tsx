@@ -6096,9 +6096,9 @@ function TurnPullRequests({ pullRequests }: { pullRequests: readonly TurnPullReq
 	const { t } = useTranslation();
 	const label = t("chat.turnPullRequests", { count: pullRequests.length });
 	return (
-		<section aria-label={label} className="flex min-w-0 flex-col gap-2">
+		<section aria-label={label} className="@container flex min-w-0 flex-col gap-2">
 			<span className="text-xs text-muted-foreground">{label}</span>
-			<ul className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-2.5">
+			<ul className="grid gap-2.5 @lg:grid-cols-2 @2xl:grid-cols-3">
 				{pullRequests.map((pullRequest) => (
 					<li key={pullRequest.url} className="min-w-0">
 						<PullRequestCardLink
