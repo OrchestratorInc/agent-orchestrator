@@ -16942,7 +16942,7 @@ components:
           description: >-
             The event a watch waits for: a worker report state, a user event
             (user_replied, question_answered, user_returned) or a PR event
-            (addressed, review_requested, new_commits, ci_finished, closed).
+            (addressed, review_requested, new_commits, ci_finished, closed, needs_user).
             For a timer on the user, the event that makes it not fire.
         pr:
           type: string

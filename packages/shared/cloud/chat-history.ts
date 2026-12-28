@@ -21,7 +21,7 @@ export type CloudChatEventsPage = {
 /** Keep only events newer than what is already held; the cursor never moves backwards. */
 export function appendCloudEvents(existing: readonly CloudClientEvent[], incoming: readonly CloudClientEvent[]): CloudClientEvent[] {
 	const last = existing.at(-1)?.sequence ?? 0;
-	const fresh = incoming.filter((event) => event.sequence > last).sort((a, b) => a.sequence - b.sequence);
+	const fresh = incoming.filter((event) => event.sequence > last);
 	return fresh.length ? [...existing, ...fresh] : (existing as CloudClientEvent[]);
 }
 
@@ -169,7 +169,7 @@ export async function readOlderCloudChatEvents(
 /** An older page in front of the list as it is now: only what is below its first event. */
 export function prependOlderCloudEvents(held: CloudClientEvent[], older: readonly CloudClientEvent[]): CloudClientEvent[] {
 	const first = held[0]?.sequence ?? Infinity;
-	const front = older.filter((event) => event.sequence < first).sort((a, b) => a.sequence - b.sequence);
+	const front = older.filter((event) => event.sequence < first);
 	return front.length ? [...front, ...held] : held;
 }
 

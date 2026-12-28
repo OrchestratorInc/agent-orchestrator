@@ -3,7 +3,7 @@ import type { CloudCpClient, CloudCpClientEvent } from "./cloud-cp";
 
 import {
 	CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, readCloudChatEvents,
-	readOlderCloudChatEvents, mergeCloudEvents, prependOlderCloudEvents,
+	readOlderCloudChatEvents, mergeCloudEvents, prependOlderCloudEvents, appendCloudEvents,
 	streamedCloudChatEvents as filterStreamedCloudEvents, type CloudChatOlderRead,
 	type CloudChatHistory as SharedCloudChatHistory,
 } from "../../../../packages/shared/cloud/chat-history";
@@ -108,12 +108,6 @@ export function cloudChatHistoryPartial(queryClient: QueryClient, orgId: string,
 	return Boolean(queryClient.getQueryData<CloudChatHistory>(cloudChatHistoryKey(orgId, sessionId))?.hasOlder);
 }
 
-/** Events after the list's newest, in order; a page that reaches back into the list adds only what it lacks. */
-function appendNewer(events: CloudCpClientEvent[], incoming: readonly CloudCpClientEvent[]): CloudCpClientEvent[] {
-	const newest = events.at(-1)?.sequence ?? 0;
-	const newer = incoming.filter((event) => event.sequence > newest);
-	return newer.length ? [...events, ...newer] : events;
-}
 
 /**
  * Reads a chat's events and records what the list holds: the chat's query
@@ -135,7 +129,7 @@ export async function loadCloudChatHistory(queryClient: QueryClient, client: Cha
 		// The whole history: no older pages, and none in flight may land.
 		queryClient.setQueryData<CloudChatHistory>(historyKey, { hasOlder: false, nextBefore: 0, recentPending: false, loadingOlder: false, generation: previous.generation + 1 });
 	}
-	return appendNewer(read.events, current);
+	return appendCloudEvents(read.events, current);
 }
 
 /**
