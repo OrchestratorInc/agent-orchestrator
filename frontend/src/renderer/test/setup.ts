@@ -247,6 +247,7 @@ if (typeof window !== "undefined") {
 		},
 		app: {
 			getVersion: async () => "0.0.0-test",
+			flushStorage: () => undefined,
 			chooseDirectory: async () => null,
 			chooseDirectories: async () => [],
 			chooseZipFile: async () => null,
@@ -366,6 +367,7 @@ if (typeof window !== "undefined") {
 		cloudMove: {
 			uploadArtifacts: async () => ({ left: [] }),
 			downloadArtifacts: async () => ({ files: [], left: [] }),
+			cancelArtifacts: () => undefined,
 			onArtifactsProgress: () => () => undefined,
 		},
 		cloudArtifact: {

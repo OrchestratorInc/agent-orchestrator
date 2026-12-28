@@ -4637,6 +4637,7 @@ onDaemonReady = () => {
 };
 if (daemonStatus.state === "ready") onDaemonReady();
 
+ipcMain.on("app:flushStorage", (event) => event.sender.session.flushStorageData());
 ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: string; defaultPath?: string }) => {
 	const title = typeof input === "string"
 		? input

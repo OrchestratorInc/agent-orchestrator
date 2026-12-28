@@ -2184,7 +2184,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 
 	if cfg.BeforeStart != nil {
-		cfg.BeforeStart(ctx, rec)
+		if err := cfg.BeforeStart(ctx, rec); err != nil {
+			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, err)
+		}
 	}
 
 	// Everything above is shared: project, harness, prompts, seed row, worktree,
@@ -3995,6 +3998,18 @@ func (m *Manager) rollbackSpawn(ctx context.Context, id domain.SessionID) (delet
 // RollbackSpawn is the public surface of rollbackSpawn for service-layer callers.
 func (m *Manager) RollbackSpawn(ctx context.Context, id domain.SessionID) (deleted, killed bool, err error) {
 	return m.rollbackSpawn(ctx, id)
+}
+
+// StopUnrecordedAgent stops the agent of a spawn that a stopped daemon left
+// before the session's row named it, and fails unless it is gone. Both kinds of
+// host are found by the session's id, which they are recorded under on disk.
+func (m *Manager) StopUnrecordedAgent(ctx context.Context, id domain.SessionID) error {
+	if m.chat != nil {
+		if err := m.stopReceivedChat(ctx, id); err != nil {
+			return err
+		}
+	}
+	return m.destroySessionRuntime(ctx, ports.RuntimeHandle{ID: string(id)})
 }
 
 // expectedWorkspaceRefusal reports a teardown refusal AO already has a name

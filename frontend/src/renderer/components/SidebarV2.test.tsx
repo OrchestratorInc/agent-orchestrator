@@ -32,7 +32,7 @@ import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { useSessionReadStore } from "../stores/session-read-store";
 import type { BotMessagePreview } from "../lib/bot-message-preview";
 import { useUiStore } from "../stores/ui-store";
-import { buildSidebarSessionOrder } from "../lib/sidebar-order";
+import { buildSidebarSessionOrder, pinnedFolderId } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
@@ -592,17 +592,18 @@ describe("Sessions and orchestrators", () => {
 		expect(within(section).getByRole("button", { name: /Workers · Nova/ })).toBeInTheDocument();
 	});
 
-	it("files sessions in a project's folders without losing any from the keyboard order or on delete", async () => {
+	it("files sessions in a project's folders, pinned ones once under Pinned, without losing any from the keyboard order or on delete", async () => {
 		const user = userEvent.setup();
 		const at = (id: string, day: number, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ ...session, id, title: id, lastInteractionAt: `2026-06-0${day}T00:00:00Z`, ...extra });
 		const workspaces = [{ ...botProject("Nova"), sessions: [at("owner", 1, { kind: "orchestrator" }), at("fix", 5, { status: "needs_input" }), at("form", 4), at("pin", 3, { isPinned: true })] }, adhoc];
 		useSidebarViewStore.setState({
 			orchestratorProjectIds: null,
 			expandedBots: new Map([["proj-1", true]]),
+			collapsedFolders: new Set(),
 		});
 		postMock.mockResolvedValue({});
 		deleteMock.mockResolvedValue({});
-		renderSidebar({ workspaces, seed: (client) => client.setQueryData(["session-folders", "local"], { "proj-1": [{ id: "bugs", name: "Bugs", sessionKeys: ["archived-long-ago", "fix"] }] }) });
+		renderSidebar({ workspaces, seed: (client) => client.setQueryData(["session-folders", "local"], { "proj-1": [{ id: "bugs", name: "Bugs", sessionKeys: ["archived-long-ago", "fix", "pin"] }] }) });
 		const order = (includeCollapsed = false) => buildSidebarSessionOrder({ workspaces, includeCollapsed, sessionOrders: useSidebarOrderStore.getState().sessionOrders }).map((entry) => entry.sessionId);
 		expect(order()).toEqual(["pin", "fix", "form", "adhoc-1"]);
 
@@ -619,11 +620,25 @@ describe("Sessions and orchestrators", () => {
 		act(() => dragEnds.get("sidebar-folders:proj-1")?.({ active: { id: "form" }, over: null }));
 		expect(order(true)).toEqual(["pin", "fix", "form", "adhoc-1"]);
 
+		const pinnedFolder = () => document.querySelector<HTMLElement>('[data-sidebar-folder="pinned"]')!;
+		expect(within(pinnedFolder()).getByRole("button", { name: "Open pin" })).toBeInTheDocument();
+		expect(screen.getAllByRole("button", { name: "Open pin" })).toHaveLength(1);
+		expect(screen.queryByRole("button", { name: "Actions for Pinned" })).toBeNull();
+		await user.click(within(pinnedFolder()).getByRole("button", { name: "Pinned" }));
+		expect(order()).toEqual(["adhoc-1"]);
+		await user.click(within(pinnedFolder()).getByRole("button", { name: /^Pinned, 1/ }));
+		expect(order()).toEqual(["pin", "adhoc-1"]);
+
+		act(() => dragEnds.get("sidebar-folders:proj-1")?.({ active: { id: "form" }, over: { id: pinnedFolderId("proj-1") } }));
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/pin", { params: { path: { sessionId: "form" } } }));
+		act(() => dragEnds.get("sidebar-folders:proj-1")?.({ active: { id: "pin" }, over: { id: "bugs" } }));
+		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/pin", { params: { path: { sessionId: "pin" } } }));
+
 		await user.click(screen.getByRole("button", { name: "Actions for Bugs" }));
 		await user.click(await screen.findByRole("menuitem", { name: "Delete folder" }));
 		await waitFor(() => expect(order()).toEqual(["pin", "fix", "form", "adhoc-1"]));
 		expect(deleteMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/{folderId}", { params: { path: { id: "proj-1", folderId: "bugs" } } });
-		expect(postMock).toHaveBeenCalledOnce();
+		expect(postMock).toHaveBeenCalledTimes(2);
 	});
 
 	it("files standalone sessions in this computer's standalone folders", async () => {

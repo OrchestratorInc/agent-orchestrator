@@ -7,13 +7,14 @@ import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
+import { useMoveCancel, type EndedMove } from "./useMoveCancel";
 import { useMoveProgress } from "./useMoveProgress";
 import { useProviderConnections } from "./useProviderConnections";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { apiErrorCode, apiErrorDetails } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
-import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
+import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore, wasCancelled, withdrawCancelReport } from "../lib/move-finish";
 import { agentLabel } from "../lib/agent-options";
 import { gitRefusalText, ofRepository } from "../lib/cloud-move-state";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
@@ -24,7 +25,7 @@ import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { artifactUploader } from "../lib/move-artifacts";
 import { canManageBilling } from "../lib/cloud-offering";
 import { canonicalGitHubUrl, CLOUD_WORKSPACE_LAYOUT, gitHubFullName, MAX_WORKSPACE_REPOSITORIES, repoDirName, workspaceRepositoriesProblem } from "../lib/cloud-project-repos";
-import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, matchCloudWorkspace, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
+import { CLOUD_ARTIFACTS_FEATURE, CLOUD_BRANCH_FEATURE, CLOUD_MOVE_CANCEL_FEATURE, CLOUD_REPOSITORIES_FEATURE, cloudHarness, matchCloudWorkspace, MoveError, moveSession, stepsReaching, type MoveDeps, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget } from "../lib/move-session";
 import { repoKey } from "../lib/repo-key";
 import { additionalReposProblemMessage } from "../components/CloudAdditionalReposEditor";
 import type { WorkspaceSession } from "../types/workspace";
@@ -94,17 +95,21 @@ export function useSessionMove(session: WorkspaceSession) {
 	const [error, setError] = useState<MoveError | Error>();
 	const [artifactsProgress, setArtifactsProgress] = useState<{ doneBytes: number; totalBytes: number }>();
 	const moving = step !== undefined && !result && !error;
+	const cancelling = useMoveCancel();
+	/** What a cancel says of the move: its last step, that a turn was running, and the Cloud project it made. */
+	const facts = useRef<{ step?: MoveStep; turn?: boolean; project?: string }>({}).current;
 	// A move whose Cloud create was sent and not settled is kept past this
 	// dialog, and past a quit, so reopening it finishes that move under the same
 	// id instead of starting a second Cloud session. A move for another
 	// organization or account is left alone.
 	const attemptKey = unsettledMoveKey(session.hostId, session.id);
 	const storedAttempt = useRef(useUnsettledMoveStore.getState().moves[attemptKey]).current;
+	const cancelPending = useUnfinishedMoveStore((state) => state.moves.some((move) => move.kind === "cancel" && unsettledMoveKey(move.host, move.sessionId) === attemptKey));
 	// The saved move counts only once the organization and account are known
 	// and both are its own: while they load, they say nothing.
 	const identityKnown = Boolean(org && userId);
 	const saved =
-		storedAttempt && identityKnown && storedAttempt.orgId === org?.id && (!storedAttempt.accountId || storedAttempt.accountId === userId)
+		storedAttempt && !wasCancelled(storedAttempt.moveId) && identityKnown && storedAttempt.orgId === org?.id && (!storedAttempt.accountId || storedAttempt.accountId === userId)
 			? storedAttempt
 			: undefined;
 	// One move per dialog: Try again reuses its id and Cloud request, so a
@@ -112,7 +117,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	// A move whose export pushed the session and did not finish keeps its id
 	// on this computer too. Seeded once, when the organization and account are
 	// known, so a saved move of another one is never taken up; nothing moves
-	// before then (target waits for it).
+	// before then (target waits for it). A cancelled move's id is never used again.
 	const seed = useRef<{
 		moveId: string;
 		cloudRequest: NonNullable<MoveDeps["cloudRequest"]>;
@@ -121,19 +126,20 @@ export function useSessionMove(session: WorkspaceSession) {
 		// its request names.
 		createdProject: { current: string | undefined };
 	}>(undefined);
-	if (!seed.current && identityKnown) {
+	if (identityKnown && (!seed.current || (!moving && !cancelling.state && wasCancelled(seed.current.moveId)))) {
+		const started = wasCancelled(session.moveStarted) ? undefined : session.moveStarted;
 		seed.current = {
-			moveId: saved?.moveId ?? session.moveStarted ?? crypto.randomUUID(),
+			moveId: saved?.moveId ?? started ?? crypto.randomUUID(),
 			// A move taken up from session.moveStarted alone has no saved create:
 			// any create it sent was refused (an unsettled one is saved before it
 			// is sent). Its Cloud request gets a fresh key, as a refused create's
 			// retry does, since reusing that key with a new body is refused.
 			cloudRequest: saved
 				? { current: saved.request, key: saved.key, pushed: saved.pushed, artifacts: saved.artifacts, agentWasRunning: saved.agentWasRunning, createUnsettled: true }
-				: session.moveStarted
+				: started
 					? { key: crypto.randomUUID() }
 					: {},
-			createdProject: { current: saved?.projectId ?? saved?.request.projectId },
+			createdProject: { current: seed.current?.createdProject.current ?? saved?.projectId ?? saved?.request.projectId },
 		};
 	}
 	const seeded = seed.current;
@@ -280,6 +286,8 @@ export function useSessionMove(session: WorkspaceSession) {
 		? authenticated ? t("move.orgUnavailable") : t("move.signedOut")
 		: loading || githubPending
 			? undefined
+			: cancelPending && step === undefined
+				? t("move.cancelPending", { title: session.title })
 			: needsPlan
 				? t("move.planNeeded")
 			: severalUnavailable
@@ -327,6 +335,12 @@ export function useSessionMove(session: WorkspaceSession) {
 	const carriesTranscript =
 		offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) && Boolean(transcript && !transcript.unavailable && transcript.bytes > 0);
 
+	const refresh = () => {
+		void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sourceHost) });
+		void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+		void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+	};
+
 	/**
 	 * projectId moves into a Cloud project created after this session was
 	 * checked (another session of the same repository, moved just before it in
@@ -340,11 +354,13 @@ export function useSessionMove(session: WorkspaceSession) {
 			const copying = copiesArtifacts && artifacts?.files !== 0 && !saved;
 			setSteps([...(projectId ? [] : ["project" as const]), ...MOVE_STEPS.flatMap((item) => (item === "import" && copying ? ["artifacts" as const, item] : [item]))]);
 		}
+		facts.turn ||= session.activity?.state === "active" || session.activity?.state === "blocked";
+		withdrawCancelReport({ kind: "cancel", host: session.hostId, sessionId: session.id });
 		setArtifactsProgress(undefined);
 		setError(undefined);
 		setResult(undefined);
 		try {
-			const moved = await moveSession(
+			const moved = await cancelling.run((signal) => moveSession(
 				{
 					sessionId: session.id,
 					moveId,
@@ -357,12 +373,15 @@ export function useSessionMove(session: WorkspaceSession) {
 				{
 					source: clientForSessionHost(sourceHost),
 					cloud: cloudClient,
+					signal,
 					onStep: (next) => {
+						facts.step = next;
 						setSteps((current) => stepsReaching(current, next));
 						setStep(next);
 					},
 					onProjectCreated: (id) => {
 						createdProject.current = id;
+						facts.project = newProject?.request.displayName;
 					},
 					cloudRequest,
 					sourceErrorText,
@@ -373,7 +392,7 @@ export function useSessionMove(session: WorkspaceSession) {
 						});
 					},
 					...(copiesArtifacts
-						? { uploadArtifacts: artifactUploader({ daemon: clientForSessionHost(sourceHost), sessionId: session.id, baseUrl: cloudBaseUrl, orgId: target.orgId, account: userId, onProgress: setArtifactsProgress }) }
+						? { uploadArtifacts: artifactUploader({ daemon: clientForSessionHost(sourceHost), sessionId: session.id, baseUrl: cloudBaseUrl, orgId: target.orgId, account: userId, onProgress: setArtifactsProgress, signal }) }
 						: {}),
 					...(carriesTranscript
 						? {
@@ -382,7 +401,18 @@ export function useSessionMove(session: WorkspaceSession) {
 						}
 						: {}),
 				},
-			);
+			).catch((failure: unknown) => {
+				// Kept only while Cloud may hold a session of this move; otherwise a
+				// later move starts afresh, from the session as it is then.
+				useUnsettledMoveStore.getState().set(
+					attemptKey,
+					cloudRequest.createUnsettled && cloudRequest.current
+						? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, agentWasRunning: cloudRequest.agentWasRunning, projectId: createdProject.current, accountId: userId }
+						: undefined,
+				);
+				throw failure;
+			}), (result) => !result.completeError);
+			if (!moved) return undefined;
 			useUnsettledMoveStore.getState().set(attemptKey, undefined);
 			if (moved.completeError) {
 				// The session runs in Cloud; recording that here is retried until it lands.
@@ -393,30 +423,47 @@ export function useSessionMove(session: WorkspaceSession) {
 			setResult(moved);
 			return moved;
 		} catch (failure) {
-			// Kept only while Cloud may hold a session of this move; otherwise a
-			// later move starts afresh, from the session as it is then.
-			useUnsettledMoveStore.getState().set(
-				attemptKey,
-				cloudRequest.createUnsettled && cloudRequest.current
-					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, agentWasRunning: cloudRequest.agentWasRunning, projectId: createdProject.current, accountId: userId }
-					: undefined,
-			);
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
 			return undefined;
 		} finally {
-			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sourceHost) });
-			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+			refresh();
 		}
 	};
 
+	/** Cancels the move, and leaves the session ready to move again. Undefined when it is too late and the move goes on. */
+	const cancel = async (): Promise<EndedMove | undefined> => {
+		const ended = await cancelling.cancel((failure) => {
+			const pushed = (failure instanceof MoveError ? failure.pushed : undefined) ?? cloudRequest.pushed;
+			return {
+				kind: "cancel", host: session.hostId, hostLabel, sessionId: session.id, moveId, orgId: org?.id ?? "", accountId: userId, title: session.title, branch, pushed,
+				mayBePushed: !pushed && facts.step === "export",
+				agentWasRunning: cloudRequest.agentWasRunning ?? session.activity?.state !== "exited",
+				agentWorked: facts.turn && cloudRequest.agentWasRunning === true,
+				cloudSessionId: cloudRequest.cloudSessionId,
+				createKey: cloudRequest.key,
+				createdProject: facts.project,
+			};
+		});
+		if (!ended) return undefined;
+		setStep(undefined);
+		setError(undefined);
+		setResult(undefined);
+		void queryClient.resetQueries({ queryKey: previewKey });
+		refresh();
+		return ended;
+	};
 
 	return {
 		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable,
 		/** Reads what the move would push again, when that is why it cannot run. */
 		checkAgain: previewError !== undefined && unavailable === previewError ? () => void queryClient.resetQueries({ queryKey: previewKey }) : undefined,
 		access: severalUnavailable ? undefined : access, accessRepos, needsPlan, repo, repoName, repoNames, renamedFolders, project, newProject, branch,
-		target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, progress, carriesTranscript, start,
+		target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, progress, carriesTranscript, start, cancel,
+		/** The Orchestrator the session runs on can cancel its move, and Cloud offers it. */
+		canCancel: preview.data?.cancellable === true && offering.features.includes(CLOUD_MOVE_CANCEL_FEATURE),
+		cancelling: cancelling.state === "cancelling",
+		/** The session runs in Cloud, or is about to be recorded as such. */
+		cancelTooLate: cancelling.state === "too-late" || (moving && step === "complete"),
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
 	};

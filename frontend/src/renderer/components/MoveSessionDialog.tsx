@@ -4,6 +4,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
+import { useMoveCancel } from "../hooks/useMoveCancel";
 import { useMoveProgress, type MoveProgressText } from "../hooks/useMoveProgress";
 import { MOVE_STEPS, planRefused, useSessionMove } from "../hooks/useSessionMove";
 
@@ -13,13 +14,13 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { cloudSessionsQueryKey, useCloudProjectsQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { apiErrorException } from "../lib/api-error-exception";
-import { unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore } from "../lib/move-finish";
+import { pushedText, reportCancel, unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore, wasCancelled, withdrawCancelReport } from "../lib/move-finish";
 import { MoveWarnings } from "./MoveWarnings";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
 import { artifactDownloader } from "../lib/move-artifacts";
-import { CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, localHarness, MOVE_LOOSE_FILES, MoveError, moveLeftSessionAsItWas, moveSessionHere, stepsReaching, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
+import { CLOUD_BRANCH_FEATURE, CLOUD_MOVE_CANCEL_FEATURE, CLOUD_REPOSITORIES_FEATURE, localHarness, MOVE_LOOSE_FILES, MoveError, moveLeftSessionAsItWas, moveSessionHere, stepsReaching, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { gitHubFullName, gitHubRepositoryNameFromFolder } from "../lib/cloud-project-repos";
 import { repoKey } from "../lib/repo-key";
@@ -67,7 +68,15 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, checkAgain, access, accessRepos, needsPlan, repoName, repoNames, renamedFolders, project, newProject, branch, target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, progress, carriesTranscript } = move;
+	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, checkAgain, access, accessRepos, needsPlan, repoName, repoNames, renamedFolders, project, newProject, branch, target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, progress, carriesTranscript, canCancel, cancelling, cancelTooLate: tooLate } = move;
+	const busy = moving || cancelling;
+	const cancel = async () => {
+		if (!canCancel || tooLate || !(moving || moveUnsettled(error))) return onClose();
+		const ended = await move.cancel();
+		if (!ended) return;
+		onClose();
+		reportCancel(ended.move, ended.outcome);
+	};
 	const offering = useCloudOffering();
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const choosePlan = () => {
@@ -115,14 +124,14 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const avatars = useProjectAvatars(avatarProjects);
 
 	return (
-		<Dialog open onOpenChange={(open) => !open && !moving && onClose()}>
+		<Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
 			<DialogContent
 				className={cn(settingsDialogContentClass, "w-[min(420px,calc(100vw-24px))]")}
 				data-dialog-layout="confirm"
 				data-testid="move-session-dialog"
 				showCloseButton={Boolean(result)}
-				onEscapeKeyDown={(event) => moving && event.preventDefault()}
-				onInteractOutside={(event) => moving && event.preventDefault()}
+				onEscapeKeyDown={(event) => busy && event.preventDefault()}
+				onInteractOutside={(event) => busy && event.preventDefault()}
 			>
 				{pictured ? (
 					<MoveIllustration
@@ -194,15 +203,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 					{error ? (
 						<div role="alert" className="space-y-1 text-destructive">
 							<p>{(error instanceof MoveError && moveErrorText(error.code)) || error.message}</p>
-							{error instanceof MoveError && error.pushed ? (
-								<p className="text-settings-muted">
-									{error.pushed.wip
-										? error.pushed.several
-											? t("move.failedPushedWipSeveral", { branch: error.pushed.branch })
-											: t("move.failedPushedWip", { commit: error.pushed.tip.slice(0, 7), branch: error.pushed.branch })
-										: t("move.failedPushed", { branch: error.pushed.branch })}
-								</p>
-							) : null}
+							{error instanceof MoveError && error.pushed ? <p className="text-settings-muted">{pushedText(error.pushed)}</p> : null}
 							{moveFailureNote(error, {
 								unknown: t("move.failedUnknown"),
 								notRolledBack: t("move.failedNotRolledBack"),
@@ -210,6 +211,9 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								rolledBack: t("move.failedRolledBack"),
 							})}
 						</div>
+					) : null}
+					{canCancel && tooLate ? (
+						<p role="status" className="text-settings-muted">{t("move.cancelTooLate")}</p>
 					) : null}
 					{result?.completeError ? (
 						<p role="alert" className="text-settings-label">{t("move.completeFailed")}</p>
@@ -225,9 +229,11 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 						</Button>
 					) : (
 						<>
-							<Button type="button" variant="secondary" onClick={onClose} disabled={moving}>
-								{t("confirm.cancel")}
-							</Button>
+							{canCancel || !moving ? (
+								<Button loading={cancelling} loadingLabel={t("move.cancelling")} type="button" variant="secondary" onClick={() => void cancel()} disabled={moving && tooLate}>
+									{t("confirm.cancel")}
+								</Button>
+							) : null}
 							{signedOut && step === undefined && !loading ? (
 								<Button loading={signIn.waiting} loadingLabel={t("cloudSuggest.signingInShort")} type="button" variant="primary" onClick={signIn.start} disabled={signIn.disabled}>
 									{t("move.signInShort")}
@@ -240,12 +246,12 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								<>
 									{/* Cloud refused the session for its plan mid-move: a bigger plan is
 									    one way out, and Try again stays, since a slot can free up. */}
-									{planRefused(error) && offering.selfServeBilling && !moving ? (
+									{planRefused(error) && offering.selfServeBilling && !busy ? (
 										<Button type="button" variant="secondary" onClick={choosePlan}>
 											{t("move.choosePlan")}
 										</Button>
 									) : null}
-									<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!target}>
+									<Button loading={moving && !cancelling} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!target || cancelling}>
 										{error ? t("move.retry") : t("move.submit")}
 									</Button>
 								</>
@@ -456,14 +462,24 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	const [chosen, setChosen] = useState<string>();
 	const [steps, setSteps] = useState<MoveStep[]>(STEPS);
 	const moving = step !== undefined && !result && !error;
+	const { state: cancelState, run, cancel: cancelMove } = useMoveCancel();
+	const cancelling = cancelState === "cancelling";
+	const busy = moving || cancelling;
+	const tooLate = cancelState === "too-late" || (moving && step === "complete");
 	// A move whose import here may have started a session is kept past this
 	// dialog, and past a quit, so reopening it finishes that move.
 	const hereKey = unsettledMoveHereKey(orgId, session.id);
-	const storedHere = useRef(useUnsettledMoveHereStore.getState().moves[hereKey]).current;
+	const keptHere = useUnsettledMoveHereStore.getState().moves[hereKey];
+	const storedHere = useRef(wasCancelled(keptHere?.moveId) ? undefined : keptHere).current;
+	const cancelPending = useUnfinishedMoveStore((state) => state.moves.some((move) => move.kind === "cancel-here" && unsettledMoveHereKey(move.orgId, move.cloudSessionId) === hereKey));
+	/** What a cancel says of the move: Cloud was asked for the session, under which id, and that a turn was running. */
+	const facts = useRef<{ exportAsked: boolean; exportMoveId?: string; turn?: boolean }>({ exportAsked: storedHere !== undefined, exportMoveId: storedHere?.exportMoveId ?? storedHere?.newExportId }).current;
 	// An import that may have started a session here; an export alone only lends its id.
 	const savedHere = storedHere?.projectId ? storedHere : undefined;
 	// An export Orchestrator Cloud is still running for this move: Try again waits on it.
 	const exportMove = useRef<string | undefined>(storedHere?.exportMoveId);
+	// Kept while Cloud may hold the session for it, so that Try again asks for the same export.
+	const newExport = useRef<string | undefined>(storedHere?.newExportId);
 	// An import of this move got no clear answer: a session may run here, so
 	// every later attempt keeps Cloud's agent stopped until it is reconciled.
 	// A saved project means an import was sent (onImport saves it just before
@@ -484,7 +500,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	const cloneParent = useRef(window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY) || "~/ao/projects").current;
 	const progress = useMoveProgress(moveId, moving && (step === "clone" || step === "import"));
 	// Try again moves what the person confirmed, whatever the preview says by then.
-	const confirmed = useRef<{ input: Parameters<typeof moveSessionHere>[0]; projectName: string }>(undefined);
+	const confirmed = useRef<{ input: Parameters<typeof moveSessionHere>[0]; projectName: string; cancellable: boolean }>(undefined);
 
 	const cloudProject = cloudProjects.data?.find((project) => project.id === session.workspaceId);
 	const repositoryUrl = cloudProject?.repositoryUrl ?? "";
@@ -523,7 +539,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			});
 			if (failure || !data) throw apiErrorException(failure, "Could not look for a project here");
 			if (several && !data.repositories) throw new AoError("SESSION_MOVE_DAEMON_OUTDATED", t("moveHere.repositoriesNeedUpdate"));
-			return data.targets;
+			return data;
 		},
 		enabled: Boolean(repo && branch) && step === undefined,
 		retry: false,
@@ -532,7 +548,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	const agent = readiness.data?.agents.find((candidate) => candidate.id === localHarness(session.provider));
 	// The targets query stops once a move starts; a clone then changes its key, leaving it pending.
 	const loading = Boolean(cloudClient) && (preview.isPending || cloudProjects.isPending || (step === undefined && Boolean(repo && branch) && targets.isPending));
-	const candidates = targets.data ?? [];
+	const candidates = targets.data?.targets ?? [];
 	const target = candidates.find((candidate) => candidate.projectId === chosen) ?? candidates.find((candidate) => !candidate.refusal) ?? candidates[0];
 	// No project here has the repository: the move clones it first.
 	const cloneInto = !loading && targets.isSuccess && candidates.length === 0 ? cloneParent : undefined;
@@ -540,6 +556,8 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 		? t("move.signedOut")
 		: loading
 			? undefined
+			: cancelPending && step === undefined
+				? t("move.cancelPending", { title: session.title })
 			: !offering.features.includes(CLOUD_BRANCH_FEATURE)
 				? t("move.cloudNeedsUpdate")
 				: preview.error
@@ -561,6 +579,28 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	const changes = (preview.data?.changes ?? []).map((change) => (change.repository ? { ...change, path: `${change.repository}/${change.path}` } : change));
 	const looseFiles = preview.data?.looseFiles;
 	const transcript = ["claude-code", "codex", "opencode", "cursor"].includes(session.provider) ? preview.data?.transcript : undefined;
+	const canCancel = confirmed.current?.cancellable === true && offering.features.includes(CLOUD_MOVE_CANCEL_FEATURE) && (!facts.exportAsked || facts.exportMoveId !== undefined);
+
+	const refresh = () => {
+		void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(LOCAL_HOST) });
+		void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+	};
+
+	const cancel = async () => {
+		if (!canCancel || tooLate || !(moving || moveUnsettled(error))) return onClose();
+		const ended = await cancelMove((failure = error) => {
+			const { pushed, mayBePushed } = failure instanceof MoveError ? failure : {};
+			return {
+				kind: "cancel-here", orgId, cloudSessionId: session.id, moveId, accountId: userId, title: session.title, branch, pushed, mayBePushed: mayBePushed !== undefined,
+				exportAsked: facts.exportAsked, exportMoveId: facts.exportMoveId, agentWorked: facts.turn && facts.exportAsked,
+				...(steps.includes("clone") && cloned.current ? { cloned: { project: confirmed.current?.projectName ?? cloneName, path: homePath(cloneParent) } } : {}),
+			};
+		});
+		if (!ended) return;
+		refresh();
+		onClose();
+		reportCancel(ended.move, ended.outcome);
+	};
 
 	const start = async () => {
 		if (!ready || !cloudClient) return;
@@ -568,6 +608,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			const picked = chosen && !importUnsettled.current ? target?.projectId : undefined;
 			const projectId = picked ?? cloned.current ?? target?.projectId;
 			confirmed.current = {
+				cancellable: targets.data?.cancellable === true,
 				projectName: target?.name ?? cloneName,
 				input: {
 					orgId,
@@ -596,31 +637,42 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 		// Cloud may have these only since the person confirmed.
 		agreed.input.expectTranscript ||= Boolean(preview.data?.transcript);
 		agreed.input.cloudKeepsArtifacts ||= offering.artifacts || Boolean(preview.data?.artifacts);
+		facts.turn ||= session.activity?.state === "active" || session.activity?.state === "blocked";
+		withdrawCancelReport({ kind: "cancel-here", orgId, cloudSessionId: session.id });
 		setArtifactsProgress(undefined);
 		setError(undefined);
 		setResult(undefined);
 		setExportRunning(false);
 		// Keeps what a relaunch needs to finish this move: its id, a running
 		// export and the project an import ran in.
-		const keep = (change: { projectId?: string; exportMoveId?: string; importUnsettled?: boolean }) => {
+		const keep = (change: { projectId?: string; exportMoveId?: string; newExportId?: string; importUnsettled?: boolean }) => {
 			const next = { ...useUnsettledMoveHereStore.getState().moves[hereKey], moveId, ...change };
-			useUnsettledMoveHereStore.getState().set(hereKey, next.projectId || next.exportMoveId ? next : undefined);
+			useUnsettledMoveHereStore.getState().set(hereKey, next.projectId || next.exportMoveId || next.newExportId ? next : undefined);
 		};
+		// A build that named no export may have left one holding the session: only its answer says which.
+		if (!exportMove.current && !(facts.exportAsked && facts.exportMoveId === undefined)) {
+			newExport.current ??= crypto.randomUUID();
+			facts.exportMoveId = newExport.current;
+		}
 		try {
-			const moved = await moveSessionHere(
+			const moved = await run((signal) => moveSessionHere(
 				{
 					...agreed.input,
 					...(exportMove.current ? { exportMoveId: exportMove.current } : {}),
+					...(newExport.current ? { newExportId: newExport.current } : {}),
 					...(importUnsettled.current ? { importUnsettled: true } : {}),
 				},
 				{
 					daemon: clientForSessionHost(LOCAL_HOST),
 					cloud: cloudClient,
+					signal,
 					onStep: (next) => {
+						facts.exportAsked ||= next !== "clone";
+						if (next === "stop") keep({ newExportId: newExport.current });
 						setSteps((current) => stepsReaching(current, next));
 						setStep(next);
 					},
-					downloadArtifacts: artifactDownloader({ baseUrl: cloudBaseUrl, orgId, account: userId, sessionId: session.id, moveId, onProgress: setArtifactsProgress }),
+					downloadArtifacts: artifactDownloader({ baseUrl: cloudBaseUrl, orgId, account: userId, sessionId: session.id, moveId, onProgress: setArtifactsProgress, signal }),
 					onCloned: (id) => {
 						cloned.current = id;
 						agreed.input.projectId = id;
@@ -635,12 +687,19 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 					},
 					onExportMove: (id) => {
 						exportMove.current = id;
+						facts.exportMoveId = id ?? facts.exportMoveId;
 						keep({ exportMoveId: id });
 						if (!id) setExportRunning(false);
 					},
+					onExported: (id) => {
+						newExport.current = id;
+						facts.exportMoveId = id;
+						keep({ newExportId: id });
+					},
 					onExportRunning: () => setExportRunning(true),
 				},
-			);
+			), () => true);
+			if (!moved) return;
 			useUnsettledMoveHereStore.getState().set(hereKey, undefined);
 			// The Cloud copy's card links here once it reads as moved away.
 			useMovedHereStore.getState().record(orgId, session.id, { projectId: moved.projectId, sessionId: moved.sessionId });
@@ -665,7 +724,10 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			// Kept only while the import here may have started a session, or
 			// Orchestrator Cloud may still be running the export.
 			const unsettled = failure instanceof MoveError && (failure.step === "import" || failure.step === "export") && failure.followUp !== undefined;
-			if (!unsettled) useUnsettledMoveHereStore.getState().set(hereKey, undefined);
+			if (!unsettled) {
+				useUnsettledMoveHereStore.getState().set(hereKey, undefined);
+				if (!(failure instanceof MoveError && failure.step === "import" && !failure.rolledBack)) newExport.current = undefined;
+			}
 			setExportRunning(false);
 			if (failure instanceof MoveError && failure.code === MOVE_LOOSE_FILES) {
 				readPreviewAgain();
@@ -674,8 +736,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			}
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
 		} finally {
-			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(LOCAL_HOST) });
-			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+			refresh();
 		}
 	};
 
@@ -686,13 +747,13 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	};
 
 	return (
-		<Dialog open onOpenChange={(open) => !open && !moving && onClose()}>
+		<Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
 			<DialogContent
 				className={settingsDialogContentClass}
 				data-testid="move-here-dialog"
 				showCloseButton={Boolean(result)}
-				onEscapeKeyDown={(event) => moving && event.preventDefault()}
-				onInteractOutside={(event) => moving && event.preventDefault()}
+				onEscapeKeyDown={(event) => busy && event.preventDefault()}
+				onInteractOutside={(event) => busy && event.preventDefault()}
 			>
 				<div className={cn(settingsDialogHeaderClass, "py-4")}>
 					<DialogTitle>{t("moveHere.title", { title: session.title })}</DialogTitle>
@@ -822,15 +883,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 							{error instanceof MoveError && error.mayBePushed ? (
 								<p className="text-settings-label">{t("moveHere.exportMayBePushed", { branch: error.mayBePushed })}</p>
 							) : null}
-							{error instanceof MoveError && error.pushed ? (
-								<p className="text-settings-muted">
-									{error.pushed.wip
-										? error.pushed.several
-											? t("move.failedPushedWipSeveral", { branch: error.pushed.branch })
-											: t("moveHere.failedPushedWip", { commit: error.pushed.tip.slice(0, 7), branch: error.pushed.branch })
-										: t("move.failedPushed", { branch: error.pushed.branch })}
-								</p>
-							) : null}
+							{error instanceof MoveError && error.pushed ? <p className="text-settings-muted">{pushedText(error.pushed)}</p> : null}
 							{error instanceof MoveError && (error.step === "clone" || moveLeftSessionAsItWas(error)) ? (
 								<p className="text-settings-muted">{t("moveHere.failedClone")}</p>
 							) : (
@@ -845,6 +898,9 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 							)}
 						</div>
 					) : null}
+					{canCancel && tooLate ? (
+						<p role="status" className="text-sm text-settings-muted">{t("moveHere.cancelTooLate")}</p>
+					) : null}
 					{result?.deleteError ? (
 						<p role="alert" className="text-sm text-settings-label">{t("moveHere.deleteFailed", { title: session.title })}</p>
 					) : null}
@@ -856,10 +912,12 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 						</Button>
 					) : (
 						<>
-							<Button type="button" variant="secondary" onClick={onClose} disabled={moving}>
-								{t("confirm.cancel")}
-							</Button>
-							<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => (checkFailed ? checkAgain() : void start())} disabled={!ready && !checkFailed}>
+							{canCancel || !moving ? (
+								<Button loading={cancelling} loadingLabel={t("move.cancelling")} type="button" variant="secondary" onClick={() => void cancel()} disabled={moving && tooLate}>
+									{t("confirm.cancel")}
+								</Button>
+							) : null}
+							<Button loading={moving && !cancelling} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => (checkFailed ? checkAgain() : void start())} disabled={(!ready && !checkFailed) || cancelling}>
 								{error || checkFailed ? t("move.retry") : t("moveHere.submit")}
 							</Button>
 						</>
@@ -887,6 +945,11 @@ function moveFailureNote(error: Error, notes: { unknown: string; notRolledBack: 
 					? notes.resumed
 					: notes.rolledBack;
 	return note ? <p className="text-settings-muted">{note}</p> : null;
+}
+
+/** Whether a failed move may have left its session in between, which only Try again or a cancel ends. */
+function moveUnsettled(error: Error | undefined): boolean {
+	return error instanceof MoveError && error.followUp !== undefined;
 }
 
 function homePath(path: string): string {
