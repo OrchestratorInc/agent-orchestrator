@@ -53,6 +53,7 @@ function settings(overrides: Partial<Settings>): Settings {
 	return {
 		defaultSessionMode: "tui",
 		harnessDefaults: {},
+		agentOrder: [],
 		chatHarnesses: [],
 		client: "",
 		localEnabled: true,

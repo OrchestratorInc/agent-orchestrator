@@ -12,10 +12,20 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
-type hibernationSettingsStore struct{ err error }
+type hibernationSettingsStore struct {
+	err        error
+	agentOrder []string
+}
 
 func (s *hibernationSettingsStore) GetAppSettings(context.Context) (Snapshot, error) {
-	return Snapshot{DefaultSessionMode: domain.SessionModeChat}, s.err
+	return Snapshot{DefaultSessionMode: domain.SessionModeChat, AgentOrder: s.agentOrder}, s.err
+}
+func (s *hibernationSettingsStore) SetAgentOrder(_ context.Context, order []string, _ time.Time) error {
+	if s.err != nil {
+		return s.err
+	}
+	s.agentOrder = order
+	return nil
 }
 func (*hibernationSettingsStore) SetDefaultSessionMode(context.Context, domain.SessionMode, time.Time) error {
 	return nil

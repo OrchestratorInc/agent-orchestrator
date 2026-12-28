@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 type harnessSettingsStore struct {
@@ -19,7 +20,7 @@ type harnessSettingsStore struct {
 }
 
 func (s *harnessSettingsStore) GetAppSettings(context.Context) (Snapshot, error) {
-	return Snapshot{HarnessDefaults: s.defaults}, s.err
+	return Snapshot{HarnessDefaults: s.defaults, AgentOrder: s.agentOrder}, s.err
 }
 func (s *harnessSettingsStore) SetHarnessDefault(_ context.Context, agent domain.AgentHarness, value domain.HarnessDefault, _ time.Time) error {
 	if s.err != nil {
@@ -107,6 +108,36 @@ func TestHarnessDefaultsValidateAndSurviveServiceRestart(t *testing.T) {
 	}
 	if got := harnessDefault(t, svc, domain.HarnessCodex); !got.IsZero() {
 		t.Fatalf("reset = %+v", got)
+	}
+}
+
+func TestAgentOrderIsNormalizedValidatedAndCleared(t *testing.T) {
+	ctx := context.Background()
+	store := &harnessSettingsStore{defaults: make(map[string]domain.HarnessDefault)}
+	svc := New(store, nil, Offering{}, nil)
+	snapshot, err := svc.SetAgentOrder(ctx, []string{"opencode-v2", "codex", "opencode-v2", " claude-code "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"opencode-v2", "codex", "claude-code"}
+	if !reflect.DeepEqual(snapshot.AgentOrder, want) {
+		t.Fatalf("saved order = %v, want %v", snapshot.AgentOrder, want)
+	}
+	for _, order := range [][]string{{"not-an-agent"}, {""}, make([]string, len(domain.AllHarnesses)+1)} {
+		var apiErr *apierr.Error
+		if _, err := svc.SetAgentOrder(ctx, order); !errors.As(err, &apiErr) || apiErr.Code != "AGENT_ORDER_INVALID" {
+			t.Fatalf("order %q: err=%v, want AGENT_ORDER_INVALID", order, err)
+		}
+	}
+	if got := store.agentOrder; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stored order after refused saves = %v, want %v", got, want)
+	}
+	restarted := New(store, nil, Offering{}, nil)
+	if snapshot, err := restarted.Get(ctx); err != nil || !reflect.DeepEqual(snapshot.AgentOrder, want) {
+		t.Fatalf("restart = %+v err=%v", snapshot.AgentOrder, err)
+	}
+	if snapshot, err := svc.SetAgentOrder(ctx, nil); err != nil || len(snapshot.AgentOrder) != 0 {
+		t.Fatalf("clear = %+v err=%v", snapshot.AgentOrder, err)
 	}
 }
 

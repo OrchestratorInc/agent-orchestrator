@@ -46,6 +46,7 @@ import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { useAgentReadinessQuery, type AgentReadinessSnapshot } from "../hooks/useAgentReadinessQuery";
 import { useProjectWorkerDefaults } from "../hooks/useProjectDefaultWorker";
 import { useResizable } from "../hooks/useResizable";
+import { useSettings } from "../hooks/useSettings";
 import { useCloudProjectsQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { agentLabel } from "../lib/agent-options";
@@ -1220,6 +1221,7 @@ function AutomationFormDialog({
 	onSubmit,
 }: AutomationFormDialogProps) {
 	const { t, i18n } = useTranslation();
+	const { settings } = useSettings();
 	const edited = automation ?? cloudAutomation;
 	const editing = Boolean(edited);
 	const timezone = edited?.timezone || localTimezone();
@@ -1385,6 +1387,7 @@ function AutomationFormDialog({
 	const agentChoices = buildRankedAgentOptions({
 		agents: harnesses,
 		priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
+		agentOrder: settings?.agentOrder,
 		fallbackAgents: [],
 	}).filter(isReadyAgent).map(({ id, label }) => ({ id, label }));
 	// Prefer an explicit choice, then the project's resolved worker, then the

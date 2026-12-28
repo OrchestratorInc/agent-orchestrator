@@ -35,10 +35,11 @@ export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean;
 			cloud: false,
 			hostId,
 			chatAgents,
+			agentOrder: settings?.agentOrder,
 			fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
 			reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") },
 		}).filter((choice) => chatAgents.includes(choice.id));
-	}, [cloud, hostId, readiness.data?.agents, settings?.chatHarnesses, t]);
+	}, [cloud, hostId, readiness.data?.agents, settings?.agentOrder, settings?.chatHarnesses, t]);
 	// A new orchestrator starts in the agent's default permission mode, which some agents cannot run Chat in.
 	const checked = readiness.data ? localChoices.filter((choice) => !choice.unavailable).map((choice) => choice.id).join(",") : "";
 	const permissionQuery = useChatPermissionModesQuery(hostId, checked || undefined);

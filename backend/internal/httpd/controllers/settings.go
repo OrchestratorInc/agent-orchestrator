@@ -26,6 +26,7 @@ type SettingsService interface {
 	SetComputerUse(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCommitAttribution(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSessionRetentionDays(ctx context.Context, days int) (settingssvc.Snapshot, error)
+	SetAgentOrder(ctx context.Context, order []string) (settingssvc.Snapshot, error)
 	SetAccountHandoff(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetArchiveOnMerge(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	ChatHarnesses(candidates []domain.AgentHarness) []domain.AgentHarness
@@ -71,6 +72,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/claude-in-chrome", c.setClaudeInChrome)
 	r.Patch("/settings/commit-attribution", c.setCommitAttribution)
 	r.Patch("/settings/session-retention", c.setSessionRetention)
+	r.Patch("/settings/agent-order", c.setAgentOrder)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
 	r.Patch("/settings/archive-on-merge", c.setArchiveOnMerge)
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
@@ -457,6 +459,28 @@ func (c *SettingsController) setSessionRetention(w http.ResponseWriter, r *http.
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
+func (c *SettingsController) setAgentOrder(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/agent-order")
+		return
+	}
+	var req UpdateAgentOrderRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.AgentOrder == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"AGENT_ORDER_INVALID", "agentOrder is required; use an empty list for the automatic order", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetAgentOrder(r.Context(), *req.AgentOrder)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
 func (c *SettingsController) setAccountHandoff(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/account-handoff")
@@ -510,6 +534,10 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		names = append(names, string(harness))
 	}
 	offering := c.Svc.Offering()
+	agentOrder := snapshot.AgentOrder
+	if agentOrder == nil {
+		agentOrder = []string{}
+	}
 	return SettingsResponse{
 		DefaultSessionMode:     string(snapshot.DefaultSessionMode),
 		HarnessDefaults:        snapshot.HarnessDefaults,
@@ -531,6 +559,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 			Routines: snapshot.OrchestratorNotifications.Routines,
 		},
 		SessionRetentionDays: snapshot.SessionRetentionDays,
+		AgentOrder:           agentOrder,
 		CloudEnabled:         offering.CloudEnabled(),
 		AccountHandoff:       snapshot.AccountHandoff,
 		ArchiveOnMerge:       snapshot.ArchiveOnMerge,

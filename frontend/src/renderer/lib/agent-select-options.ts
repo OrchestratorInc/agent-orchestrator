@@ -24,6 +24,86 @@ export const DEFAULT_AGENT_PRIORITY_RANK = new Map<string, number>(
 	DEFAULT_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );
 
+export function agentOrderRank(agentOrder: readonly string[] | undefined, shownIds?: readonly string[]): Map<string, number> {
+	const shown = shownIds ? new Set(shownIds) : undefined;
+	const rank = new Map<string, number>();
+	for (const id of agentOrder ?? []) {
+		// One OpenCode entry is listed; a saved order naming its hidden sibling
+		// keeps its place for the listed one. The first occurrence wins.
+		const other = otherOpenCode(id);
+		const canonical = other && shown?.has(other) && !shown.has(id) ? other : id;
+		if (!rank.has(canonical)) rank.set(canonical, rank.size);
+	}
+	return rank;
+}
+
+/** Listed agents first in the user's order; unlisted agents compare equal here and fall through to the caller's own order. Zero for two unlisted. */
+export function compareByAgentOrder(leftId: string, rightId: string, orderRank: Map<string, number>): number {
+	const left = orderRank.get(leftId);
+	const right = orderRank.get(rightId);
+	if (left === undefined) return right === undefined ? 0 : 1;
+	return right === undefined ? -1 : left - right;
+}
+
+export function sortedByAgentOrder<T extends { id: string }>(items: readonly T[], agentOrder: readonly string[] | undefined): T[] {
+	if (!agentOrder?.length) return [...items];
+	const orderRank = agentOrderRank(agentOrder, items.map((item) => item.id));
+	return [...items].sort((left, right) => compareByAgentOrder(left.id, right.id, orderRank));
+}
+
+/**
+ * The saved order after moving one agent one displayed step. Only listed
+ * agents are pinned: an unlisted agent crossing the listed block joins the
+ * order next to the neighbour it passed. When neither agent is listed yet,
+ * the displayed prefix through the pair is pinned in its displayed order,
+ * with the pair swapped, so the move swaps in place instead of sorting above
+ * every unsaved agent. Agents below keep their automatic order, and ids the
+ * display does not show keep their saved places. A saved id naming the
+ * OpenCode entry the display hides stands for the listed one, and either
+ * spelling takes one place.
+ */
+export function moveAgentOrder(
+	savedOrder: readonly string[],
+	displayedIds: readonly string[],
+	agentId: string,
+	direction: -1 | 1,
+): string[] {
+	const displayed = new Set(displayedIds);
+	const saved: string[] = [];
+	for (const id of savedOrder) {
+		const other = otherOpenCode(id);
+		const canonical = other && displayed.has(other) && !displayed.has(id) ? other : id;
+		if (!saved.includes(canonical)) saved.push(canonical);
+	}
+	const displayedIndex = displayedIds.indexOf(agentId);
+	const neighborIndex = displayedIndex + direction;
+	const neighborId = displayedIndex >= 0 ? displayedIds[neighborIndex] : undefined;
+	if (neighborId === undefined) return saved;
+	const pair = direction < 0 ? [agentId, neighborId] : [neighborId, agentId];
+	const savedIndex = saved.indexOf(agentId);
+	const neighborSavedIndex = saved.indexOf(neighborId);
+	if (neighborSavedIndex >= 0) {
+		const without = saved.filter((id) => id !== agentId);
+		const at = without.indexOf(neighborId) + (direction < 0 ? 0 : 1);
+		without.splice(at, 0, agentId);
+		return without;
+	}
+	if (savedIndex >= 0) {
+		const without = saved.filter((id) => id !== agentId);
+		without.splice(savedIndex, 0, ...pair);
+		return without;
+	}
+	// Neither agent is listed yet. Listing only the pair would sort it ahead of
+	// every unsaved agent above it, so pin the displayed prefix through the
+	// pair as well; the swapped pair stays in place and the rest below keeps
+	// its automatic order.
+	const result = [...saved];
+	for (const id of [...displayedIds.slice(0, Math.min(displayedIndex, neighborIndex)), ...pair]) {
+		if (!result.includes(id)) result.push(id);
+	}
+	return result;
+}
+
 export type AgentStatusTone = "success" | "warning" | "muted";
 
 export type RankedAgentOption = AgentInfo & {
@@ -105,16 +185,19 @@ function readinessTier(agent: AgentInfo): number {
  * installed and signed in come first, then agents it found installed but whose
  * sign-in it has not checked, then agents it has not checked at all, so an
  * agent that may not be installed never beats one that is. Within each group,
- * AO's integration priority decides. Missing or signed-out agents
+ * AO's integration priority decides. A saved agent order leads, in its own
+ * order. Missing or signed-out agents
  * are left out. "configured" counts as signed in: AO cannot verify most
  * credentials, and that is not a reason to pass over an agent.
  */
-export function preferredAgentList(agents: readonly AgentInfo[]): string[] {
+export function preferredAgentList(agents: readonly AgentInfo[], agentOrder?: readonly string[]): string[] {
 	const priority = (agent: AgentInfo) => DEFAULT_AGENT_PRIORITY_RANK.get(agent.id) ?? Number.MAX_SAFE_INTEGER;
+	const orderRank = agentOrderRank(agentOrder, agents.map((agent) => agent.id));
 	return agents
 		.filter(isLaunchableAgent)
 		.sort(
 			(a, b) =>
+				compareByAgentOrder(a.id, b.id, orderRank) ||
 				readinessTier(b) - readinessTier(a) ||
 				priority(a) - priority(b) ||
 				agentLabelCompare(a, b),
@@ -145,8 +228,8 @@ export function preferredAgentNeedsChecks(agents: readonly AgentInfo[]): boolean
  * those this machine has, and Claude Code, the daemon's own fallback, when it
  * has none.
  */
-export function defaultProjectAgents(agents: readonly AgentInfo[]): ProjectAgentDefaults {
-	const ranked = preferredAgentList(agents);
+export function defaultProjectAgents(agents: readonly AgentInfo[], agentOrder?: readonly string[]): ProjectAgentDefaults {
+	const ranked = preferredAgentList(agents, agentOrder);
 	const top = ranked[0] ?? FALLBACK_PROJECT_AGENT;
 	return {
 		workerAgent: top,
@@ -216,15 +299,19 @@ export function hasInstalledAgent(agents: readonly AgentInfo[]): boolean {
 export function buildRankedAgentOptions({
 	agents,
 	priorityRank,
+	agentOrder,
 	fallbackAgents,
 	filter,
 }: {
 	agents?: AgentInfo[];
 	priorityRank: Map<string, number>;
+	agentOrder?: readonly string[];
 	fallbackAgents: AgentInfo[];
 	filter?: (agent: AgentInfo) => boolean;
 }): RankedAgentOption[] {
-	return withOneOpenCode(agents ?? fallbackAgents)
+	const listed = withOneOpenCode(agents ?? fallbackAgents);
+	const orderRank = agentOrderRank(agentOrder, listed.map((agent) => agent.id));
+	return listed
 		.filter((agent) => (filter ? filter(agent) : true))
 		.map((agent) => {
 			const isInstallationUnknown = agent.installation.state === "unknown";
@@ -257,6 +344,7 @@ export function buildRankedAgentOptions({
 		})
 		.sort(
 			(a, b) =>
+				compareByAgentOrder(a.id, b.id, orderRank) ||
 				a.rank - b.rank ||
 				agentUsageCompare(a, b) ||
 				a.priorityRank - b.priorityRank ||
@@ -275,16 +363,22 @@ export type ComposerAgentChoice = { id: string; label: string; unavailable?: str
  * The agents the composer's picker offers, ranked as in New Task. Chat agents and installed agents
  * that are signed out are still offered dimmed with the reason, so the picker opens their setup.
  */
-export function composerAgentChoices({ agents, cloud, hostId, launchableLocalDefault, chatAgents, fallbackAgents, reasons }: {
+export function composerAgentChoices({ agents, cloud, hostId, launchableLocalDefault, chatAgents, agentOrder, fallbackAgents, reasons }: {
 	agents: readonly AgentInfo[] | undefined;
 	cloud: boolean;
 	hostId?: string;
 	launchableLocalDefault?: string;
 	chatAgents: readonly string[];
+	agentOrder?: readonly string[];
 	fallbackAgents: readonly AgentInfo[];
 	reasons: { notInstalled: string; notSignedIn: string; needsSetup: string };
 }): ComposerAgentChoice[] {
-	const ranked = buildRankedAgentOptions({ agents: agents ? [...agents] : undefined, priorityRank: DEFAULT_AGENT_PRIORITY_RANK, fallbackAgents: [...fallbackAgents] });
+	const ranked = buildRankedAgentOptions({
+		agents: agents ? [...agents] : undefined,
+		priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
+		agentOrder: cloud ? undefined : agentOrder,
+		fallbackAgents: [...fallbackAgents],
+	});
 	if (!agents) return ranked.map(({ id, label }) => ({ id, label }));
 	const runs = hostId ? isLaunchableAgent : startsLocally;
 	const offeredForSetup = (agent: AgentInfo) => !cloud && (chatAgents.includes(agent.id) || agent.authentication.state === "unauthorized");

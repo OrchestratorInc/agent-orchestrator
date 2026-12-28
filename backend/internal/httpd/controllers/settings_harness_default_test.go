@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -16,7 +17,15 @@ import (
 
 type harnessDefaultSettingsService struct {
 	hibernationSettingsService
-	defaults map[string]domain.HarnessDefault
+	defaults   map[string]domain.HarnessDefault
+	agentOrder []string
+	orderCalls int
+}
+
+func (s *harnessDefaultSettingsService) SetAgentOrder(_ context.Context, order []string) (settingssvc.Snapshot, error) {
+	s.agentOrder = order
+	s.orderCalls++
+	return settingssvc.Snapshot{AgentOrder: order}, nil
 }
 
 func (s *harnessDefaultSettingsService) Get(context.Context) (settingssvc.Snapshot, error) {
@@ -78,5 +87,36 @@ func TestSettingsHarnessDefaultPatchRequiresAPreference(t *testing.T) {
 	want = domain.HarnessDefault{DisabledModels: []string{"gpt-5", "gpt-5-mini"}, Permissions: domain.PermissionModeBypassPermissions, DefaultModel: "gpt-5", DefaultEffort: "high"}
 	if got := svc.defaults["codex"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("a default model patch must keep disabled models and permissions: %+v", got)
+	}
+}
+
+func TestSettingsAgentOrderPatch(t *testing.T) {
+	svc := &harnessDefaultSettingsService{defaults: map[string]domain.HarnessDefault{}}
+	c := &SettingsController{Svc: svc}
+	patch := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c.setAgentOrder(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/agent-order", strings.NewReader(body)))
+		return w
+	}
+	for _, body := range []string{`{}`, `{"agentOrder":null}`, `{"agentOrder":"codex"}`} {
+		if w := patch(body); w.Code != http.StatusBadRequest || svc.orderCalls != 0 {
+			t.Fatalf("body=%s status=%d calls=%d, want 400 and no call", body, w.Code, svc.orderCalls)
+		}
+	}
+	w := patch(`{"agentOrder":["opencode-v2","codex"]}`)
+	var got SettingsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || !reflect.DeepEqual(got.AgentOrder, []string{"opencode-v2", "codex"}) {
+		t.Fatalf("status=%d order=%v, want the saved order", w.Code, got.AgentOrder)
+	}
+	w = patch(`{"agentOrder":[]}`)
+	got = SettingsResponse{}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || len(got.AgentOrder) != 0 {
+		t.Fatalf("clear status=%d order=%v, want an empty order", w.Code, got.AgentOrder)
 	}
 }

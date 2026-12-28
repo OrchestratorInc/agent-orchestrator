@@ -828,6 +828,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const readyFallbackAgent = agentCatalog && (isStandalone || projectQuery.data) ? buildRankedAgentOptions({
 		agents: agentCatalog.agents,
 		priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
+		agentOrder: isCloudProject ? undefined : settings?.agentOrder,
 		fallbackAgents: [],
 	}).find(isReadyAgent)?.id ?? "" : "";
 	// A Cloud project without an agent of its own starts with the first agent this
@@ -843,6 +844,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const availableAgents = isCloudProject ? cloudAgents : agentCatalog?.agents;
 	// A task without a project starts on the Settings default agent when it can
 	// run, else the last agent picked here; a project's own agent is unaffected.
+	// A saved agent order outranks both: its first ready agent wins until the
+	// order is cleared.
 	const settingsAgent = isStandalone && !isCloudProject ? listedAgent(settings?.standaloneDefault?.agent) : "";
 	const launchableLocalDefault = !hostId ? availableAgents?.find((candidate) =>
 		candidate.id === settingsAgent && candidate.installation.state === "installed" && isLaunchableAgent(candidate),
@@ -850,10 +853,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const agentCanRun = (id: string) => id === launchableLocalDefault || Boolean(
 		availableAgents?.some((candidate) => candidate.id === id && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
 	);
-	const defaultWorkerAgent = pickStandaloneAgent({ settingsAgent, lastAgent: rememberedAgent, available: agentCanRun, fallback: configuredDefaultAgent });
+	const orderedStandaloneAgent = isStandalone && !isCloudProject && settings?.agentOrder?.length ? readyFallbackAgent : "";
+	const defaultWorkerAgent = orderedStandaloneAgent || pickStandaloneAgent({ settingsAgent, lastAgent: rememberedAgent, available: agentCanRun, fallback: configuredDefaultAgent });
 	// Checks that finish once a brief is typed or a model or effort is picked must not move
 	// the task to another agent. Another project or a changed default is the user's own choice, so it still applies.
-	const agentHoldScope = [projectId, settings?.standaloneDefault?.agent, projectConfig?.worker?.agent, projectQuery.data?.agent].join("\n");
+	const agentHoldScope = [projectId, settings?.standaloneDefault?.agent, settings?.agentOrder?.join(",") ?? "", projectConfig?.worker?.agent, projectQuery.data?.agent].join("\n");
 	const holdsAgent = !isCloudProject && heldAgent.agent !== "" && heldAgent.scope === agentHoldScope &&
 		!agentCatalog?.agents.some((candidate) => candidate.id === heldAgent.agent && !isLaunchableAgent(candidate));
 	const selectedAgent = agentTouched ? agent : holdsAgent ? heldAgent.agent : defaultWorkerAgent;
@@ -1908,9 +1912,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 		hostId,
 		launchableLocalDefault,
 		chatAgents: chatSwitchTargets(settings?.chatHarnesses),
+		agentOrder: settings?.agentOrder,
 		fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
 		reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") },
-	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, launchableLocalDefault, settings?.chatHarnesses, t]);
+	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, launchableLocalDefault, settings?.agentOrder, settings?.chatHarnesses, t]);
 	const catalogProjectId = isCloudProject || isStandalone ? "" : projectId ?? "";
 	// A pick from the picker's other agents: that agent, with the model and effort chosen
 	// alongside it, if any. Its catalog is cached, since the picker lists its models.
