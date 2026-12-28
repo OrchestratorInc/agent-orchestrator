@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   sanitizeBrowserTitle,
   sanitizeBrowserURL,
@@ -3669,10 +3670,13 @@ export function createBrowserViewHost(
       browserSession.tabs.get(entry.tabId) !== entry
     )
       return;
-    const { pageKey, token: sessionToken } = storeAnnotationSession(
-      entry,
-      payload.session,
-    );
+    // A late batch must not replace, nor its delivery clear, what a newer run saved on its page.
+    const savedSince =
+      !ownsAnnotationMode(entry, payload) &&
+      JSON.stringify(entry.annotationSessions.get(annotationPageKey(entry, payload.session.page.url))?.session) !== JSON.stringify(payload.session);
+    const { pageKey, token: sessionToken } = savedSince
+      ? { pageKey: annotationPageKey(entry, payload.session.page.url), token: randomUUID() }
+      : storeAnnotationSession(entry, payload.session);
     await withBrowserOperation(browserSession, async () => {
       if (ownsAnnotationMode(entry, payload)) entry.annotationEnabled = false;
       // Captured now, before returning: the preload only tears down the

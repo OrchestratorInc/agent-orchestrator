@@ -2363,6 +2363,10 @@ describe("BrowserPanel", () => {
 		const comments = [calls[0], ...calls.slice(2)].flatMap((call) => [...(call[2].text as string).matchAll(/^Comment: (.*)$/gm)].map(([, comment]) => comment));
 		expect(comments.length).toBeGreaterThan(3);
 		expect(comments.join(" ")).toBe(`${words.join(" ")} One more thing.`);
+		// The interrupted parts keep their numbers to the end; the addition is a message of its own.
+		const total = calls.length - 2;
+		const part = (call: (typeof calls)[number]) => /^Part: (.*)$/m.exec(call[2].text)?.[1];
+		expect([calls[0], ...calls.slice(2)].map(part)).toEqual([...Array.from({ length: total }, (_, index) => `${index + 1} of ${total}`), undefined]);
 		expect(new Set(calls.map((call) => call[3].idempotencyKey)).size).toBe(calls.length - 1);
 	});
 

@@ -59,6 +59,14 @@ describe("createBrowserAnnotationContext", () => {
 });
 
 describe("formatBrowserAnnotationMessages", () => {
+	it("labels what takes the place of parts that will not come", () => {
+		const session = createBrowserAnnotationSession("https://example.test/", "Example");
+		const payload = submitPayload(session);
+		const partOf = (options?: { continued: boolean }) => formatBrowserAnnotationMessages(payload, options).map(({ text }) => /^Part: (.*)$/m.exec(text)?.[1]);
+		expect(partOf()).toEqual([undefined]);
+		expect(partOf({ continued: true })).toEqual(["continued"]);
+	});
+
 	it("builds a compact, structured handoff with precise visual changes", () => {
 		const session = createBrowserAnnotationSession("https://www.google.com/", "Google");
 		session.annotations.push({

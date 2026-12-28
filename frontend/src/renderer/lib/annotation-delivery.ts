@@ -38,22 +38,24 @@ export function annotationBatch(payload: BrowserAnnotationSubmitPayload): string
 }
 
 /**
- * Makes the messages for what of the batch has not arrived. One already tried may
- * have arrived all the same, so it goes again as it was, under its own key.
+ * Makes the messages for what of the batch has not arrived. Those waiting stay as they
+ * are when the batch only grew. Otherwise only one already tried does, under its own
+ * key, as it may have arrived all the same.
  */
 export function planAnnotationDelivery(
 	delivery: AnnotationDelivery,
 	payload: BrowserAnnotationSubmitPayload,
 	attachmentIds: string[],
-	format: (arrived: ReadonlyMap<string, number>) => BrowserAnnotationMessage[],
+	format: (arrived: ReadonlyMap<string, number>, continued: boolean) => BrowserAnnotationMessage[],
 ): void {
 	const versions = new Set(versionsOf(payload));
-	const tried = delivery.pending.filter(({ attempted, delivers }) => attempted && Object.keys(delivers).every((version) => versions.has(version)));
+	const holds = ({ delivers }: PendingAnnotationMessage) => Object.keys(delivers).every((version) => versions.has(version));
+	const kept = delivery.pending.every(holds) ? delivery.pending : delivery.pending.filter((message) => message.attempted && holds(message));
 	for (const version of delivery.arrived.keys()) if (!versions.has(version)) delivery.arrived.delete(version);
-	const covered = new Map([...delivery.arrived, ...tried.flatMap(({ delivers }) => Object.entries(delivers))]);
-	const rest = format(covered);
+	const covered = new Map([...delivery.arrived, ...kept.flatMap(({ delivers }) => Object.entries(delivers))]);
+	const rest = format(covered, kept.length < delivery.pending.length && covered.size > 0);
 	delivery.pending = [
-		...tried,
+		...kept,
 		...rest.map((message, index) => ({
 			...message,
 			key: crypto.randomUUID(),

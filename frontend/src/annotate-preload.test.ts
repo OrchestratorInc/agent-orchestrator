@@ -1067,6 +1067,7 @@ describe("annotation on an agent tab's viewer", () => {
 	let requests: Array<Record<string, unknown>> = [];
 	let located: unknown = { x: 110, y: 220, width: 80, height: 30 };
 	let locator: string | undefined;
+	let holdLocate: ((selectors: string[], answer: () => void) => void) | undefined;
 	const spies: Array<{ mockRestore: () => void }> = [];
 
 	function fromViewer(data: Record<string, unknown>): void {
@@ -1099,10 +1100,13 @@ describe("annotation on an agent tab's viewer", () => {
 				request.aoAnnotate === "inspect"
 					? { context, locator, rect: { x: 100, y: 200, width: 80, height: 30 } }
 					: { rects: (request.selectors as string[]).map(() => located) };
-			queueMicrotask(() => fromViewer({ aoAnnotateReply: request.id, page, ...answer }));
+			const reply = () => queueMicrotask(() => fromViewer({ aoAnnotateReply: request.id, page, ...answer }));
+			if (holdLocate && request.aoAnnotate === "locate") holdLocate(request.selectors as string[], reply);
+			else reply();
 		}) as typeof window.postMessage));
 		fromViewer({ aoAnnotatePage: page });
 		electronMocks.send.mockClear();
+		holdLocate = undefined;
 		setRemoteMode(true);
 	});
 
@@ -1336,6 +1340,30 @@ describe("annotation on an agent tab's viewer", () => {
 		expect(document.querySelector("[data-ao-annotation-root]")).toBeNull();
 	});
 
+	it("uses a slow group's answer although the next round's fast group has answered", async () => {
+		const held: Array<() => void> = [];
+		holdLocate = (selectors, answer) => {
+			if (selectors.length < 64) return answer();
+			held.push(answer);
+		};
+		await annotateSeventy();
+		window.dispatchEvent(new Event("resize"));
+		await vi.waitFor(() => expect(held).toHaveLength(2));
+		await vi.waitFor(() => expect(overlayRoot().querySelectorAll(".marker")).toHaveLength(6));
+		held[0]!();
+		await vi.waitFor(() => expect(overlayRoot().querySelectorAll(".marker")).toHaveLength(70));
+		// For the same elements the newer answer still wins, whichever comes last.
+		located = { x: 110, y: 300, width: 80, height: 30 };
+		window.dispatchEvent(new Event("resize"));
+		await vi.waitFor(() => expect(held).toHaveLength(3));
+		held[2]!();
+		const top = () => overlayRoot().querySelector<HTMLElement>(".marker")?.style.top;
+		await vi.waitFor(() => expect(top()).toBe(`${300 - 9}px`));
+		held[1]!();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(top()).toBe(`${300 - 9}px`);
+	});
+
 	it("leaves the batch alone when the toolbar's action was meant for another page", async () => {
 		electronMocks.listeners.get("browser:annotation:action")!({}, "discard-all");
 		await saveComment();
@@ -1371,7 +1399,7 @@ describe("annotation on an agent tab's viewer", () => {
 		expect(electronMocks.send).toHaveBeenCalledWith("browser:annotation:cancel", { reason: "navigation", run: 8 });
 	});
 
-	it("asks for more elements than a viewer finds at once in groups, and marks them all", async () => {
+	async function annotateSeventy(): Promise<void> {
 		electronMocks.listeners.get("browser:annotation:action")!({}, "discard-all");
 		await saveComment();
 		const [saved] = latestSession().annotations;
@@ -1384,6 +1412,10 @@ describe("annotation on an agent tab's viewer", () => {
 		setRemoteMode(false);
 		requests = [];
 		electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, session: { ...latestSession(), annotations } });
+	}
+
+	it("asks for more elements than a viewer finds at once in groups, and marks them all", async () => {
+		await annotateSeventy();
 		await vi.waitFor(() => expect(overlayRoot().querySelectorAll(".marker")).toHaveLength(70));
 		const groups = asked("locate").map(({ selectors }) => (selectors as string[]).length);
 		expect(groups.slice(0, 2)).toEqual([64, 6]);

@@ -2017,7 +2017,8 @@ let remoteSeq = 0;
 let remoteRun = 0;
 /** Position lookups overlap: a reply older than the last one used is dropped. */
 let relocateAsked = 0;
-let relocateUsed = 0;
+/** By locator, the latest question whose answer was used. */
+const relocateUsed = new Map<string, number>();
 /** The stored session after a viewer reload, until the viewer reports its page. */
 let heldSession: BrowserAnnotationSession | null = null;
 /** The batch last discarded, so a send still waiting for paint drops it. */
@@ -2206,10 +2207,11 @@ async function relocateSome(selectors: string[], asked: number): Promise<void> {
 	const run = remoteRun;
 	const reply = await askViewer({ aoAnnotate: "locate", selectors });
 	const rects: unknown = reply?.rects;
-	if (run !== remoteRun || asked < relocateUsed || !enabled || !remote || !Array.isArray(rects)) return;
-	relocateUsed = asked;
+	if (run !== remoteRun || !enabled || !remote || !Array.isArray(rects)) return;
 	let changed = false;
 	selectors.slice(0, rects.length).forEach((selector, index) => {
+		if (asked < (relocateUsed.get(selector) ?? 0)) return;
+		relocateUsed.set(selector, asked);
 		const rect = remoteRect(rects[index]);
 		const current = remoteLocated.get(selector);
 		if (rect) {
@@ -2262,6 +2264,7 @@ function dropRemoteWork(): void {
 	remoteRun++;
 	for (const done of remoteReplies.values()) done(null);
 	remoteReplies.clear();
+	relocateUsed.clear();
 	hoverBusy = false;
 	hoverNext = null;
 	hoverAt = null;

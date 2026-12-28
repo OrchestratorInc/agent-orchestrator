@@ -6710,6 +6710,34 @@ describe("agent browser runtime", () => {
 			expect(last("browser:annotation:submitted")).not.toHaveProperty("annotating");
 		});
 
+		it("delivers a late batch without touching what a newer run saved on the same page", async () => {
+			const { invoke, invokeFromTab, sendFromTab, agent, viewId, last } = await annotateAgentPage();
+			const sent = submittedAnnotationSession(pageA);
+			sendFromTab("browser:annotation:state", agent.id, sent);
+			await invoke("browser:annotation:setMode", { viewId, enabled: true });
+			const newer = submittedAnnotationSession(pageA, [{ body: "Make this button blue.", selector: "button" }, { body: "And this one.", selector: "a" }]);
+			sendFromTab("browser:annotation:state", agent.id, newer);
+			await invokeFromTab("browser:annotation:submit", agent.id, { session: sent, run: 1 });
+			const submitted = last("browser:annotation:submitted")!;
+			expect(submitted).toMatchObject({ pageKey: pageA, session: sent, annotating: true });
+			agent.send.mockClear();
+			await invoke("browser:annotation:complete", { viewId, tabId: "a1", pageKey: pageA, sessionToken: submitted.sessionToken, success: true });
+			expect(agent.send).not.toHaveBeenCalled();
+			await invoke("browser:annotation:setMode", { viewId, enabled: true });
+			expect(agent.send).toHaveBeenLastCalledWith("browser:annotation:setMode", expect.objectContaining({ session: newer }));
+		});
+
+		it("clears a late batch once delivered when nothing newer was saved on its page", async () => {
+			const { invoke, invokeFromTab, sendFromTab, agent, viewId, last } = await annotateAgentPage();
+			const sent = submittedAnnotationSession(pageA);
+			sendFromTab("browser:annotation:state", agent.id, sent);
+			await invoke("browser:annotation:setMode", { viewId, enabled: true });
+			await invokeFromTab("browser:annotation:submit", agent.id, { session: structuredClone(sent), run: 1 });
+			const { sessionToken } = last("browser:annotation:submitted") as { sessionToken: string };
+			await invoke("browser:annotation:complete", { viewId, tabId: "a1", pageKey: pageA, sessionToken, success: true });
+			expect(last("browser:annotation:state")).toMatchObject({ count: 0 });
+		});
+
 		it("clears a sent batch without stopping annotating that started again on its page", async () => {
 			const { invoke, invokeFromTab, agent, viewId, last } = await annotateAgentPage();
 			await invokeFromTab("browser:annotation:submit", agent.id, { session: submittedAnnotationSession(pageA), run: 1 });

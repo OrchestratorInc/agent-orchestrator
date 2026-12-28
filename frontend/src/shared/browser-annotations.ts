@@ -306,10 +306,13 @@ export function annotationVersion(annotation: BrowserSavedAnnotation): string {
 	return `${annotation.id}@${annotation.updatedAt}`;
 }
 
-/** What has not arrived yet, in one message, or several when one cannot hold every comment. */
+/**
+ * What has not arrived yet, in one message, or several when one cannot hold every comment.
+ * continued: it takes the place of numbered parts that will not come.
+ */
 export function formatBrowserAnnotationMessages(
 	payload: BrowserAnnotationSubmitPayload,
-	options?: { screenshotPaths?: string[]; arrived?: ReadonlyMap<string, number> },
+	options?: { screenshotPaths?: string[]; arrived?: ReadonlyMap<string, number>; continued?: boolean },
 ): BrowserAnnotationMessage[] {
 	const { session } = payload;
 	const screenshotPaths = options?.screenshotPaths ?? [];
@@ -331,7 +334,7 @@ export function formatBrowserAnnotationMessages(
 			"</browser_annotations>",
 		].join("\n");
 	};
-	const fits = (blocks: AnnotationBlock[], last?: boolean) => byteLength(message(blocks, "10 of 10", last)) <= MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH;
+	const fits = (blocks: AnnotationBlock[], last?: boolean) => byteLength(message(blocks, "continued, 10 of 10", last)) <= MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH;
 	// The last message also lists the pictures; a very long list can't take the comments' room.
 	const withPictures = byteLength(screenshotPaths.join("\n")) < 1_000;
 	annotationBlocks = session.annotations.flatMap((annotation) =>
@@ -345,7 +348,7 @@ export function formatBrowserAnnotationMessages(
 		else current.push(block);
 	}
 	return parts.map((blocks, index) => ({
-		text: limitMessage(message(blocks, parts.length > 1 ? `${index + 1} of ${parts.length}` : ""), MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH),
+		text: limitMessage(message(blocks, [...(options?.continued ? ["continued"] : []), ...(parts.length > 1 ? [`${index + 1} of ${parts.length}`] : [])].join(", ")), MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH),
 		delivers: Object.fromEntries(blocks.map(({ version, end }) => [version, end])),
 	}));
 }

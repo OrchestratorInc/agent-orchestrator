@@ -319,8 +319,8 @@ export function useBrowserAnnotationQueue({
 						} catch { /* A disconnected host cannot resolve a preview capability. */ }
 						sendPayload = { ...payload, session: { ...payload.session, page: { ...payload.session.page, url: pageUrl } } };
 					}
-					planAnnotationDelivery(delivery, payload, attachmentIds, (arrived) =>
-						formatBrowserAnnotationMessages(sendPayload, { screenshotPaths, arrived }),
+					planAnnotationDelivery(delivery, payload, attachmentIds, (arrived, continued) =>
+						formatBrowserAnnotationMessages(sendPayload, { screenshotPaths, arrived, continued }),
 					);
 				}
 				for (let message = delivery.pending[0]; message; message = delivery.pending[0]) {
