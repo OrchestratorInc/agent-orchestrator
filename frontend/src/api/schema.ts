@@ -12711,6 +12711,7 @@ export interface components {
             hint?: string;
             label: string;
             name: string;
+            revision?: string;
             withdrawFailed?: boolean;
         };
         ProviderKeyCheck: {
@@ -13338,6 +13339,7 @@ export interface components {
         };
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
+            clientMessageId?: string;
             message: string;
             senderHost?: components["schemas"]["MessageSenderHost"];
             senderName?: string;
@@ -20106,7 +20108,10 @@ export interface operations {
     };
     removeProviderKey: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Observed credential revision from GET /api/v1/agents/provider-keys. When set, removal fails with 409 if the stored key changed. */
+                revision?: string;
+            };
             header?: never;
             path: {
                 /** @description Provider environment variable, such as ANTHROPIC_API_KEY. */
@@ -20127,6 +20132,15 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21534,9 +21548,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CloudSpawnRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {
@@ -30545,9 +30561,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SpawnSessionRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {
@@ -35605,9 +35623,11 @@ export interface operations {
             };
             cookie?: never;
         };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SteerConversationRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {
@@ -41798,9 +41818,11 @@ export interface operations {
             };
             cookie?: never;
         };
+        /** @description With X-AO-Attachment-Upload: 1, send a request part containing {request, files: [{name, size, sha256}]} followed by one file part per entry, in order. */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SendSessionMessageRequest"];
+                "multipart/form-data": unknown;
             };
         };
         responses: {

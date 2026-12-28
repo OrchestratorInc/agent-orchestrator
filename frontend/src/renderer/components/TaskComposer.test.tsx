@@ -169,6 +169,7 @@ vi.mock("../lib/cloud-attachments", async (importOriginal) => ({
 	uploadCloudAttachment: h.cloudUpload,
 }));
 
+import { TaskModelPicker } from "./TaskModelControls";
 import { resetKeptTaskPreparationsForTests, TaskComposer, useTaskLaunch } from "./TaskComposer";
 import { CloudCpError } from "../lib/cloud-cp";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
@@ -331,6 +332,34 @@ afterEach(() => {
 });
 
 describe("TaskComposer", () => {
+	it("isolates task searches and late refresh failures across local and cloud for the same agent", async () => {
+		const user = userEvent.setup();
+		const refresh = Promise.withResolvers<void>();
+		const onModelChange = vi.fn();
+		const picker = (cloud: boolean, fetching = false) => (
+			<TaskModelPicker agentId="codex" agentLabel="Codex" projectId="" id="model" allowNativeSelection={cloud}
+				catalog={{ selectionMode: "catalog", customModelEntry: cloud ? "direct" : "none", allowCustom: cloud, models: [] }}
+				mode="" value="" disabled={false} showFollowAgentAction fetching={fetching}
+				onRefresh={() => refresh.promise} onModelChange={onModelChange} onModeChange={vi.fn()} />
+		);
+		const { rerender } = render(picker(false, true));
+		const trigger = () => screen.getByRole("button", { name: "Model" });
+		await user.click(trigger());
+		expect(screen.getByText("Loading models…")).toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "Refreshing..." })).toHaveAttribute("aria-disabled", "true");
+		rerender(picker(false));
+		await user.click(screen.getByRole("menuitem", { name: "Refresh models" }));
+		rerender(picker(true));
+		expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+		await user.click(trigger());
+		await user.type(screen.getByRole("searchbox"), "cloud/model");
+		await act(async () => refresh.reject(new Error("Old refresh failed")));
+		expect(screen.queryByText("Retry refresh")).not.toBeInTheDocument();
+		rerender(picker(false));
+		expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+		expect(onModelChange).not.toHaveBeenCalled();
+	});
+
 	it("requires a named branch and a second Start before retrying a checked out branch", async () => {
 		let delegates = 0;
 		h.post.mockImplementation(async (path: string) => {

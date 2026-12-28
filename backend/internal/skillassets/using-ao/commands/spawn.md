@@ -10,6 +10,11 @@ To wait for a session you spawned, run `ao session wait <id>` once, not a loop o
 `ao session get`. In a chat whose shell cannot reach the daemon, use the
 `session_wait` tool.
 
+Use `ao spawn --name Check --prompt "Check these" --attach screen.png --attach notes.txt`.
+To forward a file from this chat, give its `.ao/attachments/…` path.
+Repeat `--attach` for up to eight files. Retry the same files and text with
+the same `--client-message-id` if delivery is uncertain.
+
 ## Syntax
 
 ```
@@ -46,8 +51,11 @@ ao spawn [flags]
 `--agent` is an alias for `--harness`.
 
 It prints `spawned session <id> "<name>" (<status>)`; with `--json`,
-`{session: {id, status, displayName, url?, provisionState?}, ...}`, where
-fields marked `?` are left out when empty. If the command exits with an error,
+`{session: {id, status, displayName, url?, provisionState?, harness?, model?, modelPending?, effort?}, ...}`, where
+fields marked `?` are left out when empty. The session reports the settings
+returned by the daemon. A true `modelPending` means the model is still being
+determined. Check the account with `ao account show <id>`.
+If the command exits with an error,
 a session may or may not exist: check `ao session ls` before spawning again, and
 follow the error's own retry advice. Pass the session id to `ao session wait`.
 
