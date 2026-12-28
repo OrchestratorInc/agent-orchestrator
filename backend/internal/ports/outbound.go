@@ -703,7 +703,7 @@ type WorkspaceConfig struct {
 	// Restore carries it forward without re-resolving repository defaults.
 	BaseRef string
 	// StartRef starts a FreshBranch at exactly this commit instead of the
-	// repository default. Only session import sets it.
+	// repository default. Session import and subagents set it.
 	StartRef string
 	// RepoPath optionally overrides ProjectID-based repo resolution.
 	RepoPath string
