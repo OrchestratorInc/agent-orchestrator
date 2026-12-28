@@ -3,7 +3,6 @@ package agy
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"io/fs"
 	"maps"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 

@@ -8,7 +8,7 @@
 export const REVIEW_MENU_TRIGGER = "h-control-sm gap-1 bg-transparent px-1.5 text-xs";
 
 /** Denser than the app's action-menu rows: these lists of commits and branches run long. */
-export const REVIEW_MENU_ROW = "gap-2 py-1 text-xs [&_svg]:size-icon-md";
+export const REVIEW_MENU_ROW = "gap-2 py-1 text-xs [&_svg]:size-icon-sm";
 
 /** How many rows a list's box shows; the rest scroll. A list this short shows whole, with no search. */
 export const REVIEW_MENU_VISIBLE_ROWS = 7;

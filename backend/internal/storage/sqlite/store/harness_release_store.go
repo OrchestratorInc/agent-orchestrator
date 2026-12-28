@@ -3,11 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -19,7 +19,7 @@ func (s *Store) SetManagedHarnessRelease(ctx context.Context, harness domain.Age
 	if err := s.qw.SetManagedHarnessRelease(ctx, gen.SetManagedHarnessReleaseParams{
 		Harness: string(harness), Release: release, UpdatedAt: at,
 	}); err != nil {
-		return fmt.Errorf("record managed release of %s: %w", harness, err)
+		return errors.Errorf("record managed release of %s: %w", harness, err)
 	}
 	return nil
 }
@@ -29,7 +29,7 @@ func (s *Store) SetManagedHarnessRelease(ctx context.Context, harness domain.Age
 func (s *Store) ListHarnessReleasesInUse(ctx context.Context, harness domain.AgentHarness) ([]string, error) {
 	releases, err := s.qr.ListHarnessReleasesInUse(ctx, string(harness))
 	if err != nil {
-		return nil, fmt.Errorf("list releases of %s in use: %w", harness, err)
+		return nil, errors.Errorf("list releases of %s in use: %w", harness, err)
 	}
 	return releases, nil
 }
@@ -39,15 +39,15 @@ func (s *Store) PruneSessionHarnessReleases(ctx context.Context) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.PruneSessionHarnessReleases(ctx); err != nil {
-		return fmt.Errorf("prune session harness releases: %w", err)
+		return errors.Errorf("prune session harness releases: %w", err)
 	}
 	return nil
 }
 
 // ClaimLiveChatControllerGeneration claims generation for a Chat that
 // reconnected to its still-running provider. In the same transaction it
-// carries the release the replaced generation ran, and its stale-release
-// mark, to the new one: the provider process is the same, and no cleanup can
+// carries the release the replaced generation ran, its stale-release mark
+// and its orchestrator prompt to the new one: the provider process is the same, and no cleanup can
 // prune the old generation's row between the claim and the carry.
 func (s *Store) ClaimLiveChatControllerGeneration(ctx context.Context, id domain.SessionID, generation string) error {
 	s.writeMu.Lock()
@@ -76,12 +76,17 @@ func (s *Store) ClaimLiveChatControllerGeneration(ctx context.Context, id domain
 		if err := q.CarryHarnessReleaseToLaunch(ctx, gen.CarryHarnessReleaseToLaunchParams{
 			NewLaunch: generation, SessionID: string(id), OldLaunch: previous,
 		}); err != nil {
-			return fmt.Errorf("carry release: %w", err)
+			return errors.Errorf("carry release: %w", err)
 		}
 		if _, err := q.CarryStaleBinaryToLaunch(ctx, gen.CarryStaleBinaryToLaunchParams{
 			NewLaunch: generation, SessionID: id, OldLaunch: previous,
 		}); err != nil {
-			return fmt.Errorf("carry stale release mark: %w", err)
+			return errors.Errorf("carry stale release mark: %w", err)
+		}
+		if err := q.CarryOrchestratorPromptLaunch(ctx, gen.CarryOrchestratorPromptLaunchParams{
+			NewGeneration: generation, SessionID: string(id), OldGeneration: previous,
+		}); err != nil {
+			return errors.Errorf("carry orchestrator prompt: %w", err)
 		}
 		return nil
 	})

@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { PageTopbarSurface } from "./PageTopbar";
@@ -34,7 +33,6 @@ export function CenterPanelShell({
 	topbar?: boolean;
 }) {
 	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const isFullScreen = useWindowFullScreen();
 	const isMac = isMacPlatform();
 	const isLinux = isLinuxPlatform();
@@ -44,13 +42,9 @@ export function CenterPanelShell({
 	// With the sidebar closed the traffic lights and nav cluster float over the
 	// panel's top-left corner, so the band stays even when the page has no bar.
 	const reservesTopbarBand = topbar || titlebarClearance;
-	// On macOS the top bar floats on the window chrome, except in native fullscreen.
-	const floatingTopbar = align && !isFullScreen;
+	const floatingTopbar = align;
 	const bare = floatingTopbar && !reservesTopbarBand;
-	// Interface v2 draws a bare panel with the floating bar's frame too, its top
-	// at the window inset, so opening or closing the sidebar only slides the top
-	// edge instead of swapping frames.
-	const floatingFrame = floatingTopbar && (reservesTopbarBand || newDesktopUi);
+	const floatingFrame = floatingTopbar;
 	// Tabs are pills on every macOS panel, whatever its band, so no frame can
 	// draw them in the other platforms' flat strip.
 	const pillTabs = align;

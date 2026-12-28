@@ -1,19 +1,18 @@
 // Package providerkeys stores provider environment credentials for AO-launched
 // harnesses. Values never appear in API responses or command arguments:
-// runtimes hand them to sessions through the process environment, and the
-// tmux runtime through a 0600 file the pane's shell reads and deletes.
+// runtimes hand them to sessions through the process environment.
 package providerkeys
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -244,7 +243,7 @@ func writeJSON(ctx context.Context, dataDir, name string, value any) error {
 		return err
 	}
 	if err := os.Rename(tmp.Name(), filepath.Join(dataDir, name)); err != nil {
-		return fmt.Errorf("replace provider key store: %w", err)
+		return errors.Errorf("replace provider key store: %w", err)
 	}
 	return nil
 }

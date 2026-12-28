@@ -39,11 +39,11 @@ export function SharedProjectMark({ share }: { share: WorkspaceShare }) {
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<span
-					className="sidebar-expanded-chrome relative z-[1] inline-grid size-icon-md shrink-0 translate-y-px place-items-center text-passive group-data-[collapsible=icon]:hidden"
+					className="sidebar-expanded-chrome relative z-[1] inline-grid size-icon-sm shrink-0 translate-y-px place-items-center text-passive group-data-[collapsible=icon]:hidden"
 					aria-label={lines.join(". ")}
 					data-shared-project-mark=""
 				>
-					<Users className="size-icon-md!" aria-hidden="true" />
+					<Users className="size-icon-sm!" aria-hidden="true" />
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side="right" className="flex flex-col gap-0.5">

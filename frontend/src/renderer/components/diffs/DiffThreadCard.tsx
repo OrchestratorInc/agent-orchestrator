@@ -1,6 +1,6 @@
-import { useMutation } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Loader2, MoreHorizontal, Reply } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { CancelledError, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowDown, ArrowUp, MoreHorizontal, Reply } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, MessageSquarePlus } from "@/components/app-icons";
 import { usePRCommentWrites } from "../../hooks/usePRCommentWrites";
@@ -52,6 +52,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 }) {
 	const { t } = useTranslation();
 	const { key, pr, thread } = entry;
+	const queryClient = useQueryClient();
 	const { canWrite, refresh, postComment, resolveThread } = usePRCommentWrites(pr, session, hostId);
 	const addToChat = useAddTextToChat(session.id, hostId);
 	const [error, setError] = useState<string | null>(null);
@@ -63,17 +64,31 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 	const draft = state.replies.get(key);
 	// Folding keeps a reply draft; reopening the thread brings it back.
 	const open = state.expanded.has(key);
+	const cardRef = useRef<HTMLDivElement>(null);
+	// Folding, opening and replying replace the control that was pressed; this names the one to focus instead.
+	const focusNext = useRef<"row" | "comment" | "reply" | "resolve">(undefined);
+	useEffect(() => {
+		const card = cardRef.current;
+		const next = focusNext.current && card?.querySelector<HTMLElement>(`[data-thread-focus="${focusNext.current}"]:not(:disabled)`);
+		if (!card || !next) return;
+		focusNext.current = undefined;
+		// Only when the control that had the focus is gone or off.
+		if (document.activeElement === document.body || document.activeElement?.matches(":disabled")) next.focus({ preventScroll: true });
+	});
 	const fail = (reason: unknown, fallback: string) => setError(reason instanceof Error ? reason.message : fallback);
 
 	const resolve = useMutation({
-		mutationFn: () => resolveThread(first?.url ?? ""),
+		mutationFn: () => resolveThread(first?.url ?? "", thread.id),
 		onMutate: () => setError(null),
-		onSuccess: async () => { state.markResolved(key); await refresh(); },
-		onError: (reason) => fail(reason, t("pr.comments.resolveFailed")),
+		onSuccess: async () => { focusNext.current = "row"; state.markResolved(key); await refresh(); },
+		onError: (reason) => { focusNext.current = "resolve"; fail(reason, t("pr.comments.resolveFailed")); },
 	});
+	const replyMutation = { mutationKey: ["diff-thread-reply", hostId ?? "local", session.id, key], exact: true };
+	const postingReply = useIsMutating(replyMutation) > 0;
 	const post = useMutation({
+		mutationKey: replyMutation.mutationKey,
 		mutationFn: (body: string) => postComment({ body, threadId: thread.id }),
-		onSuccess: async () => { state.closeReply(key); await refresh(); },
+		onSuccess: async () => { focusNext.current = "reply"; state.closeReply(key); await refresh(); },
 	});
 	const quote = () => thread.comments.map((comment, index) => quoteForChat(
 		comment.author,
@@ -83,6 +98,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 	)).join("\n>\n");
 	const authors = [...new Set(thread.comments.map((comment) => comment.author))].slice(0, 2);
 	const label = t("files.threadOn", { location });
+	const resolvedId = useId();
 
 	return (
 		<div
@@ -90,17 +106,20 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 			data-diff-thread={key}
 			data-state={open ? "open" : "folded"}
 			data-testid="diff-thread"
+			ref={cardRef}
 		>
 			{!open ? (
 				<Pressable
 					aria-expanded={false}
+					aria-describedby={resolved ? resolvedId : undefined}
 					aria-label={t("files.threadShow", { name: author, location })}
+					data-thread-focus="row"
 					className={cn(
 						"flex h-8 w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-background pl-1.5 pr-1.5 text-xs transition-colors hover:bg-interactive-hover/40 focus-visible:ring-2 focus-visible:ring-ring/60",
 						resolved && "text-muted-foreground",
 						highlighted && "ring-2 ring-ring/60",
 					)}
-					onClick={() => state.toggle(key)}
+					onClick={() => { focusNext.current = "comment"; state.toggle(key); }}
 				>
 					<span className="flex shrink-0">
 						{authors.map((name, index) => (
@@ -111,18 +130,20 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 					</span>
 					<span className={cn("shrink-0 font-semibold", resolved ? "text-muted-foreground" : "text-foreground")}>{author}</span>
 					{resolved ? (
-						<span className="inline-flex shrink-0 items-center gap-1 font-medium text-success">
+						<span className="inline-flex shrink-0 items-center gap-1 font-medium text-success" id={resolvedId}>
 							<Check aria-hidden="true" className="size-icon-xs" />
 							{t("files.threadResolved")}
 						</span>
 					) : null}
 					<span className="min-w-0 flex-1 truncate text-muted-foreground">{threadExcerpt(first?.body ?? "")}</span>
-					{thread.comments.length > 1 ? <span className="shrink-0 rounded-full bg-foreground/10 px-1.5 text-micro font-medium text-muted-foreground">{thread.comments.length}</span> : null}
+					{thread.comments.length > 1 ? <span className="shrink-0 rounded-full bg-foreground/10 px-1.5 text-caption font-medium text-muted-foreground">{thread.comments.length}</span> : null}
 					<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				</Pressable>
 			) : (
 				<article
 					aria-label={label}
+					data-thread-focus="comment"
+					tabIndex={-1}
 					className={cn(
 						"flex min-w-0 max-w-[44rem] flex-col rounded-lg border border-border bg-background px-3 pb-1.5 pt-2 text-xs",
 						highlighted && "ring-2 ring-ring/60",
@@ -131,7 +152,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 					<div className="flex min-w-0 items-center gap-2">
 						<PRAvatar bot={first?.isBot} name={author} size="md" />
 						<span className="min-w-0 truncate font-semibold text-foreground">{author}</span>
-						{first?.isBot ? <span className="shrink-0 rounded-sm border border-border px-1 text-micro font-medium text-muted-foreground">{t("pr.comments.bot")}</span> : null}
+						{first?.isBot ? <span className="shrink-0 rounded-sm border border-border px-1 text-caption font-medium text-muted-foreground">{t("pr.comments.bot")}</span> : null}
 						{first?.createdAt ? <span className="shrink-0 text-muted-foreground" title={first.createdAt}>{formatTimeCompact(first.createdAt)}</span> : null}
 						{resolved ? <span className="shrink-0 font-medium text-success">{t("files.threadResolved")}</span> : null}
 						<span className="ml-auto" />
@@ -144,7 +165,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 								</Button>
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align="end" className="min-w-40">
-								<DropdownMenuItem onSelect={() => state.toggle(key)}>{t("files.threadHide")}</DropdownMenuItem>
+								<DropdownMenuItem onSelect={() => { focusNext.current = "row"; state.toggle(key); }}>{t("files.threadHide")}</DropdownMenuItem>
 								{first?.url ? <DropdownMenuSeparator /> : null}
 								{first?.url ? (
 									<>
@@ -155,7 +176,7 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 							</DropdownMenuContent>
 						</DropdownMenu>
 					</div>
-					<div className="ml-7 mt-0.5 min-w-0 text-foreground/90">
+					<div className="ml-7 mt-0.5 min-w-0 text-foreground">
 						<PRCommentBody body={first?.body ?? ""} />
 					</div>
 					{thread.comments.slice(1).map((reply) => (
@@ -165,37 +186,40 @@ export function DiffThreadCard({ entry, highlighted, hostId, onNext, onPrevious,
 								<span className="truncate font-semibold text-foreground">{reply.author}</span>
 								{reply.createdAt ? <span className="shrink-0 text-muted-foreground">{formatTimeCompact(reply.createdAt)}</span> : null}
 							</span>
-							<div className="ml-5.5 min-w-0 text-foreground/90"><PRCommentBody body={reply.body} /></div>
+							<div className="ml-5.5 min-w-0 text-foreground"><PRCommentBody body={reply.body} /></div>
 						</div>
 					))}
 					{draft !== undefined && canWrite && !resolved ? (
 						<div className="ml-7 mt-2">
 							<PRCommentComposer
 								autoFocus
-								busy={post.isPending}
+								busy={postingReply}
 								error={post.error instanceof Error ? post.error.message : null}
 								initial={draft}
-								onCancel={() => { post.reset(); state.closeReply(key); }}
+								onCancel={() => { focusNext.current = "reply"; post.reset(); state.closeReply(key); }}
 								onDraft={(text) => state.saveReply(key, text)}
 								onEdit={() => { if (post.error) post.reset(); }}
-								onSubmit={(body) => post.mutateAsync(body)}
+								onSubmit={async (body) => {
+									if (queryClient.isMutating(replyMutation)) throw new CancelledError();
+									await post.mutateAsync(body);
+								}}
 								placeholder={t("pr.comments.replyPlaceholder")}
 								submitLabel={t("pr.comments.reply")}
 							/>
 						</div>
 					) : null}
-					{error ? <p className="ml-7 mt-1 text-2xs font-medium text-error" role="status">{error}</p> : null}
+					{error ? <p className="ml-7 mt-1 text-caption font-medium text-error" role="status">{error}</p> : null}
 					{resolved ? <div className="h-1" /> : (
 						<div className="mt-1 flex min-w-0 flex-wrap items-center justify-end gap-x-1 gap-y-1">
 							{canWrite && draft === undefined ? (
-								<Button onClick={() => state.openReply(key)} size="xs" variant="quiet">
+								<Button data-thread-focus="reply" onClick={() => state.openReply(key)} size="xs" variant="quiet">
 									<Reply aria-hidden="true" className="size-icon-sm" />
 									{t("pr.comments.reply")}
 								</Button>
 							) : null}
 							{canWrite ? (
-								<Button disabled={resolve.isPending} onClick={() => resolve.mutate()} size="xs" variant="quiet">
-									{resolve.isPending ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <Check aria-hidden="true" className="size-icon-sm" />}
+								<Button data-thread-focus="resolve" loading={resolve.isPending} loadingLabel={t("settings.harness.working")} onClick={() => resolve.mutate()} size="xs" variant="quiet">
+									<Check aria-hidden="true" className="size-icon-sm" />
 									{t("pr.comments.resolve")}
 								</Button>
 							) : null}

@@ -158,7 +158,7 @@ func TestValidateProjectImportMissingPathReturnsBlockingError(t *testing.T) {
 	if result.IsValid || result.NextStep != ImportNextStepError {
 		t.Fatalf("result = %#v, want invalid error", result)
 	}
-	wantActions(t, result.BlockingErrors, []string{"INVALID_PATH"})
+	wantActions(t, result.BlockingErrors, []string{"PATH_NOT_FOUND"})
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Validate created missing path: %v", err)
 	}
@@ -1185,5 +1185,114 @@ func TestPrepareGitEmptyCloneRecordsInitialBranchForWorkspaceResolution(t *testi
 				t.Fatalf("resolve prepared clone: %#v, %v", resolved, err)
 			}
 		})
+	}
+}
+
+func TestPrepareGitRejectsInvalidGitHubRepositoryName(t *testing.T) {
+	for _, name := range []string{"notes, ideas", "notes,-ideas", "my notes", ".", "..", "notes.git", "notes.GIT", strings.Repeat("x", 101)} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := gitRepoWithCommitWithOrigin(t, t.TempDir(), "")
+			ghCalled := false
+			originalGhOutput := importGhOutputFunc
+			importGhOutputFunc = func(context.Context, string, ...string) (string, error) {
+				ghCalled = true
+				return "", nil
+			}
+			t.Cleanup(func() { importGhOutputFunc = originalGhOutput })
+			svc := New(Deps{Store: newFakeStore()})
+
+			_, err := svc.PrepareGit(ctx, GitPreparationInput{
+				ImportKind:       ImportKindProject,
+				Path:             repo,
+				ApprovedActions:  []string{GitPreparationActionCreateRemoteRepository},
+				GitHubRepository: &GitHubRepositoryPreparation{Owner: "octo", Name: name},
+			})
+			wantCode(t, err, "IMPORT_GITHUB_REPOSITORY_NAME_INVALID")
+			if !strings.Contains(err.Error(), `cannot end in ".git" or be "." or ".."`) {
+				t.Fatalf("error %q does not name the reserved forms", err)
+			}
+			if ghCalled {
+				t.Fatal("gh repo create ran for an invalid repository name")
+			}
+		})
+	}
+}
+
+func TestValidateProjectImportKeepsWhitespaceInFolderName(t *testing.T) {
+	ctx := context.Background()
+	for _, name := range []string{"test   ", "  notes", "tesr,,,,"} {
+		t.Run(name, func(t *testing.T) {
+			folder := filepath.Join(t.TempDir(), name)
+			if err := os.Mkdir(folder, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			svc := New(Deps{Store: newFakeStore()})
+
+			result, err := svc.Validate(ctx, ImportValidationInput{ImportKind: ImportKindProject, Path: folder})
+			if err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			if !result.IsValid || result.NextStep != ImportNextStepPrepareGit {
+				t.Fatalf("result = %#v, want prepare_git", result)
+			}
+			if result.Root.RepoPath != folder {
+				t.Fatalf("repo path = %q, want %q", result.Root.RepoPath, folder)
+			}
+		})
+	}
+}
+
+func TestValidateProjectImportTrimsWhitespaceAroundPastedPath(t *testing.T) {
+	ctx := context.Background()
+	folder := t.TempDir()
+	svc := New(Deps{Store: newFakeStore()})
+
+	result, err := svc.Validate(ctx, ImportValidationInput{ImportKind: ImportKindProject, Path: "  " + folder + "\n"})
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if !result.IsValid || result.Root.RepoPath != folder {
+		t.Fatalf("result = %#v, want valid %q", result, folder)
+	}
+}
+
+// The desktop dialog normalizes a repository name before sending it
+// (CreateProjectFlow.tsx normalizeGitHubRepositoryName); every name it can
+// produce must pass here, or the user gets IMPORT_GITHUB_REPOSITORY_NAME_INVALID
+// for a name the dialog just showed as "Will create ...". These are the
+// dialog's own test outputs.
+func TestValidGitHubRepositoryNameAcceptsDialogNormalizedNames(t *testing.T) {
+	for _, name := range []string{"AO-Desktop-App", "notes-ideas-drafts", "Q3-plan-v2", "notes.git-v2", "release", "repository", ".github", "a..b", strings.Repeat("x", 100)} {
+		if !validGitHubRepositoryName(name) {
+			t.Errorf("validGitHubRepositoryName(%q) = false, want true", name)
+		}
+	}
+}
+
+func TestGitPathOutputStripsOnlyGitsTerminator(t *testing.T) {
+	for in, want := range map[string]string{
+		"/repo/test\n":     "/repo/test",
+		"/repo/test   \n":  "/repo/test   ",
+		"/repo/line\n\n":   "/repo/line\n",
+		"/repo/cr\r\n":     "/repo/cr\r",
+		"/repo/no-newline": "/repo/no-newline",
+	} {
+		if got := gitPathOutput(in); got != want {
+			t.Errorf("gitPathOutput(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestIsImportGitRepoForAFolderNameEndingInANewline(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "line\n")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Skipf("filesystem refuses a newline in a name: %v", err)
+	}
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v (%s)", err, out)
+	}
+	if !isImportGitRepo(repo) {
+		t.Fatal("isImportGitRepo = false for a repository whose folder name ends in a newline")
 	}
 }

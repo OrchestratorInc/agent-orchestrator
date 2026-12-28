@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 // withFakePidAlive replaces the pidAlive var for the duration of the test.
@@ -457,4 +459,24 @@ func TestSetRunFilePathEmptyClearsOverride(t *testing.T) {
 	if _, err := os.Stat(regPath); err != nil {
 		t.Fatalf("expected default HOME-based registry at %s: %v", regPath, err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	path := setupHome(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := Scan(context.Background())
+	errorstest.RequireStackless(t, ErrRegistryMalformed)
+	if !errors.Is(err, ErrRegistryMalformed) {
+		t.Fatalf("malformed-registry sentinel lost: %v", err)
+	}
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) {
+		t.Fatalf("JSON cause lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/runtime/conpty/ptyregistry")
 }

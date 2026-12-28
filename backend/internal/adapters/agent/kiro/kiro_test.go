@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -970,7 +971,7 @@ func TestSessionInfoFalseWhenNoHookMetadata(t *testing.T) {
 func TestResolveKiroBinaryFallback(t *testing.T) {
 	// When the binary is not on PATH or any well-known location, the resolver
 	// MUST surface ports.ErrAgentBinaryNotFound rather than a silent string
-	// fallback that lets a missing CLI launch into an empty tmux pane.
+	// fallback that lets a missing CLI launch into an empty pane.
 	bin, err := ResolveKiroBinary(context.Background())
 	if err != nil {
 		if !errors.Is(err, ports.ErrAgentBinaryNotFound) {
@@ -1052,4 +1053,58 @@ func kiroPromptFile(t *testing.T, body string) string {
 
 func kiroPromptURI(path string) string {
 	return "file://" + filepath.ToSlash(path)
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/kiro")
+}
+
+// The Terminal UI and Chat share .kiro/agents/ao.json in a worktree. A Chat
+// launch must not drop the model or the prompt-file reference the Terminal UI
+// path wrote when it has neither to set, and an inline Chat prompt still wins.
+func TestPrepareACPAgentKeepsTheTerminalModelAndPrompt(t *testing.T) {
+	plugin := &Plugin{resolvedBinary: "kiro-cli"}
+	workspace := t.TempDir()
+	promptFile := kiroPromptFile(t, "standing AO instructions")
+	if err := plugin.GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{
+		Config:           ports.AgentConfig{Model: "claude-sonnet-4-5"},
+		DataDir:          t.TempDir(),
+		SessionID:        "sess-1",
+		SystemPrompt:     "standing AO instructions",
+		SystemPromptFile: promptFile,
+		WorkspacePath:    workspace,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() (model, prompt string) {
+		t.Helper()
+		data, err := os.ReadFile(kiroAgentPath(workspace))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var topLevel map[string]json.RawMessage
+		if err := json.Unmarshal(data, &topLevel); err != nil {
+			t.Fatal(err)
+		}
+		return kiroStringField(topLevel, "model"), kiroStringField(topLevel, "prompt")
+	}
+	_, terminalPrompt := read()
+	if !strings.HasPrefix(terminalPrompt, "file://") {
+		t.Fatalf("terminal prompt = %q, want a file:// reference", terminalPrompt)
+	}
+
+	if err := PrepareACPAgent(context.Background(), workspace, ""); err != nil {
+		t.Fatal(err)
+	}
+	if model, prompt := read(); model != "claude-sonnet-4-5" || prompt != terminalPrompt {
+		t.Fatalf("after a Chat launch with no prompt: model=%q prompt=%q, want the terminal's", model, prompt)
+	}
+
+	if err := PrepareACPAgent(context.Background(), workspace, "chat rules"); err != nil {
+		t.Fatal(err)
+	}
+	if model, prompt := read(); model != "claude-sonnet-4-5" || prompt != "chat rules" {
+		t.Fatalf("after a Chat launch with a prompt: model=%q prompt=%q", model, prompt)
+	}
 }

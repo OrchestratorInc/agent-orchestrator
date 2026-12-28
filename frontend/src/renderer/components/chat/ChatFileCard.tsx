@@ -21,6 +21,7 @@ import { ChangeCounts, WorkspacePathSegments } from "../ChangedFilesList";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { ChatFileIcon } from "./ChatFileIcon";
 import "./code-theme.css";
+import { Pressable } from "../ui/pressable";
 
 /** Where a file sits in the workspace, for the card header. */
 export function fileCardPath(path: string, hints: { cwd?: string; summary?: string } = {}): string {
@@ -71,8 +72,8 @@ function FileCard({
 	return (
 		<div data-chat-file-card={kind} className={CHAT_BOX_CLASS}>
 			<ChatBoxHeader
-				icon={<ChatFileIcon path={path} className="size-4" />}
-				label={<span data-chat-file-card-name="" className="flex min-w-0"><WorkspacePathSegments path={label} nameClassName="text-foreground/90" /></span>}
+				icon={<ChatFileIcon path={path} className="size-icon-md" />}
+				label={<span data-chat-file-card-name="" className="flex min-w-0"><WorkspacePathSegments path={label} nameClassName="text-foreground" /></span>}
 				title={label}
 				extra={additions !== undefined && deletions !== undefined ? (
 					<ChangeCounts additions={additions} deletions={deletions} className="text-xs" />
@@ -161,13 +162,13 @@ export function FileReadCard({ path, label, file }: { path: string; label: strin
 			copyText={() => linesText(file.lines)}
 			copyLabel="Copy file"
 			footer={hidden > 0 ? (
-				<button
+				<Pressable
 					type="button"
 					onClick={() => setShowAll(true)}
-					className="self-start px-3 pb-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
+					className="text-center self-start px-3 pb-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
 				>
 					{`Show all ${file.lines.length.toLocaleString()} lines`}
-				</button>
+				</Pressable>
 			) : undefined}
 		>
 			{shown.map((line, index) => (
@@ -183,7 +184,7 @@ export function FileReadCard({ path, label, file }: { path: string; label: strin
 					) : (
 						<span aria-hidden="true" className="w-3 shrink-0" />
 					)}
-					<span className="whitespace-pre pr-4 text-foreground/90">
+					<span className="whitespace-pre pr-4 text-foreground">
 						{tokens?.[index] ? renderTokens(tokens[index]!) : line.text || " "}
 					</span>
 				</div>
@@ -351,7 +352,7 @@ export function FileDiffCard({
 				) : (
 					<span aria-hidden="true" className="w-3 shrink-0" />
 				)}
-				<span className="whitespace-pre pr-4 text-foreground/90">
+				<span className="whitespace-pre pr-4 text-foreground">
 					{/* The bars and numbers are decorative: say which side a line is on in words. */}
 					{row.kind === "add" ? <span className="sr-only">{t("chat.fileCard.lineAdded")} </span> : row.kind === "del" ? <span className="sr-only">{t("chat.fileCard.lineRemoved")} </span> : null}
 					{renderRuns(runs)}

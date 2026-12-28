@@ -5,11 +5,10 @@
  * - What the user did through AO (file feedback, a diff selection, a git button,
  *   browser annotations) is the user's own message: their words under a chip
  *   naming what they pointed at.
- * - What GitHub reported on the session's PR (failing CI, a review comment, a
- *   changes-requested review, merge conflicts) is a row in the PR's glyph,
- *   tinted by what it means, with the detail beneath. In Developer Mode, review
- *   comments and failing CI are instead one right-aligned line per PR, however
- *   many messages they came in, that opens onto the detail.
+ * - What GitHub reported on the session's PR (failing CI, review comments, a
+ *   changes-requested review, merge conflicts) is one right-aligned line per
+ *   PR, however many messages it came in, that opens onto the detail when there
+ *   is any.
  * - AO's own notices are one quiet line.
  *
  * Each is read back from the fixed text AO writes for it, in that text's order,
@@ -45,15 +44,14 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type Mou
 import { Trans, useTranslation } from "react-i18next";
 import { agentLabel } from "../../lib/agent-options";
 import { fileMediaKind } from "../../lib/file-media";
-import { parseArtifactCommentBatch, type ArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
+import { parseArtifactCommentBatch, parseArtifactCommentMessage, type ArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
 import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationMessage } from "../../../shared/browser-annotations";
-import { useCommentPlaceLabel } from "../artifact-comments/LocalArtifactComments";
+import { useCommentPlaceLabel } from "../artifact-comments/comment-place-label";
 import type { MessageKey } from "../../i18n/messages";
 import { GITHUB_HTML_REHYPE_NO_IMAGES } from "../../lib/github-html";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { cn } from "../../lib/utils";
 import type { SessionGitActionKind } from "../../stores/session-git-action-store";
-import { useUiStore } from "../../stores/ui-store";
 import { AgentAvatar } from "../AgentAvatar";
 import { PRAvatar } from "../PRComments";
 import { Pressable } from "../ui/pressable";
@@ -100,7 +98,7 @@ export type ReviewDoneAutomation = {
 export type Automation =
 	| { kind: "fileFeedback"; comments: FileFeedback[] }
 	// The user's comments on one artifact, sent together (or one, with Send now).
-	| { kind: "artifactComments"; batch: ArtifactCommentBatch }
+	| { kind: "artifactComments"; batch: ArtifactCommentBatch; more?: ArtifactCommentBatch[] }
 	| { kind: "diffSelection"; path: string; start?: number; end?: number; instruction: string }
 	| { kind: "gitAction"; action: SessionGitActionKind; base?: string; prNumber?: number; files?: string[]; branch?: string; remote?: string }
 	| { kind: "browserFeedback"; annotations: ParsedBrowserAnnotationMessage }
@@ -272,6 +270,9 @@ const COMMIT_PUSH_REGEX = new RegExp(`^Commit all uncommitted changes with a cle
 const PUSH_REGEX = new RegExp(`^Push ${PUSH_TARGET_PATTERN}\\.${UNTRUSTED_SUFFIX}$`);
 
 function readUserAction(text: string): Automation | null {
+	// Comments on several files read as one block per file; a message about one file as its batch.
+	const carried = parseArtifactCommentMessage(text);
+	if (carried && !carried.message && carried.batches.length > 1) return { kind: "artifactComments", batch: carried.batch, more: carried.batches.slice(1) };
 	const batch = parseArtifactCommentBatch(text);
 	if (batch) return { kind: "artifactComments", batch };
 	if (text.startsWith("The user left inline feedback while reviewing a file in AO and asked for a change.\n")) {
@@ -455,101 +456,86 @@ export const automationOf = cachedBy((item) =>
 		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
 
-type PullRequestFeedback = Extract<Automation, { kind: "reviewComments" | "ciFailing" }>;
-
 /**
- * Review comments and failing CI: what a PR asks the agent to fix. Only AO's own
- * nudges count, so a human message that reads like one stays a bubble and the
- * feedback after it cannot hide behind it.
+ * What a PR asks the agent to fix (review comments, failing CI, changes
+ * requested, merge conflicts). Only AO's own nudges count, so a human message
+ * that reads like one stays a bubble and the feedback after it cannot hide
+ * behind it.
  */
-function feedbackOf(item: ConversationItem | undefined): PullRequestFeedback | null {
+function feedbackOf(item: ConversationItem | undefined): PullRequestAutomation | null {
 	if (item?.kind !== "message" || item.origin !== "automation") return null;
 	const automation = automationOf(item);
-	return automation?.kind === "reviewComments" || automation?.kind === "ciFailing" ? automation : null;
+	return automation && "pr" in automation && automation.kind !== "reviewDone" ? automation : null;
 }
 
-/** The PR a message carries review comments or failing CI for, when it is AO's nudge. */
+/** The PR a message carries feedback for, when it is AO's nudge. */
 export function pullRequestFeedbackOf(item: ConversationItem): PullRequestRef | undefined {
 	return feedbackOf(item)?.pr;
 }
 
 /**
- * A PR's review comments and failing CI that came back to back, keyed by message
- * id. The daemon sends each comment as its own message, so a review round arrives
- * as a burst; its first message maps to the whole burst and draws it as one line,
- * and every later one maps to null and draws nothing. A lone message maps to itself.
+ * A PR's feedback messages that came back to back, keyed by message id. The
+ * daemon sends each comment and review as its own message, so a review round
+ * arrives as a burst; its first message maps to the whole burst and draws it
+ * as one line, and every later one maps to null and draws nothing. A lone
+ * message maps to itself. Merge conflicts stay on their own line, and a
+ * changes-requested review without inline comments stays separate from failing
+ * CI so neither is hidden from the heading.
  */
 export function pullRequestBursts(items: readonly (ConversationItem | undefined)[]): ReadonlyMap<string, readonly ConversationMessage[] | null> {
 	const bursts = new Map<string, readonly ConversationMessage[] | null>();
 	let run: ConversationMessage[] = [];
+	let kinds: PullRequestAutomation["kind"][] = [];
 	let pr: PullRequestRef | undefined;
+	const emit = (group: ConversationMessage[]) => {
+		if (group.length === 0) return;
+		bursts.set(group[0]!.id, group);
+		for (const message of group.slice(1)) bursts.set(message.id, null);
+	};
 	const close = () => {
 		if (run.length > 0) {
-			bursts.set(run[0]!.id, run);
-			for (const message of run.slice(1)) bursts.set(message.id, null);
+			const hasComments = kinds.includes("reviewComments");
+			const hasReview = kinds.includes("changesRequested");
+			const hasCI = kinds.includes("ciFailing");
+			if (hasReview && hasCI && !hasComments) {
+				let chunk: ConversationMessage[] = [];
+				let chunkKind: PullRequestAutomation["kind"] | undefined;
+				for (let i = 0; i < run.length; i++) {
+					if (chunkKind && kinds[i] !== chunkKind) {
+						emit(chunk);
+						chunk = [];
+					}
+					chunk.push(run[i]!);
+					chunkKind = kinds[i];
+				}
+				emit(chunk);
+			} else {
+				emit(run);
+			}
 		}
 		run = [];
+		kinds = [];
 		pr = undefined;
 	};
 	for (const item of items) {
 		const feedback = feedbackOf(item);
 		if (item?.kind === "message" && feedback) {
-			if (pr && !samePullRequest(pr, feedback.pr)) close();
+			const mergeConflictBoundary = (feedback.kind === "mergeConflict") !== (kinds[0] === "mergeConflict");
+			if (pr && (!samePullRequest(pr, feedback.pr) || mergeConflictBoundary)) close();
 			run.push(item);
-			pr = feedback.pr;
+			kinds.push(feedback.kind);
+			pr = {
+				number: feedback.pr.number,
+				title: feedback.pr.title ?? pr?.title,
+				url: feedback.pr.url ?? pr?.url,
+				repository: feedback.pr.repository ?? pr?.repository,
+			};
 			continue;
 		}
 		close();
 	}
 	close();
 	return bursts;
-}
-
-/**
- * Review comments AO delivered back to back for one PR, keyed by message id.
- * The daemon sends each comment as its own message, so a review round arrives
- * as a burst; its first message maps to the whole burst and draws it as one
- * event, and every later one maps to null and draws nothing. A lone comment is
- * not in the map.
- */
-export function reviewBursts(items: readonly (ConversationItem | undefined)[]): ReadonlyMap<string, readonly ConversationMessage[] | null> {
-	const bursts = new Map<string, readonly ConversationMessage[] | null>();
-	let run: ConversationMessage[] = [];
-	let pr: PullRequestRef | undefined;
-	const close = () => {
-		if (run.length > 1) {
-			bursts.set(run[0]!.id, run);
-			for (const message of run.slice(1)) bursts.set(message.id, null);
-		}
-		run = [];
-		pr = undefined;
-	};
-	for (const item of items) {
-		// Only AO's own nudges join: a human message that reads like one draws as
-		// a bubble, and the comments after it must not hide behind it.
-		const automation = item?.kind === "message" && item.origin === "automation" ? automationOf(item) : null;
-		if (item?.kind === "message" && automation?.kind === "reviewComments") {
-			// The same number in another of the session's repositories is another PR.
-			if (pr && !samePullRequest(pr, automation.pr)) close();
-			run.push(item);
-			pr = automation.pr;
-			continue;
-		}
-		close();
-	}
-	close();
-	return bursts;
-}
-
-/** A burst's comments as one event: every comment, the newest PR title, and the newest forge time. */
-function mergedReviewComments(burst: readonly ConversationMessage[]): Extract<Automation, { kind: "reviewComments" }> | null {
-	const each = burst
-		.map((message) => automationOf(message))
-		.filter((automation): automation is Extract<Automation, { kind: "reviewComments" }> => automation?.kind === "reviewComments");
-	const last = each.at(-1);
-	if (!last) return null;
-	const times = each.flatMap((automation) => (automation.at ? [automation.at] : [])).sort();
-	return { kind: "reviewComments", pr: last.pr, comments: each.flatMap((automation) => automation.comments), at: times.at(-1) };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -560,21 +546,32 @@ type UserAction = Extract<Automation, { kind: "fileFeedback" | "diffSelection" |
 
 /**
  * An automation message drawn as what it is, or `fallback` when AO cannot tell.
- * `burst` is this message's entry from `pullRequestBursts` in Developer Mode, or
- * `reviewBursts` outside it: the messages it draws for, or null when an earlier
- * message already drew it. `queued` means the agent has not been sent it yet.
+ * `burst` is this message's entry from `pullRequestBursts`: the messages it
+ * draws for, or null when an earlier message already drew it. `queued` means
+ * the agent has not been sent it yet.
  */
 export function AutomationMessage({ message, queued, fallback, burst }: { message: ConversationMessage; queued?: boolean; fallback: ReactNode; burst?: readonly ConversationMessage[] | null }) {
-	const developerMode = useUiStore((state) => state.developerMode);
 	if (burst === null) return null;
-	const merged = !developerMode && burst ? mergedReviewComments(burst) : null;
-	const automation = merged ?? automationOf(message);
+	const automation = automationOf(message);
 	if (!automation) return <>{fallback}</>;
 	if (automation.kind === "notice") return <NoticeLine notice={automation.notice} />;
 	if (automation.kind === "reviewDone") return <ReviewDoneEvent automation={automation} createdAt={message.createdAt} queued={queued} />;
-	if (developerMode && (automation.kind === "reviewComments" || automation.kind === "ciFailing")) return <PullRequestFeedbackLine messages={burst ?? [message]} queued={queued} />;
-	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={(merged && burst?.at(-1)?.createdAt) || message.createdAt} />;
-	if (automation.kind === "artifactComments") return <ArtifactCommentsLine batch={automation.batch} createdAt={message.createdAt} queued={queued} />;
+	if ("pr" in automation) {
+		const entries = (burst ?? [message]).flatMap((entry) => {
+			const parsed = automationOf(entry);
+			if (!parsed || !("pr" in parsed) || parsed.kind === "reviewDone") return [];
+			return [{ feedback: parsed, at: ("at" in parsed && parsed.at) || entry.createdAt }];
+		});
+		return <PullRequestFeedbackLine entries={entries} queued={queued} />;
+	}
+	if (automation.kind === "artifactComments") {
+		if (!automation.more?.length) return <ArtifactCommentsLine batch={automation.batch} createdAt={message.createdAt} queued={queued} />;
+		return (
+			<div className="flex min-w-0 flex-col">
+				{[automation.batch, ...automation.more].map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />)}
+			</div>
+		);
+	}
 	return (
 		<YourAction queued={queued} createdAt={message.createdAt}>
 			<UserActionBody action={automation} />
@@ -584,7 +581,7 @@ export function AutomationMessage({ message, queued, fallback, burst }: { messag
 
 /**
  * AO Cloud's pull request feedback, queued and then steered into the running
- * turn: its event, as it read while queued, marked as steered. Null for any
+ * turn: its line, as it read while queued, marked as steered. Null for any
  * other steer.
  */
 export function SteeredPullRequestEvent({ activity }: { activity: ConversationActivity }) {
@@ -592,10 +589,10 @@ export function SteeredPullRequestEvent({ activity }: { activity: ConversationAc
 	const automation = activity.detail?.origin === "automation" && !activity.detail.senderSessionId ? activity.detail.pullRequestEvent : undefined;
 	if (!automation) return null;
 	return (
-		<div className="flex flex-col gap-1" data-testid="steered-pull-request-event">
-			<PullRequestEvent automation={automation} createdAt={activity.createdAt} />
-			<span className="flex items-center gap-1 text-xs text-muted-foreground">
-				<CornerDownRight aria-hidden="true" className="size-3" />
+		<div className="flex min-w-0 flex-col gap-1" data-testid="steered-pull-request-event">
+			<PullRequestFeedbackLine entries={[{ feedback: automation, at: ("at" in automation && automation.at) || activity.createdAt }]} />
+			<span className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
+				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{t("chat.automation.steered")}
 			</span>
 		</div>
@@ -619,7 +616,7 @@ export function SteeredBrowserFeedback({ annotations }: { annotations: ParsedBro
 				<BrowserFeedbackBody annotations={annotations} />
 			</div>
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
-				<CornerDownRight aria-hidden="true" className="size-3" />
+				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{t("chat.automation.steered")}
 			</span>
 		</div>
@@ -735,18 +732,18 @@ function GitActionBody({
 	return (
 		<>
 			<span className="inline-flex min-w-0 items-center gap-2">
-				<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+				<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<span>{t(label, { base: base ?? "main" })}</span>
 				{prNumber ? <span className="shrink-0 font-mono text-xs text-muted-foreground">#{prNumber}</span> : null}
 				{base && action !== "updateBase" ? (
 					<>
-						<ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+						<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 						<span className="truncate font-mono text-xs text-muted-foreground">{base}</span>
 					</>
 				) : null}
 				{destination ? (
 					<>
-						<ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+						<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 						<span className="truncate font-mono text-xs text-muted-foreground">{destination}</span>
 					</>
 				) : null}
@@ -768,7 +765,7 @@ function BrowserFeedbackBody({ annotations }: { annotations: ParsedBrowserAnnota
 	return (
 		<>
 			<span className={PAGE_CHIP} title={annotations.pageUrl || annotations.pageTitle}>
-				<MousePointer2 aria-hidden="true" className="size-3 shrink-0" />
+				<MousePointer2 aria-hidden="true" className="size-icon-xs shrink-0" />
 				<span className="truncate">{annotations.pageTitle}</span>
 			</span>
 			<ol className="mt-1.5 flex flex-col gap-1">
@@ -801,7 +798,7 @@ function NoticeLine({ notice }: { notice: AutomationNotice }) {
 	const { icon: Icon, label } = NOTICES[notice];
 	return (
 		<p className="flex min-h-7 min-w-0 items-center gap-2 text-xs text-muted-foreground" data-testid="automation-notice">
-			<Icon aria-hidden="true" className="size-3.5 shrink-0" />
+			<Icon aria-hidden="true" className="size-icon-sm shrink-0" />
 			<span className="min-w-0">{t(label)}</span>
 		</p>
 	);
@@ -816,9 +813,9 @@ export function ReplacedNotice({ open, onOpenChange, children }: { open: boolean
 				onClick={() => onOpenChange(!open)}
 				className="-mx-1.5 flex min-h-7 min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
 			>
-				<RefreshCw aria-hidden="true" className="size-3.5 shrink-0" />
+				<RefreshCw aria-hidden="true" className="size-icon-sm shrink-0" />
 				<span className="min-w-0">{t("chat.automation.orchestratorReplaced")}</span>
-				<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+				<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
 			</Pressable>
 			{open ? <div className="ml-[22px] mt-1 flex min-w-0 flex-col gap-2.5">{children}</div> : null}
 		</div>
@@ -900,7 +897,7 @@ function Reviewers({ authors }: { authors: readonly string[] }) {
 			<span className="mr-1 inline-flex items-center gap-0.5 align-[-3px]">
 				{authors.slice(0, SHOWN_AVATARS).map((author) => <PRAvatar key={author} name={author} bot={isBot(author)} size="sm" />)}
 				{more > 0 ? (
-					<span aria-hidden="true" className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-micro font-medium tabular-nums text-muted-foreground">
+					<span aria-hidden="true" className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-caption font-medium tabular-nums text-muted-foreground">
 						+{more}
 					</span>
 				) : null}
@@ -921,7 +918,8 @@ function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: s
 	const file = useWorkspaceFile(comment.path);
 	const browserOpen = useChatBrowserOpen();
 	const pr = forgeURL(prUrl);
-	const changes = comment.path && pr ? `${pr.replace(/\/+$/, "")}/${new URL(pr).hostname === "gitlab.com" ? "diffs" : "files"}` : undefined;
+	const prBase = pr?.replace(/[?#].*$/, "").replace(/\/+$/, "");
+	const changes = comment.path && prBase ? `${prBase}/${new URL(prBase).hostname === "gitlab.com" ? "diffs" : "files"}` : undefined;
 	const where = comment.path ? `${comment.path.slice(comment.path.lastIndexOf("/") + 1)}${comment.line ? `:${comment.line}` : ""}` : undefined;
 	const open = file
 		? () => file.open(comment.line)
@@ -933,13 +931,13 @@ function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: s
 		open?.();
 	};
 	return (
-		<div onClick={open ? openFromRow : undefined} className={cn("min-w-0 p-2", open && "cursor-pointer hover:bg-interactive-hover")}>
+		<div data-pointer-control={open ? "" : undefined} onClick={open ? openFromRow : undefined} className={cn("min-w-0 p-2", open && "hover:bg-interactive-hover")}>
 			<div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
 				<PRAvatar name={comment.author} bot={isBot(comment.author)} size="sm" />
 				<span className="shrink-0 font-medium text-foreground">{loginName(comment.author)}</span>
 				{where ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						{open ? (
 							<Pressable onClick={open} title={comment.path} className="min-w-0 truncate rounded hover:text-foreground">{where}</Pressable>
 						) : (
@@ -988,15 +986,19 @@ function followReveal(root: HTMLElement, scroller: HTMLElement): () => void {
 	return stop;
 }
 
+type PullRequestFeedbackEntry = { feedback: PullRequestAutomation; at: string };
+
 /**
- * A PR's review comments and failing CI as one right-aligned line: "3 comments from
- * coderabbitai on #9120". While the agent is busy, AO holds them until its turn
- * ends, and the line says so; once sent, the same line stays where it was with
- * the time the feedback came in, so nothing moves when the agent picks it up. The
- * line opens onto every comment, file by file, and every failing check.
+ * A PR's feedback (review comments, failing CI, changes requested, merge
+ * conflicts) as one right-aligned line: "3 comments from coderabbitai on #9120".
+ * While the agent is busy, AO holds them until its turn ends, and the line says
+ * so; once sent, the same line stays where it was with the time the feedback
+ * came in, so nothing moves when the agent picks it up. When there is detail,
+ * the line opens onto review summaries, every comment file by file, and every
+ * failing check.
  */
-function PullRequestFeedbackLine({ messages, queued }: { messages: readonly ConversationMessage[]; queued?: boolean }) {
-	const { t } = useTranslation();
+function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRequestFeedbackEntry[]; queued?: boolean }) {
+	const { t, i18n } = useTranslation();
 	const [open, setOpen] = useState(false);
 	// The list mounts on first open and stays, so closing can animate.
 	const [opened, setOpened] = useState(false);
@@ -1011,220 +1013,132 @@ function PullRequestFeedbackLine({ messages, queued }: { messages: readonly Conv
 		if (!open || !root || !scroller) return;
 		return followReveal(root, scroller);
 	}, [open]);
-	const each = messages.flatMap((message) => {
-		const automation = automationOf(message);
-		const feedback = automation?.kind === "reviewComments" || automation?.kind === "ciFailing" ? automation : null;
-		// When it happened on the forge, not when AO delivered it: AO holds PR
-		// nudges while the agent works, so delivery can lag by a lot.
-		return feedback ? [{ feedback, at: (feedback.kind === "reviewComments" && feedback.at) || message.createdAt }] : [];
-	});
-	const last = each.at(-1);
+	const last = entries.at(-1);
 	if (!last) return null;
-	// The newest message carries the PR's current title and link.
+	// The newest message carries the PR's current title, while preserving the newest valid PR URL across entries.
 	const { pr } = last.feedback;
+	const prUrl = entries.findLast(({ feedback }) => Boolean(forgeURL(feedback.pr.url)))?.feedback.pr.url ?? pr.url;
 	// The newest instant: a forge time and a delivery time differ in their fractional seconds, so strings do not sort.
-	const at = each.reduce((newest, entry) => (Date.parse(entry.at) > Date.parse(newest) ? entry.at : newest), last.at);
-	const comments = each.flatMap(({ feedback }) => (feedback.kind === "reviewComments" ? feedback.comments : []));
+	const at = entries.reduce((newest, entry) => (Date.parse(entry.at) > Date.parse(newest) ? entry.at : newest), last.at);
+	const comments = entries.flatMap(({ feedback }) => (feedback.kind === "reviewComments" ? feedback.comments : []));
+	const reviews = entries.flatMap(({ feedback }) => (feedback.kind === "changesRequested" ? [feedback] : []));
+	const reviewBodies = reviews
+		.filter((review) => review.body.trim() !== "")
+		.map((review): ReviewComment => ({ author: review.author ?? t("chat.automation.aoReviewer"), body: review.body }));
 	// Each CI report lists every check failing when it was sent, so the newest one is the PR's state: an older report's check may pass since.
-	const report = each.findLast(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
+	const report = entries.findLast(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
 	const checks = report?.kind === "ciFailing" ? uniqueChecks(report.checks) : [];
-	const authors = reviewersOf(comments);
-	const key = comments.length > 0 && checks.length > 0 ? "feedbackBoth" : comments.length > 0 ? "feedbackComments" : "feedbackChecks";
+	const authors = reviewersOf([
+		...comments,
+		...reviews.flatMap((review) => (review.author ? [{ author: review.author, body: "" }] : [])),
+	]);
+	const hasDetails = reviewBodies.length > 0 || comments.length > 0 || checks.length > 0;
 	const toggle = () => {
+		if (!hasDetails) return;
 		setOpened(true);
 		setOpen((current) => !current);
 	};
 	// Hover lightens the line's text, never a fill behind it.
-	const hoverText = "group-hover/pr-feedback:text-foreground";
+	const hoverText = hasDetails ? "group-hover/pr-feedback:text-foreground" : undefined;
+	const prLink = <ForgeLink url={prUrl} className="relative z-[1] font-medium text-foreground" />;
+	const failIcon = <CircleX aria-hidden="true" className="mr-1 inline size-icon-sm align-[calc(0.35em-7px)] text-status-exited" />;
+	let heading: ReactNode;
+	if (comments.length > 0 || checks.length > 0) {
+		const key = comments.length > 0 && checks.length > 0 ? "feedbackBoth" : comments.length > 0 ? "feedbackComments" : "feedbackChecks";
+		heading = (
+			<Trans
+				t={t}
+				i18nKey={`chat.automation.${key}`}
+				values={{
+					number: pr.number,
+					comments: t("chat.automation.commentCount", { count: comments.length }),
+					checks: t("chat.automation.failingCheckCount", { count: checks.length }),
+				}}
+				components={{
+					strong: <span className="font-medium text-foreground" />,
+					pr: prLink,
+					who: <Reviewers authors={authors} />,
+					fail: failIcon,
+				}}
+			/>
+		);
+	} else if (reviews.length > 0) {
+		const reviewAuthors = [...new Set(reviews.map((review) => (review.author ? loginName(review.author) : t("chat.automation.aoReviewer"))))];
+		const avatarAuthors = [...new Set(reviews.flatMap((review) => (review.author ? [review.author] : [])))].sort((a, b) => Number(isBot(a)) - Number(isBot(b)));
+		const more = avatarAuthors.length - SHOWN_AVATARS;
+		heading = (
+			<>
+				{avatarAuthors.length > 0 ? (
+					<span className="mr-1 inline-flex items-center gap-0.5 align-[-3px]">
+						{avatarAuthors.slice(0, SHOWN_AVATARS).map((author) => <PRAvatar key={author} name={author} bot={isBot(author)} size="sm" />)}
+						{more > 0 ? (
+							<span aria-hidden="true" className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-caption font-medium tabular-nums text-muted-foreground">
+								+{more}
+							</span>
+						) : null}
+					</span>
+				) : null}
+				<Trans
+					t={t}
+					i18nKey="chat.automation.changesRequested"
+					values={{
+						number: pr.number,
+						author: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(reviewAuthors),
+					}}
+					components={{
+						strong: <span className="font-medium text-foreground" />,
+						pr: prLink,
+					}}
+				/>
+			</>
+		);
+	} else {
+		heading = (
+			<>
+				{failIcon}
+				<Trans
+					t={t}
+					i18nKey="chat.automation.mergeConflict"
+					values={{ number: pr.number }}
+					components={{
+						strong: <span className="font-medium text-foreground" />,
+						pr: prLink,
+					}}
+				/>
+			</>
+		);
+	}
 	return (
 		<div ref={rootRef} className="min-w-0" data-testid="pull-request-feedback">
-			<div className="group/pr-feedback relative flex min-h-7 w-full min-w-0 items-center justify-end gap-1.5 text-xs text-muted-foreground">
-				{/* The whole row toggles, not just its text. The PR link sits above this, so it still opens the PR. */}
-				<Pressable
-					aria-expanded={open}
-					aria-controls={bodyId}
-					aria-labelledby={`${headingId} ${stateId}`}
-					onClick={toggle}
-					className="absolute inset-0 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
-				/>
-				<span id={headingId} className={cn("min-w-0 truncate", hoverText)}>
-					<Trans
-						t={t}
-						i18nKey={`chat.automation.${key}`}
-						values={{
-							number: pr.number,
-							comments: t("chat.automation.commentCount", { count: comments.length }),
-							checks: t("chat.automation.failingCheckCount", { count: checks.length }),
-						}}
-						components={{
-							strong: <span className="font-medium text-foreground" />,
-							pr: <ForgeLink url={pr.url} className="relative z-[1] font-medium text-foreground" />,
-							who: <Reviewers authors={authors} />,
-							fail: <CircleX aria-hidden="true" className="mr-1 inline size-3.5 align-[calc(0.35em-7px)] text-status-exited" />,
-						}}
-					/>
-				</span>
-				<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
-				{queued ? (
-					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
-				) : (
-					<time id={stateId} className={cn("shrink-0 tabular-nums", hoverText)} dateTime={at}>{formatMessageTimestamp(at)}</time>
-				)}
-				<ChevronRight
-					aria-hidden="true"
-					className={cn("pointer-events-none size-3 shrink-0 transition-transform duration-normal group-hover/pr-feedback:text-foreground motion-reduce:transition-none", open && "rotate-90")}
-				/>
-			</div>
-			{/* Grid rows 0fr to 1fr: the line never moves and nothing is measured. */}
-			<div
-				id={bodyId}
-				inert={!open}
-				className={cn(
-					"grid min-w-0 transition-[grid-template-rows,opacity] duration-normal ease-out motion-reduce:transition-none",
-					open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
-				)}
-			>
-				<div className="min-h-0 min-w-0 overflow-hidden">
-					{opened ? (
-						// One shared surface under the line, right-aligned with it: a comment per row, the failing checks last.
-						<div className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
-							{byFile(comments).map((comment, index) => <FeedbackComment key={index} comment={comment} prUrl={pr.url} />)}
-							{checks.length > 0 ? (
-								<ul className="flex flex-col gap-0.5 p-2">
-									{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}
-								</ul>
-							) : null}
-						</div>
-					) : null}
-				</div>
-			</div>
-		</div>
-	);
-}
-
-/**
- * What GitHub reported on the session's PR, in the PR glyph tinted by what it
- * means. Failing CI and review comments are one line with their counts that
- * opens onto the list, so a long report does not bury the conversation.
- */
-function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAutomation; createdAt: string }) {
-	const { t, i18n } = useTranslation();
-	const { pr } = automation;
-	const [open, setOpen] = useState(false);
-	// The list mounts on first open and stays, so closing can animate.
-	const [opened, setOpened] = useState(false);
-	const bodyId = useId();
-	const headingId = useId();
-	// When it happened on the forge, not when AO delivered it: AO holds PR
-	// nudges while the session waits on the user, so delivery can lag by a lot.
-	const at = ("at" in automation && automation.at) || createdAt;
-	const components = {
-		strong: <span className="font-medium text-foreground" />,
-		// Above the row's toggle, so the PR number still opens the PR.
-		pr: <ForgeLink url={pr.url} className="relative z-[1] font-medium text-foreground" />,
-	};
-	// A narrow key keeps Trans's typing tractable; the full MessageKey union is too complex for it (TS2590).
-	const lead = (key: `chat.automation.${"ciFailing" | "reviewComment" | "changesRequested" | "mergeConflict"}`, author?: string) => (
-		<Trans t={t} i18nKey={key} values={{ number: pr.number, author }} components={components} />
-	);
-	let tone = "text-status-in-review";
-	let heading: ReactNode;
-	let counts: string | undefined;
-	let detail: ReactNode = null;
-	// Failing CI and review comments open from their line; the rest show their detail as before.
-	let collapsible = false;
-	switch (automation.kind) {
-		case "ciFailing": {
-			const checks = uniqueChecks(automation.checks);
-			tone = "text-status-exited";
-			heading = lead("chat.automation.ciFailing");
-			counts = t("chat.automation.failedChecks", { count: checks.length });
-			collapsible = true;
-			detail = (
-				<ul className="flex flex-col gap-1">
-					{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}
-				</ul>
-			);
-			break;
-		}
-		case "reviewComments": {
-			const { comments } = automation;
-			const authors = [...new Set(comments.map((comment) => `@${comment.author}`))];
-			const files = new Set(comments.flatMap((comment) => (comment.path ? [comment.path] : [])));
-			heading = comments.length === 1
-				? lead("chat.automation.reviewComment", new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(authors))
-				: <Trans t={t} i18nKey="chat.automation.reviewComments" values={{ number: pr.number, count: comments.length }} components={components} />;
-			// The plural heading names no one, so a lone reviewer's name leads the counts.
-			counts = [
-				...(authors.length > 1 ? [t("chat.automation.reviewers", { count: authors.length })] : comments.length > 1 ? authors : []),
-				...(files.size > 0 ? [t("chat.automation.commentFiles", { count: files.size })] : []),
-			].join(", ") || undefined;
-			collapsible = true;
-			detail = byFile(comments).map((comment, index) => (
-				<div key={index} className="min-w-0">
-					{comment.path || authors.length > 1 ? (
-						<div className="mb-1 flex min-w-0 items-center gap-2">
-							{/* Several reviewers: each comment says whose it is. */}
-							{authors.length > 1 ? <span className="shrink-0 text-xs font-medium text-foreground">{`@${comment.author}`}</span> : null}
-							{comment.path ? <FileRefChip path={comment.path} line={comment.line} /> : null}
-						</div>
-					) : null}
-					<Folded watch={comment.body}>
-						<ChatMarkdown text={comment.body} safeOrigin rehypePlugins={GITHUB_HTML} />
-					</Folded>
-				</div>
-			));
-			break;
-		}
-		case "changesRequested":
-			heading = lead("chat.automation.changesRequested", automation.author ? `@${automation.author}` : t("chat.automation.aoReviewer"));
-			detail = automation.body ? (
-				<Folded watch={automation.body}>
-					<ChatMarkdown text={automation.body} safeOrigin rehypePlugins={GITHUB_HTML} />
-				</Folded>
-			) : null;
-			break;
-		case "mergeConflict":
-			// The PR cannot merge until the agent rebases: a failure, like failing CI.
-			tone = "text-status-exited";
-			heading = lead("chat.automation.mergeConflict");
-			break;
-	}
-	const toggle = () => {
-		setOpened(true);
-		setOpen((current) => !current);
-	};
-	// Hover lightens the line's text, never a fill behind the row.
-	const hoverText = collapsible ? "transition-colors duration-normal group-hover/pr-event:text-foreground motion-reduce:transition-none" : undefined;
-	return (
-		<div className="relative min-w-0 pl-6" data-testid="pull-request-event">
-			<GitPullRequest aria-hidden="true" className={cn("absolute left-0 top-[6px] size-4", tone)} />
-			<div className={cn("relative flex min-h-7 min-w-0 items-center gap-2 text-xs text-muted-foreground", collapsible && "group/pr-event")}>
-				{collapsible ? (
-					// The whole line toggles. The PR link sits above this, so it still opens the PR.
+			<div className={cn("relative flex min-h-7 w-full min-w-0 items-center justify-end gap-1.5 text-xs text-muted-foreground", hasDetails && "group/pr-feedback")}>
+				{hasDetails ? (
+					/* The whole row toggles, not just its text. The PR link sits above this, so it still opens the PR. */
 					<Pressable
 						aria-expanded={open}
 						aria-controls={bodyId}
-						aria-labelledby={headingId}
+						aria-labelledby={`${headingId} ${stateId}`}
 						onClick={toggle}
 						className="absolute inset-0 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
 					/>
 				) : null}
 				<span id={headingId} className={cn("min-w-0 truncate", hoverText)}>
 					{heading}
-					{pr.title ? <span className="ml-1.5">{pr.title}</span> : null}
 				</span>
-				{counts ? <span className={cn("shrink-0 tabular-nums", hoverText)}>{counts}</span> : null}
-				{collapsible ? (
+				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
+				{queued ? (
+					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
+				) : (
+					<time id={stateId} className={cn("shrink-0 tabular-nums", hoverText)} dateTime={at}>{formatMessageTimestamp(at)}</time>
+				)}
+				{hasDetails ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("pointer-events-none size-3 shrink-0 transition-[color,transform] duration-normal group-hover/pr-event:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+						className={cn("pointer-events-none size-icon-xs shrink-0 transition-transform duration-normal group-hover/pr-feedback:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 					/>
 				) : null}
-				<time className="ml-auto shrink-0 tabular-nums" dateTime={at}>{formatMessageTimestamp(at)}</time>
 			</div>
-			{collapsible ? (
-				// Grid rows 0fr to 1fr: the line never moves and nothing is measured.
+			{hasDetails ? (
+				/* Grid rows 0fr to 1fr: the line never moves and nothing is measured. */
 				<div
 					id={bodyId}
 					inert={!open}
@@ -1234,11 +1148,20 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 					)}
 				>
 					<div className="min-h-0 min-w-0 overflow-hidden">
-						{opened ? <div className="flex min-w-0 flex-col gap-3 pb-1 pt-1">{detail}</div> : null}
+						{opened ? (
+							// One shared surface under the line, right-aligned with it: review summaries, then each comment, then failing checks.
+							<div className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
+								{reviewBodies.map((review, index) => <FeedbackComment key={`review-${index}`} comment={review} prUrl={prUrl} />)}
+								{byFile(comments).map((comment, index) => <FeedbackComment key={index} comment={comment} prUrl={prUrl} />)}
+								{checks.length > 0 ? (
+									<ul className="flex flex-col gap-0.5 p-2">
+										{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}
+									</ul>
+								) : null}
+							</div>
+						) : null}
 					</div>
 				</div>
-			) : detail ? (
-				<div className="flex min-w-0 flex-col gap-3 pb-1">{detail}</div>
 			) : null}
 		</div>
 	);
@@ -1250,7 +1173,7 @@ function FailedCheckLine({ check }: { check: FailedCheck }) {
 	return (
 		<li className="min-w-0 text-xs">
 			<div className="flex min-w-0 items-center gap-2">
-				<CircleX aria-hidden="true" className="size-3 shrink-0 text-status-exited" />
+				<CircleX aria-hidden="true" className="size-icon-xs shrink-0 text-status-exited" />
 				<ForgeLink url={check.url} className="min-w-0 truncate font-medium text-foreground">
 					{check.name}
 				</ForgeLink>
@@ -1310,7 +1233,7 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 					onClick={toggle}
 					className="absolute inset-0 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
 				/>
-				<MessageSquare aria-hidden="true" className="size-3.5 shrink-0 text-logo-accent" />
+				<MessageSquare aria-hidden="true" className="size-icon-sm shrink-0 text-logo-accent" />
 				<span id={headingId} className={cn("min-w-0 truncate", hoverText)}>
 					<Trans
 						t={t}
@@ -1321,11 +1244,11 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 				</span>
 				{singlePlace ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<span className={cn("min-w-0 max-w-40 shrink truncate", hoverText)}>{singlePlace}</span>
 					</>
 				) : null}
-				<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 				{queued ? (
 					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
 				) : (
@@ -1333,7 +1256,7 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 				)}
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("pointer-events-none size-3 shrink-0 transition-transform duration-normal group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+					className={cn("pointer-events-none size-icon-xs shrink-0 transition-transform duration-normal group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 				/>
 			</div>
 			<div
@@ -1349,7 +1272,7 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 						<ol className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
 							{batch.comments.map((comment, index) => (
 								<li key={index} className="flex min-w-0 gap-2.5 px-3 py-2 text-xs">
-									<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-micro font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
+									<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-caption font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
 									<div className="min-w-0 flex-1">
 										{placeLabel(comment.place) ? <p className="truncate text-caption text-muted-foreground">{placeLabel(comment.place)}</p> : null}
 										<p className="whitespace-pre-wrap break-words text-foreground">{comment.feedback}</p>
@@ -1370,7 +1293,7 @@ function ArtifactFileName({ children, path }: { children?: ReactNode; path: stri
 	const Icon = kind === "image" ? Image : kind === "video" ? Video : FileText;
 	return (
 		<span className="inline-flex max-w-full min-w-0 items-baseline gap-1 align-bottom font-medium text-foreground">
-			<Icon aria-hidden="true" className="size-3.5 shrink-0 self-center text-muted-foreground" />
+			<Icon aria-hidden="true" className="size-icon-sm shrink-0 self-center text-muted-foreground" />
 			<span className="min-w-0 truncate">{children}</span>
 		</span>
 	);
@@ -1460,7 +1383,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 						className="absolute inset-0 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
 					/>
 				) : null}
-				<Icon aria-hidden="true" className={cn("size-3.5 shrink-0", style.tone)} />
+				<Icon aria-hidden="true" className={cn("size-icon-sm shrink-0", style.tone)} />
 				<span id={headingId} className={cn("min-w-0 truncate", hoverText)}>
 					{automation.pr ? (
 						<Trans
@@ -1478,30 +1401,30 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 				</span>
 				{automation.reviewer ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<span className={cn("inline-flex min-w-0 shrink items-center gap-1", hoverText)}>
-							<AgentAvatar provider={automation.reviewer} className="size-3.5 shrink-0" decorative />
+							<AgentAvatar provider={automation.reviewer} className="size-icon-sm shrink-0" decorative />
 							<span className="truncate font-medium text-foreground">{agentLabel(automation.reviewer)}</span>
 						</span>
 					</>
 				) : null}
 				{automation.inlineComments !== undefined && automation.inlineComments > 0 ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<span className={cn("shrink-0 tabular-nums", hoverText)}>
 							{t("chat.automation.commentCount", { count: automation.inlineComments })}
 						</span>
 					</>
 				) : automation.inlineCommentsUnknown ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<span className={cn("shrink-0", hoverText)}>{t("chat.automation.reviewInlineCommentsUnknown")}</span>
 					</>
 				) : null}
 				{/* Opens the session's current Reviewer tab (which holds the reviewer conversation across runs). */}
 				{onOpenReviewer ? (
 					<>
-						<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+						<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 						<Pressable
 							onClick={onOpenReviewer}
 							className="relative z-[1] inline-flex shrink-0 items-center rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
@@ -1510,7 +1433,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 						</Pressable>
 					</>
 				) : null}
-				<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 				{queued ? (
 					<span id={stateId} className={cn("shrink-0", hoverText)}>{t("chat.automation.afterThisTurn")}</span>
 				) : (
@@ -1519,7 +1442,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 				{hasDetails ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("pointer-events-none size-3 shrink-0 transition-[color,transform] duration-normal group-hover/review-done:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+						className={cn("pointer-events-none size-icon-xs shrink-0 transition-[color,transform] duration-normal group-hover/review-done:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 					/>
 				) : null}
 			</div>
@@ -1549,7 +1472,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 											<span className="min-w-0 truncate font-mono">{automation.model}</span>
 										) : null}
 										{automation.model && automation.commit ? (
-											<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+											<span aria-hidden="true" className="shrink-0 text-passive">·</span>
 										) : null}
 										{automation.commit ? (
 											<span className="shrink-0 font-mono" title={automation.commit}>{automation.commit.slice(0, 7)}</span>
@@ -1557,7 +1480,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 										{reviewHref ? (
 											<ForgeLink url={reviewHref} className="ml-auto inline-flex shrink-0 items-center gap-1 font-medium text-foreground">
 												<span>{t("chat.automation.viewReview")}</span>
-												<ExternalLink aria-hidden="true" className="size-3 text-muted-foreground" />
+												<ExternalLink aria-hidden="true" className="size-icon-xs text-muted-foreground" />
 											</ForgeLink>
 										) : null}
 									</div>

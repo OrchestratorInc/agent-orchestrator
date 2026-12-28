@@ -2,8 +2,11 @@
 // error type every service returns and the controllers render into the locked
 // APIError envelope with one errors.As. It is deliberately scoped to the HTTP
 // API tree — these services exist to serve the daemon's REST surface — and
-// imports nothing, so any layer may depend on it without an import cycle.
+// imports only the standard runtime package, so any layer may depend on it
+// without an import cycle.
 package apierr
+
+import "runtime"
 
 // Kind is a semantic failure category. It is not an HTTP status or word: the
 // envelope layer is the only place a Kind is translated into one.
@@ -42,6 +45,18 @@ type Error struct {
 	Message string
 	Details map[string]any
 	Cause   error
+
+	// pcs is the stack of the code that built the error, for crash reports.
+	pcs []uintptr
+}
+
+// StackTrace returns where the error was built, in the form internal/errors
+// and the Sentry reporter read.
+func (e *Error) StackTrace() []uintptr {
+	if e == nil || len(e.pcs) == 0 {
+		return nil
+	}
+	return append([]uintptr(nil), e.pcs...)
 }
 
 func (e *Error) Error() string {
@@ -60,52 +75,83 @@ func (e *Error) Unwrap() error {
 
 // New builds an Error from its parts.
 func New(kind Kind, code, message string, details map[string]any) *Error {
-	return &Error{Kind: kind, Code: code, Message: message, Details: details}
+	return build(kind, code, message, details)
 }
 
 // Invalid is a 400-class error.
 func Invalid(code, message string, details map[string]any) *Error {
-	return New(KindInvalid, code, message, details)
+	return build(KindInvalid, code, message, details)
 }
 
 // NotFound is a 404-class error.
 func NotFound(code, message string) *Error {
-	return New(KindNotFound, code, message, nil)
+	return build(KindNotFound, code, message, nil)
 }
 
 // Conflict is a 409-class error.
 func Conflict(code, message string, details map[string]any) *Error {
-	return New(KindConflict, code, message, details)
+	return build(KindConflict, code, message, details)
 }
 
 // Forbidden is a 403-class ownership failure.
 func Forbidden(code, message string) *Error {
-	return New(KindForbidden, code, message, nil)
+	return build(KindForbidden, code, message, nil)
 }
 
 // TooManyRequests is a 429-class local concurrency limit.
 func TooManyRequests(code, message string) *Error {
-	return New(KindTooManyRequests, code, message, nil)
+	return build(KindTooManyRequests, code, message, nil)
 }
 
 // NotImplemented is a 501-class provider capability failure.
 func NotImplemented(code, message string) *Error {
-	return New(KindNotImplemented, code, message, nil)
+	return build(KindNotImplemented, code, message, nil)
 }
 
 // Unavailable is a 503-class transient local capability failure.
 func Unavailable(code, message string) *Error {
-	return New(KindUnavailable, code, message, nil)
+	return build(KindUnavailable, code, message, nil)
 }
 
 // Internal is a 500-class error.
 func Internal(code, message string) *Error {
-	return New(KindInternal, code, message, nil)
+	return build(KindInternal, code, message, nil)
 }
 
 // InternalCause keeps an unclassified cause behind a safe internal API error.
 func InternalCause(code, message string, cause error) *Error {
-	e := Internal(code, message)
+	e := build(KindInternal, code, message, nil)
 	e.Cause = cause
 	return e
+}
+
+// build must be called directly by an exported constructor, so the recorded
+// stack starts at that constructor's caller.
+func build(kind Kind, code, message string, details map[string]any) *Error {
+	return &Error{Kind: kind, Code: code, Message: message, Details: details, pcs: callerStack()}
+}
+
+// callerStack skips runtime.Callers, callerStack, build and the constructor.
+// Errors built during package initialization are sentinels, not failure
+// sites, so they stay stackless like internal/errors sentinels.
+func callerStack() []uintptr {
+	pcs := make([]uintptr, 32)
+	for {
+		n := runtime.Callers(4, pcs)
+		if n < len(pcs) {
+			pcs = pcs[:n]
+			break
+		}
+		pcs = make([]uintptr, len(pcs)*2)
+	}
+	frames := runtime.CallersFrames(pcs)
+	for {
+		frame, more := frames.Next()
+		if frame.Function == "runtime.doInit" || frame.Function == "runtime.doInit1" {
+			return nil
+		}
+		if !more {
+			return pcs
+		}
+	}
 }

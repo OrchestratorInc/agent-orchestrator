@@ -183,7 +183,7 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 						type="button"
 						variant="quiet"
 					>
-						<Import aria-hidden="true" className="size-icon-base" />
+						<Import aria-hidden="true" className="size-icon-md" />
 						{t("settings.browserImport.action")}
 					</Button>
 				</SettingsRow>
@@ -202,7 +202,7 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 					>
 						<input
 							aria-label={t("settings.browserProfiles.name")}
-							className="h-full min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted disabled:cursor-not-allowed disabled:opacity-50"
+							className="h-full min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted disabled:opacity-50"
 							disabled={!bridge || loading}
 							maxLength={64}
 							onChange={(event) => setName(event.target.value)}
@@ -217,7 +217,7 @@ export function BrowserProfilesSection({ titleHidden }: { titleHidden?: boolean 
 							type="submit"
 							variant="quiet"
 						>
-							<Plus aria-hidden="true" className="size-icon-base" />
+							<Plus aria-hidden="true" className="size-icon-md" />
 						</Button>
 					</form>
 				</SettingsRow>
@@ -340,7 +340,7 @@ function BrowserProfileRow({
 
 	return (
 		<div className="settings-row-bar min-w-0">
-			<UserRound aria-hidden="true" className="size-icon-lg shrink-0 text-settings-muted" />
+			<UserRound aria-hidden="true" className="size-icon-md shrink-0 text-settings-muted" />
 			{/* The name slot keeps the row's width whether it shows the name or the
 			    field, so the menu button never moves while renaming. */}
 			<div className="min-w-0 flex-1">
@@ -387,7 +387,7 @@ function BrowserProfileRow({
 						type="button"
 						variant="quiet"
 					>
-						<MoreHorizontal aria-hidden="true" className="size-4" />
+						<MoreHorizontal aria-hidden="true" className="size-icon-md" />
 					</Button>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent

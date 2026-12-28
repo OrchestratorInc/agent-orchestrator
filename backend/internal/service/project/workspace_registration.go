@@ -478,12 +478,19 @@ func workspaceReposFromRecords(parent string, records []domain.WorkspaceRepoReco
 				continue
 			}
 		}
-		out = append(out, WorkspaceRepo{
+		repo := WorkspaceRepo{
 			Name:         rec.Name,
 			RelativePath: rec.RelativePath,
 			Repo:         rec.RepoOriginURL,
 			GitStatus:    string(rec.GitStatus),
-		})
+			SourcePath:   rec.SourcePath,
+			Origin:       string(rec.Origin.WithDefault()),
+		}
+		if !rec.Setup.IsZero() {
+			setup := rec.Setup
+			repo.Setup = &setup
+		}
+		out = append(out, repo)
 	}
 	return out
 }

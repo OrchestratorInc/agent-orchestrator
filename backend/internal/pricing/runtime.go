@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"math"
 	"math/big"
@@ -17,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -143,27 +143,27 @@ func DecodeCandidate(manifestBytes []byte, providerBytes map[string][]byte) (*Sn
 func decodeCatalog(manifestBytes []byte, providerBytes map[string][]byte) (decodedCatalog, error) {
 	var manifest catalogManifest
 	if err := decodeStrictJSON(manifestBytes, &manifest); err != nil {
-		return decodedCatalog{}, fmt.Errorf("decode pricing manifest: %w", err)
+		return decodedCatalog{}, errors.Errorf("decode pricing manifest: %w", err)
 	}
 	if err := validateRuntimeManifest(manifest); err != nil {
 		return decodedCatalog{}, err
 	}
 	if len(providerBytes) != len(manifest.Providers) {
-		return decodedCatalog{}, fmt.Errorf("provider payload count = %d, want %d", len(providerBytes), len(manifest.Providers))
+		return decodedCatalog{}, errors.Errorf("provider payload count = %d, want %d", len(providerBytes), len(manifest.Providers))
 	}
 	snapshot := &Snapshot{providers: make(map[string]providerSnapshot, len(manifest.Providers))}
 	for _, ref := range manifest.Providers {
 		contents, ok := providerBytes[ref.Path]
 		if !ok {
-			return decodedCatalog{}, fmt.Errorf("provider %q payload is missing", ref.ProviderID)
+			return decodedCatalog{}, errors.Errorf("provider %q payload is missing", ref.ProviderID)
 		}
 		digest := sha256.Sum256(contents)
 		if hex.EncodeToString(digest[:]) != ref.SHA256 {
-			return decodedCatalog{}, fmt.Errorf("provider %q hash mismatch", ref.ProviderID)
+			return decodedCatalog{}, errors.Errorf("provider %q hash mismatch", ref.ProviderID)
 		}
 		var blob catalogProviderBlob
 		if err := decodeStrictJSON(contents, &blob); err != nil {
-			return decodedCatalog{}, fmt.Errorf("decode provider %q: %w", ref.ProviderID, err)
+			return decodedCatalog{}, errors.Errorf("decode provider %q: %w", ref.ProviderID, err)
 		}
 		provider, err := buildProviderSnapshot(blob, ref)
 		if err != nil {
@@ -184,14 +184,14 @@ func decodeStrictJSON(contents []byte, target any) error {
 		if err == nil {
 			return errors.New("must contain exactly one JSON value")
 		}
-		return fmt.Errorf("trailing JSON: %w", err)
+		return errors.Errorf("trailing JSON: %w", err)
 	}
 	return nil
 }
 
 func validateRuntimeManifest(manifest catalogManifest) error {
 	if manifest.SchemaVersion != runtimeSchemaVersion {
-		return fmt.Errorf("unsupported pricing manifest schema %d", manifest.SchemaVersion)
+		return errors.Errorf("unsupported pricing manifest schema %d", manifest.SchemaVersion)
 	}
 	if manifest.Source.Repository != "BerriAI/litellm" || manifest.Source.Path != "model_prices_and_context_window.json" || !sha40Pattern.MatchString(manifest.Source.Revision) {
 		return errors.New("invalid pricing manifest source")
@@ -200,24 +200,24 @@ func validateRuntimeManifest(manifest catalogManifest) error {
 	for index, ref := range manifest.Providers {
 		providerID := ref.ProviderID
 		if !ValidProviderID(providerID) || (index > 0 && providerID <= manifest.Providers[index-1].ProviderID) {
-			return fmt.Errorf("pricing manifest provider %q is invalid, duplicated, or out of order", providerID)
+			return errors.Errorf("pricing manifest provider %q is invalid, duplicated, or out of order", providerID)
 		}
 		if !sha256Pattern.MatchString(ref.SHA256) || ref.ModelCount < 1 {
-			return fmt.Errorf("invalid pricing manifest provider %q", providerID)
+			return errors.Errorf("invalid pricing manifest provider %q", providerID)
 		}
 		listed[providerID] = true
 		wantPath := "providers/" + providerID + "/" + ref.SHA256 + ".json"
 		if ref.Path != wantPath || !safeProviderPath(ref.Path) {
-			return fmt.Errorf("provider %q has unsafe or invalid path %q", providerID, ref.Path)
+			return errors.Errorf("provider %q has unsafe or invalid path %q", providerID, ref.Path)
 		}
 		wantVersion := "ao-catalog:" + providerID + ":sha256:" + ref.SHA256
 		if ref.Version != wantVersion {
-			return fmt.Errorf("provider %q has invalid version", providerID)
+			return errors.Errorf("provider %q has invalid version", providerID)
 		}
 	}
 	for _, providerID := range RequiredProviderIDs {
 		if !listed[providerID] {
-			return fmt.Errorf("pricing manifest is missing provider %q", providerID)
+			return errors.Errorf("pricing manifest is missing provider %q", providerID)
 		}
 	}
 	return nil
@@ -229,19 +229,19 @@ func safeProviderPath(value string) bool {
 
 func buildProviderSnapshot(blob catalogProviderBlob, ref catalogProviderRef) (providerSnapshot, error) {
 	if blob.SchemaVersion != runtimeSchemaVersion || blob.ProviderID != ref.ProviderID || len(blob.Models) != ref.ModelCount {
-		return providerSnapshot{}, fmt.Errorf("invalid provider blob %q", ref.ProviderID)
+		return providerSnapshot{}, errors.Errorf("invalid provider blob %q", ref.ProviderID)
 	}
 	provider := providerSnapshot{version: ref.Version, models: make(map[string]exactRates, len(blob.Models))}
 	previous := ""
 	for _, model := range blob.Models {
 		canonicalID := CanonicalModelID(ref.ProviderID, model.ModelID)
 		if canonicalID == "" || canonicalID != model.ModelID || canonicalID <= previous {
-			return providerSnapshot{}, fmt.Errorf("provider %q has duplicate, unsorted, or noncanonical model %q", ref.ProviderID, model.ModelID)
+			return providerSnapshot{}, errors.Errorf("provider %q has duplicate, unsorted, or noncanonical model %q", ref.ProviderID, model.ModelID)
 		}
 		previous = canonicalID
 		rates, err := parseExactRates(model.Rates)
 		if err != nil {
-			return providerSnapshot{}, fmt.Errorf("provider %q model %q: %w", ref.ProviderID, model.ModelID, err)
+			return providerSnapshot{}, errors.Errorf("provider %q model %q: %w", ref.ProviderID, model.ModelID, err)
 		}
 		provider.models[canonicalID] = rates
 		if base, aboveK, ok := longContextThreshold(canonicalID); ok {
@@ -260,23 +260,23 @@ func buildProviderSnapshot(blob catalogProviderBlob, ref catalogProviderRef) (pr
 func parseExactRates(rates catalogRates) (exactRates, error) {
 	input, err := parseRate(rates.UncachedInputUSDPerToken)
 	if err != nil {
-		return exactRates{}, fmt.Errorf("uncached input rate: %w", err)
+		return exactRates{}, errors.Errorf("uncached input rate: %w", err)
 	}
 	output, err := parseRate(rates.OutputUSDPerToken)
 	if err != nil {
-		return exactRates{}, fmt.Errorf("output rate: %w", err)
+		return exactRates{}, errors.Errorf("output rate: %w", err)
 	}
 	read, err := parseOptionalRate(rates.CacheReadUSDPerToken)
 	if err != nil {
-		return exactRates{}, fmt.Errorf("cache read rate: %w", err)
+		return exactRates{}, errors.Errorf("cache read rate: %w", err)
 	}
 	write, err := parseOptionalRate(rates.CacheWriteUSDPerToken)
 	if err != nil {
-		return exactRates{}, fmt.Errorf("cache write rate: %w", err)
+		return exactRates{}, errors.Errorf("cache write rate: %w", err)
 	}
 	write1H, err := parseOptionalRate(rates.CacheWrite1HUSDPerToken)
 	if err != nil {
-		return exactRates{}, fmt.Errorf("1h cache write rate: %w", err)
+		return exactRates{}, errors.Errorf("1h cache write rate: %w", err)
 	}
 	return exactRates{input: input, read: read, write: write, write1H: write1H, output: output}, nil
 }
@@ -290,11 +290,11 @@ func parseOptionalRate(value *string) (*big.Rat, error) {
 
 func parseRate(value string) (*big.Rat, error) {
 	if !decimalPattern.MatchString(value) {
-		return nil, fmt.Errorf("noncanonical nonnegative decimal %q", value)
+		return nil, errors.Errorf("noncanonical nonnegative decimal %q", value)
 	}
 	rate, ok := new(big.Rat).SetString(value)
 	if !ok || rate.Sign() < 0 {
-		return nil, fmt.Errorf("invalid decimal %q", value)
+		return nil, errors.Errorf("invalid decimal %q", value)
 	}
 	return rate, nil
 }
@@ -423,15 +423,15 @@ func (s *Snapshot) Estimate(event domain.ModelUsageEvent) (Estimate, error) {
 	}
 	input, cacheWrite, err := estimateInput(event, rates)
 	if err != nil {
-		return Estimate{}, fmt.Errorf("input cost: %w", err)
+		return Estimate{}, errors.Errorf("input cost: %w", err)
 	}
 	cached, err := chargeOptional(event.Tokens.CachedInputTokens, rates.read)
 	if err != nil {
-		return Estimate{}, fmt.Errorf("cached input cost: %w", err)
+		return Estimate{}, errors.Errorf("cached input cost: %w", err)
 	}
 	output, err := chargeOptional(event.Tokens.OutputTokens, rates.output)
 	if err != nil {
-		return Estimate{}, fmt.Errorf("output cost: %w", err)
+		return Estimate{}, errors.Errorf("output cost: %w", err)
 	}
 	estimate := Estimate{InputNanos: input, CachedInputNanos: cached, OutputNanos: output, CacheWriteNanos: cacheWrite, PricingVersion: version}
 	if input != nil && cached != nil && output != nil {

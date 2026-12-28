@@ -1,4 +1,6 @@
 export const SET_CHAT_DRAFT_RISK_CHANNEL = "chat-draft:set-risk";
+export const CHAT_DRAFT_FLUSH_REQUEST_CHANNEL = "chat-draft:flush-request";
+export const CHAT_DRAFT_FLUSH_RESULT_CHANNEL = "chat-draft:flush-result";
 
 export const CHAT_DRAFT_BOUNDARY_KINDS = [
 	"persistence-failed",

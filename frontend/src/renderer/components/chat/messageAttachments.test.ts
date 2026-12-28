@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+	attachmentPreviewKind,
 	attachmentTypeLabel,
 	formatAttachmentSize,
 	labelInlineImages,
@@ -9,6 +10,7 @@ import {
 	spawnAttachmentPaths,
 	splitInlineImagePaths,
 	stagedAttachmentParts,
+	withAttachmentReferences,
 	withSpawnAttachmentReferences,
 } from "./messageAttachments";
 
@@ -26,6 +28,23 @@ describe("file chip details", () => {
 		expect(formatAttachmentSize(300)).toBe("300 B");
 		expect(formatAttachmentSize(2048)).toBe("2.0 KB");
 		expect(formatAttachmentSize(3 * 1024 * 1024)).toBe("3.0 MB");
+	});
+});
+
+describe("which files the app can show", () => {
+	it.each([
+		["text", ["a.txt", "a.md", "a.csv", "a.json", "a.html", "a.scss", "a.c", "a.cpp", "a.h", "A.java", "a.kt", "a.swift", "a.php", ".env", ".env.local", "Dockerfile"]],
+		["pdf", ["a.PDF"]],
+		["audio", ["a.mp3", "a.wav", "a.m4a"]],
+		["docx", ["a.docx"]],
+		["xlsx", ["a.xlsx"]],
+		["pptx", ["a.pptx"]],
+		["odt", ["a.odt"]],
+		["rtf", ["a.rtf"]],
+		["epub", ["a.epub"]],
+		[undefined, ["a.zip", "a.doc", "a.bin", "a.html.zip", "a"]],
+	])("shows as %s", (kind, names) => {
+		expect(names.map(attachmentPreviewKind)).toEqual(names.map(() => kind));
 	});
 });
 
@@ -84,4 +103,19 @@ describe("new chat attachment paths", () => {
 		expect(stagedAttachmentParts(text).attachments).toEqual([".ao/attachments/attachment-1.png"]);
 		expect(withSpawnAttachmentReferences("no files", [])).toBe("no files");
 	});
+
+	it("reads the composer's images and spawn's files when a brief carries both blocks", () => {
+		const text = withSpawnAttachmentReferences(withAttachmentReferences(`compare ${a} ${b}`, [a, b]), [".ao/attachments/attachment-1.png"]);
+		expect(stagedAttachmentParts(text)).toEqual({ body: `compare ${a} ${b}`, attachments: [a, b, ".ao/attachments/attachment-1.png"] });
+	});
+});
+
+it("separates a quoted basename from the file path and rejects names that could be paths", () => {
+	const name = 'report "五" (name 1).txt';
+	const path = ".ao/attachments/attachment-2.txt";
+	const brief = (label: string) => `Attached files (read these files in the workspace for context):\n- ${path} (name ${JSON.stringify(label)})`;
+	expect(stagedAttachmentParts(brief(name))).toEqual({ body: "", attachments: [path], names: { [path]: name } });
+	for (const bad of ["../other", "x\\z", ".", "..", "line\nbreak"]) {
+		expect(stagedAttachmentParts(brief(bad))).toEqual({ body: brief(bad), attachments: [] });
+	}
 });

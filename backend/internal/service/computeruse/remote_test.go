@@ -68,7 +68,7 @@ func serveRemote(t *testing.T, remote *Service) (*httptest.Server, *[]http.Heade
 		headers = append(headers, r.Header.Clone())
 		switch r.URL.Path {
 		case "/api/v1/remote-computer-use/agent-tools":
-			tools, err := remote.RemoteAgentTools(r.Context())
+			tools, err := remote.RemoteAgentTools(r.Context(), strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), "", r.URL.Query().Get("callerHostId"))
 			write(w, map[string]any{"tools": tools}, err)
 		case "/api/v1/remote-computer-use/call":
 			var request RemoteCallRequest
@@ -76,6 +76,7 @@ func serveRemote(t *testing.T, remote *Service) (*httptest.Server, *[]http.Heade
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			request.Caller = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			result, err := remote.ServeRemoteCall(r.Context(), request)
 			write(w, result, err)
 		default:
@@ -105,8 +106,31 @@ func recordingScreenshotDriver(sent *map[string]any) *fakeDriver {
 
 func setTarget(t *testing.T, s *Service, url string) {
 	t.Helper()
-	if _, err := s.SetRemoteTarget(context.Background(), SetRemoteTargetRequest{HostID: "host-mac", Label: "Studio Mac", URL: url, Credential: "aod_secret"}); err != nil {
-		t.Fatalf("SetRemoteTarget() error = %v", err)
+	setTargetAs(t, s, url, "Studio Mac", "")
+}
+
+func setTargetAs(t *testing.T, s *Service, url, label, callerName string) {
+	t.Helper()
+	if _, err := s.updateRemote(func(state *remoteState) error {
+		state.Target = &RemoteTarget{HostID: "host-mac", Label: label, URL: url}
+		state.Credential = "aod_secret"
+		state.CallerName = callerName
+		if state.CallerID == "" {
+			state.CallerID = "caller-1"
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("set target: %v", err)
+	}
+}
+
+func allowRemote(t *testing.T, s *Service) {
+	t.Helper()
+	if _, err := s.updateRemote(func(state *remoteState) error {
+		state.CarryOver = true
+		return nil
+	}); err != nil {
+		t.Fatalf("allow remote: %v", err)
 	}
 }
 
@@ -124,9 +148,7 @@ func wantCode(t *testing.T, err error, code string) {
 func TestCallRunsOnTheChosenComputerAndSavesScreenshotsHere(t *testing.T) {
 	var sent map[string]any
 	remote := newTestService(t, recordingScreenshotDriver(&sent), "darwin")
-	if _, err := remote.SetAllowRemote(context.Background(), true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, remote)
 	server, headers := serveRemote(t, remote)
 
 	local := newTestService(t, &fakeDriver{missing: true}, "linux")
@@ -177,16 +199,14 @@ func TestAgentToolsComeFromTheChosenComputer(t *testing.T) {
 	local := newTestService(t, &fakeDriver{missing: true}, "linux")
 	setTarget(t, local, server.URL)
 
-	// Not offered yet: the other computer refuses, and the agent reads why.
-	if _, err := local.AgentTools(context.Background()); err == nil || !strings.Contains(err.Error(), "On Studio Mac:") {
+	if _, err := local.AgentTools(context.Background()); err == nil || err.Error() != "Studio Mac stopped sharing its screen with this computer." {
 		t.Fatalf("AgentTools() error = %v, want the other computer's refusal", err)
 	} else {
 		wantCode(t, err, "COMPUTER_USE_REMOTE_OFF")
 	}
 
-	if _, err := remote.SetAllowRemote(context.Background(), true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, remote)
+	setTarget(t, local, server.URL)
 	tools, err := local.AgentTools(context.Background())
 	if err != nil {
 		t.Fatalf("AgentTools() error = %v", err)
@@ -199,11 +219,9 @@ func TestAgentToolsComeFromTheChosenComputer(t *testing.T) {
 // The other computer still needs "Let agents use this computer" on.
 func TestRemoteCallNeedsComputerUseOnThere(t *testing.T) {
 	remote := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
-	if _, err := remote.SetAllowRemote(context.Background(), true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, remote)
 	remote.SetEnabled(func(context.Context) bool { return false })
-	_, err := remote.ServeRemoteCall(context.Background(), RemoteCallRequest{Tool: "list_windows"})
+	_, err := remote.ServeRemoteCall(context.Background(), RemoteCallRequest{Tool: "list_windows", Caller: "abc"})
 	wantCode(t, err, "COMPUTER_USE_DISABLED")
 	if offer, _ := remote.RemoteOffer(context.Background()); offer.Offered {
 		t.Fatalf("offer = %+v while computer use is off", offer)
@@ -216,24 +234,18 @@ func TestRemoteOfferFollowsBothSettingsAndTheDriver(t *testing.T) {
 	if offer, _ := s.RemoteOffer(ctx); offer.Offered || offer.Platform != "darwin" {
 		t.Fatalf("offer before allowing = %+v", offer)
 	}
-	if _, err := s.SetAllowRemote(ctx, true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, s)
 	if offer, _ := s.RemoteOffer(ctx); !offer.Offered {
 		t.Fatalf("offer after allowing = %+v", offer)
 	}
 	if _, err := s.ServeRemoteCall(ctx, RemoteCallRequest{Tool: "list_windows", SessionID: "ao-1", Caller: "abc"}); err != nil {
 		t.Fatalf("ServeRemoteCall() error = %v", err)
 	}
-	if _, err := s.SetAllowRemote(ctx, false); err != nil {
-		t.Fatalf("SetAllowRemote(false) error = %v", err)
+	if _, err := s.SetRemoteDevice(ctx, "abc", false); err != nil {
+		t.Fatalf("SetRemoteDevice(false) error = %v", err)
 	}
-	_, err := s.ServeRemoteCall(ctx, RemoteCallRequest{Tool: "list_windows"})
+	_, err := s.ServeRemoteCall(ctx, RemoteCallRequest{Tool: "list_windows", Caller: "abc"})
 	wantCode(t, err, "COMPUTER_USE_REMOTE_OFF")
-
-	missing := newTestService(t, &fakeDriver{missing: true}, "darwin")
-	_, err = missing.SetAllowRemote(ctx, true)
-	wantCode(t, err, "COMPUTER_USE_NOT_INSTALLED")
 }
 
 // The settings survive a restart, the credential is kept out of every
@@ -242,9 +254,10 @@ func TestRemoteSettingsPersistWithoutExposingTheCredential(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	s := New(&fakeDriver{daemonUp: true}, dataDir)
-	settings, err := s.SetRemoteTarget(ctx, SetRemoteTargetRequest{HostID: "host-mac", Label: "  Studio Mac ", URL: "https://h-abc.useao.dev/", Credential: "aod_secret"})
+	setTarget(t, s, "https://h-abc.useao.dev")
+	settings, err := s.RemoteSettings(ctx)
 	if err != nil {
-		t.Fatalf("SetRemoteTarget() error = %v", err)
+		t.Fatalf("RemoteSettings() error = %v", err)
 	}
 	if settings.Target == nil || *settings.Target != (RemoteTarget{HostID: "host-mac", Label: "Studio Mac", URL: "https://h-abc.useao.dev"}) {
 		t.Fatalf("Target = %+v", settings.Target)
@@ -263,33 +276,13 @@ func TestRemoteSettingsPersistWithoutExposingTheCredential(t *testing.T) {
 	if _, label := reopened.CurrentTarget(ctx); label != "Studio Mac" {
 		t.Fatalf("RemoteTargetLabel() after restart = %q", label)
 	}
-	cleared, err := reopened.ClearRemoteTarget(ctx, "")
-	if err != nil || cleared.Target != nil {
-		t.Fatalf("ClearRemoteTarget() = %+v, %v", cleared, err)
-	}
+	reopened.dropStoredTarget()
 	data, _ := os.ReadFile(path)
 	if strings.Contains(string(data), "aod_secret") {
 		t.Fatalf("cleared settings still hold the credential: %s", data)
 	}
 	if _, label := reopened.CurrentTarget(ctx); label != "" {
 		t.Fatalf("RemoteTargetLabel() after clearing = %q", label)
-	}
-}
-
-func TestSetRemoteTargetRejectsBadInput(t *testing.T) {
-	s := newTestService(t, &fakeDriver{}, "darwin")
-	for name, request := range map[string]SetRemoteTargetRequest{
-		"no host id":    {URL: "https://h.useao.dev", Credential: "x"},
-		"file url":      {HostID: "h", URL: "file:///etc/passwd", Credential: "x"},
-		"user info":     {HostID: "h", URL: "https://me:pw@h.useao.dev", Credential: "x"},
-		"path":          {HostID: "h", URL: "https://h.useao.dev/api", Credential: "x"},
-		"no credential": {HostID: "h", URL: "https://h.useao.dev"},
-	} {
-		if _, err := s.SetRemoteTarget(context.Background(), request); err == nil {
-			t.Errorf("%s: SetRemoteTarget() accepted %+v", name, request)
-		} else {
-			wantCode(t, err, "COMPUTER_USE_REMOTE_INVALID")
-		}
 	}
 }
 
@@ -380,9 +373,8 @@ func TestRemoteCallsShowInTheLocalTimeline(t *testing.T) {
 
 	_, err := local.Call(ctx, CallRequest{Tool: "list_windows", SessionID: "ao-12"})
 	wantCode(t, err, "COMPUTER_USE_REMOTE_OFF")
-	if _, err := remote.SetAllowRemote(ctx, true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, remote)
+	setTarget(t, local, server.URL)
 	result, err := local.Call(ctx, CallRequest{Tool: "get_window_state", Arguments: map[string]any{"pid": 7, "window_id": 9}, SessionID: "ao-12"})
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
@@ -393,7 +385,7 @@ func TestRemoteCallsShowInTheLocalTimeline(t *testing.T) {
 		t.Fatalf("Timeline() = %+v, %v", entries, err)
 	}
 	refused, read := entries[0], entries[1]
-	if refused.OK || refused.RanOn != "Studio Mac" || !strings.Contains(refused.Error, "On Studio Mac:") {
+	if refused.OK || refused.RanOn != "Studio Mac" || refused.Error != "Studio Mac stopped sharing its screen with this computer." {
 		t.Fatalf("refused step = %+v", refused)
 	}
 	if !read.OK || read.RanOn != "Studio Mac" || read.Tool != "get_window_state" || len(read.Screenshots) != 1 ||
@@ -410,14 +402,10 @@ func TestRemoteCallsShowInTheLocalTimeline(t *testing.T) {
 func TestUsedComputerSeesWhoIsUsingIt(t *testing.T) {
 	ctx := context.Background()
 	remote := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
-	if _, err := remote.SetAllowRemote(ctx, true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, remote)
 	server, _ := serveRemote(t, remote)
 	local := newTestService(t, &fakeDriver{missing: true}, "linux")
-	if _, err := local.SetRemoteTarget(ctx, SetRemoteTargetRequest{HostID: "host-mac", Label: "Studio Mac", URL: server.URL, Credential: "aod_secret", CallerName: "Build box"}); err != nil {
-		t.Fatalf("SetRemoteTarget() error = %v", err)
-	}
+	setTargetAs(t, local, server.URL, "Studio Mac", "Build box")
 	if settings, _ := remote.RemoteSettings(ctx); len(settings.Activity) != 0 {
 		t.Fatalf("activity before any call = %+v", settings.Activity)
 	}
@@ -483,9 +471,7 @@ func TestRemoteCallsOnlyGoToTheChosenHost(t *testing.T) {
 func TestRemoteCallerCannotPickADriverSession(t *testing.T) {
 	var sent map[string]any
 	remote := newTestService(t, recordingScreenshotDriver(&sent), "darwin")
-	if _, err := remote.SetAllowRemote(context.Background(), true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, remote)
 	_, err := remote.ServeRemoteCall(context.Background(), RemoteCallRequest{
 		Tool: "get_window_state", Arguments: map[string]any{"pid": 7, "window_id": 9, "session": "ao-local-1"}, SessionID: "ao-1", Caller: "abc",
 	})
@@ -502,9 +488,7 @@ func TestRemoteCallerCannotPickADriverSession(t *testing.T) {
 func TestOnlyAdmittedCallsCountAsActivity(t *testing.T) {
 	ctx := context.Background()
 	remote := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
-	if _, err := remote.SetAllowRemote(ctx, true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, remote)
 	_, err := remote.ServeRemoteCall(ctx, RemoteCallRequest{Tool: "zoom", Caller: "abc", CallerName: "Build box"})
 	wantCode(t, err, "COMPUTER_USE_TOOL_NOT_OFFERED")
 	if settings, _ := remote.RemoteSettings(ctx); len(settings.Activity) != 0 {
@@ -545,37 +529,6 @@ func TestCallsAreBoundToTheSessionsTarget(t *testing.T) {
 // Choosing a computer from a session's own panel moves that session there:
 // its calls run, and tell the agent where, while other sessions that started
 // elsewhere are still refused. Choosing again elsewhere forgets the move.
-func TestSessionMovedFromItsPanelRunsOnTheNewTarget(t *testing.T) {
-	ctx := context.Background()
-	s := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
-	setTarget(t, s, "http://127.0.0.1:1")
-	if _, err := s.ClearRemoteTarget(ctx, "ao-1"); err != nil {
-		t.Fatalf("ClearRemoteTarget() error = %v", err)
-	}
-	result, err := s.Call(ctx, CallRequest{Tool: "list_windows", SessionID: "ao-1", Target: "host-mac"})
-	if err != nil {
-		t.Fatalf("moved session's call error = %v", err)
-	}
-	if !strings.Contains(result.Notice, "moved computer use") {
-		t.Fatalf("notice = %q, want it to say computer use moved", result.Notice)
-	}
-	_, err = s.Call(ctx, CallRequest{Tool: "list_windows", SessionID: "ao-2", Target: "host-mac"})
-	wantCode(t, err, "COMPUTER_USE_TARGET_CHANGED")
-	if result, err := s.Call(ctx, CallRequest{Tool: "list_windows", SessionID: "ao-2", Target: LocalTarget}); err != nil || result.Notice != "" {
-		t.Fatalf("unmoved session's call = %q, %v; want no notice", result.Notice, err)
-	}
-
-	setTarget(t, s, "http://127.0.0.1:1")
-	if _, err := s.ClearRemoteTarget(ctx, ""); err != nil {
-		t.Fatalf("ClearRemoteTarget() error = %v", err)
-	}
-	_, err = s.Call(ctx, CallRequest{Tool: "list_windows", SessionID: "ao-1", Target: "host-mac"})
-	wantCode(t, err, "COMPUTER_USE_TARGET_CHANGED")
-
-	_, err = s.ClearRemoteTarget(ctx, "../escape")
-	wantCode(t, err, "COMPUTER_USE_INVALID_SESSION")
-}
-
 // Screenshots that would push one answer over the limit stay behind; the
 // result still goes back, and says which screenshot is missing.
 func TestRemoteResultStaysWithinTheResponseLimit(t *testing.T) {
@@ -600,8 +553,8 @@ func TestRemoteResultStaysWithinTheResponseLimit(t *testing.T) {
 	}
 }
 
-// A damaged settings file still lets the user turn things off.
-func TestDamagedRemoteSettingsCanBeReset(t *testing.T) {
+// A damaged settings file is reported with what to do, not as an internal error.
+func TestDamagedRemoteSettingsAreReported(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dataDir, remoteFileName), []byte("{not json"), 0o600); err != nil {
@@ -610,21 +563,12 @@ func TestDamagedRemoteSettingsCanBeReset(t *testing.T) {
 	s := New(&fakeDriver{daemonUp: true}, dataDir)
 	s.SetEnabled(func(context.Context) bool { return true })
 	_, err := s.Call(ctx, CallRequest{Tool: "list_windows"})
-	// The damage is reported with what to do, not as an internal error.
 	wantCode(t, err, "COMPUTER_USE_REMOTE_SETTINGS_DAMAGED")
-	if !strings.Contains(err.Error(), "Run computer use on") {
+	if !strings.Contains(err.Error(), "Remove "+remoteFileName) {
 		t.Fatalf("error %q does not say how to reset the settings", err)
 	}
-	if _, err := s.SetAllowRemote(ctx, true); err == nil {
-		t.Fatal("SetAllowRemote(true) overwrote damaged settings")
-	}
-	settings, err := s.ClearRemoteTarget(ctx, "")
-	if err != nil || settings.Target != nil || settings.AllowRemote {
-		t.Fatalf("ClearRemoteTarget() = %+v, %v", settings, err)
-	}
-	if _, err := s.Call(ctx, CallRequest{Tool: "list_windows"}); err != nil {
-		t.Fatalf("Call() after reset error = %v", err)
-	}
+	_, err = s.SetRemoteDevice(ctx, "dev-air", false)
+	wantCode(t, err, "COMPUTER_USE_REMOTE_SETTINGS_DAMAGED")
 }
 
 // A caller that gives up on a slow first read of the tools (another
@@ -707,9 +651,7 @@ func TestRemoteFailedBatchShowsAsFailedHere(t *testing.T) {
 		return []byte(`{}`), nil, nil
 	}
 	remote := newTestService(t, driver, "darwin")
-	if _, err := remote.SetAllowRemote(ctx, true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, remote)
 	server, _ := serveRemote(t, remote)
 	local := newTestService(t, &fakeDriver{missing: true}, "linux")
 	setTarget(t, local, server.URL)
@@ -737,9 +679,7 @@ func TestStoppingSharingCancelsRunningRemoteCalls(t *testing.T) {
 		return nil, nil, ctx.Err()
 	}}
 	remote := newTestService(t, driver, "darwin")
-	if _, err := remote.SetAllowRemote(ctx, true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, remote)
 	result := make(chan error, 1)
 	go func() {
 		_, err := remote.ServeRemoteCall(ctx, RemoteCallRequest{Tool: "list_windows", Caller: "abc"})
@@ -750,8 +690,8 @@ func TestStoppingSharingCancelsRunningRemoteCalls(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the remote call never reached the driver")
 	}
-	if _, err := remote.SetAllowRemote(ctx, false); err != nil {
-		t.Fatalf("SetAllowRemote(false) error = %v", err)
+	if _, err := remote.SetRemoteDevice(ctx, "abc", false); err != nil {
+		t.Fatalf("SetRemoteDevice(off) error = %v", err)
 	}
 	select {
 	case err := <-result:
@@ -782,9 +722,7 @@ func TestRemoteCallsAreBoundedInNumber(t *testing.T) {
 		return []byte(`{"windows":[]}`), nil, nil
 	}}
 	remote := newTestService(t, driver, "darwin")
-	if _, err := remote.SetAllowRemote(ctx, true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, remote)
 	results := make(chan error, maxRemoteCalls)
 	for range maxRemoteCalls {
 		go func() {
@@ -890,15 +828,13 @@ func TestOldRemoteScreenshotFoldersExpire(t *testing.T) {
 
 func TestRemoteCallerIDIsBounded(t *testing.T) {
 	remote := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
-	if _, err := remote.SetAllowRemote(context.Background(), true); err != nil {
-		t.Fatalf("SetAllowRemote() error = %v", err)
-	}
+	allowRemote(t, remote)
 	_, err := remote.ServeRemoteCall(context.Background(), RemoteCallRequest{Tool: "list_windows", Caller: strings.Repeat("a", maxRemoteCallerBytes+1)})
 	wantCode(t, err, "COMPUTER_USE_INVALID_CALLER")
 }
 
-// A chat shows where its own calls run: where it was set up, until the user
-// moves it from its panel, even after "Run computer use on" changes.
+// A chat shows where its own calls run: where it was set up, even after
+// "Run computer use on" changes.
 func TestSessionTargetIsWhereTheChatRuns(t *testing.T) {
 	ctx := context.Background()
 	s := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
@@ -910,12 +846,6 @@ func TestSessionTargetIsWhereTheChatRuns(t *testing.T) {
 	if got, _ := s.SessionTarget(ctx, "ao-1"); got != LocalTarget {
 		t.Fatalf("target after Settings changed = %q, want the chat's own %q", got, LocalTarget)
 	}
-	if _, err := s.SetRemoteTarget(ctx, SetRemoteTargetRequest{HostID: "host-mac", Label: "Studio Mac", URL: "http://192.0.2.1:1", Credential: "secret", SessionID: "ao-1"}); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := s.SessionTarget(ctx, "ao-1"); got != "host-mac" {
-		t.Fatalf("target after moving the chat = %q, want host-mac", got)
-	}
 	// A call reports the target its tool server was given.
 	_, _ = s.Call(ctx, CallRequest{Tool: "list_windows", SessionID: "ao-2", Target: "host-pc"})
 	if got, _ := s.SessionTarget(ctx, "ao-2"); got != "host-pc" {
@@ -926,8 +856,7 @@ func TestSessionTargetIsWhereTheChatRuns(t *testing.T) {
 }
 
 // A chat restored after a restart starts again on the computer it was set up
-// on, by name, not on whatever "Run computer use on" names now, unless the
-// user moved it from its own panel to the current one.
+// on, by name, not on whatever "Run computer use on" names now.
 func TestSessionBindingOutlivesARestart(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
@@ -938,9 +867,7 @@ func TestSessionBindingOutlivesARestart(t *testing.T) {
 	setTarget(t, s, "http://192.0.2.1:1")
 	s.BindSession("ao-1", "host-mac")
 	s.BindSession("ao-2", LocalTarget)
-	if _, err := s.ClearRemoteTarget(ctx, ""); err != nil {
-		t.Fatal(err)
-	}
+	s.dropStoredTarget()
 
 	restarted := New(&fakeDriver{daemonUp: true}, dataDir)
 	if hostID, label, ok := restarted.SessionBinding(ctx, "ao-1"); !ok || hostID != "host-mac" || label != "Studio Mac" {
@@ -951,13 +878,6 @@ func TestSessionBindingOutlivesARestart(t *testing.T) {
 	}
 	if got, _ := restarted.SessionTarget(ctx, "ao-1"); got != "host-mac" {
 		t.Fatalf("SessionTarget after restart = %q", got)
-	}
-	// Moved from its panel to the current computer (this one), it starts here.
-	if _, err := restarted.ClearRemoteTarget(ctx, "ao-1"); err != nil {
-		t.Fatal(err)
-	}
-	if hostID, _, ok := restarted.SessionBinding(ctx, "ao-1"); !ok || hostID != "" {
-		t.Fatalf("moved ao-1 binding = %q %v, want this computer", hostID, ok)
 	}
 }
 
@@ -992,7 +912,7 @@ func TestRemoteSettingsReadersDoNotShareMapsWithWriters(t *testing.T) {
 	go func() {
 		defer close(done)
 		for index := 0; index < 200; index++ {
-			_, _ = s.ClearRemoteTarget(ctx, fmt.Sprintf("ao-w%d", index))
+			s.BindSession(fmt.Sprintf("ao-w%d", index), LocalTarget)
 		}
 	}()
 	for index := 0; index < 200; index++ {
@@ -1019,5 +939,20 @@ func TestRemoteStoreLoadReturnsACopy(t *testing.T) {
 	again, _ := store.load()
 	if len(again.Adopted) != 1 || again.Target.HostID != "host-mac" {
 		t.Fatalf("cache changed through a loaded copy: %+v, target %+v", again.Adopted, again.Target)
+	}
+}
+
+func TestRemoteRefusalsPointAtTheMacsRow(t *testing.T) {
+	target := RemoteTarget{HostID: "h_pro", Label: "MacBook Pro"}
+	cases := map[string]error{
+		"unauthorized":    remoteFailure(target, http.StatusUnauthorized, nil),
+		"device required": remoteFailure(target, http.StatusForbidden, []byte(`{"code":"COMPUTER_USE_REMOTE_DEVICE_REQUIRED"}`)),
+		"host changed":    remoteFailure(target, http.StatusMisdirectedRequest, nil),
+	}
+	for name, err := range cases {
+		message := err.Error()
+		if strings.Contains(message, "Run computer use on") || !strings.Contains(message, "On MacBook Pro, turn on this computer's row in Settings > Computer use agents > Other computers.") {
+			t.Errorf("%s: %q", name, message)
+		}
 	}
 }

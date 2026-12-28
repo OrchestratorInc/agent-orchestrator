@@ -10,7 +10,7 @@ vi.mock("react-native", () => ({
 	View: "View",
 	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 0.5 },
 }));
-vi.mock("./haptics", () => ({ haptics: { select: fixtures.select } }));
+vi.mock("./haptics", () => ({ haptics: { select: fixtures.select, press: vi.fn() } }));
 vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("./ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });
@@ -35,7 +35,7 @@ afterEach(() => {
 
 function render(selectedEnvironmentId: string) {
 	const onSelectEnvironment = vi.fn();
-	act(() => { renderer = create(<WorkerEnvironmentFilter environments={environments} selectedEnvironmentId={selectedEnvironmentId} onSelectEnvironment={onSelectEnvironment} />); });
+	act(() => { renderer = create(<WorkerEnvironmentFilter environments={environments} selectedEnvironmentId={selectedEnvironmentId} onSelectEnvironment={onSelectEnvironment} onEditMachines={vi.fn()} />); });
 	return onSelectEnvironment;
 }
 const chips = (): ReactTestInstance[] => renderer!.root.findAllByType("Pressable" as never);
@@ -80,6 +80,7 @@ it("puts a dot on a machine whose rows may not be current, and says so to VoiceO
 			environments={[{ id: "mac", name: "Mac", freshness: "unreachable" }, { id: "pc", name: "PC", freshness: "lagging" }, { id: "vm", name: "VM", freshness: "live" }]}
 			selectedEnvironmentId={ALL_WORKER_ENVIRONMENTS}
 			onSelectEnvironment={onSelectEnvironment}
+			onEditMachines={vi.fn()}
 		/>);
 	});
 	expect(chips().map((chip) => chip.props.accessibilityLabel)).toEqual(["All machines", "Mac, can't reach", "PC, updates delayed", "VM"]);

@@ -13,8 +13,9 @@ import (
 
 // RunBackgroundTask executes a short provider turn without publishing a Chat
 // controller or conversation into AO's durable session history.
-func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (_ string, err error) {
-	if strings.TrimSpace(prompt) == "" {
+func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string, content ...ports.ChatContent) (_ string, err error) {
+	hasPrompt := strings.TrimSpace(prompt) != ""
+	if !hasPrompt && len(content) == 0 {
 		return "", errors.New("background task prompt is empty")
 	}
 	if s.newID == nil {
@@ -43,22 +44,56 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 		}
 	}()
 
+	filtered := filterBackgroundTaskContent(content, conversation.Capabilities())
+	if !hasPrompt && len(filtered) == 0 {
+		return "", errors.New("background task prompt is empty")
+	}
+
 	// Send the generation request as the turn itself. The input can describe
 	// arbitrary work, and some providers act on it when it is sent unqualified.
 	if instructions := strings.TrimSpace(cfg.SystemPrompt); instructions != "" {
-		input, _ := json.Marshal(prompt)
-		prompt = instructions + "\n\nInput data (JSON string):\n" + string(input)
+		if hasPrompt {
+			input, _ := json.Marshal(prompt)
+			prompt = instructions + "\n\nInput data (JSON string):\n" + string(input)
+		} else {
+			prompt = instructions
+		}
 	}
-	return runBackgroundTurn(ctx, harness, conversation, prompt)
+	return runBackgroundTurn(ctx, harness, conversation, prompt, filtered)
 }
 
-func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, conversation ports.ChatConversation, prompt string) (string, error) {
+func filterBackgroundTaskContent(content []ports.ChatContent, caps ports.ChatCapabilities) []ports.ChatContent {
+	if len(content) == 0 {
+		return nil
+	}
+	filtered := make([]ports.ChatContent, 0, len(content))
+	for _, item := range content {
+		switch item.Type {
+		case "image":
+			if caps.Has(ports.ChatCapabilityImages) && item.Data != "" && item.MIMEType != "" {
+				filtered = append(filtered, item)
+			}
+		case "resource":
+			if caps.Has(ports.ChatCapabilityEmbeddedContext) && item.URI != "" {
+				filtered = append(filtered, item)
+			}
+		case "resource_link":
+			if caps.Has(ports.ChatCapabilityResourceLinks) && item.URI != "" && item.Name != "" {
+				filtered = append(filtered, item)
+			}
+		}
+	}
+	return filtered
+}
+
+func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, conversation ports.ChatConversation, prompt string, content []ports.ChatContent) (string, error) {
 	settings, err := backgroundTaskSettings(ctx, conversation)
 	if err != nil {
 		return "", errors.Errorf("configure background %s task: %w", harness, err)
 	}
 	turn, err := conversation.SendTurn(ctx, ports.ChatUserMessage{
 		Text:     prompt,
+		Content:  content,
 		Origin:   domain.MessageOriginAutomation,
 		Settings: settings,
 	})
@@ -71,7 +106,10 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 		}
 	}
 
-	var answer string
+	// The answer is the message the agent started last, with its latest text: an
+	// earlier message that reopens can complete after it.
+	order := map[string]int{}
+	texts := map[string]string{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -84,9 +122,16 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 				continue
 			}
 			switch event.Kind {
+			case ports.ChatEventMessageDelta:
+				if _, seen := order[event.ProviderItemID]; !seen {
+					order[event.ProviderItemID] = len(order)
+				}
 			case ports.ChatEventMessageCompleted:
+				if _, seen := order[event.ProviderItemID]; !seen {
+					order[event.ProviderItemID] = len(order)
+				}
 				if text := strings.TrimSpace(event.Text); text != "" {
-					answer = text
+					texts[event.ProviderItemID] = text
 				}
 			case ports.ChatEventApprovalRequested, ports.ChatEventInputRequested:
 				return "", errors.New("background task requested user interaction")
@@ -98,6 +143,12 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 			case ports.ChatEventTurnCompleted:
 				if event.TurnState != domain.TurnStateCompleted {
 					return "", errors.Errorf("background task ended with %s", event.TurnState)
+				}
+				answer, last := "", -1
+				for item, text := range texts {
+					if order[item] > last {
+						answer, last = text, order[item]
+					}
 				}
 				if answer == "" {
 					return "", errors.New("background task returned no text")

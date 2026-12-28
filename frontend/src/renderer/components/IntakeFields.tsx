@@ -162,7 +162,7 @@ export function IntakeFields({
 					<label className="flex items-center gap-2.5 text-control text-foreground">
 						<input
 							type="checkbox"
-							className="size-icon-base accent-accent"
+							className="size-icon-md accent-accent"
 							checked={form.enabled}
 							onChange={(e) => onChange({ enabled: e.target.checked })}
 						/>
@@ -374,13 +374,13 @@ function IntakeInlineEditRow({
 						aria-label={t("settings.field.edit", { label })}
 						onClick={() => setEditing(true)}
 					>
-						<Pencil className="size-3.5" aria-hidden="true" />
+						<Pencil className="size-icon-sm" aria-hidden="true" />
 						{t("settings.project.editAssignee")}
 					</Button>
 				</div>
 			) : (
 				<Button type="button" variant="quiet" size="sm" onClick={() => setEditing(true)}>
-					<Plus className="size-3.5" aria-hidden="true" />
+					<Plus className="size-icon-sm" aria-hidden="true" />
 					{addLabel}
 				</Button>
 			)}
@@ -392,7 +392,7 @@ function IntakeAssigneeError() {
 	const { t } = useTranslation();
 	return (
 		<p className="flex items-center gap-1.5 px-1 text-xs leading-row text-error">
-			<TriangleAlert className="size-3 shrink-0 text-error" aria-hidden="true" />
+			<TriangleAlert className="size-icon-xs shrink-0 text-error" aria-hidden="true" />
 			{t("settings.project.intakeAssigneeRequired")}
 		</p>
 	);

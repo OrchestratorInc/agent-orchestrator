@@ -147,6 +147,42 @@ func TestReviewRestoreCommandUsesNativeSessionIDAndReadOnlyPolicy(t *testing.T) 
 	}
 }
 
+func TestReviewRestoreCommandTypesPendingTaskInsteadOfPassingPrompt(t *testing.T) {
+	agent := &captureAgent{}
+	r := &Reviewer{agent: agent}
+	inv := ports.ReviewInvocation{ReviewerID: "review-w1", AgentSessionID: "opencode-native-1", RunID: "run-1", Prompt: "Read the task", WorkspacePath: "/ws/w1"}
+
+	got, ok, err := r.ReviewRestoreCommand(context.Background(), inv)
+	if err != nil || !ok {
+		t.Fatalf("ReviewRestoreCommand = %v, %v", ok, err)
+	}
+	if agent.gotRestore.Prompt != "" || got.InitialMessage != "Read the task" {
+		t.Fatalf("restore prompt = %q, initial message = %q; want the task typed, not passed", agent.gotRestore.Prompt, got.InitialMessage)
+	}
+
+	inv.RunID = ""
+	got, _, err = r.ReviewRestoreCommand(context.Background(), inv)
+	if err != nil || got.InitialMessage != "" {
+		t.Fatalf("idle restore initial message = %q, %v; want none", got.InitialMessage, err)
+	}
+}
+
+func TestMatchReviewerFooterRequiresPromptBox(t *testing.T) {
+	box := "  \u2503  Ao-Review-W1 auto \u00b7 Big Pickle OpenCode\n  \u2579\u2580\u2580\u2580\n   /ws  ctrl+p commands\n"
+	if !matchReviewerFooter("review-w1", box) {
+		t.Fatal("prompt box naming the reviewer agent was not recognized")
+	}
+	if !matchReviewerFooter("review-w1", strings.Replace(box, " auto", "", 1)) {
+		t.Fatal("prompt box without auto mode was not recognized")
+	}
+	if matchReviewerFooter("review-w1", "  \u25a3  Ao-Review-W1 \u00b7 Big Pickle \u00b7 interrupted\n") {
+		t.Fatal("a previous turn's label was taken for the prompt box")
+	}
+	if matchReviewerFooter("review-w1", strings.Replace(box, "Ao-Review-W1", "Build", 1)) {
+		t.Fatal("another agent's prompt box was recognized")
+	}
+}
+
 func TestBuildReviewerConfigLeavesOtherExternalPathsDenied(t *testing.T) {
 	configText, err := buildReviewerConfig("")
 	if err != nil {

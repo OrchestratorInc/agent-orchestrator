@@ -3,7 +3,6 @@ package codewhale
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -82,28 +82,28 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	path := filepath.Join(dir, standingInstructionsName)
 	if data, err := os.ReadFile(path); err == nil { //nolint:gosec // caller-owned workspace path
 		if !strings.Contains(string(data), standingInstructionsMark) {
-			return fmt.Errorf("codewhale.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", path)
+			return errors.Errorf("codewhale.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s", path)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("codewhale.GetAgentHooks: read standing instructions: %w", err)
+		return errors.Errorf("codewhale.GetAgentHooks: read standing instructions: %w", err)
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("codewhale.GetAgentHooks: create rules directory: %w", err)
+		return errors.Errorf("codewhale.GetAgentHooks: create rules directory: %w", err)
 	}
 	systemPrompt := cfg.SystemPrompt
 	if strings.TrimSpace(systemPrompt) == "" && strings.TrimSpace(cfg.SystemPromptFile) != "" {
 		data, err := os.ReadFile(cfg.SystemPromptFile) //nolint:gosec // path is AO-owned launch configuration
 		if err != nil {
-			return fmt.Errorf("codewhale.GetAgentHooks: read system prompt file: %w", err)
+			return errors.Errorf("codewhale.GetAgentHooks: read system prompt file: %w", err)
 		}
 		systemPrompt = string(data)
 	}
 	content := standingInstructionsMark + "\n\n" + strings.TrimSpace(systemPrompt) + "\n"
 	if err := hookutil.AtomicWriteFile(path, []byte(content), 0o600); err != nil {
-		return fmt.Errorf("codewhale.GetAgentHooks: write standing instructions: %w", err)
+		return errors.Errorf("codewhale.GetAgentHooks: write standing instructions: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(dir, standingInstructionsName); err != nil {
-		return fmt.Errorf("codewhale.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("codewhale.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
 }
@@ -123,14 +123,14 @@ func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHo
 		return errors.New("codewhale.PrepareRuntimeLaunch: data dir, session id, launch id, and run file are required")
 	}
 	if filepath.Base(sessionID) != sessionID || sessionID == "." || sessionID == ".." {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: unsafe session id %q", sessionID)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: unsafe session id %q", sessionID)
 	}
 	if filepath.Base(launchID) != launchID || launchID == "." || launchID == ".." {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: unsafe launch id %q", launchID)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: unsafe launch id %q", launchID)
 	}
 	info, err := runfile.Read(runFilePath)
 	if err != nil {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: read daemon run file: %w", err)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: read daemon run file: %w", err)
 	}
 	if info == nil || info.Port < 1 || info.Port > 65535 {
 		return errors.New("codewhale.PrepareRuntimeLaunch: daemon run file has no valid port")
@@ -138,14 +138,14 @@ func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHo
 
 	dir := filepath.Join(dataDir, "agent-runtime", adapterID, "sessions", sessionID)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: create runtime config directory: %w", err)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: create runtime config directory: %w", err)
 	}
 	runtimeDir, err := p.nativeRestoreRuntimeDir(ctx, cfg, cfg.NativeSessionID, cfg.ImportConfigDir, filepath.Join(dir, "launches", launchID, "runtime"))
 	if err != nil {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: select native runtime: %w", err)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: select native runtime: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(runtimeDir), 0o750); err != nil {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: create launch metadata directory: %w", err)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: create launch metadata directory: %w", err)
 	}
 	sessionsDir, err := codewhaleSessionsDir(cfg.WorkspacePath, cfg.Env)
 	if cfg.NativeSessionID != "" {
@@ -156,23 +156,23 @@ func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHo
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: resolve sessions directory: %w", err)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: resolve sessions directory: %w", err)
 	}
 	locator := nativeSessionLocator{SessionsDir: sessionsDir, RuntimeDir: runtimeDir, SessionID: cfg.NativeSessionID}
 	locatorData, err := json.Marshal(locator)
 	if err != nil {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: encode native session locator: %w", err)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: encode native session locator: %w", err)
 	}
 	locatorPath := nativeSessionLocatorPath(dataDir, sessionID, launchID)
 	if err := os.MkdirAll(filepath.Dir(locatorPath), 0o750); err != nil {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: create launch locator directory: %w", err)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: create launch locator directory: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(locatorPath, locatorData, 0o600); err != nil {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: write native session locator: %w", err)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: write native session locator: %w", err)
 	}
 	outbox := filepath.Join(dir, "lifecycle.jsonl")
 	if err := os.Remove(outbox); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: reset lifecycle outbox: %w", err)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: reset lifecycle outbox: %w", err)
 	}
 
 	webhook := url.URL{
@@ -189,7 +189,7 @@ func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHo
 		"webhook_url = " + strconv.Quote(webhook.String()) + "\n"
 	configPath := filepath.Join(dir, "managed-config.toml")
 	if err := hookutil.AtomicWriteFile(configPath, []byte(config), 0o600); err != nil {
-		return fmt.Errorf("codewhale.PrepareRuntimeLaunch: write managed config: %w", err)
+		return errors.Errorf("codewhale.PrepareRuntimeLaunch: write managed config: %w", err)
 	}
 	cfg.Env[managedConfigEnv] = configPath
 	cfg.Env[codewhaleRuntimeDirEnv] = runtimeDir
@@ -237,11 +237,11 @@ func (p *Plugin) ResolveNativeSessionID(ctx context.Context, cfg ports.NativeSes
 		if errors.Is(err, os.ErrNotExist) {
 			return "", false, nil
 		}
-		return "", false, fmt.Errorf("codewhale.ResolveNativeSessionID: read launch locator: %w", err)
+		return "", false, errors.Errorf("codewhale.ResolveNativeSessionID: read launch locator: %w", err)
 	}
 	var locator nativeSessionLocator
 	if err := json.Unmarshal(data, &locator); err != nil {
-		return "", false, fmt.Errorf("codewhale.ResolveNativeSessionID: decode launch locator: %w", err)
+		return "", false, errors.Errorf("codewhale.ResolveNativeSessionID: decode launch locator: %w", err)
 	}
 	if locator.SessionID != "" {
 		if !nativeSessionIDPattern.MatchString(locator.SessionID) {
@@ -255,7 +255,7 @@ func (p *Plugin) ResolveNativeSessionID(ctx context.Context, cfg ports.NativeSes
 		if errors.Is(err, os.ErrNotExist) {
 			return "", false, nil
 		}
-		return "", false, fmt.Errorf("codewhale.ResolveNativeSessionID: list saved sessions: %w", err)
+		return "", false, errors.Errorf("codewhale.ResolveNativeSessionID: list saved sessions: %w", err)
 	}
 	var match string
 	for _, entry := range entries {
@@ -293,10 +293,10 @@ func (p *Plugin) ResolveNativeSessionID(ctx context.Context, cfg ports.NativeSes
 	locator.SessionID = match
 	updated, err := json.Marshal(locator)
 	if err != nil {
-		return "", false, fmt.Errorf("codewhale.ResolveNativeSessionID: encode resolved launch locator: %w", err)
+		return "", false, errors.Errorf("codewhale.ResolveNativeSessionID: encode resolved launch locator: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(locatorPath, updated, 0o600); err != nil {
-		return "", false, fmt.Errorf("codewhale.ResolveNativeSessionID: persist resolved launch locator: %w", err)
+		return "", false, errors.Errorf("codewhale.ResolveNativeSessionID: persist resolved launch locator: %w", err)
 	}
 	return match, true, nil
 }
@@ -349,15 +349,15 @@ func sameFilesystemPath(left, right string) bool {
 func (p *Plugin) requireLifecycleContract(ctx context.Context, workingDir string, env map[string]string) error {
 	out, err := p.execute(ctx, workingDir, env, "--version")
 	if err != nil {
-		return fmt.Errorf("codewhale.GetAgentHooks: probe codewhale --version: %w", err)
+		return errors.Errorf("codewhale.GetAgentHooks: probe codewhale --version: %w", err)
 	}
 	version, ok := parseVersion(string(out))
 	if !ok {
-		return fmt.Errorf("codewhale.GetAgentHooks: parse codewhale --version output %q", strings.TrimSpace(string(out)))
+		return errors.Errorf("codewhale.GetAgentHooks: parse codewhale --version output %q", strings.TrimSpace(string(out)))
 	}
 	minimum, _ := parseVersion(minLifecycleVersion)
 	if version.less(minimum) {
-		return fmt.Errorf("codewhale.GetAgentHooks: lifecycle tracking requires Codewhale %s or newer (found %s)", minLifecycleVersion, version)
+		return errors.Errorf("codewhale.GetAgentHooks: lifecycle tracking requires Codewhale %s or newer (found %s)", minLifecycleVersion, version)
 	}
 	return nil
 }
@@ -365,28 +365,28 @@ func (p *Plugin) requireLifecycleContract(ctx context.Context, workingDir string
 func (p *Plugin) requireManagedConfigSlot(ctx context.Context, workingDir string, env map[string]string) error {
 	for _, name := range []string{managedConfigEnv, legacyManagedConfigEnv} {
 		if strings.TrimSpace(env[name]) != "" {
-			return fmt.Errorf("codewhale.GetAgentHooks: %s is already set; refusing to replace user-managed configuration", name)
+			return errors.Errorf("codewhale.GetAgentHooks: %s is already set; refusing to replace user-managed configuration", name)
 		}
 	}
 	for _, path := range defaultManagedConfigPaths() {
 		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-			return fmt.Errorf("codewhale.GetAgentHooks: managed configuration already exists at %s", path)
+			return errors.Errorf("codewhale.GetAgentHooks: managed configuration already exists at %s", path)
 		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("codewhale.GetAgentHooks: inspect managed configuration %s: %w", path, err)
+			return errors.Errorf("codewhale.GetAgentHooks: inspect managed configuration %s: %w", path, err)
 		}
 	}
 	out, err := p.execute(ctx, workingDir, env, "config", "get", "managed_config_path")
 	value := strings.TrimSpace(string(out))
 	if err == nil {
 		if value != "" {
-			return fmt.Errorf("codewhale.GetAgentHooks: user config already selects managed_config_path %q", value)
+			return errors.Errorf("codewhale.GetAgentHooks: user config already selects managed_config_path %q", value)
 		}
 		return nil
 	}
 	if strings.Contains(strings.ToLower(value), "key not found") {
 		return nil
 	}
-	return fmt.Errorf("codewhale.GetAgentHooks: could not verify managed_config_path is unused: %w: %s", err, value)
+	return errors.Errorf("codewhale.GetAgentHooks: could not verify managed_config_path is unused: %w: %s", err, value)
 }
 
 func defaultManagedConfigPaths() []string {

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -69,4 +71,10 @@ func TestReviewMessageAndCancel(t *testing.T) {
 	if err != nil || cancel.Mode != ports.ReviewCancelInterrupt || cancel.Interrupts != 1 {
 		t.Fatalf("cancel = %#v, %v", cancel, err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	r := &Reviewer{resolveBinary: func(context.Context) (string, error) { return "devin", nil }}
+	_, err := r.ReviewCommand(context.Background(), ports.ReviewInvocation{})
+	errorstest.RequireOriginStack(t, err, "adapters/reviewer/devin")
 }

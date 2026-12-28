@@ -358,7 +358,7 @@ function SwipePuck({ direction, puckRef }: { direction: Direction; puckRef: RefO
 			ref={puckRef}
 			style={{ transform: `translate3d(${direction === "back" ? PUCK_HIDDEN_PX : -PUCK_HIDDEN_PX}px, -50%, 0)` }}
 		>
-			<Icon className="size-icon-xl" />
+			<Icon className="size-icon-lg" />
 		</div>
 	);
 }

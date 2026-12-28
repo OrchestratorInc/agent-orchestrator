@@ -493,12 +493,13 @@ function SegmentedPickerRow<T extends string>({ icon, label, options, selectedVa
 /**
  * A radio-button list. Each row is selectable with the radio role and the
  * group is one selectable group, so TalkBack reads "n of m" and the state.
- * Compose has no label for the group here; the page's title names it.
+ * Compose has no label for the group here; the page's or section's title names it.
  */
-export function SettingsChoiceSection<T extends string>({ options, selectedValue, onValueChange, footer, testID }: SettingsChoiceSectionProps<T>) {
+export function SettingsChoiceSection<T extends string>({ title, options, selectedValue, onValueChange, footer, testID }: SettingsChoiceSectionProps<T>) {
 	const t = useTheme();
 	return (
 		<Column verticalArrangement={{ spacedBy: space.xxs }} modifiers={[fillMaxWidth(), ...(testID ? [testIDModifier(testID)] : [])]}>
+			{title ? <SectionTitle>{title}</SectionTitle> : null}
 			<Column verticalArrangement={{ spacedBy: space.hair }} modifiers={[fillMaxWidth(), selectableGroup()]}>
 				{options.map((option, index) => {
 					const chosen = option.value === selectedValue;

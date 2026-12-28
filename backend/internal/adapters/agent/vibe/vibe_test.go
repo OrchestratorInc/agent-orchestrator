@@ -9,9 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -136,11 +139,190 @@ func TestVibeEnvFileAuthStatusUnknownForEmptyValue(t *testing.T) {
 	}
 }
 
+func TestVibeAuthStatusAuthorizedFromLinuxKeyring(t *testing.T) {
+	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY")
+	t.Setenv("VIBE_TOKEN_STORE", "keyring")
+	t.Setenv("VIBE_HOME", filepath.Join(t.TempDir(), ".vibe"))
+	prevGOOS, prevFound := vibeGOOS, vibeKeyringFound
+	t.Cleanup(func() { vibeGOOS, vibeKeyringFound = prevGOOS, prevFound })
+
+	tests := []struct {
+		name    string
+		goos    string
+		service string
+		account string
+		want    ports.AgentAuthStatus
+		method  domain.AgentAccountMethod
+	}{
+		{"api key slot", "linux", vibeKeyringService, vibeDefaultAPIKeyEnvVar, ports.AgentAuthStatusAuthorized, domain.AgentAccountMethodAPIKey},
+		{"browser sign-in slot", "linux", vibeOIDCKeyringService, vibeOIDCKeyringEntry, ports.AgentAuthStatusAuthorized, domain.AgentAccountMethodAccount},
+		{"empty keyring", "linux", "", "", ports.AgentAuthStatusUnknown, ""},
+		{"not probed off linux", "darwin", vibeKeyringService, vibeDefaultAPIKeyEnvVar, ports.AgentAuthStatusUnknown, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vibeGOOS = tt.goos
+			vibeKeyringFound = func(_ context.Context, _, service, account string) bool {
+				return service == tt.service && account == tt.account
+			}
+			ctx, evidence := ports.WithAuthEvidence(context.Background())
+			got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Fatalf("AuthStatus = %q, want %q", got, tt.want)
+			}
+			if method := evidence.Identity().Method; method != tt.method {
+				t.Fatalf("evidence method = %q, want %q", method, tt.method)
+			}
+		})
+	}
+}
+
+func TestVibeAuthStatusIgnoresOIDCKeyringWhenTokenStoreIsNotKeyring(t *testing.T) {
+	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY")
+	t.Setenv("VIBE_HOME", filepath.Join(t.TempDir(), ".vibe"))
+	prevGOOS, prevFound := vibeGOOS, vibeKeyringFound
+	t.Cleanup(func() { vibeGOOS, vibeKeyringFound = prevGOOS, prevFound })
+	vibeGOOS = "linux"
+	vibeKeyringFound = func(_ context.Context, _, service, _ string) bool { return service == vibeOIDCKeyringService }
+	for store, want := range map[string]ports.AgentAuthStatus{
+		"file": ports.AgentAuthStatusUnknown, "memory": ports.AgentAuthStatusUnknown,
+		"keyring": ports.AgentAuthStatusAuthorized, "": ports.AgentAuthStatusAuthorized,
+	} {
+		t.Setenv("VIBE_TOKEN_STORE", store)
+		got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(context.Background())
+		if err != nil || got != want {
+			t.Errorf("VIBE_TOKEN_STORE=%q: AuthStatus = %q, %v; want %q", store, got, err, want)
+		}
+	}
+}
+
+func TestVibeAuthStatusIgnoresOIDCKeyringWhenAPIKeyIsForced(t *testing.T) {
+	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY", "VIBE_TOKEN_STORE")
+	t.Setenv("VIBE_HOME", filepath.Join(t.TempDir(), ".vibe"))
+	t.Setenv("VIBE_AUTH_MECHANISM", " API_KEY ")
+	prevGOOS, prevFound := vibeGOOS, vibeKeyringFound
+	t.Cleanup(func() { vibeGOOS, vibeKeyringFound = prevGOOS, prevFound })
+	vibeGOOS = "linux"
+	for service, want := range map[string]ports.AgentAuthStatus{
+		vibeOIDCKeyringService: ports.AgentAuthStatusUnknown, vibeKeyringService: ports.AgentAuthStatusAuthorized,
+	} {
+		vibeKeyringFound = func(_ context.Context, _, found, _ string) bool { return found == service }
+		got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(context.Background())
+		if err != nil || got != want {
+			t.Errorf("%s item: AuthStatus = %q, %v; want %q", service, got, err, want)
+		}
+	}
+}
+
+func TestVibeAuthStatusHonorsSavedAuthMechanism(t *testing.T) {
+	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY", "VIBE_TOKEN_STORE")
+	vibeHome := t.TempDir()
+	t.Setenv("VIBE_HOME", vibeHome)
+	prevGOOS, prevFound := vibeGOOS, vibeKeyringFound
+	t.Cleanup(func() { vibeGOOS, vibeKeyringFound = prevGOOS, prevFound })
+	vibeGOOS = "linux"
+	for _, tt := range []struct {
+		saved, service string
+		want           ports.AgentAuthStatus
+	}{
+		{`{"version":1,"mechanism":"api_key","source":"explicit"}`, vibeOIDCKeyringService, ports.AgentAuthStatusUnknown},
+		{`{"version":1,"mechanism":"api_key","source":"explicit"}`, vibeKeyringService, ports.AgentAuthStatusAuthorized},
+		{`{"version":1,"mechanism":"oidc","source":"explicit"}`, vibeOIDCKeyringService, ports.AgentAuthStatusAuthorized},
+		{`{"mechanism":"api_key"`, vibeOIDCKeyringService, ports.AgentAuthStatusAuthorized},
+	} {
+		if err := os.WriteFile(filepath.Join(vibeHome, "auth_mechanism.json"), []byte(tt.saved), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		vibeKeyringFound = func(_ context.Context, _, service, _ string) bool { return service == tt.service }
+		got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(context.Background())
+		if err != nil || got != tt.want {
+			t.Errorf("saved %s with %s item: AuthStatus = %q, %v; want %q", tt.saved, tt.service, got, err, tt.want)
+		}
+	}
+}
+
+func TestVibeKeyringSearchesOnlyTheCollectionVibeReads(t *testing.T) {
+	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY")
+	t.Setenv("VIBE_HOME", filepath.Join(t.TempDir(), ".vibe"))
+	prevGOOS, prevFound := vibeGOOS, vibeKeyringFound
+	t.Cleanup(func() { vibeGOOS, vibeKeyringFound = prevGOOS, prevFound })
+	vibeGOOS = "linux"
+	const work = "/org/freedesktop/secrets/collection/work"
+	for preferred, want := range map[string]string{"": secretServiceDefaultCollection, work: work} {
+		t.Setenv("KEYRING_PROPERTY_PREFERRED_COLLECTION", preferred)
+		var searched []string
+		vibeKeyringFound = func(_ context.Context, collection, _, _ string) bool {
+			searched = append(searched, collection)
+			return true
+		}
+		if _, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(searched) != 1 || searched[0] != want {
+			t.Errorf("preferred %q: searched %v, want %s", preferred, searched, want)
+		}
+	}
+}
+
+func TestVibeSettingReadsEnvFileWhenProcessValueEmpty(t *testing.T) {
+	envFile := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(envFile, []byte("VIBE_TOKEN_STORE=keyring\nexport\tVIBE_TOKEN_STORE=\" file \"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VIBE_TOKEN_STORE", "")
+	if got := vibeSetting(envFile, "VIBE_TOKEN_STORE"); got != "file" {
+		t.Fatalf("env file value = %q, want file", got)
+	}
+	for raw, want := range map[string]string{
+		"keyring # desktop": "keyring", "'memory' # x": "memory", `"file"`: "file", `" file "`: "file", "file\t# x": "file",
+	} {
+		if got := dotenvValue(raw); got != want {
+			t.Errorf("dotenvValue(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	t.Setenv("VIBE_TOKEN_STORE", "keyring")
+	if got := vibeSetting(envFile, "VIBE_TOKEN_STORE"); got != "keyring" {
+		t.Fatalf("process value = %q, want keyring", got)
+	}
+}
+
+func TestSearchItemsReplyHasItems(t *testing.T) {
+	for out, want := range map[string]bool{
+		"ao 1 \"/org/freedesktop/secrets/collection/login/1\"\n": true,
+		"ao 0\n": false,
+		"":       false,
+	} {
+		if got := searchItemsReplyHasItems(out); got != want {
+			t.Errorf("searchItemsReplyHasItems(%q) = %v, want %v", out, got, want)
+		}
+	}
+}
+
+func TestVibeAuthStatusReturnsCallerDeadline(t *testing.T) {
+	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY")
+	t.Setenv("VIBE_HOME", filepath.Join(t.TempDir(), ".vibe"))
+	prevGOOS, prevFound := vibeGOOS, vibeKeyringFound
+	t.Cleanup(func() { vibeGOOS, vibeKeyringFound = prevGOOS, prevFound })
+	vibeGOOS = "linux"
+	ctx, cancel := context.WithCancel(context.Background())
+	vibeKeyringFound = func(context.Context, string, string, string) bool { cancel(); return false }
+	got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(ctx)
+	if !errors.Is(err, context.Canceled) || got != ports.AgentAuthStatusUnknown {
+		t.Fatalf("AuthStatus = %q, %v; want unknown, context.Canceled", got, err)
+	}
+}
+
 func clearVibeAuthEnv(t *testing.T, names ...string) {
 	t.Helper()
-	for _, name := range names {
+	for _, name := range append(names, "VIBE_AUTH_MECHANISM", "KEYRING_PROPERTY_PREFERRED_COLLECTION") {
 		t.Setenv(name, "")
 	}
+	prevFound := vibeKeyringFound
+	t.Cleanup(func() { vibeKeyringFound = prevFound })
+	vibeKeyringFound = func(context.Context, string, string, string) bool { return false }
 }
 
 func TestGetPromptDeliveryStrategy(t *testing.T) {
@@ -796,4 +978,9 @@ func TestCustomAgentCarriesInstructionsWithoutPromptDiscovery(t *testing.T) {
 	if profile.SystemPromptID != "" {
 		t.Fatalf("custom prompt ID depends on separate prompt discovery: %q", profile.SystemPromptID)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/vibe")
 }

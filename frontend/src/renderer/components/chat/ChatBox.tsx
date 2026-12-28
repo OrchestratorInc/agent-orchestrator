@@ -43,7 +43,7 @@ export function ChatBoxHeader({
 			</span>
 			{extra}
 			{copyText !== undefined && copyLabel ? (
-				<CopyButton compact size="icon-xs" text={copyText} label={copyLabel} className="[&_svg]:size-3.5" />
+				<CopyButton compact size="icon-xs" text={copyText} label={copyLabel} className="[&_svg]:size-icon-sm" />
 			) : null}
 		</div>
 	);

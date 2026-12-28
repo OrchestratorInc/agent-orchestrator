@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -75,4 +76,9 @@ func TestRemovePreservesFileWrittenIntoListedDirectoryAfterScan(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "__pycache__", "ao_activity.pyc")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("AO file seen by the scan was not removed: %v", err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := New(Options{})
+	errorstest.RequireOriginStack(t, err, "adapters/workspace/scratch")
 }

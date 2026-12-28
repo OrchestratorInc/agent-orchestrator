@@ -4,12 +4,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { defineConfig } from "vitest/config";
-import type { Plugin } from "vite";
+import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite";
 import { fileURLToPath, URL } from "node:url";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
+import { LOCAL_FILE_SCHEME } from "./src/shared/local-file";
 import { DEFAULT_POSTHOG_HOST } from "./src/shared/posthog-config";
 import { parseTeamsFlag } from "./src/shared/teams-flag";
 import { devApiProxy } from "./vite.dev-api";
@@ -53,6 +54,7 @@ const POSTHOG_ORIGINS = (() => {
 })();
 
 function gitValue(args: string[], fallback: string): string {
+	if (process.env.VITEST) return fallback;
 	try {
 		const value = execFileSync("git", args, {
 			cwd: fileURLToPath(new URL("../", import.meta.url)),
@@ -65,23 +67,11 @@ function gitValue(args: string[], fallback: string): string {
 	}
 }
 
-function gitIsDirty(): boolean {
-	try {
-		return execFileSync("git", ["status", "--porcelain", "--untracked-files=all"], {
-			cwd: fileURLToPath(new URL("../", import.meta.url)),
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim().length > 0;
-	} catch {
-		return false;
-	}
-}
-
 const DEV_BUILD_INFO = {
 	branch: gitValue(["branch", "--show-current"], "main"),
 	commit: gitValue(["rev-parse", "--short", "HEAD"], "unknown"),
 	worktree: gitValue(["rev-parse", "--show-toplevel"], "unknown"),
-	isDirty: gitIsDirty(),
+	isDirty: Boolean(gitValue(["status", "--porcelain", "--untracked-files=all"], "")),
 };
 
 // Cloud terminals attach over a ticketed wss:// dialed directly from the
@@ -162,11 +152,12 @@ export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: rea
 		// The snapshot scheme is where main serves the cached artifact previews that gallery cards
 		// show as plain images (main/artifact-snapshots.ts). 'self' is only the app:// origin, so
 		// without it every cached card is refused in a packaged build and falls back to live.
-		`img-src 'self' data: blob: http://127.0.0.1:* http://*.localhost:* https: ${ARTIFACT_SNAPSHOT_SCHEME}:`,
+		`img-src 'self' data: blob: http://127.0.0.1:* http://*.localhost:* https: ${ARTIFACT_SNAPSHOT_SCHEME}: ${LOCAL_FILE_SCHEME}:`,
 		// A cloud session's audio and video artifacts stream from its control plane;
 		// a shared video plays from its link's file host, which redirects to the
 		// video host (both under the share content origins).
-		["media-src 'self' blob: http://127.0.0.1:* http://*.localhost:*", ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
+		// Local outside-workspace media streams from the token-gated ao-local-file: protocol.
+		[`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}:`, ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
 		"font-src 'self' data:",
 		[
 			"connect-src",
@@ -174,6 +165,8 @@ export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: rea
 			"data:",
 			// A just-sent PDF or text file is read from its object URL (see img-src).
 			"blob:",
+			// Outside-workspace PDFs are fetched by PDF.js from the token-gated local-file protocol.
+			`${LOCAL_FILE_SCHEME}:`,
 			"http://127.0.0.1:*",
 			"ws://127.0.0.1:*",
 			// Session artifact files are read from the daemon's artifact preview
@@ -264,6 +257,87 @@ const stripGithubMarkdownHas: Plugin = {
 	},
 };
 
+const PRESERVED_SYNTAX_THEME_MODULES = new Set([
+	"index",
+	"loader",
+	"github-light",
+	"github-dark",
+	"pierre-light",
+	"pierre-dark",
+]);
+const PRUNED_THEME_ID = "\0ao-pruned-syntax-theme";
+
+function isPrunableSyntaxThemeSpecifier(source: string): boolean {
+	const match = /^(?:@shikijs\/themes|shiki\/themes|@pierre\/theme|@pierre\/highlights\/themes)\/([^/]+)$/.exec(source);
+	if (!match?.[1]) return false;
+	const name = match[1].replace(/\.[cm]?js$/, "");
+	return !PRESERVED_SYNTAX_THEME_MODULES.has(name);
+}
+
+function isPrunableSyntaxThemePath(id: string): boolean {
+	const normalized = id.replace(/\\/g, "/").split("?")[0] ?? "";
+	const match = /\/node_modules\/(?:@shikijs\/themes\/dist|@pierre\/theme\/dist|@pierre\/highlights\/dist\/themes)\/([^/]+)\.[cm]?js$/.exec(normalized);
+	if (!match?.[1]) return false;
+	return !PRESERVED_SYNTAX_THEME_MODULES.has(match[1]);
+}
+
+// AO renders diffs and file views exclusively with github-light / github-dark
+// (and @pierre/diffs defaults pierre-light / pierre-dark). Stub out the ~140
+// other Shiki, @pierre/theme, and @pierre/highlights theme modules behind
+// dynamic imports so Vite does not emit unused theme chunks into the bundle.
+const pruneUnusedSyntaxThemes: Plugin = {
+	name: "ao-prune-unused-syntax-themes",
+	apply: "build",
+	enforce: "pre",
+	resolveId(source) {
+		if (isPrunableSyntaxThemeSpecifier(source)) return PRUNED_THEME_ID;
+		return null;
+	},
+	load(id) {
+		if (id === PRUNED_THEME_ID || isPrunableSyntaxThemePath(id)) {
+			return "export default undefined;";
+		}
+		return null;
+	},
+};
+
+// Electron Chromium loads woff2 natively; strip legacy woff and truetype
+// fallbacks from KaTeX CSS so the build skips 40 unused font files (~0.8 MB).
+const katexWoff2Only: Plugin = {
+	name: "ao-katex-woff2-only",
+	apply: "build",
+	enforce: "pre",
+	transform(code, id) {
+		const normalized = id.replace(/\\/g, "/").split("?")[0] ?? "";
+		if (!/\/katex\/dist\/katex(?:\.min)?\.css$/.test(normalized)) return null;
+		const next = code.replace(
+			/,\s*url\([^)]+\.(?:woff|ttf)\)\s*format\(["'](?:woff|truetype)["']\)/g,
+			"",
+		);
+		if (next === code) return null;
+		return { code: next, map: null };
+	},
+};
+
+// AO_REACT_COMPILER=0 disables the React 19 compiler for bisecting.
+const REACT_COMPILER_ENABLED = process.env.AO_REACT_COMPILER !== "0";
+
+// Run on production builds and Vitest; skip in Vite dev serve unless
+// AO_REACT_COMPILER=1 so dev:web / renderer-smoke cold starts stay fast.
+const compilesReact = (command: ConfigEnv["command"]) =>
+	REACT_COMPILER_ENABLED &&
+	(command === "build" || Boolean(process.env.VITEST) || process.env.AO_REACT_COMPILER === "1");
+
+function reactWhen(plugins: PluginOption[], active: (command: ConfigEnv["command"]) => boolean): PluginOption[] {
+	return (plugins as Plugin[]).map((plugin) => {
+		const { apply } = plugin;
+		return Object.assign(plugin, {
+			apply: (config: UserConfig, env: ConfigEnv) =>
+				active(env.command) && (typeof apply === "function" ? apply(config, env) : !apply || apply === env.command),
+		});
+	});
+}
+
 const sentry = sentrySourceMaps();
 const devApi = devApiProxy();
 
@@ -274,6 +348,7 @@ export default defineConfig({
 		"import.meta.env.VITE_AO_GIT_WORKTREE": JSON.stringify(DEV_BUILD_INFO.worktree),
 		"import.meta.env.VITE_AO_GIT_DIRTY": JSON.stringify(String(DEV_BUILD_INFO.isDirty)),
 		"import.meta.env.VITE_AO_TEAMS": JSON.stringify(TEAMS_FLAG),
+		"import.meta.env.VITE_AO_SKIP_INTRO": JSON.stringify(process.env.AO_DEV_SKIP_INTRO ?? ""),
 	},
 	// "@/" → the renderer root (src/renderer), the shadcn/ui import convention.
 	resolve: {
@@ -309,7 +384,7 @@ export default defineConfig({
 	// Workers (the diff parser) build with their own plugin list, so they need
 	// their own Sentry plugin to get a debug ID; build.sourcemap covers their maps.
 	worker: {
-		plugins: () => sentrySourceMaps().plugins,
+		plugins: () => [pruneUnusedSyntaxThemes, ...sentrySourceMaps().plugins],
 	},
 	// Dev proxy for VITE_NO_ELECTRON=1 browser preview — forwards /api and /mux
 	// to the daemon named by AO_DEV_API_TARGET. The daemon still refuses the
@@ -327,7 +402,18 @@ export default defineConfig({
 		}),
 		productUiReactBoundary,
 		stripGithubMarkdownHas,
-		react(),
+		pruneUnusedSyntaxThemes,
+		katexWoff2Only,
+		...reactWhen(
+			react({
+				compiler: { target: "19" },
+				// Keep node_modules excluded and skip unit/E2E test files so test
+				// harnesses mutating mock objects are not auto-memoized.
+				exclude: [/[\\/]node_modules[\\/]/, /\.(?:test|spec)\.[cm]?[jt]sx?(?:$|\?)/],
+			}),
+			compilesReact,
+		),
+		...reactWhen(react(), (command) => !compilesReact(command)),
 		tailwindcss(),
 		injectCspMeta,
 		...devApi.plugins,

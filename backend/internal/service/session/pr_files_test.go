@@ -316,6 +316,64 @@ func TestPRFileRevisionRepresentsDeletedAfterSideAsMissing(t *testing.T) {
 	}
 }
 
+func TestPRFileRevisionsShowSubmodulePointersWithoutTheirCommits(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "remote", "add", "origin", "https://example.test/acme/repo.git")
+	// None of these submodule commits were ever fetched into the repository.
+	oldLink, newLink, addedLink, goneLink := strings.Repeat("1", 40), strings.Repeat("2", 40), strings.Repeat("3", 40), strings.Repeat("4", 40)
+	runGit(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+oldLink+",sub")
+	runGit(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+goneLink+",gone")
+	runGit(t, repo, "commit", "-m", "submodules")
+	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "update-index", "--cacheinfo", "160000,"+newLink+",sub")
+	runGit(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+addedLink+",added")
+	runGit(t, repo, "update-index", "--force-remove", "gone")
+	runGit(t, repo, "commit", "-m", "bump, add and remove submodules")
+	head := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	st.prs["ao-1"] = []domain.PullRequest{{Number: 42, URL: "https://example.test/acme/repo/-/merge_requests/42", Provider: "gitlab", Host: "example.test", Repo: "acme/repo", BaseSHA: base, HeadSHA: head}}
+	svc := &Service{store: st}
+	ctx := context.Background()
+	pointer := func(id string) string { return "Subproject commit " + id + "\n" }
+
+	for _, tc := range []struct {
+		path          string
+		before, after string
+	}{
+		{"sub", pointer(oldLink), pointer(newLink)},
+		{"added", "", pointer(addedLink)},
+		{"gone", pointer(goneLink), ""},
+	} {
+		for _, side := range []struct {
+			side WorkspaceFileBlobSide
+			want string
+		}{{WorkspaceBlobBefore, tc.before}, {WorkspaceBlobAfter, tc.after}} {
+			whole, err := svc.GetPRFileRevision(ctx, "ao-1", 42, "", tc.path, side.side)
+			if err != nil {
+				t.Fatalf("%s %s: %v", tc.path, side.side, err)
+			}
+			atCommit, err := svc.GetPRFileRevisionAtCommit(ctx, "ao-1", 42, "", tc.path, side.side, head)
+			if err != nil {
+				t.Fatalf("%s %s at commit: %v", tc.path, side.side, err)
+			}
+			for _, got := range []WorkspaceFileRevision{whole, atCommit} {
+				if got.Exists != (side.want != "") || got.Content != side.want || got.Binary {
+					t.Fatalf("%s %s = %#v, want content %q", tc.path, side.side, got, side.want)
+				}
+			}
+		}
+
+		detail, err := svc.GetPRFileAtCommit(ctx, "ao-1", 42, "", tc.path, head)
+		if err != nil {
+			t.Fatalf("%s detail: %v", tc.path, err)
+		}
+		if detail.Content != tc.after || detail.Binary || detail.Deleted != (tc.after == "") {
+			t.Fatalf("%s detail = %+v, want content %q", tc.path, detail, tc.after)
+		}
+	}
+}
+
 func TestPRFilesSelectMatchingChildRepository(t *testing.T) {
 	root := t.TempDir()
 	child := filepath.Join(root, "child")
@@ -340,6 +398,62 @@ func TestPRFilesSelectMatchingChildRepository(t *testing.T) {
 	files, err := (&Service{store: st}).ListPRFiles(context.Background(), "ao-1", 7, "https://example.test/acme/child/-/merge_requests/7")
 	if err != nil || len(files.Files) != 1 || files.Files[0].Path != "child.txt" {
 		t.Fatalf("files=%#v err=%v", files, err)
+	}
+}
+
+// A repository renamed or transferred on the provider keeps answering under
+// its old name, so a checkout's origin often still uses it. The PR is stored
+// under the current name, and its files still open through the recorded rename.
+func TestPRFilesMatchARemoteThatUsesTheRepositorysOldName(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/Old-Owner/repo.git")
+	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	writeWorkspaceFile(t, repo, "README.md", "pull request\n")
+	runGit(t, repo, "commit", "-am", "pr change")
+	head := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	st.prs["ao-1"] = []domain.PullRequest{{Number: 7, URL: "https://github.com/new-owner/repo/pull/7", Provider: "github", Host: "github.com", Repo: "New-Owner/repo", TargetBranch: "main", BaseSHA: base, HeadSHA: head}}
+	svc := &Service{store: st}
+
+	var apiErr *apierr.Error
+	if _, err := svc.ListPRFiles(context.Background(), "ao-1", 7, ""); !errors.As(err, &apiErr) || apiErr.Code != "PR_SOURCE_REPOSITORY_NOT_FOUND" {
+		t.Fatalf("ListPRFiles without a recorded rename: err = %v, want PR_SOURCE_REPOSITORY_NOT_FOUND", err)
+	}
+	st.repositoryRenames = []domain.RepositoryRename{{Host: "github.com", OldName: "old-owner/repo", Name: "new-owner/repo"}}
+	files, err := svc.ListPRFiles(context.Background(), "ao-1", 7, "")
+	if err != nil || len(files.Files) != 1 || files.Files[0].Path != "README.md" {
+		t.Fatalf("files = %#v, err = %v; want README.md through the rename", files, err)
+	}
+	// A remote with the PR's exact name wins over the renamed origin.
+	runGit(t, repo, "remote", "add", "upstream", "https://github.com/new-owner/repo.git")
+	if _, remote, err := svc.prWorkspaceRoot(context.Background(), st.sessions["ao-1"], st.prs["ao-1"][0]); err != nil || remote != "upstream" {
+		t.Fatalf("prWorkspaceRoot remote = %q, err = %v; want upstream", remote, err)
+	}
+}
+
+func TestRemoteURLMatchesPRThroughRecordedRenames(t *testing.T) {
+	pr := domain.PullRequest{Provider: "github", Host: "github.com", Repo: "acme/app"}
+	old := "https://github.com/Old-Owner/app.git"
+	cases := []struct {
+		name    string
+		url     string
+		pr      domain.PullRequest
+		renames map[string]string
+		want    bool
+	}{
+		{"exact name", "https://github.com/ACME/app.git", pr, nil, true},
+		{"old name without a rename", old, pr, nil, false},
+		{"one rename", old, pr, map[string]string{"github.com/old-owner/app": "acme/app"}, true},
+		{"renamed twice", old, pr, map[string]string{"github.com/old-owner/app": "mid-owner/app", "github.com/mid-owner/app": "acme/app"}, true},
+		{"PR stored under the old name", old, domain.PullRequest{Provider: "github", Host: "github.com", Repo: "Old-Owner/app"}, map[string]string{"github.com/old-owner/app": "acme/app"}, true},
+		{"renames that loop", old, pr, map[string]string{"github.com/old-owner/app": "mid-owner/app", "github.com/mid-owner/app": "old-owner/app"}, false},
+		{"rename on another host", old, pr, map[string]string{"gitlab.com/old-owner/app": "acme/app"}, false},
+	}
+	for _, tc := range cases {
+		if got := remoteURLMatchesPR(tc.url, tc.pr, tc.renames); got != tc.want {
+			t.Errorf("%s: remoteURLMatchesPR = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

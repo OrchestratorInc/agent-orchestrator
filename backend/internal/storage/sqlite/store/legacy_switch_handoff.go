@@ -2,10 +2,10 @@ package store
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/timestamps"
 )
 
@@ -22,7 +22,7 @@ WHERE sw.session_id = ? AND sw.target_harness = ? AND sw.final_handoff_path <> '
   AND n.ao_session_id = sw.session_id AND n.harness = sw.target_harness AND n.native_session_id = ?
 ORDER BY sw.requested_at DESC, sw.id DESC`, string(sessionID), string(harness), nativeID)
 	if err != nil {
-		return "", fmt.Errorf("legacy switch handoff for %s: %w", sessionID, err)
+		return "", errors.Errorf("legacy switch handoff for %s: %w", sessionID, err)
 	}
 	defer func() { _ = rows.Close() }()
 	var fallback, path, latestID string
@@ -31,7 +31,7 @@ ORDER BY sw.requested_at DESC, sw.id DESC`, string(sessionID), string(harness), 
 	for rows.Next() {
 		var requested, candidatePath, id string
 		if err := rows.Scan(&requested, &candidatePath, &id); err != nil {
-			return "", fmt.Errorf("legacy switch handoff for %s: %w", sessionID, err)
+			return "", errors.Errorf("legacy switch handoff for %s: %w", sessionID, err)
 		}
 		if fallback == "" {
 			fallback = candidatePath
@@ -42,7 +42,7 @@ ORDER BY sw.requested_at DESC, sw.id DESC`, string(sessionID), string(harness), 
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return "", fmt.Errorf("legacy switch handoff for %s: %w", sessionID, err)
+		return "", errors.Errorf("legacy switch handoff for %s: %w", sessionID, err)
 	}
 	// Prefer a known instant while background repair is pending. If none can
 	// be parsed, keep the old lexical choice rather than losing the handoff.

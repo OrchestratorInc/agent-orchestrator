@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -236,7 +237,7 @@ func assertActivityRequest(t *testing.T, got, want setActivityAPIRequest) {
 		t.Fatal("hook omitted the agent that sent it")
 	}
 	got.Harness = ""
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("body = %+v, want %+v", got, want)
 	}
 }
@@ -257,6 +258,7 @@ func TestHooks_ReportsUsageTranscriptMetadata(t *testing.T) {
 	t.Setenv("ANTHROPIC_BASE_URL", "")
 	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
 	t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+	t.Setenv("CLAUDE_CODE_USE_FOUNDRY", "")
 	cfg := setConfigEnv(t)
 	srv, capture := activityServer(t, http.StatusOK, `{"ok":true,"sessionId":"ao-7","state":""}`)
 	writeRunFileFor(t, cfg, srv)
@@ -300,6 +302,7 @@ func TestClaudeHookUsageProviderHintUsesTrustedProcessRouting(t *testing.T) {
 		baseURL string
 		bedrock string
 		vertex  string
+		foundry string
 		want    string
 	}{
 		{name: "default anthropic", want: "anthropic"},
@@ -307,6 +310,7 @@ func TestClaudeHookUsageProviderHintUsesTrustedProcessRouting(t *testing.T) {
 		{name: "official zai api", baseURL: "https://api.z.ai/api/anthropic", want: "zai"},
 		{name: "bedrock precedence", baseURL: "https://custom.invalid", bedrock: "1", want: "bedrock"},
 		{name: "vertex precedence", baseURL: "https://api.z.ai", vertex: "true", want: "vertex_ai"},
+		{name: "foundry route", foundry: "1", want: pricing.UnidentifiedBillingRoute},
 		// A route AO cannot name is still a route. Reporting silence would make
 		// it indistinguishable from "no hook has run", which is what lets the
 		// legacy repairer fall back to the model that answered — and that
@@ -322,6 +326,7 @@ func TestClaudeHookUsageProviderHintUsesTrustedProcessRouting(t *testing.T) {
 			t.Setenv("ANTHROPIC_BASE_URL", test.baseURL)
 			t.Setenv("CLAUDE_CODE_USE_BEDROCK", test.bedrock)
 			t.Setenv("CLAUDE_CODE_USE_VERTEX", test.vertex)
+			t.Setenv("CLAUDE_CODE_USE_FOUNDRY", test.foundry)
 			t.Setenv("ANTHROPIC_API_KEY", "credential-must-not-persist")
 			got := hookUsageMetadata("claude-code", []byte(`{"transcript_path":"/tmp/transcript.jsonl"}`))
 			if got == nil || got.ProviderID != test.want {
@@ -1644,7 +1649,7 @@ func TestHooks_ClineTaskStartCarriesAgentSessionID(t *testing.T) {
 	}
 	req.ObservedAt = time.Time{}
 	want := setActivityAPIRequest{State: "active", Event: "session-start", AgentSessionID: "cline-session-123", Harness: "cline"}
-	if req != want {
+	if !reflect.DeepEqual(req, want) {
 		t.Errorf("body = %+v, want %+v", req, want)
 	}
 }
@@ -3373,5 +3378,74 @@ func TestClaudeHookAnswersComputerUsePermissionRefusal(t *testing.T) {
 	t.Setenv(envDesktopApp, "")
 	if out := run("claude-code", "post-tool-use", refused); out != "" {
 		t.Fatalf("CLI-started daemon produced output: %q", out)
+	}
+}
+
+func TestHooksDroidTaskChildEventsKeepRootResumeIDAndActivity(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+	// run reports whether the hook posted, and what.
+	run := func(event, payload string) (setActivityAPIRequest, bool) {
+		t.Helper()
+		capture.body = ""
+		hits := capture.hits
+		if _, _, err := executeCLI(t, Deps{In: strings.NewReader(payload), ProcessAlive: func(int) bool { return true }}, "hooks", "droid", event); err != nil {
+			t.Fatal(err)
+		}
+		if capture.hits == hits {
+			return setActivityAPIRequest{}, false
+		}
+		var req setActivityAPIRequest
+		if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+			t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
+		}
+		return req, true
+	}
+
+	if req, _ := run("session-start", `{"session_id":"droid-root","hook_event_name":"SessionStart","source":"startup"}`); req.AgentSessionID != "droid-root" {
+		t.Fatalf("root start reported native ID %q, want droid-root", req.AgentSessionID)
+	}
+	// The Task child's start names its parent; nothing about it is reported.
+	if req, posted := run("session-start", `{"session_id":"droid-child","calling_session_id":"droid-root","hook_event_name":"SessionStart","source":"startup"}`); posted {
+		t.Fatalf("Task child start posted %+v, want nothing", req)
+	}
+	// Its later hooks carry no parent field, only the child's own ID.
+	for _, child := range []struct{ event, payload string }{
+		{"stop", `{"session_id":"droid-child","hook_event_name":"Stop"}`},
+		{"notification", `{"session_id":"droid-child","hook_event_name":"Notification","message":"needs input"}`},
+		{"session-end", `{"session_id":"droid-child","hook_event_name":"SessionEnd","reason":"other"}`},
+	} {
+		if req, posted := run(child.event, child.payload); posted {
+			t.Fatalf("Task child %s posted %+v, want nothing", child.event, req)
+		}
+	}
+	// The root's own events still report, with the root's ID.
+	if req, posted := run("stop", `{"session_id":"droid-root","hook_event_name":"Stop"}`); !posted || req.AgentSessionID != "droid-root" || req.State != "idle" {
+		t.Fatalf("root stop = %+v posted=%v, want idle with droid-root", req, posted)
+	}
+	// A real root restart (no parent link) still replaces the ID.
+	if req, _ := run("session-start", `{"session_id":"droid-root-2","hook_event_name":"SessionStart","source":"startup"}`); req.AgentSessionID != "droid-root-2" {
+		t.Fatalf("root restart reported native ID %q, want droid-root-2", req.AgentSessionID)
+	}
+}
+
+func TestDroidTaskChildRecordIsScopedToItsAOSession(t *testing.T) {
+	t.Setenv("AO_DATA_DIR", t.TempDir())
+	for _, step := range []struct {
+		name, agent, aoSession, payload, wantID string
+		wantDropped                             bool
+	}{
+		{"child start", "droid", "ao-7", `{"session_id":"child","calling_session_id":"root"}`, "", true},
+		{"recorded child's later event", "droid", "ao-7", `{"session_id":"child"}`, "", true},
+		{"another AO session", "droid", "ao-8", `{"session_id":"child"}`, "child", false},
+		{"blank parent field", "droid", "ao-7", `{"session_id":"root","calling_session_id":"  "}`, "root", false},
+		{"other harness", "codex", "ao-7", `{"session_id":"child"}`, "child", false},
+	} {
+		id, dropped := hookSessionIdentity(step.agent, step.aoSession, []byte(step.payload))
+		if id != step.wantID || dropped != step.wantDropped {
+			t.Fatalf("%s = (%q, %v), want (%q, %v)", step.name, id, dropped, step.wantID, step.wantDropped)
+		}
 	}
 }

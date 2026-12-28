@@ -3,11 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -41,11 +39,9 @@ func syncOrchestratorDefaults(ctx context.Context, q *gen.Queries, id domain.Ses
 	if project.ArchivedAt.Valid {
 		return nil
 	}
-	var config domain.ProjectConfig
-	if project.Config.Valid {
-		if err := json.Unmarshal([]byte(project.Config.String), &config); err != nil {
-			return fmt.Errorf("decode orchestrator project settings: %w", err)
-		}
+	config, err := unmarshalProjectConfigStrict(project.Config)
+	if err != nil {
+		return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
 	}
 	if config.Orchestrator.Harness != "" && config.Orchestrator.Harness != session.Harness {
 		config.Orchestrator.AgentConfig.Effort = ""
@@ -57,7 +53,7 @@ func syncOrchestratorDefaults(ctx context.Context, q *gen.Queries, id domain.Ses
 	if _, err := q.UpdateSessionModel(ctx, gen.UpdateSessionModelParams{ID: id, Model: model}); err != nil {
 		return err
 	}
-	encoded, err := marshalProjectConfig(config)
+	encoded, err := encodeConfigOver(project.Config, config)
 	if err != nil {
 		return err
 	}

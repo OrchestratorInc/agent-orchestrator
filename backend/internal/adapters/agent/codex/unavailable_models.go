@@ -2,7 +2,6 @@ package codex
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Account model availability.
@@ -248,14 +249,14 @@ func (u *UnavailableModels) persistLocked() error {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(u.path), 0o700); err != nil {
-		return fmt.Errorf("codex: record unavailable model: %w", err)
+		return errors.Errorf("codex: record unavailable model: %w", err)
 	}
 	tmp := u.path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("codex: record unavailable model: %w", err)
+		return errors.Errorf("codex: record unavailable model: %w", err)
 	}
 	if err := os.Rename(tmp, u.path); err != nil {
-		return fmt.Errorf("codex: record unavailable model: %w", err)
+		return errors.Errorf("codex: record unavailable model: %w", err)
 	}
 	u.unsaved = false
 	return nil

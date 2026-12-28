@@ -203,7 +203,7 @@ export function formatSummary(report) {
 
 export function formatNotice(report) {
   if (!report.flagged) return '';
-  return `::notice title=Test growth review::${report.reasons.join('; ')}. Confirm permanent tests clear the AGENTS.md keep bar (or record proof in PR Testing with Tests kept: none).`;
+  return `::notice title=Test growth review::${report.reasons.join('; ')}. Confirm permanent tests clear the AGENTS.md keep bar (or drop the new tests and report proof in the PR with Tests kept: none).`;
 }
 
 function readGitHubPullRequestFiles(repo, prNumber) {

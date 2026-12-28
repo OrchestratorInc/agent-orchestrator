@@ -78,9 +78,14 @@ export function isCloudHarnessConnected(connections: CloudCpProviderConnection[]
  * never a "Needs install" row. Lives here (not in a component) so both the
  * create-project flow and the task composer can source the cloud picker without
  * importing a heavy component module. */
-export function cloudAgentInfos(connections: CloudCpProviderConnection[] | undefined): AgentInfo[] {
+export function cloudAgentInfos(
+	connections: CloudCpProviderConnection[] | undefined,
+	/** Harnesses a session can start on through a saved custom model endpoint,
+	 * which needs no login of the harness's own. */
+	endpointReady?: ReadonlySet<string>,
+): AgentInfo[] {
 	return CLOUD_AGENT_PROVIDERS.map((id) => {
-		const authorized = isCloudHarnessConnected(connections, id);
+		const authorized = isCloudHarnessConnected(connections, id) || Boolean(endpointReady?.has(id));
 		return {
 			id,
 			label: agentLabel(id),

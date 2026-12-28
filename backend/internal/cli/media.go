@@ -38,7 +38,7 @@ func newMediaCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&title, "title", "", "optional short title for the photo or video (defaults to the file name)")
 	cmd.Flags().StringVar(&caption, "caption", "", "optional caption shown underneath the photo or video")
 	cmd.Flags().BoolVar(&artifact, "artifact", false, "also keep the photo or video as a session artifact; only when the user asks to keep it")
-	return cmd
+	return markJSON(cmd)
 }
 
 func mediaSessionID() (string, error) {
@@ -74,6 +74,9 @@ func (c *commandContext) publishMedia(cmd *cobra.Command, rawPath, title, captio
 		Artifact: artifact,
 	}, &resp); err != nil {
 		return err
+	}
+	if c.json {
+		return writeJSON(cmd.OutOrStdout(), resp)
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), mcpserver.ShownMediaText(resp.MediaID, resp.Kind)); err != nil {
 		return err

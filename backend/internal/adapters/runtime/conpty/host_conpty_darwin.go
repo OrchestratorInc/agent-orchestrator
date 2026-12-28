@@ -3,14 +3,14 @@
 package conpty
 
 import (
-	"errors"
-	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/creack/pty"
 )
@@ -45,7 +45,7 @@ func newConPTY(cwd, shellCmd string, shellArgs []string, cols, rows uint16) (pty
 		Rows: rows,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("darwin pty: start command: %w", err)
+		return nil, errors.Errorf("darwin pty: start command: %w", err)
 	}
 
 	c := &darwinPTYConn{pty: f, cmd: cmd, doneC: make(chan struct{})}
@@ -73,7 +73,7 @@ func (c *darwinPTYConn) Write(b []byte) (int, error) { return c.pty.Write(b) }
 
 func (c *darwinPTYConn) Resize(cols, rows int) error {
 	if cols <= 0 || rows <= 0 || cols > math.MaxUint16 || rows > math.MaxUint16 {
-		return fmt.Errorf("darwin pty: invalid size %dx%d", cols, rows)
+		return errors.Errorf("darwin pty: invalid size %dx%d", cols, rows)
 	}
 	return pty.Setsize(c.pty, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 }
