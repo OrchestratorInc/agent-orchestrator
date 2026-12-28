@@ -4521,6 +4521,10 @@ const CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT = 200.3;
 const CHAT_TURN_GAP = 18;
 /** The gap between rows inside one turn (`gap-2.5`). */
 const CHAT_ROW_GAP = 10;
+/** A row that continues the turn above is drawn this far up into the gap (`-mt-2`), so its virtual size gives that back. */
+function tuckedBy(row: Element): number {
+	return row.hasAttribute("data-continues-turn") ? CHAT_TURN_GAP - CHAT_ROW_GAP : 0;
+}
 const CHAT_INITIAL_VIEWPORT_HEIGHT = 800;
 /**
  * Space the minimap needs between the text column and its track. The hovered
@@ -6229,8 +6233,7 @@ export function Timeline({
 			// started its hidden worker). It takes no room, not the estimate, and gives back
 			// the gap that follows it, so the turns around it sit one gap apart.
 			const drawsNothing = collapseEmptyTurns && element.childElementCount > 0 && element.textContent === "" && element.getBoundingClientRect().height - (parseFloat(getComputedStyle(element).paddingTop) || 0) <= 0;
-			const tucked = element.hasAttribute("data-continues-turn") ? CHAT_TURN_GAP - CHAT_ROW_GAP : 0;
-			const size = drawsNothing ? -turnGap : (measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT) - tucked;
+			const size = drawsNothing ? -turnGap : (measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT) - tuckedBy(element);
 			// Rows re-measure at the new width a frame after the viewport's last
 			// resize, with no further resize to restore after them: one above the
 			// anchored row would push it a line. Fresh from a resize run, a row that
@@ -7027,14 +7030,14 @@ export function Timeline({
 		const virtualIndex = Number(wrapper?.dataset.index);
 		if (virtualized && wrapper?.isConnected && Number.isInteger(virtualIndex)) {
 			spacerTakes(settle.following);
-			virtualizer.resizeItem(virtualIndex, Math.round(wrapper.getBoundingClientRect().height));
+			virtualizer.resizeItem(virtualIndex, Math.round(wrapper.getBoundingClientRect().height) - tuckedBy(wrapper));
 			// A row the same commit added (a message that split the turn) still stands at
 			// the estimate; measure it too, or the end below lands past the real one and
 			// the view drops back when the row is measured a frame later.
 			for (const row of Array.from(virtualContent.current?.children ?? []) as HTMLElement[]) {
 				const at = Number(row.dataset.index);
 				if (!Number.isInteger(at) || at === virtualIndex || virtualizer.itemSizeCache.has(virtualItemKey(at))) continue;
-				virtualizer.resizeItem(at, Math.round(row.getBoundingClientRect().height));
+				virtualizer.resizeItem(at, Math.round(row.getBoundingClientRect().height) - tuckedBy(row));
 			}
 			const total = virtualizer.getTotalSize();
 			if (virtualContent.current) virtualContent.current.style.height = `${total}px`;
