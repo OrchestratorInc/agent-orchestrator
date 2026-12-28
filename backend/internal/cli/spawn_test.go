@@ -988,7 +988,7 @@ func TestSpawnUnsupportedAgentReadinessBlocks(t *testing.T) {
 	writeRunFileFor(t, cfg, srv)
 
 	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--agent", "unknown", "--name", "worker")
-	if err == nil || !strings.Contains(err.Error(), "agent \"unknown\" is not supported") {
+	if err == nil || !strings.Contains(err.Error(), "agent \"unknown\" is not supported") || !strings.Contains(err.Error(), "req-unknown") {
 		t.Fatalf("err=%v, want unsupported", err)
 	}
 	want := []string{"GET /api/v1/projects/demo", "POST /api/v1/agents/readiness/ensure"}
@@ -1502,5 +1502,45 @@ func TestSpawnReportsBackgroundStartFailure(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "ao session resume-agent demo-9") {
 		t.Fatalf("err = %v, want the retry command", err)
+	}
+}
+
+func TestSpawnReportsTheSettledSelection(t *testing.T) {
+	cfg := setConfigEnv(t)
+	old := spawnStartPollInterval
+	spawnStartPollInterval = time.Millisecond
+	t.Cleanup(func() { spawnStartPollInterval = old })
+	var posted spawnRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/projects/demo":
+			_, _ = io.WriteString(w, `{"project":{"id":"demo","config":{"worker":{"agent":"codex"}}}}`)
+		case "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, authorizedAgentsJSON("opencode-v2"))
+		case "/api/v1/sessions":
+			_ = json.NewDecoder(r.Body).Decode(&posted)
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-1","provisionState":"provisioning","modelPending":true}}`)
+		case "/api/v1/sessions/demo-1":
+			_, _ = io.WriteString(w, `{"session":{"id":"demo-1","provisionState":"ready","harness":"opencode-v2","model":"provider/model","effort":"high"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	run := func(agent string) (string, error) {
+		out, _, err := executeCLI(t, fakeClockDeps(), "spawn", "-p", "demo", "--name", "worker", "--agent", agent, "--model", " provider/model ", "--effort", " high ", "--account", " device-opencode ", "--json")
+		return out, err
+	}
+	out, err := run("opencode")
+	var got sessionResponse
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.Session.Harness != "opencode-v2" || got.Session.Model != "provider/model" || got.Session.Effort != "high" || got.Session.ModelPending {
+		t.Fatalf("out = %s, err = %v", out, err)
+	}
+	if posted.Harness != "opencode" || posted.Model != "provider/model" || posted.Effort != "high" || posted.AccountID != "device-opencode" {
+		t.Fatalf("request=%+v", posted)
+	}
+	if _, err := run("codex"); ExitCode(err) != 1 || posted.Harness != "opencode" {
+		t.Fatalf("unrelated readiness allowed a spawn: %+v, %v", posted, err)
 	}
 }

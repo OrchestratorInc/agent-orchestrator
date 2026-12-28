@@ -4677,6 +4677,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CloudSpawnRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "201":
@@ -11712,6 +11716,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SpawnSessionRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "201":
@@ -16032,6 +16040,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SteerConversationRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "202":
@@ -21168,6 +21180,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SendSessionMessageRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "200":
@@ -38253,6 +38269,9 @@ components:
       properties:
         attachment:
           $ref: '#/components/schemas/AttachmentInput'
+        clientMessageId:
+          maxLength: 128
+          type: string
         message:
           maxLength: 4096
           minLength: 1

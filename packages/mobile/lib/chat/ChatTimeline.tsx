@@ -1673,7 +1673,9 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const workers = items.flatMap((item) => startedWorkerOf(item) ?? []);
 		const workersId = [...items].reverse().find(startedWorkerOf)?.id;
 		const ended = Boolean(partition?.settled) && group.endsTurn !== false;
-		const reply = [...said].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
+		// As on the desktop, a turn that ends on a question has no reply to copy under its card.
+		const sinceQuestion = said.slice(said.findLastIndex((item) => item.kind === "activity" && item.activityKind === "user_input") + 1);
+		const reply = sinceQuestion.reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
 		const tail = items[items.length - 1];
 		const roomStyle = roomStyleFor(drawsRoomItem([said]));
 		const working = liveTurn && !answersNext ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" && tail.text !== "" }) : undefined;
