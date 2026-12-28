@@ -45,7 +45,7 @@ function Destination({ cloudSession, unavailable, failed }: { cloudSession?: Clo
 		<>
 			<span className="text-xs text-muted-foreground">
 				{t(unavailable ? "move.cloudUnavailable" : "move.movedToCloudHelp")}
-				{failed ? " " + t("profile.offline") : null}
+				{failed ? " " + t("cloudError.unreachable") : null}
 			</span>
 			{cloudSession ? (
 				<Button
