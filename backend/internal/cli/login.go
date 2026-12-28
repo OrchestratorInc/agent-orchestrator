@@ -604,23 +604,24 @@ func (e *cloudError) Error() string {
 }
 
 func cloudJSON(ctx context.Context, client *http.Client, method, target, bearer, idempotencyKey string, body, out any) error {
-	var reader io.Reader
-	if body != nil {
+	payload, upload := body.(*daemonBody)
+	if body != nil && !upload {
 		data, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		reader = bytes.NewReader(data)
+		payload = &daemonBody{data: data}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, reader)
+	req, err := newJSONRequest(ctx, method, target, payload, nil)
 	if err != nil {
 		return err
 	}
+	if upload {
+		uploadTimeouts(client)
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	if idempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", idempotencyKey)
 	}

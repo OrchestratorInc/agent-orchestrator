@@ -1057,6 +1057,32 @@ func TestSessionCreateAssignsPerProjectID(t *testing.T) {
 	}
 }
 
+func TestHarnessSessionUsageMatchesRetainedSessions(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "mer")
+	newest := time.Date(2026, 12, 12, 3, 0, 0, 123456789, time.UTC)
+	for i, at := range []time.Time{newest.Add(-time.Nanosecond), newest, newest.Add(-time.Hour).In(time.FixedZone("east", 5*3600)), newest.Add(time.Hour)} {
+		rec := sampleRecord("mer")
+		rec.CreatedAt = at
+		rec.IsTerminated = i == 1
+		if i == 2 {
+			rec.ProjectID = ""
+		}
+		if i == 3 {
+			rec.Harness = domain.HarnessCodex
+		}
+		if _, err := s.CreateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	usage, err := s.ListHarnessSessionUsage(ctx, []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessGoose})
+	got := usage[domain.HarnessClaudeCode]
+	if err != nil || len(usage) != 1 || got.Count != 3 || !got.LastUsedAt.Equal(newest) {
+		t.Fatalf("usage = %+v, %v", usage, err)
+	}
+}
+
 func TestListLiveSessionsMatchesTheLiveRowsOfListAllSessions(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

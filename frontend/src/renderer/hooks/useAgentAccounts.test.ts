@@ -28,16 +28,16 @@ describe("agentAccountProviderFor", () => {
 
 describe("agentAccountProviderHarness", () => {
 	it("is the harness each provider's accounts sign in, the inverse of agentAccountProviderFor", () => {
-		expect(agentAccountProviderHarness).toEqual({ claude: "claude-code", codex: "codex", agy: "agy", opencode: "opencode" });
+		expect(agentAccountProviderHarness).toEqual({ claude: "claude-code", codex: "codex", agy: "agy", opencode: "opencode", grok: "grok" });
 		for (const [provider, harness] of Object.entries(agentAccountProviderHarness)) {
-			expect(agentAccountProviderFor(harness)).toBe(provider === "opencode" ? null : provider);
+			expect(agentAccountProviderFor(harness)).toBe(provider === "opencode" || provider === "grok" ? null : provider);
 		}
 	});
 });
 
 describe("agentAccountProviderNames", () => {
 	it("names each provider as people know it", () => {
-		expect(agentAccountProviderNames).toEqual({ claude: "Claude Code", codex: "Codex", agy: "AGY", opencode: "OpenCode" });
+		expect(agentAccountProviderNames).toEqual({ claude: "Claude Code", codex: "Codex", agy: "AGY", opencode: "OpenCode", grok: "Grok" });
 	});
 });
 

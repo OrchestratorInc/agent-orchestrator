@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/cron"
 )
 
 type routineListEntry struct {
@@ -286,7 +287,7 @@ func writeRoutineTable(w io.Writer, noun string, entries []routineListEntry) err
 		if runAs == "" {
 			runAs = string(domain.RoutineRunAsWorker)
 		}
-		when := domain.DescribeCron(e.Schedule)
+		when := cron.Describe(e.Schedule)
 		if e.Timezone != "" {
 			when += " (" + e.Timezone + ")"
 		}

@@ -8,6 +8,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { useSettings } from "./useSettings";
 import { useUiStore } from "../stores/ui-store";
+import { checksSayUnreachable, countFailedCheck, IDENTITY_CHANGED_MESSAGE, LOCAL_NOT_READY_MESSAGE, type FailedChecks } from "../../shared/remote-host-health";
 
 const HOSTS_CHANGED_EVENT = "ao:remote-hosts-changed";
 const HOST_CHECK_EVENT = "ao:remote-host-check";
@@ -16,18 +17,27 @@ const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 const HIDDEN_RETRY_MS = 30_000;
 const ACCOUNT_SYNC_MS = 30_000;
-const MISSED_CHECK_GRACE_MS = 20_000;
 const MISSED_CHECK_RETRY_MS = 3_000;
+const CONNECTED_CHECK_MS = 10_000;
 const NO_HOSTS: RemoteHost[] = [];
 
 function isOfflineError(error: unknown): boolean {
 	return error instanceof Error && error.message.endsWith(" is offline");
 }
 
+function isLocalNotReady(error: unknown): boolean {
+	return error instanceof Error && error.message.endsWith(LOCAL_NOT_READY_MESSAGE);
+}
+
 function failureReasonOf(error: unknown): RemoteHost["failureReason"] {
 	if (error instanceof Error && error.message.endsWith(" is unauthorized")) return "unauthorized";
 	if (error instanceof Error && error.message.endsWith(" is incompatible")) return "incompatible";
 	return undefined;
+}
+
+/** The host itself was refused. Other errors, such as an edit during the check, say nothing about it. */
+function isRefusal(error: unknown): boolean {
+	return failureReasonOf(error) !== undefined || (error instanceof Error && error.message.endsWith(IDENTITY_CHANGED_MESSAGE));
 }
 
 /**
@@ -41,7 +51,8 @@ export function connectErrorMessage(error: unknown): string {
 
 function sameHost(a: RemoteHost, b: RemoteHost): boolean {
 	return a.hostId === b.hostId && a.label === b.label && a.url === b.url && a.status === b.status && a.failureReason === b.failureReason
-		&& a.unreachable === b.unreachable && a.error === b.error && a.missedCheck === b.missedCheck;
+		&& a.unreachable === b.unreachable && a.error === b.error && a.missedCheck === b.missedCheck
+		&& a.cantReach === b.cantReach && a.wasConnected === b.wasConnected && a.localNotReady === b.localNotReady;
 }
 
 /**
@@ -153,8 +164,14 @@ export type RemoteHost = {
 	unreachable?: boolean;
 	/** Why the last connect failed, when it failed for another reason. */
 	error?: string;
-	/** Still connected, but its last check went unanswered: it is checked again during a short grace. */
-	missedCheck?: true;
+	/** Still connected, but its last check went unanswered. answering: the connection carried traffic lately. silent: it did not. */
+	missedCheck?: "answering" | "silent";
+	/** Not connected, and its checks went unanswered for long enough to say it can't be reached. It is still retried. */
+	cantReach?: true;
+	/** Not connected now, but it was since the app started. */
+	wasConnected?: true;
+	/** Orchestrator on this computer was not ready to check it, which says nothing about the host. */
+	localNotReady?: true;
 };
 
 type SavedHost = Pick<RemoteHost, "hostId" | "url">;
@@ -196,53 +213,90 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	const savedHostUrls = useRef(new Map<string, string>());
 	const refreshGeneration = useRef(0);
 	const latestAttempt = useRef(new Map<string, number>());
-	const missedChecks = useRef(new Map<string, { since: number; at: number }>());
+	const failedChecks = useRef(new Map<string, FailedChecks>());
+	const everConnected = useRef(new Set<string>());
+	const lastCheckedAt = useRef(new Map<string, number>());
+	const lastPassed = useRef(new Map<string, number>());
+	const refusals = useRef(new Map<string, unknown>());
 
 	const attempt = useCallback(async (saved: SavedHost, generation: number, account: string) => {
 		const id = (latestAttempt.current.get(saved.hostId) ?? 0) + 1;
 		latestAttempt.current.set(saved.hostId, id);
+		lastCheckedAt.current.set(saved.hostId, Date.now());
 		const current = () => enabledRef.current && accountRef.current === account && refreshGeneration.current === generation
 			&& latestAttempt.current.get(saved.hostId) === id;
 		const shouldAdopt = () => current() && savedHostUrls.current.get(saved.hostId) === saved.url;
 		const settle = (change: Partial<RemoteHost>) => setHosts((list) => keepUnchangedHosts(list, list.map((host) => {
 			if (host.hostId !== saved.hostId || host.url !== saved.url) return host;
 			// The last attempt's reasons go; only this attempt's stay.
-			const { failureReason: _reason, unreachable: _unreachable, error: _error, missedCheck: _missed, ...rest } = host;
+			const { failureReason: _reason, unreachable: _unreachable, error: _error, missedCheck: _missed, cantReach: _cantReach, wasConnected: _was, localNotReady: _local, ...rest } = host;
 			return { ...rest, ...change };
 		})));
+		const live = () => hostsRef.current.some((host) => host.hostId === saved.hostId && host.url === saved.url && host.status === "connected")
+			&& connectedHosts().includes(saved.hostId);
+		const showMissedCheck = (missedCheck: "answering" | "silent") => {
+			retries.current.set(saved.hostId, { attempt: -1, at: Date.now() + MISSED_CHECK_RETRY_MS });
+			settle({ status: "connected", missedCheck });
+		};
+		// Overlapped by a newer check that has not passed: its failure still shows, but only the newer one may disconnect.
+		const overlapped = () => !current() && enabledRef.current && accountRef.current === account
+			&& savedHostUrls.current.get(saved.hostId) === saved.url && (lastPassed.current.get(saved.hostId) ?? 0) < id;
+		const passed = () => {
+			lastPassed.current.set(saved.hostId, id);
+			failedChecks.current.delete(saved.hostId);
+			refusals.current.delete(saved.hostId);
+		};
 		try {
 			const connected = await connectHost(saved.url, saved.hostId, shouldAdopt);
 			if (!shouldAdopt()) {
 				if (savedHostUrls.current.get(saved.hostId) !== saved.url) await aoBridge.remotes.disconnect(saved.url);
+				else if (overlapped() && !connected.missedCheck) passed();
+				else if (overlapped() && live()) showMissedCheck("answering");
 				return;
 			}
+			const refusal = refusals.current.get(saved.hostId);
+			if (connected.missedCheck && refusal) throw refusal;
+			failedChecks.current.delete(saved.hostId);
+			everConnected.current.add(saved.hostId);
+			if (connected.missedCheck) return showMissedCheck("answering");
+			passed();
 			retries.current.delete(saved.hostId);
-			missedChecks.current.delete(saved.hostId);
 			settle({ hostId: connected.hostId, status: "connected" });
-		} catch (error) {
-			if (!current()) return;
-			// One unanswered check over a relay is not proof the host is gone, so a live proxy is kept for a while.
-			const live = hostsRef.current.some((host) => host.hostId === saved.hostId && host.url === saved.url && host.status === "connected")
-				&& connectedHosts().includes(saved.hostId);
-			if (live && isOfflineError(error)) {
-				const now = Date.now();
-				const since = missedChecks.current.get(saved.hostId)?.since ?? now;
-				if (now - since < MISSED_CHECK_GRACE_MS) {
-					missedChecks.current.set(saved.hostId, { since, at: now + MISSED_CHECK_RETRY_MS });
-					settle({ status: "connected", missedCheck: true });
-					return;
-				}
+		} catch (caught) {
+			const unanswered = isOfflineError(caught);
+			if (unanswered && overlapped() && live()) {
+				failedChecks.current.set(saved.hostId, countFailedCheck(failedChecks.current.get(saved.hostId)));
+				return showMissedCheck("silent");
 			}
-			missedChecks.current.delete(saved.hostId);
-			if (isOfflineError(error)) scheduleRetry(retries.current, saved.hostId);
+			if (isRefusal(caught) && overlapped()) refusals.current.set(saved.hostId, caught);
+			if (!current()) return;
+			// A refusal the newer check could not confirm or clear still counts.
+			const refusal = refusals.current.get(saved.hostId);
+			const error = unanswered ? refusal ?? caught : caught;
+			refusals.current.delete(saved.hostId);
+			const offline = isOfflineError(error);
+			if (offline) failedChecks.current.set(saved.hostId, countFailedCheck(failedChecks.current.get(saved.hostId)));
+			else failedChecks.current.delete(saved.hostId);
+			const cantReach = checksSayUnreachable(failedChecks.current.get(saved.hostId));
+			// Unanswered checks over a relay are not proof the host is gone, so a live connection outlasts several.
+			if (offline && !cantReach && live()) return showMissedCheck("silent");
+			const localNotReady = isLocalNotReady(error);
+			if (unanswered || localNotReady || error === refusal) scheduleRetry(retries.current, saved.hostId);
 			else retries.current.delete(saved.hostId);
 			// A failed reconnect must not leave the old proxy marked connected.
 			try { await disconnectHost(saved.hostId); } catch { /* Keep the offline state visible. */ }
 			if (!current()) return;
 			const failureReason = failureReasonOf(error);
-			const offline = isOfflineError(error);
-			const message = failureReason || offline ? "" : connectErrorMessage(error);
-			settle({ status: "offline", ...(failureReason ? { failureReason } : {}), ...(offline ? { unreachable: true } : {}), ...(message ? { error: message } : {}) });
+			const message = failureReason || offline || localNotReady ? "" : connectErrorMessage(error);
+			settle({
+				status: "offline",
+				...(everConnected.current.has(saved.hostId) ? { wasConnected: true } : {}),
+				...(failureReason ? { failureReason } : {}),
+				...(offline ? { unreachable: true } : {}),
+				...(cantReach ? { cantReach: true } : {}),
+				...(localNotReady ? { localNotReady: true } : {}),
+				...(message ? { error: message } : {}),
+			});
 		}
 	}, []);
 
@@ -266,26 +320,35 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		if (!current()) return;
 		await Promise.all(connectedHosts().filter((hostId) => !saved.some((host) => host.hostId === hostId)).map(disconnectHost));
 		if (!current()) return;
+		for (const [hostId, url] of savedHostUrls.current) {
+			if (saved.some((host) => host.hostId === hostId && host.url === url)) continue;
+			failedChecks.current.delete(hostId);
+			refusals.current.delete(hostId);
+			retries.current.delete(hostId);
+		}
 		savedHostUrls.current = new Map(saved.map((host) => [host.hostId, host.url]));
 		setListed(true);
 		setHosts((previous) => keepUnchangedHosts(previous, saved.map((host): RemoteHost => {
 			const before = previous.find((entry) => entry.hostId === host.hostId && entry.url === host.url);
-			if (before?.status === "connected") return { ...host, status: "connected", ...(before.missedCheck ? { missedCheck: true } : {}) };
+			if (before?.status === "connected") return { ...host, status: "connected", ...(before.missedCheck ? { missedCheck: before.missedCheck } : {}) };
 			if (quiet && before?.status === "offline") {
 				return {
 					...host, status: "offline",
+					...(before.wasConnected ? { wasConnected: true } : {}),
+					...(before.cantReach ? { cantReach: true } : {}),
+					...(before.localNotReady ? { localNotReady: true } : {}),
 					...(before.failureReason ? { failureReason: before.failureReason } : {}),
 					...(before.unreachable ? { unreachable: true } : {}),
 					...(before.error ? { error: before.error } : {}),
 				};
 			}
-			return { ...host, status: "connecting" };
+			return { ...host, status: "connecting", ...(everConnected.current.has(host.hostId) ? { wasConnected: true } : {}) };
 		})));
 		await Promise.all(saved.map((host) => attempt(host, generation, accountId)));
 	}, [attempt, cloudBaseUrl, accountId]);
 
-	const retryOfflineNow = useCallback(() => {
-		const due = hostsRef.current.filter((host) => host.status === "offline" && retries.current.has(host.hostId));
+	const retryFailingNow = useCallback(() => {
+		const due = hostsRef.current.filter((host) => (host.status === "offline" || host.missedCheck) && retries.current.has(host.hostId) && !inFlight.current.has(host.hostId));
 		for (const host of due) retries.current.delete(host.hostId);
 		return Promise.all(due.map(attemptOnce)).then(() => undefined);
 	}, [attemptOnce]);
@@ -300,6 +363,9 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			refreshGeneration.current++;
 			setHosts([]);
 			setListed(false);
+			failedChecks.current.clear();
+			refusals.current.clear();
+			everConnected.current.clear();
 			for (const hostId of connectedHosts()) void disconnectHost(hostId);
 		}
 		if (enabled) {
@@ -310,7 +376,9 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		setHosts([]);
 		setListed(false);
 		retries.current.clear();
-		missedChecks.current.clear();
+		failedChecks.current.clear();
+		refusals.current.clear();
+		everConnected.current.clear();
 		savedHostUrls.current.clear();
 		for (const hostId of connectedHosts()) void disconnectHost(hostId);
 	}, [enabled, refresh]);
@@ -320,13 +388,14 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			const now = Date.now();
 			for (const host of hostsRef.current) {
 				const retry = retries.current.get(host.hostId);
-				if (host.status === "offline" && retry && retry.at <= now) void attemptOnce(host);
-				const missed = missedChecks.current.get(host.hostId);
-				if (host.status === "connected" && missed && missed.at <= now) void attemptOnce(host);
+				if (retry && retry.at <= now && (host.status === "offline" || host.missedCheck)) void attemptOnce(host);
+				else if (host.status === "connected" && !host.missedCheck && !document.hidden && now - (lastCheckedAt.current.get(host.hostId) ?? 0) >= CONNECTED_CHECK_MS) void attemptOnce(host);
 			}
+			const gone = (host: RemoteHost) => host.status === "offline" && !host.cantReach && checksSayUnreachable(failedChecks.current.get(host.hostId), now);
+			if (hostsRef.current.some(gone)) setHosts((list) => list.map((host) => gone(host) ? { ...host, cantReach: true } : host));
 		}, RETRY_TICK_MS);
-		const onVisible = () => { if (!document.hidden) void retryOfflineNow(); };
-		const onOnline = () => { void retryOfflineNow(); };
+		const onVisible = () => { if (!document.hidden) void retryFailingNow(); };
+		const onOnline = () => { void retryFailingNow(); };
 		const onCheck = (event: Event) => {
 			const host = hostsRef.current.find((entry) => entry.hostId === (event as CustomEvent<string>).detail);
 			if (host?.status === "connected") void attemptOnce(host);
@@ -342,7 +411,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			window.removeEventListener("online", onOnline);
 			window.removeEventListener(HOST_CHECK_EVENT, onCheck);
 		};
-	}, [enabled, attemptOnce, retryOfflineNow]);
+	}, [enabled, attemptOnce, retryFailingNow]);
 	useEffect(() => {
 		if (!enabled) return;
 		const onChanged = () => { void refresh(); };

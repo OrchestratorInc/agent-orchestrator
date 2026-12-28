@@ -8,7 +8,7 @@ import {
 	type WorkspaceSummary,
 } from "../types/workspace";
 import type { CloudCpSharedArtifact } from "./cloud-cp/types";
-import { artifactChangeError, artifactContext, artifactCount, artifactKey, artifactLocationCounts, artifactOwner, sharedArtifactGroup, SHARED_WITH_ME_GROUP_ID, NO_PROJECT_GROUP_ID, withKeptArtifacts, artifactLocation, artifactSharing, artifactType, canChangeSessionArtifacts, filterArtifactGroups, findHostShareLink, groupArtifactsByProject, hostArtifactLocation, withHostShareLinks, withShareAccess } from "./artifacts";
+import { artifactChangeError, artifactContext, artifactCount, artifactKey, artifactLocationCounts, artifactOwner, sharedArtifactGroup, artifactOpenedAt, pinsByArtifactId, savedArtifactKey, SHARED_WITH_ME_GROUP_ID, NO_PROJECT_GROUP_ID, withKeptArtifacts, artifactLocation, artifactSharing, artifactType, canChangeSessionArtifacts, filterArtifactGroups, findHostShareLink, groupArtifactsByProject, hostArtifactLocation, withHostShareLinks, withShareAccess } from "./artifacts";
 import { CloudCpError } from "./cloud-cp/errors";
 
 function artifact(name: string, updatedAt: string, kind: SessionArtifact["kind"] = "markdown"): SessionArtifact {
@@ -467,5 +467,46 @@ describe("withKeptArtifacts", () => {
 		expect(artifactContext(t, { archived: true, kept: "project-removed" }, "On this machine", "mine")).toBe("On this machine · Yours · Project removed");
 		expect(artifactContext(t, { archived: true }, "Cloud", "shared")).toBe("Cloud · Shared with you · Archived");
 		expect(artifactContext(t, {}, "build-vm", "mine")).toBe("build-vm · Yours");
+	});
+});
+
+describe("saved pins and opens", () => {
+	const row = (path: string, id?: string, previousPaths?: string[]) => ({
+		...(id ? { id } : {}), path, ...(previousPaths ? { previousPaths } : {}), name: path, kind: "markdown" as const, updatedAt: "2026-10-01T00:00:00Z", sessionId: "ao-1", sessionTitle: "Session",
+	});
+
+	it("keeps a pin saved by path on its file, and off a new file at the old name after a rename", () => {
+		const pins = pinsByArtifactId([artifactKey(row("plan.md"))], [row("plan.md", "a1")]);
+		expect(pins).toEqual([savedArtifactKey(row("plan.md", "a1"))]);
+		const renamed = row("final.md", "a1", ["plan.md"]);
+		const replacement = row("plan.md", "a2");
+		expect(pinsByArtifactId(pins, [renamed, replacement])).toBe(pins);
+		expect(pins).toContain(savedArtifactKey(renamed));
+		expect(pins).not.toContain(savedArtifactKey(replacement));
+	});
+
+	it("moves a pin saved by path to the file renamed from it, and keeps one whose file is not listed", () => {
+		const pin = artifactKey(row("plan.md"));
+		const renamed = row("final.md", "a1", ["plan.md"]);
+		expect(pinsByArtifactId([pin], [renamed])).toEqual([savedArtifactKey(renamed)]);
+		const unlisted = [pin];
+		expect(pinsByArtifactId(unlisted, [row("other.md", "a3")])).toBe(unlisted);
+		expect(pinsByArtifactId(unlisted, [row("plan.md")])).toBe(unlisted);
+	});
+
+	it("gives a pin to the file renamed from its path fewest renames ago, whatever the order, and to neither on a tie", () => {
+		const pin = [artifactKey(row("plan.md"))];
+		const earlier = row("a.md", "a1", ["plan.md", "middle.md"]);
+		const latest = row("b.md", "b1", ["plan.md"]);
+		expect(pinsByArtifactId(pin, [earlier, latest])).toEqual([savedArtifactKey(latest)]);
+		expect(pinsByArtifactId(pin, [latest, earlier])).toEqual([savedArtifactKey(latest)]);
+		expect(pinsByArtifactId(pin, [latest, row("c.md", "c1", ["plan.md"])])).toBe(pin);
+	});
+
+	it("reads an open saved by path or by ID", () => {
+		const file = row("plan.md", "a1");
+		expect(artifactOpenedAt(file, new Map([[artifactKey(file), 1]]))).toBe(1);
+		expect(artifactOpenedAt(file, new Map([[artifactKey(file), 1], [savedArtifactKey(file), 2]]))).toBe(2);
+		expect(artifactOpenedAt(file, new Map())).toBeUndefined();
 	});
 });

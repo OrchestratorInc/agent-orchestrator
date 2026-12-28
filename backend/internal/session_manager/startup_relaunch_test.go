@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -113,5 +114,28 @@ func TestStartupStopsASubagentWhoseHostCannotBeAdopted(t *testing.T) {
 				t.Fatalf("activity = %q, want exited", got)
 			}
 		})
+	}
+}
+
+func TestStartupStopsASessionFromTheRemovedCloudSandbox(t *testing.T) {
+	launcher := &relaunchLauncher{}
+	m, st, _ := newChatManager(t, launcher)
+	rec := domain.SessionRecord{
+		ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		Metadata: domain.SessionMetadata{WorkspacePath: "/data/worktrees/.orchestrator-sandbox/mer/mer-1", Branch: "ao/mer-1/root", ProviderConversationID: "thread-1"},
+		Activity: domain.Activity{State: domain.ActivityIdle},
+	}
+	st.sessions["mer-1"] = rec
+	if err := m.checkSessionHealth(context.Background(), rec); err != nil {
+		t.Fatalf("startup check: %v", err)
+	}
+	if got := st.sessions["mer-1"].Activity.State; got != domain.ActivityExited {
+		t.Fatalf("activity = %q, want exited", got)
+	}
+	if _, err := m.resumeChatController(context.Background(), "resume", rec, domain.ProjectRecord{}, workspaceInfo(rec), false, false, ""); !errors.Is(err, ports.ErrCloudSandboxRemoved) {
+		t.Fatalf("resume = %v, want it refused", err)
+	}
+	if len(launcher.checks) != 0 {
+		t.Fatalf("reached the agent: %+v", launcher.checks)
 	}
 }

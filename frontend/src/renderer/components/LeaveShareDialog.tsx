@@ -20,17 +20,16 @@ export function LeaveShareDialog() {
 
 function LeaveShareDialogBody({ target, onClose }: { target: LeaveShareTarget; onClose: () => void }) {
 	const { t } = useTranslation();
-	const { client } = useCloudCp();
+	const cloud = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 	const route = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
-	const sharedLists = () => queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey });
 	const leave = useMutation({
-		mutationFn: () => target.kind === "project"
+		mutationFn: ({ client }: typeof cloud) => target.kind === "project"
 			? client.leaveSharedProject(target.orgId, target.projectId)
 			: client.leaveSharedSession(target.orgId, target.sessionId),
-		onSuccess: () => finish(),
-		onError: (error) => {
+		onSuccess: (_, owner) => finish(owner),
+		onError: (error, owner) => {
 			// A control plane from before leaving shares has no such route and
 			// answers its router's bare 404, with no error code: the action hides
 			// from now on, and nothing was left.
@@ -43,21 +42,23 @@ function LeaveShareDialogBody({ target, onClose }: { target: LeaveShareTarget; o
 			// A coded 404 is about what was left: the owner revoked it, or
 			// archived or deleted it, before the list refreshed. It is gone
 			// either way, so it leaves the lists as a leave would.
-			if (error instanceof CloudCpError && error.status === 404) void finish();
+			if (error instanceof CloudCpError && error.status === 404) void finish(owner);
 		},
 	});
 	// What a leave does once the item is no longer shared with the person.
-	async function finish() {
+	async function finish({ baseUrl, userId }: typeof cloud) {
+		const queryKey = [...sharedCloudWorkspacesQueryKey, baseUrl, userId];
+		const sameAccount = cloud.userId === userId && cloud.baseUrl === baseUrl;
 		const { showGlobalToast } = useUiStore.getState();
 		onClose();
 		// Navigate off the left item before the lists drop it; replace so Back can't return.
-		const lists = sharedLists();
-		const left = new Set(lists.flatMap(([, workspaces]) => [...sessionsLeftBy(workspaces ?? [], target)]));
-		const projectGone = !lists.some(([, workspaces]) => workspaces && withoutLeftShare(workspaces, target)
-			.some((workspace) => workspace.id === target.projectId && workspace.cloudOrgId === target.orgId));
+		const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(queryKey) ?? [];
+		const left = sessionsLeftBy(workspaces, target);
+		const projectGone = !withoutLeftShare(workspaces, target)
+			.some((workspace) => workspace.id === target.projectId && workspace.cloudOrgId === target.orgId);
 		const onProject = route.projectId === target.projectId;
 		// A left project's pages go too, even if a refresh already dropped its sessions from the lists.
-		const viewing = !route.hostId && (
+		const viewing = sameAccount && !route.hostId && (
 			(route.sessionId !== undefined && left.has(route.sessionId)) ||
 			(onProject && (target.kind === "project" || (route.sessionId === undefined && projectGone)))
 		);
@@ -70,10 +71,10 @@ function LeaveShareDialogBody({ target, onClose }: { target: LeaveShareTarget; o
 				// The lists still drop it; the route falls back on its own.
 			}
 		}
-		queryClient.setQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }, (current) =>
+		queryClient.setQueryData<WorkspaceSummary[]>(queryKey, (current) =>
 			current && withoutLeftShare(current, target));
-		void queryClient.invalidateQueries({ queryKey: sharedCloudWorkspacesQueryKey });
-		showGlobalToast(t("share.left", { name: target.name }), undefined, "success");
+		void queryClient.invalidateQueries({ queryKey, exact: true });
+		if (sameAccount) showGlobalToast(t("share.left", { name: target.name }), undefined, "success");
 	}
 	const error = leave.error && !(leave.error instanceof CloudCpError && leave.error.status === 404)
 		? (leave.error instanceof CloudCpError && leave.error.message) || t("share.leaveFailed")
@@ -88,7 +89,7 @@ function LeaveShareDialogBody({ target, onClose }: { target: LeaveShareTarget; o
 			busy={leave.isPending}
 			busyLabel={t("share.leaving")}
 			error={error}
-			onConfirm={() => leave.mutate()}
+			onConfirm={() => leave.mutate(cloud)}
 			onOpenChange={(next) => {
 				if (!next) onClose();
 			}}
