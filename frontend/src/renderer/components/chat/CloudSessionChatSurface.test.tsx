@@ -6666,8 +6666,8 @@ describe("what this device sends, from the keypress", () => {
 	const mine = (text: string) => items().filter((item) => item.kind === "message" && item.role === "user" && item.text === text);
 	const steers = () => items().flatMap((item) => item.kind === "activity" && item.detail?.event === "steer" ? [{ id: item.id, turnId: item.turnId, text: item.detail.text, pending: item.detail.pending === true }] : []);
 	const stateOf = (turnId: string | undefined) => props().snapshot.turns.find((turn: { id: string }) => turn.id === turnId)?.state;
-	const mount = async (events: CloudCpClientEvent[]) => {
-		cloudSetup.features = ["queued-steer", "queued-steer-attachments"];
+	const mount = async (events: CloudCpClientEvent[], features = ["queued-steer", "queued-steer-attachments"]) => {
+		cloudSetup.features = features;
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
 		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: events.length, hasOlder: false, nextBefore: 1 });
 		cloudMocks.chatProps.mockClear();
@@ -6851,6 +6851,48 @@ describe("what this device sends, from the keypress", () => {
 		await act(async () => { sent[0].resolve({ event: message(4, "turn-2", "Look") }); });
 		expect(await outcome).toEqual({ status: "accepted", queuedTurnId: "turn-2" });
 		shown();
+	});
+
+	it("steers a reply with its quote as a message steered in from the queue, as a local chat steers it", async () => {
+		const { deliver } = await mount(busy);
+		expect(props().snapshot.supportsSteerExcerpts).toBe(true);
+		const sent = answers<unknown>(cloudMocks.sendSessionMessage);
+		const excerpt = { id: "ex-1", order: 0, conversationId: `cloud:${session.id}`, messageId: "m-1", revision: 1, text: "the cache", role: "assistant" as const };
+		const { outcome } = await run(() => props().onSteer("Explain this", undefined, "client-1", false, undefined, [excerpt]));
+		await waitFor(() => expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1));
+		const [, , body, options] = cloudMocks.sendSessionMessage.mock.calls[0];
+		expect(body.text).toContain("Selected text:\n---\nthe cache");
+		expect(body).toMatchObject({ displayText: "Explain this", content: [expect.objectContaining({ type: "excerpt", text: "the cache" })] });
+		expect(options).toEqual({ idempotencyKey: "client-1" });
+		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
+		await act(async () => { sent[0].resolve({ event: message(4, "turn-2", "Explain this") }); });
+		expect(await outcome).toEqual({ status: "accepted", queuedTurnId: "turn-2" });
+		const quote = [{ type: "excerpt", text: "the cache", annotationId: "bot-reply:m-1", comment: "why?" }];
+		const steered = { turnId: "turn-1", queuedTurnId: "turn-2", text: body.text, clientMessageId: "key-2" };
+		await deliver(message(4, "turn-2", body.text, { displayText: "Explain this", content: quote }),
+			at(5, "chat.turn_steer_requested", steered), at(6, "chat.turn_steered", steered), at(7, "chat.turn_interrupted", { turnId: "turn-2", reason: "steered" }));
+		expect(steers()).toEqual([{ id: "cloud-steer-client-1", turnId: "turn-1", text: "Explain this", pending: false }]);
+		expect(items().find((item) => item.id === "cloud-steer-client-1")).toMatchObject({ detail: { content: [expect.objectContaining({ type: "excerpt", text: "the cache", excerpt: expect.objectContaining({ reference: expect.objectContaining({ id: "bot-reply:m-1", comment: "why?" }) }) })] } });
+	});
+
+	it("queues a saved reply with its quote where the control plane cannot steer it from the queue, and refuses a first attempt it rejects", async () => {
+		await mount(busy, []);
+		const sent = answers<unknown>(cloudMocks.sendSessionMessage);
+		const excerpt = { id: "ex-1", order: 0, conversationId: `cloud:${session.id}`, messageId: "m-1", revision: 1, text: "the cache", role: "assistant" as const };
+		const first = await run(() => props().onSteer("Explain this", undefined, "client-1", true, undefined, [excerpt]));
+		await waitFor(() => expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1));
+		expect(cloudMocks.sendSessionMessage.mock.calls[0][2]).toMatchObject({ displayText: "Explain this", content: [expect.objectContaining({ type: "excerpt" })] });
+		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
+		await act(async () => { sent[0].resolve({ event: message(4, "turn-2", "Explain this") }); });
+		expect(await first.outcome).toEqual({ status: "accepted" });
+		const second = await run(() => props().onSteer("Explain this", undefined, "client-2", false, undefined, [excerpt]));
+		await waitFor(() => expect(sent).toHaveLength(2));
+		await act(async () => { sent[1].reject(new CloudCpError("Too long.", { status: 422, code: "validation_error", requestId: "req-1" })); });
+		expect(await second.outcome).toEqual({ status: "not-accepted", reason: "Too long." });
+		const retry = await run(() => props().onSteer("Explain this", undefined, "client-3", true, undefined, [excerpt]));
+		await waitFor(() => expect(sent).toHaveLength(3));
+		await act(async () => { sent[2].reject(new CloudCpError("Changed.", { status: 422, code: "validation_error", requestId: "req-2" })); });
+		expect(await retry.outcome).toMatchObject({ message: "Changed." });
 	});
 
 	it("shows a message whose files are still uploading, and takes it back if they fail", async () => {

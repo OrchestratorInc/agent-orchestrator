@@ -212,6 +212,8 @@ export interface CloudCpOrgMember {
 	userId: string;
 	email: string;
 	displayName: string;
+	/** Profile photo from the sign-in provider, absent when unavailable. */
+	avatarUrl?: string;
 	role: string;
 	createdAt: string;
 }
@@ -2334,14 +2336,7 @@ export interface CloudCpChatModelsResponse {
 	sessionOnlyMarked?: boolean;
 }
 
-export interface CloudCpClientEvent {
-	sessionId: string;
-	sequence: number;
-	type: string;
-	/** Raw event payload (Go `json.RawMessage`); shape depends on `type`. */
-	payload: unknown;
-	createdAt: string;
-}
+export type CloudCpClientEvent = import("../../../../../packages/shared/cloud/conversation-types").CloudClientEvent;
 
 export interface CloudCpSendMessageResponse {
 	event: CloudCpClientEvent;
@@ -2410,15 +2405,7 @@ export interface CloudCpChatEventsQuery {
 }
 
 /** GET /orgs/{orgId}/sessions/{sessionId}/chat-events */
-export interface CloudCpChatEventsResponse {
-	events: CloudCpClientEvent[];
-	hasMore: boolean;
-	nextAfter: number;
-	/** Only on a page read with `before`: older events remain above `after`. */
-	hasOlder?: boolean;
-	/** Only on a page read with `before`: the `before` of the next older page. */
-	nextBefore?: number;
-}
+export type CloudCpChatEventsResponse = import("../../../../../packages/shared/cloud/chat-history").CloudChatEventsPage;
 
 /** POST /orgs/{orgId}/sessions/{sessionId}/chat/prompt-suggestion */
 export interface CloudCpPromptSuggestionRequest {
@@ -3191,6 +3178,8 @@ export interface CloudCpSharedProject {
 	sessionId?: string;
 	sessionName?: string;
 	sharedByName?: string;
+	/** Profile photo from the sign-in provider, absent when unavailable. */
+	sharedByAvatarUrl?: string;
 	/** The team this reaches the caller through, when not shared with them directly. */
 	viaTeamId?: string;
 	viaTeamName?: string;
@@ -3228,6 +3217,8 @@ export interface CloudCpTeamMember {
 	email?: string;
 	/** Absent until the person is known to the workspace. */
 	name?: string;
+	/** Profile photo from the sign-in provider, absent when unavailable. */
+	avatarUrl?: string;
 	role: "owner" | "member";
 	/** Added by email and hasn't opened AO since. */
 	invited: boolean;
@@ -3242,6 +3233,8 @@ export interface CloudCpShareSubject {
 	userId?: string;
 	email?: string;
 	name?: string;
+	/** Profile photo from the sign-in provider, only for a user; absent when unavailable. */
+	avatarUrl?: string;
 	teamId?: string;
 	teamName?: string;
 	memberCount?: number;
@@ -3320,6 +3313,8 @@ export interface CloudCpShareCandidate {
 	teamId?: string;
 	name: string;
 	email?: string;
+	/** Profile photo from the sign-in provider, only for a user; absent when unavailable. */
+	avatarUrl?: string;
 	memberCount?: number;
 	/** The first few people in a team, to tell similar teams apart. */
 	memberNames?: string[];
