@@ -734,11 +734,10 @@ export function cloudConversationSnapshot(
 		let currentTurn = turnID ? turns.get(turnID) : undefined;
 		// A turn ends at its own outcome; a late event naming it (a steer that failed after it) does not move that.
 		if (turnID && (TURN_OUTCOME_EVENTS.has(event.type) || !currentTurn)) turnEnds.set(turnID, event.sequence);
-		if (turnID && !currentTurn) {
-			// A turn starts with its prompt. One whose first event here is any
-			// other began before the loaded events (a page starts inside the
-			// turn a later prompt queued in, or inside a very long one): it had
-			// started.
+		const activity = event.type === "chat.activity" ? payload.activity as { kind?: string; detail?: { event?: string } } | undefined : undefined;
+		const notice = activity?.kind === "system" && (activity.detail?.event === "orchestrator_message" || activity.detail?.event === "approval_mode.substituted");
+		const referenceOnly = notice || event.type === "chat.input_resolved" || event.type === "chat.turn_steer_failed";
+		if (turnID && !currentTurn && !referenceOnly) {
 			const startedEarlier = partial && event.type !== "chat.user_message" && event.type !== "chat.turn_started";
 			const promptAbove = partial && event.type !== "chat.user_message";
 			currentTurn = {
@@ -771,7 +770,7 @@ export function cloudConversationSnapshot(
 			if (turn && turn.state !== "queued") addTurnArtifacts(turn, payload);
 			continue;
 		}
-		if (turnID && (event.type === "chat.assistant_delta" || event.type === "chat.activity")) lastOutputTurn = turnID;
+		if (turnID && !notice && (event.type === "chat.assistant_delta" || event.type === "chat.activity")) lastOutputTurn = turnID;
 		if (turnID && event.type === "chat.turn_started") {
 			liveTurn = turnID;
 			const turn = currentTurn!;

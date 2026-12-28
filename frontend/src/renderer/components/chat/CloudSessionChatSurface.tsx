@@ -1103,7 +1103,8 @@ export function toSnapshot(
 		sentIds,
 		wakingTurnIds,
 		now,
-	}: { partial?: boolean; branches?: CloudChatBranchView; editable?: boolean; sentIds?: ReadonlyMap<string, string>; wakingTurnIds?: ReadonlySet<string>; now?: number } = {},
+		claimNow = now,
+	}: { partial?: boolean; branches?: CloudChatBranchView; editable?: boolean; sentIds?: ReadonlyMap<string, string>; wakingTurnIds?: ReadonlySet<string>; now?: number; claimNow?: number } = {},
 ): ConversationSnapshot {
 	const snapshot = projectCloudConversation(
 		{
@@ -1208,8 +1209,7 @@ export function toSnapshot(
 	// The turn its agent's usage limit holds keeps the queue behind it: nothing in it is the worker's yet.
 	const held = session.cloud?.agentUsageLimit;
 	const heldLimit = held && snapshot.turns.some((turn) => turn.id === held.turnId && turn.state === "failed");
-	// The first durable send may wait briefly for the worker to claim it. It is
-	// the active request; only later messages should appear in the queue. While
+	// An orchestrator shows the first send as active for one safety poll while it awaits a claim. While
 	// the project's Setup runs, or after the checkout, Setup or the agent's start
 	// failed, it is not: nothing works on it until the workspace is ready, and
 	// the startup checklist (cloudStartupChecklist) shows that instead.
@@ -1221,7 +1221,8 @@ export function toSnapshot(
 	const workerComing = facts ? cloudWorkerComingForMessages(cloudDelivery(facts)) : true;
 	const next = snapshot.turns.find((turn) => turn.state === "queued");
 	if (next && !heldLimit && !snapshot.turns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
-		if (workerComing || wakingTurnIds?.has(next.id)) {
+		const claimOverdue = isOrchestratorSession(session) && claimNow !== undefined && claimNow >= Date.parse(next.requestedAt) + CHAT_EVENTS_SAFETY_POLL_MS;
+		if (!claimOverdue && (workerComing || wakingTurnIds?.has(next.id))) {
 			next.state = "running";
 			next.unclaimed = true;
 			// Its working time starts once a Setup it waited on ended, not when
@@ -2436,23 +2437,17 @@ export function CloudSessionChatSurface({
 	const log = useMemo(() => withCloudSends(eventsQuery.data ?? fallbackEvents ?? [], opening && openingBehindSends
 		? [{ clientMessageId: opening.clientMessageId, kind: "message", payload: { text: opening.text }, createdAt: opening.createdAt }, ...sends]
 		: sends, me), [eventsQuery.data, fallbackEvents, me, opening, openingBehindSends, sends]);
-	// The clock an unanswered steer is read against, moved on when the oldest
-	// one would turn stale, so it then shows as failed.
-	const [steerClock, setSteerClock] = useState(() => Date.now());
+	// The next deadline moves the clock for pending steers and unclaimed sends.
+	const [queueClock, setQueueClock] = useState(() => Date.now());
 	// A cached log can lack an answer that came while the chat was closed.
 	const historySettled = !recentPending && !olderInFlight;
 	const caughtUpNow = eventsQuery.isSuccess && eventsQuery.isFetchedAfterMount && historySettled;
 	const [activation, setActivation] = useState({ id: session.id, caughtUp: false });
 	if (activation.id !== session.id || (caughtUpNow && !activation.caughtUp)) setActivation({ id: session.id, caughtUp: caughtUpNow });
 	const caughtUp = activation.id === session.id && activation.caughtUp;
-	const steerNow = caughtUp ? steerClock : undefined;
+	const steerNow = caughtUp ? queueClock : undefined;
 	const steerHistoryRead = caughtUp && historySettled && !history?.recentUnread;
-	const steerDeadline = useMemo(() => nextQueuedSteerDeadline(log.events, steerClock), [log.events, steerClock]);
-	useEffect(() => {
-		if (steerDeadline === undefined) return;
-		const timer = window.setTimeout(() => setSteerClock(Date.now()), steerDeadline - Date.now() + 250);
-		return () => window.clearTimeout(timer);
-	}, [steerClock, steerDeadline]);
+	const steerDeadline = useMemo(() => nextQueuedSteerDeadline(log.events, queueClock), [log.events, queueClock]);
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const cloudSwitch = useCloudAgentSwitch(session);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
@@ -2490,7 +2485,7 @@ export function CloudSessionChatSurface({
 		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
 		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : withEndedTurns(log.events, activeEndedTurns(endedTurns[session.id])), me, {
 			partial: history?.hasOlder || Boolean(fallbackEvents), branches: chatControls.branches, editable: chatControls.editable,
-			sentIds: log.sentIds, wakingTurnIds: log.wakingTurnIds, now: steerNow,
+			sentIds: log.sentIds, wakingTurnIds: log.wakingTurnIds, now: steerNow, claimNow: queueClock,
 		});
 		// A failed Setup is reported by the checklist while the start is failed, as a
 		// failed local start does; once a retry passes, only the Setup that passed stays.
@@ -2499,7 +2494,7 @@ export function CloudSessionChatSurface({
 		// No agent runs until a retry prepares the workspace, as a failed local start reports.
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
 		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
-	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, endedTurns, fallbackEvents, history?.hasOlder, log, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped, steerNow]);
+	}, [agentSignedOut, chatControls.branches, chatControls.branchesUnknown, chatControls.editable, endedTurns, fallbackEvents, history?.hasOlder, log, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped, steerNow, queueClock]);
 	// An orchestrator's chat shows only what its filter keeps (Orchestrator V2).
 	const shownSnapshot = useMemo(
 		() => (itemFilter ? { ...snapshot, items: itemFilter(snapshot.items) } : snapshot),
@@ -2607,6 +2602,14 @@ export function CloudSessionChatSurface({
 	// message shown as running that no worker has taken yet (unclaimed) is still
 	// queued on the control plane, and cancelling it would withdraw it.
 	const workerTurn = activeTurn && !activeTurn.unclaimed ? activeTurn : undefined;
+	const awaitingClaimSince = activeTurn?.unclaimed && isOrchestratorSession(session) ? activeTurn.requestedAt : undefined;
+	useEffect(() => {
+		const claimDeadline = awaitingClaimSince ? Date.parse(awaitingClaimSince) + CHAT_EVENTS_SAFETY_POLL_MS : undefined;
+		const deadline = Math.min(steerDeadline ?? Infinity, claimDeadline || Infinity);
+		if (!Number.isFinite(deadline)) return;
+		const timer = window.setTimeout(() => setQueueClock(Date.now()), deadline - Date.now() + 250);
+		return () => window.clearTimeout(timer);
+	}, [awaitingClaimSince, queueClock, steerDeadline]);
 	// A long turn's prompt can be above the loaded history: who sent it is read on its own.
 	const firstLoaded = history?.hasOlder ? eventsQuery.data?.[0]?.sequence : undefined;
 	const authorlessTurns = collaboration && !directsEveryTurn && firstLoaded !== undefined
@@ -2633,6 +2636,7 @@ export function CloudSessionChatSurface({
 		combine: useCallback((turns: { data?: { turnId: string; author: unknown } }[]) => turns.flatMap(({ data }) => data && me && data.author === me ? [data.turnId] : []), [me]),
 	});
 	const directsTurn = useCallback((turnId: string | undefined) => directsEveryTurn || Boolean(turnId && (ownTurns.has(turnId) || earlierOwnTurns.includes(turnId))), [directsEveryTurn, earlierOwnTurns, ownTurns]);
+	const canInterrupt = workerTurn && lastRole !== "viewer" && (!collaboration || directsTurn(workerTurn.id));
 	const directsRequest = useCallback((request: ConversationActivity) => directsTurn(request.turnId ?? request.detail?.askedInTurnId), [directsTurn]);
 	const waitingInChat = Boolean(collaboration) && (together.metOthers || snapshot.turns.some((turn) => turn.state === "queued" && !ownTurns.has(turn.id)));
 	const request = collaboration && activeTurn
@@ -3606,8 +3610,8 @@ export function CloudSessionChatSurface({
 			onOpenArtifact={onOpenArtifact}
 			onOpenFileAnnotation={onOpenFileAnnotation}
 			fileAnnotationResolver={fileAnnotationResolver}
-			canInterrupt={!collaboration || directsTurn(activeTurn?.id)}
-			onInterrupt={workerTurn && lastRole !== "viewer" && (!collaboration || directsTurn(workerTurn.id)) ? () => {
+			canInterrupt={Boolean(canInterrupt)}
+			onInterrupt={canInterrupt ? () => {
 				setStoppedTurnId(workerTurn.id);
 				interrupt.mutate(undefined, { onError: () => setStoppedTurnId(undefined) });
 			} : undefined}
