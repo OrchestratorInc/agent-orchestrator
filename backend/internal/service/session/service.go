@@ -2346,13 +2346,11 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
-	subagents := s.subagentActivity(ctx)
-	awaiting := s.sessionsAwaitingUser(ctx, ids)
+	overlay := s.activityOverlay(ctx, filtered)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
-		rec = withOpenInteraction(rec, awaiting)
 		facts, found := cleanupBySession[rec.ID]
-		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found), subagents)
+		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found), overlay)
 		if err != nil {
 			return nil, err
 		}
@@ -2473,7 +2471,7 @@ func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session,
 	return sess, nil
 }
 
-func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord, subagents map[domain.SessionID]domain.ActivityState) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
+func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord, overlay map[domain.SessionID]domain.ActivityState) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
 	// A row created before artifact_dir existed carries it as '' (the
 	// migration's default) even though session_manager always prompts the
 	// agent to write into the deterministic dataDir/artifacts/<id> path.
@@ -2521,12 +2519,13 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	}
 	runs = canonicalizeCurrentHeadReviewRuns(prs, runs)
 	prs = clearStaleChangesRequested(deduplicatePRFacts(prs), runs)
-	return s.buildSession(rec, prs, runs, interrupted, artifactFiles, cleanup, subagents), nil
+	return s.buildSession(rec, prs, runs, interrupted, artifactFiles, cleanup, overlay), nil
 }
 
-func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactFiles []domain.SessionArtifactFile, cleanup domain.SessionCleanupRecord, subagents map[domain.SessionID]domain.ActivityState) domain.Session {
+func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactFiles []domain.SessionArtifactFile, cleanup domain.SessionCleanupRecord, overlay map[domain.SessionID]domain.ActivityState) domain.Session {
 	workerIdle := rec.Activity.State == domain.ActivityIdle
-	rec = withSubagentActivity(rec, subagents)
+	recorded := rec
+	rec = withActivityOverlay(rec, overlay)
 	onlySubagentsActive := workerIdle && rec.Activity.State == domain.ActivityActive
 	// Both derivations read the clock once, from the same instant: they share
 	// the no-signal rule, and two reads could put them either side of its grace
@@ -2541,7 +2540,7 @@ func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, r
 	if recovery, ok := s.manager.(interface {
 		SessionStatusReadiness(domain.SessionRecord) string
 	}); ok {
-		readiness = recovery.SessionStatusReadiness(rec)
+		readiness = recovery.SessionStatusReadiness(recorded)
 	}
 	status := deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness))
 	if s.statusObserver != nil {
@@ -3005,8 +3004,7 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
-	rec = withOpenInteraction(rec, s.sessionsAwaitingUser(ctx, []domain.SessionID{rec.ID}))
-	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup, s.subagentActivity(ctx))
+	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup, s.activityOverlay(ctx, []domain.SessionRecord{rec}))
 	if err != nil {
 		return domain.Session{}, err
 	}
@@ -3019,31 +3017,34 @@ type liveSubagentLister interface {
 	ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, error)
 }
 
-// subagentActivity maps each session with working subagents to active, or to
-// the state of one that needs the user.
-func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]domain.ActivityState {
-	lister, ok := s.store.(liveSubagentLister)
-	if !ok {
-		return nil
-	}
-	rows, err := lister.ListLiveSubagents(ctx)
-	if err != nil {
-		if s.logger != nil {
-			s.logger.Warn("list live subagents", "err", err)
-		}
-		return nil
-	}
+// activityOverlay maps sessions to the state shown over their recorded one:
+// waiting for a chat with an open approval or question, whatever its agent does
+// meanwhile, and otherwise the state of its working subagents. Message delivery,
+// nudges and notifications read the recorded state.
+func (s *Service) activityOverlay(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]domain.ActivityState {
+	rows := s.liveSubagents(ctx)
 	parents := make(map[domain.SessionID]domain.SessionID, len(rows))
 	ids := make([]domain.SessionID, 0, len(rows))
 	for _, row := range rows {
 		parents[row.ID] = row.ParentSessionID
 		ids = append(ids, row.ID)
 	}
-	awaiting := s.sessionsAwaitingUser(ctx, ids)
+	var own []domain.SessionID
+	for _, rec := range records {
+		if !rec.IsTerminated && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && canAwaitUser(rec.Activity.State) {
+			own = append(own, rec.ID)
+		}
+	}
+	awaiting := s.sessionsAwaitingUser(ctx, append(ids, own...))
 	out := make(map[domain.SessionID]domain.ActivityState)
+	for _, id := range own {
+		if awaiting[id] {
+			out[id] = domain.ActivityWaitingInput
+		}
+	}
 	for _, row := range rows {
 		state := row.Activity
-		if awaiting[row.ID] && (state == domain.ActivityActive || state == domain.ActivityIdle) {
+		if awaiting[row.ID] && canAwaitUser(state) {
 			state = domain.ActivityWaitingInput
 		}
 		switch provision := row.ProvisionState.WithDefault(); {
@@ -3061,10 +3062,28 @@ func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]dom
 	return out
 }
 
-// withSubagentActivity shows a chat as working, or as needing the user, while
-// its subagents are.
-func withSubagentActivity(rec domain.SessionRecord, subagents map[domain.SessionID]domain.ActivityState) domain.SessionRecord {
-	state := subagents[rec.ID]
+func (s *Service) liveSubagents(ctx context.Context) []domain.LiveSubagent {
+	lister, ok := s.store.(liveSubagentLister)
+	if !ok {
+		return nil
+	}
+	rows, err := lister.ListLiveSubagents(ctx)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("list live subagents", "err", err)
+		}
+		return nil
+	}
+	return rows
+}
+
+// canAwaitUser reports a recorded state that an open approval or question overrides.
+func canAwaitUser(state domain.ActivityState) bool {
+	return state == domain.ActivityActive || state == domain.ActivityIdle
+}
+
+func withActivityOverlay(rec domain.SessionRecord, overlay map[domain.SessionID]domain.ActivityState) domain.SessionRecord {
+	state := overlay[rec.ID]
 	if !rec.IsTerminated && state != "" && (rec.Activity.State == domain.ActivityIdle ||
 		(rec.Activity.State == domain.ActivityActive && state.NeedsInput())) {
 		rec.Activity.State = state
@@ -3072,7 +3091,7 @@ func withSubagentActivity(rec domain.SessionRecord, subagents map[domain.Session
 	return rec
 }
 
-// awaitingUserLister is the optional store read behind withOpenInteraction.
+// awaitingUserLister is the optional store read behind activityOverlay.
 type awaitingUserLister interface {
 	ListSessionsAwaitingUser(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error)
 }
@@ -3090,17 +3109,6 @@ func (s *Service) sessionsAwaitingUser(ctx context.Context, ids []domain.Session
 		return nil
 	}
 	return awaiting
-}
-
-// withOpenInteraction shows a chat as needing the user while an approval or
-// question in it is open, whatever the agent does meanwhile. The recorded
-// activity is left alone: message delivery, nudges and notifications read that.
-func withOpenInteraction(rec domain.SessionRecord, awaiting map[domain.SessionID]bool) domain.SessionRecord {
-	if awaiting[rec.ID] && !rec.IsTerminated && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
-		(rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityIdle) {
-		rec.Activity.State = domain.ActivityWaitingInput
-	}
-	return rec
 }
 
 // failedLatestTurnLister is the optional store read behind LastTurnError.
