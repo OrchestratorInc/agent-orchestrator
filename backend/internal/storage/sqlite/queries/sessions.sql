@@ -573,7 +573,10 @@ UPDATE sessions SET move_started = '', updated_at = ? WHERE id = ? AND moved_to 
 UPDATE sessions SET move_conversation_placed = 1, updated_at = ? WHERE id = ?;
 
 -- name: SetSessionMoveStarted :execrows
-UPDATE sessions SET move_started = ?, updated_at = ? WHERE id = ?;
+-- Never records a move the person cancelled.
+UPDATE sessions SET move_started = sqlc.arg(move_started), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id)
+    AND NOT EXISTS (SELECT 1 FROM cancelled_moves WHERE move_id = sqlc.arg(move_started));
 
 -- name: SetSessionPinned :execrows
 UPDATE sessions SET is_pinned = ?, pinned_at = ?, updated_at = ? WHERE id = ?;

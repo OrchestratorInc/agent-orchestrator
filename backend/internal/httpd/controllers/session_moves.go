@@ -27,6 +27,8 @@ type SessionMover interface {
 	MoveProgress(moveID string) []sessionsvc.MoveRepositoryProgress
 	CompleteMove(ctx context.Context, id domain.SessionID, in sessionsvc.MoveCompleteInput) (domain.Session, error)
 	AbandonMove(ctx context.Context, id domain.SessionID, moveID string) (bool, error)
+	CancelMove(ctx context.Context, id domain.SessionID, moveID string) error
+	CancelMoveHere(ctx context.Context, moveID string) error
 }
 
 // maxMoveImportBodyBytes bounds a move/import body, whose transcript is a
@@ -55,6 +57,8 @@ func (c *SessionMovesController) Register(r chi.Router) {
 	r.Post("/sessions/move/import", c.importMove)
 	r.Post("/sessions/{sessionId}/move/complete", c.complete)
 	r.Post("/sessions/{sessionId}/move/abandon", c.abandon)
+	r.Post("/sessions/{sessionId}/move/cancel", c.cancel)
+	r.Post("/sessions/move/cancel", c.cancelHere)
 }
 
 func (c *SessionMovesController) preview(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +88,7 @@ func (c *SessionMovesController) preview(w http.ResponseWriter, r *http.Request)
 	envelope.WriteJSON(w, http.StatusOK, MovePreviewResponse{
 		Branch: out.Branch, DefaultBranch: out.DefaultBranch, Changes: changes, Repositories: repositories, Withheld: out.Withheld,
 		Transcript: MoveTranscriptInfo{Bytes: out.Transcript.Bytes, Subagents: out.Transcript.Subagents, Unavailable: out.Transcript.Unavailable, SidecarUnavailable: out.Transcript.SidecarUnavailable},
-		Artifacts:  out.Artifacts,
+		Artifacts:  out.Artifacts, Cancellable: true,
 	})
 }
 
@@ -168,7 +172,7 @@ func (c *SessionMovesController) targets(w http.ResponseWriter, r *http.Request)
 		envelope.WriteError(w, r, err)
 		return
 	}
-	out := MoveTargetsResponse{Targets: []MoveTargetView{}, Repositories: true}
+	out := MoveTargetsResponse{Targets: []MoveTargetView{}, Repositories: true, Cancellable: true}
 	for _, target := range targets {
 		view := MoveTargetView{ProjectID: target.Project.ID, Name: target.Project.DisplayName, Path: target.Project.Path}
 		if target.Refusal != nil {
@@ -285,6 +289,35 @@ func (c *SessionMovesController) abandon(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, MoveAbandonResponse{Ended: ended})
+}
+
+func (c *SessionMovesController) cancel(w http.ResponseWriter, r *http.Request) {
+	c.cancelWith(w, r, "/api/v1/sessions/{sessionId}/move/cancel", func(moveID string) error {
+		return c.Svc.CancelMove(r.Context(), sessionID(r), moveID)
+	})
+}
+
+func (c *SessionMovesController) cancelHere(w http.ResponseWriter, r *http.Request) {
+	c.cancelWith(w, r, "/api/v1/sessions/move/cancel", func(moveID string) error {
+		return c.Svc.CancelMoveHere(r.Context(), moveID)
+	})
+}
+
+func (c *SessionMovesController) cancelWith(w http.ResponseWriter, r *http.Request, path string, cancel func(moveID string) error) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", path)
+		return
+	}
+	var in MoveCancelRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeInvalidJSON(w, r)
+		return
+	}
+	if err := cancel(in.MoveID); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func writeInvalidJSON(w http.ResponseWriter, r *http.Request) {
