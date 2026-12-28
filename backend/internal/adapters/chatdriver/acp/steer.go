@@ -444,7 +444,7 @@ func (c *conversation) steerByDrain(
 
 	settled := func(collected bool) (ports.ChatTurnRef, error) {
 		if collected {
-			return ports.ChatTurnRef{ProviderTurnID: providerTurnID}, nil
+			return ports.ChatTurnRef{ProviderTurnID: providerTurnID, Taken: true}, nil
 		}
 		// withdrawn is written before done is sent, so reading it here is safe.
 		if pending.withdrawn {
@@ -627,8 +627,8 @@ func (c *conversation) steerByPrompt(
 		if err != nil {
 			return ports.ChatTurnRef{}, steerPromptError(err)
 		}
-		// steerTookLocked has already started the reply's next segment.
-		return ports.ChatTurnRef{ProviderTurnID: providerTurnID}, nil
+		// steerTookLocked has already started the reply's next segment. An acknowledged steer waits for the next step.
+		return ports.ChatTurnRef{ProviderTurnID: providerTurnID, Taken: binding.Ack == nil}, nil
 	}
 	var gaveUp error
 	select {

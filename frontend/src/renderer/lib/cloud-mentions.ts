@@ -1,3 +1,4 @@
+export { parseEventMentions } from "../../../../packages/shared/cloud/conversation-content";
 import type {
 	CloudCpEventMention,
 	CloudCpMentionPerson,
@@ -25,6 +26,9 @@ export interface ComposerMention {
 	name: string;
 	/** A bot's avatar look. */
 	look?: string;
+	/** A bot on another of the user's machines: that machine's id and name. */
+	hostId?: string;
+	host?: string;
 	/** For a bot: which of the text's `@Name`s its chip is, counting from 0. */
 	at?: number;
 }
@@ -38,10 +42,10 @@ export function mentionToken(mention: Pick<ComposerMention, "kind" | "id">): Clo
 }
 
 /** Each person or team once, in the order they were first mentioned. */
-export function uniqueMentions<T extends Pick<ComposerMention, "kind" | "id">>(mentions: readonly T[]): T[] {
+export function uniqueMentions<T extends Pick<ComposerMention, "kind" | "id" | "hostId">>(mentions: readonly T[]): T[] {
 	const seen = new Set<string>();
 	return mentions.filter((mention) => {
-		const key = `${mention.kind}:${mention.id}`;
+		const key = `${mention.kind}:${mention.hostId ?? ""}:${mention.id}`;
 		if (seen.has(key)) return false;
 		seen.add(key);
 		return true;
@@ -141,18 +145,7 @@ export function splitByMentions<T extends { name: string; kind?: string; at?: nu
 	return mentionSplitter(mentions)(text);
 }
 
-/** The mentions an event records, each with the name it had when sent; anything malformed is left out. */
-export function parseEventMentions(value: unknown): TimelineMention[] {
-	if (!Array.isArray(value)) return [];
-	return value.flatMap((entry): TimelineMention[] => {
-		if (!entry || typeof entry !== "object") return [];
-		const mention = entry as Record<string, unknown>;
-		if (mention.kind !== "person" && mention.kind !== "team") return [];
-		if (typeof mention.id !== "string" || mention.id === "") return [];
-		if (typeof mention.name !== "string" || mention.name === "") return [];
-		return [{ kind: mention.kind, id: mention.id, name: mention.name }];
-	});
-}
+
 
 /**
  * Whether a send was refused for a mention (422 validation_error on the

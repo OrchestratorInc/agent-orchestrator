@@ -354,7 +354,7 @@ describe("spawn draft", () => {
 			// The only request a Start sends comes after the dropped check.
 			expect(onSpawn.match(/await spawn\(/g)).toHaveLength(1);
 			expectBefore(onSpawn, "if (saved === \"dropped\") {", "await spawn({ ...request, model: sent.model, effort: sent.effort, fastMode: sent.fastMode, clientRequestId: sent.id, onUploadProgress: setUploadProgress });");
-			expect(spawn).toContain("{error ? <Text accessibilityRole=\"alert\" style={styles.error}>{error}</Text> : null}");
+			expect(spawn).toContain("{error ? <InlineBanner inComposer tone=\"danger\" icon=\"error\" accessibilityRole=\"alert\" title={error} /> : null}");
 		});
 
 		it("clears the notice when Start is pressed again, before the next save", () => {

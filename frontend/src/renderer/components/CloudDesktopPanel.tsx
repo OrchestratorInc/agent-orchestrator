@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import { Camera, ChartBar, CircleAlert, GripVertical, Hand, LoaderCircle, Monitor, MoreHorizontal, MousePointer2, Play, RefreshCw, ScanSearch, Send, VolumeX, X } from "@/components/app-icons";
+import { Camera, ChartBar, CircleAlert, GripVertical, Hand, LoaderCircle, Monitor, MoreHorizontal, MousePointer2, Play, RefreshCw, ScanSearch, Send, TriangleAlert, VolumeX, X } from "@/components/app-icons";
 import { aoBridge } from "../lib/bridge";
 import { useAddDesktopAnnotationToChat } from "../lib/chat-context-bus";
+import type { SharedPerson } from "../lib/person-color";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -26,11 +27,21 @@ type DesktopStateMessage = {
 	canControl?: boolean;
 	owner?: "none" | "person";
 	holderId?: string;
+	/** Who that is, from a sandbox that is told. */
+	holderUserId?: string;
 	holding?: boolean;
 	width?: number;
 	height?: number;
 	display?: string;
 	viewers?: number;
+};
+
+/** Where the person in control points, in desktop pixels. */
+type DesktopPointerMessage = {
+	type: "pointer";
+	x: number;
+	y: number;
+	down?: boolean;
 };
 
 type DesktopPongMessage = {
@@ -56,6 +67,8 @@ export type CloudDesktopPanelProps = {
 	isActive: boolean;
 	detectedRunning?: boolean;
 	ended?: boolean;
+	/** Everyone else in the shared session, to show who is in control. */
+	people?: readonly SharedPerson[];
 };
 
 const FRAME_HEADER_BYTES = 20;
@@ -164,7 +177,27 @@ async function cropCanvasRegion(
 	}
 }
 
-export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detectedRunning, ended = false }: CloudDesktopPanelProps) {
+/** The pointer of whoever is in control, in their colour, over the desktop's own. */
+function SharedPointer({ person, left, top, down }: { person: SharedPerson; left: number; top: number; down: boolean }) {
+	return (
+		<span
+			aria-hidden="true"
+			className="pointer-events-none absolute top-(--pointer-top) left-(--pointer-left) z-10 text-(color:--person-color) transition-all duration-quick ease-linear motion-reduce:transition-none"
+			data-testid="cloud-desktop-pointer"
+			style={{ "--pointer-left": `${left * 100}%`, "--pointer-top": `${top * 100}%`, "--person-color": person.color } as CSSProperties}
+		>
+			{down ? <span className="absolute size-6 -translate-1/2 rounded-full border-2 border-current" /> : null}
+			<svg className="absolute -top-px -left-px h-6 w-5 drop-shadow-sm" viewBox="0 0 20 24">
+				<path className="stroke-white" d="M1.5 1.5v17l4.6-4.1 3 6.9 3.4-1.5-3-6.7h6.3z" fill="currentColor" strokeLinejoin="round" strokeWidth="1.5" />
+			</svg>
+			<span className="absolute top-5 left-4 max-w-40 truncate rounded-sm bg-current px-1.5 text-caption font-medium leading-4.5 whitespace-nowrap">
+				<span className="text-(color:--account-badge-foreground)">{person.name}</span>
+			</span>
+		</span>
+	);
+}
+
+export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detectedRunning, ended = false, people }: CloudDesktopPanelProps) {
 	const { t } = useTranslation();
 	const addDesktopAnnotationToChat = useAddDesktopAnnotationToChat(sessionId);
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -202,6 +235,11 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	holdingRef.current = holding;
 	const [canControl, setCanControl] = useState(false);
 	const [owner, setOwner] = useState<"none" | "person">("none");
+	const [holderUserId, setHolderUserId] = useState<string>();
+	const [pointer, setPointer] = useState<{ x: number; y: number; down: boolean }>();
+	const shownToRef = useRef(people);
+	shownToRef.current = people;
+	const holder = owner === "person" && !holding ? people?.find((person) => person.userId === holderUserId) : undefined;
 	const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 1280, height: 800 });
 	const dimensionsRef = useRef(dimensions);
 	dimensionsRef.current = dimensions;
@@ -311,7 +349,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 			retryRef.current = { attempt: 0, notBefore: 0 };
 			if (typeof event.data === "string") {
 				try {
-					const msg = JSON.parse(event.data) as DesktopStateMessage | DesktopPongMessage | { type: "error"; message?: string };
+					const msg = JSON.parse(event.data) as DesktopStateMessage | DesktopPointerMessage | DesktopPongMessage | { type: "error"; message?: string };
 					if (msg.type === "pong" && typeof msg.ts === "number") {
 						const rtt = Math.max(1, Math.round(performance.now() - msg.ts));
 						setPingMs(rtt);
@@ -320,9 +358,13 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 						setHolding(Boolean(msg.holding));
 						setCanControl(Boolean(msg.canControl));
 						setOwner(msg.owner === "person" ? "person" : "none");
+						setHolderUserId(msg.holderUserId);
+						if (msg.owner !== "person" || msg.holding) setPointer(undefined);
 						if (msg.width && msg.height) {
 							setDimensions({ width: msg.width, height: msg.height });
 						}
+					} else if (msg.type === "pointer") {
+						if (shownToRef.current?.length) setPointer({ x: msg.x, y: msg.y, down: Boolean(msg.down) });
 					} else if (msg.type === "error" && msg.message) {
 						setErrorText(msg.message);
 					}
@@ -930,7 +972,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 				? holding
 					? t("cloudDesktop.status.controlling")
 					: owner === "person"
-						? t("cloudDesktop.status.otherViewer")
+						? holder ? t("cloudDesktop.status.personControls", { name: holder.name }) : t("cloudDesktop.status.otherViewer")
 						: t("cloudDesktop.status.viewOnly")
 				: status === "starting"
 					? t("cloudDesktop.status.starting")
@@ -955,6 +997,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 				<Monitor aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<span className="text-xs font-medium text-foreground">{t("cloudDesktop.title")}</span>
 				<span className="rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground" data-testid="cloud-desktop-status">
+					{holder ? <span aria-hidden="true" className="mr-1.5 inline-block size-2 rounded-full bg-(--person-color)" style={{ "--person-color": holder.color } as CSSProperties} /> : null}
 					{statusLabel}
 				</span>
 				{status === "connected" ? (
@@ -1014,6 +1057,13 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 				) : null}
 			</div>
 
+			{status === "connected" && holding ? (
+				<div className="flex shrink-0 items-start gap-1.5 border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning" data-testid="cloud-desktop-control-warning" role="status">
+					<TriangleAlert aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0" />
+					<span>{t("cloudDesktop.controlWarning")}</span>
+				</div>
+			) : null}
+
 			{status === "connected" && selecting && !pendingSelection ? (
 				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-xs text-muted-foreground" data-testid="cloud-desktop-select-hint">
 					<span>{t("cloudDesktop.annotate.hint")}</span>
@@ -1056,6 +1106,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 								ref={overlayCanvasRef}
 								width={dimensions.width}
 							/>
+							{holder && pointer ? <SharedPointer down={pointer.down} left={pointer.x / dimensions.width} person={holder} top={pointer.y / dimensions.height} /> : null}
 						</div>
 
 						<div className={cn("absolute z-10 flex items-start gap-2", hudCornerClass)} data-testid="cloud-desktop-hud">

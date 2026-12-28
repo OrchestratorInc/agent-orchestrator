@@ -136,3 +136,19 @@ it("turns hardware Return off only when the field cannot be edited", async () =>
 	await act(async () => { renderer = create(<ReviewerComposer {...props()} stopped />); });
 	expect(renderer.root.findByType(HardwareReturn).props.enabled).toBe(false);
 });
+
+it("retries clearing a delivered reply without resending or clearing newer text", async () => {
+	const p = { ...props(), attachmentKey: "reviewer.host.cleanup" };
+	vi.mocked(p.onAcknowledgeSend).mockRejectedValueOnce(new Error("Cannot clear the saved reply"));
+	const completedRetry = { id: "delivered", draftText: "Compare" };
+	await act(async () => { renderer = create(<ReviewerComposer {...p} completedRetry={completedRetry} />); });
+	const field = () => renderer.root.findByProps({ accessibilityLabel: "Reply to reviewer" }).props;
+	act(() => field().onChangeText("Compare"));
+	expect(p.onAcknowledgeSend).toHaveBeenCalledOnce();
+	await act(async () => renderer.root.findByProps({ accessibilityLabel: "Retry clearing the saved reply" }).props.onPress());
+	expect(p.onAcknowledgeSend).toHaveBeenNthCalledWith(2, "delivered");
+	await act(async () => renderer.update(<ReviewerComposer {...p} />));
+	expect(field().value).toBe("Compare");
+	expect(p.onSend).not.toHaveBeenCalled();
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Retry clearing the saved reply" })).toHaveLength(0);
+});

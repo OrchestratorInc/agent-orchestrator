@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"sort"
 	"time"
 
@@ -673,6 +674,46 @@ func (s *Store) SubagentOutcomes(ctx context.Context, id domain.SessionID) ([]do
 		out[i] = domain.SubagentOutcome{
 			TurnID: row.ID, State: row.State, ErrorMessage: row.ErrorMessage, FinalMessage: row.FinalMessage, FromUser: row.FromUser != 0,
 		}
+	}
+	return out, nil
+}
+
+const sessionsAwaitingUserSQL = `
+SELECT CAST(wanted.value AS TEXT) FROM json_each(?) AS wanted
+WHERE EXISTS (
+  SELECT 1 FROM conversation_activities a
+  WHERE a.conversation_id = (
+      SELECT c.id FROM conversations c
+      WHERE c.current_session_id = wanted.value
+      ORDER BY c.scope = 'project' DESC, c.created_at DESC, c.id DESC LIMIT 1)
+    AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
+    AND NOT EXISTS (SELECT 1 FROM conversation_turns t WHERE t.id = a.turn_id AND t.rolled_back_at IS NOT NULL))`
+
+// ListSessionsAwaitingUser returns which of the given sessions have an open
+// approval or question in the conversation they drive.
+func (s *Store) ListSessionsAwaitingUser(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error) {
+	out := make(map[domain.SessionID]bool)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, errors.Errorf("marshal session ids: %w", err)
+	}
+	rows, err := s.readDB.QueryContext(ctx, sessionsAwaitingUserSQL, string(encoded))
+	if err != nil {
+		return nil, errors.Errorf("list sessions awaiting the user: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, errors.Errorf("list sessions awaiting the user: %w", err)
+		}
+		out[domain.SessionID(id)] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, errors.Errorf("list sessions awaiting the user: %w", err)
 	}
 	return out, nil
 }

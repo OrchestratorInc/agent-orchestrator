@@ -93,6 +93,25 @@ describe("CloudUsageLimits", () => {
 		expect(screen.getByRole("progressbar", { name: /Gemini 4 Argon: 60% used/ })).toBeInTheDocument();
 	});
 
+	it("shows the limits of a Grok login made in a session, and none for a Grok key", () => {
+		const grokId = "66666666-6666-4666-8666-666666666666";
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[
+				account({ id: grokId, agent: "grok" as never, credentialType: "vm_login" as never, email: "grok@example.com", plan: "SuperGrok" }),
+				account({ id: "77777777-7777-4777-8777-777777777777", agent: "grok" as never, credentialType: "api_key", email: "key@example.com", isDefault: false }),
+			]}
+			limits={[reading({ accountId: grokId, agent: "grok" as never, windows: [
+				{ id: "grok:weekly", label: "Weekly", usedPercent: 42.5, durationMinutes: 10080, resetsAt: "2026-12-03T09:00:00Z" },
+			] })]}
+		/>);
+		expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Grok");
+		expect(screen.getByText("grok@example.com")).toBeInTheDocument();
+		expect(screen.queryByText("key@example.com")).not.toBeInTheDocument();
+		expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "43");
+		expect(screen.getByText(/^SuperGrok plan/)).toBeInTheDocument();
+	});
+
 	it("says when an account has no reading yet, and when its reading is old", () => {
 		const second = "33333333-3333-4333-8333-333333333333";
 		render(<CloudUsageLimits

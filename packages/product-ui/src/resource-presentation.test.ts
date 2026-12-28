@@ -201,6 +201,26 @@ describe("processList", () => {
 		expect(list.rows[1].bytes).toBe(83 * MB);
 		expect(list.rows[1].commands[0]).toBe("/usr/local/go/bin/go test ./...");
 	});
+
+	it("sums measured GPU use and memory into the row that carries the process", () => {
+		const list = processList([
+			{ ...proc(1, 0, 300, "/usr/bin/claude"), gpuPercent: 10, gpuMeasured: true, gpuMemoryBytes: 100 * MB },
+			{ ...proc(2, 1, 80, "sh -c run"), gpuPercent: 5, gpuMeasured: true, gpuMemoryBytes: 50 * MB },
+			{ ...proc(3, 2, 40, "/usr/bin/tool"), gpuPercent: 25, gpuMeasured: true, gpuMemoryBytes: 200 * MB },
+			proc(4, 1, 20, "/usr/bin/other"),
+		]);
+		const claude = list.rows.find((row) => row.kind === "claude");
+		expect(claude?.gpu).toBe(10);
+		expect(claude?.gpuMeasured).toBe(true);
+		expect(claude?.gpuBytes).toBe(100 * MB);
+		// The sh -c launcher folds into the tool it started, GPU included.
+		const tool = list.rows.find((row) => row.kind === "tool");
+		expect(tool?.gpu).toBe(30);
+		expect(tool?.gpuBytes).toBe(250 * MB);
+		const other = list.rows.find((row) => row.kind === "other");
+		expect(other?.gpuMeasured).toBe(false);
+		expect(other?.gpuBytes).toBe(0);
+	});
 });
 
 describe("processCategories", () => {

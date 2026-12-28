@@ -610,12 +610,12 @@ func bindConnToContext(ctx context.Context, conn net.Conn) func(error) error {
 	}
 }
 
-// HostPID returns the live provider host pid recorded for sessionID, for
-// memory accounting of runtime-less Chat sessions. A missing descriptor or an
-// exited host reports false; nothing is ever started or stopped here.
+// HostPID returns the provider host pid recorded for sessionID, for memory
+// accounting of runtime-less Chat sessions. The host may have exited: the
+// caller looks the pid up in a process table, which leaves out dead ones.
 func HostPID(dataDir, sessionID string) (int, bool) {
 	d, err := readDescriptor(dataDir, sessionID)
-	if err != nil || d.PID <= 0 || !processalive.Alive(d.PID) {
+	if err != nil || d.PID <= 0 {
 		return 0, false
 	}
 	return d.PID, true

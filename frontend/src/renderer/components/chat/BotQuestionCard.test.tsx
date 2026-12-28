@@ -178,7 +178,7 @@ describe("BotQuestionCard", () => {
 		fireEvent.click(screen.getByText("Something else"));
 		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "foo" } });
 		card.unmount();
-		const dock = rtlRender(<ElicitationDock activity={activity} onResolve={vi.fn()} />);
+		const dock = render(<ElicitationDock activity={activity} onResolve={vi.fn()} />);
 		fireEvent.click(screen.getByRole("radio", { name: /alpha/ }));
 		dock.unmount();
 		render(<BotQuestionCard activity={activity} onResolve={vi.fn()} />);
@@ -192,7 +192,7 @@ describe("BotQuestionCard", () => {
 		fireEvent.click(screen.getByText("Something else"));
 		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "foo" } });
 		card.unmount();
-		rtlRender(<ElicitationDock activity={activity} onResolve={vi.fn()} />).unmount();
+		render(<ElicitationDock activity={activity} onResolve={vi.fn()} />).unmount();
 		render(<BotQuestionCard activity={activity} onResolve={vi.fn()} />);
 		expect(screen.getByRole("textbox", { name: "Something else" })).toHaveValue("foo");
 	});
