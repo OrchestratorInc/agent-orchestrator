@@ -3934,6 +3934,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			handleOpenArtifact({ path });
 		} else if (session.cloud) {
 			if (!browserOnly) {
+				setBrowserPopOutState({ sessionId, phase: "docked" });
 				setFilesPoppedOut(false);
 				transitionInspectorView("files");
 				setInspectorOpenForSession(uiSessionId, true);
@@ -3951,6 +3952,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		openCenterFile,
 		prepareFilesInspector,
 		session,
+		sessionId,
 		setInspectorOpenForSession,
 		transitionInspectorView,
 		uiSessionId,
