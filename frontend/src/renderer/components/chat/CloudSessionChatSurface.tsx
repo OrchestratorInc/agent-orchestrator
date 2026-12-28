@@ -1614,6 +1614,9 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				// not the thread its card showed.
 				delete edited.fromAside;
 				delete edited.continuation;
+				delete edited.senderSessionId;
+				delete edited.senderProjectId;
+				delete edited.senderDisplayName;
 				if (attachments.length > 0) edited.cloudAttachments = attachments;
 				else delete edited.cloudAttachments;
 				edited.revision += 1;
@@ -2052,9 +2055,9 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			// A person's message with quotes or file captures reads as they typed it,
 			// with the captures beside it; the agent got them inlined.
 			const content = automation ? undefined : eventContent(payload);
-			const senderSessionId = automation && typeof payload.senderSessionId === "string" ? payload.senderSessionId : undefined;
-			const senderProjectId = automation && typeof payload.senderProjectId === "string" ? payload.senderProjectId : undefined;
-			const senderDisplayName = automation && typeof payload.senderDisplayName === "string" ? payload.senderDisplayName : undefined;
+			const senderSessionId = typeof payload.senderSessionId === "string" && payload.senderSessionId ? payload.senderSessionId : undefined;
+			const senderProjectId = senderSessionId && typeof payload.senderProjectId === "string" ? payload.senderProjectId : undefined;
+			const senderDisplayName = (automation || senderSessionId) && typeof payload.senderDisplayName === "string" ? payload.senderDisplayName : undefined;
 			// A pull request event (failing CI, a review, merge conflicts) draws as that event.
 			const pullRequestEvent = automation ? cloudPullRequestAutomation(payload.automation) : undefined;
 			const message: ConversationMessage = {
@@ -2077,7 +2080,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 				...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
 				...(payload.continuation === true ? { continuation: true } : {}),
 				// The control plane edits and runs again a person's own typed text.
-				...(editable && !automation && !content && fromAsideItem(payload).fromAside === undefined && payload.authorUserId === viewerUserId ? { editAvailable: true } : {}),
+				...(editable && !automation && !senderSessionId && !content && fromAsideItem(payload).fromAside === undefined && payload.authorUserId === viewerUserId ? { editAvailable: true } : {}),
 				streaming: false, delivery: unsent ? "sending" : "accepted", createdAt: event.createdAt,
 			};
 			items.push(message);
@@ -3371,7 +3374,7 @@ export function CloudSessionChatSurface({
 	// Nor does a thread "Also send to agent" sent: its text is the thread, drawn
 	// as the thread's card; to change it, comment in the thread.
 	const canEditQueuedMessage = useCallback(
-		(message: ConversationMessage) => Boolean(message.turnId && ownTurns.has(message.turnId) && !message.content?.length && !message.fromAside && !message.continuation),
+		(message: ConversationMessage) => Boolean(message.turnId && ownTurns.has(message.turnId) && !message.senderSessionId && !message.content?.length && !message.fromAside && !message.continuation),
 		[ownTurns],
 	);
 	// A queued message is taken back before the agent starts on it. Where the
