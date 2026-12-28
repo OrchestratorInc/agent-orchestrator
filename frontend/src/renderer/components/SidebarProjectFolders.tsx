@@ -280,7 +280,7 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 						aria-expanded={!folder.collapsed}
 						aria-keyshortcuts="F2"
 						aria-label={[folder.name, folder.collapsed ? String(count) : "", signal?.label].filter(Boolean).join(", ")}
-						className="relative z-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 pr-2 text-left outline-hidden group-hover/folder:pr-sidebar-project-actions-single group-has-[[data-state=open]]/folder:pr-sidebar-project-actions-single focus-visible:ring-2 focus-visible:ring-sidebar-ring [&_svg]:size-icon-sm"
+						className="relative z-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 pr-2 text-left outline-hidden group-hover/folder:pr-sidebar-project-actions-single [[data-folder-header]:has(>span>[data-state=open])>&]:pr-sidebar-project-actions-single focus-visible:ring-2 focus-visible:ring-sidebar-ring [&_svg]:size-icon-sm"
 						data-telemetry-id="sidebar.folder_toggle"
 						onClick={(event) => {
 							const onName = event.target instanceof Element && event.target.closest("[data-folder-name]") !== null;
@@ -315,7 +315,7 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 							<span className="session-title-track" ref={nameTrackRef}>{folder.name}</span>
 						</span>
 						{folder.collapsed ? (
-							<span className="ml-auto inline-flex shrink-0 items-center group-hover/folder:hidden group-has-[[data-state=open]]/folder:hidden" data-folder-summary="">
+							<span className="ml-auto inline-flex shrink-0 items-center group-hover/folder:hidden [[data-folder-header]:has(>span>[data-state=open])>button>&]:hidden" data-folder-summary="">
 								{signal ? <SessionStatusDot indicator={signal.indicator} session={signal.session} /> : null}
 								<span className="text-caption tabular-nums text-muted-foreground">{count}</span>
 							</span>
