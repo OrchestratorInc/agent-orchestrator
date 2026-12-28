@@ -94,6 +94,9 @@ func TestReplyExcerptIsTheStartOfTheReplyOnOneLine(t *testing.T) {
 	if got := replyExcerpt("Done.\n\n  Tests   pass."); got != "Done. Tests pass." {
 		t.Fatalf("replyExcerpt = %q", got)
 	}
+	if got := replyExcerpt("**Not bad at all** — dogfood `pr_watch` first.\n\n```sh\nao pr watch\n```\n- See [the docs](https://example.com)."); got != "Not bad at all — dogfood pr_watch first. ao pr watch See the docs." {
+		t.Fatalf("replyExcerpt markdown = %q", got)
+	}
 	long := strings.Repeat("é", turnFinishedReplyRunes+40)
 	got := replyExcerpt(long)
 	if !strings.HasSuffix(got, "…") || utf8.RuneCountInString(got) != turnFinishedReplyRunes+1 {

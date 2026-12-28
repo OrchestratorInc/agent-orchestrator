@@ -51,6 +51,17 @@ func NotificationLine(reply string) string {
 	return line
 }
 
+// PlainText is Markdown as plain text on one line, as a notification shows it.
+func PlainText(text string) string {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "```") {
+			lines = append(lines, plainLine(line))
+		}
+	}
+	return strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
+}
+
 func plainLine(line string) string {
 	line = markdownLink.ReplaceAllString(lineMarker.ReplaceAllString(line, ""), "$1")
 	return strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
