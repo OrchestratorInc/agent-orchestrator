@@ -23,6 +23,8 @@ export type BotSetupRecord = {
 	page?: boolean;
 	/** Just made in that pop-up: a loader covers its chat until there is something to read. */
 	starting?: boolean;
+	/** Its chat came up and said nothing, as on a host that predates the hello: the plain hello stands in. */
+	quiet?: boolean;
 };
 
 export function isLater(answer: object | undefined): answer is BotSetupLater {

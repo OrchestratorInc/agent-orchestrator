@@ -31,6 +31,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useConnectedHosts } from "./useHostConnection";
 import { requestRemoteHostCheck } from "./useRemoteHosts";
 import { applyOptimisticSessionKills, optimisticSessionKillsVersion, subscribeOptimisticSessionKills } from "./optimistic-session-kills";
+import { applyOptimisticPins, applyOptimisticWorkspacePins } from "./optimistic-session-pins";
 import { applyOptimisticProjectRemovals, isOptimisticallyRemovedProject, optimisticProjectRemovalsVersion, subscribeOptimisticProjectRemovals } from "./optimistic-project-removals";
 import { renameReadStarted, useOptimisticRenamesVersion } from "./optimistic-renames";
 import {
@@ -94,12 +95,16 @@ function toPullRequestFacts(pr: components["schemas"]["SessionPRFacts"]): PullRe
 		reviewComments: pr.reviewComments,
 		updatedAt: pr.updatedAt,
 		...(pr.stackParent ? { stackParent: pr.stackParent } : {}),
+		...(pr.title ? { title: pr.title } : {}),
+		...(pr.changedFiles ? { additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, changedFiles: pr.changedFiles } : {}),
+		...(pr.checks ? { checks: pr.checks } : {}),
 	};
 }
 
 export function toSessionArtifact(artifact: components["schemas"]["SessionArtifact"]): SessionArtifact {
 	return {
 		...(artifact.id ? { id: artifact.id } : {}),
+		...(artifact.deleteToken ? { deleteToken: artifact.deleteToken } : {}),
 		kind: artifact.kind,
 		name: artifact.name,
 		path: artifact.path,
@@ -203,6 +208,7 @@ export function toWorkspaceSession(
 		outputType: session.outputType,
 		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
 		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
+		...(session.artifactDeleteKeepsOtherFiles ? { artifactDeleteKeepsOtherFiles: true } : {}),
 	};
 }
 
@@ -340,6 +346,7 @@ export function toLocalWorkspaceSession(
 		outputType: session.outputType,
 		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
 		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
+		...(session.artifactDeleteKeepsOtherFiles ? { artifactDeleteKeepsOtherFiles: true } : {}),
 	};
 }
 
@@ -369,7 +376,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 				? (window as unknown as { __aoFakeAgent?: FakeAgentSeam }).__aoFakeAgent
 				: undefined;
 		const snapshot = applyOptimisticProjectRemovals(fake ? fake.snapshot() : previewSample === "v2" ? mockV2Workspaces : mockWorkspaces);
-		return applyOptimisticSessionTitles(applyOptimisticSessionKills(snapshot) ?? snapshot, readStartedAt);
+		return applyOptimisticWorkspacePins(applyOptimisticSessionTitles(applyOptimisticSessionKills(snapshot) ?? snapshot, readStartedAt));
 	}
 	if (!hasTrustedApiBaseUrl()) {
 		throw new DaemonNotReadyError();
@@ -415,7 +422,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 		standalone.sessions.length > 0 ? placeStandaloneWorkspaceLast([...projects, standalone]) : projects,
 	);
 	// Pending optimistic kills must survive CDC/refetch while the daemon kill is in flight.
-	return applyOptimisticSessionTitles(applyOptimisticSessionKills(workspaces) ?? workspaces, readStartedAt);
+	return applyOptimisticWorkspacePins(applyOptimisticSessionTitles(applyOptimisticSessionKills(workspaces) ?? workspaces, readStartedAt));
 }
 
 async function fetchRemoteProjects(hostId: string) {
@@ -458,7 +465,7 @@ async function fetchRemoteSessions(hostId: string) {
 			inlineUrl: undefined,
 		})),
 	}));
-	return applyOptimisticSessionViewTitles(sessions, hostId, readStartedAt);
+	return applyOptimisticPins(applyOptimisticSessionViewTitles(sessions, hostId, readStartedAt), hostId);
 }
 
 function toRemoteWorkspaces(
@@ -548,7 +555,7 @@ async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]
 	// project list is still loading must not lose to the session list read first.
 	const readStartedAt = renameReadStarted();
 	const [projects, sessions] = await Promise.all([fetchRemoteProjects(hostId), fetchRemoteSessions(hostId)]);
-	return applyOptimisticSessionTitles(toRemoteWorkspaces(hostId, projects, sessions), readStartedAt);
+	return applyOptimisticWorkspacePins(applyOptimisticSessionTitles(toRemoteWorkspaces(hostId, projects, sessions), readStartedAt));
 }
 
 queryClient.setQueryDefaults(["remote-workspaces"], {
@@ -1120,6 +1127,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 export function workspaceShareOf(items: CloudCpSharedProject[]): WorkspaceShare {
 	const source = (item: CloudCpSharedProject): WorkspaceShareSource => ({
 		byName: item.sharedByName || undefined,
+		byAvatarUrl: item.sharedByAvatarUrl || undefined,
 		viaTeamName: item.viaTeamName || undefined,
 		grantId: item.grant.id,
 		...(item.source ? { source: item.source } : {}),
@@ -1132,6 +1140,7 @@ export function workspaceShareOf(items: CloudCpSharedProject[]): WorkspaceShare 
 	const first = whole ?? items[0]!;
 	return {
 		byName: first.sharedByName || undefined,
+		byAvatarUrl: first.sharedByAvatarUrl || undefined,
 		viaTeamName: first.viaTeamName || undefined,
 		...(whole ? { wholeProject: source(whole) } : {}),
 		sessions,
@@ -1224,11 +1233,11 @@ async function withSharedArtifactFiles(
  * files, so a guest sees them as the owner does.
  */
 export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOptions = {}) {
-	const { client, ready, baseUrl, userId } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	return useQuery({
-		queryKey: [...sharedCloudWorkspacesQueryKey, baseUrl],
-		enabled: options.enabled !== false && ready,
+		queryKey: [...sharedCloudWorkspacesQueryKey, baseUrl, userId],
+		enabled: options.enabled !== false && ready && Boolean(userId),
 		subscribed: options.subscribed,
 		retry: 1,
 		refetchInterval: 15_000,
@@ -1480,12 +1489,15 @@ export function useCloudSessionQuery(
 	// rather than the list's row (a session opened before the list has it):
 	// otherwise its lifecycle stays where it was when the view opened.
 	poll = false,
+	linked = false,
 ) {
-	const { client, ready, baseUrl } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: linked });
 	const queryClient = useQueryClient();
 	const projects = useCloudProjectsQuery({ enabled });
 	const lookup = useQuery({
-		queryKey: ["cloud-session", baseUrl, orgId ?? "", sessionId],
+		// Creates and mention prefetches can seed the ordinary key. Linked
+		// sessions require a read under the account that followed the link.
+		queryKey: ["cloud-session", baseUrl, orgId ?? "", sessionId, ...(linked ? [userId] : [])],
 		enabled: enabled && ready && orgId !== undefined && sessionId !== "",
 		// A session the control plane does not have (deleted) is not asked for
 		// again.

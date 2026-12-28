@@ -26,6 +26,10 @@ type NudgeLog struct {
 	// Inherited names, per CI key, the check a PR failed only because its base
 	// branch fails it too, so its agent is told once when the base passes.
 	Inherited map[string]string `json:"inherited,omitempty"`
+	// Unverified maps a CI key to the signature whose steer had an uncertain outcome.
+	Unverified map[string]string `json:"unverified,omitempty"`
+	// CIResend says the PR's CI failure is owed to the agent again.
+	CIResend bool `json:"ciResend,omitempty"`
 }
 
 // FollowUp is how often an item was raised again on Head, and when last.

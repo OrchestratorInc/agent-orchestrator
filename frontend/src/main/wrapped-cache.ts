@@ -6,10 +6,18 @@ import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import type { WrappedStats } from "../shared/wrapped";
 import type { WrappedSnapshot, WrappedTally } from "./wrapped-stats";
 
-type Saved = { version: 2; db: string; year: number; at: number; stats: WrappedStats | null; tally: WrappedTally | null };
+type Saved = { version: 3; tallyVersion: 1; db: string; year: number; at: number; stats: WrappedStats | null; tally: WrappedTally | null };
 
 export function wrappedDatabasePath(env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): string {
 	return env.AO_WRAPPED_DB?.trim() || path.join(home, ".ao", "data", "ao.db");
+}
+
+function isTally(value: unknown, year: number): value is WrappedTally {
+	const tally = value as Partial<WrappedTally> | null;
+	return typeof tally === "object" && tally !== null && tally.year === year && typeof tally.zone === "string"
+		&& Number.isFinite(tally.upTo) && typeof tally.upToId === "string" && Array.isArray(tally.conversations)
+		&& tally.conversations.every((entry) => Array.isArray(entry) && typeof entry[0] === "string" && Number.isFinite(entry[1]) && Array.isArray(entry[2])
+			&& entry[2].every((turn) => Array.isArray(turn) && (turn[0] === null || typeof turn[0] === "string") && Number.isFinite(turn[1])));
 }
 
 export type WrappedStatsCache = {
@@ -29,13 +37,18 @@ export function createWrappedStatsCache(options: {
 	const freshForMs = options.freshForMs ?? 60_000;
 	const now = options.now ?? Date.now;
 	let saved: Saved | null = null;
+	let carried: WrappedTally | null = null;
 	let loading: Promise<void> | null = null;
 	let running: Promise<Saved> | null = null;
 
 	const load = () => loading ??= readFile(file, "utf8").then((text) => {
 		const parsed = JSON.parse(text) as Partial<Saved> | null;
+		if (saved || parsed?.db !== db || parsed.year !== year) return;
 		const record = (value: unknown) => value === null || (typeof value === "object" && !Array.isArray(value));
-		if (!saved && parsed?.version === 2 && parsed.db === db && parsed.year === year && Number.isFinite(parsed.at) && record(parsed.stats) && record(parsed.tally)) saved = parsed as Saved;
+		const tallyKept = (parsed.tallyVersion ?? 1) === 1;
+		if (parsed.version === 3 && tallyKept && Number.isFinite(parsed.at) && record(parsed.stats) && (parsed.tally === null || isTally(parsed.tally, year))) saved = parsed as Saved;
+		// Stats saved in an older shape are read again, but their command tally, the slow part, still holds.
+		else if (tallyKept && isTally(parsed.tally, year)) carried = parsed.tally;
 	}).catch(() => undefined);
 
 	const read = (tally: WrappedTally | null) => new Promise<WrappedSnapshot>((resolve, reject) => {
@@ -59,8 +72,8 @@ export function createWrappedStatsCache(options: {
 	const refresh = () => running ??= (async () => {
 		await load();
 		const startedAt = now();
-		const snapshot = await read(saved?.tally ?? null);
-		const next: Saved = { version: 2, db, year, at: startedAt, ...snapshot };
+		const snapshot = await read(saved?.tally ?? carried);
+		const next: Saved = { version: 3, tallyVersion: 1, db, year, at: startedAt, ...snapshot };
 		saved = next;
 		await persist(next).catch((error: unknown) => console.warn("[wrapped] could not save stats", error));
 		return next;
