@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-type claimedFile struct {
+type cleanupFile struct {
 	file *os.File
 }
 
@@ -20,16 +20,17 @@ type fileDispositionInfo struct {
 	DeleteFile uint8
 }
 
-func openClaimedFile(claimDir, name string) (*claimedFile, error) {
-	path := filepath.Join(claimDir, name)
-	pathPtr, err := windows.UTF16PtrFromString(path)
+func openCleanupFile(artifactPath string) (*cleanupFile, error) {
+	pathPtr, err := windows.UTF16PtrFromString(artifactPath)
 	if err != nil {
 		return nil, err
 	}
+	// Omit FILE_SHARE_WRITE and FILE_SHARE_DELETE so neither appends nor
+	// pathname replacements can happen between verification and deletion.
 	handle, err := windows.CreateFile(
 		pathPtr,
 		windows.GENERIC_READ|windows.DELETE,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
+		windows.FILE_SHARE_READ,
 		nil,
 		windows.OPEN_EXISTING,
 		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT,
@@ -47,10 +48,10 @@ func openClaimedFile(claimDir, name string) (*claimedFile, error) {
 		_ = windows.CloseHandle(handle)
 		return nil, os.ErrInvalid
 	}
-	return &claimedFile{file: os.NewFile(uintptr(handle), path)}, nil
+	return &cleanupFile{file: os.NewFile(uintptr(handle), artifactPath)}, nil
 }
 
-func (c *claimedFile) removeVerified() error {
+func (c *cleanupFile) removeVerified(_ int64, _ transcriptSnapshot) error {
 	raw, err := c.file.SyscallConn()
 	if err != nil {
 		return err
@@ -70,7 +71,7 @@ func (c *claimedFile) removeVerified() error {
 	return mapCleanupPathError(setErr)
 }
 
-func (c *claimedFile) close() {
+func (c *cleanupFile) close() {
 	_ = c.file.Close()
 }
 
@@ -108,22 +109,6 @@ func removeEmptyDirOnly(parentDir, name string) error {
 		(*byte)(unsafe.Pointer(&disposition)),
 		uint32(unsafe.Sizeof(disposition)),
 	))
-}
-
-func restoreClaimedEntry(claimDir, claimPath, artifactPath string) bool {
-	srcPtr, err := windows.UTF16PtrFromString(claimPath)
-	if err != nil {
-		return false
-	}
-	dstPtr, err := windows.UTF16PtrFromString(artifactPath)
-	if err != nil {
-		return false
-	}
-	if err := windows.MoveFileEx(srcPtr, dstPtr, 0); err != nil {
-		return false
-	}
-	_ = removeEmptyDirOnly(filepath.Dir(claimDir), filepath.Base(claimDir))
-	return true
 }
 
 func mapCleanupPathError(err error) error {

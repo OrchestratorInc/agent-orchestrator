@@ -771,17 +771,23 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		}
 	})
 
-	t.Run("atomic claim preserves external replacement before rename and never overwrites occupied path", func(t *testing.T) {
+	t.Run("external replacement before delete is preserved in place", func(t *testing.T) {
 		ctx, store, session, claudeRoot, collector := newSetup(t)
-		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-claim-race", 16)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-swap-before-delete", 16)
 		replacementContent := `{"type":"assistant","uuid":"ext1","message":{"id":"msg-ext","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":42,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}` + "\n"
 		movedOrig := filepath.Join(t.TempDir(), "orig.jsonl")
 
 		current := time.Unix(1700000000, 0).UTC()
 		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
-		ingestor.beforeCleanupRename = func() {
-			mustNoError(t, os.Rename(path, movedOrig))
-			mustNoError(t, os.WriteFile(path, []byte(replacementContent), 0o600))
+		origOpen := ingestor.openCleanup
+		swapped := false
+		ingestor.openCleanup = func(p string) (*cleanupFile, error) {
+			if !swapped {
+				swapped = true
+				mustNoError(t, os.Rename(path, movedOrig))
+				mustNoError(t, os.WriteFile(path, []byte(replacementContent), 0o600))
+			}
+			return origOpen(p)
 		}
 		first, err := ingestor.Ingest(ctx, source.ID)
 		mustNoError(t, err)
@@ -789,7 +795,7 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		second, err := ingestor.Ingest(ctx, source.ID)
 		mustNoError(t, err)
 		if !second.More {
-			t.Fatalf("expected More=true after external replacement swapped file size before rename: %+v", second)
+			t.Fatalf("expected More=true after external replacement swapped file size before delete: %+v", second)
 		}
 		got, err := os.ReadFile(path)
 		mustNoError(t, err)
@@ -799,10 +805,10 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		entries, err := os.ReadDir(filepath.Dir(path))
 		mustNoError(t, err)
 		if len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
-			t.Fatalf("unexpected temp claim files left in project dir: %+v", entries)
+			t.Fatalf("unexpected temp files left in project dir: %+v", entries)
 		}
 
-		ingestor.beforeCleanupRename = nil
+		ingestor.openCleanup = origOpen
 		replaced, err := ingestor.Ingest(ctx, source.ID)
 		mustNoError(t, err)
 		if replaced.ReplacementSourceID == 0 {
@@ -817,22 +823,6 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		mustNoError(t, err)
 		if len(sourcesAfter) != 2 {
 			t.Fatalf("expected 2 source generations, got %d", len(sourcesAfter))
-		}
-
-		claimDir := t.TempDir()
-		claimFile := filepath.Join(claimDir, cleanupClaimFileName)
-		occupiedPath := filepath.Join(t.TempDir(), "occupied.jsonl")
-		mustNoError(t, os.WriteFile(claimFile, []byte("original-claim"), 0o600))
-		mustNoError(t, os.WriteFile(occupiedPath, []byte("new-occupant"), 0o600))
-		if restoreClaimedFile(claimDir, claimFile, occupiedPath) {
-			t.Fatal("restoreClaimedFile unexpectedly overwrote an occupied path")
-		}
-		occupiedBytes, err := os.ReadFile(occupiedPath)
-		mustNoError(t, err)
-		claimBytes, err := os.ReadFile(claimFile)
-		mustNoError(t, err)
-		if string(occupiedBytes) != "new-occupant" || string(claimBytes) != "original-claim" {
-			t.Fatalf("restoreClaimedFile corrupted files: occupied=%q claim=%q", string(occupiedBytes), string(claimBytes))
 		}
 	})
 
@@ -975,11 +965,11 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		failClaimOpen := true
 		current := time.Unix(1700000000, 0).UTC()
 		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
-		ingestor.openClaim = func(dir, name string) (*claimedFile, error) {
+		ingestor.openCleanup = func(p string) (*cleanupFile, error) {
 			if failClaimOpen {
-				return nil, errors.New("transient claim open error")
+				return nil, errors.New("transient cleanup open error")
 			}
-			return openClaimedFile(dir, name)
+			return openCleanupFile(p)
 		}
 		var res IngestResult
 		for range 3 {
@@ -1040,9 +1030,9 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		}
 	})
 
-	t.Run("restart recovery finishes deterministic claim and preserves complete state on lookup error", func(t *testing.T) {
+	t.Run("lookup error preserves completed source state and resumes cleanup", func(t *testing.T) {
 		ctx, store, session, claudeRoot, collector := newSetup(t)
-		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-claim-recover", 21)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-lookup-recover", 21)
 		now := time.Unix(1700000000, 0).UTC()
 		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }, ClaudeProjects: claudeRoot})
 		first, err := ingestor.Ingest(ctx, source.ID)
@@ -1074,81 +1064,36 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 			t.Fatalf("lookup error corrupted completed source state: %+v", afterErr[0])
 		}
 
-		claimDir, claimPath := cleanupClaimLocation(path, source.ID)
-		mustNoError(t, os.Mkdir(claimDir, 0o700))
-		mustNoError(t, os.Rename(path, claimPath))
 		_, err = ingestor.Ingest(ctx, source.ID)
 		mustNoError(t, err)
-		if _, err := os.Stat(claimPath); !os.IsNotExist(err) {
-			t.Fatalf("restart recovery left claimed transcript behind: %v", err)
-		}
-		if _, err := os.Stat(claimDir); !os.IsNotExist(err) {
-			t.Fatalf("restart recovery left claim dir behind: %v", err)
-		}
-		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
-			t.Fatalf("restart recovery left empty project dir behind: %v", err)
-		}
-		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
-		mustNoError(t, err)
-		if !found || disp.CleanupState != domain.UsageDisposableDeleted {
-			t.Fatalf("disposable state after claim recovery = found:%v %+v, want deleted", found, disp)
-		}
-	})
-
-	t.Run("interrupted restoration removes both hard links before marking deleted", func(t *testing.T) {
-		ctx, store, session, claudeRoot, collector := newSetup(t)
-		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-hardlink-recover", 18)
-		now := time.Unix(1700000000, 0).UTC()
-		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }, ClaudeProjects: claudeRoot})
-		first, err := ingestor.Ingest(ctx, source.ID)
-		mustNoError(t, err)
-		updated, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
-		mustNoError(t, err)
-		mustNoError(t, store.ApplyUsageChunk(ctx, source.ID, updated[0].ByteOffset, updated[0].UpdatedAt, domain.SourceCursorState{
-			ByteOffset:      updated[0].ByteOffset,
-			State:           domain.UsageSourceComplete,
-			ParserStateJSON: updated[0].ParserStateJSON,
-			UpdatedAt:       now,
-		}, nil))
-		completed, err := store.CompleteUsageBindingIfSettled(ctx, binding.ID, now)
-		mustNoError(t, err)
-		if !completed {
-			t.Fatal("expected binding to complete")
-		}
-		claimDir, claimPath := cleanupClaimLocation(path, source.ID)
-		mustNoError(t, os.Mkdir(claimDir, 0o700))
-		mustNoError(t, os.Link(path, claimPath))
-		now = *first.RetryAt
-		_, err = ingestor.Ingest(ctx, source.ID)
-		mustNoError(t, err)
-		if _, err := os.Stat(claimPath); !os.IsNotExist(err) {
-			t.Fatalf("claimed hard link remained: %v", err)
-		}
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatalf("restored hard link remained at ArtifactPath: %v", err)
-		}
-		if _, err := os.Stat(claimDir); !os.IsNotExist(err) {
-			t.Fatalf("claim dir remained: %v", err)
+			t.Fatalf("cleanup retry after lookup error left transcript behind: %v", err)
 		}
 		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
-			t.Fatalf("empty project dir remained: %v", err)
+			t.Fatalf("cleanup retry after lookup error left empty project dir behind: %v", err)
 		}
 		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
 		mustNoError(t, err)
 		if !found || disp.CleanupState != domain.UsageDisposableDeleted {
-			t.Fatalf("disposable state after hard-link recovery = found:%v %+v, want deleted", found, disp)
+			t.Fatalf("disposable state after lookup recovery = found:%v %+v, want deleted", found, disp)
 		}
 	})
 
-	t.Run("unexpected directory moved during claim is restored when original path is free", func(t *testing.T) {
+	t.Run("unexpected directory at transcript path is retained in place", func(t *testing.T) {
 		ctx, store, session, claudeRoot, collector := newSetup(t)
 		path, _, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-dir-swap", 18)
 		current := time.Unix(1700000000, 0).UTC()
 		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
 		movedOrig := filepath.Join(t.TempDir(), "orig.jsonl")
-		ingestor.beforeCleanupRename = func() {
-			mustNoError(t, os.Rename(path, movedOrig))
-			mustNoError(t, os.Mkdir(path, 0o700))
+		origOpen := ingestor.openCleanup
+		swapped := false
+		ingestor.openCleanup = func(p string) (*cleanupFile, error) {
+			if !swapped {
+				swapped = true
+				mustNoError(t, os.Rename(path, movedOrig))
+				mustNoError(t, os.Mkdir(path, 0o700))
+			}
+			return origOpen(p)
 		}
 		first, err := ingestor.Ingest(ctx, source.ID)
 		mustNoError(t, err)
@@ -1157,16 +1102,56 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		mustNoError(t, err)
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsDir() {
-			t.Fatalf("unexpected directory was not restored to original path: info=%v err=%v", info, err)
+			t.Fatalf("unexpected directory was modified or moved: info=%v err=%v", info, err)
 		}
-		claimDir, _ := cleanupClaimLocation(path, source.ID)
-		if _, err := os.Stat(claimDir); !os.IsNotExist(err) {
-			t.Fatalf("claim dir remained after restoring directory: %v", err)
+		entries, err := os.ReadDir(filepath.Dir(path))
+		mustNoError(t, err)
+		if len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
+			t.Fatalf("unexpected temp entries left in project dir: %+v", entries)
 		}
 		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
 		mustNoError(t, err)
 		if !found || disp.CleanupState != domain.UsageDisposableRetained {
 			t.Fatalf("disposable state after directory swap = found:%v %+v, want retained", found, disp)
+		}
+	})
+
+	t.Run("active writer or append before delete preserves transcript", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, _, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-write-race", 18)
+		extra := `{"type":"assistant","sessionId":"title-write-race","uuid":"u2","message":{"id":"msg-w2","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}` + "\n"
+		current := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
+		appendBlocked := false
+		ingestor.beforeCleanupDelete = func() {
+			f, openErr := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+			if openErr != nil {
+				// On Windows, openCleanupFile omits FILE_SHARE_WRITE so writers are blocked outright.
+				appendBlocked = true
+				return
+			}
+			_, writeErr := f.WriteString(extra)
+			mustNoError(t, writeErr)
+			mustNoError(t, f.Close())
+		}
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		current = *first.RetryAt
+		second, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if appendBlocked {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("locked delete did not remove verified transcript: %v", err)
+			}
+			return
+		}
+		if !second.More {
+			t.Fatalf("expected More=true when bytes were appended before delete: %+v", second)
+		}
+		data, err := os.ReadFile(path)
+		mustNoError(t, err)
+		if !strings.Contains(string(data), "msg-w2") {
+			t.Fatalf("appended record lost before ingestion: %s", string(data))
 		}
 	})
 }

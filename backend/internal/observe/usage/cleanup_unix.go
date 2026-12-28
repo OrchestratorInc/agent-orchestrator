@@ -11,25 +11,27 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-type claimedFile struct {
+type cleanupFile struct {
 	file *os.File
 	root *os.Root
 	name string
 }
 
-func openClaimedFile(claimDir, name string) (*claimedFile, error) {
-	dirInfo, err := os.Lstat(claimDir)
+func openCleanupFile(artifactPath string) (*cleanupFile, error) {
+	dir := filepath.Dir(artifactPath)
+	name := filepath.Base(artifactPath)
+	dirInfo, err := os.Lstat(dir)
 	if err != nil {
 		return nil, err
 	}
 	if !dirInfo.Mode().IsDir() {
 		return nil, os.ErrInvalid
 	}
-	root, err := os.OpenRoot(claimDir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
-	file, err := root.OpenFile(name, os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	file, err := root.OpenFile(name, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		_ = root.Close()
 		return nil, err
@@ -43,10 +45,17 @@ func openClaimedFile(claimDir, name string) (*claimedFile, error) {
 		}
 		return nil, os.ErrInvalid
 	}
-	return &claimedFile{file: file, root: root, name: name}, nil
+	return &cleanupFile{file: file, root: root, name: name}, nil
 }
 
-func (c *claimedFile) removeVerified() error {
+func (c *cleanupFile) removeVerified(committedOffset int64, committed transcriptSnapshot) error {
+	unchanged, err := transcriptSnapshotUnchanged(c.file, committedOffset, committed)
+	if err != nil {
+		return err
+	}
+	if !unchanged {
+		return errCleanupSnapshotChanged
+	}
 	fileInfo, err := c.file.Stat()
 	if err != nil {
 		return err
@@ -55,13 +64,14 @@ func (c *claimedFile) removeVerified() error {
 	if err != nil {
 		return err
 	}
-	if !pathInfo.Mode().IsRegular() || !os.SameFile(fileInfo, pathInfo) {
-		return os.ErrInvalid
+	if !pathInfo.Mode().IsRegular() || !os.SameFile(fileInfo, pathInfo) ||
+		pathInfo.Size() != committed.size || !pathInfo.ModTime().Equal(committed.modTime) {
+		return errCleanupSnapshotChanged
 	}
 	return c.root.Remove(c.name)
 }
 
-func (c *claimedFile) close() {
+func (c *cleanupFile) close() {
 	_ = c.file.Close()
 	_ = c.root.Close()
 }
@@ -92,27 +102,4 @@ func removeEmptyDirOnly(parentDir, name string) error {
 	default:
 		return unlinkErr
 	}
-}
-
-func restoreClaimedEntry(claimDir, claimPath, artifactPath string) bool {
-	info, err := os.Lstat(claimPath)
-	if err != nil {
-		return false
-	}
-	if info.Mode().IsRegular() {
-		if err := os.Link(claimPath, artifactPath); err != nil {
-			return false
-		}
-		_ = os.Remove(claimPath)
-		_ = removeEmptyDirOnly(filepath.Dir(claimDir), filepath.Base(claimDir))
-		return true
-	}
-	if _, err := os.Lstat(artifactPath); !errors.Is(err, os.ErrNotExist) {
-		return false
-	}
-	if err := os.Rename(claimPath, artifactPath); err != nil {
-		return false
-	}
-	_ = removeEmptyDirOnly(filepath.Dir(claimDir), filepath.Base(claimDir))
-	return true
 }
