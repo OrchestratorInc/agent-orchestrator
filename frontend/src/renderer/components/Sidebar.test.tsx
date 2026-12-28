@@ -43,8 +43,10 @@ import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { useRemoteWorkspaces } from "../hooks/useWorkspaceQuery";
 import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "../hooks/optimistic-session-kills";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
+import * as hostClients from "../lib/host-clients";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { useLeaveShareSupportStore } from "../lib/leave-share";
 
@@ -762,6 +764,42 @@ describe("Sidebar", () => {
 			to: "/host/$hostId/project/$projectId/session/$sessionId",
 			params: { hostId: "box-a", projectId: "proj-1", sessionId: "proj-1-1" },
 		});
+	});
+
+	it("combines a repository's projects into one row that keeps same-id sessions on their own computer", async () => {
+		mockParams.projectId = "proj-1";
+		mockParams.sessionId = "proj-1-1";
+		useSidebarViewStore.setState({ combineProjects: true });
+		const remotePost = vi.fn().mockResolvedValue({ data: {} });
+		const remoteClient = vi.spyOn(hostClients, "clientForHost").mockReturnValue({ GET: vi.fn().mockResolvedValue({}), POST: remotePost } as never);
+		try {
+			const repoKey = "github.com/acme/web-app";
+			renderSidebar({
+				workspaces: [{ ...workspace, repoKey, sessions: [{ ...session, title: "Task here" }] }],
+				remoteHosts: [{ hostId: "box-a", label: "Host A", url: "http://box-a:3001", status: "connected" }],
+				remoteWorkspaces: [{ ...workspace, hostId: "box-a", repoKey, sessions: [{ ...session, hostId: "box-a", title: "Task on A" }] }],
+			});
+
+			const projects = screen.getByTestId("sidebar-projects-scroller");
+			expect(within(projects).getAllByLabelText(/^Toggle .* sessions$/)).toHaveLength(1);
+			expect([...projects.querySelectorAll("[data-project-machine]")].map((line) => line.getAttribute("data-project-machine"))).toEqual(["local", "box-a"]);
+			const here = within(projects).getByRole("button", { name: "Open Task here" });
+			const there = within(projects).getByRole("button", { name: "Open Task on A · Host A" });
+			expect(here).toHaveAttribute("aria-current", "page");
+			expect(there).not.toHaveAttribute("aria-current");
+			fireEvent.click(there);
+			expect(navigateMock).toHaveBeenCalledWith({
+				to: "/host/$hostId/project/$projectId/session/$sessionId",
+				params: { hostId: "box-a", projectId: "proj-1", sessionId: "proj-1-1" },
+			});
+			await confirmArchiveFromRow(there.closest<HTMLElement>("[data-session-row]")!);
+			await waitFor(() => expect(remotePost).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/kill", expect.objectContaining({ params: { path: { sessionId: "proj-1-1" } } })));
+			expect(remoteClient).toHaveBeenCalledWith("box-a");
+			expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/kill", expect.anything());
+		} finally {
+			remoteClient.mockRestore();
+			useSidebarViewStore.setState({ combineProjects: false });
+		}
 	});
 
 	it("offers Move to cloud for a running worker on a remote host", async () => {

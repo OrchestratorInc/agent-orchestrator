@@ -283,10 +283,17 @@ export function buildSidebarSessionOrder({
 	for (const session of listedSessions(scratchpad, sessionOrders)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
 	const projects = workspaces.filter((workspace) => !scratchpads.includes(workspace));
 	const orderedProjects = orderedSidebarProjects(projects, projectOrder, pinnedProjectIds);
-	for (const workspace of orderedProjects) {
-		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
-	}
-	for (const workspace of remoteWorkspaces) {
+	const everyProject = [...orderedProjects, ...remoteWorkspaces];
+	const byRowKey = new Map(everyProject.flatMap((workspace) => workspace.sessions.map((session) => [sessionUiKey(session.id, workspace.hostId), { session, workspace }] as const)));
+	for (const workspace of everyProject) {
+		// A combined row publishes one order over several computers' sessions.
+		const order = sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [];
+		if (order.some((key) => byRowKey.get(key)?.workspace.hostId)) {
+			for (const key of order) {
+				const row = byRowKey.get(key);
+				if (row) add(row.session, row.workspace);
+			}
+		}
 		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
 	}
 	const flatOrder = (includeCollapsed && sessionOrders?.[FLAT_ATTENTION_ORDER_KEY]) || sessionOrders?.[FLAT_SESSION_ORDER_KEY];

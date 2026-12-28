@@ -34,6 +34,7 @@ const PINNED_OPEN_KEY = "ao.sidebar.pinned-open";
 const COLLAPSED_PLACES_KEY = "ao.sidebar.collapsed-places";
 const LEGACY_COLLAPSED_HOSTS_KEY = "ao.sidebar.collapsed-hosts";
 const PLACE_ORDER_KEY = "ao.sidebar.place-order";
+const COMBINE_PROJECTS_KEY = "ao.sidebar.combine-projects";
 
 /** The `sessionOrders` group of the Standalone sessions list. */
 export const STANDALONE_SESSIONS_GROUP = "@sidebar/standalone";
@@ -137,6 +138,8 @@ export function orchestratorActivityTime(project: WorkspaceSummary, optimisticAt
 export type FolderDraft = { scopeKey: string; sessionKeys: readonly string[] };
 
 type SidebarViewState = {
+	combineProjects: boolean;
+	setCombineProjects: (combine: boolean) => void;
 	/** Ids of the closed session folders. The daemon keeps the folders themselves. */
 	collapsedFolders: ReadonlySet<string>;
 	setFolderCollapsed: (folderId: string, collapsed: boolean) => void;
@@ -261,6 +264,11 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		const next = collapsed ? [...current, sharerKey] : current.filter((key) => key !== sharerKey);
 		write(COLLAPSED_SHARERS_KEY, next);
 		set({ collapsedSharers: next });
+	},
+	combineProjects: read(COMBINE_PROJECTS_KEY) === true,
+	setCombineProjects: (combineProjects) => {
+		write(COMBINE_PROJECTS_KEY, combineProjects);
+		set({ combineProjects });
 	},
 	collapsedPlaces: readCollapsedPlaces(),
 	placeOrder: readStringSet(PLACE_ORDER_KEY),
