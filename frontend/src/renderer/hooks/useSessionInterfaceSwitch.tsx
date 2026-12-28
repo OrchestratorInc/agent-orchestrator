@@ -337,10 +337,13 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		(interfaceSwitch.transition?.targetMode === "chat" &&
 			(activeTransition || settling))
 	));
-	// A second client can switch after a failure, before status refreshes.
-	// Cloud never switches optimistically, so follow the workspace for both
-	// the visible interface and the next action once the handoff has ended.
-	const oppositeMode = session?.mode === "chat" ? "tui" : "chat";
+	// A rollback supersedes an older workspace row, but a later switch on
+	// another client can supersede the failure. Both timestamps come from Cloud.
+	const failed = interfaceSwitch.transition?.phase === "failed" ? interfaceSwitch.transition : undefined;
+	const awaitingRollback = Boolean(isCloud && failed && session && session.mode !== failed.sourceMode &&
+		Date.parse(session.updatedAt) < Date.parse(failed.completedAt || failed.updatedAt));
+	const renderedMode = optimisticTarget ?? (failed && (!isCloud || awaitingRollback) ? failed.sourceMode : session?.mode);
+	const oppositeMode = (awaitingRollback ? renderedMode : session?.mode) === "chat" ? "tui" : "chat";
 	const target = activeTransition || awaitingCloudMode
 		? interfaceSwitch.transition?.targetMode ?? oppositeMode
 		: isCloud && session?.mode ? oppositeMode : interfaceSwitch.status?.targetMode ?? oppositeMode;
@@ -348,7 +351,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		(interfaceSwitch.starting && target === "tui") ||
 		(interfaceSwitch.transition?.targetMode === "tui" && (activeTransition || settling))
 	));
-	const cloudSwitchBlocked = isCloud && (activeTransition || awaitingCloudMode || interfaceSwitch.transition?.phase === "recovery_required");
+	const cloudSwitchBlocked = isCloud && (activeTransition || awaitingCloudMode || awaitingRollback || interfaceSwitch.transition?.phase === "recovery_required");
 	const dialogOpen = Boolean(!cloudSwitchBlocked && dialogScope && session && dialogScope.owner === owner && dialogScope.targetMode === target);
 	// A policy choice or draft confirmation can outlive the status it opened on.
 	const cloudSwitchBlockedRef = useRef(cloudSwitchBlocked);
@@ -631,7 +634,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			onDismiss={interfaceSwitch.resetStartError}
 		/> : undefined,
 		optimisticTarget,
-		renderedMode: optimisticTarget ?? (!isCloud && interfaceSwitch.transition?.phase === "failed" ? interfaceSwitch.transition.sourceMode : session?.mode),
+		renderedMode,
 		target,
 		unsupported,
 	};

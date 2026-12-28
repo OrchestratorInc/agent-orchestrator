@@ -155,12 +155,16 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 			},
 		};
 		const { result, rerender } = renderHook(
-			(mode: "chat" | "tui") => useSessionInterfaceSwitch(cloudSession.id, { ...cloudSession, mode }, cloudSession.cloud),
-			{ initialProps: sourceMode },
+			(updatedAt: string) => useSessionInterfaceSwitch(cloudSession.id, { ...cloudSession, mode: targetMode, updatedAt }, cloudSession.cloud),
+			{ initialProps: "2026-09-30T23:59:59Z" },
 		);
+		// The initial row predates the failed switch and its rollback.
 		expect(result.current.renderedMode).toBe(sourceMode);
+		expect(result.current.target).toBe(targetMode);
+		expect(result.current.switchAction?.disabled).toBe(true);
 		// Another client switched successfully before the next status read.
-		rerender(targetMode);
+		rerender("2026-10-01T00:00:02Z");
+		expect(result.current.switchAction?.disabled).toBe(false);
 		expect(result.current.renderedMode).toBe(targetMode);
 		expect(result.current.target).toBe(sourceMode);
 	});

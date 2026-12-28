@@ -1369,6 +1369,7 @@ describe("interface transition polling through react-query", () => {
 		read.mockResolvedValue({ supported: true, targetMode: "chat" });
 		await elapse(5_000);
 		expect(result.current.transition?.phase).toBe("completed");
+		const completed = result.current.transition!;
 		invalidate.mockClear();
 		await elapse(5_000);
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-session", "", "org", "s"] }, { cancelRefetch: false });
@@ -1377,6 +1378,8 @@ describe("interface transition polling through react-query", () => {
 		read.mockResolvedValue({ supported: true, targetMode: "tui" });
 		await elapse(5_000);
 		expect(result.current.transition).toBeUndefined();
+		const key = sessionInterfaceTransitionQueryKey("s", { orgId: "org" }, cloudCpMock);
+		expect(acceptSessionTransition(queryClient, key, { ...completed, phase: "requested" })).toBe("preserve");
 		await elapse(30_000);
 		expect(read).toHaveBeenCalledTimes(4);
 	});

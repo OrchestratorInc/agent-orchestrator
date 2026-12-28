@@ -611,15 +611,17 @@ export function useSessionInterfaceTransition(
 			if (refreshAttempt.current === attempt) setSettledKey(transitionKey);
 		});
 	}, [isCloud, movesAccount, queryClient, sessionId, hostId, transitionActive, transitionKey]);
-	// Cloud omits completed switches. Once the workspace shows the destination,
-	// retire our inferred completion so a later switch elsewhere cannot replay it.
+	// The workspace might miss the destination entirely. Block a delayed
+	// start response as soon as the switch ends, even before the row catches up.
 	useEffect(() => {
-		if (!isCloud || settling || transition?.phase !== "completed" || transition.targetMode !== workspaceMode) return;
+		if (!isCloud || !transition || !["completed", "failed", "cancelled"].includes(transition.phase)) return;
 		const cached = queryClient.getQueryCache().find<SessionInterfaceTransitionStatus>({ queryKey: statusKey, exact: true });
 		if (cached?.state.data?.transition !== transition) return;
 		const retired = retiredTransitions.get(cached) ?? new Set<string>();
 		retired.add(transition.id);
 		retiredTransitions.set(cached, retired);
+		// Keep an inferred completion visible until the workspace shows it.
+		if (settling || transition.phase !== "completed" || transition.targetMode !== workspaceMode) return;
 		queryClient.setQueryData<SessionInterfaceTransitionStatus>(statusKey, { ...cached.state.data, transition: undefined });
 	}, [isCloud, queryClient, settling, statusKey, transition, workspaceMode]);
 	// A local start refusal records a durable-free error. If any client then opens
