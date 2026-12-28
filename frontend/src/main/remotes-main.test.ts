@@ -770,11 +770,106 @@ describe("registerRemotesIpc", () => {
 			if (change === "removed") await ipc.invoke("remotes:remove", url);
 			else await ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT);
 			issue();
-			expect(await linked).toMatch(change === "removed" ? /removed before it was linked/ : /^linked$/);
+			expect(await linked).toMatch(change === "removed" ? /removed before this was saved/ : /^linked$/);
 			expect(puts).toHaveLength(change === "removed" ? 0 : 1);
 		} finally {
 			server.close();
 		}
+	});
+
+	it("asks a host for no account token once it was removed", async () => {
+		const requests: string[] = [];
+		const server = createServer((req, res) => { requests.push(req.url ?? ""); res.end("{}"); });
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		try {
+			const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+			const file = await tempFile();
+			await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_workbox", label: "workbox", url, password: "old", accountUserId: TEST_ACCOUNT }] }));
+			let answer = (_hostId: string) => {};
+			const identity = vi.fn(() => new Promise<string>((resolve) => { answer = resolve; }));
+			const ipc = fakeIpc();
+			registerRemotes(ipc.ipcMain, {
+				file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn, identity,
+				cloudRequest: async () => ({ status: 200, body: '{"hosts":[]}' }),
+			});
+			const linked = ipc.invoke("remotes:linkAccountHost", url).then(() => "linked", (error: Error) => error.message);
+			await vi.waitFor(() => expect(identity).toHaveBeenCalledOnce());
+			await ipc.invoke("remotes:remove", url);
+			answer("h_workbox");
+			expect(await linked).toMatch(/removed before this was saved/);
+			expect(requests).toEqual([]);
+		} finally {
+			server.close();
+		}
+	});
+
+	it.each([
+		["linked", "stays removed"], ["renamed", "stays removed"],
+		["linked", "stays removed after a sync brought it back"], ["linked", "stays removed when the answer is lost"], ["linked", "stays listed once paired again"],
+	])("a host removed while AO Cloud registers it as %s %s", async (action, outcome) => {
+		const token = "b".repeat(64);
+		const server = createServer((_req, res) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ hostId: "h_workbox", token })); });
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		try {
+			const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+			const file = await tempFile();
+			await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_workbox", label: "workbox", url, password: "old", accountUserId: TEST_ACCOUNT }] }));
+			const host = { hostId: "h_workbox", label: "workbox", url, token };
+			let listed = action === "renamed" ? [host] : [];
+			let finishRegistration: (() => void) | undefined;
+			const ipc = fakeIpc();
+			registerRemotes(ipc.ipcMain, {
+				file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn, identity: async () => "h_workbox", probe: async () => "online",
+				cloudRequest: async (method) => {
+					if (method === "PUT") {
+						listed = [host];
+						await new Promise<void>((resolve) => { finishRegistration = resolve; });
+						if (outcome.includes("lost")) throw new TypeError("fetch failed");
+					}
+					if (method === "DELETE") listed = [];
+					return { status: 200, body: method === "GET" ? JSON.stringify({ hosts: listed }) : "" };
+				},
+			});
+			const published = (action === "renamed" ? ipc.invoke("remotes:rename", url, "Office") : ipc.invoke("remotes:linkAccountHost", url)).then(() => "saved", (error: Error) => error.message);
+			await vi.waitFor(() => expect(finishRegistration).toBeDefined());
+			await ipc.invoke("remotes:remove", url);
+			if (outcome.includes("sync")) await ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT);
+			if (outcome.includes("paired")) await ipc.invoke("remotes:add", { label: "workbox", url, password: "new" });
+			finishRegistration?.();
+			expect(await published).toMatch(action === "renamed" || outcome.includes("paired") ? /^saved$/ : /removed before this was saved/);
+			await ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT);
+			await expect(ipc.invoke("remotes:list")).resolves.toHaveLength(outcome.includes("paired") ? 1 : 0);
+			expect(listed).toHaveLength(outcome.includes("paired") ? 1 : 0);
+		} finally {
+			server.close();
+		}
+	});
+
+	it("keeps a host on the account when another host at its old address is removed during a rename", async () => {
+		const file = await tempFile();
+		const url = "https://old.example";
+		const renamed = { hostId: "h_renamed", label: "Renamed", url, token: "b".repeat(64) };
+		await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_renamed", label: "Renamed", url, password: renamed.token, accountUserId: TEST_ACCOUNT }] }));
+		let listed = [renamed];
+		const methods: string[] = [];
+		let finishRegistration: (() => void) | undefined;
+		const ipc = fakeIpc();
+		registerRemotes(ipc.ipcMain, {
+			file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn,
+			cloudRequest: async (method) => {
+				methods.push(method);
+				if (method === "PUT") await new Promise<void>((resolve) => { finishRegistration = resolve; });
+				return { status: 200, body: method === "GET" ? JSON.stringify({ hosts: listed }) : "" };
+			},
+		});
+		const rename = ipc.invoke("remotes:rename", url, "Office");
+		await vi.waitFor(() => expect(finishRegistration).toBeDefined());
+		listed = [{ ...renamed, url: "https://moved.example" }, { hostId: "h_other", label: "Other", url, token: "c".repeat(64) }];
+		await ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT);
+		await ipc.invoke("remotes:remove", url);
+		finishRegistration?.();
+		await rename;
+		expect(methods).not.toContain("DELETE");
 	});
 
 	it("renames an offline host on the account without contacting it or changing its address, token or saved password", async () => {
@@ -1249,6 +1344,33 @@ describe("registerRemotesIpc", () => {
 			on = true;
 			await restarted.syncComputerUseTarget();
 			expect(on).toBe(true);
+		});
+
+		it("turns off a row turned on again when the host moves again during the first cleanup", async () => {
+			const file = await tempFile();
+			const answers: Array<() => void> = [];
+			const rows = [{ deviceId: "first", hostId: "h_workbox", on: true }];
+			const remotes = registerRemotes(fakeIpc().ipcMain, {
+				file, requireAccount: signedIn, registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+				localDaemonBase: () => "http://127.0.0.1:3001",
+				daemonFetch: (async (url: string | URL | Request, init?: RequestInit) => {
+					const row = rows.find((device) => String(url).endsWith(`/${device.deviceId}`));
+					if (init?.method === "PUT" && row) row.on = false;
+					const body = JSON.stringify({ devices: rows });
+					if (init?.method !== "PUT" && answers.length === 0) await new Promise<void>((resolve) => { answers.push(resolve); });
+					return new Response(body, { status: 200 });
+				}) as typeof fetch,
+			});
+			const to = { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" };
+			const first = remotes.lendMoved("h_workbox", to);
+			await vi.waitFor(() => expect(answers).toHaveLength(1));
+			await remotes.setLend("h_workbox", "screen", true);
+			rows.push({ deviceId: "second", hostId: "h_workbox", on: true });
+			const second = remotes.lendMoved("h_workbox", to);
+			await vi.waitFor(async () => expect((await saved(file))[0].lend).toEqual({ movedTo: to }));
+			answers[0]();
+			await Promise.all([first, second]);
+			expect(rows.map((row) => row.on)).toEqual([false, false]);
 		});
 
 		it("turns off this Mac's matching paired-device rows when another Mac takes the host over", async () => {

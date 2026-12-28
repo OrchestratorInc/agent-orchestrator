@@ -308,12 +308,14 @@ export function registerRemotesIpc(
 		if (entry?.lend?.pendingOff) await updateRemote(file, entry.url, { lend: {} });
 		else if (!entry) await forgetRevoked(file, hostId, await accountID());
 	};
+	const movedAgain = new Set<string>();
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	const retryDeviceStops = async () => {
 		clearTimeout(retry);
 		const base = localDaemonBase();
 		if (!base) return;
 		try {
+			movedAgain.clear();
 			const pending = await pendingDeviceStops(file);
 			if (!pending.length) return;
 			const response = await daemonFetch(`${base}/api/v1/computer-use/remote`, { redirect: "error", signal: AbortSignal.timeout(8_000) });
@@ -334,11 +336,12 @@ export function registerRemotesIpc(
 					failure = error;
 				}
 			}
+			for (const hostId of movedAgain) completed.delete(hostId);
 			if (completed.size) {
 				await completeDeviceStops(file, completed);
 				onLendChange();
 			}
-			if (completed.size !== pending.length) throw failure;
+			if (failure) throw failure;
 		} catch (error) {
 			console.warn("[remotes] could not turn off a moved host's paired-computer rows", error);
 			retry = setTimeout(() => void localTarget.run(retryDeviceStops), 30_000);
@@ -347,6 +350,7 @@ export function registerRemotesIpc(
 	};
 	const lendMoved = async (hostId: string, to: { name: string; at: string }) => {
 		const entry = await ownedHost(hostId);
+		movedAgain.add(hostId);
 		await saveLend(entry, { movedTo: to });
 	};
 	const lendHosts = async () => {
@@ -373,7 +377,9 @@ export function registerRemotesIpc(
 		}
 	}));
 	// A removal never waits for an add, so an add saves nothing the user removed after asking for it.
-	const removals: { url: string; hostId?: string }[] = [];
+	const removals: { url: string; hostId?: string; account?: string }[] = [];
+	const removedSince = (earlierRemovals: number, url: string, hostId: string) =>
+		removals.slice(earlierRemovals).some((removed) => removed.url === url || removed.hostId === hostId);
 	const addHost = async (input: RemoteEntry, earlierRemovals: number) => {
 		const account = await accountID();
 		const localHostId = await requireLocalIdentity();
@@ -399,7 +405,7 @@ export function registerRemotesIpc(
 		if (health === "online") {
 			await commits.run(async () => {
 				await requireSameAccount(account);
-				if (removals.slice(earlierRemovals).some((removed) => removed.url === entry.url || removed.hostId === hostId)) {
+				if (removedSince(earlierRemovals, entry.url, hostId)) {
 					throw new ExpectedIpcError("The host was removed before it was saved again.");
 				}
 				const previous = (await owned()).find((saved) => saved.hostId === hostId);
@@ -464,6 +470,7 @@ export function registerRemotesIpc(
 			const removed = (await owned()).find((entry) => entry.url === url);
 			if (!removed) throw new ExpectedIpcError("Host does not belong to this account.");
 			removal.hostId = removed.hostId;
+			removal.account = await accountID();
 			await removeSavedRemote(file, url, disconnect);
 			checkLog.forget(removed.hostId);
 		});
@@ -561,6 +568,28 @@ export function registerRemotesIpc(
 		if (response.status >= 300) throw new ExpectedIpcError(`Orchestrator Cloud host sync failed (${response.status}).`);
 		return (response.body ? JSON.parse(response.body) : {}) as T;
 	};
+	const hostRemoved = () => new ExpectedIpcError("The host was removed before this was saved.");
+	// AO Cloud may answer after a removal, and a host left listed there returns with the next sync.
+	const publishHost = async (
+		{ url, hostId, account, earlierRemovals }: { url: string; hostId: string; account: string; earlierRemovals: number },
+		body: unknown, timeoutMs?: number,
+	): Promise<boolean> => {
+		const savedRows = () => commits.after(async () => (await readRemotes(file))
+			.filter((saved) => saved.hostId === hostId && (!saved.accountUserId || saved.accountUserId === account)));
+		const before = await savedRows();
+		if (!before.length || removedSince(earlierRemovals, url, hostId)) return false;
+		const path = `/${encodeURIComponent(hostId)}`;
+		const registration = accountHosts("PUT", path, { body, timeoutMs, account });
+		await settled(registration);
+		await commits.after(async () => undefined);
+		const removed = removals.slice(earlierRemovals).some((removal) => removal.hostId === hostId && removal.account === account);
+		if (!removed || (await savedRows()).some((saved) => !holdsAccountToken(saved))) {
+			await registration;
+			return true;
+		}
+		await accountHosts("DELETE", path, { account });
+		return false;
+	};
 	const importAccountHost = async (account: string, host: AccountHost) => {
 		if (!host.hostId || !ACCOUNT_TOKEN.test(host.token ?? "")) throw new ExpectedIpcError("Invalid account host credential.");
 		const local = (await readRemotes(file)).find((entry) => entry.hostId === host.hostId);
@@ -601,6 +630,7 @@ export function registerRemotesIpc(
 		if (applied) await hostsChanged();
 	});
 	ipcMain.handle("remotes:rename", async (_event, url: string, name: string) => {
+		const earlierRemovals = removals.length;
 		const account = await accountID();
 		const entry = (await owned()).find((saved) => saved.url === url);
 		if (!entry?.hostId) throw new ExpectedIpcError("Host does not belong to this account.");
@@ -610,7 +640,8 @@ export function registerRemotesIpc(
 		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during host sync.");
 		const label = fitHostLabel(name);
 		// A changed token would make AO Cloud replace the machine's tunnel.
-		await accountHosts("PUT", `/${encodeURIComponent(listed.hostId)}`, { body: { label, url: listed.url, token: listed.token }, timeoutMs: accountDirectoryTimeoutMs, account });
+		const published = await publishHost({ url, hostId: listed.hostId, account, earlierRemovals }, { label, url: listed.url, token: listed.token }, accountDirectoryTimeoutMs);
+		if (!published) return true;
 		const renamed = await commits.run(async () => {
 			if (await accountID() !== account) return false;
 			appliedSync = ++startedSyncs;
@@ -622,6 +653,7 @@ export function registerRemotesIpc(
 		return true;
 	});
 	ipcMain.handle("remotes:linkAccountHost", async (_event, url: string) => {
+		const earlierRemovals = removals.length;
 		await accountID();
 		// Read before issuing: issuing the token moves it from any other account.
 		const { hostKeys } = await accountHosts<{ hostKeys?: boolean }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
@@ -635,6 +667,7 @@ export function registerRemotesIpc(
 			refuseSelf(actual, localHostId);
 			if (actual !== entry.hostId) throw new ExpectedIpcError("Remote host identity changed; connection refused.");
 			await checkConnectionContext(localHostId, account);
+			if (removedSince(earlierRemovals, url, entry.hostId)) throw hostRemoved();
 			const endpoint = new URL("/api/v1/remote-host/account-token", entry.url);
 			const response = await fetch(endpoint, {
 				method: "POST", redirect: "error",
@@ -650,10 +683,9 @@ export function registerRemotesIpc(
 			return { account, hostId: entry.hostId, registration: { label: entry.label, url: entry.url, token: result.token, hostKey } };
 		});
 		if (await accountID() !== issued.account) throw new ExpectedIpcError("Account changed during remote connection.");
-		if (!(await owned()).some((saved) => saved.hostId === issued.hostId)) throw new ExpectedIpcError("The host was removed before it was linked.");
 		// No time limit: AO Cloud may first make the machine's tunnel, which can
 		// take more than a minute.
-		await accountHosts("PUT", `/${encodeURIComponent(issued.hostId)}`, { body: issued.registration, account: issued.account });
+		if (!await publishHost({ url, hostId: issued.hostId, account: issued.account, earlierRemovals }, issued.registration)) throw hostRemoved();
 	});
 	ipcMain.handle("remotes:setLend", (_event, hostId: string, kind: LendKind, on: boolean) => commits.run(() => setLend(hostId, kind, on === true)));
 	ipcMain.handle("remotes:startMove", async (_event, hostId: string, sessionId: string, input: { projectId?: unknown; transferId?: unknown; stopTurn?: unknown; afterTurn?: unknown }) => {
