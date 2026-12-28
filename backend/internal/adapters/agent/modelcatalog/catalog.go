@@ -1264,7 +1264,7 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 	}
 	if agentID == "copilot" {
 		// `copilot --acp` lists the signed-in account's models.
-		return "auth=" + copilotAuthFingerprint(env) + ";default=" + configuredDefaultModel(agentID, workingDir, env)
+		return "auth=" + copilotAuthFingerprint(ctx, env) + ";default=" + configuredDefaultModel(agentID, workingDir, env)
 	}
 	if agentID == "deepseek-harness" {
 		// Not routed through configDiscoveryFingerprint: the profile is what the

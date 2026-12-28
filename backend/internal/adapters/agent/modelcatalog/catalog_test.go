@@ -937,6 +937,8 @@ func TestCatalogFingerprintTracksTheCopilotLogin(t *testing.T) {
 	for _, name := range []string{"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_PROVIDER_BASE_URL", "COPILOT_MODEL"} {
 		t.Setenv(name, "")
 	}
+	ghDir := t.TempDir()
+	t.Setenv("GH_CONFIG_DIR", ghDir)
 	workDir := t.TempDir()
 	fingerprint := func(config string) string {
 		t.Helper()
@@ -953,8 +955,15 @@ func TestCatalogFingerprintTracksTheCopilotLogin(t *testing.T) {
 	if second == first {
 		t.Fatal("switching Copilot accounts did not change the catalog fingerprint")
 	}
+	if err := os.WriteFile(filepath.Join(ghDir, "hosts.yml"), []byte("github.com:\n    user: a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ghLogin := CatalogFingerprint(context.Background(), "copilot", "", workDir, env)
+	if ghLogin == second {
+		t.Fatal("switching the GitHub CLI login did not change the catalog fingerprint")
+	}
 	env["GH_TOKEN"] = "token"
-	if got := CatalogFingerprint(context.Background(), "copilot", "", workDir, env); got == second {
+	if got := CatalogFingerprint(context.Background(), "copilot", "", workDir, env); got == ghLogin {
 		t.Fatal("setting GH_TOKEN did not change the catalog fingerprint")
 	}
 }

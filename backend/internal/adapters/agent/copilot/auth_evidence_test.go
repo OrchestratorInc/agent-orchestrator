@@ -119,8 +119,8 @@ func TestGitHubCLIUserReadsTheActiveHostLogin(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "hosts.yml"), []byte(hosts), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if got := gitHubCLIUser(context.Background()); got != "octocat" {
-				t.Fatalf("gitHubCLIUser = %q, want octocat", got)
+			if got := GitHubCLIUser(context.Background()); got != "octocat" {
+				t.Fatalf("GitHubCLIUser = %q, want octocat", got)
 			}
 		})
 	}
