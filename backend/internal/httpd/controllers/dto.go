@@ -125,6 +125,7 @@ type CreateFollowUpRequest struct {
 	MaxAttempts    int    `json:"maxAttempts,omitempty" minimum:"1" maximum:"10" description:"With unless: how many nudges before the item moves to the digest. Default 1."`
 	RelatedRef     string `json:"relatedRef,omitempty" maxLength:"200" description:"The notification, question or digest item a user follow-up is about."`
 	PR             string `json:"pr,omitempty" maxLength:"300" description:"Watch this GitHub pull request, as owner/repo#12 or its link, instead of a worker."`
+	RequestedBy    string `json:"requestedBy,omitempty" enum:"user,orchestrator" description:"Whose idea it is: user when the user asked for this reminder or watch, orchestrator for the orchestrator's own check, which the user is not shown. Shown when omitted."`
 }
 
 // FollowUpResponse is one orchestrator follow-up.
@@ -148,6 +149,7 @@ type FollowUpResponse struct {
 	FiredReportID   string     `json:"firedReportId,omitempty"`
 	CreatedTurnID   string     `json:"createdTurnId,omitempty" description:"The orchestrator chat turn whose reply set it up. Empty when it was set outside a turn or before the daemon recorded it."`
 	FiredTurnID     string     `json:"firedTurnId,omitempty" description:"The orchestrator chat turn its last firing was delivered into, so that reply can say what woke it."`
+	RequestedBy     string     `json:"requestedBy,omitempty" enum:"user,orchestrator" description:"Whose idea it was. Empty when it was not recorded."`
 }
 
 // ListFollowUpsResponse is a project's follow-ups, oldest first.
@@ -290,6 +292,11 @@ type ListCatalogModelsResponse struct {
 // ProviderKeyNameParam names one reviewed provider environment variable.
 type ProviderKeyNameParam struct {
 	Name string `path:"name" description:"Provider environment variable, such as ANTHROPIC_API_KEY."`
+}
+
+// RemoveProviderKeyQuery optionally binds removal to an observed key revision.
+type RemoveProviderKeyQuery struct {
+	Revision string `query:"revision,omitempty" description:"Observed credential revision from GET /api/v1/agents/provider-keys. When set, removal fails with 409 if the stored key changed."`
 }
 
 // ListProviderKeysResponse lists display-safe provider key state.
@@ -1723,12 +1730,21 @@ type CleanupSessionsResponse struct {
 	Skipped     []CleanupSkippedSession `json:"skipped"`
 }
 
+// MessageSenderHost is a sender on another machine (ao send --host), as cooperative attribution like senderSessionId.
+type MessageSenderHost struct {
+	HostID    string `json:"hostId" minLength:"1" maxLength:"128"`
+	SessionID string `json:"sessionId" minLength:"1" maxLength:"128"`
+	ProjectID string `json:"projectId,omitempty" maxLength:"128"`
+}
+
 // SendSessionMessageRequest is the body of POST /api/v1/sessions/{sessionId}/send.
 type SendSessionMessageRequest struct {
+	ClientMessageID string `json:"clientMessageId,omitempty" maxLength:"128"`
 	// SenderSessionID is cooperative loopback attribution, not authentication.
-	SenderSessionID string `json:"senderSessionId,omitempty"`
-	SenderName      string `json:"senderName,omitempty" maxLength:"60"`
-	Message         string `json:"message" minLength:"1" maxLength:"4096"`
+	SenderSessionID string             `json:"senderSessionId,omitempty"`
+	SenderName      string             `json:"senderName,omitempty" maxLength:"60"`
+	Message         string             `json:"message" minLength:"1" maxLength:"4096"`
+	SenderHost      *MessageSenderHost `json:"senderHost,omitempty"`
 	// UserAuthored marks content written directly by the user but delivered via
 	// AO's automation relay, such as inline document feedback.
 	UserAuthored bool `json:"userAuthored,omitempty"`
@@ -2822,17 +2838,24 @@ type SessionMemoryProcessResponse struct {
 	RSSBytes   uint64  `json:"rssBytes" minimum:"0"`
 	CPUPercent float64 `json:"cpuPercent" minimum:"0" description:"Share of one core used since the previous sample; zero on the first."`
 	Command    string  `json:"command"`
+	// GPUPercent is this process's GPU share where the platform measures it.
+	GPUPercent     float64 `json:"gpuPercent" minimum:"0" description:"GPU utilization share where measured; unmeasured reads as zero with gpuMeasured false."`
+	GPUMeasured    bool    `json:"gpuMeasured" description:"True where a per-process GPU utilization reading was reported for this process."`
+	GPUMemoryBytes uint64  `json:"gpuMemoryBytes" minimum:"0" description:"Device memory attributed to this process where reported."`
 }
 
 // SessionMemoryResponse is the resident memory of one live session's process
 // tree at sampledAt. Sessions without a live runtime are absent, never zero.
 type SessionMemoryResponse struct {
-	SessionID    domain.SessionID               `json:"sessionId"`
-	RSSBytes     uint64                         `json:"rssBytes" minimum:"0" description:"Resident set size summed over the runtime process tree."`
-	ProcessCount int                            `json:"processCount" minimum:"0"`
-	CPUPercent   float64                        `json:"cpuPercent" minimum:"0" description:"Share of one core the whole tree used since the previous sample; zero on the first."`
-	SampledAt    time.Time                      `json:"sampledAt"`
-	Processes    []SessionMemoryProcessResponse `json:"processes"`
+	SessionID      domain.SessionID               `json:"sessionId"`
+	RSSBytes       uint64                         `json:"rssBytes" minimum:"0" description:"Resident set size summed over the runtime process tree."`
+	ProcessCount   int                            `json:"processCount" minimum:"0"`
+	CPUPercent     float64                        `json:"cpuPercent" minimum:"0" description:"Share of one core the whole tree used since the previous sample; zero on the first."`
+	GPUPercent     float64                        `json:"gpuPercent" minimum:"0" description:"Summed measured per-process GPU shares in the tree."`
+	GPUMeasured    bool                           `json:"gpuMeasured" description:"True where the platform can measure per-process GPU utilization, so a zero share is measured idle; false where it cannot."`
+	GPUMemoryBytes uint64                         `json:"gpuMemoryBytes" minimum:"0" description:"Device memory summed over measured processes in the tree."`
+	SampledAt      time.Time                      `json:"sampledAt"`
+	Processes      []SessionMemoryProcessResponse `json:"processes"`
 	// Activity is what the agent has been doing, from its tool hooks. Absent
 	// for harnesses that emit none (the process tree is all there is).
 	Activity *SessionActivityResponse `json:"activity,omitempty"`
@@ -2868,10 +2891,13 @@ type ListSessionMemoryResponse struct {
 // AppMemoryResponse is everything AO runs at sample time, with AO's own
 // daemon and shell broken out so the panel can pin them as their own row.
 type AppMemoryResponse struct {
-	RSSBytes     uint64  `json:"rssBytes" minimum:"0"`
-	ProcessCount int     `json:"processCount" minimum:"0"`
-	CPUPercent   float64 `json:"cpuPercent" minimum:"0"`
-	CPUMeasured  bool    `json:"cpuMeasured" description:"False when there was no earlier sample to measure against: cpuPercent is unknown, not zero."`
+	RSSBytes       uint64  `json:"rssBytes" minimum:"0"`
+	ProcessCount   int     `json:"processCount" minimum:"0"`
+	CPUPercent     float64 `json:"cpuPercent" minimum:"0"`
+	CPUMeasured    bool    `json:"cpuMeasured" description:"False when there was no earlier sample to measure against: cpuPercent is unknown, not zero."`
+	GPUPercent     float64 `json:"gpuPercent" minimum:"0" description:"Summed measured per-process GPU shares across everything AO runs."`
+	GPUMeasured    bool    `json:"gpuMeasured" description:"True where the platform can measure per-process GPU utilization, so a zero share is measured idle; false where it cannot."`
+	GPUMemoryBytes uint64  `json:"gpuMemoryBytes" minimum:"0"`
 	// Own is the daemon and desktop shell alone, without any session.
 	Own *SessionMemoryResponse `json:"own,omitempty"`
 	// Reviewers is memory held by live reviewer panes, named separately from
@@ -2911,6 +2937,18 @@ type SystemMemoryResponse struct {
 	// CPUMeasured is false when there was no earlier sample to measure
 	// against: cpuPercent is unknown, not zero.
 	CPUMeasured bool `json:"cpuMeasured"`
+	// GPUSupported reports a machine-wide GPU reading on this platform.
+	GPUSupported bool `json:"gpuSupported" description:"False where no machine-wide GPU reading is available on this platform."`
+	// GPUPerProcessSupported reports the platform can attribute GPU
+	// utilization to individual processes.
+	GPUPerProcessSupported bool `json:"gpuPerProcessSupported" description:"True where the platform can attribute GPU utilization to processes; false where it reports only the device."`
+	// GPUPercent is the GPU's busy share at sample time, summed across devices where the host has more than one (0..100 per device).
+	GPUPercent float64 `json:"gpuPercent" minimum:"0"`
+	// GPUUsedBytes and GPUTotalBytes are device memory where reported;
+	// a zero total means unknown, not a deviceless machine.
+	GPUUsedBytes  uint64 `json:"gpuUsedBytes" minimum:"0"`
+	GPUTotalBytes uint64 `json:"gpuTotalBytes" minimum:"0"`
+	GPUName       string `json:"gpuName,omitempty" description:"Device name where the platform reports one."`
 	// PressureRaw is the kernel's memory-pressure figure: PSI "some avg10"
 	// (percent of the last ten seconds a task stalled on memory) on Linux,
 	// macOS's own kernel pressure level (1/2/4) on macOS, or 100 minus the
@@ -4382,8 +4420,9 @@ type SteerConversationRequest struct {
 	Text string `json:"text"`
 	// SenderSessionID identifies the AO session that authored an automation steer.
 	// It is optional so older callers and in-app human steering remain unchanged.
-	SenderSessionID string `json:"senderSessionId,omitempty"`
-	SenderName      string `json:"senderName,omitempty" maxLength:"60"`
+	SenderSessionID string             `json:"senderSessionId,omitempty"`
+	SenderName      string             `json:"senderName,omitempty" maxLength:"60"`
+	SenderHost      *MessageSenderHost `json:"senderHost,omitempty"`
 	// Attachments are native image prompt blocks delivered with the correction.
 	Attachments []ConversationImageContentRequest `json:"attachments,omitempty"`
 	// Excerpts are chat selections the correction replies to, verified as on a send.
@@ -4799,6 +4838,7 @@ type ConversationMessageResponse struct {
 	SenderSessionID   string                               `json:"senderSessionId,omitempty"`
 	SenderProjectID   string                               `json:"senderProjectId,omitempty"`
 	SenderDisplayName string                               `json:"senderDisplayName,omitempty"`
+	SenderHost        *MessageSenderHost                   `json:"senderHost,omitempty"`
 	// ClientMessageID echoes the sender's idempotency key so a client can match its
 	// local echo to this row without comparing text or clocks.
 	ClientMessageID string `json:"clientMessageId,omitempty"`
@@ -6350,10 +6390,10 @@ type DeviceStatusQuery struct {
 
 // StorageItem is one thing on this computer's disk its user can delete.
 type StorageItem struct {
-	Kind         string     `json:"kind" enum:"simulator,emulator,session" description:"session is the installed packages and app builds in a session's folder."`
+	Kind         string     `json:"kind" enum:"simulator,emulator,session,build" description:"session is the installed packages and app builds in a session's folder. build is a debug app saved for a project's sessions, named by its platform."`
 	ID           string     `json:"id"`
 	Name         string     `json:"name"`
-	Detail       string     `json:"detail,omitempty" description:"A device's OS version, or the id of a session's project."`
+	Detail       string     `json:"detail,omitempty" description:"A device's OS version, or the id of a session's or build's project."`
 	Bytes        *int64     `json:"bytes,omitempty" description:"What deleting it frees. Absent until measured."`
 	UsedAt       *time.Time `json:"usedAt,omitempty"`
 	State        string     `json:"state" enum:"free,in_use,running" description:"Only a free item can be deleted."`
@@ -6374,7 +6414,7 @@ type StorageResponse struct {
 
 // StorageDeleteRequest names the item to delete.
 type StorageDeleteRequest struct {
-	Kind string `json:"kind" enum:"simulator,emulator,session"`
+	Kind string `json:"kind" enum:"simulator,emulator,session,build"`
 	ID   string `json:"id"`
 }
 

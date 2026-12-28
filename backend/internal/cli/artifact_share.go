@@ -30,6 +30,7 @@ const (
 )
 
 func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
+	const sessionHelp = "Omit the session argument to use the current session. An explicit session ID cannot be blank."
 	var shareJSON bool
 	share := &cobra.Command{
 		Use:   "share [<session>] <path>",
@@ -40,8 +41,7 @@ func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
 			"the images and other files it uses from its own folder. Sharing a file again\n" +
 			"updates the same link, unless the link is public or shared with someone: then only\n" +
 			"you can change it, in the app.\n\n" +
-			"Inside a session, the session is this one; an agent shares only its own session's\n" +
-			"artifacts.\n\n" +
+			sessionHelp + "\nAn agent shares only its own session's artifacts.\n\n" +
 			"These commands need `ao login`. With --host cloud, Orchestrator must also be running on\n" +
 			"this machine: it keeps the record of each link. In an Orchestrator Cloud session they\n" +
 			"need no login: the link belongs to the person who started the session.",
@@ -58,7 +58,7 @@ func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
 	unshare := &cobra.Command{
 		Use:   "unshare [<session>] <path>",
 		Short: "Unpublish an artifact's share link",
-		Long:  "Unpublish the share link a session's artifact was published to. The link stops opening at once.",
+		Long:  "Unpublish the share link a session's artifact was published to. The link stops opening at once.\n\n" + sessionHelp,
 		Args:  usageArgs(cobra.RangeArgs(1, 2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.artifactUnshare(cmd.Context(), cmd.OutOrStdout(), args, unshareJSON)
@@ -70,7 +70,7 @@ func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
 	shares := &cobra.Command{
 		Use:   "shares [<session>]",
 		Short: "List a session's share links",
-		Long:  "List the share links a session's artifacts are published to: path, link, who it opens for, and who it is shared with.",
+		Long:  "List the share links a session's artifacts are published to: path, link, who it opens for, and who it is shared with.\n\n" + sessionHelp,
 		Args:  usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.artifactShares(cmd.Context(), cmd.OutOrStdout(), args, sharesJSON)
@@ -146,7 +146,8 @@ func (s shareScope) hostedShares() string {
 }
 
 func (c *commandContext) shareScope(ctx context.Context, args []string, withPath bool) (shareScope, string, error) {
-	var session, file string
+	session := c.fromSession
+	var file string
 	switch {
 	case withPath && len(args) == 2:
 		session, file = strings.TrimSpace(args[0]), args[1]
@@ -155,14 +156,10 @@ func (c *commandContext) shareScope(ctx context.Context, args []string, withPath
 	case len(args) == 1:
 		session = strings.TrimSpace(args[0])
 	}
-	own := c.fromSession
 	if session == "" {
-		session = own
+		return shareScope{}, "", usageError{errors.New("provide a non-empty session ID or omit the session argument inside a session")}
 	}
-	if session == "" {
-		return shareScope{}, "", usageError{errors.New("name the session, as in `ao artifact share <session> <path>`; inside a session it is that session")}
-	}
-	if own != "" && session != own {
+	if own := c.fromSession; own != "" && session != own {
 		return shareScope{}, "", exitError{code: exitRefused, err: fmt.Errorf("an agent shares only its own session's artifacts; this is %s", own)}
 	}
 	given := strings.TrimSpace(file)

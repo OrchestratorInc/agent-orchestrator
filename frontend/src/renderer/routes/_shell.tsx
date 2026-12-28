@@ -51,7 +51,7 @@ import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSugge
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
-import { orchestratorSidebarLayout, projectBotTarget, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
+import { orchestratorSidebarLayout, projectBotTarget, shownSidebarOrchestrators, sidebarOrchestrators } from "../components/projectbots/ProjectBotsSidebar";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { SidebarV2 } from "../components/SidebarV2";
 import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
@@ -87,6 +87,7 @@ import { useReturnToUpgradeAfterSignIn } from "../lib/cloud-upgrade";
 import { resolveCssColorToHex } from "../lib/css-color";
 import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import { addRendererExceptionStep, captureRendererEvent, captureRendererException } from "../lib/telemetry";
 import { captureProjectAddFailed } from "../lib/project-lifecycle-telemetry";
 import { noteUpgradeSource } from "../lib/cloud-telemetry";
@@ -1469,8 +1470,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
 			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
 			const view = useSidebarViewStore.getState();
-			const { pinned, places } = orchestratorSidebarLayout(sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...view, cloudUserId: cloudMeUserId }), view.pinnedOrchestratorIds, remoteHosts);
-			const bot = [...pinned, ...places.flatMap((place) => place.projects)][index];
+			const layout = orchestratorSidebarLayout(sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...view, cloudUserId: cloudMeUserId }), view.pinnedOrchestratorIds, remoteHosts, view.placeOrder);
+			const bots = useUiStore.getState().isSidebarOpen ? shownSidebarOrchestrators(layout, view) : [...layout.pinned, ...layout.places.flatMap((place) => place.projects)];
+			const bot = bots[index];
 			if (bot) void navigate(projectBotTarget(bot));
 			return;
 		}
@@ -1885,8 +1887,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			<SidebarToastProvider>
 				{shellReady ? (<>
 				<NotificationRuntime />
-				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
-				<TrayRuntime />
+				{firstRunOnboardingOpen || skipIntroScreens ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
+				<TrayRuntime workspaces={workspaces} remoteWorkspaces={remoteWorkspaces} remoteHosts={remoteHosts} />
 				<SharedWithYouNotifier />
 				{/* Logged-in Cloud harnesses' model lists, ready before any picker or the Models tab asks. */}
 				<CloudModelCatalogWarmer />
@@ -1921,7 +1923,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<FirstRunOnboarding shellReady={shellReady} />
 				{shellReady ? (<>
 				<ArchiveOnMergeNotice />
-				<FirstTaskFunnel />
+				{skipIntroScreens ? null : <FirstTaskFunnel />}
 				<ArchiveModalHost />
 				<GlobalToast />
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}

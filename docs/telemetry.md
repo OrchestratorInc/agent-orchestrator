@@ -1012,6 +1012,7 @@ AO Cloud and send none of these.
   `daily`, `model` (a limit on one model, such as Opus), `credits` (out of
   usage credits, extra usage or prepaid balance), `plan` (the seat or the
   admin does not allow usage), or `usage` (a limit the refusal does not name).
+  A Codex plan limit is `usage`, even when its text offers more credits.
 - `model` is the session's chosen model when the refusal arrives, as a
   family alias or `custom`, and absent when no model was chosen (the
   provider's default). A model changed while the refused turn was still
@@ -2259,6 +2260,12 @@ install (`sample_rate` `1`); the daily caps above still apply.
     resolve it).
   - `verify_failed`: the program was found but did not start or report the
     expected version.
+  - `version_unreadable`: an update finished, but what now runs did not
+    report a version of this agent.
+  - `version_unsupported`: the installed version is one Orchestrator does not
+    support yet.
+  - `login_rejected`: the vendor's update service rejected the agent's saved
+    login.
   - `node_missing`, `npm_missing`, `brew_missing`: Node.js, npm or Homebrew
     is not installed or not on PATH.
   - `tool_missing`: another program the installer runs (`curl`, `bash`,
@@ -2276,6 +2283,8 @@ install (`sample_rate` `1`); the daily caps above still apply.
   - `other`: anything else, including a cause this build does not know.
 
   A daemon too old to report a cause sends none, so the property is absent.
+- The daemon's `ao.harnesses.updated` carries the same `failure_cause` when
+  its `result` is `failed`, and never on any other result.
 
 `ao.renderer.cloud_signed_in` also carries `source` `onboarding` when the
 sign-in finished within 30 minutes of clicking Sign in on onboarding's account

@@ -3941,7 +3941,6 @@ func TestPRObservation_MergedOnStillWorkingAgentDoesNotTerminate(t *testing.T) {
 
 func TestApplyActivitySignal_QuiescingCompletesDeferredMergeTermination(t *testing.T) {
 	m, st, _ := newManager()
-	m.deferredMergeGrace = time.Millisecond
 	terminator := &fakeCompletionTerminator{}
 	m.SetCompletionTerminator(terminator)
 	rec := working("mer-1")
@@ -3970,46 +3969,6 @@ func TestApplyActivitySignal_QuiescingCompletesDeferredMergeTermination(t *testi
 	m.deferredWG.Wait()
 	if terminator.calls != 1 {
 		t.Fatalf("terminator calls after going idle = %d, want 1", terminator.calls)
-	}
-}
-
-func TestApplyActivitySignal_MessageAfterTurnEndKeepsWorkerOpen(t *testing.T) {
-	m, st, _ := newManager()
-	terminator := &fakeCompletionTerminator{}
-	m.SetCompletionTerminator(terminator)
-	mergedAt := m.clock().Add(-time.Minute)
-	rec := working("mer-1")
-	rec.Kind = domain.KindWorker
-	rec.Mode = domain.SessionModeChat
-	rec.Metadata.ControllerGeneration = "gen-1"
-	rec.TerminateOnPRMerge = true
-	st.sessions[rec.ID] = rec
-	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: mergedAt}}
-
-	if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{Valid: true, State: domain.ActivityIdle, ControllerGeneration: "gen-1"}); err != nil {
-		t.Fatal(err)
-	}
-	m.mu.Lock()
-	got := st.sessions[rec.ID].Activity.State
-	m.mu.Unlock()
-	if got != domain.ActivityIdle {
-		t.Fatalf("state after turn end = %s, want idle", got)
-	}
-	time.Sleep(time.Second)
-	m.mu.Lock()
-	cur := st.sessions[rec.ID]
-	cur.Metadata.LatestUserPromptAt = mergedAt.Add(2 * time.Minute)
-	st.sessions[rec.ID] = cur
-	m.mu.Unlock()
-	if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{Valid: true, State: domain.ActivityActive, ControllerGeneration: "gen-1"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{Valid: true, State: domain.ActivityIdle, ControllerGeneration: "gen-1"}); err != nil {
-		t.Fatal(err)
-	}
-	m.deferredWG.Wait()
-	if terminator.calls != 0 || st.sessions[rec.ID].IsTerminated {
-		t.Fatalf("calls=%d terminated=%v, want worker kept open after message ~1s post-reply", terminator.calls, st.sessions[rec.ID].IsTerminated)
 	}
 }
 
@@ -4044,7 +4003,6 @@ func TestMergeArchiveOnFinishedWaitingInput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, _ := newManager()
-			m.deferredMergeGrace = time.Millisecond
 			terminator := &fakeCompletionTerminator{}
 			m.SetCompletionTerminator(terminator)
 			rec := working("mer-1")
@@ -4072,7 +4030,6 @@ func TestMergeArchiveOnFinishedWaitingInput(t *testing.T) {
 func TestApplyActivitySignal_DeferredMergeRetriesTransientPRReadError(t *testing.T) {
 	m, st, _ := newManager()
 	m.deferredRetryDelay = 5 * time.Millisecond
-	m.deferredMergeGrace = time.Millisecond
 	terminator := &fakeCompletionTerminator{}
 	m.SetCompletionTerminator(terminator)
 	rec := working("mer-1")
@@ -4236,7 +4193,6 @@ func TestPRObservation_ClosedWithoutMergeDoesNotTerminate(t *testing.T) {
 
 func TestMarkSpawned_RestoredMergedSessionArchivesOnItsNextMergeOnly(t *testing.T) {
 	m, st, _ := newManager()
-	m.deferredMergeGrace = time.Millisecond
 	terminator := &fakeCompletionTerminator{}
 	m.SetCompletionTerminator(terminator)
 

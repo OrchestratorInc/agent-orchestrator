@@ -138,7 +138,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		}
 		retry, err := m.archiveMerged(ctx, id, rec.ControllerOwner())
 		if retry {
-			m.scheduleDeferredMerge(ctx, id, rec.ControllerOwner(), 0)
+			m.scheduleDeferredMerge(ctx, id, rec.ControllerOwner())
 		}
 		return err
 	}
@@ -480,7 +480,7 @@ func (m *Manager) ArchiveMergedWorkers(ctx context.Context, sessions []domain.Se
 			continue
 		}
 		m.deferredWG.Add(1)
-		m.terminateDeferredMerge(ctx, rec.ID, rec.ControllerOwner(), 0)
+		m.terminateDeferredMerge(ctx, rec.ID, rec.ControllerOwner())
 	}
 }
 
