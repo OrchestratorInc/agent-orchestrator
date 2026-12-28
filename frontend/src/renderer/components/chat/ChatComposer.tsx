@@ -315,6 +315,19 @@ function scheduleAfterTwoFrames(callback: () => void): () => void {
 	};
 }
 
+function focusOnceRevealed(focus: () => boolean): () => void {
+	let cancelled = false;
+	let cancelFrames: (() => void) | undefined;
+	queueMicrotask(() => {
+		if (cancelled || focus()) return;
+		cancelFrames = scheduleAfterTwoFrames(focus);
+	});
+	return () => {
+		cancelled = true;
+		cancelFrames?.();
+	};
+}
+
 function isEmptyStoredDraft(draft: ChatSessionDraft): boolean {
 	return (
 		draft.composer.text === "" &&
@@ -1137,8 +1150,10 @@ export const ChatComposer = memo(function ChatComposer({
 			if (!result.ok) return false;
 			// The Chat surface may only now be coming forward from behind a file tab.
 			cancelFocus?.();
-			cancelFocus = scheduleAfterTwoFrames(() => {
-				if (mountedRef.current) editor.current?.focus();
+			cancelFocus = focusOnceRevealed(() => {
+				if (!mountedRef.current) return true;
+				editor.current?.focus();
+				return Boolean(formRef.current?.contains(document.activeElement));
 			});
 			return true;
 		});

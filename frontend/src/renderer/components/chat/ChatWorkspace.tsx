@@ -8630,6 +8630,7 @@ const TurnGroup = memo(function TurnGroup({
 			queued={queued}
 			showCopy={!endsWithOutcome && run.items[0]?.id === copyableMessageId}
 			live={group.live}
+			settled={Boolean(group.splitBySteer)}
 			onRollback={
 				canRollback && !endsWithOutcome && run.items[0]?.id === copyableMessageId
 					? handleTurnRollback
@@ -9047,6 +9048,7 @@ const TimelineItem = memo(function TimelineItem({
 	queued,
 	showCopy,
 	live,
+	settled,
 	onRollback,
 	rollbackDisabled,
 	retry,
@@ -9094,6 +9096,7 @@ const TimelineItem = memo(function TimelineItem({
 	/** This is the final assistant response of a turn that has finished. */
 	showCopy?: boolean;
 	live?: boolean;
+	settled?: boolean;
 	/** Undo this finished turn from the answer that owns its copy action. */
 	onRollback?: () => void;
 	/** Keep the action row mounted while another turn is running. */
@@ -9127,6 +9130,7 @@ const TimelineItem = memo(function TimelineItem({
 						message={item}
 						showCopy={showCopy}
 						live={live}
+						settled={settled}
 						onRollback={onRollback}
 						rollbackDisabled={rollbackDisabled}
 						beforeActions={beforeActions}
