@@ -778,6 +778,10 @@ function linksImage(node: HastElement | undefined): boolean {
 	return node?.children.some((child) => child.type === "element" && child.tagName === "img") ?? false;
 }
 
+function hasImage(node: HastElement | undefined): boolean {
+	return node?.children.some((child) => child.type === "element" && (child.tagName === "img" || hasImage(child))) ?? false;
+}
+
 /** Shared inline link styling for chat prose and the composer. */
 export const MARKDOWN_LINK_CLASS = "text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75";
 
@@ -1282,13 +1286,13 @@ const COMPONENTS: Components = {
 		</div>
 	),
 	thead: ({ children }) => <thead className="bg-raised/40">{children}</thead>,
-	th: ({ children, node: _node, ...props }) => (
-		<th {...props} data-cell-wrap={cellWrap(textOf(children))} className="border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground">
+	th: ({ children, node, ...props }) => (
+		<th {...props} data-cell-wrap={cellWrap(textOf(children), hasImage(node))} className="border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground">
 			{compactEmoji(children)}
 		</th>
 	),
-	td: ({ children, node: _node, ...props }) => (
-		<td {...props} data-cell-wrap={cellWrap(textOf(children))} className="border-b border-border/60 px-2.5 py-1.5 align-top">{compactEmoji(children)}</td>
+	td: ({ children, node, ...props }) => (
+		<td {...props} data-cell-wrap={cellWrap(textOf(children), hasImage(node))} className="border-b border-border/60 px-2.5 py-1.5 align-top">{compactEmoji(children)}</td>
 	),
 
 	blockquote: ({ children }) => (

@@ -109,10 +109,10 @@ function proseHtml(html: string, emoji: boolean): string {
 export const proseIslands = (html: string) => proseHtml(html, true);
 export const headingIslands = (html: string) => proseHtml(html, false);
 
-/** How a table cell wraps: a long run of text breaks anywhere, a short value never does, the rest breaks between words. */
-export function cellWrap(text: string): "anywhere" | "never" | undefined {
+/** How a table cell wraps: a long run of text breaks anywhere, a short value never does (unless an image is beside it), the rest breaks between words. */
+export function cellWrap(text: string, image = false): "anywhere" | "never" | undefined {
 	if (/\S{16}/.test(text)) return "anywhere";
-	return /^\s*\S{1,12}\s*$/.test(text) ? "never" : undefined;
+	return !image && /^\s*\S{1,12}\s*$/.test(text) ? "never" : undefined;
 }
 
 /** A cell's text as the settled reply counts it: an image has none, a formula is its source. */
@@ -132,7 +132,7 @@ function cellText(html: string): string {
 }
 
 export function cellIslands(html: string): string {
-	const wrap = cellWrap(cellText(html));
+	const wrap = cellWrap(cellText(html), html.includes(`<span data-words-island="${IMAGE_ISLAND}"`));
 	const cell = proseIslands(html);
 	return wrap ? cell.replace(/^<t[dh]/, `$& data-cell-wrap="${wrap}"`) : cell;
 }
