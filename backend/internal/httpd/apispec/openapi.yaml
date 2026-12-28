@@ -3563,6 +3563,14 @@ paths:
         schema:
           description: Provider environment variable, such as ANTHROPIC_API_KEY.
           type: string
+      - description: Observed credential revision from GET /api/v1/agents/provider-keys.
+          When set, removal fails with 409 if the stored key changed.
+        in: query
+        name: revision
+        schema:
+          description: Observed credential revision from GET /api/v1/agents/provider-keys.
+            When set, removal fails with 409 if the stored key changed.
+          type: string
       responses:
         "200":
           content:
@@ -3576,6 +3584,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "501":
           content:
             application/json:
@@ -4663,6 +4677,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CloudSpawnRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "201":
@@ -11698,6 +11716,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SpawnSessionRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "201":
@@ -16018,6 +16040,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SteerConversationRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "202":
@@ -21154,6 +21180,10 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SendSessionMessageRequest'
+          multipart/form-data: {}
+        description: 'With X-AO-Attachment-Upload: 1, send a request part containing
+          {request, files: [{name, size, sha256}]} followed by one file part per entry,
+          in order.'
         required: true
       responses:
         "200":
@@ -22764,6 +22794,56 @@ paths:
       summary: Clean up terminated session workspaces
       tags:
       - sessions
+  /api/v1/sessions/move/clone:
+    post:
+      operationId: cloneForSessionMove
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveCloneRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveCloneResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Clone the repositories of a session that moves here, or wait for the
+        clone that runs
+      tags:
+      - sessions
   /api/v1/sessions/move/import:
     post:
       operationId: importSessionMove
@@ -22805,6 +22885,32 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: Start a session moved from AO Cloud
+      tags:
+      - sessions
+  /api/v1/sessions/move/progress:
+    get:
+      operationId: getSessionMoveProgress
+      parameters:
+      - in: query
+        name: moveId
+        required: true
+        schema:
+          minLength: 1
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveProgressResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report how far a move is with each repository on this computer
       tags:
       - sessions
   /api/v1/sessions/move/targets:
@@ -25577,6 +25683,10 @@ components:
           - cli_missing
           - other_login
           - other_org
+          - sign_in_expired
+          - no_access
+          - cli_outdated
+          - renewal_pending
           type: string
         provider:
           enum:
@@ -25584,6 +25694,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         refreshing:
           type: boolean
@@ -26434,6 +26545,19 @@ components:
           format: double
           minimum: 0
           type: number
+        gpuMeasured:
+          description: True where the platform can measure per-process GPU utilization,
+            so a zero share is measured idle; false where it cannot.
+          type: boolean
+        gpuMemoryBytes:
+          minimum: 0
+          type: integer
+        gpuPercent:
+          description: Summed measured per-process GPU shares across everything AO
+            runs.
+          format: double
+          minimum: 0
+          type: number
         own:
           $ref: '#/components/schemas/SessionMemoryResponse'
         processCount:
@@ -26451,6 +26575,9 @@ components:
       - processCount
       - cpuPercent
       - cpuMeasured
+      - gpuPercent
+      - gpuMeasured
+      - gpuMemoryBytes
       type: object
     ApproveConnectorProposalRequest:
       properties:
@@ -32708,6 +32835,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         timeoutSeconds:
           description: 'Watch only: wake the orchestrator if it has not fired this
@@ -32915,6 +33043,9 @@ components:
           - string
         fastMode:
           type: boolean
+        folder:
+          maxLength: 80
+          type: string
         mode:
           enum:
           - tui
@@ -33848,6 +33979,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         fireMode:
           enum:
@@ -35489,6 +35621,41 @@ components:
       - path
       - status
       type: object
+    MoveCloneRequest:
+      properties:
+        destinationParent:
+          description: The folder to clone into.
+          minLength: 1
+          type: string
+        moveId:
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9._-]+$
+          type: string
+        name:
+          description: The workspace project's name; required with workspaceRemoteUrls.
+          type: string
+        remoteUrl:
+          minLength: 1
+          type: string
+        workspaceRemoteUrls:
+          description: The other repositories of a session of several, which become
+            one workspace project.
+          items:
+            type: string
+          type: array
+      required:
+      - moveId
+      - remoteUrl
+      - destinationParent
+      type: object
+    MoveCloneResponse:
+      properties:
+        projectId:
+          description: 'Absent while the clone still runs: the same request asked
+            again waits for that clone. It goes on when nobody asks.'
+          type: string
+      type: object
     MoveCompleteRequest:
       properties:
         moveId:
@@ -35717,6 +35884,17 @@ components:
       - changes
       - transcript
       type: object
+    MoveProgressResponse:
+      properties:
+        repositories:
+          description: The repositories being cloned, fetched or pushed; empty when
+            none is.
+          items:
+            $ref: '#/components/schemas/MoveRepositoryProgress'
+          type: array
+      required:
+      - repositories
+      type: object
     MoveRepository:
       properties:
         directory:
@@ -35735,6 +35913,44 @@ components:
       - repoKey
       - url
       - directory
+      type: object
+    MoveRepositoryProgress:
+      properties:
+        attempt:
+          description: The try a clone is at.
+          minimum: 1
+          type: integer
+        bytes:
+          description: What this step has moved so far, when git says.
+          format: int64
+          minimum: 0
+          type: integer
+        done:
+          type: boolean
+        percent:
+          maximum: 100
+          minimum: 0
+          type:
+          - "null"
+          - integer
+        phase:
+          description: What git does now; absent until its remote answers.
+          enum:
+          - enumerating_objects
+          - counting_objects
+          - compressing_objects
+          - receiving_objects
+          - writing_objects
+          - resolving_deltas
+          - updating_files
+          - filtering_content
+          - retrying
+          type: string
+        repository:
+          description: The repository as owner/name.
+          type: string
+      required:
+      - repository
       type: object
     MoveRequest:
       properties:
@@ -36679,6 +36895,8 @@ components:
         label:
           type: string
         name:
+          type: string
+        revision:
           type: string
         withdrawFailed:
           type: boolean
@@ -38237,6 +38455,9 @@ components:
       properties:
         attachment:
           $ref: '#/components/schemas/AttachmentInput'
+        clientMessageId:
+          maxLength: 128
+          type: string
         message:
           maxLength: 4096
           minLength: 1
@@ -38978,6 +39199,20 @@ components:
           format: double
           minimum: 0
           type: number
+        gpuMeasured:
+          description: True where a per-process GPU utilization reading was reported
+            for this process.
+          type: boolean
+        gpuMemoryBytes:
+          description: Device memory attributed to this process where reported.
+          minimum: 0
+          type: integer
+        gpuPercent:
+          description: GPU utilization share where measured; unmeasured reads as zero
+            with gpuMeasured false.
+          format: double
+          minimum: 0
+          type: number
         pid:
           type: integer
         ppid:
@@ -38991,6 +39226,9 @@ components:
       - rssBytes
       - cpuPercent
       - command
+      - gpuPercent
+      - gpuMeasured
+      - gpuMemoryBytes
       type: object
     SessionMemoryResponse:
       properties:
@@ -38999,6 +39237,19 @@ components:
         cpuPercent:
           description: Share of one core the whole tree used since the previous sample;
             zero on the first.
+          format: double
+          minimum: 0
+          type: number
+        gpuMeasured:
+          description: True where the platform can measure per-process GPU utilization,
+            so a zero share is measured idle; false where it cannot.
+          type: boolean
+        gpuMemoryBytes:
+          description: Device memory summed over measured processes in the tree.
+          minimum: 0
+          type: integer
+        gpuPercent:
+          description: Summed measured per-process GPU shares in the tree.
           format: double
           minimum: 0
           type: number
@@ -39023,6 +39274,9 @@ components:
       - rssBytes
       - processCount
       - cpuPercent
+      - gpuPercent
+      - gpuMeasured
+      - gpuMemoryBytes
       - sampledAt
       - processes
       type: object
@@ -41209,6 +41463,9 @@ components:
           type: string
         fastMode:
           type: boolean
+        folder:
+          maxLength: 80
+          type: string
         harness:
           enum:
           - claude-code
@@ -41370,6 +41627,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         secret:
           type: string
@@ -41390,6 +41648,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         shellTerminal:
           $ref: '#/components/schemas/CodexAccountLoginTerminalResponse'
@@ -41861,6 +42120,27 @@ components:
           format: double
           minimum: 0
           type: number
+        gpuName:
+          description: Device name where the platform reports one.
+          type: string
+        gpuPerProcessSupported:
+          description: True where the platform can attribute GPU utilization to processes;
+            false where it reports only the device.
+          type: boolean
+        gpuPercent:
+          format: double
+          minimum: 0
+          type: number
+        gpuSupported:
+          description: False where no machine-wide GPU reading is available on this
+            platform.
+          type: boolean
+        gpuTotalBytes:
+          minimum: 0
+          type: integer
+        gpuUsedBytes:
+          minimum: 0
+          type: integer
         load1:
           format: double
           type: number
@@ -41897,6 +42177,11 @@ components:
       - load1
       - cpuPercent
       - cpuMeasured
+      - gpuSupported
+      - gpuPerProcessSupported
+      - gpuPercent
+      - gpuUsedBytes
+      - gpuTotalBytes
       - pressureRaw
       - pressureSource
       type: object
@@ -42660,6 +42945,7 @@ components:
           - codex
           - agy
           - opencode
+          - grok
           type: string
         windows:
           items:

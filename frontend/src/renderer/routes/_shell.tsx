@@ -48,6 +48,7 @@ import { SessionImportDialog } from "../components/SessionImportDialog";
 import { MoveSessionDialog } from "../components/MoveSessionDialog";
 import { NewOrchestratorDialog } from "../components/projectbots/NewOrchestratorOnboarding";
 import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSuggestionsHost";
+import { MoveSessionsDialog } from "../components/cloud-suggestions/MoveSessionsDialog";
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
@@ -87,6 +88,7 @@ import { useReturnToUpgradeAfterSignIn } from "../lib/cloud-upgrade";
 import { resolveCssColorToHex } from "../lib/css-color";
 import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import { addRendererExceptionStep, captureRendererEvent, captureRendererException } from "../lib/telemetry";
 import { captureProjectAddFailed } from "../lib/project-lifecycle-telemetry";
 import { noteUpgradeSource } from "../lib/cloud-telemetry";
@@ -245,6 +247,9 @@ function ShellLayoutWithSettings() {
 			{/* Outside ShellLayout, so links it holds survive every route and the
 			    startup loader that replaces the shell while the daemon restarts. */}
 			<SharedArtifactLinkHost />
+			{/* Outside ShellLayout, so a running move stays in its dialog while the daemon restarts. */}
+			<MoveSessionDialog />
+			<MoveSessionsDialog />
 		</SettingsProvider>
 	);
 }
@@ -735,6 +740,9 @@ function ShellLayout() {
 	// Counts a switch to another session and where it started (sidebar, tab, Cmd+K…).
 	useEffect(() => {
 		if (scopedSession?.id) uiUsage.sessionViewed(sessionUiKey(scopedSession.id, routeParams.hostId));
+	}, [routeParams.hostId, scopedSession?.id]);
+	useEffect(() => {
+		if (scopedSession?.id) useUiStore.setState({ lastOpenSessionKey: sessionUiKey(scopedSession.id, routeParams.hostId) });
 	}, [routeParams.hostId, scopedSession?.id]);
 	// Warms the New Task composer's model-catalog cache while the user is just
 	// looking at the project, so the picker never shows a loading flash the
@@ -1886,7 +1894,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			<SidebarToastProvider>
 				{shellReady ? (<>
 				<NotificationRuntime />
-				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
+				{firstRunOnboardingOpen || skipIntroScreens ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
 				<TrayRuntime workspaces={workspaces} remoteWorkspaces={remoteWorkspaces} remoteHosts={remoteHosts} />
 				<SharedWithYouNotifier />
 				{/* Logged-in Cloud harnesses' model lists, ready before any picker or the Models tab asks. */}
@@ -1922,12 +1930,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<FirstRunOnboarding shellReady={shellReady} />
 				{shellReady ? (<>
 				<ArchiveOnMergeNotice />
-				<FirstTaskFunnel />
+				{skipIntroScreens ? null : <FirstTaskFunnel />}
 				<ArchiveModalHost />
 				<GlobalToast />
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
-				<MoveSessionDialog />
 				<NewOrchestratorDialog />
 				<CloudSuggestionsHost />
 				<LeaveShareDialog />

@@ -513,6 +513,19 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByRole("button", { name: /^Worked for/ })).toBeInTheDocument();
 	});
 
+	it("shows the worker's attachments in the receiving chat without its prompt suffix", () => {
+		const files = "Attached files (read these files in the workspace for context):\n- .ao/attachments/attachment-a.png\n- .ao/attachments/attachment-b.txt (name \"launch.txt\")";
+		renderOrchestrator([
+			{ ...automation("t1", 1, `[from proj-187] Ready\n\n${files}`), senderSessionId: "proj-187" },
+			reply("t1", 2, "Ready to launch?"),
+		]);
+		const row = screen.getByTestId("worker-update");
+		expect(row).toHaveTextContent("Ready");
+		expect(within(row).getByRole("list", { name: "Attached files" }).children).toHaveLength(2);
+		expect(within(row).getByTitle("launch.txt")).toBeInTheDocument();
+		expect(row).not.toHaveTextContent("read these files");
+	});
+
 	it("draws an older worker message that names its sender only in its prefix as a row titled by the session", () => {
 		const workspaces = [{
 			id: "proj", name: "proj", path: "/tmp/proj",
@@ -1652,14 +1665,29 @@ describe("messages an outside tool relayed", () => {
 			reply("t1", 2, "Done."),
 			{ ...automation("t2", 3, ask), clientMessageId: "automation-run-2" },
 			reply("t2", 4, "Done again."),
+			{ ...automation("t3", 5, ask), senderLabel: "Daily debt", clientMessageId: "automation-run-3" },
+			reply("t3", 6, "Done on Cloud."),
 		], vi.fn(), [], "worker");
 
-		const [named, older] = screen.getAllByTestId("agent-message");
+		const [named, older, cloud] = screen.getAllByTestId("agent-message");
+		expect(within(cloud!).getByRole("link", { name: "Daily debt" })).toHaveAttribute("href", "ao://automations");
 		expect(within(named!).getByRole("link", { name: "Nightly triage" })).toHaveAttribute("href", "ao://automations");
 		expect(named).toHaveTextContent(ask);
 		expect(within(older!).getByRole("link", { name: "Automation" })).toBeInTheDocument();
 		expect(named!.closest("[data-find-message-id]")?.querySelector("[data-chat-message-body]")).toHaveTextContent(ask);
 		expect(older!.closest("[data-find-message-id]")).toBeNull();
+	});
+
+	it("draws a spawn brief whose orchestrator is not listed as an unlinked orchestrator row, never as its person's", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "## Task\nFix the build"), origin: "human", authorName: "Ada", senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Juniper" },
+			reply("t1", 2, "On it."),
+		], vi.fn(), [], "worker");
+
+		const row = screen.getByTestId("agent-message");
+		expect(row).toHaveTextContent("Orchestrator");
+		expect(row).not.toHaveTextContent("Ada");
+		expect(within(row).queryByRole("link")).toBeNull();
 	});
 
 	it("leaves a named AO Cloud automation to its own row", () => {

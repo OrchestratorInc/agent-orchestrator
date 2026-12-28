@@ -15,6 +15,7 @@ import type {
 import { isAnalyticsOptedOut, onAnalyticsOptedOut } from "./analytics-opt-out";
 import { captureRendererEvent, captureRendererEventOnUnload } from "./telemetry";
 import { captureOnboardingFailureToSentry } from "./sentry";
+import { skipIntroScreens } from "./skip-intro-screens";
 import { noteOnboardingPagesFinished, onboardingInProgress, onboardingWindowOpen, resetOnboardingFlowForTests, setOnboardingWindowOpen } from "./onboarding-flow";
 
 export { onboardingInProgress, setOnboardingTourStep } from "./onboarding-flow";
@@ -141,9 +142,9 @@ function captureOnUnload(event: string, properties: Record<string, unknown>) {
 	captureRendererEventOnUnload(event, { run_kind: currentOnboardingRunKind(), ...properties });
 }
 
-/** False while analytics is opted out: nothing is counted, stored or sent then. */
+/** False while analytics is opted out or intro screens are skipped: nothing is counted, stored or sent then. */
 function tracking(): boolean {
-	return !isAnalyticsOptedOut();
+	return !skipIntroScreens && !isAnalyticsOptedOut();
 }
 
 // ── Steps ────────────────────────────────────────────────────────────────────
