@@ -27,10 +27,13 @@ import {
 	artifactKey,
 	artifactLocation,
 	artifactLocationCounts,
+	artifactOpenedAt,
 	artifactOwner,
 	canChangeSessionArtifacts,
 	filterArtifactGroups,
 	hostArtifactLocation,
+	pinsByArtifactId,
+	savedArtifactKey,
 	sharedArtifactRow,
 	type ArtifactGroup,
 	type ArtifactLocation,
@@ -149,7 +152,7 @@ export function ArtifactsView() {
 	const setFilters = useArtifactsViewStore((state) => state.setFilters);
 	const [preview, setPreview] = useState<{ row: ArtifactRow; projectName: string; source: PreviewSource } | null>(null);
 	// Each preview opened counts as an open, for the composer's and palette's Recently opened.
-	const previewKey = preview ? artifactKey(preview.row) : undefined;
+	const previewKey = preview ? savedArtifactKey(preview.row) : undefined;
 	const [openedArtifacts, setOpenedArtifacts] = useState(readOpenedArtifacts);
 	useEffect(() => {
 		if (!previewKey) return;
@@ -189,7 +192,11 @@ export function ArtifactsView() {
 	const previewSessionFiles = useMemo(() => (previewRow && !previewRow.kept ? sessionFilesOf(previewRow) : undefined), [previewRow, sessionFilesOf]);
 	const view = useArtifactsViewStore((state) => state.view);
 	const setView = useArtifactsViewStore((state) => state.setView);
-	const pinnedArtifactIds = useArtifactsViewStore((state) => state.pinnedArtifactIds);
+	const savedPins = useArtifactsViewStore((state) => state.pinnedArtifactIds);
+	const pinnedArtifactIds = useMemo(() => pinsByArtifactId(savedPins, groups.flatMap((group) => group.rows)), [savedPins, groups]);
+	useEffect(() => {
+		if (pinnedArtifactIds !== savedPins) useArtifactsViewStore.getState().setPinnedArtifacts(pinnedArtifactIds);
+	}, [pinnedArtifactIds, savedPins]);
 	const sort = useArtifactsViewStore((state) => state.sort);
 	const setSort = useArtifactsViewStore((state) => state.setSort);
 	const scratchpadName = t("standalone.workspaceName");
@@ -218,7 +225,7 @@ export function ArtifactsView() {
 						: place === "local" ? t("artifacts.locationLocal")
 						: (row.hostId && hostLabels.get(row.hostId)) || t("artifacts.locationRemote"),
 					owner: artifactOwner(row, cloudUserId),
-					pinned: pinned.has(artifactKey(row)),
+					pinned: pinned.has(savedArtifactKey(row)),
 				};
 			}))
 			.sort((left, right) => Number(right.pinned) - Number(left.pinned)
@@ -333,7 +340,9 @@ export function ArtifactsView() {
 			const deleted = rows.filter((_, index) => results[index]?.status === "fulfilled").map(artifactKey);
 			const failures = results.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
 			const { unpinArtifact } = useArtifactsViewStore.getState();
-			for (const id of deleted) unpinArtifact(id);
+			rows.forEach((row, index) => {
+				if (results[index]?.status === "fulfilled") unpinArtifact(savedArtifactKey(row));
+			});
 			setSelectedIds((current) => new Set([...current].filter((id) => !deleted.includes(id))));
 			const hostIds = new Set(rows.flatMap((row) => row.hostId && !row.cloud ? [row.hostId] : []));
 			await Promise.all([
@@ -443,7 +452,7 @@ export function ArtifactsView() {
 		const own = cards
 			.filter((card) => card.owner === "mine" && !card.row.shared)
 			.flatMap((card) => {
-				const time = openedArtifacts.get(artifactKey(card.row));
+				const time = artifactOpenedAt(card.row, openedArtifacts);
 				return time === undefined ? [] : [{ card, time }];
 			});
 		return [...others, ...own]
@@ -980,7 +989,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	sharedPreview?: boolean;
 }) {
 	const { t } = useTranslation();
-	const id = artifactKey(row);
+	const id = savedArtifactKey(row);
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
 	const share = useArtifactShareFile(row);
 	const sessionFilesOf = useContext(SessionFilesContext);

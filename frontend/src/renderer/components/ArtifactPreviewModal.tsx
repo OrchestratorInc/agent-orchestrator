@@ -8,7 +8,7 @@ import { useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudA
 import { useCloudCp } from "../hooks/useCloudCp";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { useArtifactFrameEscape } from "../lib/artifact-escape";
-import { artifactKey, canChangeSessionArtifacts, type ArtifactRow } from "../lib/artifacts";
+import { artifactKey, savedArtifactKey, canChangeSessionArtifacts, type ArtifactRow } from "../lib/artifacts";
 import type { ArtifactMenuAction } from "../lib/artifact-menu";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
@@ -65,7 +65,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedF
 	const titleRef = useRef<HTMLHeadingElement>(null);
 	// Escape pressed in the previewed page never reaches the dialog's own handler.
 	useArtifactFrameEscape(Boolean(artifact), () => titleRef.current?.closest("[role='dialog']") ?? null, onClose);
-	const id = artifact ? artifactKey(artifact) : "";
+	const id = artifact ? savedArtifactKey(artifact) : "";
 	const pinned = useArtifactsViewStore((state) => state.pinnedArtifactIds.includes(id));
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
 	const share = useArtifactShareFile(artifact);

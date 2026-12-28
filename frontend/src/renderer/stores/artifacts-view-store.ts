@@ -75,6 +75,7 @@ type ArtifactsViewState = ArtifactViewPreferences & {
 	toggleSection: (sectionId: string) => void;
 	togglePinnedArtifact: (artifactId: string) => void;
 	unpinArtifact: (artifactId: string) => void;
+	setPinnedArtifacts: (artifactIds: readonly string[]) => void;
 };
 
 /** The saved preferences of `state` with `change` applied, written to storage. */
@@ -113,4 +114,5 @@ export const useArtifactsViewStore = create<ArtifactsViewState>((set) => ({
 	unpinArtifact: (artifactId) => set((state) => changed(state, {
 		pinnedArtifactIds: state.pinnedArtifactIds.filter((id) => id !== artifactId),
 	})),
+	setPinnedArtifacts: (artifactIds) => set((state) => changed(state, { pinnedArtifactIds: [...artifactIds] })),
 }));

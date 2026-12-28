@@ -152,15 +152,46 @@ export function artifactChangeError(error: unknown, viewOnly: string): unknown {
 }
 
 /**
- * An artifact's identity across hosts, for pins, selection and list keys. A
- * remote host's session ID can equal one on this computer, so its key names
- * the host too; this computer's keep their earlier form, so saved pins still
- * match.
+ * An artifact's place across hosts, for selection and list keys. A remote
+ * host's session ID can equal one on this computer, so its key names the host
+ * too. What is saved about an artifact uses savedArtifactKey.
  */
 export function artifactKey(artifact: Pick<ArtifactRow, "sessionId" | "path"> & { hostId?: string }): string {
 	return artifact.hostId
 		? JSON.stringify([artifact.sessionId, artifact.path, artifact.hostId])
 		: JSON.stringify([artifact.sessionId, artifact.path]);
+}
+
+/**
+ * The key pins and opens are saved under: the artifact's ID, which a rename
+ * keeps, else its path (artifactKey), as everything was saved before. The two
+ * never match each other: a path key has no empty part.
+ */
+export function savedArtifactKey(artifact: Pick<ArtifactRow, "id" | "sessionId" | "path"> & { hostId?: string }): string {
+	return artifact.id ? JSON.stringify([artifact.sessionId, "", artifact.hostId ?? "", artifact.id]) : artifactKey(artifact);
+}
+
+/** When an artifact was last opened, from what is saved under its ID and, from before, its path. */
+export function artifactOpenedAt(artifact: Parameters<typeof savedArtifactKey>[0], opened: ReadonlyMap<string, number>): number | undefined {
+	return opened.get(savedArtifactKey(artifact)) ?? opened.get(artifactKey(artifact));
+}
+
+/**
+ * Pins saved by path, moved to the ID of the artifact now at that path, or of
+ * the one renamed from it when nothing is there. A pin whose artifact is not
+ * listed stays as saved. Returns `pins` itself when nothing moved.
+ */
+export function pinsByArtifactId(pins: readonly string[], rows: readonly ArtifactRow[]): readonly string[] {
+	if (pins.length === 0) return pins;
+	const byPath = new Map(rows.map((row) => [artifactKey(row), savedArtifactKey(row)]));
+	for (const row of rows) {
+		for (const path of row.id ? row.previousPaths ?? [] : []) {
+			const key = artifactKey({ ...row, path });
+			if (!byPath.has(key)) byPath.set(key, savedArtifactKey(row));
+		}
+	}
+	const moved = [...new Set(pins.map((pin) => byPath.get(pin) ?? pin))];
+	return moved.length === pins.length && moved.every((pin, index) => pin === pins[index]) ? pins : moved;
 }
 
 /** One project's artifacts, newest first. */
@@ -345,7 +376,7 @@ export type ArtifactFilters = {
 	owner?: ArtifactOwner;
 	/** The control-plane user ID that owner compares a cloud session's creator with. */
 	cloudUserId?: string;
-	/** Keys (artifactKey) of the only rows to keep, for the Pinned filter; undefined keeps every row. */
+	/** Keys (savedArtifactKey) of the only rows to keep, for the Pinned filter; undefined keeps every row. */
 	onlyKeys?: ReadonlySet<string>;
 };
 
@@ -457,7 +488,7 @@ export function filterArtifactGroups(groups: readonly ArtifactGroup[], filters: 
 				rows: group.rows.filter((row) =>
 					(!location || artifactLocation(row, group) === location)
 					&& (!filters.owner || artifactOwner(row, filters.cloudUserId) === filters.owner)
-					&& (!filters.onlyKeys || filters.onlyKeys.has(artifactKey(row)))
+					&& (!filters.onlyKeys || filters.onlyKeys.has(savedArtifactKey(row)))
 					&& (types.length === 0 || types.includes(artifactType(row)))
 					&& (sharings.length === 0 || matchesSharing(sharings, artifactSharing(row)))
 					&& (groupMatches

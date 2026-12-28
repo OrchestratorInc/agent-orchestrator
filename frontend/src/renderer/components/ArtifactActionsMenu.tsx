@@ -17,7 +17,7 @@ import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudArtifacts";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpClient } from "../lib/cloud-cp";
-import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink } from "../lib/artifacts";
+import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink, savedArtifactKey } from "../lib/artifacts";
 import { evictArtifactFramesForArtifact } from "../lib/artifact-frame-cache";
 import { fileMediaKind } from "../lib/file-media";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
@@ -184,7 +184,9 @@ export function ArtifactActionsMenu({
 			setConfirmingDelete(false);
 			warnLinksStillLive(t, linksLive);
 			evictArtifactFramesForArtifact(session.id, artifact.path, hostId);
-			useArtifactsViewStore.getState().unpinArtifact(artifactKey({ sessionId: session.id, path: artifact.path, hostId }));
+			const saved = { id: artifact.id, sessionId: session.id, path: artifact.path, hostId };
+			// Under its path too: a pin saved before IDs moves to its ID only on the Artifacts page.
+			for (const id of [savedArtifactKey(saved), artifactKey(saved)]) useArtifactsViewStore.getState().unpinArtifact(id);
 			onDeleted?.();
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: session.cloud ? cloudSessionsQueryKey : workspaceQueryKeyForHost(hostId) }),

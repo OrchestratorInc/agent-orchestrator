@@ -1,5 +1,5 @@
 /**
- * When this person last opened each artifact in the app, by artifactKey, so
+ * When this person last opened each artifact in the app, by savedArtifactKey, so
  * pickers can list what they looked at last first. Kept on this computer only
  * (localStorage, under the app's ~/.ao/electron profile): a key and a time,
  * never a file's name, path contents or link token.
@@ -19,7 +19,7 @@ function storage(): Storage | undefined {
 	}
 }
 
-/** Each artifact's last open, as epoch milliseconds, by artifactKey. */
+/** Each artifact's last open, as epoch milliseconds, by savedArtifactKey; read one with artifactOpenedAt. */
 export function readOpenedArtifacts(): ReadonlyMap<string, number> {
 	try {
 		// A refused or broken storage only loses the ordering hint.
