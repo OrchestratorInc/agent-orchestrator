@@ -72,8 +72,8 @@ func accountUsage(ctx context.Context, binary string) string {
 	}
 	var lines []string
 	for line := range strings.Lines(string(output)) {
-		line, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
-		if ok && !strings.Contains(line, "https://") {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "- ")
+		if line != "" && !strings.Contains(line, "https://") {
 			lines = append(lines, line)
 		}
 	}
