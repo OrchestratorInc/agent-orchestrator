@@ -311,8 +311,15 @@ func (c *Controller) dropSteeredCI(clientIDs []string) {
 	}
 	ctx := context.WithoutCancel(c.bgCtx)
 	for _, clientID := range clientIDs {
-		if err := dropped(ctx, c.sessionID, clientID); err != nil {
-			c.log.Warn("chat: re-arm steered CI", "session", c.sessionID, "clientMessageId", clientID, "error", err)
+		var err error
+		for _, delay := range []time.Duration{0, 50 * time.Millisecond, 150 * time.Millisecond, 500 * time.Millisecond} {
+			time.Sleep(delay)
+			if err = dropped(ctx, c.sessionID, clientID); err == nil {
+				break
+			}
+		}
+		if err != nil {
+			c.log.Error("chat: re-arm steered CI", "session", c.sessionID, "clientMessageId", clientID, "error", err)
 		}
 	}
 }

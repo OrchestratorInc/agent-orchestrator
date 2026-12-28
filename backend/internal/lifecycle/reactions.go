@@ -34,7 +34,7 @@ type reactionState struct {
 	// seen/attempts during this process. Lazy: we only pay the DB read on the
 	// first reaction touching each PR after startup.
 	loaded map[string]bool
-	// pendingRearm tracks PR URLs whose merge-conflict re-arm has been applied
+	// pendingRearm tracks PR URLs whose merge-conflict or dropped-nudge re-arm has been applied
 	// in memory but whose durable write failed. The in-memory delete stands (a
 	// conflict returning in this process must still nudge), so without this the
 	// next re-arm would see nothing armed, take the early return, and never

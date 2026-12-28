@@ -561,6 +561,27 @@ func TestUncertainSteerWhoseCheckCannotFinishIsSentAgain(t *testing.T) {
 	}
 }
 
+func TestDroppedNudgeWhoseRecordFailedIsRecordedByARetry(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityActive)
+	m.SetChatQueue(&fakeChatQueue{})
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+	clientID := msg.clientIDs[0]
+	st.signatureWriteErr = context.DeadlineExceeded
+	if err := m.QueuedNudgeDropped(ctx, "mer-1", clientID); err == nil {
+		t.Fatal("want the failed write reported")
+	}
+	st.signatureWriteErr = nil
+	if err := m.QueuedNudgeDropped(ctx, "mer-1", clientID); err != nil {
+		t.Fatal(err)
+	}
+	restarted := New(st, msg)
+	restarted.SetChatQueue(&fakeChatQueue{})
+	st.observe(t, restarted, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+	if got := msg.sent(); len(got) != 2 {
+		t.Fatalf("a restart suppressed the re-armed failure: %q", got)
+	}
+}
+
 func TestVerificationThatFinishesBeforeTheSteerReturnsIsKept(t *testing.T) {
 	m, st, msg := watchingChat(domain.ActivityActive)
 	m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
