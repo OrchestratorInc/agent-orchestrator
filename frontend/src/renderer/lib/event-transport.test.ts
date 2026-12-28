@@ -1478,7 +1478,7 @@ describe("id-only session updates", () => {
 		}
 	});
 
-	it.each(["daemon replacement", "failed poll"])("discards the delayed row and retries the list after %s", async (reason) => {
+	it.each(["daemon replacement", "failed poll", "status change", "kill rollback"])("discards the delayed row and retries the list after %s", async (reason) => {
 		vi.useFakeTimers();
 		const client = new QueryClient();
 		const initial = [{ id: "p", sessions: [{ id: "a" }] }];
@@ -1492,11 +1492,20 @@ describe("id-only session updates", () => {
 			status({ state: "ready", port: 3001, pid: 10 });
 			await vi.advanceTimersByTimeAsync(5_100);
 			client.setQueryData(workspaceQueryKey, initial);
+			if (reason === "kill rollback") {
+				trackOptimisticSessionKill("a");
+				client.setQueryData(workspaceQueryKey, [{ id: "p", sessions: [{ id: "a", isTerminated: true }] }]);
+			}
 			const invalidate = vi.spyOn(client, "invalidateQueries");
 			idOnly("a");
 			await vi.advanceTimersByTimeAsync(160);
 			if (reason === "daemon replacement") {
 				status({ state: "ready", port: 3001, pid: 11 });
+			} else if (reason === "status change") {
+				sessionRow("a", "waiting_input");
+			} else if (reason === "kill rollback") {
+				clearOptimisticSessionKill("a");
+				client.setQueryData(workspaceQueryKey, initial);
 			} else {
 				await client.prefetchQuery({ queryKey: workspaceQueryKey, queryFn: () => Promise.reject(new Error("poll failed")), retry: false });
 			}
@@ -1508,6 +1517,7 @@ describe("id-only session updates", () => {
 			expect(invalidate).toHaveBeenCalledWith({ queryKey: workspaceQueryKey }, { cancelRefetch: false });
 			if (reason === "failed poll") expect(client.getQueryState(workspaceQueryKey)?.status).toBe("error");
 		} finally {
+			clearOptimisticSessionKill("a");
 			disconnect();
 			client.clear();
 		}

@@ -879,11 +879,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					listsAtStart = successfulLists;
 					const previous = cachedRow(id);
 					const { session, readStartedAt } = await readLocalSession(id);
-					// Only a successful list covers this event. A failed poll must
-					// leave its error intact and take the throttled retry path.
 					if (list?.state.fetchStatus === "fetching") await list.promise;
-					if (!current() || listsAtStart !== successfulLists || cachedRow(id) !== previous) return;
-					if (session?.id !== id || !patchWorkspaceSession(queryClient, session, readStartedAt)) queueIdOnlyWorkspaceRefresh(true);
+					if (!current() || workspaceInvalidationPending || listsAtStart !== successfulLists) return;
+					if (cachedRow(id) !== previous || session?.id !== id || !patchWorkspaceSession(queryClient, session, readStartedAt)) {
+						queueIdOnlyWorkspaceRefresh(true);
+					}
 				} catch {
 					if (current() && listsAtStart === successfulLists) queueIdOnlyWorkspaceRefresh(true);
 				} finally {
