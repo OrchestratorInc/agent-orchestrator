@@ -280,6 +280,7 @@ export function AgentModelPicker({
 	loadingModels,
 	savedModel,
 	title,
+	lockedReason,
 	mark,
 	extras,
 	autoCompact,
@@ -306,6 +307,7 @@ export function AgentModelPicker({
 	/** The model the session last ran, named while its current models load. */
 	savedModel?: string;
 	title?: string;
+	lockedReason?: string;
 	/** A flag on the trigger, such as a substituted model. */
 	mark?: ReactNode;
 	/** The current agent's other settings, as menu rows under its effort. Given the picker's pick, called when one is changed. */
@@ -796,6 +798,7 @@ export function AgentModelPicker({
 			<OptionMenuTrigger variant="ghost"
 				ref={management.triggerRef}
 				disabled={disabled && agentSwitch.disabled}
+				lockedReason={lockedReason}
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
 				aria-label={terminal

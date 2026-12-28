@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Trash2 } from "@/components/app-icons";
 import { createFolder, deleteFolder, moveSessionToFolder, renameFolder, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover";
+import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { sessionUiKey } from "../lib/hosts";
 import type { SessionRowIndicator } from "../lib/session-presentation";
 import { cn } from "../lib/utils";
@@ -21,6 +22,7 @@ import { Pressable } from "./ui/pressable";
 
 const MAX_FOLDER_NAME_LENGTH = 80;
 const FOLDER_TOGGLE_REPEAT_MS = 800;
+const FOLDER_DOUBLE_CLICK_SLOP_PX = 6;
 
 /** Marks the row a dragged session would land in. */
 export function DropOutline() {
@@ -220,7 +222,8 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 	const setFolderCollapsed = useSidebarViewStore((state) => state.setFolderCollapsed);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const refocusRef = useRef(false);
-	const lastToggleRef = useRef<{ at: number; collapsedBefore: boolean; nameClickAfterPause: boolean } | null>(null);
+	const lastToggleRef = useRef<{ at: number; x: number; y: number; collapsedBefore: boolean; nameClickAfterPause: boolean } | null>(null);
+	const { boxRef: nameRef, textRef: nameTrackRef } = useTitleMarquee();
 	useEffect(() => {
 		if (editing || !refocusRef.current) return;
 		refocusRef.current = false;
@@ -267,8 +270,9 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 		<ContextMenu>
 			<ContextMenuTrigger asChild>
 				<div
-					className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "group/folder flex h-8 w-full items-center rounded-lg text-sm hover:text-foreground", highlighted || signal?.urgent ? "text-foreground" : "text-muted-foreground")}
+					className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "group/folder group/session-row flex h-8 w-full items-center rounded-lg text-sm hover:text-foreground", highlighted || signal?.urgent ? "text-foreground" : "text-muted-foreground")}
 					data-folder-header=""
+					data-marquee-ready=""
 				>
 					<NavRowHighlight active={highlighted} />
 					{dropOver ? <DropOutline /> : null}
@@ -276,12 +280,13 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 						aria-expanded={!folder.collapsed}
 						aria-keyshortcuts="F2"
 						aria-label={[folder.name, folder.collapsed ? String(count) : "", signal?.label].filter(Boolean).join(", ")}
-						className="relative z-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 pr-2 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring [&_svg]:size-icon-sm"
+						className="relative z-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 pr-2 text-left outline-hidden group-hover/folder:pr-sidebar-project-actions-single [[data-folder-header]:has(>span>[data-state=open])>&]:pr-sidebar-project-actions-single focus-visible:ring-2 focus-visible:ring-sidebar-ring [&_svg]:size-icon-sm"
 						data-telemetry-id="sidebar.folder_toggle"
 						onClick={(event) => {
 							const onName = event.target instanceof Element && event.target.closest("[data-folder-name]") !== null;
 							const last = lastToggleRef.current;
-							if (event.detail === 2 && onName && last?.nameClickAfterPause) {
+							const sameSpot = last !== null && Math.abs(event.clientX - last.x) <= FOLDER_DOUBLE_CLICK_SLOP_PX && Math.abs(event.clientY - last.y) <= FOLDER_DOUBLE_CLICK_SLOP_PX;
+							if (event.detail === 2 && sameSpot && last?.nameClickAfterPause) {
 								lastToggleRef.current = null;
 								setFolderCollapsed(folder.id, last.collapsedBefore);
 								beginRename();
@@ -290,6 +295,8 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 							const at = event.timeStamp;
 							lastToggleRef.current = {
 								at,
+								x: event.clientX,
+								y: event.clientY,
 								collapsedBefore: folder.collapsed,
 								nameClickAfterPause: event.detail === 1 && onName && (!last || at - last.at > FOLDER_TOGGLE_REPEAT_MS),
 							};
@@ -304,9 +311,11 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 						type="button"
 					>
 						<Icon aria-hidden="true" className="shrink-0" />
-						<span className="min-w-0 truncate" data-folder-name="">{folder.name}</span>
+						<span className="session-title min-w-0" data-folder-name="" ref={nameRef}>
+							<span className="session-title-track" ref={nameTrackRef}>{folder.name}</span>
+						</span>
 						{folder.collapsed ? (
-							<span className="ml-auto inline-flex shrink-0 items-center group-hover/folder:invisible" data-folder-summary="">
+							<span className="ml-auto inline-flex shrink-0 items-center group-hover/folder:hidden [[data-folder-header]:has(>span>[data-state=open])>button>&]:hidden" data-folder-summary="">
 								{signal ? <SessionStatusDot indicator={signal.indicator} session={signal.session} /> : null}
 								<span className="text-caption tabular-nums text-muted-foreground">{count}</span>
 							</span>
