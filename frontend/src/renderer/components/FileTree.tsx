@@ -653,7 +653,7 @@ function ChangedFileTree({
 		const normalizedFilter = workspacePathSearchKey(filterText.trim());
 		const allFiles = flattenChangedFiles(data);
 		return normalizedFilter
-			? allFiles.filter((file) => workspacePathSearchKey(file.path).includes(normalizedFilter))
+			? allFiles.filter((file) => workspacePathSearchKey(`${file.path} ${file.previousPath ?? ""}`).includes(normalizedFilter))
 			: allFiles;
 	}, [data, filterText]);
 	const filesByPath = useMemo(() => new Map(files.map((file) => [treePath(file.path), file])), [files]);

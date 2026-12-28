@@ -654,11 +654,11 @@ func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, boo
 	return []byte(out), size, true, false, nil
 }
 
-// workspaceSearchKey canonicalizes before lowercasing (which can treat
-// equivalent spellings differently) and recomposes any combining sequences
-// produced by lowercasing. The key is only used for comparison, never as a path.
+// workspaceSearchKey decomposes before lowercasing, because strings.ToLower
+// drops the dot of a composed İ, then recomposes. The key is only used for
+// comparison, never as a path.
 func workspaceSearchKey(value string) string {
-	return norm.NFC.String(strings.ToLower(norm.NFC.String(value)))
+	return norm.NFC.String(strings.ToLower(norm.NFD.String(value)))
 }
 
 // gitEntry is a tree or index entry; the index does not record a size.

@@ -393,6 +393,15 @@ func TestSearchWorkspaceFilesPreservesCanonicallyEquivalentPaths(t *testing.T) {
 	}
 }
 
+func TestWorkspaceSearchKeyKeepsTheDotOfCapitalI(t *testing.T) {
+	want := workspaceSearchKey("i\u0307stanbul.txt")
+	for _, name := range []string{"I\u0307stanbul.txt", "\u0130stanbul.txt"} {
+		if got := workspaceSearchKey(name); got != want {
+			t.Errorf("workspaceSearchKey(%+q) = %+q, want %+q", name, got, want)
+		}
+	}
+}
+
 func workspaceChildRepo(t *testing.T, root, name, content string) string {
 	t.Helper()
 	dir := filepath.Join(root, name)
