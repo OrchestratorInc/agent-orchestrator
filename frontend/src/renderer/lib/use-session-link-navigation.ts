@@ -15,7 +15,7 @@ import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-sessi
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
 import type { SessionOpenOptions } from "./session-panel";
 
-export const SessionLinkFallbackContext = createContext<{ open: (url: string) => void; cancel: () => void } | null>(null);
+export const SessionLinkFallbackContext = createContext<{ open: (url: string, cloudProject: boolean) => void; cancel: () => void } | null>(null);
 
 export type SessionLinkSource = {
 	ready: boolean;
@@ -108,7 +108,9 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 		}
 		const resolved = resolveSessionLink(url, source.workspaces);
 		if (!resolved && !artifact && !remoteHostId && fallback) {
-			fallback.open(url);
+			// Even when the worker is off the first page, its project can
+			// distinguish an owned Cloud link from a same-ID machine session.
+			fallback.open(url, sourceKind === "cloud" && source.workspaces.some((entry) => entry.id === target.projectId));
 			return true;
 		}
 		if (!resolved) {
