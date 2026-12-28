@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -311,9 +312,11 @@ func (m *Manager) parkDuplicateOrchestrators(ctx context.Context, project domain
 	if err != nil {
 		return err
 	}
-	for _, id := range held {
-		defer m.endAgentOperation(id, agentOperationReconcile)
-	}
+	defer func() {
+		for _, id := range held {
+			m.endAgentOperation(id, agentOperationReconcile)
+		}
+	}()
 	if len(held) != len(ids) {
 		return ErrOperationInProgress
 	}
@@ -353,21 +356,43 @@ func (m *Manager) parkDuplicateOrchestrators(ctx context.Context, project domain
 		if rec.ID == conversation.SessionID {
 			continue
 		}
-		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
-			ref := ports.FencedRuntimeRef{Handle: runtimeHandle(rec.Metadata), SessionID: rec.ID, Generation: rec.Metadata.RuntimeLaunchID}
-			probe := m.runtime.ProbeFencedRuntime(ctx, ref)
-			if probe.Liveness != ports.FencedAlive && probe.Liveness != ports.FencedDead {
-				return errors.Errorf("duplicate %s runtime ownership uncertain: %s", rec.ID, probe.Reason)
-			}
-		}
-		if err := m.stopAgentController(ctx, rec); err != nil {
-			return errors.Errorf("stop duplicate %s: %w", rec.ID, err)
-		}
-		if err := m.lcm.MarkTerminated(ctx, rec.ID); err != nil {
-			return errors.Errorf("archive duplicate %s: %w", rec.ID, err)
+		if err := m.parkIdleOrchestrator(ctx, rec); err != nil {
+			return errors.Errorf("park duplicate %s: %w", rec.ID, err)
 		}
 	}
 	return nil
+}
+
+func (m *Manager) parkIdleOrchestrator(ctx context.Context, rec domain.SessionRecord) error {
+	if rec.Activity.State != domain.ActivityIdle && rec.Activity.State != domain.ActivityExited {
+		return ErrSessionTurnActive
+	}
+	if _, err := os.Stat(m.resumeAfterQuitPath(rec.ID)); !errors.Is(err, os.ErrNotExist) {
+		return ErrSessionTurnActive
+	}
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+		agent, ok := m.agents.Agent(rec.Harness)
+		if !ok {
+			return ErrUnknownHarness
+		}
+		if _, detached := agent.(ports.AgentNativeSessionTerminator); detached {
+			return errors.New("terminal may have a detached native session")
+		}
+		ref := ports.FencedRuntimeRef{Handle: runtimeHandle(rec.Metadata), SessionID: rec.ID, Generation: rec.Metadata.RuntimeLaunchID}
+		probe := m.runtime.ProbeFencedRuntime(ctx, ref)
+		if probe.Liveness != ports.FencedAlive && probe.Liveness != ports.FencedDead {
+			return errors.Errorf("runtime ownership uncertain: %s", probe.Reason)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := m.stopAgentController(ctx, rec); err != nil {
+		return err
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalIntentBudget)
+	defer cancel()
+	return m.lcm.MarkTerminated(writeCtx, rec.ID)
 }
 
 func (m *Manager) canRestartOrchestrator(ctx context.Context, rec domain.SessionRecord) bool {

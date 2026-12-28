@@ -485,3 +485,54 @@ func TestRestartLeavesUnresolvedOrchestratorsStopped(t *testing.T) {
 		}
 	}
 }
+
+func TestStartupPreservesUnfinishedOrDetachedOrchestrators(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		state                 domain.ActivityState
+		detached, interrupted bool
+	}{
+		{name: "active turn", state: domain.ActivityActive},
+		{name: "approval pending", state: domain.ActivityBlocked},
+		{name: "interrupted at quit", state: domain.ActivityExited, interrupted: true},
+		{name: "detached native controller", state: domain.ActivityIdle, detached: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newLifecycleManager()
+			m.dataDir = t.TempDir()
+			rec := mkLive("mer-1")
+			rec.Kind = domain.KindOrchestrator
+			rec.Metadata.RuntimeLaunchID = "launch"
+			rec.Activity.State = tc.state
+			st.sessions[rec.ID] = rec
+			native := &nativeTerminatingAgent{err: errors.New("cannot stop native session")}
+			if tc.detached {
+				m.agents = singleAgent{agent: native}
+			}
+			if tc.interrupted {
+				if err := m.noteResumeAfterQuit(rec.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := m.parkIdleOrchestrator(t.Context(), rec); err == nil || rt.destroyed != 0 || st.sessions[rec.ID].IsTerminated || native.calls != 0 {
+				t.Fatalf("unsafe retirement: err=%v runtime stops=%d native stops=%d", err, rt.destroyed, native.calls)
+			}
+		})
+	}
+}
+
+func TestStartupRecordsTerminationWhenStopUsesRemainingBudget(t *testing.T) {
+	m, st, rt, _ := newLifecycleManager()
+	m.dataDir = t.TempDir()
+	rec := mkLive("mer-1")
+	rec.Kind = domain.KindOrchestrator
+	rec.Metadata.RuntimeLaunchID = "launch"
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rt.onDestroy = func(int, ports.RuntimeHandle) { cancel() }
+	if err := m.parkIdleOrchestrator(ctx, rec); err != nil || !st.sessions[rec.ID].IsTerminated || rt.destroyed != 1 {
+		t.Fatalf("stop completion: err=%v terminated=%t stops=%d", err, st.sessions[rec.ID].IsTerminated, rt.destroyed)
+	}
+}
