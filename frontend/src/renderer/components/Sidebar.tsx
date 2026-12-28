@@ -967,7 +967,8 @@ export const Sidebar = memo(function Sidebar({
 	// Open whatever hides the active session, then scroll its row into view.
 	// Only a change of session triggers this, so a project the user collapses
 	// while staying on a session is left alone.
-	const activeSessionKey = selection.activeSessionId ?? selection.activeRemoteSessionId;
+	const activeSessionKey = selection.activeSessionId ?? (selection.activeRemoteSessionId && sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId));
+	const activeCombinedRow = selection.activeRemoteProjectId && combinedInto.get(sessionUiKey(selection.activeRemoteProjectId, selection.activeRemoteHostId))?.id;
 	const activeProjectKey = selection.activeProjectId;
 	// A project row's Orchestrator button opens its chat without touching the
 	// project's disclosure, so the reveal below must not expand the project for
@@ -1047,8 +1048,8 @@ export const Sidebar = memo(function Sidebar({
 		if (openActiveRemoteProject()) pendingRemoteReveal.current = null;
 	}, [activeSessionKey, openActiveRemoteProject, remoteWorkspaces]);
 	useEffect(() => {
-		if (combined) openActiveRemoteProject();
-	}, [combined, openActiveRemoteProject]);
+		if (activeCombinedRow) openActiveRemoteProject();
+	}, [activeCombinedRow, openActiveRemoteProject]);
 
 	// agent-orchestrator's sidebar resize: drag the right edge (200-420px,
 	// persisted), double-click to reset to 240px. Drives --ao-sidebar-w on :root,
@@ -1139,7 +1140,7 @@ export const Sidebar = memo(function Sidebar({
 	} = useShowMoreCap(
 		projectWorkspaces,
 		projectLimit,
-		selection.activeProjectId ?? (selection.activeRemoteProjectId ? combinedInto.get(sessionUiKey(selection.activeRemoteProjectId, selection.activeRemoteHostId))?.id : undefined),
+		selection.activeProjectId ?? activeCombinedRow,
 		isIconRail,
 	);
 	const projectContentOpen = (projectWorkspaces.length > 0 || remoteHosts.length > 0) && (projectsOpen || isIconRail);
