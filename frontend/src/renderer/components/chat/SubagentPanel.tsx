@@ -24,6 +24,7 @@ import {
 	SubagentTypeLabel,
 	useNow,
 } from "./SubagentTeam";
+import { ProviderMark } from "./ProviderMark";
 import { SubagentComposer } from "./SubagentComposer";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { isSubagentSpawn, isUnfinished, launchedSession, nestedSubagents, readSubagent, sessionChildTranscript, type Subagent, type SubagentEntry, type SubagentRef, type SubagentSession } from "./subagent-team";
@@ -453,7 +454,7 @@ function SubagentConversation({
 			{subagentKind && childSession && childSnapshot && !session?.isTerminated && !source.viewOnly ? (
 				<SubagentComposer sessionId={childSession} hostId={hostId} snapshot={childSnapshot} />
 			) : (
-				<ReadOnlyComposer model={ranModelLabel} viewOnly={source.viewOnly} />
+				<ReadOnlyComposer model={ranModelLabel} harness={childHarness} viewOnly={source.viewOnly} />
 			)}
 		</>
 	);
@@ -464,7 +465,7 @@ function SubagentConversation({
  * switched off: why it takes no message, in place of "Message the agent…", over the same
  * tools, each disabled. The model is the one the child ran, as text: nothing here changes it.
  */
-function ReadOnlyComposer({ model, viewOnly }: { model?: string; viewOnly?: boolean }) {
+function ReadOnlyComposer({ model, harness, viewOnly }: { model?: string; harness?: string; viewOnly?: boolean }) {
 	const { t } = useTranslation();
 	return (
 		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
@@ -489,9 +490,10 @@ function ReadOnlyComposer({ model, viewOnly }: { model?: string; viewOnly?: bool
 							<Plus aria-hidden="true" className="size-icon-sm" />
 						</Button>
 						{model ? (
-							<span data-testid="subagent-read-only-model" className="min-w-0 truncate px-3 text-control text-passive">
+							<span data-testid="subagent-read-only-model" className="flex min-w-0 items-center gap-1 px-3 text-control text-passive">
+								{harness ? <ProviderMark provider={harness} className="size-icon-sm" /> : null}
 								<span className="sr-only">{t("agentSwitch.model")} </span>
-								{model}
+								<span className="min-w-0 truncate">{model}</span>
 							</span>
 						) : null}
 					</div>
