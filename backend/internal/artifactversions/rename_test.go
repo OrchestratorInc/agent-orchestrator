@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -118,6 +119,32 @@ func TestRenameJustBeforeASaveKeepsTheArtifact(t *testing.T) {
 				t.Fatalf("history after an edit = %q", got)
 			}
 		})
+	}
+}
+
+// An agent that renames a file and registers its new name in one command keeps
+// the artifact, and so its history, comments and published link.
+func TestRenameJustBeforeRegisteringKeepsTheArtifact(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("draft.html", "one")
+	h.tick()
+	h.tick()
+	before := h.register("draft.html")
+	h.rename("draft.html", "report.html")
+
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.store, DataDir: h.cap.dataDir, ArtifactTracker: h.cap})
+	if _, err := svc.RegisterArtifacts(h.ctx, h.sess.ID, "", []string{"report.html"}); err != nil {
+		t.Fatal(err)
+	}
+	if after := h.row("report.html"); after.ID != before.ID || !slices.Equal(after.PreviousPaths, []string{"draft.html"}) {
+		t.Fatalf("artifact after registering = %+v, want %+v", after, before)
+	}
+	if gone := h.row("draft.html"); gone.ID != "" {
+		t.Fatalf("a second artifact stayed at the old name: %+v", gone)
+	}
+	if got := h.bodies("report.html"); !slices.Equal(got, []string{"one"}) {
+		t.Fatalf("history = %q", got)
 	}
 }
 

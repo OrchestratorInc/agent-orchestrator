@@ -54,6 +54,12 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 		}
 		registrations = append(registrations, registration)
 	}
+	// A file renamed since the last scan must move its row first: registering
+	// its new path would start a new artifact there.
+	if err := s.trackArtifacts(ctx, rec); err != nil {
+		s.emitArtifactRegisterFailed(source, domain.ArtifactRegisterInternal)
+		return ArtifactRegistration{}, errors.Errorf("scan artifacts of %s: %w", id, err)
+	}
 	known, knownOK := s.registeredArtifactPaths(ctx, id)
 	registered, found, err := s.store.AddSessionArtifacts(ctx, id, registrations, s.clock())
 	if err != nil {
@@ -84,6 +90,18 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 		}
 	}
 	return result, nil
+}
+
+func (s *Service) trackArtifacts(ctx context.Context, rec domain.SessionRecord) error {
+	if s.artifactTracker == nil {
+		return nil
+	}
+	rows, err := s.store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{rec.ID})
+	if err != nil {
+		return err
+	}
+	_, err = s.artifactTracker.Track(ctx, rec, rows[rec.ID])
+	return err
 }
 
 // registeredArtifactPaths is the session's registered paths before this
