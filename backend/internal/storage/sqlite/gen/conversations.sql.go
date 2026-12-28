@@ -3366,7 +3366,7 @@ func (q *Queries) SelectConversationActivityByProviderItem(ctx context.Context, 
 
 const selectConversationActivityByRequest = `-- name: SelectConversationActivityByRequest :one
 SELECT id, conversation_id, turn_id, sequence, revision, kind, status, summary, detail_json, request_id, provider_item_id, created_at, updated_at, command_output, command_output_truncated, streamed_text, streamed_text_truncated, branch_id FROM conversation_activities
-WHERE conversation_id = ? AND request_id = ?
+WHERE conversation_id = ? AND request_id = ? AND request_id <> ''
 LIMIT 1
 `
 
@@ -6371,7 +6371,7 @@ func (q *Queries) SettleConversationActivity(ctx context.Context, arg SettleConv
 const settleConversationActivityByRequest = `-- name: SettleConversationActivityByRequest :exec
 UPDATE conversation_activities
 SET status = ?, summary = ?, detail_json = ?, revision = revision + 1, updated_at = ?
-WHERE conversation_id = ? AND request_id = ? AND status IN ('pending', 'running')
+WHERE conversation_id = ? AND request_id = ? AND request_id <> '' AND status IN ('pending', 'running')
 `
 
 type SettleConversationActivityByRequestParams struct {

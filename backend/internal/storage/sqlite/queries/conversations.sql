@@ -2215,13 +2215,13 @@ LIMIT 1;
 -- pending on a failed turn, where the dock never shows it.
 -- name: SelectConversationActivityByRequest :one
 SELECT * FROM conversation_activities
-WHERE conversation_id = ? AND request_id = ?
+WHERE conversation_id = ? AND request_id = ? AND request_id <> ''
 LIMIT 1;
 
 -- name: SettleConversationActivityByRequest :exec
 UPDATE conversation_activities
 SET status = ?, summary = ?, detail_json = ?, revision = revision + 1, updated_at = ?
-WHERE conversation_id = ? AND request_id = ? AND status IN ('pending', 'running');
+WHERE conversation_id = ? AND request_id = ? AND request_id <> '' AND status IN ('pending', 'running');
 
 -- Activities the agent still remembers, filtered the same way messages are and for
 -- the same reason. See SelectConversationMessages.
