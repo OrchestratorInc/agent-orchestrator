@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { CloudCpClient } from "../../lib/cloud-cp";
@@ -10,6 +10,7 @@ import {
 	type ArtifactCommentsSnapshot,
 	type ArtifactCommentThread,
 } from "../../../shared/artifact-comments";
+import { ThreadView, type ArtifactThreadActions } from "./ArtifactCommentsPanel";
 import { useArtifactComments } from "./useArtifactComments";
 import { useCommentBridge } from "./useCommentBridge";
 
@@ -193,5 +194,41 @@ describe("useCommentBridge", () => {
 		expect(onPick).not.toHaveBeenCalled();
 		port.close();
 		frame.remove();
+	});
+});
+
+describe("ThreadView reply keyboard handling", () => {
+	it("ignores Alt+Enter, Cmd/Ctrl+Alt+Enter, Shift+Enter, and IME Enter, and posts on plain Enter", async () => {
+		const reply = vi.fn().mockResolvedValue(undefined);
+		const actions: ArtifactThreadActions = {
+			reply,
+			setStatus: vi.fn().mockResolvedValue(undefined),
+			edit: vi.fn().mockResolvedValue(undefined),
+			remove: vi.fn().mockResolvedValue(undefined),
+			markSent: vi.fn().mockResolvedValue(undefined),
+		};
+		const Wrapper = wrap(fakeClient());
+		render(
+			<Wrapper>
+				<ThreadView comments={actions} thread={thread()} viewer={{ userId: "owner-1", isOwner: true }} />
+			</Wrapper>,
+		);
+
+		const textarea = screen.getByRole("textbox");
+		fireEvent.change(textarea, { target: { value: "Draft reply" } });
+
+		fireEvent.keyDown(textarea, { key: "Enter", altKey: true });
+		fireEvent.keyDown(textarea, { key: "Enter", altKey: true, metaKey: true });
+		fireEvent.keyDown(textarea, { key: "Enter", altKey: true, ctrlKey: true });
+		fireEvent.keyDown(textarea, { key: "Enter", shiftKey: true });
+		fireEvent.keyDown(textarea, { key: "Enter", isComposing: true });
+
+		expect(reply).not.toHaveBeenCalled();
+		expect(textarea).toHaveValue("Draft reply");
+
+		fireEvent.keyDown(textarea, { key: "Enter" });
+		await waitFor(() => expect(reply).toHaveBeenCalledTimes(1));
+		expect(reply).toHaveBeenCalledWith("t1", "Draft reply", expect.any(String));
+		await waitFor(() => expect(textarea).toHaveValue(""));
 	});
 });
