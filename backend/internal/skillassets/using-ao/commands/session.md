@@ -240,14 +240,16 @@ ao session answer <id> --decline [--request <request-id>]
 
 With only a session id, it prints what the session waits on and the answers it
 takes. A question that asks several things takes one answer for each, in the
-order shown. An approval needs `--request`. Only the user gives one, and only
-the user answers whether to review a pull request, so from inside a session
-both are refused with exit 3. In a Cloud session, Orchestrator
-Cloud decides which approvals an agent may give.
+order shown. When one takes several choices, give them as `"a,b"`; your own words
+after them are sent too. An approval needs `--request`.
+Only the user gives one, and only the user answers whether to review a pull
+request, so from inside a session both are refused with exit 3. In a Cloud
+session, Orchestrator Cloud decides which approvals an agent may give.
 
 ```bash
 ao session answer mer-3
 ao session answer mer-3 "Postgres"
+ao session answer mer-3 "Lint,Tests,also check types"
 ```
 
 ---

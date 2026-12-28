@@ -66,10 +66,12 @@ func newSessionAnswerCommand(ctx *commandContext) *cobra.Command {
 With only a session id, print each and the answers it takes. A session that
 waits while one of its subagents asks shows the subagent's. A question that
 asks several things takes one answer for each, in the order shown; give
-several choices for one of them as "a,b". An approval also takes --request,
+several choices for one of them as "a,b", with your own words after them when
+it takes those too. An approval also takes --request,
 so that the answer goes to the one you read.`,
 		Example: `  ao session answer mer-3
   ao session answer mer-3 "Postgres"
+  ao session answer mer-3 "Lint,Tests,also check types"
   ao session answer mer-3 allow --request req-7`,
 		Args: usageArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -254,14 +256,20 @@ func questionContent(detail pendingDetail, answers []string) (map[string]any, er
 		switch {
 		case field.Type == "array":
 			var chosen []any
+			var words []string
 			for part := range strings.SplitSeq(answer, ",") {
 				if choice, ok := field.choose(strings.TrimSpace(part)); ok {
 					chosen = append(chosen, choice)
+				} else if strings.TrimSpace(part) != "" {
+					words = append(words, part)
 				}
 			}
 			if len(chosen) > 0 {
 				content[name] = chosen
-				continue
+				if len(words) == 0 {
+					continue
+				}
+				answer = strings.TrimSpace(strings.Join(words, ","))
 			}
 		case len(field.options()) > 0:
 			if choice, ok := field.choose(answer); ok {
