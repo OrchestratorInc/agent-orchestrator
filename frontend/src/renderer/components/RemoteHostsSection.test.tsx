@@ -60,6 +60,23 @@ it("shows the last saved projects of a host that is offline or connecting", () =
 	expect(screen.getByTestId("project-box-b")).toHaveTextContent("Project B");
 });
 
+it("keeps what is open in a host's project rows through a missed check and its recovery", async () => {
+	const ProjectRow = () => <SidebarMenuItem><input aria-label="Rename project" defaultValue="Project A" /></SidebarMenuItem>;
+	const section = (missedCheck?: RemoteHost["missedCheck"]) => <SidebarProvider><SidebarMenu><RemoteHostsSection
+		hosts={[{ hostId: "box-a", label: "Box A", url: "https://a.test", status: "connected", missedCheck }]}
+		workspaces={[{ hostId: "box-a", id: "shared", name: "Project A", path: "/a", sessions: [] }]}
+		renderProject={() => <ProjectRow />}
+		onRetry={vi.fn()}
+	/></SidebarMenu></SidebarProvider>;
+	const { rerender } = render(section());
+	await userEvent.type(screen.getByLabelText("Rename project"), " edited");
+	rerender(section("silent"));
+	expect(screen.getByText("Reconnecting…")).toBeVisible();
+	expect(screen.getByLabelText("Rename project")).toHaveValue("Project A edited");
+	rerender(section());
+	expect(screen.getByLabelText("Rename project")).toHaveValue("Project A edited");
+});
+
 const dead: RemoteHost = { hostId: "h_dead", label: "Orchestrator", url: "https://dead.example.test", status: "offline", unreachable: true };
 
 function renderHosts(hosts: RemoteHost[], onRetry: () => Promise<void> | void = vi.fn()) {

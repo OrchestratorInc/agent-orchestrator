@@ -101,6 +101,8 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 	return <>
 		{hosts.map((host) => {
 			const projects = workspaces.filter((workspace) => workspace.hostId === host.hostId);
+			// Keyed, so the rows keep their state when a missed check adds or drops the status row.
+			const projectRows = <Fragment key="projects">{projects.map((workspace) => <Fragment key={`${host.hostId}:${workspace.id}`}>{renderProject(host, workspace)}</Fragment>)}</Fragment>;
 			// While the host connects or is offline, its last lists show under its status;
 			// a host that refused this device's password shows nothing it kept.
 			const state = hostConnectionState(host, true);
@@ -152,11 +154,11 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 							{host.failureReason || host.localNotReady ? reason : t("remote.retryFailed", { label: host.label, reason })}
 						</p>
 					</SidebarMenuItem> : null}
-					{host.failureReason !== "unauthorized" && projects.map((workspace) => <Fragment key={`${host.hostId}:${workspace.id}`}>{renderProject(host, workspace)}</Fragment>)}
+					{host.failureReason !== "unauthorized" && projectRows}
 				</Fragment>;
 			}
 			return <Fragment key={host.url}>
-				{projects.map((workspace) => <Fragment key={`${host.hostId}:${workspace.id}`}>{renderProject(host, workspace)}</Fragment>)}
+				{projectRows}
 				{failedHostIds.includes(host.hostId) && <SidebarMenuItem>
 					<SidebarMenuButton className="h-8 rounded-lg px-2.5 text-left text-xs text-destructive hover:bg-interactive-hover" onClick={() => void onRetry()}>{t("remoteHosts.loadFailed")}</SidebarMenuButton>
 				</SidebarMenuItem>}
