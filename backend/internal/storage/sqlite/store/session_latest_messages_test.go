@@ -72,9 +72,12 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	if err := s.ClaimChatControllerGeneration(ctx, session.ID, "gen-1"); err != nil {
 		t.Fatal(err)
 	}
-	msg := domain.ConversationMessage{ID: "u1", Text: "Thanks", Origin: domain.MessageOriginHuman}
+	msg := domain.ConversationMessage{ID: "u1", Text: "[now] explain this tag", Origin: domain.MessageOriginHuman}
 	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", msg, "turn-u1", histClock); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := s.SessionLatestMessages(ctx, []domain.SessionID{session.ID}); err != nil || got[session.ID] != "[now] explain this tag" {
+		t.Fatalf("preview = %v, %v; want the person's prompt as they wrote it", got, err)
 	}
 	if err := s.AdoptProviderTurn(ctx, conversation.ID, session.ID, "gen-1", "turn-a1", "provider-turn", histClock.Add(time.Second)); err != nil {
 		t.Fatal(err)

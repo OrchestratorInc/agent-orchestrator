@@ -83,6 +83,7 @@ describe("BotChatSurface", () => {
 		show(undefined, { ...orchestrator, reposPending: true });
 		expect(window.localStorage.getItem("ao.bots.setup.p1")).toBeNull();
 		cleanup();
+		resetBotSetupCache();
 		show({}, { ...orchestrator, repos: [{ id: "web", name: "web", path: "/src/web", fixed: true }] });
 		expect(screen.queryByTestId("setup")).toBeNull();
 	});

@@ -228,7 +228,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const planLimit = ensure.data?.state === "failed" && PLAN_LIMIT_CODES.includes(ensure.data.reasonCode ?? "")
 		? { reason: ensure.data.reason }
 		: ensure.error instanceof CloudCpError && PLAN_LIMIT_CODES.includes(ensure.error.code ?? "") ? { reason: ensure.error.message } : undefined;
-	const retry = <Button size="sm" variant="outline" onClick={() => void ensure.refetch()}>{t("projectBots.chat.retry")}</Button>;
+	const retry = <Button size="sm" variant="outline" disabled={ensure.isFetching} onClick={() => void ensure.refetch()}>{t("projectBots.chat.retry")}</Button>;
 	const openTerminal = terminalId ? (
 		<Button size="sm" variant="outline" onClick={() => void navigate(sessionNavigateTarget(projectId, terminalId, hostId))}>{t("projectBots.chat.openTerminal")}</Button>
 	) : null;

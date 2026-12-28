@@ -27,7 +27,7 @@ func dimClaudeGreyHint(output string) string {
 		if m[2] != m[3] || m[3] != m[4] {
 			return row
 		}
-		return m[1] + "\x1b[2m" + m[5]
+		return m[1] + "\x1b[2m" + m[5] + "\x1b[22m"
 	})
 }
 

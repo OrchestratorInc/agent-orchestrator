@@ -1439,6 +1439,13 @@ func TestInspectTerminalSurfaceClaude273DoesNotReadChromeAsDraft(t *testing.T) {
 			wantWork:   ports.TerminalSurfaceWorkIdle,
 			wantEditor: ports.TerminalComposerDraft,
 		},
+		{
+			name: "a draft below an earlier grey hint is still a draft",
+			output: "❯ \x1b[38;2;95;95;95mTry \"fix lint errors\"\x1b[39m\n" + strings.Repeat("─", 48) + "\n❯ keep this draft\n" + strings.Repeat("─", 48) + "\n" +
+				"  ⏵⏵ auto mode on (shift+tab to cycle)",
+			wantWork:   ports.TerminalSurfaceWorkIdle,
+			wantEditor: ports.TerminalComposerDraft,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

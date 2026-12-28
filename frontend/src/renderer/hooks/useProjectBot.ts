@@ -159,6 +159,8 @@ export function useRemoveProjectRepo(projectId: string, target: OrchestratorTarg
 }
 
 const ENSURE_CHAT_POLL_MS = 2_000;
+/** A daemon or Cloud answers with a failed switch for 5 seconds before an ask starts another; a Retry waits that out. */
+const FAILED_SWITCH_HELD_MS = 5_250;
 const ENSURE_CHAT_RETRIES = 6;
 const ENSURE_CHAT_RETRY_MAX_MS = 16_000;
 
@@ -194,9 +196,12 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 	const switchProject = useSwitchOpenedCloudProjectToV2();
 	// Once per opening: this query asks again every few seconds while it waits.
 	const switched = useRef("");
+	const switchFailed = useRef({ projectId, at: 0 });
 	return useQuery({
 		queryKey: ["ensure-chat", orchestratorTargetKey(target), projectId],
 		queryFn: async (): Promise<EnsureChatResult> => {
+			const held = switchFailed.current.projectId === projectId ? switchFailed.current.at + FAILED_SWITCH_HELD_MS - Date.now() : 0;
+			if (held > 0) await new Promise((resolve) => setTimeout(resolve, held));
 			if (target.cloudOrgId) {
 				// Its creator opening it in V2 is the switch for everyone in it, made
 				// before its orchestrator starts. A failed switch says so and leaves
@@ -218,6 +223,7 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 					throw error instanceof CloudCpError ? error : new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error });
 				});
 				const result = cloudEnsureChatResult(answer);
+				if (answer.state === "failed" && answer.transitionId) switchFailed.current = { projectId, at: Date.now() };
 				if (result.state === "switching" && result.session) {
 					const status = await client.getInterfaceTransition(target.cloudOrgId, result.session.id).catch(() => undefined);
 					if (status?.transition) result.transition = { phase: status.transition.phase } as EnsureChatResult["transition"];
@@ -241,6 +247,7 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 			}
 			const { data, error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
 			if (error) throw error;
+			if (data.state === "failed" && data.transition?.phase === "failed") switchFailed.current = { projectId, at: Date.now() };
 			if (data.state === "ready") void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
 			return data;
 		},

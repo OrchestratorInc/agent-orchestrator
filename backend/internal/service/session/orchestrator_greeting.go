@@ -77,6 +77,15 @@ func (s *Service) greets(ctx context.Context, project domain.ProjectRecord, sess
 		s.orchestratorMode != nil && s.orchestratorMode(ctx) == domain.OrchestratorModeV2
 }
 
+// leftV2 drops a greeting claimed as V2 was turned off, which would keep the next stay in V2 silent.
+func (s *Service) leftV2(ctx context.Context, projectID string) bool {
+	left := s.orchestratorMode(ctx) != domain.OrchestratorModeV2
+	if left {
+		s.greetedInV2.Delete(projectID)
+	}
+	return left
+}
+
 // greetMovedOrchestrator opens the chat of an orchestrator that moved from V1:
 // as a new one when its chat is empty, else as one coming back to its history.
 func (s *Service) greetMovedOrchestrator(ctx context.Context, project domain.ProjectRecord, sess domain.Session, empty bool) {
@@ -84,6 +93,9 @@ func (s *Service) greetMovedOrchestrator(ctx context.Context, project domain.Pro
 		return
 	}
 	if _, greeted := s.greetedInV2.LoadOrStore(project.ID, false); greeted {
+		return
+	}
+	if s.leftV2(ctx, project.ID) {
 		return
 	}
 	if sess.Activity.State != domain.ActivityExited {
@@ -154,6 +166,9 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 		return
 	}
 	s.greetedInV2.Store(project.ID, true)
+	if s.leftV2(ctx, project.ID) {
+		return
+	}
 	id := sess.ID
 	text := orchestratorStartupSummary(project)
 	clientMessageID := OrchestratorGreetingMessagePrefix + project.ID

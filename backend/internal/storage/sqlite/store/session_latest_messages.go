@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -82,7 +83,7 @@ SELECT CASE WHEN c.scope = 'project' THEN c.current_session_id ELSE c.session_id
         d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
       ORDER BY a.sequence DESC LIMIT 1))
     ORDER BY sequence DESC LIMIT 1),
-  (SELECT substr(m.text, 1, 600) FROM conversation_messages m
+  (SELECT char(0) || substr(m.text, 1, 600) FROM conversation_messages m
     WHERE m.branch_id = c.active_branch_id AND m.role = 'user' AND m.origin = 'human' AND trim(m.text) <> ''
     AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = m.turn_id AND (
       d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
@@ -118,7 +119,11 @@ func (s *Store) SessionLatestMessages(ctx context.Context, ids []domain.SessionI
 		if err := rows.Scan(&id, &scope, &text); err != nil {
 			return nil, errors.Errorf("session latest messages: %w", err)
 		}
-		if scope == string(domain.ConversationScopeProject) {
+		// The query marks a person's prompt with a NUL: only a reply opens with a tag.
+		prompt, isPrompt := strings.CutPrefix(text, "\x00")
+		if isPrompt {
+			text = prompt
+		} else if scope == string(domain.ConversationScopeProject) {
 			_, text = orchestratorv2.SplitTag(text)
 		}
 		if text != "" || scope == string(domain.ConversationScopeProject) {
