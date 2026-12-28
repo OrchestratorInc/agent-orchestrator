@@ -64,6 +64,7 @@ import type { CloudCpCreditLedger,
 	CloudCpProjectRoutineList,
 	CloudCpProjectFollowUpList,
 	CloudCpProjectRepositoryChange,
+	CloudCpRepositoryRequest,
 	CloudCpEnsureChatRequest,
 	CloudCpEnsureChatResult,
 	CloudCpCreateStandaloneAgentRequest,
@@ -156,7 +157,10 @@ import type { CloudCpCreditLedger,
 	CloudCpEditQueuedMessageResponse,
 	CloudCpChatBranches,
 	CloudCpRerunEditedMessageResponse,
+	CloudCpArtifactSelection,
 	CloudCpComposerAnswer,
+	CloudCpSessionDraft,
+	CloudCpWriteRequest,
 	CloudCpSessionChatSettings,
 	CloudCpSharedSessionParticipants,
 	CloudCpMergeRequest,
@@ -834,6 +838,15 @@ export interface CloudCpClient {
 	listSessionParticipants(orgId: string, sessionIds: readonly string[], options?: CloudCpRequestOptions): Promise<{ sessions: CloudCpSharedSessionParticipants[] }>;
 	/** Shares the holder's draft and caret live with the session; counts as a keystroke. */
 	publishComposerDraft(orgId: string, sessionId: string, epoch: number, text: string, cursor: number, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
+	/** Shares what the caller is writing with the session (`collaboration`); an empty text removes it. */
+	publishSessionDraft(orgId: string, sessionId: string, draft: { text: string; cursor: number; typing: boolean; hidden?: boolean }, options?: CloudCpRequestOptions): Promise<void>;
+	/** What someone is writing. With `after`, waits up to 20 s for it to differ from that revision. */
+	readSessionDraft(orgId: string, sessionId: string, userId: string, after?: number, options?: CloudCpRequestOptions): Promise<{ draft: CloudCpSessionDraft }>;
+	/** Shows the others the text selected in an artifact, or clears it. */
+	publishSessionSelection(orgId: string, sessionId: string, selection: CloudCpArtifactSelection | undefined, options?: CloudCpRequestOptions): Promise<void>;
+	/** Asks the owner to let the caller, who can only view, write in this session. */
+	askToWrite(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ writeRequest: CloudCpWriteRequest }>;
+	decideWriteRequest(orgId: string, requestId: string, decision: "approve" | "decline", options?: CloudCpRequestOptions): Promise<{ writeRequest: CloudCpWriteRequest }>;
 	/** Stops one task of the session's `backgroundTasks`; 409 when it already ended or cannot be stopped. */
 	stopBackgroundTask(orgId: string, sessionId: string, taskId: string, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
 	createShareLink(orgId: string, projectId: string, body: CloudCpCreateShareLinkRequest, options?: CloudCpRequestOptions): Promise<{ link: CloudCpShareLink }>;
@@ -1049,6 +1062,9 @@ export interface CloudCpClient {
 	listProjectRepositories(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ repositories: CloudCpProjectRepository[] }>;
 	/** POST /orgs/{orgId}/projects/{projectId}/repos: adds one repository the organization grants. */
 	addProjectRepository(orgId: string, projectId: string, githubRepositoryId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRepositoryChange>;
+	listRepositoryRequests(orgId: string, projectId: string, query?: { status?: "all" | "pending"; sessionId?: string }, options?: CloudCpRequestOptions): Promise<{ repositoryRequests: CloudCpRepositoryRequest[] }>;
+	approveRepositoryRequest(orgId: string, requestId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRepositoryChange & { repositoryRequest: CloudCpRepositoryRequest }>;
+	declineRepositoryRequest(orgId: string, requestId: string, options?: CloudCpRequestOptions): Promise<{ repositoryRequest: CloudCpRepositoryRequest }>;
 	/** DELETE /orgs/{orgId}/projects/{projectId}/repos/{name}: removes one repository by folder name. */
 	removeProjectRepository(orgId: string, projectId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRepositoryChange>;
 	/** POST /orgs/{orgId}/projects/{projectId}/orchestrator/ensure-chat: brings the orchestrator to Chat. */
@@ -1878,6 +1894,16 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/session-participants`, { query: { sessionId: sessionIds }, signal: o?.signal }),
 		publishComposerDraft: (orgId, sessionId, epoch, text, cursor, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/draft`, { body: { epoch, text, cursor }, signal: o?.signal }),
+		publishSessionDraft: (orgId, sessionId, draft, o) =>
+			requestVoid("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/draft`, { body: draft, resourceForbidden: true, signal: o?.signal }),
+		readSessionDraft: (orgId, sessionId, userId, after, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/drafts/${seg(userId)}`, { query: after === undefined ? undefined : { after }, resourceForbidden: true, signal: o?.signal }),
+		publishSessionSelection: (orgId, sessionId, selection, o) =>
+			requestVoid("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/selection`, { body: selection ? { selection } : {}, resourceForbidden: true, signal: o?.signal }),
+		askToWrite: (orgId, sessionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/write-requests`, { resourceForbidden: true, signal: o?.signal }),
+		decideWriteRequest: (orgId, requestId, decision, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/write-requests/${seg(requestId)}/${decision}`, { resourceForbidden: true, signal: o?.signal }),
 		stopBackgroundTask: (orgId, sessionId, taskId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/background-tasks/${seg(taskId)}/stop`, { resourceForbidden: true, signal: o?.signal }),
 		createShareLink: (orgId, projectId, body, o) =>
@@ -2094,6 +2120,12 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos`, { signal: o?.signal }),
 		addProjectRepository: (orgId, projectId, githubRepositoryId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos`, { body: { githubRepositoryId }, signal: o?.signal }),
+		listRepositoryRequests: (orgId, projectId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repository-requests`, { query: { status: query?.status, sessionId: query?.sessionId }, signal: o?.signal }),
+		approveRepositoryRequest: (orgId, requestId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/repository-requests/${seg(requestId)}/approve`, { signal: o?.signal }),
+		declineRepositoryRequest: (orgId, requestId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/repository-requests/${seg(requestId)}/decline`, { signal: o?.signal }),
 		removeProjectRepository: (orgId, projectId, name, o) =>
 			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos/${seg(name)}`, { signal: o?.signal }),
 		ensureChatOrchestrator: (orgId, projectId, body, o) =>
