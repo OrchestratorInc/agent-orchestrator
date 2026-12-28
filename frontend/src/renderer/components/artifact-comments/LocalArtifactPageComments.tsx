@@ -46,7 +46,7 @@ function readCommentMessage(data: unknown): { method: string; params: Record<str
 }
 
 /** The page's iframe under `wrapper`, kept as the page is replaced. */
-function useFrameIn(wrapperRef: RefObject<HTMLElement | null>): HTMLIFrameElement | null {
+export function useFrameIn(wrapperRef: RefObject<HTMLElement | null>): HTMLIFrameElement | null {
 	const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
 	useEffect(() => {
 		const wrapper = wrapperRef.current;

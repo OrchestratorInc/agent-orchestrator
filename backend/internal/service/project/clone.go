@@ -1,24 +1,27 @@
 package project
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -34,6 +37,15 @@ var allowedCloneSchemes = map[string]struct{}{
 }
 
 const clonePreparationMarker = ".ao-clone-prepared"
+
+const workspaceClonesAtOnce = 4
+
+// workspaceClone is what earlier failed tries to clone a workspace into one folder left there.
+type workspaceClone struct {
+	sync.Mutex
+	createdRoot bool
+	kept        []ClonePreparationResult
+}
 
 // normalizeCloneURL only rewrites public GitHub repository roots. Other Git
 // transports and self-hosted URL shapes retain their original meaning.
@@ -98,10 +110,79 @@ func (m *Service) CheckCloneDestination(ctx context.Context, in CloneInput) (Clo
 // The checkout is staged in a unique sibling directory so a failed or cancelled
 // clone can never leave a half-populated destination behind.
 func (m *Service) Clone(ctx context.Context, in CloneInput) (Project, error) {
-	if len(in.WorkspaceRemoteURLs) > 0 {
-		return m.cloneWorkspace(ctx, in)
+	return m.clone(ctx, in, nil)
+}
+
+// CloneForMove is Clone that ends when the remote goes quiet and returns the project an earlier request made.
+// Repositories are cloned side by side, so onProgress must be safe for concurrent use.
+func (m *Service) CloneForMove(ctx context.Context, in CloneInput, onProgress func(repository int, progress CloneProgress)) (Project, error) {
+	if project, found, err := m.clonedEarlier(ctx, in); err != nil || found {
+		return project, err
 	}
-	prepared, err := m.prepareClone(ctx, in, nil)
+	project, err := m.clone(ctx, in, onProgress)
+	if err != nil {
+		if finished, found, _ := m.clonedEarlier(ctx, in); found {
+			return finished, nil
+		}
+	}
+	return project, err
+}
+
+func (m *Service) clonedEarlier(ctx context.Context, in CloneInput) (Project, bool, error) {
+	parent, err := normalizePath(in.DestinationParent)
+	if err != nil {
+		return Project{}, false, err
+	}
+	name, err := cloneRepositoryName(normalizeCloneURL(in.RemoteURL))
+	if err != nil {
+		return Project{}, false, err
+	}
+	if len(in.WorkspaceRemoteURLs) > 0 && in.Name != nil {
+		name = strings.TrimSpace(*in.Name)
+	}
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return Project{}, false, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	row, found, err := m.registeredProject(ctx, filepath.Join(parent, name), projects)
+	if err != nil || !found {
+		return Project{}, false, err
+	}
+	have := []string{domain.RepositoryKey(row.RepoOriginURL)}
+	folders := []string{row.Path}
+	if row.Kind.WithDefault() == domain.ProjectKindWorkspace {
+		repos, err := m.store.ListWorkspaceRepos(ctx, row.ID)
+		if err != nil {
+			return Project{}, false, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+		}
+		have = nil
+		for _, repo := range repos {
+			have = append(have, domain.RepositoryKey(repo.RepoOriginURL))
+			folders = append(folders, repo.SourcePathUnder(row.Path))
+		}
+	}
+	want := []string{domain.RepositoryKey(in.RemoteURL)}
+	for _, remoteURL := range in.WorkspaceRemoteURLs {
+		want = append(want, domain.RepositoryKey(remoteURL))
+	}
+	slices.Sort(have)
+	slices.Sort(want)
+	if want[0] == "" || !slices.Equal(have, want) {
+		return Project{}, false, nil
+	}
+	for _, folder := range folders {
+		if _, err := os.Stat(filepath.Join(folder, ".git")); err != nil {
+			return Project{}, false, apierr.Conflict("PROJECT_PATH_MISSING", folder+" belongs to a project here, but the folder or its Git data is missing. Restore it or remove the project, then try again.", map[string]any{"path": folder})
+		}
+	}
+	return m.projectFromRow(ctx, row), true, nil
+}
+
+func (m *Service) clone(ctx context.Context, in CloneInput, onProgress func(repository int, progress CloneProgress)) (Project, error) {
+	if len(in.WorkspaceRemoteURLs) > 0 {
+		return m.cloneWorkspace(ctx, in, onProgress)
+	}
+	prepared, err := m.prepareClone(ctx, in, cloneOptionsFor(0, onProgress))
 	if err != nil {
 		return Project{}, err
 	}
@@ -124,7 +205,7 @@ func (m *Service) Clone(ctx context.Context, in CloneInput) (Project, error) {
 	return project, nil
 }
 
-func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project, retErr error) {
+func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput, onProgress func(repository int, progress CloneProgress)) (_ Project, retErr error) {
 	name := ""
 	if in.Name != nil {
 		name = strings.TrimSpace(*in.Name)
@@ -141,8 +222,10 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 		return Project{}, err
 	}
 	// A concurrent request that reuses these checkouts must not lose them to this one's rollback.
-	m.workspaceCloneMu.Lock()
-	defer m.workspaceCloneMu.Unlock()
+	value, _ := m.workspaceClones.LoadOrStore(strings.ToLower(comparablePath(root)), &workspaceClone{})
+	cloning, _ := value.(*workspaceClone)
+	cloning.Lock()
+	defer cloning.Unlock()
 	projects, err := m.store.ListProjects(ctx)
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
@@ -150,9 +233,19 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 	if err := m.refuseRegisteredPath(ctx, root, defaultProjectID(root), projects); err != nil {
 		return Project{}, err
 	}
+	remoteURLs := append([]string{in.RemoteURL}, in.WorkspaceRemoteURLs...)
+	var unwanted []ClonePreparationResult
+	cloning.kept = slices.DeleteFunc(cloning.kept, func(clone ClonePreparationResult) bool {
+		wanted := slices.ContainsFunc(remoteURLs, func(remoteURL string) bool { return normalizeCloneURL(remoteURL) == clone.RemoteURL })
+		if !wanted {
+			unwanted = append(unwanted, clone)
+		}
+		return !wanted
+	})
+	m.rollBackWorkspaceClone(ctx, root, unwanted)
 	expected := map[string]bool{".git": true, ".gitignore": true}
-	destinations := make([]CloneDestination, 0, len(in.WorkspaceRemoteURLs)+1)
-	for _, remoteURL := range append([]string{in.RemoteURL}, in.WorkspaceRemoteURLs...) {
+	destinations := make([]CloneDestination, 0, len(remoteURLs))
+	for _, remoteURL := range remoteURLs {
 		destination, err := m.CheckCloneDestination(ctx, CloneInput{RemoteURL: remoteURL, DestinationParent: root})
 		if err != nil {
 			return Project{}, err
@@ -165,13 +258,13 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 			return Project{}, apierr.Conflict("CLONE_DESTINATION_EXISTS", "Another folder is already at "+destination.Path+".", map[string]any{"path": destination.Path})
 		}
 		if destination.CanUseExisting && !repoHasCommit(ctx, destination.Path) {
-			return Project{}, nameCloneError(folder, errCloneEmptyRepository())
+			return Project{}, nameCloneError(destination, errCloneEmptyRepository())
 		}
 		expected[folder] = true
 		destinations = append(destinations, destination)
 	}
 	entries, err := os.ReadDir(root)
-	createsRoot := errors.Is(err, os.ErrNotExist)
+	cloning.createdRoot = cloning.createdRoot || errors.Is(err, os.ErrNotExist)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Project{}, apierr.Invalid("CLONE_DESTINATION_UNAVAILABLE", "The clone destination could not be inspected.", map[string]any{"path": root})
 	}
@@ -181,35 +274,68 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput) (_ Project,
 		}
 	}
 
-	var prepared []ClonePreparationResult
+	// A failure keeps the finished clones for the next try; only a cancel takes them back.
 	defer func() {
 		if retErr == nil {
+			cloning.kept, cloning.createdRoot = nil, false
 			return
 		}
-		m.rollBackWorkspaceClone(context.WithoutCancel(ctx), root, prepared)
-		if createsRoot {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			m.rollBackWorkspaceClone(context.WithoutCancel(ctx), root, cloning.kept)
+			cloning.kept = nil
+		}
+		if cloning.createdRoot {
 			_ = os.Remove(root)
 		}
+		cloning.createdRoot = cloning.createdRoot && len(cloning.kept) > 0
 	}()
-	for _, destination := range destinations {
-		if destination.CanUseExisting {
-			continue
+	prepared := make([]*ClonePreparationResult, len(destinations))
+	failures := make([]error, len(destinations))
+	var clones errgroup.Group
+	clones.SetLimit(workspaceClonesAtOnce)
+	for i, destination := range destinations {
+		clones.Go(func() error {
+			if !destination.CanUseExisting {
+				prepared[i], failures[i] = m.cloneWorkspaceRepository(ctx, destination, cloneOptionsFor(i, onProgress))
+			}
+			if onProgress != nil {
+				onProgress(i, CloneProgress{Done: true})
+			}
+			return nil
+		})
+	}
+	_ = clones.Wait()
+	for _, clone := range prepared {
+		if clone != nil {
+			cloning.kept = append(cloning.kept, *clone)
 		}
-		folder := filepath.Base(destination.Path)
-		clone, err := m.prepareClone(ctx, CloneInput{RemoteURL: destination.RemoteURL, DestinationParent: root}, nil)
-		if err != nil {
-			return Project{}, nameCloneError(folder, err)
-		}
-		prepared = append(prepared, clone)
-		if !repoHasCommit(ctx, clone.Path) {
-			return Project{}, nameCloneError(folder, errCloneEmptyRepository())
+	}
+	for _, failure := range failures {
+		if failure != nil {
+			return Project{}, failure
 		}
 	}
 	return m.Add(ctx, AddInput{Path: root, ProjectID: in.ProjectID, Name: &name, Config: in.Config, AsWorkspace: true})
 }
 
-// rollBackWorkspaceClone keeps every folder when another request registered root meanwhile.
+func (m *Service) cloneWorkspaceRepository(ctx context.Context, destination CloneDestination, options cloneOptions) (*ClonePreparationResult, error) {
+	clone, err := m.prepareClone(ctx, CloneInput{RemoteURL: destination.RemoteURL, DestinationParent: filepath.Dir(destination.Path)}, options)
+	if err != nil {
+		return nil, nameCloneError(destination, err)
+	}
+	if !repoHasCommit(ctx, clone.Path) && ctx.Err() == nil {
+		m.cleanupPreparedCloneAfterFailure(ctx, clone)
+		return nil, nameCloneError(destination, errCloneEmptyRepository())
+	}
+	return &clone, nil
+}
+
+// rollBackWorkspaceClone keeps every folder when another request registered root meanwhile, and one that is or holds a
+// registered project or holds somebody's work.
 func (m *Service) rollBackWorkspaceClone(ctx context.Context, root string, prepared []ClonePreparationResult) {
+	if len(prepared) == 0 {
+		return
+	}
 	m.addMu.Lock()
 	defer m.addMu.Unlock()
 	projects, err := m.store.ListProjects(ctx)
@@ -226,35 +352,53 @@ func (m *Service) rollBackWorkspaceClone(ctx context.Context, root string, prepa
 		return
 	}
 	for _, clone := range prepared {
+		if slices.ContainsFunc(projects, func(p domain.ProjectRecord) bool {
+			registered, cloned := comparablePath(p.Path), comparablePath(clone.Path)
+			return samePath(registered, cloned) || isDescendantPath(registered, cloned)
+		}) || hasLocalWork(ctx, clone.Path) {
+			removeClonePreparationMarker(clone.Path)
+			continue
+		}
 		if err := m.cleanupPreparedCloneLocked(ctx, clone.Path, ClonePreparationCleanupInput{PreparationID: clone.PreparationID}); err != nil {
 			m.logger.Warn("project: failed to clean up prepared clone", "path", clone.Path, "error", err)
 		}
 	}
 }
 
+func hasLocalWork(ctx context.Context, clone string) bool {
+	files, err := gitOutput(ctx, clone, "status", "--porcelain", "--ignored")
+	if err != nil || files != "" {
+		return true
+	}
+	commits, err := gitOutput(ctx, clone, "rev-list", "-n", "1", "--all", "--not", "--remotes", "--tags")
+	return err != nil || commits != ""
+}
+
 func errCloneEmptyRepository() error {
 	return apierr.Invalid("CLONE_EMPTY_REPOSITORY", "Orchestrator needs a repository with at least one commit.", nil)
 }
 
-func nameCloneError(repository string, err error) error {
+func nameCloneError(destination CloneDestination, err error) error {
 	var refusal *apierr.Error
 	if !errors.As(err, &refusal) {
 		return err
 	}
 	named := *refusal
-	named.Message = repository + ": " + refusal.Message
+	named.Message = filepath.Base(destination.Path) + ": " + refusal.Message
+	named.Details = map[string]any{"repository": domain.RepositoryKey(destination.RemoteURL)}
+	maps.Copy(named.Details, refusal.Details)
 	return &named
 }
 
 // PrepareClone checks out a repository without registering it as a project.
 func (m *Service) PrepareClone(ctx context.Context, in CloneInput) (ClonePreparationResult, error) {
-	return m.prepareClone(ctx, in, nil)
+	return m.prepareClone(ctx, in, cloneOptions{})
 }
 
 // PrepareCloneWithProgress is PrepareClone that reports each git step through
 // onProgress as the clone reaches it.
 func (m *Service) PrepareCloneWithProgress(ctx context.Context, in CloneInput, onProgress func(CloneProgress)) (ClonePreparationResult, error) {
-	return m.prepareClone(ctx, in, onProgress)
+	return m.prepareClone(ctx, in, cloneOptions{onProgress: onProgress})
 }
 
 // CleanupPreparedClone removes an unregistered checkout created by PrepareClone,
@@ -308,7 +452,20 @@ func (m *Service) cleanupPreparedCloneAfterFailure(ctx context.Context, prepared
 	}
 }
 
-func (m *Service) prepareClone(ctx context.Context, in CloneInput, onProgress func(CloneProgress)) (ClonePreparationResult, error) {
+type cloneOptions struct {
+	onProgress func(CloneProgress)
+	endSilent  bool
+}
+
+func cloneOptionsFor(repository int, onMoveProgress func(repository int, progress CloneProgress)) cloneOptions {
+	if onMoveProgress == nil {
+		return cloneOptions{}
+	}
+	return cloneOptions{endSilent: true, onProgress: func(progress CloneProgress) { onMoveProgress(repository, progress) }}
+}
+
+func (m *Service) prepareClone(ctx context.Context, in CloneInput, options cloneOptions) (ClonePreparationResult, error) {
+	onProgress := options.onProgress
 	remoteURL := normalizeCloneURL(in.RemoteURL)
 	repositoryName, err := cloneRepositoryName(remoteURL)
 	if err != nil {
@@ -356,20 +513,18 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, onProgress fu
 	}()
 
 	for attempt := 0; ; attempt++ {
-		args := []string{"clone", "--origin", "origin"}
-		stderr := cloneStderr{}
+		command := gitrun.Command{Args: []string{"clone", "--origin", "origin"}, EndSilent: options.endSilent, Sizes: options.endSilent, Folder: temporaryPath}
+		answered := false
 		if onProgress != nil {
 			// Git only prints progress to a terminal unless asked.
-			args = append(args, "--progress")
-			stderr.report = func(phase CloneProgressPhase, percent *int) {
-				onProgress(CloneProgress{Phase: phase, Attempt: attempt + 1, Percent: percent})
+			command.Args = append(command.Args, "--progress")
+			command.OnProgress = func(progress gitrun.Progress) {
+				answered = true
+				onProgress(CloneProgress{Phase: progress.Phase, Attempt: attempt + 1, Percent: progress.Percent, Bytes: progress.Bytes})
 			}
 		}
-		cmd := aoprocess.CommandContext(ctx, "git", append(args, "--", remoteURL, temporaryPath)...)
-		aoprocess.ConfigureTreeCancellation(cmd)
-		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never", "LC_ALL=C")
-		cmd.Stderr = &stderr
-		err := cmd.Run()
+		command.Args = append(command.Args, "--", remoteURL, temporaryPath)
+		_, stderr, err := gitrun.Run(ctx, command)
 		if err == nil {
 			break
 		}
@@ -383,7 +538,12 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, onProgress fu
 		if ctx.Err() != nil {
 			return ClonePreparationResult{}, apierr.Invalid("GIT_CLONE_CANCELLED", "Repository cloning was cancelled.", nil)
 		}
-		if transientCloneFailure(stderr.String()) {
+		stalled := errors.Is(err, gitrun.ErrStalled)
+		if stalled || transientCloneFailure(stderr) {
+			// A server that never answered already had gitrun.SettleLimit to do it.
+			if stalled && (attempt == 2 || !answered) {
+				return ClonePreparationResult{}, apierr.Unavailable("GIT_CLONE_STALLED", "The Git server stopped answering. Check your connection, and look for a window asking for a password or SSH key, then try again.")
+			}
 			if attempt == 2 {
 				return ClonePreparationResult{}, apierr.Unavailable("GIT_CLONE_NETWORK_FAILED", "The connection failed after three attempts. Check your connection, then retry. Your URL and destination have been kept.")
 			}
@@ -423,113 +583,7 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, onProgress fu
 	return ClonePreparationResult{Path: target, RemoteURL: remoteURL, PreparationID: preparationID}, nil
 }
 
-// Git may print a URL containing secrets. Inspect bounded output for retry
-// classification only; never return or log it.
-type limitedCloneOutput struct{ data []byte }
-
-func (b *limitedCloneOutput) Write(p []byte) (int, error) {
-	n := len(p)
-	if remaining := 32*1024 - len(b.data); remaining > 0 {
-		b.data = append(b.data, p[:min(len(p), remaining)]...)
-	}
-	return n, nil
-}
-
-func (b *limitedCloneOutput) String() string { return string(b.data) }
-
-// cloneProgressPhases maps git's progress titles (LC_ALL=C) to their phases.
-var cloneProgressPhases = map[string]CloneProgressPhase{
-	"Enumerating objects": ClonePhaseEnumeratingObjects,
-	"Counting objects":    ClonePhaseCountingObjects,
-	"Compressing objects": ClonePhaseCompressingObjects,
-	"Receiving objects":   ClonePhaseReceivingObjects,
-	"Resolving deltas":    ClonePhaseResolvingDeltas,
-	"Updating files":      ClonePhaseUpdatingFiles,
-	"Checking out files":  ClonePhaseUpdatingFiles,
-	"Filtering content":   ClonePhaseFilteringContent,
-}
-
-const maxCloneStderrLine = 4 * 1024
-
-// cloneStderr splits git's stderr into lines; progress redraws end in \r. A
-// progress line only moves the reported phase and percent. Every other line is kept,
-// bounded, for retry classification, so a long progress run cannot push the
-// final error out of the buffer.
-type cloneStderr struct {
-	output  limitedCloneOutput
-	pending []byte
-	phase   CloneProgressPhase
-	percent *int
-	report  func(CloneProgressPhase, *int)
-}
-
-func (s *cloneStderr) Write(p []byte) (int, error) {
-	n := len(p)
-	for len(p) > 0 {
-		end := bytes.IndexAny(p, "\r\n")
-		if end < 0 {
-			s.appendPending(p)
-			break
-		}
-		s.appendPending(p[:end])
-		s.line(s.pending)
-		s.pending = s.pending[:0]
-		p = p[end+1:]
-	}
-	return n, nil
-}
-
-func (s *cloneStderr) appendPending(p []byte) {
-	if room := maxCloneStderrLine - len(s.pending); room > 0 {
-		s.pending = append(s.pending, p[:min(len(p), room)]...)
-	}
-}
-
-func (s *cloneStderr) line(line []byte) {
-	if len(line) == 0 {
-		return
-	}
-	if phase, percent, ok := cloneProgressLine(line); ok {
-		if phase != s.phase || !samePercent(percent, s.percent) {
-			s.phase, s.percent = phase, percent
-			if s.report != nil {
-				s.report(phase, percent)
-			}
-		}
-		return
-	}
-	_, _ = s.output.Write(line)
-	_, _ = s.output.Write([]byte{'\n'})
-}
-
-func (s *cloneStderr) String() string { return s.output.String() + string(s.pending) }
-
-// cloneProgressLine reads a progress line's phase and, when git prints one,
-// its percent, as in "Receiving objects:  45% (1234/2700), 12.30 MiB | …".
-func cloneProgressLine(line []byte) (CloneProgressPhase, *int, bool) {
-	title, rest, found := strings.Cut(strings.TrimPrefix(string(line), "remote: "), ":")
-	if !found {
-		return "", nil, false
-	}
-	phase, ok := cloneProgressPhases[title]
-	if !ok {
-		return "", nil, false
-	}
-	value, _, hasPercent := strings.Cut(rest, "%")
-	if !hasPercent {
-		return phase, nil, true
-	}
-	percent, err := strconv.Atoi(strings.TrimSpace(value))
-	if err != nil || percent < 0 || percent > 100 {
-		return phase, nil, true
-	}
-	return phase, &percent, true
-}
-
-func samePercent(a, b *int) bool {
-	return (a == nil) == (b == nil) && (a == nil || *a == *b)
-}
-
+// transientCloneFailure reads git's output, which may hold secrets: never return or log it.
 func transientCloneFailure(output string) bool {
 	output = strings.ToLower(output)
 	for _, permanent := range []string{"authentication failed", "permission denied", "repository not found", "could not read username", "host key verification failed", "access denied"} {

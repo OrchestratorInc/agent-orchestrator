@@ -5755,7 +5755,7 @@ type AgentAccountUsageQuery struct {
 // AgentAccountResponse is one account with its latest readings.
 type AgentAccountResponse struct {
 	ID       string                      `json:"id"`
-	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy,opencode"`
+	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy,opencode,grok"`
 	// Harness is the agent that runs on the account, so a client matches a
 	// session's harness to its accounts without its own copy of the providers.
 	Harness domain.AgentHarness `json:"harness,omitempty"`
@@ -5785,7 +5785,7 @@ type AgentAccountResponse struct {
 	// Problem is the error text of a failed identity or limits check, kept as
 	// detail; ProblemKind says what failed, for the app's own wording.
 	Problem     string                         `json:"problem,omitempty"`
-	ProblemKind domain.AgentAccountProblemKind `json:"problemKind,omitempty" enum:"slow,rate_limited,unavailable,cli_missing,other_login,other_org"`
+	ProblemKind domain.AgentAccountProblemKind `json:"problemKind,omitempty" enum:"slow,rate_limited,unavailable,cli_missing,other_login,other_org,sign_in_expired,no_access,cli_outdated,renewal_pending"`
 	Limits      *domain.AgentAccountLimits     `json:"limits,omitempty"`
 	SameLoginAs string                         `json:"sameLoginAs,omitempty"`
 	OrgID       string                         `json:"orgId,omitempty"`
@@ -5804,7 +5804,7 @@ type AgentAccountsResponse struct {
 // background and the app follows it as a UI login (its authOperationId). A
 // setup token is saved at once.
 type StartAgentAccountLoginRequest struct {
-	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy,opencode"`
+	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy,opencode,grok"`
 	// Method is the sign-in method; Secret its credential when it takes one
 	// (a setup token, an OpenAI API key or access token).
 	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token,cloud_project"`
@@ -5851,7 +5851,7 @@ type ReplaceAgentAccountAPIKeyRequest struct {
 type StartAgentAccountLoginResponse struct {
 	// OperationID verifies or cancels the sign-in; empty when Account is set.
 	OperationID string                      `json:"operationId,omitempty"`
-	Provider    domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy,opencode"`
+	Provider    domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy,opencode,grok"`
 	// ShellTerminal is a sign-in running in a terminal. AuthOperationID is one
 	// running in the background, read and answered through the harness's
 	// /auth/operations routes. Account is the account a setup token saved.
@@ -6269,6 +6269,40 @@ type MoveTargetView struct {
 	Name      string       `json:"name"`
 	Path      string       `json:"path"`
 	Refusal   *MoveRefusal `json:"refusal,omitempty"`
+}
+
+// MoveCloneRequest clones a moving session's repositories and adds them as a project.
+type MoveCloneRequest struct {
+	MoveID              string   `json:"moveId" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9._-]+$"`
+	RemoteURL           string   `json:"remoteUrl" minLength:"1"`
+	DestinationParent   string   `json:"destinationParent" minLength:"1" description:"The folder to clone into."`
+	WorkspaceRemoteURLs []string `json:"workspaceRemoteUrls,omitempty" description:"The other repositories of a session of several, which become one workspace project."`
+	Name                string   `json:"name,omitempty" description:"The workspace project's name; required with workspaceRemoteUrls."`
+}
+
+// MoveCloneResponse names the project, once it is there.
+type MoveCloneResponse struct {
+	ProjectID string `json:"projectId,omitempty" description:"Absent while the clone still runs: the same request asked again waits for that clone. It goes on when nobody asks."`
+}
+
+// MoveProgressQuery names the move.
+type MoveProgressQuery struct {
+	MoveID string `query:"moveId" required:"true" minLength:"1"`
+}
+
+// MoveProgressResponse is the git work a move has running on this computer.
+type MoveProgressResponse struct {
+	Repositories []MoveRepositoryProgress `json:"repositories" description:"The repositories being cloned, fetched or pushed; empty when none is."`
+}
+
+// MoveRepositoryProgress is how far a move is with one repository here.
+type MoveRepositoryProgress struct {
+	Repository string `json:"repository" description:"The repository as owner/name."`
+	Done       bool   `json:"done,omitempty"`
+	Phase      string `json:"phase,omitempty" enum:"enumerating_objects,counting_objects,compressing_objects,receiving_objects,writing_objects,resolving_deltas,updating_files,filtering_content,retrying" description:"What git does now; absent until its remote answers."`
+	Percent    *int   `json:"percent,omitempty" minimum:"0" maximum:"100"`
+	Bytes      int64  `json:"bytes,omitempty" minimum:"0" description:"What this step has moved so far, when git says."`
+	Attempt    int    `json:"attempt,omitempty" minimum:"1" description:"The try a clone is at."`
 }
 
 // MoveRefusal is why a move cannot happen, as the dialog shows it.

@@ -443,6 +443,8 @@ export type UiState = {
 	// Bumps to ask the sidebar's create-project flow to open (the ⌘N fallback
 	// when no project is in scope).
 	createProjectNonce: number;
+	/** The machine the latest create-project request is for; unset for this computer. */
+	createProjectHostId?: string;
 	/** Opens the sidebar's clone flow for another computer with the repository filled in. */
 	cloneElsewhereRequest: { hostId: string; remoteUrl: string; nonce: number } | null;
 	requestCloneElsewhere: (hostId: string, remoteUrl: string) => void;
@@ -510,7 +512,10 @@ export type UiState = {
 	closeMoveSession: () => void;
 	/** Whether the New orchestrator pop-up is open. */
 	newOrchestratorOpen: boolean;
+	/** The machine the New orchestrator pop-up opens on; unset for this computer. */
+	newOrchestratorHostId?: string;
 	openNewOrchestrator: () => void;
+	openNewOrchestratorOn: (hostId?: string) => void;
 	closeNewOrchestrator: () => void;
 	/** What the Leave project / Leave session confirmation is open for; null when it is closed. */
 	leaveShareTarget: LeaveShareTarget | null;
@@ -602,6 +607,8 @@ export type UiState = {
 	requestChatMessageFocus: (sessionId: string, messageId: string, text: string, reviewId?: string) => void;
 	clearChatMessageFocusRequest: (nonce: number) => void;
 	requestCreateProject: () => void;
+	/** Opens the create-project flow on another machine (unset for this computer). */
+	requestCreateProjectOn: (hostId?: string) => void;
 	/** Opens Add Project on its Cloud step (Try Cloud): sign-in and the first Cloud project are part of that flow. */
 	requestCreateCloudProject: () => void;
 	requestCreateProjectFromPath: (path: string) => void;
@@ -1164,7 +1171,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 	},
 	closeMoveSession: () => set({ moveSessionTarget: null }),
 	newOrchestratorOpen: false,
-	openNewOrchestrator: () => set({ newOrchestratorOpen: true }),
+	openNewOrchestrator: () => set({ newOrchestratorOpen: true, newOrchestratorHostId: undefined }),
+	openNewOrchestratorOn: (hostId) => set({ newOrchestratorOpen: true, newOrchestratorHostId: hostId }),
 	closeNewOrchestrator: () => set({ newOrchestratorOpen: false }),
 	leaveShareTarget: null,
 	openLeaveShare: (target) => set({ leaveShareTarget: target }),
@@ -1746,7 +1754,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 		set((state) => state.chatMessageFocusRequest?.nonce === nonce
 			? { chatMessageFocusRequest: null }
 			: state),
-	requestCreateProject: () => set((state) => ({ createProjectNonce: state.createProjectNonce + 1 })),
+	requestCreateProject: () => set((state) => ({ createProjectNonce: state.createProjectNonce + 1, createProjectHostId: undefined })),
+	requestCreateProjectOn: (hostId) => set((state) => ({ createProjectNonce: state.createProjectNonce + 1, createProjectHostId: hostId })),
 	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: Math.max(state.createCloudProjectNonce, state.cloneElsewhereRequest?.nonce ?? 0) + 1 })),
 	requestCreateProjectFromPath: (path) =>
 		set((state) => ({
