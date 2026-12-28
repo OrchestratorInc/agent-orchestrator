@@ -78,8 +78,10 @@ describe("SubagentPanel", () => {
 		const report = handback("report", "tool-answer", "  It printed hello.  ");
 		const finished = readSubagent(start, [intro, answer, report], false);
 		const different = message("different", "tool-answer", "The command finished.");
+		const grandchild = { ...different, detail: { ...different.detail, nestedChild: true } };
 		const cases = [
 			{ agent: finished, copies: 1, report: true },
+			{ agent: readSubagent(start, [intro, answer, report, grandchild], false), copies: 1, report: true },
 			{ agent: readSubagent(start, [intro, answer, different, report], false), copies: 2, report: true },
 			{ agent: readSubagent(start, [intro, answer, report, command("again", "tool-answer", "pwd", "running")], true), copies: 1, report: false },
 			{ agent: readSubagent(start, [intro, answer], false), copies: 1, report: false },

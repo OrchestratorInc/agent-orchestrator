@@ -39,8 +39,9 @@ export function SubagentTranscript({
 	const sections = useMemo(() => {
 		const sections = stepSections(agent.steps, nested?.launches);
 		const report = agent.state === "done" ? agent.report?.trim() : undefined;
-		const lastText = sections.findLast((section) => section.kind === "said");
-		return report && lastText?.text.trim() === report ? sections.filter((section) => section !== lastText) : sections;
+		const nestedIds = new Set(agent.steps.filter((step) => step.detail?.nestedChild === true).map((step) => step.id));
+		const lastText = sections.findLast((section) => section.kind === "said" && !nestedIds.has(section.key));
+		return report && lastText?.kind === "said" && lastText.text.trim() === report ? sections.filter((section) => section !== lastText) : sections;
 	}, [agent.steps, agent.report, agent.state, nested]);
 	const working = agent.state === "working";
 	const empty = !working && sections.length === 0 && !agent.report && !agent.error;
