@@ -60,6 +60,7 @@ it.each<[string, Partial<RemoteHost>, string, string | undefined]>([
 	["checks that kept failing", { unreachable: true, wasConnected: true, cantReach: true }, "Can't reach Old Mac", "It may be asleep or off the network. Orchestrator is still trying."],
 	["a rejected credential", { failureReason: "unauthorized" }, "Access rejected", "Pair again with a new pairing code from the host."],
 	["an incompatible version", { failureReason: "incompatible" }, "Update Orchestrator", "Orchestrator versions are incompatible."],
+	["a failed request to a host that still counts as connected", { status: "connected" }, "Not connected", undefined],
 	["a local daemon that is not ready", { localNotReady: true }, "Waiting for Orchestrator on this computer…", undefined],
 ])("names %s", (_name, change, title, reason) => {
 	renderStatus({ ...dead, unreachable: undefined, ...change }, vi.fn());

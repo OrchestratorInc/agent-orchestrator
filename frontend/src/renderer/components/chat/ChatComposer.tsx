@@ -3068,7 +3068,7 @@ export const ChatComposer = memo(function ChatComposer({
 		event?.preventDefault();
 		flushPendingDraftPersist();
 		if (sendBlockedReason) {
-			setBlockedSendShown(Boolean(textRef.current.trim()));
+			setBlockedSendShown(Boolean(textRef.current.trim()) || hasDraft || contextOnly);
 			return Promise.resolve();
 		}
 		// Only a person's Enter or click on a new message is counted: never a held

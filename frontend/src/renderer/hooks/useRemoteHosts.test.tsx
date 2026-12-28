@@ -291,7 +291,7 @@ it.each([
 	await act(async () => { answerNewer(); await newer; });
 	expect(result.current.hosts[0]).toMatchObject(shown);
 	expect(remotes.disconnect).toHaveBeenCalledTimes(shown.status === "offline" ? 1 : 0);
-	if (newerAnswer === "times out") await waitFor(() => expect(result.current.hosts[0]).toEqual({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", status: "connected" }), { timeout: 4_000 });
+	await waitFor(() => expect(result.current.hosts[0]).toEqual({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", status: "connected" }), { timeout: 4_000 });
 });
 
 it("keeps B connected when A's corrupted saved address points at B", async () => {

@@ -183,7 +183,7 @@ export function registerRemotesIpc(
 		if (kept?.typed !== typed.password) return pairOwnToken(typed);
 		return { entry: { ...typed, password: kept.password, fallbackPassword: kept.fallbackPassword }, result: "paired" as const };
 	};
-	const remember = (account: string, typed: RemoteEntry, paired: Awaited<ReturnType<typeof pairOwnToken>>, health: RemoteHealth) => {
+	const remember = (account: string, typed: RemoteEntry, paired: Awaited<ReturnType<typeof pairOwnToken>>, health: RemoteHealth | "unsaved") => {
 		if (!typed.hostId) return;
 		if (paired.result === "paired" && health !== "online" && health !== "unauthorized") {
 			unsaved.set(unsavedKey(account, typed.hostId), { typed: typed.password, password: paired.entry.password, fallbackPassword: paired.entry.fallbackPassword });
@@ -372,7 +372,9 @@ export function registerRemotesIpc(
 			return { code, message: error.toString(), ...(error instanceof ExpectedIpcError ? { expected: true } : {}) };
 		}
 	}));
-	ipcMain.handle("remotes:add", async (_event, input: RemoteEntry) => orderedForHosts([input.url], async () => {
+	// A removal never waits for an add, so an add saves nothing the user removed after asking for it.
+	const removals: { url: string; hostId?: string }[] = [];
+	const addHost = async (input: RemoteEntry, earlierRemovals: number) => {
 		const account = await accountID();
 		const localHostId = await requireLocalIdentity();
 		refuseSelf(input.hostId, localHostId);
@@ -391,21 +393,29 @@ export function registerRemotesIpc(
 		await checkConnectionContext(localHostId, account);
 		const paired = await pairOrReuse(account, typed);
 		if (paired.result === "unauthorized") return "unauthorized" as RemoteHealth;
+		remember(account, typed, paired, "unsaved");
 		const entry = paired.entry;
 		const health = await checkedProbe(entry, account);
-		remember(account, typed, paired, health);
 		if (health === "online") {
 			await commits.run(async () => {
 				await requireSameAccount(account);
+				if (removals.slice(earlierRemovals).some((removed) => removed.url === entry.url || removed.hostId === hostId)) {
+					throw new ExpectedIpcError("The host was removed before it was saved again.");
+				}
 				const previous = (await owned()).find((saved) => saved.hostId === hostId);
 				await addRemote(file, entry);
 				if (previous && previous.url !== entry.url) await disconnect(previous.url);
 				await disconnect(entry.url);
 			});
-			await hostsChanged();
 		}
+		remember(account, typed, paired, health);
+		if (health === "online") await hostsChanged();
 		return health;
-	}));
+	};
+	ipcMain.handle("remotes:add", async (_event, input: RemoteEntry) => {
+		const earlierRemovals = removals.length;
+		return orderedForHosts([input.url], () => addHost(input, earlierRemovals));
+	});
 	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges) => orderedForHosts([url, changes.url ?? url], async () => {
 		const account = await accountID();
 		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
@@ -438,6 +448,7 @@ export function registerRemotesIpc(
 			await checkConnectionContext(localHostId, account);
 			const paired = await pairOrReuse(account, typed);
 			if (paired.result === "unauthorized") return "unauthorized";
+			remember(account, typed, paired, "unsaved");
 			editable.password = paired.entry.password;
 			editable.fallbackPassword = paired.entry.fallbackPassword;
 			const health = await updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account), commit);
@@ -447,9 +458,12 @@ export function registerRemotesIpc(
 		return saved(await updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account), commit));
 	}));
 	ipcMain.handle("remotes:remove", async (_event, url: string) => {
+		const removal: (typeof removals)[number] = { url };
+		removals.push(removal);
 		await commits.run(async () => {
 			const removed = (await owned()).find((entry) => entry.url === url);
 			if (!removed) throw new ExpectedIpcError("Host does not belong to this account.");
+			removal.hostId = removed.hostId;
 			await removeSavedRemote(file, url, disconnect);
 			checkLog.forget(removed.hostId);
 		});
@@ -636,6 +650,7 @@ export function registerRemotesIpc(
 			return { account, hostId: entry.hostId, registration: { label: entry.label, url: entry.url, token: result.token, hostKey } };
 		});
 		if (await accountID() !== issued.account) throw new ExpectedIpcError("Account changed during remote connection.");
+		if (!(await owned()).some((saved) => saved.hostId === issued.hostId)) throw new ExpectedIpcError("The host was removed before it was linked.");
 		// No time limit: AO Cloud may first make the machine's tunnel, which can
 		// take more than a minute.
 		await accountHosts("PUT", `/${encodeURIComponent(issued.hostId)}`, { body: issued.registration, account: issued.account });

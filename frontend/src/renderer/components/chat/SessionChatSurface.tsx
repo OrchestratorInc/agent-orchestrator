@@ -306,6 +306,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const hostUnreachable = Boolean(hostId) && !daemonReady;
 	// Still connected but not answering its checks: a failed read waits out the grace calmly.
 	const hostMissedCheck = useSyncExternalStore(subscribeSavedRemoteHosts, () => hostId ? savedRemoteHosts().find((host) => host.hostId === hostId)?.missedCheck : undefined);
+	const hostSilent = hostUnreachable || hostMissedCheck === "silent";
 	const restoreRunning = useSessionRestoreInFlight(session, hostId);
 	const restoreInFlight = restoreRunning && !sessionIsActive(session);
 	const {
@@ -1399,7 +1400,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
 				newWorkDisabled={newWorkDisabled || savedCopy}
 				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
-				sendBlockedReason={(hostUnreachable || hostMissedCheck === "silent") && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
+				sendBlockedReason={hostSilent && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
 				hostAway={hostMissedCheck !== undefined}
 				importBlock={importBlock}
@@ -1532,7 +1533,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onResolveInput={commands.resolveInput}
 				onInterrupt={commands.interrupt}
 				stoppingTurn={commands.stoppingTurn}
-				onContinueTurn={() => {
+				onContinueTurn={hostSilent ? undefined : () => {
 					const turnId = `${renderSnapshot.conversationId}:${renderSnapshot.activeBranchId ?? ""}:${stoppedTurnId}`;
 					if (continueIntent.current?.turnId !== turnId) {
 						continueIntent.current = { turnId, clientMessageId: crypto.randomUUID(), sequence: renderSnapshot.latestSequence };

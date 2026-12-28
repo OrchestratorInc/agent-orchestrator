@@ -63,7 +63,7 @@ export function HostOfflineStatus({ host, hostId, label, updatedAt }: { host: Re
 				<TooltipTrigger asChild>
 					<span className={cn("inline-flex min-w-0 items-center gap-1.5", pending ? "text-muted-foreground" : "shrink-0 text-warning")} tabIndex={0}>
 						<WifiOff className="size-icon-sm shrink-0" aria-hidden="true" />
-						<span className="truncate">{hostStatusText(state, label, t)}</span>
+						<span className="truncate">{hostStatusText(state, label, t) || t("remote.notConnected")}</span>
 					</span>
 				</TooltipTrigger>
 				<TooltipContent className="max-w-72">{reason}{updatedAt ? ` ${t("remote.offlineCopy")}` : ""}</TooltipContent>
@@ -97,7 +97,7 @@ export function HostReconnectingEmpty({ hostId, description }: { hostId: string;
 		<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto p-6" data-testid="host-reconnecting">
 			<EmptyState
 				role="status"
-				title={hostStatusText(state, label, t)}
+				title={hostStatusText(state, label, t) || t("remote.notConnected")}
 				description={isHostPending(state) ? description : offlineReason(host, t)}
 				actions={<HostOfflineAction host={host} hostId={hostId} label={label} retry={retry} variant="primary" />}
 			/>
