@@ -12,7 +12,7 @@
 // cloud-control-plane-url.ts): a request whose baseUrl names any other server
 // is refused before the token is read.
 
-import { ipcMain, net } from "electron";
+import { app, ipcMain, net } from "electron";
 import { randomUUID } from "node:crypto";
 import { getCloudAccessToken, getCloudCredential, signOutDeletedCloudAccount } from "./cloud-auth";
 import { ExpectedIpcError } from "./main-error-capture";
@@ -340,6 +340,7 @@ function buildHeaders(requested: Record<string, string> | undefined, token: stri
 		headers.set(name, value);
 	}
 	if (token !== undefined) headers.set("Authorization", `Bearer ${token}`);
+	headers.set("X-AO-Client", `desktop/${app.getVersion()}`);
 	return headers;
 }
 

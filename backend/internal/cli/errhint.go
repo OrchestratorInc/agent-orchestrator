@@ -88,7 +88,7 @@ func findUnknownCommand(root *cobra.Command, args []string) error {
 	fresh := NewRootCommand(Deps{})
 	fresh.InitDefaultHelpCmd()
 	cmd, rest, _ := fresh.Find(args)
-	cmd.FParseErrWhitelist.UnknownFlags = !cmd.HasParent()
+	cmd.FParseErrWhitelist.UnknownFlags = !cmd.HasParent() || movedCommands[cmd.CommandPath()+" "+rest[0]] != ""
 	if cmd.ParseFlags(rest) == nil && cmd.Flags().NArg() > 0 && cmd.Flags().Arg(0) != "help" {
 		if !cmd.HasParent() {
 			return unknownSubcommand(cmd, cmd.Flags().Arg(0))
@@ -99,16 +99,19 @@ func findUnknownCommand(root *cobra.Command, args []string) error {
 }
 
 var movedCommands = map[string]string{
-	"list":     "session ls",
-	"kill":     "session kill",
-	"delete":   "session delete",
-	"claim-pr": "session claim-pr",
+	"ao list":            "session ls",
+	"ao kill":            "session kill",
+	"ao delete":          "session delete",
+	"ao claim-pr":        "session claim-pr",
+	"ao pr-create":       "gh pr create",
+	"ao session pending": "session answer",
+	"ao session respond": "session answer",
 }
 
 func unknownSubcommand(cmd *cobra.Command, typed string) error {
 	cmd.SuggestionsMinimumDistance = 2
 	suggestions := cmd.SuggestionsFor(typed)
-	if moved, ok := movedCommands[typed]; ok && !cmd.HasParent() {
+	if moved, ok := movedCommands[cmd.CommandPath()+" "+typed]; ok {
 		suggestions = []string{moved}
 	}
 	return unknownNameError{

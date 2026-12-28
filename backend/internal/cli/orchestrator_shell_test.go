@@ -19,8 +19,8 @@ var orchestratorRefusedCommands = []string{
 	"browser-host", "chat-bridge", "chat-host", "claude-login", "codex-login", "completion", "connector add",
 	"connector connect", "connector disable", "connector disconnect", "connector enable", "connector import",
 	"connector remove", "connector test", "daemon", "dev", "device setup", "hooks", "import", "launch", "login", "logout",
-	"mcp", "opencode-v2-auth", "pane run", "pane send", "pty-host", "remote", "remote-host", "review post-github", "serve",
-	"service", "setup", "skills", "start", "stop", "token create", "token revoke", "triage", "unreal-provider", "update",
+	"mcp", "opencode-v2-auth", "pane run", "pane send", "pty-host", "remote", "remote-host", "repo-request", "review post-github", "secrets", "serve",
+	"service", "setup", "skills", "start", "stop", "token create", "token revoke", "triage", "unreal-provider", "update", "worker",
 }
 
 func TestEveryCommandIsAllowedOrRefusedForAnOrchestrator(t *testing.T) {
@@ -73,7 +73,7 @@ var (
 )
 
 // orchestratorSafeFlags look like they carry a command, but the orchestrator cannot run one with them. A new match
-// belongs here only if that holds; otherwise block the flag in localshell's Policy.
+// belongs here only if that holds; otherwise block the flag in orchestratorpolicy's Policy.
 var orchestratorSafeFlags = []string{
 	// Setup hooks: the daemon refuses them from a V2 agent (ORCHESTRATOR_ACCESS_USER_ONLY).
 	"orchestrator set-config --post-create", "orchestrator set-config --pre-remove",
@@ -94,7 +94,7 @@ func TestEveryCommandFlagIsRefusedOrKnownSafeForAnOrchestrator(t *testing.T) {
 				return
 			}
 			name := strings.Join(path, " ") + " --" + flag.Name
-			if (localshell.Policy{}).Command("ao "+name+" x", "") == "" {
+			if localshell.Policy("", "").Command("ao "+name+" x", "") == "" {
 				allowed = append(allowed, name)
 			}
 		})
