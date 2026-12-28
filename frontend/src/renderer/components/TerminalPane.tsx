@@ -857,12 +857,15 @@ export function TerminalPane({
 	focusRequested,
 	suppressLoginDim,
 	onTerminalStateChange,
-	onLinkOpen,
+	onLinkOpen: requestedLinkOpen,
 	onTerminalContentReadyChange,
 	inputRequest,
 	onInputRequestResult,
 	createMux,
 }: TerminalPaneProps) {
+	// Read here, not in the terminal: a cached one is mounted above the view that says which session is on screen.
+	const sessionLinkOpen = useSessionBrowserLink(session);
+	const onLinkOpen = requestedLinkOpen ?? sessionLinkOpen;
 	const terminalTarget =
 		requestedTerminalTarget &&
 		terminalTargetBelongsToSession(requestedTerminalTarget, session?.id)
@@ -1412,7 +1415,6 @@ function AttachedTerminal({
 			return;
 		}
 	}, [initFailed, onFatal, onTerminalStateChange]);
-	const handleLinkOpen = useSessionBrowserLink(session);
 	const handleSessionLinkOpen = useSessionLinkNavigation(session?.hostId);
 	const restoreSession = useCallback(async () => {
 		if (!session?.id || !canRestoreSession || isRestoring) return;
@@ -1608,7 +1610,7 @@ function AttachedTerminal({
 					isVisible={isVisible}
 					onChangeFontSize={onChangeFontSize}
 					onError={handleInitError}
-					onLinkOpen={onLinkOpen ?? handleLinkOpen}
+					onLinkOpen={onLinkOpen}
 					onSessionLinkOpen={handleSessionLinkOpen}
 					onReady={handleReady}
 					onVisibleContent={() => setHasVisibleContent(true)}

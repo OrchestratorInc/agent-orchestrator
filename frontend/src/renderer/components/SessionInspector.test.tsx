@@ -33,7 +33,7 @@ import { sessionWorkspaceFilesQueryKey } from "../hooks/useSessionWorkspaceFiles
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
-import { useUiStore } from "../stores/ui-store";
+import { useUiStore, type InspectorView } from "../stores/ui-store";
 import { runAppShortcut } from "../hooks/useAppShortcut";
 import { leaveInspectorShortcutScope } from "../lib/inspector-shortcut-scope";
 import { useSessionGitActionStore } from "../stores/session-git-action-store";
@@ -2660,6 +2660,35 @@ describe("SessionInspector PR section", () => {
     rerender(inspector([]));
     await waitFor(() => expect(screen.queryByRole("tab", { name: "Fix login" })).not.toBeInTheDocument());
     expect(screen.queryByText("chat of worker-a")).not.toBeInTheDocument();
+  });
+
+  it("keeps a session tab's chat mounted while the Browser covers it, and only then", async () => {
+    getMock.mockImplementation(commonGetsResponder());
+    const worker = { ...session([]), id: "worker-a", title: "Fix login" };
+    const sessionTabs = { sessions: [worker], pending: false, render: () => <input aria-label="its chat" />, onOpenPage: vi.fn() };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const inspector = (view: InspectorView) => (
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <SessionInspector orchestrator session={session([])} view={view} sessionTabs={sessionTabs} />
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(inspector("session:worker-a"));
+    const show = (view: InspectorView) => {
+      act(() => useUiStore.getState().setInspectorView("sess-1", view));
+      rerender(inspector(view));
+    };
+    show("session:worker-a");
+    const chat = await screen.findByLabelText("its chat");
+    show("browser");
+    expect(chat).toBeInTheDocument();
+    expect(chat).not.toBeVisible();
+    show("session:worker-a");
+    expect(screen.getByLabelText("its chat")).toBe(chat);
+    expect(chat).toBeVisible();
+    show("summary");
+    expect(chat).not.toBeInTheDocument();
   });
 
   it("opens a subagent as a tab with no page of its own, and keeps the choice while the chat loads", async () => {

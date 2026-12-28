@@ -1,10 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatLinkProvider, ChatMarkdown } from "../components/chat/ChatMarkdown";
 import type { WorkspaceSession } from "../types/workspace";
-import { useSessionBrowserLink } from "./useSessionBrowserLink";
+import { aoBridge } from "../lib/bridge";
+import { useUiStore } from "../stores/ui-store";
+import { useSessionBrowserLink, ViewedSessionBrowserContext } from "./useSessionBrowserLink";
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
 
@@ -106,5 +109,79 @@ describe("useSessionBrowserLink", () => {
 		await waitFor(() => expect(openInBrowser).toHaveBeenCalledExactlyOnceWith("https://github.com/o/r/pull/1"));
 		expect(getMock).not.toHaveBeenCalled();
 		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	describe("in a session shown beside the viewed one", () => {
+		const viewed = { id: "viewed-1", status: "working" } as WorkspaceSession;
+
+		function openBeside(uri: string, { target = session, viewedSession = viewed }: { target?: WorkspaceSession; viewedSession?: WorkspaceSession } = {}) {
+			const openInViewed = vi.fn(async (_uri: string) => undefined);
+			const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+			const openDefault = vi.spyOn(aoBridge.localFile, "openInDefaultApp").mockResolvedValue({ outcome: "opened" });
+			const wrapper = ({ children }: { children: ReactNode }) => (
+				<QueryClientProvider client={new QueryClient()}>
+					<ViewedSessionBrowserContext.Provider value={{ current: { session: viewedSession, openLink: openInViewed } }}>{children}</ViewedSessionBrowserContext.Provider>
+				</QueryClientProvider>
+			);
+			const { result } = renderHook(() => useSessionBrowserLink(target, undefined, catalog), { wrapper });
+			act(() => result.current(uri));
+			return { openInViewed, openExternal, openDefault };
+		}
+
+		beforeEach(() => useUiStore.setState({ inspectorSessions: {}, globalToast: null }));
+		afterEach(() => vi.restoreAllMocks());
+
+		it.each([
+			["a local session", session],
+			["an ended session", { ...session, isTerminated: true } as WorkspaceSession],
+			["a Cloud session", { ...session, cloud: { orgId: "org-1" } } as WorkspaceSession],
+		])("opens the web link of %s in the viewed session's Browser", (_name, target) => {
+			const { openInViewed, openExternal } = openBeside("https://example.com/docs", { target });
+			expect(openInViewed).toHaveBeenCalledExactlyOnceWith("https://example.com/docs");
+			expect(openExternal).not.toHaveBeenCalled();
+			expect(postMock).not.toHaveBeenCalled();
+			const { inspectorSessions } = useUiStore.getState();
+			expect(inspectorSessions["viewed-1"]).toMatchObject({ view: "browser", isOpen: true });
+			expect(inspectorSessions["sess-1"]).toBeUndefined();
+		});
+
+		it("uses the system browser when the viewed session has ended", () => {
+			const { openInViewed, openExternal } = openBeside("https://example.com/docs", { viewedSession: { ...viewed, isTerminated: true } });
+			expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://example.com/docs");
+			expect(openInViewed).not.toHaveBeenCalled();
+		});
+
+		it("never opens a remote session's localhost link on this computer", () => {
+			const { openInViewed, openExternal } = openBeside("http://localhost:3000/", { target: { ...session, hostId: "host-1" } });
+			expect(openInViewed).not.toHaveBeenCalled();
+			expect(openExternal).not.toHaveBeenCalled();
+			expect(useUiStore.getState().globalToast).not.toBeNull();
+		});
+
+		it("sends a link to the viewed session's preview on the remote host they share", async () => {
+			const { openInViewed } = openBeside("http://localhost:3000/", { target: { ...session, hostId: "host-1" }, viewedSession: { ...viewed, hostId: "host-1" } });
+			await waitFor(() => expect(postMock).toHaveBeenCalledExactlyOnceWith("/api/v1/sessions/{sessionId}/preview", {
+				params: { path: { sessionId: "viewed-1" } },
+				body: { url: "http://localhost:3000/" },
+			}));
+			expect(openInViewed).not.toHaveBeenCalled();
+		});
+
+		it("resolves file links against its own workspace, never the viewed one", () => {
+			const page = openBeside("reports/index.html");
+			expect(page.openInViewed.mock.calls[0]?.[0]).toMatch(/\/sessions\/sess-1\/preview\/files\/reports\/index\.html$/);
+			const source = openBeside("src/app.ts:12");
+			expect(source.openDefault).toHaveBeenCalledExactlyOnceWith({ sessionId: "sess-1", path: "src/app.ts" });
+			expect(source.openInViewed).not.toHaveBeenCalled();
+		});
+	});
+
+	it("opens an ended session's web link in the system browser", async () => {
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		const { openInBrowser } = renderChat("See [docs](https://example.com/docs).", { ...session, isTerminated: true });
+		await userEvent.click(screen.getByRole("link", { name: "docs" }));
+		expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://example.com/docs");
+		expect(openInBrowser).not.toHaveBeenCalled();
+		openExternal.mockRestore();
 	});
 });

@@ -1,18 +1,28 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, type RefObject } from "react";
+import { appI18n } from "../i18n";
 import { getApiBaseUrl } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
 import { attachmentURL } from "../components/chat/messageAttachments";
-import { isPotentialWorkspaceFileLink, isWebLink, workspaceFilePath } from "../lib/external-link-policy";
+import { isPotentialWorkspaceFileLink, isWebLink, openLinkInSystemBrowser, workspaceFilePath } from "../lib/external-link-policy";
+import { isHostLocalWebLink } from "../lib/loopback";
+import { openLocalFileInDefaultApp } from "../lib/open-default-app";
 import { isAbsoluteFileReference, normalizeWorkspaceFileReference } from "../lib/workspace-file-path";
 import { useUiStore } from "../stores/ui-store";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { resolveSessionWorkspacePath } from "./useSessionWorkspaceFiles";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
+/** The session a view is for, and its Browser: the only one on screen. */
+export type ViewedSessionBrowser = { session: WorkspaceSession; openLink: (uri: string) => Promise<void> };
+
+/** A ref, so a session shown in a tab or pane of that view reads it on click and never re-renders for it. */
+export const ViewedSessionBrowserContext = createContext<RefObject<ViewedSessionBrowser | undefined> | undefined>(undefined);
+
 /**
- * Open a supported link in the active session's AO Browser panel.
+ * Open a supported link in the active session's AO Browser panel, or in the
+ * viewed session's when this one is only shown in a tab or pane beside it.
  *
  * `onUnownedFile` receives an absolute file reference the daemon places outside
  * the session workspace, so the caller can say so instead of showing nothing.
@@ -30,6 +40,8 @@ export function useSessionBrowserLink(
 	const queryClient = useQueryClient();
 	const setInspectorView = useUiStore((state) => state.setInspectorView);
 	const setInspectorOpen = useUiStore((state) => state.setInspectorOpen);
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const viewedBrowser = useContext(ViewedSessionBrowserContext);
 	const active = session ? sessionIsActive(session) : false;
 	const hostId = session?.hostId;
 	const cloud = Boolean(session?.cloud);
@@ -43,18 +55,60 @@ export function useSessionBrowserLink(
 
 	return useCallback(
 		(uri: string) => {
-			if (!session?.id || !active) return;
+			if (!session?.id) return;
 			const sessionId = session.id;
 			const webLink = isWebLink(uri);
+			const viewed = viewedBrowser?.current;
+			const viewedKey = viewed && sessionUiKey(viewed.session.id, viewed.session.hostId);
+			const beside = viewedKey !== undefined && viewedKey !== sessionUiKey(sessionId, hostId);
+			const linkFailed = () => showGlobalToast(appI18n.t("report.linkFailed"), undefined, { tone: "error" });
+			const openInViewedBrowser = (url: string) => {
+				// A loopback URL names the machine this session runs on, so another machine's Browser cannot open it.
+				const hostLocal = isHostLocalWebLink(url);
+				if (!viewed || !viewedKey || !sessionIsActive(viewed.session) || (hostLocal && viewed.session.hostId !== hostId)) {
+					if (hostLocal && hostId) linkFailed();
+					else void openLinkInSystemBrowser(url);
+					return;
+				}
+				setInspectorView(viewedKey, "browser");
+				setInspectorOpen(viewedKey, true);
+				void (async () => {
+					try {
+						if (!viewed.session.hostId) {
+							await viewed.openLink(url);
+							return;
+						}
+						const { error } = await clientForSessionHost(viewed.session.hostId).POST("/api/v1/sessions/{sessionId}/preview", {
+							params: { path: { sessionId: viewed.session.id } },
+							body: { url },
+						});
+						if (error) throw error;
+						await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(viewed.session.hostId) });
+					} catch (error) {
+						console.warn("Unable to open link in the viewed session's Browser", error);
+						linkFailed();
+					}
+				})();
+			};
+			if (webLink && (beside || !active || (cloud && !openInBrowser))) {
+				openInViewedBrowser(uri);
+				return;
+			}
 			// A cloud session's files live in its sandbox, which the local daemon
 			// does not serve: only a web link opens, in this computer's Browser tab.
-			if (cloud && !(webLink && openInBrowser)) return;
+			if (!active || (cloud && !webLink)) return;
 			// `target` is what the daemon preview resolves; `workspacePath` is set
 			// only when the target is known to be that workspace-relative file.
 			const openPreview = (target: string, workspacePath: string | undefined) => {
-				const uiKey = sessionUiKey(sessionId, hostId);
-				setInspectorView(uiKey, "browser");
-				setInspectorOpen(uiKey, true);
+				if (beside && !hostId && workspacePath) {
+					openInViewedBrowser(attachmentURL(getApiBaseUrl(), sessionId, workspacePath));
+					return;
+				}
+				if (!beside) {
+					const uiKey = sessionUiKey(sessionId, hostId);
+					setInspectorView(uiKey, "browser");
+					setInspectorOpen(uiKey, true);
+				}
 				// Local workspace paths must go through the daemon preview resolver first.
 				// Passing an absolute worktree path directly to BrowserView opens an empty
 				// tab because Chromium cannot navigate to the filesystem path.
@@ -72,21 +126,29 @@ export function useSessionBrowserLink(
 				}
 				void (async () => {
 					try {
-						const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/preview", {
+						const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/preview", {
 							params: { path: { sessionId } },
 							body: webLink ? { url: target } : { url: target, requireWorkspaceFile: true },
 						});
 						if (error) {
 							console.warn("Unable to open link in Browser preview", error);
+							if (beside) linkFailed();
 							return;
 						}
+						if (beside && data?.session.previewUrl) openInViewedBrowser(data.session.previewUrl);
 						await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 					} catch (error) {
 						console.warn("Unable to open link in Browser preview", error);
+						if (beside) linkFailed();
 					}
 				})();
 			};
 			const reference = webLink || uri.trim().startsWith("//") ? "" : normalizeWorkspaceFileReference(uri);
+			// The Browser shows pages. Beside the viewed session there is no Files panel for this one's other files.
+			if (beside && !hostId && isPotentialWorkspaceFileLink(uri) && !/\.html?$/i.test(reference)) {
+				void openLocalFileInDefaultApp({ sessionId, path: reference });
+				return;
+			}
 			if (isAbsoluteFileReference(reference)) {
 				// An absolute path whose tail matches a workspace file is not
 				// necessarily that file, so the daemon says which root owns it
@@ -96,6 +158,7 @@ export function useSessionBrowserLink(
 					const resolved = await resolveSessionWorkspacePath(sessionId, reference, hostId);
 					if (activeSessionKeyRef.current !== originKey) return;
 					if (resolved?.kind === "workspace") openPreview(resolved.path, resolved.path);
+					else if (resolved?.kind && beside && !hostId) void openLocalFileInDefaultApp({ sessionId, path: reference });
 					else if (resolved?.kind) onUnownedFile?.(reference);
 					// The daemon could not classify the path (an older build). Its
 					// preview endpoint still confines the path to the workspace
@@ -108,6 +171,6 @@ export function useSessionBrowserLink(
 			if (!webLink && !workspacePath && !isPotentialWorkspaceFileLink(uri)) return;
 			openPreview(uri, workspacePath);
 		},
-		[active, cloud, hostId, onUnownedFile, openInBrowser, queryClient, session?.id, session?.kind, setInspectorOpen, setInspectorView, workspacePaths],
+		[active, cloud, hostId, onUnownedFile, openInBrowser, queryClient, session?.id, session?.kind, setInspectorOpen, setInspectorView, showGlobalToast, viewedBrowser, workspacePaths],
 	);
 }
