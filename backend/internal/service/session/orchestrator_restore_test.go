@@ -439,32 +439,64 @@ func TestRestoreOrchestratorAdmissionDoesNotLaunchCancelledRequest(t *testing.T)
 func TestRestoreOrchestratorCancelledWhileWaiting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		svc, store, manager := orchestratorRestoreFixture()
-		store.put(archivedOrchestrator("old"))
-		unlock := svc.lockOrchestratorProject("project")
+		store.put(archivedOrchestrator("holder"))
+		store.put(archivedOrchestrator("waiter"))
+		entered, release := make(chan struct{}), make(chan struct{})
+		manager.restoreHook = func(_ context.Context, id domain.SessionID) error {
+			if id == "holder" {
+				close(entered)
+				<-release
+			}
+			return nil
+		}
+		restore := func(ctx context.Context, id domain.SessionID) <-chan error {
+			result := make(chan error, 1)
+			go func() {
+				_, err := svc.Restore(ctx, id)
+				result <- err
+			}()
+			return result
+		}
+		holder := restore(t.Context(), "holder")
+		select {
+		case <-entered:
+		case err := <-holder:
+			t.Fatalf("holder ended before launch: %v", err)
+		}
+		before := store.listCalls.Load()
+
 		ctx, cancel := context.WithCancel(t.Context())
-		result := make(chan error, 1)
-		go func() {
-			_, err := svc.Restore(ctx, "old")
-			result <- err
-		}()
+		canceled := restore(ctx, "waiter")
+		timed, stop := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer stop()
+		expired := restore(timed, "waiter")
 		synctest.Wait()
 		cancel()
 		synctest.Wait()
-		select {
-		case err := <-result:
-			if !errors.Is(err, context.Canceled) {
-				t.Errorf("restore error = %v, want cancellation", err)
+		check := func(result <-chan error, want error) {
+			t.Helper()
+			select {
+			case err := <-result:
+				if !errors.Is(err, want) {
+					t.Errorf("queued restore error = %v, want %v", err, want)
+				}
+			default:
+				t.Errorf("restore still queued after %v", want)
 			}
-		default:
-			t.Error("canceled restore still waiting on project admission")
 		}
-		unlock()
+		check(canceled, context.Canceled)
+		<-timed.Done()
 		synctest.Wait()
-		if store.listCalls.Load() != 0 || manager.restoreCalls.Load() != 0 {
-			t.Fatal("canceled restore checked admission or launched")
+		check(expired, context.DeadlineExceeded)
+		if store.listCalls.Load() != before || manager.restoreCalls.Load() != 1 {
+			t.Error("queued restore checked admission or launched while holder was blocked")
 		}
-		if _, err := svc.Restore(t.Context(), "old"); err != nil {
-			t.Fatal(err)
+
+		close(release)
+		if err := <-holder; err != nil {
+			t.Fatalf("holder: %v", err)
 		}
+		_, err := svc.Restore(t.Context(), "waiter")
+		requireOrchestratorConflict(t, err)
 	})
 }
