@@ -845,24 +845,47 @@ describe("registerRemotesIpc", () => {
 		}
 	});
 
+	it("does not save an edit onto a credential a sync brought in while the edit was checked", async () => {
+		const file = await tempFile();
+		const url = "https://old.example";
+		await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_cloud", label: "Cloud", url, password: "a".repeat(64), accountUserId: TEST_ACCOUNT }] }));
+		let finishProbe: ((health: "online") => void) | undefined;
+		const ipc = fakeIpc();
+		registerRemotes(ipc.ipcMain, {
+			file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn, identity: async () => "h_cloud",
+			probe: () => new Promise((resolve) => { finishProbe = resolve; }),
+			cloudRequest: async () => ({ status: 200, body: JSON.stringify({ hosts: [{ hostId: "h_cloud", label: "Cloud", url, token: "b".repeat(64) }] }) }),
+		});
+		const edited = ipc.invoke("remotes:update", url, { label: "Cloud", url: "https://new.example" }).then(() => "saved", (error: Error) => error.message);
+		await vi.waitFor(() => expect(finishProbe).toBeDefined());
+		await ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT);
+		finishProbe?.("online");
+		expect(await edited).toMatch(/changed or removed before this edit was saved/);
+		expect(JSON.parse(await readFile(file, "utf8")).remotes).toEqual([expect.objectContaining({ url, password: "b".repeat(64) })]);
+	});
+
 	it("keeps a host paired and linked again while an older removal is still being taken off the account", async () => {
 		const token = "b".repeat(64);
-		const server = createServer((_req, res) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ hostId: "h_workbox", token })); });
+		let accountReads = 0;
+		let readsWhenIssued = 0;
+		const server = createServer((_req, res) => { readsWhenIssued = accountReads; res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ hostId: "h_workbox", token })); });
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		try {
 			const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 			const file = await tempFile();
 			await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_workbox", label: "workbox", url, password: "old", accountUserId: TEST_ACCOUNT }] }));
-			let listed = false;
+			const calls: string[] = [];
 			const waiting: Record<string, () => void> = {};
-			const issued = vi.fn(async () => "h_workbox");
 			const ipc = fakeIpc();
 			registerRemotes(ipc.ipcMain, {
-				file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn, identity: issued, probe: async () => "online",
+				file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn, identity: async () => "h_workbox", probe: async () => "online",
+				getAccountId: async () => { accountReads += 1; return TEST_ACCOUNT; },
 				cloudRequest: async (method) => {
-					if (method !== "GET" && !waiting[method]) await new Promise<void>((resolve) => { waiting[method] = resolve; });
-					if (method !== "GET") listed = method === "PUT";
-					return { status: 200, body: method === "GET" ? '{"hosts":[]}' : "" };
+					if (method === "GET") return { status: 200, body: '{"hosts":[]}' };
+					calls.push(method);
+					if (!waiting[method]) await new Promise<void>((resolve) => { waiting[method] = resolve; });
+					calls.push(`${method} done`);
+					return { status: 200, body: "" };
 				},
 			});
 			const older = ipc.invoke("remotes:linkAccountHost", url).catch(() => undefined);
@@ -871,13 +894,14 @@ describe("registerRemotesIpc", () => {
 			waiting.PUT();
 			await vi.waitFor(() => expect(waiting.DELETE).toBeDefined());
 			await ipc.invoke("remotes:add", { label: "workbox", url, password: "new" });
-			issued.mockClear();
+			readsWhenIssued = Infinity;
 			const newer = ipc.invoke("remotes:linkAccountHost", url);
-			await vi.waitFor(() => expect(issued).toHaveBeenCalled());
-			await new Promise((resolve) => setTimeout(resolve, 50));
+			// The account is read once more between the issued token and the registration.
+			await vi.waitFor(() => expect(accountReads).toBeGreaterThan(readsWhenIssued));
+			for (let read = 0; read < 3; read += 1) await ipc.invoke("remotes:list");
 			waiting.DELETE();
 			await Promise.all([older, newer]);
-			expect(listed).toBe(true);
+			expect(calls).toEqual(["PUT", "PUT done", "DELETE", "DELETE done", "PUT", "PUT done"]);
 		} finally {
 			server.close();
 		}

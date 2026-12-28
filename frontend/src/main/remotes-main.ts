@@ -429,7 +429,9 @@ export function registerRemotesIpc(
 		const current = (await readRemotes(file)).find((entry) => entry.url === url);
 		const commit = (write: () => Promise<void>) => commits.run(async () => {
 			await requireSameAccount(account);
-			if (!(await owned()).some((entry) => entry.url === url && entry.hostId === current?.hostId)) {
+			const latest = (await owned()).find((entry) => entry.url === url && entry.hostId === current?.hostId);
+			const checked = editable.password !== undefined || (latest?.password === current?.password && latest?.sealedPassword === current?.sealedPassword);
+			if (!latest || !checked) {
 				throw new ExpectedIpcError("The host was changed or removed before this edit was saved.");
 			}
 			await write();
@@ -476,6 +478,8 @@ export function registerRemotesIpc(
 		});
 		await hostsChanged();
 	});
+	const stillLive = async (account: string, find: () => ConnectedHostView | undefined) =>
+		find() && await accountID() === account ? find() : undefined;
 	const connectSaved = async (url: string, hostId?: string): Promise<ConnectedHostView> => {
 		const account = await accountID();
 		if (!(await owned()).some((entry) => entry.url === url && (!hostId || entry.hostId === hostId))) throw new ExpectedIpcError("Host does not belong to this account.");
@@ -487,21 +491,21 @@ export function registerRemotesIpc(
 			refuseSelf(entry.hostId, localHostId);
 			// A local restart must not retire an already verified, unchanged remote proxy.
 			if (!localHostId) {
-				const connected = registry.connected(entry);
-				if (connected && await accountID() === account) return connected;
+				const connected = await stillLive(account, () => registry.connected(entry));
+				if (connected) return connected;
 				throw new LocalIdentityUnavailableError();
 			}
 			let check: RemoteCheck;
 			try { check = await checkHost(entry, account); }
 			catch (error) {
-				const connected = registry.connected(entry);
-				if (error instanceof LocalIdentityUnavailableError && connected && await accountID() === account) return connected;
+				const connected = error instanceof LocalIdentityUnavailableError ? await stillLive(account, () => registry.connected(entry)) : undefined;
+				if (connected) return connected;
 				throw error;
 			}
 			let { health } = check;
 			if (health === "offline") {
-				const connected = registry.heardWithin(entry, ANSWERING_WITHIN_MS);
-				if (connected && await accountID() === account) {
+				const connected = await stillLive(account, () => registry.heardWithin(entry, ANSWERING_WITHIN_MS));
+				if (connected) {
 					failed(check.code ?? health, "answering");
 					return { ...connected, missedCheck: true };
 				}
