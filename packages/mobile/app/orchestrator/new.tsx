@@ -9,7 +9,7 @@ import { useOrchestratorPlaces } from "../../lib/orchestrator/useOrchestratorPla
 import { useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
 import { useMachineIssues } from "../../lib/useMachineFreshness";
-import { EmptyState } from "../../lib/ui";
+import { Button, EmptyState } from "../../lib/ui";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
 
@@ -24,7 +24,14 @@ export default function NewOrchestratorScreen() {
 	const [making, setMaking] = useState<string>();
 	const { places, offline, cloud, elsewhere } = useOrchestratorPlaces();
 	const issues = useMachineIssues();
-	const waitingFor = offline.map(({ id }) => issues.get(id)).find(Boolean);
+	const waitingId = offline.find(({ id }) => issues.has(id))?.id;
+	const waitingFor = waitingId ? issues.get(waitingId) : undefined;
+	const [retrying, setRetrying] = useState(false);
+	const retry = () => {
+		if (!waitingId) return;
+		setRetrying(true);
+		void refreshHost(waitingId).catch(() => {}).finally(() => setRetrying(false));
+	};
 	const newProject = (id: string) => router.push({ pathname: "/cloud/new-project", params: id === CLOUD_HOST_ID ? { placement: "cloud" } : { placement: "local", hostId: id } });
 
 	// Setup can finish while another page is over this one: it goes on once this one shows again, and never after Back.
@@ -67,7 +74,11 @@ export default function NewOrchestratorScreen() {
 					onSetUpFailed={onSetUpFailed}
 				/>
 			) : (
-				<EmptyState icon="unplug" title={waitingFor ? machineIssueTitle(waitingFor) : "Nowhere to make an orchestrator"} />
+				<EmptyState
+					icon="unplug"
+					title={waitingFor ? machineIssueTitle(waitingFor) : "Nowhere to make an orchestrator"}
+					action={waitingFor?.kind === "unreachable" ? <Button title="Retry" icon="refresh" loading={retrying} onPress={retry} /> : undefined}
+				/>
 			)}
 		</View>
 	);
