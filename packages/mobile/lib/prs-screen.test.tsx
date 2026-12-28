@@ -247,7 +247,7 @@ it("refreshes without a haptic of its own", async () => {
 it("retries from the first heading without turning on the pull-to-refresh spinner", async () => {
 	let answer!: () => void;
 	fixture.refreshAll.mockImplementationOnce(() => new Promise<void>((resolve) => { answer = resolve; }));
-	fixture.hostStates = fixture.hostStates.slice(0, 1);
+	fixture.allSessions = fixture.allSessions.slice(0, 1);
 	act(() => { renderer = create(<PRsScreen />); });
 	const refreshing = () => renderer!.root.findByType("SectionList" as never).props.refreshControl.props.refreshing;
 	const list = renderer!.root.findByType("SectionList" as never);

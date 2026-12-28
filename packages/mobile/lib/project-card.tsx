@@ -133,7 +133,7 @@ export const ProjectCard = memo(function ProjectCard({
 			</View>
 
 			{/* The orchestrator's state, the fleet's size, and where it runs. */}
-			<View style={styles.summaryRow}>
+			<View style={[styles.summaryRow, showMachine && styles.summaryRowWithMachine]}>
 				<OrchestratorStateLine status={status} detail={summary.workers} issue={control.issue} issueLine={issueLine} />
 				{shared ? (
 					<Text testID="shared-project-by" style={[styles.summary, styles.sharedBy]} numberOfLines={1}>
@@ -478,6 +478,8 @@ const makeStyles = (t: Theme) =>
 		projectMachineIdentity: { maxWidth: 132, flexShrink: 1 },
 
 		summaryRow: { flexDirection: "row", alignItems: "center", minWidth: 0 },
+		// The machine's glyph sets the line's height, and the line keeps it when its words take the glyph's place.
+		summaryRowWithMachine: { minHeight: 22 },
 		summaryStrong: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 		statusLabel: { marginLeft: space.xs },
 		summary: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },

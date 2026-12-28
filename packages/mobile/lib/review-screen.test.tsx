@@ -403,6 +403,20 @@ it("says it is reconnecting when Review now or the merge runs before the machine
 	expect(fixtures.triggerSessionReview).toHaveBeenCalledTimes(1);
 });
 
+// Opened with no machine to read it from, the page used to spin for good.
+it("says the phone is offline instead of loading a review it cannot read", async () => {
+	fixtures.phoneOffline = true;
+	fixtures.connected = false;
+	try {
+		await act(async () => { renderer = create(<ReviewDetailScreen />); });
+		expect(renderer!.root.findAll((node) => (node.type as unknown) === "Spinner")).toHaveLength(0);
+		expect(renderer!.root.find((node) => (node.type as unknown) === "EmptyState").props.title).toBe("You're offline");
+	} finally {
+		fixtures.phoneOffline = false;
+		fixtures.connected = true;
+	}
+});
+
 // The swipe cannot run without the machine, so the bar says what stops it.
 it("says why it can't merge while the phone is offline", async () => {
 	fixtures.getSession.mockRejectedValue(new Error("not found"));

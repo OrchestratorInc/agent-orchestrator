@@ -29,6 +29,7 @@ import { fileRoute } from "../../lib/files/navigation";
 import { SegmentedChoice } from "../../lib/files/SegmentedChoice";
 import { PRHeader } from "../../lib/PRHeader";
 import { useMachineIssue } from "../../lib/chat/useComposerMachineState";
+import { machineIssueTitle } from "../../lib/machineFreshness";
 import { useMergeMethod } from "../../lib/prMergeMethod";
 import { prNextStep } from "../../lib/prNextStep";
 import { PRNextStepDock } from "../../lib/PRNextStepDock";
@@ -275,6 +276,16 @@ function ReviewDetailContent() {
 		return () => clearInterval(timer);
 	}, [autoReviewEnabled, load, review?.status]);
 
+	const [retryingMachine, setRetryingMachine] = useState(false);
+	const retryMachine = async () => {
+		if (!currentHostId) return;
+		setRetryingMachine(true);
+		try {
+			await getAppState().refreshHost(currentHostId);
+		} finally {
+			setRetryingMachine(false);
+		}
+	};
 	const refresh = async () => {
 		if (!connection()) return;
 		setRefreshCount((count) => count + 1);
@@ -285,6 +296,8 @@ function ReviewDetailContent() {
 
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon="git-pull-request" title="Review belongs to another machine" message="Open it from that machine's session." /></View>;
 	if (signedOut) return <View style={styles.center}><EmptyState icon="git-pull-request" title="Signed out of Orchestrator Cloud" message="Sign in from Settings to see this pull request." /></View>;
+	// Nothing to read it with, so the page would load for good.
+	if (!data && issue) return <View style={styles.center}><EmptyState icon="offline" busy={issue.kind === "reconnecting"} title={machineIssueTitle(issue)} action={issue.kind === "unreachable" ? <Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine().catch(() => {})} /> : undefined} /></View>;
 	if (!data && !error) return <View style={styles.center}><Spinner size="large" accessibilityLabel="Loading review" /></View>;
 	if (!data || !review) return <EmptyState icon={error ? "warning" : "git-pull-request"} iconColor={error ? t.red : undefined} title={error ? "Could not load review" : "No review found"} message={error || "Orchestrator has no review state for this pull request yet."} action={<Button title="Try again" icon="refresh" onPress={() => void load()} />} />;
 	// One button for the whole session, as on desktop. Automatic review does not lock it.
@@ -587,7 +600,7 @@ function ReviewDetailContent() {
 			busy={stateChanging ? "state" : mutation === "dequeue" ? "dequeue" : undefined}
 			disabled={Boolean(pageMutation)}
 			issue={issue}
-			onRetry={async () => { if (currentHostId) await getAppState().refreshHost(currentHostId); }}
+			onRetry={retryMachine}
 			error={mergeError || undefined}
 			onMerge={runMerge}
 			onAccessibilityMerge={confirmMerge}

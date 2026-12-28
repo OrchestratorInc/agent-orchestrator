@@ -225,7 +225,7 @@ function PRList() {
 
 	const issues = useMachineIssues();
 	// Speaks for one machine only when every PR here is on it.
-	const ageHostId = singleMachine ? hostStates[0].hostId : routeHostId ?? undefined;
+	const ageHostId = useMemo(() => shownRows.every(({ session }) => session.hostId === shownRows[0].session.hostId) ? shownRows[0]?.session.hostId : undefined, [shownRows]);
 	const firstSection = sections[0]?.key;
 	const renderSectionHeader = useCallback(({ section }: { section: (typeof sections)[number] }) => (
 		<PRSectionHeader label={section.label} count={section.data.length} trailing={section.key === firstSection ? <ListAge hostId={ageHostId} onRetry={retry} /> : undefined} />
