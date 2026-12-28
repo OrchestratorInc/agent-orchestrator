@@ -42,7 +42,7 @@ export function ModelsAccountPrompt({ agentId, installed = true, onOpenAccount }
 	const { t } = useTranslation();
 	const agent = agentLabel(agentId);
 	return <div className="flex flex-col items-center gap-3 px-3 py-8 text-center">
-		<p className="text-sm text-settings-muted">{t(installed ? "settings.harness.models.needsLogin" : "settings.harness.models.notInstalled", { agent })}</p>
+		<p className="text-sm text-muted-foreground">{t(installed ? "settings.harness.models.needsLogin" : "settings.harness.models.notInstalled", { agent })}</p>
 		<Button type="button" size="sm" variant="secondary" onClick={onOpenAccount}>{t("settings.harness.tabAccount")}</Button>
 	</div>;
 }
@@ -78,41 +78,41 @@ export function HarnessModelList({ agentId, models: providerModels, scope, loadi
 	const visibleModels = models.slice(pageStart, pageStart + MODELS_PAGE_SIZE);
 	return <>
 		{!endpoint ? <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
-			<h3 className="text-xs font-medium leading-4 text-settings-muted">{title}</h3>
+			<h3 className="text-xs font-medium leading-4 text-muted-foreground">{title}</h3>
 			{toolbar?.(models, Boolean(normalizedModelSearch))}
 		</div> : null}
 		{notes}
-		{searchable ? <label data-field="search" className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-2.5">
-			<Search aria-hidden="true" className="size-icon-sm shrink-0 text-settings-muted" />
-			<input type="search" dir="auto" aria-label={t("settings.models.searchAria", { label: title.toLocaleLowerCase() })}
-				className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
+		{searchable ? <label className="flex shrink-0 items-center gap-2">
+			<Search aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+			<Input type="search" data-field="search" dir="auto" aria-label={t("settings.models.searchAria", { label: title.toLocaleLowerCase() })}
+				className="flex-1"
 				placeholder={t("settings.models.searchPlaceholder")} value={modelSearch} onChange={(event) => { setModelSearch(event.target.value); setPage(0); }}
 				{...modelFilterEscapeProps(modelSearch, () => { setModelSearch(""); setPage(0); })} />
 		</label> : null}
 		{error ? <p role="alert" className="text-xs text-error">{error}</p> : null}
-		{loading ? <p role="status" className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-settings-muted"><LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" />{t("settings.models.loading")}</p>
+		{loading ? <p role="status" className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground"><LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" />{t("settings.models.loading")}</p>
 			: !models.length && !normalizedModelSearch && empty === null ? null
-			: !models.length ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{normalizedModelSearch ? t("settings.options.noMatches") : empty ?? t("settings.harness.models.empty", { agent })}</p>
+			: !models.length ? <p className="px-3 py-6 text-center text-sm text-muted-foreground">{normalizedModelSearch ? t("settings.options.noMatches") : empty ?? t("settings.harness.models.empty", { agent })}</p>
 			: <ul className={cn(HARNESS_CARD_CLASS, "settings-thin-scrollbar min-h-0 flex-initial overflow-y-auto overscroll-contain")} tabIndex={0} aria-label={title}>
 				{visibleModels.map((model) => <li key={model.id} data-endpoint-model={endpoint ? model.id : undefined} className={cn(HARNESS_CARD_ROW_CLASS, "shrink-0 flex-wrap gap-x-3 gap-y-1")}>
 					<span className="min-w-24 flex-1 wrap-anywhere">
-						<span className="flex flex-wrap items-center gap-2 text-sm leading-5 text-settings-label">
+						<span className="flex flex-wrap items-center gap-2 text-sm leading-5 text-foreground">
 							<span dir="auto">{agentModelDisplayLabel(agentId, model.label)}</span>
-							{model.isDefault ? <span className="rounded-sm bg-(--color-bg-settings-input) px-1.5 py-0.5 text-caption text-settings-label">{t("settings.harness.models.default")}</span> : null}
+							{model.isDefault ? <span className="rounded-sm bg-(--color-bg-settings-input) px-1.5 py-0.5 text-caption text-foreground">{t("settings.harness.models.default")}</span> : null}
 						</span>
-						{model.contextWindow ? <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-settings-muted">
+						{model.contextWindow ? <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
 							{t("settings.harness.models.context")}: {new Intl.NumberFormat(i18n.resolvedLanguage).format(model.contextWindow)}
 						</span> : null}
 					</span>
 					{actions?.(model)}
-					{model.efforts?.length ? <span className="min-w-0 text-right wrap-anywhere text-xs text-settings-muted">
+					{model.efforts?.length ? <span className="min-w-0 text-right wrap-anywhere text-xs text-muted-foreground">
 						{t("settings.harness.models.efforts", { levels: model.efforts.join(" · ") })}
 					</span> : null}
 					{toggle?.(model)}
 				</li>)}
 			</ul>}
 		{footer}
-		{pageCount > 1 ? <nav className="flex shrink-0 items-center justify-end gap-2 text-xs text-settings-muted" aria-label={t("settings.harness.models.pagination")}>
+		{pageCount > 1 ? <nav className="flex shrink-0 items-center justify-end gap-2 text-xs text-muted-foreground" aria-label={t("settings.harness.models.pagination")}>
 			<span className="tabular-nums">{t("settings.harness.models.pageRange", { start: pageStart + 1, end: pageStart + visibleModels.length, total: models.length })}</span>
 			<Button type="button" size="icon-sm" variant="ghost" aria-label={t("settings.harness.models.previousPage")} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
 				<ChevronLeft aria-hidden="true" />
@@ -148,24 +148,25 @@ export function EndpointModelActions({ agentId, model, pending, makeDefault, rem
 	</>;
 }
 
-export function EndpointModelEntry({ draft, pending, canAdd, onChange, onAdd, maxLength, children }: {
-	draft: string;
+// Model IDs are one word: spaces and commas never reach the field.
+export function AddEndpointModelForm({ value, onChange, pending, canAdd, maxLength, onAdd, children }: {
+	value: string;
+	onChange: (value: string) => void;
 	pending?: string | null;
 	canAdd: boolean;
-	onChange: (value: string) => void;
-	onAdd: () => void;
 	maxLength: number;
+	onAdd: () => void;
 	children?: ReactNode;
 }) {
 	const { t } = useTranslation();
-	const addModelFieldId = useId();
+	const fieldId = useId();
 	return <form className="flex shrink-0 flex-col gap-1.5" data-endpoint-model-entry=""
 		onSubmit={(event) => { event.preventDefault(); onAdd(); }}>
-		<label htmlFor={addModelFieldId} className="block text-xs leading-4 text-settings-muted">{t("settings.harness.models.addModelLabel")}</label>
+		<label htmlFor={fieldId} className="block text-xs leading-4 text-muted-foreground">{t("settings.harness.models.addModelLabel")}</label>
 		<div className="flex min-w-0 items-center gap-2">
-			<Input id={addModelFieldId} className="flex-1" value={draft} disabled={Boolean(pending)}
+			<Input id={fieldId} className="flex-1" value={value} disabled={Boolean(pending)}
 				autoComplete="off" spellCheck={false} maxLength={maxLength}
-				onChange={(event) => onChange(event.target.value)} />
+				onChange={(event) => onChange(event.target.value.replace(/[\s,]/g, ""))} />
 			<Button loading={pending?.startsWith("add:")} loadingLabel={t("issueArtifact.adding")} type="submit" variant="secondary" disabled={!canAdd}>
 				{t("settings.harness.models.addModel")}
 			</Button>

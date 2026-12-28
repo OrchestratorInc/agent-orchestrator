@@ -10,7 +10,7 @@ import { Button } from "../../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { EndpointRow } from "../AgentAccountsSection";
 import { CustomEndpointMethod, endpointHost, endpointSaved } from "./CustomEndpointMethod";
-import { EndpointModelActions, EndpointModelEntry, HarnessModelList } from "./HarnessModelList";
+import { AddEndpointModelForm, EndpointModelActions, HarnessModelList } from "./HarnessModelList";
 
 const errorText = (cause: unknown, fallback: string) => cause instanceof Error && cause.message ? cause.message : fallback;
 
@@ -163,8 +163,7 @@ function EndpointModels({ agentId, connection, custom }: {
 			actions={(model) => <EndpointModelActions agentId={agentId} model={model} pending={pending}
 				makeDefault={makeDefault} removeModel={removeModel} />}
 		/>
-		{blocked ? null : <EndpointModelEntry draft={draft} pending={pending} canAdd={canAdd} maxLength={200}
-			onChange={(value) => setDraft(cleanCustomModelId(value))} onAdd={() => void addModel()}>
+		{blocked ? null : <AddEndpointModelForm value={draft} onChange={setDraft} pending={pending} canAdd={canAdd} maxLength={200} onAdd={() => void addModel()}>
 			{matches.length ? <ul className="flex flex-wrap gap-1.5" aria-label={t("settings.cloudCustomModels.suggestions")} data-endpoint-suggestion-list="">
 				{matches.map((model) => <li key={model.id}>
 					<Button type="button" size="xs" variant="ghost" disabled={Boolean(pending)} onClick={() => void addModel(model.id)}>
@@ -172,6 +171,6 @@ function EndpointModels({ agentId, connection, custom }: {
 					</Button>
 				</li>)}
 			</ul> : null}
-		</EndpointModelEntry>}
+		</AddEndpointModelForm>}
 	</div>;
 }

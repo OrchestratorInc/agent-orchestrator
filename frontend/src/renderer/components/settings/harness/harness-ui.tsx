@@ -100,7 +100,7 @@ export function HarnessInstallation({ label, description, version, unverified, f
 	const { t } = useTranslation();
 	return <HarnessDetailGroup title={t("settings.harness.installation")}>
 		<HarnessDetailRow label={label ?? t(unverified ? "settings.harness.lastObservedVersion" : "settings.harness.installedVersion")} description={description}>
-			{version || fallback ? <span className="break-all font-mono text-xs text-settings-label">
+			{version || fallback ? <span className="break-all font-mono text-xs text-foreground">
 				{version ? <MiddleTruncatedText className="whitespace-nowrap" text={version} /> : fallback}
 				{version && unverified ? ` · ${t("settings.harness.unverified")}` : null}
 			</span> : null}

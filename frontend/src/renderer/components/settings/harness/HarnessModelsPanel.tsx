@@ -13,7 +13,7 @@ import { cn } from "../../../lib/utils";
 import { Button } from "../../ui/button";
 import { Switch } from "../../ui/switch";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
-import { EndpointModelActions, EndpointModelEntry, HarnessModelList, harnessModelRows, ModelsAccountPrompt } from "./HarnessModelList";
+import { AddEndpointModelForm, EndpointModelActions, HarnessModelList, harnessModelRows, ModelsAccountPrompt } from "./HarnessModelList";
 import { HarnessStatusDot } from "./harness-ui";
 import { HarnessDefaultModelRow } from "./DefaultModelSettings";
 
@@ -136,7 +136,6 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		endpointUnlisted ? { model: id, models: endpointModelIds } : { model: id }, t("settings.harness.models.makeDefaultFailed"));
 	const removeEndpointModel = (id: string) => saveEndpointModels(`remove:${id}`,
 		{ models: endpointModelIds.filter((model) => model !== id) }, t("settings.harness.models.saveModelsFailed"));
-	// Model IDs are one word: spaces and commas never reach the field.
 	const [modelDraft, setModelDraft] = useState<{ scope: string; value: string }>();
 	const typedModel = modelDraft?.scope === scope ? modelDraft.value : "";
 	const canAddModel = !pendingDefault && typedModel !== "" && !endpointModelIds.includes(typedModel);
@@ -257,8 +256,8 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 				disabled={idsOf(model.id).some(isModelEnabled) && enabledCount <= idsOf(model.id).filter(isModelEnabled).length}
 				onCheckedChange={(on) => setModelsEnabled(idsOf(model.id), on)}
 			/> : null}
-			footer={endpointUnlisted ? <EndpointModelEntry draft={typedModel} pending={pendingDefault} canAdd={canAddModel} maxLength={256}
-				onChange={(value) => setModelDraft({ scope, value: value.replace(/[\s,]/g, "") })} onAdd={() => void addEndpointModel()} /> : null}
+			footer={endpointUnlisted ? <AddEndpointModelForm value={typedModel} onChange={(value) => setModelDraft({ scope, value })}
+				pending={pendingDefault} canAdd={canAddModel} maxLength={256} onAdd={() => void addEndpointModel()} /> : null}
 		/>
 	</div>;
 }

@@ -156,12 +156,12 @@ export function HarnessPages<Id extends AgentId>({ navigation, row, panels, befo
 						>
 							{status ? <span id={statusId} className="sr-only">{status}</span> : null}
 							<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", muted ? "opacity-45 grayscale" : unused && "grayscale")} decorative provider={id} />
-							<span className={cn("min-w-0 flex-1 truncate text-sm", (!muted && !unused) || current ? "text-settings-label" : "text-settings-muted")}>{agentLabel(id)}</span>
+							<span className={cn("min-w-0 flex-1 truncate text-sm", (!muted && !unused) || current ? "text-foreground" : "text-muted-foreground")}>{agentLabel(id)}</span>
 							{indicator}
-							{split ? null : <ChevronRight className="size-icon-md shrink-0 text-settings-muted" aria-hidden="true" />}
+							{split ? null : <ChevronRight className="size-icon-md shrink-0 text-muted-foreground" aria-hidden="true" />}
 						</Pressable>;
 					})}
-					{!rows.length ? <p role="status" className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.harness.noResults")}</p> : null}
+					{!rows.length ? <p role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">{t("settings.harness.noResults")}</p> : null}
 				</div>
 			) : null)}
 			{!loading && selected && panels ? (
@@ -174,7 +174,7 @@ export function HarnessPages<Id extends AgentId>({ navigation, row, panels, befo
 					</div>}
 					<div className={cn("-mx-2 flex shrink-0 items-center gap-3 rounded-lg px-2 py-1 transition duration-moderate", highlight === selected && "bg-accent-weak ring-2 ring-inset ring-accent")}>
 						<AgentAvatar className="size-7 shrink-0" decorative provider={selected} />
-						<h2 className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-settings-label" id={`harness-agent-${selected}`}>{agentLabel(selected)}</h2>
+						<h2 className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-foreground" id={`harness-agent-${selected}`}>{agentLabel(selected)}</h2>
 					</div>
 					<Tabs className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" value={active} onValueChange={(value) => changeTab(value as HarnessDetailTab)}>
 						<TabsList variant="underline" aria-label={t("settings.harness.detailTabs", { agent: agentLabel(selected) })}>
