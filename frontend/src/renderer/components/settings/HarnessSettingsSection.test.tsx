@@ -33,7 +33,7 @@ vi.mock("../../hooks/useCloudOrg", () => ({
 
 vi.mock("../../hooks/useCloudAgents", async () => {
 	const { CLOUD_AGENT_PROVIDERS } = await import("../../lib/cloud-agents");
-	return { useCloudAgents: () => ({ agents: CLOUD_AGENT_PROVIDERS, unavailable: {}, error: null }) };
+	return { cloudAgentsQueryKey: ["cloud-agents"], useCloudAgents: () => ({ agents: CLOUD_AGENT_PROVIDERS, notReady: {}, error: null }) };
 });
 
 vi.mock("../../hooks/useProviderConnections", () => ({

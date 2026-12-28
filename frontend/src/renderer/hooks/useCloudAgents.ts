@@ -22,11 +22,13 @@ const RETRY_DELAY_MS = 1_000;
 
 export interface CloudAgentList {
 	agents: readonly CloudHarness[];
-	/** Listed agents Cloud cannot run now, with its reason ("" when it gives none). Being signed out is not one. */
-	unavailable: Readonly<Partial<Record<CloudHarness, string>>>;
+	/** Listed agents Cloud reports not ready: only signed out, or unable to run. The reason is "" when Cloud gives none. */
+	notReady: Readonly<Partial<Record<CloudHarness, { signedOut: boolean; reason: string }>>>;
 }
 
-const BUILT_IN_LIST: CloudAgentList = { agents: CLOUD_AGENT_PROVIDERS, unavailable: {} };
+export const cloudAgentsQueryKey = ["cloud-agents"] as const;
+
+const BUILT_IN_LIST: CloudAgentList = { agents: CLOUD_AGENT_PROVIDERS, notReady: {} };
 
 function onlySignedOut({ installation, authentication }: CloudCpAgentProfileEntry["availability"]): boolean {
 	return authentication === "unauthorized" && installation !== "not_installed";
@@ -34,14 +36,14 @@ function onlySignedOut({ installation, authentication }: CloudCpAgentProfileEntr
 
 export function offeredCloudAgents(profiles: readonly CloudCpAgentProfileEntry[]): CloudAgentList {
 	const agents: CloudHarness[] = [];
-	const unavailable: Partial<Record<CloudHarness, string>> = {};
+	const notReady: Partial<Record<CloudHarness, { signedOut: boolean; reason: string }>> = {};
 	for (const { id, availability } of profiles) {
 		if (!isCloudAgent(id) || agents.includes(id)) continue;
 		if (availability?.organizationPolicy === "denied") continue;
 		agents.push(id);
-		if (availability?.available === false && !onlySignedOut(availability)) unavailable[id] = availability.reason ?? "";
+		if (availability?.available === false) notReady[id] = { signedOut: onlySignedOut(availability), reason: availability.reason ?? "" };
 	}
-	return { agents, unavailable };
+	return { agents, notReady };
 }
 
 function routeMissing(error: unknown): boolean {
@@ -52,10 +54,10 @@ function refused(error: unknown): boolean {
 	return error instanceof CloudCpError && error.status !== undefined && error.status >= 400 && error.status < 500;
 }
 
-export function useCloudAgents(orgId: string | undefined): (CloudAgentList | { agents: undefined; unavailable?: undefined }) & { error: unknown } {
+export function useCloudAgents(orgId: string | undefined): (CloudAgentList | { agents: undefined; notReady?: undefined }) & { error: unknown } {
 	const { client, ready, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
-	const queryKey = ["cloud-agents", baseUrl, userId, orgId];
+	const queryKey = [...cloudAgentsQueryKey, baseUrl, userId, orgId];
 	const query = useQuery({
 		queryKey,
 		enabled: ready && Boolean(orgId),
@@ -68,7 +70,11 @@ export function useCloudAgents(orgId: string | undefined): (CloudAgentList | { a
 			try {
 				const { agents } = await list().catch(async (error: unknown) => {
 					if (limit.aborted || refused(error)) throw error;
-					await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+					await new Promise<void>((resolve) => {
+						const timer = setTimeout(resolve, RETRY_DELAY_MS);
+						limit.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+					});
+					limit.throwIfAborted();
 					return list();
 				});
 				return offeredCloudAgents(agents);

@@ -35,13 +35,13 @@ const deleteUserAgentConnection = vi.hoisted(() => vi.fn(async (): Promise<void>
 const listAgentAccounts = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ agentAccounts: [] })));
 const me = vi.hoisted(() => vi.fn(async (): Promise<unknown> => new Promise(() => {})));
 // The agents Cloud lists for the org; its own hook is covered in useCloudAgents.test.tsx.
-const cloudAgentsState = vi.hoisted(() => ({ pending: false, agents: undefined as readonly string[] | undefined, unavailable: {} as Record<string, string>, error: null as Error | null, changed: () => {} }));
+const cloudAgentsState = vi.hoisted(() => ({ pending: false, agents: undefined as readonly string[] | undefined, notReady: {} as Record<string, { signedOut: boolean; reason: string }>, error: null as Error | null, changed: () => {} }));
 vi.mock("../../hooks/useCloudAgents", async () => {
 	const { CLOUD_AGENT_PROVIDERS } = await import("../../lib/cloud-agents");
 	const { useSyncExternalStore } = await import("react");
-	return { useCloudAgents: () => {
+	return { cloudAgentsQueryKey: ["cloud-agents"], useCloudAgents: () => {
 		const agents = useSyncExternalStore((changed) => { cloudAgentsState.changed = changed; return () => {}; }, () => cloudAgentsState.agents);
-		return { agents: cloudAgentsState.pending ? undefined : agents ?? CLOUD_AGENT_PROVIDERS, unavailable: cloudAgentsState.unavailable, error: cloudAgentsState.error };
+		return { agents: cloudAgentsState.pending ? undefined : agents ?? CLOUD_AGENT_PROVIDERS, notReady: cloudAgentsState.notReady, error: cloudAgentsState.error };
 	} };
 });
 const listUserAgentModels = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ models: [] })));
@@ -168,7 +168,7 @@ describe("Cloud harness tab", () => {
 		layout.wide = false;
 		cloudAgentsState.pending = false;
 		cloudAgentsState.agents = undefined;
-		cloudAgentsState.unavailable = {};
+		cloudAgentsState.notReady = {};
 		cloudAgentsState.error = null;
 	});
 	afterEach(() => cleanup());
@@ -208,13 +208,27 @@ describe("Cloud harness tab", () => {
 
 	it("says a connected harness is unavailable in Cloud, with Cloud's reason, and keeps its login", async () => {
 		providerConnections.value = [{ id: "c-1", provider: "codex", label: "default", validationState: "valid" }];
-		cloudAgentsState.unavailable = { codex: "Codex is being updated." };
+		cloudAgentsState.notReady = { codex: { signedOut: false, reason: "Codex is being updated." } };
 		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
 		await waitFor(() => expect(document.getElementById("cloud-harness-list-status-codex")).toHaveTextContent("Unavailable Codex is being updated."));
 		expect(document.getElementById("cloud-harness-list-status-claude-code")).toHaveTextContent("Not connected");
 		const page = await openHarness("codex");
 		expect(page).toHaveTextContent("Codex can't run in Cloud right now. Codex is being updated.");
 		expect(within(page).getByRole("button", { name: "Log in again" })).toBeInTheDocument();
+	});
+
+	it("asks for a login when Cloud says a saved connection is signed out, and refreshes the connections", async () => {
+		providerConnections.value = [{ id: "c-1", provider: "codex", label: "default", validationState: "valid" }];
+		cloudAgentsState.notReady = { codex: { signedOut: true, reason: "The session expired." } };
+		const client = new QueryClient();
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		render(<QueryClientProvider client={client}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
+		await waitFor(() => expect(document.getElementById("cloud-harness-list-status-codex")).toHaveTextContent("Login required The session expired."));
+		expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: ["cloud-provider-connections"] });
+		const page = await openHarness("codex");
+		expect(page).toHaveTextContent("The session expired.");
+		expect(within(page).getByText("Login required")).toBeInTheDocument();
+		expect(within(page).getByRole("button", { name: "Login" })).toBeInTheDocument();
 	});
 
 	it("uses up a focus request for a harness Cloud does not list, so a later list cannot close a login", async () => {

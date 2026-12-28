@@ -28,19 +28,32 @@ function run(queryClient = new QueryClient()) {
 	return states;
 }
 
+/** Fake timers do not drive AbortSignal.timeout. */
+function fakeAbortTimeout() {
+	vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+		const controller = new AbortController();
+		setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), ms);
+		return controller.signal;
+	});
+}
+
 describe("offeredCloudAgents", () => {
 	it("keeps the server's order and drops unknown, repeated and org-denied agents", () => {
 		const agents = [profile("codex"), profile("future-agent"), profile("claude-code", "denied"), profile("codex"), profile("agy")];
-		expect(offeredCloudAgents(agents)).toEqual({ agents: ["codex", "agy"], unavailable: {} });
+		expect(offeredCloudAgents(agents)).toEqual({ agents: ["codex", "agy"], notReady: {} });
 	});
 
-	it("marks an agent Cloud cannot run, but not one that is only signed out", () => {
+	it("tells an agent Cloud cannot run from one that is only signed out", () => {
 		const agents = [
 			profile("codex", "allowed", { available: false, installation: "not_installed", authentication: "authorized", reason: "Codex is being updated." }),
 			profile("claude-code", "allowed", { available: false, installation: "installed", authentication: "unauthorized" }),
 			profile("cursor", "allowed", { available: false, installation: "not_installed", authentication: "unauthorized" }),
 		];
-		expect(offeredCloudAgents(agents)).toEqual({ agents: ["codex", "claude-code", "cursor"], unavailable: { codex: "Codex is being updated.", cursor: "" } });
+		expect(offeredCloudAgents(agents)).toEqual({ agents: ["codex", "claude-code", "cursor"], notReady: {
+			codex: { signedOut: false, reason: "Codex is being updated." },
+			"claude-code": { signedOut: true, reason: "" },
+			cursor: { signedOut: false, reason: "" },
+		} });
 	});
 });
 
@@ -90,7 +103,7 @@ describe("useCloudAgents", () => {
 			await new Promise((resolve) => setTimeout(resolve, 0));
 		});
 		expect(queryClient.getQueryState(["cloud-agents", "https://one.example.test", "user-1", "org-1"])?.status).toBe("error");
-		expect(states.at(-1)).toEqual({ agents: ["codex"], unavailable: {}, error: null });
+		expect(states.at(-1)).toEqual({ agents: ["codex"], notReady: {}, error: null });
 	});
 
 	it("keeps the last list, even an empty one, when a refresh finds no route", async () => {
@@ -105,11 +118,7 @@ describe("useCloudAgents", () => {
 
 	it("gives both attempts one 10-second limit, then keeps the built-in list through a refetch", async () => {
 		vi.useFakeTimers();
-		vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
-			const controller = new AbortController();
-			setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), ms);
-			return controller.signal;
-		});
+		fakeAbortTimeout();
 		const stall = (_orgId: string, { signal }: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
 			signal.addEventListener("abort", () => reject(signal.reason), { once: true });
 		});
@@ -128,6 +137,19 @@ describe("useCloudAgents", () => {
 		await act(() => vi.advanceTimersByTimeAsync(5_000));
 		expect(listCloudAgents).toHaveBeenCalledTimes(3);
 		expect(states.at(-1)?.agents).toEqual(CLOUD_AGENT_PROVIDERS);
+	});
+
+	it("stops waiting to retry when the 10 seconds are up", async () => {
+		vi.useFakeTimers();
+		fakeAbortTimeout();
+		listCloudAgents.mockImplementation(() => new Promise((_resolve, reject) => {
+			setTimeout(() => reject(new CloudCpError("unavailable", { status: 503 })), 9_900);
+		}));
+		const states = run();
+		await act(() => vi.advanceTimersByTimeAsync(10_050));
+		expect(states.at(-1)).toMatchObject({ agents: CLOUD_AGENT_PROVIDERS, error: { name: "TimeoutError" } });
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		expect(listCloudAgents).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not reuse one Cloud endpoint's list for another", async () => {
