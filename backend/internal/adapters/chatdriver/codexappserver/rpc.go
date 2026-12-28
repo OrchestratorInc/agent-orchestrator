@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -49,10 +50,7 @@ func (e *rpcError) Error() string {
 }
 
 // notification is a server->client message with no id.
-type notification struct {
-	Method string
-	Params json.RawMessage
-}
+type notification = codexreader.Notification
 
 // serverRequest is a server->client message that expects a reply. Approvals and
 // user-input requests arrive this way, and the provider blocks on them.

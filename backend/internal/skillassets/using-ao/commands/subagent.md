@@ -46,7 +46,7 @@ from standard input.
 | `--session string` | Session to start it for | This session |
 | `--wait` | Wait for its result and print it | Off |
 | `--timeout duration` | With `--wait`, give up after this long | `10m` |
-| `--json` | Print `{sessionId, name, agent, state, result}` | Off |
+| `--json` | Print `{sessionId, name, agent, state, result}` with `model`, `modelPending` and `effort` when reported by the host | Off |
 
 The result goes to whoever starts it:
 

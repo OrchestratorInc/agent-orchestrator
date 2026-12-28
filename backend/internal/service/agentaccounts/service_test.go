@@ -42,6 +42,7 @@ func (f *failureSink) count() int {
 // memStore guards its fields with mu: listing accounts can save a color, so a
 // List may write while another reads.
 type memStore struct {
+	onLookup func()
 	mu       sync.Mutex
 	accounts []domain.AgentAccount
 	devices  map[string]domain.AgentAccountLabel
@@ -133,6 +134,9 @@ func (m *memStore) BindSessionAgentAccount(_ context.Context, id domain.SessionI
 	return nil
 }
 func (m *memStore) GetSessionAgentAccount(_ context.Context, id domain.SessionID, _ domain.AgentAccountProvider) (string, bool, error) {
+	if m.onLookup != nil {
+		m.onLookup()
+	}
 	accountID, ok := m.bindings[id]
 	return accountID, ok, nil
 }
@@ -1057,6 +1061,29 @@ func TestAReadingThatReachesTheProviderConfirmsTheLogin(t *testing.T) {
 	}
 }
 
+func TestFailedLimitsRefreshDoesNotFollowADeviceLoginAcrossOrganizations(t *testing.T) {
+	svc, claude, _, _ := newDuplicateFixture(t, "a@example.com")
+	claude.orgOf = map[string]string{"": "one"}
+	claude.windows = []domain.AgentAccountLimitWindow{{ID: "five_hour", UsedPercent: 70}}
+	id := domain.DeviceAgentAccountID(claude.Provider())
+	read := func() AccountView {
+		t.Helper()
+		views, err := svc.List(t.Context(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return viewByID(t, views, id)
+	}
+	if v := read(); v.Limits == nil || v.OrgID != "one" {
+		t.Fatalf("initial reading = %+v", v)
+	}
+	claude.orgOf[""] = "two"
+	claude.limitsErr = context.DeadlineExceeded
+	if v := read(); !v.SignedIn || v.OrgID != "two" || v.LimitsProblem != domain.AgentAccountProblemSlow || v.Limits != nil {
+		t.Fatalf("failed refresh for another organization = %+v", v)
+	}
+}
+
 func TestFailedLimitsRefreshKeepsTheLastReading(t *testing.T) {
 	ctx := context.Background()
 	claude := &fakeClaude{
@@ -1148,6 +1175,25 @@ func TestASlowCheckIsTriedAgainSoonAndARateLimitIsNot(t *testing.T) {
 	now = now.Add(retryFailedAfter + time.Second)
 	if view := device(false); view.LimitsProblem != domain.AgentAccountProblemRateLimited {
 		t.Fatalf("a refused check was asked again within a minute: %+v", view)
+	}
+}
+
+func TestRateLimitedRefreshOfEmptyWindowsKeepsNormalBackoff(t *testing.T) {
+	svc, claude, _, _ := newDuplicateFixture(t, "a@example.com")
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+	if _, err := svc.List(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	claude.limitsErr = errors.New("HTTP 429")
+	if _, err := svc.List(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	claude.limitsErr = nil
+	now = now.Add(time.Minute)
+	views, err := svc.List(t.Context(), false)
+	if err != nil || len(views) != 1 || views[0].LimitsProblem != domain.AgentAccountProblemRateLimited {
+		t.Fatalf("refused request retried after one minute: %+v, %v", views, err)
 	}
 }
 
@@ -1439,6 +1485,32 @@ func (g *readPublishGate) Err() error {
 		<-g.release
 	})
 	return g.Context.Err()
+}
+
+func TestFailedReadKeepsLatestLimitsAcrossDeviceLoginChanges(t *testing.T) {
+	svc, claude, _, _ := newDuplicateFixture(t, "a@example.com")
+	account := domain.AgentAccount{Provider: claude.Provider(), ID: domain.DeviceAgentAccountID(claude.Provider())}
+	read := func(email string, used float64) {
+		claude.signedInAs[""] = email
+		claude.windows = []domain.AgentAccountLimitWindow{{ID: "5h", UsedPercent: used}}
+		svc.read(t.Context(), account)
+	}
+	read("a@example.com", 10)
+	read("b@example.com", 20)
+	gate := &readPublishGate{Context: t.Context(), entered: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan *reading, 1)
+	claude.onLimits = func() {
+		claude.failing = map[string]bool{"": true}
+		go func() { done <- svc.probe(gate, account) }()
+		waitRefreshSignal(t, gate.entered)
+	}
+	read("a@example.com", 30)
+	close(gate.release)
+	got := <-done
+	if got.identityProblem != domain.AgentAccountProblemSlow || got.identity.Email != "a@example.com" ||
+		got.limits == nil || got.limits.Windows[0].UsedPercent != 30 {
+		t.Fatalf("failure replaced the latest login or its limits: %+v", got)
+	}
 }
 
 func TestFailedReadKeepsMismatchPublishedAfterItsSnapshot(t *testing.T) {
@@ -1989,6 +2061,13 @@ func TestOverlappingSessionLimitsKeepsSuccessfulHistory(t *testing.T) {
 	id := domain.DeviceAgentAccountID(provider.Provider())
 	store := &memStore{bindings: map[domain.SessionID]string{"first": id, "second": id}}
 	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	startedAt := time.Unix(100, 0)
+	now := startedAt
+	svc.now = func() time.Time { return now }
+	var confirmations []time.Time
+	svc.SetLoginConfirmed(func(_ domain.AgentAccount, at time.Time) {
+		confirmations = append(confirmations, at)
+	})
 	log := &fakeLimitLog{}
 	svc.SetLimitLog(log)
 	first := make(chan struct{})
@@ -1997,17 +2076,75 @@ func TestOverlappingSessionLimitsKeepsSuccessfulHistory(t *testing.T) {
 		close(first)
 	}()
 	waitRefreshSignal(t, started)
+	now = startedAt.Add(time.Second)
 	if _, _, err := svc.SessionLimits(context.Background(), "second", domain.HarnessAgy, true); err == nil {
 		t.Fatal("later limits failure was lost")
 	}
 	latest := svc.cachedReading(id)
 	unblock()
 	waitRefreshSignal(t, first)
-	if svc.cachedReading(id) != latest || latest.limitsErr == "" {
+	got := svc.cachedReading(id)
+	if got.seq != latest.seq || got.limitsErr != latest.limitsErr || got.limitsProblem != domain.AgentAccountProblemSlow {
 		t.Fatal("older successful limits replaced the newer cache entry")
+	}
+	if got.limits == nil || len(got.limits.Windows) != 1 || got.limits.Windows[0].UsedPercent != 42 {
+		t.Errorf("missing last good reading after timeout: %v", got.limits)
+	}
+	if len(confirmations) != 1 || !confirmations[0].Equal(startedAt) {
+		t.Errorf("login confirmations = %v, want only %v", confirmations, startedAt)
 	}
 	if rows := log.all(); len(rows) != 1 || rows[0].UsedPercent != 42 || rows[0].AccountID != id {
 		t.Fatalf("history = %+v, want the successful sample", rows)
+	}
+}
+
+func TestLateLimitsDoNotConfirmAnUnverifiedDeviceLogin(t *testing.T) {
+	for _, change := range []string{"account", "organization", "unknown", "signed out", "conflict", "round trip", "reversed round trip"} {
+		t.Run(change, func(t *testing.T) {
+			provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+			id := domain.DeviceAgentAccountID(provider.Provider())
+			account := domain.AgentAccount{ID: id, Provider: provider.Provider()}
+			svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+			svc.SetLoginConfirmed(func(domain.AgentAccount, time.Time) { t.Error("confirmed superseded login") })
+			first := refreshProbe(42)
+			next := refreshProbe(0)
+			next.Limits, next.LimitsErr = nil, context.DeadlineExceeded
+			switch change {
+			case "account":
+				next.Identity.Email = "other@example.com"
+			case "organization":
+				next.Identity.OrgID = "other"
+			case "unknown":
+				first.Identity.Email, next.Identity.Email = "", ""
+			case "signed out":
+				next.Identity = domain.AgentAccountIdentityCheck{}
+			case "conflict":
+				next.LimitsErr = ports.ErrAgentAccountChanged
+			}
+			provider.probe = func(ctx context.Context, _ string) ports.AgentAccountProbe {
+				final := func(context.Context, string) ports.AgentAccountProbe { return next }
+				provider.probe = final
+				if change == "round trip" || change == "reversed round trip" {
+					provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+						provider.probe = final
+						if change == "reversed round trip" {
+							svc.read(ctx, account)
+						}
+						other := next
+						other.Identity.Email = "other@example.com"
+						return other
+					}
+				}
+				svc.read(ctx, account)
+				if change == "round trip" {
+					svc.read(ctx, account)
+				}
+				return first
+			}
+			if got := svc.read(t.Context(), account); got.limits != nil || (got.limitsConflict != nil) != (change == "conflict") {
+				t.Fatalf("late usage crossed a login change: %+v", got)
+			}
+		})
 	}
 }
 
