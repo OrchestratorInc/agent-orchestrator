@@ -952,6 +952,25 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings.mock.calls).toEqual(shared);
 	});
 
+	it("drops a choice held for the old agent when a switch cleared Cloud's settings, however React times the update", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		switchedTo(451, "cursor", "opencode");
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await settle();
+		client.getSession = vi.fn(async () => ({ session: { ...SESSION, harness: "opencode" } }));
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+		await chat.refresh();
+		for (let tick = 0; tick < 20; tick++) await new Promise((resolve) => setTimeout(resolve, 0));
+		vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+		await settle();
+		expect(chat.session?.harness).toBe("opencode");
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
 	it("sends and shares a choice for the new agent when the session shows it before the history does", async () => {
 		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
 		const client = Object.assign(withSettings(), { sendMessage });
@@ -1769,6 +1788,27 @@ describe("the owner's permission mode across devices", () => {
 		await act(async () => { await chat.chooseSettings({ approvalMode: "default" }); });
 		await settle();
 		expect(client.setSessionChatSettings.mock.calls).toEqual([["org", "s1", { approvalMode: "default" }]]);
+	});
+
+	it.each([
+		["a permission mode, keeping the model Cloud holds", undefined, "opus"],
+		["a permission mode picked after a model, with that model", "haiku", "haiku"],
+	])("saves, once the history catches up, %s", async (_, picked, model) => {
+		keep({ model: "sonnet" });
+		const client = owner();
+		await start(client);
+		const switched = (sequence: number, sourceHarness: string, targetHarness: string) => act(() => streams.onEvents?.([
+			{ sessionId: "s1", sequence, type: "chat.agent_switched", payload: { sourceHarness, targetHarness }, createdAt: "2026-11-09T12:00:00Z" },
+		]));
+		switched(451, "cursor", "opencode");
+		await show(live({ model: "opus" }));
+		if (picked) await act(async () => { await chat.chooseSettings({ model: picked }); });
+		await act(async () => { await chat.chooseSettings({ approvalMode: "default" }); });
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		switched(452, "opencode", "cursor");
+		await settle();
+		expect(client.setSessionChatSettings.mock.calls).toEqual([["org", "s1", { model, approvalMode: "default" }]]);
 	});
 
 	it("reads Cloud's settings again after an agent switch, when the ones it holds are the old agent's", async () => {

@@ -318,7 +318,7 @@ export function useCloudConversation(input: {
 	// The session (`org/session`) last read from the server, rather than from the row this opened with.
 	const [rowRead, setRowRead] = useState<string>();
 	// The owner's choice the session should hold, until the server takes it.
-	const [unshared, setUnshared] = useState<{ key: string; settings: CloudTurnSettings; approvalOnly?: boolean }>();
+	const [unshared, setUnshared] = useState<{ key: string; harness?: string; settings: CloudTurnSettings; approvalOnly?: boolean }>();
 	const [settingsShareError, setSettingsShareError] = useState<string>();
 	const [live, setLive] = useState<CloudSessionLive | undefined>();
 	// Counts the saves that got no answer: what the stream last said may be old by then, so it is read again.
@@ -1076,8 +1076,8 @@ export function useCloudConversation(input: {
 		// The owner's choice becomes the session's, so everyone in it runs with it;
 		// not once the session moved to another agent while it was saved.
 		if (canConfigure && settingsHarness.current === harness) setUnshared((current) => ({
-			key: `${orgId}/${sessionId}`, settings: merged,
-			approvalOnly: approvalOnly && !latest.current.agentLeft && (current?.key !== `${orgId}/${sessionId}` || current.approvalOnly),
+			key: `${orgId}/${sessionId}`, harness, settings: merged,
+			approvalOnly: approvalOnly && (current?.key !== `${orgId}/${sessionId}` || current.approvalOnly),
 		}));
 	}, [canConfigure, cloudApproval, harnessNow, kept, lockedSettings, models, orgId, ownSettings, sentApproval, session, sessionId, settingsOwner]);
 
@@ -1100,6 +1100,7 @@ export function useCloudConversation(input: {
 	useEffect(() => {
 		// A choice made once the agent was left waits: the session's new agent drops it, the history catching up shares it.
 		if (!orgId || !unshared || unshared.key !== sessionKey || !canConfigure || agentLeft) return;
+		if (unshared.harness && unshared.harness !== harness) return;
 		const pending = unshared;
 		const owner = settingsOwner;
 		// Still the chat and agent the save is for; a newer pick may have replaced it (`cancelled`).
@@ -1157,7 +1158,7 @@ export function useCloudConversation(input: {
 			cancelled = true;
 			if (retry) clearTimeout(retry);
 		};
-	}, [agentLeft, canConfigure, client, keepNow, orgId, sessionId, sessionKey, settingsOwner, unshared]);
+	}, [agentLeft, canConfigure, client, harness, keepNow, orgId, sessionId, sessionKey, settingsOwner, unshared]);
 
 	// The owner opening a session whose settings were never set makes their
 	// current choice the session's, once, as the desktop does: once the phone
@@ -1171,8 +1172,8 @@ export function useCloudConversation(input: {
 		const first = seeded.current !== settingsOwner;
 		seeded.current = settingsOwner;
 		const seeds = first && liveSettingsEmpty && Object.keys(shareable(ownSettings)).length > 0;
-		if (seeds || approvalUnsaved) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: ownSettings, approvalOnly: !seeds }));
-	}, [agentLeft, approvalKnown, approvalUnsaved, canConfigure, liveSettingsEmpty, orgId, ownSettings, rowRead, sessionKey, settingsOwner, settingsRead, shareable, unshared]);
+		if (seeds || approvalUnsaved) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, harness, settings: ownSettings, approvalOnly: !seeds }));
+	}, [agentLeft, approvalKnown, approvalUnsaved, canConfigure, harness, liveSettingsEmpty, orgId, ownSettings, rowRead, sessionKey, settingsOwner, settingsRead, shareable, unshared]);
 
 	const fastModel = session && fastLeftOut === sessionKey && ownSettings.fastMode && canConfigure && live?.chatSettings?.fastMode !== true
 		? cloudTurnSettings(models, session, ownSettings) : undefined;
@@ -1181,7 +1182,7 @@ export function useCloudConversation(input: {
 	useEffect(() => {
 		if (!fastShareKey || fastShared.current === fastShareKey) return;
 		fastShared.current = fastShareKey;
-		setUnshared({ key: sessionKey, settings: ownSettings });
+		setUnshared({ key: sessionKey, harness, settings: ownSettings });
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [fastShareKey]);
 

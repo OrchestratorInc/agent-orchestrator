@@ -542,6 +542,30 @@ describe("shared session chat", () => {
 		expect(mocks.setSessionChatSettings.mock.calls).toEqual(shared);
 	});
 
+	it.each([
+		["a permission mode, keeping the model Cloud holds", [], "opus"],
+		["a permission mode picked after a model, with that model", ["haiku"], "haiku"],
+	] as const)("saves, once the history catches up, %s", async (_, models, model) => {
+		const switched = (sequence: number, sourceHarness: string, targetHarness: string): CloudCpClientEvent => (
+			{ sessionId: session.id, sequence, type: "chat.agent_switched", payload: { sourceHarness, targetHarness }, createdAt: "2026-12-24T00:00:00Z" });
+		const left = switched(1, "claude-code", "agy");
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "sonnet" }));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listChatEvents.mockResolvedValue({ events: [left], hasMore: false, nextAfter: 1 });
+		mocks.live = liveState({}, [me], true, "user-me", { model: "opus" }, true);
+		const { queryClient } = renderSurface({ ...session, provider: "claude-code", cloud: { ...session.cloud, permissionMode: "trusted" } });
+		await waitFor(() => expect((mocks.chatProps.mock.lastCall?.[0] as { snapshot: { items: unknown[] } }).snapshot.items).toHaveLength(1));
+		mocks.listChatEvents.mockReturnValue(new Promise(() => {}));
+		const choose = (next: object, picked: string) => act(async () => (mocks.chatProps.mock.lastCall?.[0] as { onChooseSettings: (next: object, picked?: string) => void }).onChooseSettings(next, picked));
+		for (const picked of models) await choose({ model: picked }, "model");
+		await choose({ model: models[0] ?? "sonnet", approvalMode: "default" }, "approvalMode");
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
+		act(() => { queryClient.setQueryData(["cloud-chat-events", "org-1", session.id], [left, switched(2, "agy", "claude-code")]); });
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		expect(mocks.setSessionChatSettings.mock.calls).toEqual([["org-1", session.id, { model, approvalMode: "default" }]]);
+	});
+
 	it("drops a choice for an agent already left, though the session comes back to it before the list showed it gone", async () => {
 		const switched = (sequence: number, sourceHarness: string, targetHarness: string): CloudCpClientEvent => (
 			{ sessionId: session.id, sequence, type: "chat.agent_switched", payload: { sourceHarness, targetHarness }, createdAt: "2026-12-24T00:00:00Z" });

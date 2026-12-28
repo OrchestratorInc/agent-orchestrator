@@ -1670,7 +1670,7 @@ export function CloudSessionChatSurface({
 	// The mode being saved from here now.
 	const [saving, setSaving] = useState<{ key: string; mode?: ApprovalMode }>();
 	const agentLeftRef = useRef(false);
-	const heldShareRef = useRef<{ key: string; replaces: string }>(undefined);
+	const heldShareRef = useRef<{ key: string; replaces: string; approvalOnly?: boolean }>(undefined);
 	const dropHeldShare = () => {
 		if (heldShareRef.current) modelUnsavedRef.current.delete(heldShareRef.current.key);
 		heldShareRef.current = undefined;
@@ -1697,7 +1697,7 @@ export function CloudSessionChatSurface({
 				const shown = settingsRef.current.key === settingsKey;
 				if (!shown && leftAtPick) return;
 				if (shown && agentLeftRef.current) {
-					const heldShare = { key: settingsKey, replaces };
+					const heldShare = { key: settingsKey, replaces, approvalOnly };
 					heldShareRef.current = heldShare;
 					// A history read begun after the choice is never the one behind.
 					void eventsQuery.refetch().then(({ data, isSuccess }) => {
@@ -2037,7 +2037,7 @@ export function CloudSessionChatSurface({
 		heldShareRef.current = undefined;
 		seededSettingsRef.current = settingsKey;
 		seededSwitchesRef.current.set(settingsKey, lastSwitchSequence);
-		shareSettingsNow(settingsRef.current.settings);
+		shareSettingsNow({ ...settingsRef.current.settings, approvalOnly: held.approvalOnly });
 	}, [agentLeft, lastSwitchSequence, liveCanConfigure, liveSettings, liveSettingsEmpty, settingsKey, shareSettingsNow]);
 	useEffect(() => {
 		if (!liveCanConfigure || oldAgentLive || !historyRead || agentLeft || settingsRef.current.key !== settingsKey) return;
