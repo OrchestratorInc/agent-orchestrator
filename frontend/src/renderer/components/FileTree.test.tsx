@@ -140,6 +140,11 @@ describe("FileTree", () => {
 		await userEvent.click(await findTreeRow("workspace-file-tree", "src/"));
 		await userEvent.click(await findTreeRow("workspace-file-tree", "src/nested/"));
 		expect(await findTreeRow("workspace-file-tree", "src/nested/old.go")).toBeInTheDocument();
+		await userEvent.click(await findTreeRow("workspace-file-tree", "src/"));
+		await act(() => view.client.invalidateQueries({ queryKey: ["session-workspace-tree", "sess-1"] }));
+		expect(await findTreeRow("workspace-file-tree", "src/")).toHaveAttribute("aria-expanded", "false");
+		await userEvent.click(await findTreeRow("workspace-file-tree", "src/"));
+		expect(await findTreeRow("workspace-file-tree", "src/nested/old.go")).toBeInTheDocument();
 		file = "new.go";
 		await act(() => view.client.invalidateQueries({ queryKey: ["session-workspace-tree", "sess-1"] }));
 		expect(await findTreeRow("workspace-file-tree", "src/nested/new.go")).toBeInTheDocument();

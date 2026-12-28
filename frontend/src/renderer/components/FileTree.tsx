@@ -389,7 +389,7 @@ function WorkspaceFileTree({
 	const directoryEntries = new Map<string, WorkspaceTreeEntry[]>();
 	requested.forEach((dir, index) => {
 		const entries = directoryQueries[index]?.data?.entries;
-		if (entries) directoryEntries.set(dir, entries);
+		if (entries && directories.open.has(dir)) directoryEntries.set(dir, entries);
 	});
 	const lazyData = treeFromDirectories(rootQuery.data?.entries ?? [], directoryEntries);
 
