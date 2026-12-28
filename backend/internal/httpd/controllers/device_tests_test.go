@@ -160,7 +160,7 @@ func TestDeviceTestControllerFirstRunWithBuildProvisioning(t *testing.T) {
 		t.Fatalf("first-run dispatch: status = %d, want 202; body = %s", rec.Code, rec.Body.String())
 	}
 
-	artifact := filepath.Join(buildDir, "pr-99-abc.apk")
+	artifact := filepath.Join(buildDir, "build-req-first-run.apk")
 	data, err := os.ReadFile(artifact)
 	if err != nil {
 		t.Fatalf("artifact not provisioned at %s: %v", artifact, err)
@@ -211,7 +211,7 @@ func TestDeviceTestControllerFirstRunDigestMismatch(t *testing.T) {
 	if rec.Code < 400 {
 		t.Fatalf("digest mismatch should fail: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if _, err := os.Stat(filepath.Join(buildDir, "bad-ref.apk")); err == nil {
+	if _, err := os.Stat(filepath.Join(buildDir, "build-req-bad-digest.apk")); err == nil {
 		t.Fatal("mismatched artifact should have been cleaned up")
 	}
 }

@@ -21,7 +21,7 @@ import (
 
 type Platform interface {
 	Available(ctx context.Context) error
-	VerifyBuild(ctx context.Context, buildRef string) (artifactPath string, err error)
+	VerifyBuild(ctx context.Context, localName string) (artifactPath string, err error)
 	Install(ctx context.Context, deviceID, artifactPath string) error
 	RunTest(ctx context.Context, deviceID, testPlan string) (Result, error)
 }
@@ -97,19 +97,17 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		r.mu.Unlock()
 		return Status{}, errors.New("build reference is required")
 	}
-	if err := validateBuildRef(req.BuildRef); err != nil {
-		r.mu.Unlock()
-		return Status{}, err
-	}
+
+	localName := localBuildName(req.RequestID)
 
 	if req.BuildURL != "" {
-		if err := r.fetchBuildIfMissing(ctx, p, req); err != nil {
+		if err := r.fetchBuildIfMissing(ctx, p, req, localName); err != nil {
 			r.mu.Unlock()
 			return Status{}, fmt.Errorf("build provisioning failed: %w", err)
 		}
 	}
 
-	artifactPath, err := p.VerifyBuild(ctx, req.BuildRef)
+	artifactPath, err := p.VerifyBuild(ctx, localName)
 	if err != nil {
 		r.mu.Unlock()
 		return Status{}, fmt.Errorf("build verification failed: %w", err)
@@ -184,8 +182,12 @@ func (r *Runner) platformFor(ctx context.Context, platform string) (Platform, er
 	return nil, fmt.Errorf("unsupported platform %q", platform)
 }
 
-func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartRequest) error {
-	if _, err := p.VerifyBuild(ctx, req.BuildRef); err == nil {
+func localBuildName(requestID string) string {
+	return "build-" + requestID
+}
+
+func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartRequest, localName string) error {
+	if _, err := p.VerifyBuild(ctx, localName); err == nil {
 		return nil
 	}
 
@@ -209,11 +211,23 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+
+	client := &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > 5 {
+				return errors.New("too many redirects")
+			}
+			if req.URL.Scheme != "https" && req.URL.Scheme != "http" {
+				return fmt.Errorf("redirect to disallowed scheme %q", req.URL.Scheme)
+			}
+			return nil
+		},
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
 		return fmt.Errorf("invalid build URL: %w", err)
 	}
-	resp, err := http.DefaultClient.Do(httpReq)
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("fetching build artifact from %s: %w", redactURL(req.BuildURL), err)
 	}
@@ -232,7 +246,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 		ext = ""
 	}
 
-	dest := filepath.Join(buildDir, filepath.Base(req.BuildRef)+ext)
+	dest := filepath.Join(buildDir, localName+ext)
 	tmp := dest + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {
@@ -279,16 +293,6 @@ func verifyDigest(path, expected string) error {
 	return nil
 }
 
-func validateBuildRef(ref string) error {
-	if strings.ContainsAny(ref, "/\\") || strings.Contains(ref, "..") {
-		return errors.New("buildRef must not contain path separators or '..'")
-	}
-	if filepath.Base(ref) != ref {
-		return errors.New("buildRef must be a plain filename without directory components")
-	}
-	return nil
-}
-
 func validateAndParseBuildURL(rawURL string) (*url.URL, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -327,13 +331,13 @@ func (a *AndroidPlatform) Available(ctx context.Context) error {
 	return nil
 }
 
-func (a *AndroidPlatform) VerifyBuild(_ context.Context, buildRef string) (string, error) {
-	path := filepath.Join(a.BuildDir, filepath.Base(buildRef)+".apk")
+func (a *AndroidPlatform) VerifyBuild(_ context.Context, localName string) (string, error) {
+	path := filepath.Join(a.BuildDir, localName+".apk")
 	if a.run != nil {
 		return path, nil
 	}
 	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("build artifact not found at %s: stage it in the device-test-builds directory or supply a buildURL", path)
+		return "", fmt.Errorf("build artifact not found at %s: supply a buildURL for first-run provisioning", path)
 	}
 	return path, nil
 }
@@ -393,13 +397,13 @@ func (i *IOSPhysicalPlatform) Available(ctx context.Context) error {
 	return nil
 }
 
-func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, buildRef string) (string, error) {
-	path := filepath.Join(i.BuildDir, filepath.Base(buildRef)+".xctest")
+func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, localName string) (string, error) {
+	path := filepath.Join(i.BuildDir, localName+".xctest")
 	if i.run != nil {
 		return path, nil
 	}
 	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("build artifact not found at %s: stage it in the device-test-builds directory or supply a buildURL", path)
+		return "", fmt.Errorf("build artifact not found at %s: supply a buildURL for first-run provisioning", path)
 	}
 	return path, nil
 }

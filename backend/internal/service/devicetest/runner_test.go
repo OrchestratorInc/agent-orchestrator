@@ -98,7 +98,7 @@ func TestStartAndPollAndroid(t *testing.T) {
 	if len(android.testedIDs) != 1 || android.testedIDs[0] != "serial-ABC123" {
 		t.Fatalf("android tested IDs = %v, want [serial-ABC123]", android.testedIDs)
 	}
-	if len(android.installedArt) != 1 || android.installedArt[0] != "/builds/pr-42-abc123.apk" {
+	if len(android.installedArt) != 1 || android.installedArt[0] != "/builds/build-req-1.apk" {
 		t.Fatalf("installed artifacts = %v", android.installedArt)
 	}
 }
@@ -554,7 +554,7 @@ func TestBuildProvisioningFromURL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	artifact := filepath.Join(buildDir, "pr-100-abc.apk")
+	artifact := filepath.Join(buildDir, "build-req-provision.apk")
 	data, err := os.ReadFile(artifact)
 	if err != nil {
 		t.Fatalf("artifact not provisioned: %v", err)
@@ -588,7 +588,7 @@ func TestBuildProvisioningSkipsExisting(t *testing.T) {
 	content := []byte("pre-staged-artifact")
 	digest := digestOf(content)
 	buildDir := t.TempDir()
-	artifact := filepath.Join(buildDir, "existing-build.apk")
+	artifact := filepath.Join(buildDir, "build-req-existing.apk")
 	os.WriteFile(artifact, content, 0o644)
 
 	fetched := false
@@ -649,7 +649,7 @@ func TestBuildDigestMismatchRejected(t *testing.T) {
 	if !strings.Contains(err.Error(), "expected sha256:") {
 		t.Fatalf("error = %q, want digest verification failure", err.Error())
 	}
-	if _, statErr := os.Stat(filepath.Join(buildDir, "tampered-build.apk")); statErr == nil {
+	if _, statErr := os.Stat(filepath.Join(buildDir, "build-req-bad-digest.apk")); statErr == nil {
 		t.Fatal("mismatched artifact should have been removed")
 	}
 }
@@ -658,7 +658,7 @@ func TestBuildDigestMismatchOnCachedArtifact(t *testing.T) {
 	staleContent := []byte("stale-or-corrupted-artifact")
 	correctDigest := digestOf([]byte("expected-content"))
 	buildDir := t.TempDir()
-	os.WriteFile(filepath.Join(buildDir, "stale-build.apk"), staleContent, 0o644)
+	os.WriteFile(filepath.Join(buildDir, "build-req-stale.apk"), staleContent, 0o644)
 
 	android := &AndroidPlatform{BuildDir: buildDir}
 	runner := NewRunner(android, nil)
@@ -709,25 +709,6 @@ func TestBuildURLRedactedInErrors(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "<redacted>") {
 		t.Fatalf("error should contain redacted URL, got: %s", err.Error())
-	}
-}
-
-func TestBuildRefPathTraversalRejected(t *testing.T) {
-	r := NewRunner(&fakePlatform{}, nil)
-	for _, ref := range []string{"../etc/passwd", "foo/bar", "..\\windows", "build/../secret"} {
-		_, err := r.StartTest(context.Background(), StartRequest{
-			RequestID: "req-traversal",
-			Platform:  "android",
-			DeviceID:  "serial-X",
-			BuildRef:  ref,
-			TestPlan:  "com.test/runner",
-		})
-		if err == nil {
-			t.Fatalf("expected error for buildRef %q", ref)
-		}
-		if !strings.Contains(err.Error(), "path separator") && !strings.Contains(err.Error(), "directory component") {
-			t.Fatalf("buildRef %q: error = %q, want path validation error", ref, err.Error())
-		}
 	}
 }
 
