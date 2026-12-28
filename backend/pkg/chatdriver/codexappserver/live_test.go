@@ -73,7 +73,7 @@ func TestLiveCodexBackgroundTaskNaming(t *testing.T) {
 //
 // Run it after changing the protocol layer:
 //
-//	AO_CODEX_LIVE=1 go test ./internal/adapters/chatdriver/codexappserver/ -run Live -v
+//	AO_CODEX_LIVE=1 go test ./pkg/chatdriver/codexappserver/ -run Live -v
 func TestLiveCodexAppServer(t *testing.T) {
 	if os.Getenv("AO_CODEX_LIVE") != "1" {
 		t.Skip("set AO_CODEX_LIVE=1 to run against a real codex app-server")

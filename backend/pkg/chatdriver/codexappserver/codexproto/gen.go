@@ -6,4 +6,4 @@
 // diff to review rather than as a field that quietly stopped arriving.
 package codexproto
 
-//go:generate go run ../../../../../cmd/gencodexproto -out protocol.gen.go
+//go:generate go run ../../../../cmd/gencodexproto -out protocol.gen.go

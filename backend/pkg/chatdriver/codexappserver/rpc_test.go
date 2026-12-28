@@ -25,6 +25,10 @@ type fakeAppServer struct {
 }
 
 func newFakeAppServer(t *testing.T, onReq serverRequestHandler) (*conn, *fakeAppServer) {
+	return newFakeAppServerWithOptions(t, onReq, ConnectionOptions{})
+}
+
+func newFakeAppServerWithOptions(t *testing.T, onReq serverRequestHandler, options ConnectionOptions) (*conn, *fakeAppServer) {
 	t.Helper()
 
 	clientReads, serverWrites := io.Pipe()
@@ -57,7 +61,7 @@ func newFakeAppServer(t *testing.T, onReq serverRequestHandler) (*conn, *fakeApp
 	}()
 
 	log := slog.New(slog.DiscardHandler)
-	c := newConn(clientWrites, clientReads, log, onReq)
+	c := newConnWithOptions(clientWrites, clientReads, log, onReq, options)
 	t.Cleanup(func() {
 		_ = serverWrites.Close()
 		_ = c.closeWrite()
@@ -390,4 +394,68 @@ func TestDiscardNotificationsStopsUnconsumedRelay(t *testing.T) {
 			t.Fatal("readLoop stalled on incoming notifications after discardNotifications")
 		}
 	})
+}
+
+func TestBoundedFrameReads(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		input string
+		limit int
+		want  string
+	}{
+		{"exact", "abc\n", 4, "abc"},
+		{"over", "abcd\n", 4, ""},
+		{"unterminated", "abc", 3, "abc"},
+		{"unlimited", strings.Repeat("x", 2<<20) + "\n", 0, strings.Repeat("x", 2<<20)},
+		{"multibyte", "😀\n", 5, "😀"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := readFrameBounded(bufio.NewReaderSize(strings.NewReader(test.input), 16), test.limit)
+			if test.want == "" {
+				var tooLarge *FrameTooLargeError
+				if !errors.As(err, &tooLarge) || tooLarge.Limit != test.limit || tooLarge.Read <= test.limit {
+					t.Fatalf("read = %q, %v, want typed oversized frame", got, err)
+				}
+			} else if err != nil || string(got) != test.want {
+				t.Fatalf("read %d bytes, %v, want %d bytes", len(got), err, len(test.want))
+			}
+		})
+	}
+}
+
+func TestRawApprovalWaitKeepsResponseCorrelationLive(t *testing.T) {
+	approval := make(chan ServerRequest, 1)
+	release := make(chan struct{})
+	var c *conn
+	var fake *fakeAppServer
+	c, fake = newFakeAppServerWithOptions(t, nil, ConnectionOptions{
+		HandleRequest: func(ctx context.Context, req ServerRequest) {
+			approval <- req
+			select {
+			case <-release:
+				_ = c.Send(map[string]any{"id": req.ID, "result": map[string]any{"decision": "accept"}})
+			case <-ctx.Done():
+			}
+		},
+	})
+	fake.push(`{"id":"approval","method":"item/commandExecution/requestApproval","params":{}}`)
+	select {
+	case <-approval:
+	case <-time.After(2 * time.Second):
+		t.Fatal("request callback was not invoked")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- c.Request(ctx, "thread/read", nil, nil) }()
+	request := fake.nextRequest()
+	fake.push(`{"id":` + string(*request.ID) + `,"result":{}}`)
+	if err := <-done; err != nil {
+		t.Fatalf("request while approval waits: %v", err)
+	}
+	close(release)
+	reply := fake.nextRequest()
+	if reply.ID == nil || string(*reply.ID) != `"approval"` || string(reply.Result) != `{"decision":"accept"}` {
+		t.Fatalf("approval reply = %+v", reply)
+	}
 }

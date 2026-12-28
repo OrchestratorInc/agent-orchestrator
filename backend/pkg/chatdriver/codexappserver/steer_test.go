@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
 )
 
 // Scripted replies must be single-line JSON: readFrame is newline-delimited, so a
@@ -247,7 +247,7 @@ func TestSteerFallsBackToTheRequestedTurnWhenTheProviderNamesNone(t *testing.T) 
 // unless AO_CODEX_LIVE=1: it needs a local Codex install, working auth, and it makes
 // real model calls.
 //
-//	AO_CODEX_LIVE=1 go test ./internal/adapters/chatdriver/codexappserver/ -run LiveSteer -v
+//	AO_CODEX_LIVE=1 go test ./pkg/chatdriver/codexappserver/ -run LiveSteer -v
 //
 // This is the test that earns the capability. Steering is advertised only because
 // this passed against codex-cli 0.146.0, and the claim it checks is the one the

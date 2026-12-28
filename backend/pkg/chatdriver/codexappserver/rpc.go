@@ -21,9 +21,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
 )
 
 // frame is the union of every shape that crosses the wire.
@@ -103,7 +103,10 @@ type conn struct {
 	stopRelayOnce     sync.Once
 	relayDone         chan struct{}
 
-	onServerRequest serverRequestHandler
+	onServerRequest    serverRequestHandler
+	handleRequest      func(context.Context, ServerRequest)
+	handleNotification func(Notification)
+	maxFrameBytes      int
 
 	// done closes when the read loop exits, so a caller waiting on a response
 	// learns the process died instead of blocking forever.
@@ -123,19 +126,29 @@ func newConn(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverReques
 }
 
 func newConnAt(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequestHandler, nextID int64) *conn {
-	c := &conn{
-		w:                 w,
-		log:               log,
-		pending:           make(map[int64]chan frame),
-		fileChanges:       map[string][]string{},
-		notificationInput: make(chan notification),
-		notifications:     make(chan notification),
-		stopRelay:         make(chan struct{}),
-		relayDone:         make(chan struct{}),
-		onServerRequest:   onReq,
-		done:              make(chan struct{}),
+	return newConnWithOptions(w, r, log, onReq, ConnectionOptions{NextRequestID: nextID})
+}
+
+func newConnWithOptions(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq serverRequestHandler, options ConnectionOptions) *conn {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
 	}
-	c.nextID.Store(nextID)
+	c := &conn{
+		w:                  w,
+		log:                log,
+		pending:            make(map[int64]chan frame),
+		fileChanges:        map[string][]string{},
+		notificationInput:  make(chan notification),
+		notifications:      make(chan notification),
+		stopRelay:          make(chan struct{}),
+		relayDone:          make(chan struct{}),
+		onServerRequest:    onReq,
+		handleRequest:      options.HandleRequest,
+		handleNotification: options.HandleNotification,
+		maxFrameBytes:      options.MaxFrameBytes,
+		done:               make(chan struct{}),
+	}
+	c.nextID.Store(options.NextRequestID)
 	go c.relayNotifications()
 	go c.readLoop(r)
 	return c
@@ -233,7 +246,7 @@ func (c *conn) readLoop(r io.Reader) {
 
 	br := bufio.NewReaderSize(r, 1<<20)
 	for {
-		line, err := readFrame(br)
+		line, err := readFrameBounded(br, c.maxFrameBytes)
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
 				c.readErr = err
@@ -259,6 +272,10 @@ func (c *conn) readLoop(r io.Reader) {
 			c.deliver(f)
 		case f.Method != "":
 			c.recordFileChange(f.Method, f.Params)
+			if c.handleNotification != nil {
+				c.handleNotification(notification{Method: f.Method, Params: f.Params})
+				continue
+			}
 			select {
 			case <-c.stopRelay:
 			default:
@@ -332,9 +349,16 @@ func (c *conn) fileChangePaths(itemID string) []string {
 // readFrame reads one newline-delimited frame with no length cap, so a large
 // diff or command output cannot truncate the stream mid-JSON.
 func readFrame(r *bufio.Reader) ([]byte, error) {
+	return readFrameBounded(r, 0)
+}
+
+func readFrameBounded(r *bufio.Reader, limit int) ([]byte, error) {
 	var buf []byte
 	for {
 		chunk, err := r.ReadSlice('\n')
+		if limit > 0 && len(buf)+len(chunk) > limit {
+			return nil, &FrameTooLargeError{Read: len(buf) + len(chunk), Limit: limit}
+		}
 		buf = append(buf, chunk...)
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
@@ -397,7 +421,19 @@ func (c *conn) answer(req serverRequest) {
 		case <-finished:
 		}
 	}()
-	result, err := c.onServerRequest(ctx, req)
+	if c.handleRequest != nil {
+		defer close(finished)
+		defer cancel()
+		c.handleRequest(ctx, req)
+		return
+	}
+	var result any
+	var err error
+	if c.onServerRequest == nil {
+		err = errors.New("no app-server request handler")
+	} else {
+		result, err = c.onServerRequest(ctx, req)
+	}
 	close(finished)
 	cancel()
 
