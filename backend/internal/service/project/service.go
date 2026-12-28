@@ -114,7 +114,7 @@ type Service struct {
 	// covered by the store's own writeMu, so path/id conflict checks plus the
 	// subsequent mutation must be atomic from the perspective of concurrent callers.
 	addMu           sync.Mutex
-	workspaceClones sync.Map // *sync.Mutex by folder
+	workspaceClones sync.Map // *workspaceClone by folder
 }
 
 const maxDisplayNameLen = 100

@@ -71,6 +71,8 @@ type CloneProgress struct {
 	Percent *int `json:"percent,omitempty" minimum:"0" maximum:"100"`
 	// Bytes is what has moved so far, for a session move only.
 	Bytes int64 `json:"-"`
+	// Done reports that nothing more happens to this repository now, for a session move only.
+	Done bool `json:"-"`
 }
 
 // CloneDestination reports local destination readiness without contacting the remote.
