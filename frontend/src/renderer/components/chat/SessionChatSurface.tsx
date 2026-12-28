@@ -1421,7 +1421,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				checkingSideChatAvailability={sideEnabled && !sideChats.activeId && (!snapshot || snapshot.capabilities === undefined)}
 				annotationNavigationRequest={annotationNavigation.request}
 				onAnnotationNavigationHandled={annotationNavigation.handled}
-				focusMessage={focusMessage}
+				focusMessage={conversationShown ? focusMessage : undefined}
 				onFocusMessageDone={onFocusMessageDone}
 				findRequest={findNavigation.request}
 				onFindRequestHandled={findNavigation.handled}

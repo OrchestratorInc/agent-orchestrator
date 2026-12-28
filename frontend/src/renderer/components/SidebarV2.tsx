@@ -72,7 +72,7 @@ import {
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
-import { cardQuestions, plainOption } from "./chat/BotQuestionCard";
+import { cardQuestions } from "./chat/BotQuestionCard";
 import { requestChatItemFocus } from "../lib/chat-item-focus";
 import { useBotOpenQuestion, type BotOpenQuestion } from "../hooks/useBotOpenQuestion";
 import { SessionPreviewCardAdapter } from "./SessionsBoardAdapters";
@@ -2531,6 +2531,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const faceWorking = sharedFace === "working";
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
 	const openQuestion = useBotOpenQuestion(orchestrator?.id, project.hostId, indicator === "input" && !cloud).data ?? undefined;
+	const question = useMemo(() => (indicator === "input" && openQuestion ? questionPreview(openQuestion) : undefined), [indicator, openQuestion]);
 	const rowKey = sessionUiKey(project.id, project.hostId);
 	const previewAt = lastMessage?.at ? Date.parse(lastMessage.at) : 0;
 	useEffect(() => {
@@ -2551,7 +2552,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 				: t("activity.idle");
 	const detailText = busy || !orchestrator
 		? activity
-		: lastMessage?.text?.trim() || (lastMessage?.attachmentsOnly
+		: question?.prompt || lastMessage?.text?.trim() || (lastMessage?.attachmentsOnly
 			? t("chat.unsent.attachmentsOnly")
 			: indicator ? activity : t("shell.noMessagesYet"));
 	const [menuOpen, setMenuOpen] = useState(false);
@@ -2647,6 +2648,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 								onClick={() => {
 									if (consumeDragClick?.(rowKey)) return;
 									preview.hide();
+									if (orchestrator && question?.inTimeline) requestChatItemFocus(sessionUiKey(orchestrator.id, project.hostId), question.id);
 									openBotView();
 								}}
 								ref={reorder?.setActivatorNodeRef}
@@ -2761,14 +2763,9 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 							activity={activity}
 							bot={bot}
 							hostLabel={hostLabel}
-							onJumpToQuestion={orchestrator && openQuestion ? () => {
-								preview.hide();
-								requestChatItemFocus(sessionUiKey(orchestrator.id, project.hostId), openQuestion.activity.id);
-								openBotView();
-							} : undefined}
 							orchestrator={orchestrator}
 							project={project}
-							question={indicator === "input" ? openQuestion : undefined}
+							question={question}
 							working={faceWorking}
 						/>
 					</HoverCardContent>
@@ -2964,7 +2961,6 @@ function OrchestratorPreviewCard({
 	activity,
 	hostLabel,
 	question,
-	onJumpToQuestion,
 }: {
 	project: WorkspaceSummary;
 	bot: { name: string; color: string };
@@ -2974,8 +2970,7 @@ function OrchestratorPreviewCard({
 	/** The connected machine it runs on, when not this computer. */
 	hostLabel?: string;
 	/** The question its chat waits on, read before the card opens. */
-	question?: BotOpenQuestion;
-	onJumpToQuestion?: () => void;
+	question?: QuestionPreview;
 }) {
 	const { t } = useTranslation();
 	const workers = sortedWorkerSessions(project.sessions).filter(sessionIsActive);
@@ -3002,7 +2997,7 @@ function OrchestratorPreviewCard({
 					</span>
 				</div>
 			</div>
-			{question ? <OrchestratorPreviewQuestion question={question} onJump={onJumpToQuestion} /> : null}
+			{question ? <OrchestratorPreviewQuestion question={question} /> : null}
 			<div className="flex min-w-0 flex-col">
 				<span className="pb-1 text-caption text-passive">{t("inspector.workers")}</span>
 				{shown.length === 0 ? (
@@ -3029,31 +3024,28 @@ function OrchestratorPreviewCard({
 	);
 }
 
-/** The orchestrator's open question in its hover card: the first question, its options as the chat lists unanswered ones, and a jump to its card. */
-function OrchestratorPreviewQuestion({ question, onJump }: { question: BotOpenQuestion; onJump?: () => void }) {
+/** A form question has a card in the chat to land on; a link request does not. */
+type QuestionPreview = { id: string; prompt?: string; total: number; inTimeline: boolean };
+
+function questionPreview({ activity, harness }: BotOpenQuestion): QuestionPreview {
+	const questions = cardQuestions(activity, harness, "show");
+	return {
+		id: activity.id,
+		prompt: questions?.[0]?.prompt ?? activity.detail?.message ?? activity.summary,
+		total: questions?.length ?? 0,
+		inTimeline: Boolean(questions?.length),
+	};
+}
+
+function OrchestratorPreviewQuestion({ question }: { question: QuestionPreview }) {
 	const { t } = useTranslation();
-	const questions = cardQuestions(question.activity, question.harness, "show");
-	const first = questions?.[0];
-	const prompt = first?.prompt ?? question.activity.detail?.message ?? question.activity.summary;
 	return (
-		<div className="flex min-w-0 flex-col gap-1" data-orchestrator-preview-question={question.activity.id}>
+		<div className="flex min-w-0 flex-col" data-orchestrator-preview-question={question.id}>
 			<span className="flex items-center justify-between gap-3 pb-1 text-caption text-passive">
 				<span className="truncate">{t("inspector.workersReason.question")}</span>
-				{questions && questions.length > 1 ? <span className="shrink-0 tabular-nums">{t("bots.question.pager", { current: 1, total: questions.length })}</span> : null}
+				{question.total > 1 ? <span className="shrink-0 tabular-nums">{t("bots.question.pager", { current: 1, total: question.total })}</span> : null}
 			</span>
-			{prompt ? <span className="line-clamp-3 break-words pb-1.5 text-sm text-foreground" data-orchestrator-preview-question-prompt="">{prompt}</span> : null}
-			{first?.options.map((option) => (
-				<span className="chat-question-option flex min-w-0 items-center gap-3 rounded-md px-3 py-2" data-orchestrator-preview-question-option="" key={option.value}>
-					<span className="min-w-0 flex-1 break-words text-sm text-passive">{plainOption(option.label)}</span>
-				</span>
-			))}
-			{onJump ? (
-				<span className="mt-1.5 text-caption text-status-working">
-					<Button className="w-fit" data-orchestrator-preview-question-jump="" onClick={onJump} size="xs" type="button" variant="link">
-						{t("comment.jump")}
-					</Button>
-				</span>
-			) : null}
+			{question.prompt ? <span className="line-clamp-3 break-words text-sm text-foreground" data-orchestrator-preview-question-prompt="">{question.prompt}</span> : null}
 		</div>
 	);
 }

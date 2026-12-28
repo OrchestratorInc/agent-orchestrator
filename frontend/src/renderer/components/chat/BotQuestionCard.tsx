@@ -387,7 +387,7 @@ function questionAsChecklist(prompt: string, options: CardQuestion["options"], p
 }
 
 /** An option's label without the "(Recommended)" that only helped while choosing. */
-export const plainOption = (label: string) => label.replace(/\s*\(recommended\)\s*$/i, "");
+const plainOption = (label: string) => label.replace(/\s*\(recommended\)\s*$/i, "");
 
 /** What was answered to one question: the options picked, by value, and any answer written instead. */
 type CardPicks = { picked: readonly string[]; written: readonly string[] };

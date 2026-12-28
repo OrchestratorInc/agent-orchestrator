@@ -1235,7 +1235,7 @@ describe("Sessions and orchestrators", () => {
 		expect(row).toHaveAttribute("data-preview-open");
 	});
 
-	it("shows the question an orchestrator waits on in its hover card, and jumps to it in the chat", async () => {
+	it("shows the question an orchestrator waits on in its row and hover card, and opens the chat at it", async () => {
 		const user = userEvent.setup();
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "needs_input" };
 		const library = { type: "string", title: "Library", description: "Which chart library?", oneOf: [{ const: "recharts", title: "Recharts (Recommended)" }, { const: "visx", title: "visx" }] };
@@ -1248,10 +1248,12 @@ describe("Sessions and orchestrators", () => {
 				detail: { inputMode: "form", schema: { type: "object", properties: { question_0: library, question_1: theme } } },
 			},
 		};
+		botLastMessages[orchestrator.id] = { text: "A later reply", at: "2026-12-17T00:05:00Z", fromUser: false, assistantMessageTimes: [] };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
 		resetSessionPreviewWarmth();
 		renderSidebar({ workspaces: [{ ...botProject("Project One"), sessions: [orchestrator] }, adhoc] });
 		const row = document.querySelector<HTMLElement>('[data-orchestrator-row="proj-1"]')!;
+		expect(row.querySelector("[data-orchestrator-detail]")).toHaveTextContent("Which chart library?");
 
 		await user.hover(row.querySelector("[data-orchestrator-open]")!);
 		const question = await waitFor(() => {
@@ -1262,14 +1264,13 @@ describe("Sessions and orchestrators", () => {
 		expect(question).toHaveTextContent("Asked you a question");
 		expect(question).toHaveTextContent("1 of 2");
 		expect(question.querySelector("[data-orchestrator-preview-question-prompt]")).toHaveTextContent("Which chart library?");
-		// Read-only, as the chat lists an unanswered question's options, without "(Recommended)".
-		expect([...question.querySelectorAll("[data-orchestrator-preview-question-option]")].map((option) => option.textContent)).toEqual(["Recharts", "visx"]);
-		expect(question.querySelector("[data-orchestrator-preview-question-option] button, [data-orchestrator-preview-question-option][role]")).toBeNull();
+		expect(question).not.toHaveTextContent("Recharts");
+		expect(within(question).queryByRole("button")).toBeNull();
 
-		await user.click(within(question).getByRole("button", { name: "Jump to message" }));
+		await user.click(row.querySelector("[data-orchestrator-open]")!);
 		expect(requestChatItemFocusMock).toHaveBeenCalledWith("proj-1-orchestrator", "ask-1");
-		await waitFor(() => expect(document.querySelector("[data-orchestrator-preview]")).toBeNull());
 		delete botOpenQuestions[orchestrator.id];
+		delete botLastMessages[orchestrator.id];
 	});
 
 	it("drops an orchestrator row's unread count once its orchestrator is open", () => {

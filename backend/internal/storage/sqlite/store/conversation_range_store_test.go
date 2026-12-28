@@ -105,4 +105,18 @@ func TestConversationSnapshotPageCarriesOlderOpenQuestions(t *testing.T) {
 	if whole.HasMoreBefore || len(whole.OpenQuestions) != 0 {
 		t.Fatalf("whole page hasMore=%v openQuestions=%d, want the question on the page itself", whole.HasMoreBefore, len(whole.OpenQuestions))
 	}
+
+	if _, err := s.RollbackTurns(ctx, conversation, "turn-ask", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for i, turnID := range []string{"turn-4", "turn-5", "turn-6"} {
+		seedToolTurn(t, s, conversation, session, turnID, 1, at.Add(time.Duration(i+2)*time.Minute))
+	}
+	rolledBack, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rolledBack.HasMoreBefore || len(rolledBack.OpenQuestions) != 0 {
+		t.Fatalf("after rollback hasMore=%v openQuestions=%+v, want no rolled-back question", rolledBack.HasMoreBefore, rolledBack.OpenQuestions)
+	}
 }

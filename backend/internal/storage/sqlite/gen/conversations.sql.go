@@ -5709,6 +5709,14 @@ WHERE conversation_activities.conversation_id = ?1
   AND conversation_activities.sequence > ?2
   AND conversation_activities.sequence < ?3
   AND (path.max_sequence IS NULL OR conversation_activities.sequence <= path.max_sequence)
+  AND (conversation_activities.turn_id IS NULL OR conversation_activities.turn_id NOT IN (
+      SELECT discarded.id FROM conversation_turns AS discarded
+      WHERE discarded.conversation_id = ?1
+        AND (
+          discarded.rolled_back_at IS NOT NULL
+          OR discarded.state = 'cancelled'
+        )
+  ))
 ORDER BY conversation_activities.sequence
 LIMIT 10
 `
