@@ -20,6 +20,9 @@ type UsageReportEvent struct {
 	// Requests is how many model responses the event adds up, for an event
 	// that sums several (an hour of Cloud usage); 0 means one.
 	Requests int64
+	// RequestInputAbove is a size every one of those responses' input was
+	// over, for long-context rates; 0 means none.
+	RequestInputAbove int64
 }
 
 // UsageReport is token and estimated-cost usage over a window, bucketed by day or hour in the reader's time zone.

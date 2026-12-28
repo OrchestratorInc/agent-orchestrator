@@ -218,14 +218,15 @@ func eventCount(event domain.UsageReportEvent) int64 {
 }
 
 type priceKey struct {
-	provider domain.UsageProviderID
-	billing  string
-	model    string
-	tier     string
+	provider   domain.UsageProviderID
+	billing    string
+	model      string
+	tier       string
+	inputAbove int64
 }
 
 func priceKeyOf(event domain.UsageReportEvent) priceKey {
-	return priceKey{provider: event.ProviderID, billing: event.BillingProviderID, model: event.ModelID, tier: event.ServiceTier}
+	return priceKey{provider: event.ProviderID, billing: event.BillingProviderID, model: event.ModelID, tier: event.ServiceTier, inputAbove: event.RequestInputAbove}
 }
 
 type costSplit struct {
@@ -264,7 +265,7 @@ func costSplits(snapshot *pricing.Snapshot, events []domain.UsageReportEvent) ma
 			return domain.ModelUsageEvent{
 				ProviderID: key.provider, BillingProviderID: key.billing, ModelID: key.model, ServiceTier: tier,
 				Tokens: domain.UsageTokenMetrics{
-					CachedInputTokens: &cached, UncachedInputTokens: &uncached, OutputTokens: &sum.output,
+					InputTokens: longContextInput(key.inputAbove), CachedInputTokens: &cached, UncachedInputTokens: &uncached, OutputTokens: &sum.output,
 				},
 				ProviderUsageJSON: syntheticProviderUsage(sum.write, sum.write1h),
 			}

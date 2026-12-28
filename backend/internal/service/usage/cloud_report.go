@@ -56,18 +56,13 @@ func cloudEvent(snapshot *pricing.Snapshot, hour domain.CloudUsageHour) domain.U
 		Tokens:           domain.UsageTokenMetrics{CachedInputTokens: &cached, UncachedInputTokens: &uncached, OutputTokens: &output},
 		CacheWriteTokens: &write, CacheWrite1hTokens: &write1h, ServiceTier: hour.ServiceTier,
 		Harness: hour.Harness, SessionID: hour.SessionID, ProjectID: hour.ProjectID, SessionTitle: hour.SessionTitle,
-		Requests: max(hour.Requests, 1),
+		Requests: max(hour.Requests, 1), RequestInputAbove: max(hour.RequestInputAboveTokens, 0),
 	}
 	if snapshot == nil {
 		return event
 	}
-	// Long-context rates go by one request's input, which an hour's sum is
-	// not: only the size the control plane says every request passed counts.
 	tokens := event.Tokens
-	if hour.RequestInputAboveTokens > 0 {
-		input := hour.RequestInputAboveTokens + 1
-		tokens.InputTokens = &input
-	}
+	tokens.InputTokens = longContextInput(event.RequestInputAbove)
 	estimate, err := snapshot.Estimate(domain.ModelUsageEvent{
 		ProviderID: provider, BillingProviderID: billing, ModelID: hour.Model, ServiceTier: hour.ServiceTier, Tokens: tokens,
 		ProviderUsageJSON: syntheticProviderUsage(write, write1h),
@@ -81,6 +76,17 @@ func cloudEvent(snapshot *pricing.Snapshot, hour domain.CloudUsageHour) domain.U
 		PricingVersion: estimate.PricingVersion,
 	}
 	return event
+}
+
+// longContextInput is the input to price a sum of requests at. Long-context
+// rates go by one request's input, which a sum is not: only the size every
+// request is known to have passed counts.
+func longContextInput(above int64) *int64 {
+	if above <= 0 {
+		return nil
+	}
+	input := above + 1
+	return &input
 }
 
 // cloudProvider names the provider a Cloud model API bills as. A gateway
