@@ -55,7 +55,7 @@ func (m *Manager) refuseUnlistedModel(ctx context.Context, projectID domain.Proj
 	catalog, err := m.modelCatalog.Models(ctx, string(harness), string(projectID), false)
 	if err != nil || catalog.Stale || catalog.CustomModelEntry != ports.CustomModelEntryNone || catalog.AllowCustom ||
 		len(catalog.Models) == 0 || (catalog.RefreshState != "" && catalog.RefreshState != "idle") {
-		return nil
+		return nil //nolint:nilerr // an unreadable catalog leaves the choice to the agent
 	}
 	for _, item := range catalog.Models {
 		if strings.EqualFold(item.ID, model) {

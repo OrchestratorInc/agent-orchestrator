@@ -39,7 +39,8 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if strings.TrimSpace(inv.TaskPromptRoot) == "" {
 		return ports.ReviewCommandSpec{Argv: []string{binary}, Env: env}, nil
 	}
-	argv := []string{binary, "--path", inv.WorkspacePath, "--sys-prompt", inv.SystemPromptFile}
+	argv := make([]string, 0, 9)
+	argv = append(argv, binary, "--path", inv.WorkspacePath, "--sys-prompt", inv.SystemPromptFile)
 	agentbase.AppendModelFlag(&argv, inv.Config, "--model")
 	argv = append(argv, "--", inv.Prompt)
 	return ports.ReviewCommandSpec{Argv: argv, Env: env}, nil

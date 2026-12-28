@@ -45,7 +45,8 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("grok reviewer: read system prompt: %w", err)
 	}
-	argv := []string{binary, "--no-auto-update", "--rules", string(rules)}
+	argv := make([]string, 0, 8)
+	argv = append(argv, binary, "--no-auto-update", "--rules", string(rules))
 	agentbase.AppendModelFlag(&argv, inv.Config, "--model")
 	return ports.ReviewCommandSpec{Argv: append(argv, "--", inv.Prompt)}, nil
 }
