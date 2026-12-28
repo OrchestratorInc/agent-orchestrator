@@ -47,6 +47,8 @@ The person may already have Orchestrator installed, so the test app needs its ow
 - **iPhone:** set the bundle id to `<their id>.mobile.test` and the display name to `AO Test`, pick their team under Signing, and remove the push and app group entitlements a free team can't sign. Make these changes in the generated `ios/` folder, which is gitignored. Then run `npx expo run:ios --device "<phone name>" --configuration Release`. For "before", do this on the merge base first and record it; the second build is much quicker.
 - **Android:** `swap-build.sh` already makes a separate app, "AO Test". Use it for before and after as on an emulator, and install with `ao device install`, or `adb -s <serial> install -r`.
 
+An iPhone needs no paid Apple developer account. A free Apple ID added under Xcode > Settings > Accounts signs the test app for 7 days, and on first launch the person trusts it under Settings > General > VPN & Device Management. Features that need the removed entitlements, such as push notifications and sharing into the app, can't be tested on that phone: test them on a simulator, which needs no signing, or ask for a seat on the team's Apple developer account.
+
 Pair it with the lab using the "Phone, same Wi-Fi" address from `lab.sh pair`. On iPhone, allow Local Network when asked. If the app is already signed in to Orchestrator Cloud, their real machines appear: sign out in the test app before recording.
 
 For large text, dark mode or Reduce Motion on their phone, ask the person to change the setting and to change it back.
