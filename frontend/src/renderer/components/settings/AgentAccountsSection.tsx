@@ -523,7 +523,7 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 				<p className="mt-0.5 truncate text-xs text-muted-foreground">{meta}</p>
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
-				{cliLogin
+				{cliLogin && !(account.provider === "codex" && agentAccountUsable(account))
 					? <Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onSignIn}>{t("settings.agentAccounts.signInAgain")}</Button>
 					: !replaces && !agentAccountUsable(account) && !account.device
 						? <Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || !onSignInAgain} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button>
