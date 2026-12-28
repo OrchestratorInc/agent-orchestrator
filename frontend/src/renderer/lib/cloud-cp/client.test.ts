@@ -25,6 +25,9 @@ describe("Cloud control-plane interface transitions", () => {
 		const fetchImpl = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ event: {} }), { status: 202, headers: { "Content-Type": "application/json" } }));
 		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
 		await client.sendSessionMessage("org", "session", { text: "retry me" }, { idempotencyKey: "stable-message-id" });
+		await client.sendSessionMessage("org", "session", { text: "a comment" }, { quotesOthers: true });
+		expect(fetchImpl.mock.calls.map(([url]) => String(url).split("/session")[2])).toEqual(["/messages", "/messages?quotesOthers=true"]);
+		fetchImpl.mock.calls.splice(1, 1);
 		await client.steerTurn("org", "session", "turn", { text: "change course" }, { idempotencyKey: "stable-steer-id" });
 		expect((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers).toBeInstanceOf(Headers);
 		expect(((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers as Headers).get("Idempotency-Key")).toBe("stable-message-id");
