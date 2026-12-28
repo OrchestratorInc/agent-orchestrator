@@ -1427,12 +1427,14 @@ describe("CloudSessionChatSurface", () => {
 		it("stops reading as Thinking once an older control plane's pause notice says the sandbox is frozen", () => {
 			// The RCA's reproduction: before the fix this was a running turn and a busy controller.
 			const snapshot = toSnapshot(paused(), [...runningTurn,
-				{ ...pauseNotice, sequence: 4, type: "chat.user_message", payload: { turnId: "t-2", text: "Next" } },
-				{ ...pauseNotice, sequence: 5, type: "chat.turn_steer_requested", payload: { turnId: "t-1", queuedTurnId: "t-2", text: "Next" } },
-				{ ...pauseNotice, sequence: 6 },
+				{ ...pauseNotice, sequence: 4, type: "chat.turn_capabilities", payload: { turnId: "t-1", steering: true } },
+				{ ...pauseNotice, sequence: 5, type: "chat.user_message", payload: { turnId: "t-2", text: "Next" } },
+				{ ...pauseNotice, sequence: 6, type: "chat.turn_steer_requested", payload: { turnId: "t-1", queuedTurnId: "t-2", text: "Next" } },
+				{ ...pauseNotice, sequence: 7 },
 			], undefined, { now: Date.parse(pauseNotice.createdAt) });
 			expect(snapshot.items).toContainEqual(expect.objectContaining({ kind: "message", text: "Next" }));
 			expect(snapshot.items.some((item) => item.kind === "activity" && item.detail?.event === "steer" && item.detail.pending)).toBe(false);
+			expect(snapshot.capabilities).toEqual([]);
 			expect(snapshot.controller.state).toBe("ready");
 			expect(snapshot.turns[0]).toMatchObject({ id: "t-1", state: "interrupted", completedAt: "2026-09-22T01:00:00Z" });
 			expect(snapshot.turns[0]!.stoppedBy).toBeUndefined();

@@ -131,7 +131,7 @@ function mobileItem(item: ConversationItem, session: CloudSession, events: reado
 		delete detail.mentions;
 		delete detail.asideId;
 	}
-	if (detail.event === "workspace.script.run" && detail.scriptRun) return scriptActivity(item, detail.scriptRun as ScriptRun, events);
+	if (item.activityKind === "system" && detail.event === "workspace.script.run" && detail.scriptRun) return scriptActivity(item, detail.scriptRun as ScriptRun, events);
 	if (detail.event === "render") {
 		const render = readCloudRenderRef(detail, session.orgId, session.id);
 		return render ? { ...item, summary: render.title, detail: { event: "render", render } } : undefined;
@@ -157,11 +157,11 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		now: options.now ?? Date.now(),
 	});
 	const turns = projected.turns.filter((turn) => turn.state !== "cancelled");
-	const running = new Set<string>();
+	const recovered = new Set<string>();
 	for (const turn of turns) {
+		if (turn.state === "recovered") recovered.add(turn.id);
 		delete turn.agentPending;
 		if (turn.state === "running") {
-			running.add(turn.id);
 			delete turn.completedAt;
 			delete turn.errorMessage;
 		}
@@ -169,13 +169,13 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	const items: ConversationItem[] = [];
 	for (const item of projected.items) {
 		const shown = mobileItem(item as ConversationItem, session, events);
-		if (shown?.kind === "activity" && shown.activityKind === "approval" && shown.status === "pending" && shown.turnId && !running.has(shown.turnId)) {
+		if (shown?.kind === "activity" && shown.activityKind === "approval" && shown.status === "pending" && shown.turnId && recovered.has(shown.turnId)) {
 			shown.status = "cancelled";
 			shown.revision++;
 		}
 		if (shown) items.push(shown);
 	}
-	const active = running.size > 0;
+	const active = turns.some((turn) => turn.state === "running");
 	const delivery = cloudDelivery(session);
 	return {
 		...projected,
