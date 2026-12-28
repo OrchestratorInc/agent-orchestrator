@@ -199,7 +199,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { ThisComputerAccess } from "./ThisComputerAccess";
 
 const ACCESS = { name: "Allow access from your devices" };
-const CLOUD = { name: "Cloud agents on this computer" };
+const CLOUD = { name: "Allow remote execution from Cloud" };
 const VIEW = { name: /^View only/ };
 const OFF = { name: /^Off/ };
 const START = { name: /^Ask first/ };
@@ -678,7 +678,7 @@ it("says so and keeps the level when the Cloud agents choice cannot be saved", a
 
 	fireEvent.click(full);
 
-	expect(await screen.findByText("Could not change what Cloud agents can do on this computer.")).toBeVisible();
+	expect(await screen.findByText("Could not change remote execution on this computer.")).toBeVisible();
 	await waitFor(() => expect(cloud.getByRole("radio", OFF)).toHaveAttribute("aria-checked", "true"));
 	expect(fake.cloud.hosts.get(fake.HOST_ID)?.cloudAccess).toBe("off");
 });
