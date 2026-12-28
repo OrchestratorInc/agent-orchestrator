@@ -330,10 +330,10 @@ ao session rename mer-3 "fix-auth-bug"
 ### ao session restore
 
 Restore a terminated session, resume an exited agent, or retry a session that failed to start.
-If another orchestrator is still registered in the project, `ORCHESTRATOR_ALREADY_ACTIVE`
-identifies that session. Check it with `ao session get <id>`. If its agent exited, run
-`ao session resume-agent <id>`. If a failed launch left its state unclear, restart the
-daemon to reconcile it before retrying. Keep the project and its worktree intact.
+`ORCHESTRATOR_ALREADY_ACTIVE` identifies the other orchestrator in this project. Check it
+with `ao session get <id>`. An exited agent still blocks restore, even after a daemon restart.
+Use `ao session resume-agent <id>` to continue there. To switch to the archived orchestrator,
+save any needed work, terminate the other session with `ao session kill <id>`, then retry.
 
 **Syntax:**
 ```
