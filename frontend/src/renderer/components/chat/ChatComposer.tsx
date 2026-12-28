@@ -2867,7 +2867,7 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		if (snapshot.text !== previousText || snapshot.caret !== draftCaretRef.current) {
 			draftCaretRef.current = snapshot.caret;
-			onDraftInput?.(snapshot.text, snapshot.caret);
+			onDraftInput?.(withoutTypedSecret(snapshot.text), snapshot.caret);
 		}
 		if (hasTextRef.current !== snapshot.hasText) {
 			hasTextRef.current = snapshot.hasText;
@@ -2892,7 +2892,7 @@ export const ChatComposer = memo(function ChatComposer({
 			dismissedKeyRef.current = null;
 			setDismissedKey(null);
 		}
-	}, [draftScopeKey, onDraftInput, onQueuedDraftChange, optimisticSend, scheduleDraftPersist]);
+	}, [draftScopeKey, onDraftInput, onQueuedDraftChange, optimisticSend, scheduleDraftPersist, withoutTypedSecret]);
 	// A walk holds one branch's prompts. Once another branch or conversation is
 	// active they are abandoned history, so put the user's own draft back.
 	const walkedScope = useRef(sentMessagesScope);

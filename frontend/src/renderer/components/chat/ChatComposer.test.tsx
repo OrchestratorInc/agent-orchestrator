@@ -169,9 +169,12 @@ it("shows a secret's chip again when its draft is restored", async () => {
 	expect(composerWireText(field)).toBe(`Use ${wire} now`);
 });
 
-it("never saves what follows /secret in the draft", async () => {
-	const { field } = renderComposer({ secretHostId: "local", draftSessionId: "secret-draft" });
+it("never saves what follows /secret in the draft or shares it with others in the chat", async () => {
+	const onDraftInput = vi.fn();
+	const { field } = renderComposer({ secretHostId: "local", draftSessionId: "secret-draft", onDraftInput });
 	await typeInLexicalEditor(field, "/secret sk-live-1");
+	expect(onDraftInput).toHaveBeenLastCalledWith("/secret ", expect.any(Number));
+	expect(JSON.stringify(onDraftInput.mock.calls)).not.toContain("sk-live-1");
 	fireEvent(window, new Event("blur"));
 	expect(readChatSessionDraft("secret-draft").composer.text).toBe("/secret ");
 	expect(composerWireText(field)).toBe("/secret sk-live-1");
