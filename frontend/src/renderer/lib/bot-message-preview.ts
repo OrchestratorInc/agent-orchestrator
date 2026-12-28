@@ -10,7 +10,10 @@
  * line the way a messaging app previews a chat: no routing marker, no
  * Markdown, HTML or link targets, only its first sentence.
  */
+import { withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
+import { daemonTurnIds, isDigestReply, isOrchestratorMessage, replacedBotNotices, shownWakeItems } from "../components/chat/background-turns";
 import { stagedAttachmentParts } from "../components/chat/messageAttachments";
+import { orchestratorMessageText, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
 import { findBlocks } from "./chat-find";
 
 export type PreviewableMessage = {
@@ -34,6 +37,43 @@ export type BotMessagePreview = {
 	truncated?: boolean;
 };
 
+/**
+ * A local chat's messages as its chat draws them: a tell, digest or mentioned
+ * bot's answer reads as a reply, and with `hideWakes`
+ * (an orchestrator in Orchestrator V2) a turn AO
+ * opened keeps only those, and no turn keeps a reply marked for the digest, as
+ * `shownWakeItems` does, so a reply the chat hides is neither the preview nor unread.
+ */
+export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" | "turns">, hideWakes: boolean): PreviewableMessage[] {
+	const daemonTurns = hideWakes ? daemonTurnIds(snapshot) : new Set<string>();
+	const wakes = new Map<string, ConversationItem[]>();
+	for (const item of snapshot.items) {
+		if (item.turnId && daemonTurns.has(item.turnId)) wakes.set(item.turnId, [...(wakes.get(item.turnId) ?? []), item]);
+	}
+	const shownInWakes = new Map<string, ConversationItem>();
+	for (const [turnId, items] of wakes) {
+		const ended = snapshot.turns.find((turn) => turn.id === turnId && turn.state !== "running" && turn.state !== "queued");
+		for (const item of shownWakeItems(items, ended, daemonTurns)) shownInWakes.set(item.id, item);
+	}
+	const replaced = replacedBotNotices(snapshot.items);
+	const messages: PreviewableMessage[] = [];
+	for (const recorded of snapshot.items) {
+		if (replaced.has(recorded.id)) continue;
+		const item = recorded.turnId && wakes.has(recorded.turnId) ? shownInWakes.get(recorded.id) : recorded;
+		if (!item || (hideWakes && isDigestReply(item))) continue;
+		if (item.kind === "message") messages.push(item);
+		else if (isOrchestratorMessage(item)) {
+			const tell = item.detail?.orchestratorMessage;
+			const reply = item.detail?.botReply;
+			// A bot still working, or one that did not answer, has said nothing.
+			const said = reply?.status === "answered" || reply?.status === "needs_input" ? reply.text : undefined;
+			const text = tell ? orchestratorMessageText(tell) : said;
+			if (text) messages.push({ role: "assistant", origin: "provider", text, createdAt: item.createdAt, sequence: item.sequence });
+		}
+	}
+	return messages;
+}
+
 function shownInBotChat(message: PreviewableMessage): boolean {
 	if (message.role === "assistant") return true;
 	return message.origin === "human" || (message.origin === "automation" && message.authoredByUser === true);
@@ -42,18 +82,6 @@ function shownInBotChat(message: PreviewableMessage): boolean {
 /** One line of text: runs of whitespace (newlines included) become one space. */
 function oneLine(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
-}
-
-/**
- * The orchestrator starts a reply with this to send it to the user's digest
- * (the daemon's `orchestratorevent.DigestMarker`, matched in any case).
- */
-const DIGEST_MARKER = "[digest]";
-
-/** The text after a leading digest marker, without the gap after it, which four spaces would make a code block. */
-function withoutDigestMarker(text: string): string {
-	const trimmed = text.trimStart();
-	return trimmed.slice(0, DIGEST_MARKER.length).toLowerCase() === DIGEST_MARKER ? trimmed.slice(DIGEST_MARKER.length).trimStart() : text;
 }
 
 /**
@@ -106,7 +134,7 @@ function firstSentence(text: string): string {
  */
 export function messagePreviewText(text: string): string {
 	const blocks: string[] = [];
-	for (const block of findBlocks(withoutDigestMarker(text).slice(0, PREVIEW_SOURCE_LIMIT), true)) {
+	for (const block of findBlocks(withoutWakeTag(text).slice(0, PREVIEW_SOURCE_LIMIT), true)) {
 		const plain = plainBlock(block);
 		if (!HAS_WORDS.test(plain)) continue;
 		blocks.push(plain);

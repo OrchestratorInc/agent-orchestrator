@@ -14,11 +14,13 @@ import (
 
 const (
 	shareLinksPath       = "/api/v1/share-links"
+	sessionShareLinks    = "/api/v1/sessions/{sessionId}/share-links"
 	snapshotShareRecPath = artifactSnapshotPath + "/share-record"
 )
 
 func (c *SessionsController) registerShareLinkRoutes(r chi.Router) {
 	r.Get("/share-links", c.listShareLinks)
+	r.Get("/sessions/{sessionId}/share-links", c.listSessionShareLinks)
 	r.Put("/share-links", c.setShareLink)
 	r.Post("/share-links/access", c.setShareLinkAccess)
 	r.Post("/share-links/adopt", c.adoptShareLink)
@@ -52,6 +54,18 @@ func (c *SessionsController) listShareLinks(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	records, generation, err := c.ShareLinks.Records()
+	writeShareLinks(w, r, records, generation, err)
+}
+
+func (c *SessionsController) listSessionShareLinks(w http.ResponseWriter, r *http.Request) {
+	if !c.shareLinksReady(w, r, http.MethodGet, sessionShareLinks) {
+		return
+	}
+	records, generation, err := c.ShareLinks.SessionRecords(sessionID(r))
+	writeShareLinks(w, r, records, generation, err)
+}
+
+func writeShareLinks(w http.ResponseWriter, r *http.Request, records map[string]sessionartifacts.ShareRecord, generation uint64, err error) {
 	if err != nil {
 		writeShareLinkError(w, r, err)
 		return

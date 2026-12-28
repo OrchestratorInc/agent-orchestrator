@@ -2,7 +2,7 @@ import { isCancelledError, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Check, ChevronLeft, Laptop, Loader2, QrCode, RotateCw, Settings, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
+import { Check, ChevronLeft, Laptop, Loader2, MoreHorizontal, QrCode, RotateCw, Settings, Smartphone, Tablet, TriangleAlert } from "@/components/app-icons";
 import devicesEmptyIphone from "../assets/devices-empty-iphone.webp";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
 import { isExpectedTimeout, markExpectedTimeout } from "../lib/reported-errors";
@@ -37,6 +37,7 @@ const QR_SIZE = 254;
 // A baseline read can be cancelled (a revoke elsewhere) and is read again; past
 // this many without a list of its own it counts as failed.
 const BASELINE_MAX_READS = 5;
+const MAX_LISTED_DEVICES = 3;
 // A baseline read that has not answered by then counts as failed, so Try again shows.
 const BASELINE_DEADLINE_MS = 10_000;
 // An opened menu's list read that has not answered by then is started over once.
@@ -237,6 +238,7 @@ export function FooterDevicesMenu({
 	// which can swap two connected devices on any refresh while the menu is read.
 	const listed = (devices.data ?? []).filter((device) => device.kind !== "account").sort((a, b) => a.id.localeCompare(b.id));
 	const anyLive = listed.some((device) => device.live);
+	const shownDevices = devicesToShow(listed);
 
 	// The devices present when the code went up; a new one is the phone that
 	// scanned it. They come from a list read after pairing started (a cached one
@@ -662,7 +664,7 @@ export function FooterDevicesMenu({
 	// while the code is up, else to the menu, so the arrow keys keep working.
 	// The first list read swaps the loading row's Connect for the loaded one too,
 	// and a refresh can drop the focused device's row, so the roster is part of it.
-	const roster = listed.map((device) => device.id).join(",");
+	const roster = shownDevices.map((device) => device.id).join(",");
 	// The loading row: no list yet, or a cached empty one the open read has not confirmed.
 	const listLoading = devices.data === undefined || (openReading && listed.length === 0);
 	const shown =
@@ -673,7 +675,7 @@ export function FooterDevicesMenu({
 					`pair:${loadFailed || codeFailed}:${codeValue !== null}`
 				: listLoading
 					? `loading:${devices.isError}:${listStalled}`
-					: `list:${roster}:${listReadFailed}`;
+					: `list:${roster}:${listed.length > shownDevices.length}:${listReadFailed}`;
 	useEffect(() => {
 		const menu = document.querySelector<HTMLElement>(`[data-footer-devices-menu="${menuId}"]`);
 		if (!menu || menu.contains(document.activeElement)) return;
@@ -883,7 +885,13 @@ export function FooterDevicesMenu({
 					<>
 						{/* The last read failed: the rows shown are from before it. */}
 						{listReadFailed ? listErrorRow : null}
-						{listed.map((device) => <DeviceRow device={device} key={device.id} onSelect={onOpenDevicesPage} t={t} />)}
+						{shownDevices.map((device) => <DeviceRow device={device} key={device.id} onSelect={onOpenDevicesPage} t={t} />)}
+						{listed.length > shownDevices.length ? (
+							<DropdownMenuItem data-testid="devices-more" onSelect={onOpenDevicesPage}>
+								<MoreHorizontal aria-hidden="true" />
+								{t("devices.more")}
+							</DropdownMenuItem>
+						) : null}
 						<ConnectRow label={t("devices.connectAnother")} onSelect={startPairing} stay={stay} />
 					</>
 				)}
@@ -941,6 +949,12 @@ function DeviceRow({ device, onSelect, t }: { device: MobileDevice; onSelect: ()
 			{device.live ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-status-ready" /> : null}
 		</DropdownMenuItem>
 	);
+}
+
+function devicesToShow(listed: MobileDevice[]): MobileDevice[] {
+	const rank = (device: MobileDevice) => (device.live ? Number.MAX_SAFE_INTEGER : (lastSeenTime(device.lastSeenAt) ?? 0));
+	const chosen = new Set([...listed].sort((a, b) => rank(b) - rank(a)).slice(0, MAX_LISTED_DEVICES));
+	return listed.filter((device) => chosen.has(device));
 }
 
 function deviceIcon(device: MobileDevice) {

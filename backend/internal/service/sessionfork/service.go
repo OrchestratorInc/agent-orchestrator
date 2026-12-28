@@ -41,6 +41,7 @@ const (
 	// CodeTurnHasRepository: a plain folder's older turn whose files include a
 	// git repository, which its snapshot never recorded.
 	CodeTurnHasRepository = "FORK_TURN_HAS_REPOSITORY"
+	CodeSandboxRemoved    = "FORK_SANDBOX_REMOVED"
 )
 
 var refusalMessages = map[string]string{
@@ -56,6 +57,7 @@ var refusalMessages = map[string]string{
 	CodeTurnFilesMissing:   "The files from this turn weren't saved, so it can't be forked.",
 	CodeOlderTurn:          "This agent can fork only from its latest turn.",
 	CodeWorkspaceUnmanaged: "This session's folder can't be copied.",
+	CodeSandboxRemoved:     "This session ran in a sandbox that Orchestrator no longer has, so it can't be forked.",
 	CodeTurnHasRepository:  "This turn's files include a git repository, so it can be forked only from its latest turn.",
 }
 
@@ -386,12 +388,13 @@ func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clien
 		AgentConfig: ports.AgentConfig{
 			Model: plan.source.Metadata.Model, Effort: plan.source.Metadata.Effort, Permissions: plan.source.Metadata.Permissions,
 		},
-		EffortOverride:  true,
-		RequestedMode:   domain.NormalizeSessionMode(plan.source.Mode),
-		DisplayName:     plan.name,
-		KeepDisplayName: true,
-		Async:           domain.NormalizeSessionMode(plan.source.Mode) == domain.SessionModeChat,
-		Fork:            plan.spawnFork(),
+		EffortOverride:   true,
+		RequestedMode:    domain.NormalizeSessionMode(plan.source.Mode),
+		DisplayName:      plan.name,
+		KeepDisplayName:  true,
+		BrowserTemporary: plan.source.BrowserTemporary,
+		Async:            domain.NormalizeSessionMode(plan.source.Mode) == domain.SessionModeChat,
+		Fork:             plan.spawnFork(),
 	}
 	if s.deps.Accounts != nil {
 		account, err := s.deps.Accounts.SessionAccountID(ctx, plan.source.ID, plan.source.Harness)
@@ -528,6 +531,9 @@ func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID st
 	}
 	if rec.IsTerminated {
 		return forkPlan{}, refuse(CodeSourceTerminated)
+	}
+	if ports.InRemovedCloudSandbox(rec.Metadata.WorkspacePath) {
+		return forkPlan{}, refuse(CodeSandboxRemoved)
 	}
 	// A standalone agent, or a legacy Scratch project's session, works in a
 	// plain folder with no git repository.

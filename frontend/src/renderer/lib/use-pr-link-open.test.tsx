@@ -18,12 +18,13 @@ const prFact = (url: string) => ({ url, number: Number(url.split("/").pop()), st
 const session = (id: string, prUrls: string[], extra: Partial<WorkspaceSession> = {}) =>
 	({ id, workspaceId: "proj", prs: prUrls.map(prFact), ...extra }) as unknown as WorkspaceSession;
 
-function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[], summaryUrls: string[] = [], summaryPRs: object[] = []) {
+function renderOpen(current: WorkspaceSession, sessions: WorkspaceSession[], summaryUrls: string[] = [], summaryPRs: object[] = [], panelSessions?: WorkspaceSession[]) {
 	const client = new QueryClient();
-	if (summaryUrls.length > 0 || summaryPRs.length > 0) client.setQueryData(sessionScmSummaryQueryKey(current.id, undefined), { prs: [...summaryUrls.map(prFact), ...summaryPRs] });
+	const key = current.cloud ? ["cloud-session-scm-summary", "cloud", current.cloud.orgId, current.id] : sessionScmSummaryQueryKey(current.id);
+	if (summaryUrls.length > 0 || summaryPRs.length > 0) client.setQueryData(key, { prs: [...summaryUrls.map(prFact), ...summaryPRs] });
 	client.setQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(undefined), [{ id: "proj", sessions } as unknown as WorkspaceSummary]);
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
-	return renderHook(() => usePullRequestLinkOpen(current), { wrapper }).result.current;
+	return renderHook(() => usePullRequestLinkOpen(current, undefined, panelSessions), { wrapper }).result.current;
 }
 
 const prTabs = (key: string) => renderHook(() => usePRTabs(key)).result.current;
@@ -32,7 +33,7 @@ describe("usePullRequestLinkOpen", () => {
 	beforeEach(() => {
 		resetPRTabs();
 		navigateToSession.mockClear();
-		useUiStore.setState({ developerMode: false, prView: false, inspectorSessions: {} });
+		useUiStore.setState({ developerMode: false, inspectorSessions: {} });
 	});
 
 	it("opens the chat's own PR in a sidebar tab", () => {
@@ -81,8 +82,39 @@ describe("usePullRequestLinkOpen", () => {
 		expect(useUiStore.getState().inspectorSessions).toEqual({});
 	});
 
-	it("offers nothing for a Cloud chat", () => {
+	it("opens a worker's PR in a bot chat's own sidebar, without leaving the chat", () => {
+		const bot = session("bot", []);
+		const worker = session("w1", [other]);
+		const open = renderOpen(bot, [bot, worker, session("s2", [own])], [], [], [worker]);
+		expect(open?.(other)).toBe(true);
+		expect(prTabs("bot")).toMatchObject({ sidebar: { url: other } });
+		expect(useUiStore.getState().inspectorSessions.bot).toMatchObject({ view: `pr:${other}`, isOpen: true });
+		expect(prTabs("w1").sidebar).toBeUndefined();
+		expect(navigateToSession).not.toHaveBeenCalled();
+		// A PR of a session that is not the bot's still opens in that session.
+		expect(open?.(own)).toBe(true);
+		expect(navigateToSession).toHaveBeenCalledWith("proj", "s2", undefined);
+	});
+
+	it("opens the bot’s worker even when another session lists the same PR first", () => {
+		const bot = session("bot", [], { kind: "orchestrator" });
+		const worker = session("worker", [other]);
+		const open = renderOpen(bot, [session("elsewhere", [other])], [], [], [worker]);
+		expect(open?.(other)).toBe(true);
+		expect(prTabs("bot").sidebar?.url).toBe(other);
+		expect(navigateToSession).not.toHaveBeenCalled();
+	});
+
+	it("opens only a Cloud chat's own PR", () => {
 		const current = session("s1", [own], { cloud: { orgId: "org" } as WorkspaceSession["cloud"] });
-		expect(renderOpen(current, [current])).toBeUndefined();
+		const summaryOnly = "https://github.com/org/repo/pull/9";
+		const sibling = session("s2", [other], { cloud: current.cloud });
+		const open = renderOpen(current, [current, sibling, session("local", [other])], [summaryOnly]);
+		expect(open?.(own)).toBe(true);
+		expect(prTabs("s1")).toMatchObject({ sidebar: { url: own } });
+		expect(open?.(summaryOnly)).toBe(true);
+		expect(prTabs("s1").sidebar?.url).toBe(summaryOnly);
+		expect(open?.(other)).toBe(false);
+		expect(navigateToSession).not.toHaveBeenCalled();
 	});
 });

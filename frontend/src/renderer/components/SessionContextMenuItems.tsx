@@ -1,7 +1,8 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Archive, ArrowRightLeft, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
+import { Archive, ArrowRightLeft, Cloud, Code2, Columns2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pencil, Pin, PinOff, Play, Rows2 } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { useCanMoveSessionHere } from "../hooks/useCanMoveSessionHere";
@@ -10,14 +11,17 @@ import { conversationQueryKey } from "../hooks/useConversation";
 import { editorHandoffErrorMessage, useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
-import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { useCloudCp } from "../hooks/useCloudCp";
 import { aoBridge } from "../lib/bridge";
+import { withMoveStateText } from "../lib/cloud-move-state";
 import { moveKey, useMoveStore } from "../lib/move-runner";
 import { canMoveToCloud } from "../lib/cloud-suggestions/hooks";
 import { useLeaveShareSupported } from "../lib/leave-share";
+import { sessionPaneTargetFor } from "../lib/session-pane-target";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
-import { isOrchestratorSession, primaryPR, sessionIsActive, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, primaryPR, sessionAgentExited, sessionIsActive, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
 import { MenuEntries, type MenuEntry } from "./menu-model";
 import { OpenTargetIcon } from "./OpenTargetIcon";
 import { useForkSessionFromMenu, useSessionForkOptions, useSessionForkSupported } from "./SessionForkControls";
@@ -38,12 +42,15 @@ export function useCopyToClipboard() {
 }
 
 export type SessionMenuOptions = {
+	workerLabels?: boolean;
 	/** Absent where the session cannot be archived from here. */
 	onArchive?: () => void;
 	/** Absent where the title is not editable here; the row shows disabled. */
 	onRename?: () => void;
 	/** Key hint for the rename row, where a focused trigger takes one. */
 	renameShortcut?: string;
+	/** Surface-specific rows placed just above Archive (the sidebar's folder rows). */
+	beforeArchive?: MenuEntry[];
 };
 
 /**
@@ -52,8 +59,10 @@ export type SessionMenuOptions = {
  * Radix mounts only while open, so the lookups run on demand rather than once
  * per sidebar row. An absent session yields no entries.
  */
-export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut }: SessionMenuOptions = {}): MenuEntry[] {
+export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut, workerLabels: override, beforeArchive }: SessionMenuOptions = {}): MenuEntry[] {
 	const { t } = useTranslation();
+	const contextLabels = useWorkerLabels(session);
+	const workerLabels = override ?? contextLabels;
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const copyToClipboard = useCopyToClipboard();
@@ -65,9 +74,10 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const { targets: moveTargets } = useMoveTargets(canMoveToHost ? session : undefined, { cachedOnly: true });
 	const move = useMoveSession(canMoveToHost ? session : undefined);
 	const movePhase = useMoveStore((state) => (session ? state.moves[moveKey(session.hostId, session.id)]?.phase : undefined));
-	// A local worker whose agent exited and that is not switching interfaces;
-	// orchestrators and remote sessions resume elsewhere, so they skip the check.
-	const canResume = useCanResumeAgent(!session || session.hostId || isOrchestratorSession(session) ? undefined : session);
+	const canResumeDaemon = useCanResumeAgent(!session || isOrchestratorSession(session) ? undefined : session, session?.hostId);
+	const canResumeCloud = Boolean(session?.cloud && !isOrchestratorSession(session) && sessionAgentExited(session));
+	const canResume = canResumeDaemon || canResumeCloud;
+	const { client: cloudClient } = useCloudCp(canResumeCloud);
 	// Remote and Cloud sessions have no local workspace for Electron to hand off.
 	const hasLocalWorkspace = Boolean(session && !session.hostId && !session.cloud);
 	const workspaceEntries = useSessionWorkspaceEntries(hasLocalWorkspace ? session : undefined);
@@ -93,13 +103,21 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// the sharer's to name and lists outside this sidebar's pins.
 	const canRenameAndPin = !session.cloud?.shared;
 	const resume = () => {
-		void resumeAgentOnOpen(session.id)
+		const cloud = session.cloud;
+		const request = cloud
+			? cloudClient.restartSessionAgent(cloud.orgId, session.id).then((restarted) => {
+				if (!restarted.requested) throw new Error(t("inspector.resumeAgentAlreadyRunning"));
+			}, (error: unknown) => {
+				throw withMoveStateText(error);
+			})
+			: resumeAgentOnOpen(session.id, session.hostId);
+		void request
 			.catch((error: unknown) => {
 				showGlobalToast(t("inspector.resumeAgent"), error instanceof Error ? error.message : undefined, "error");
 			})
 			.finally(() => {
-				void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) });
-				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id) });
+				void queryClient.invalidateQueries({ queryKey: cloud ? cloudSessionsQueryKey : workspaceQueryKeyForHost(session.hostId) });
+				if (!cloud) void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, session.hostId) });
 			});
 	};
 	const openPullRequest = (url: string, title: string) => {
@@ -109,6 +127,18 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	};
 
 	const entries: MenuEntry[] = [...workspaceEntries, { kind: "separator", id: "session-workspace-sep" }];
+	// While split panes are on, another session's menu shows it beside the
+	// session on screen, to watch and answer both at once. One already shown
+	// as a pane has nothing to split.
+	const splitTarget = session.hostId || session.cloud ? null : sessionPaneTargetFor(session.id);
+	const paneTarget = splitTarget?.showing(session.id) ? null : splitTarget;
+	if (paneTarget) {
+		entries.push(
+			{ kind: "item", id: "session-split-right", icon: <Columns2 aria-hidden="true" />, label: t("tabMenu.splitRight"), onSelect: () => paneTarget.open(session.id, "right"), accelerator: "s" },
+			{ kind: "item", id: "session-split-down", icon: <Rows2 aria-hidden="true" />, label: t("tabMenu.splitDown"), onSelect: () => paneTarget.open(session.id, "bottom"), accelerator: "d" },
+			{ kind: "separator", id: "session-split-sep" },
+		);
+	}
 	if (canRenameAndPin) {
 		entries.push(
 			{
@@ -126,7 +156,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				kind: "item",
 				id: "session-pin",
 				icon: session.isPinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />,
-				label: session.isPinned ? t("shell.unpinSession") : t("shell.pinSession"),
+				label: session.isPinned ? t(workerLabels ? "worker.unpin" : "shell.unpinSession") : t(workerLabels ? "worker.pin" : "shell.pinSession"),
 				onSelect: () => (session.isPinned ? unpinSession(session) : pinSession(session)),
 				accelerator: "p",
 			},
@@ -145,7 +175,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			kind: "item",
 			id: "session-fork",
 			icon: <GitFork aria-hidden="true" />,
-			label: t("sessionFork.forkSession"),
+			label: t(workerLabels ? "sessionFork.fork" : "sessionFork.forkSession"),
 			disabled: Boolean(refused),
 			title: refused?.refusal?.message,
 			onSelect: () => forkSession(session),
@@ -216,18 +246,17 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	}
 	const webLink = session?.url;
 	if (webLink) {
-		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t("command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
+		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t(workerLabels ? "link.copy" : "command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
 	}
+	if (beforeArchive) entries.push(...beforeArchive);
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },
-			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t("shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
+			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t(workerLabels ? "worker.archive" : "shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
 		);
 	}
-	// A session another organization shared with this person on its own can be
-	// left; one reached through its whole project's share is left with the
-	// project. Like removing a project, leaving takes no menu letter.
-	const leaveOrg = session.cloud?.shared && session.cloud.sharedOnItsOwn ? session.cloud.orgId : undefined;
+	// Like removing a project, leaving takes no menu letter.
+	const leaveOrg = session.cloud?.shared ? session.cloud.orgId : undefined;
 	if (leaveOrg && leaveSupported) {
 		entries.push(
 			{ kind: "separator", id: "session-leave-sep" },
@@ -235,7 +264,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				kind: "item",
 				id: "session-leave",
 				icon: <LogOut aria-hidden="true" />,
-				label: t("share.leaveSession"),
+				label: t(workerLabels ? "share.leaveConfirm" : "share.leaveSession"),
 				destructive: true,
 				onSelect: () => useUiStore.getState().openLeaveShare({
 					kind: "session",

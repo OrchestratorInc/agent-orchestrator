@@ -334,6 +334,10 @@ func (b *layerBook) RecordWorkerPRMergedVia(ctx context.Context, prURL, mergedVi
 	return nil
 }
 
+func (b *layerBook) RecordSessionEngaged(context.Context, domain.SessionID, time.Time) error {
+	return nil
+}
+
 func (b *layerBook) MarkPRMerged(ctx context.Context, prURL, _ string, _ time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -342,6 +346,10 @@ func (b *layerBook) MarkPRMerged(ctx context.Context, prURL, _ string, _ time.Ti
 	b.steps = append(b.steps, "merged "+prURL)
 	b.mu.Unlock()
 	return nil
+}
+
+func (*layerBook) HoldMergeArchive(domain.SessionID) func() {
+	return func() {}
 }
 
 func (b *layerBook) ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error {

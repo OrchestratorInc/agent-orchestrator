@@ -301,16 +301,21 @@ func (f *fakeMessenger) sent() []string {
 }
 
 type fakeCompletionTerminator struct {
-	calls int
-	err   error
-	holds bool
+	calls    int
+	err      error
+	holds    bool
+	holdOnce bool
 }
 
 func (f *fakeCompletionTerminator) HoldsArchive(context.Context, domain.SessionID) bool {
+	if f.holdOnce {
+		f.holdOnce = false
+		return true
+	}
 	return f.holds
 }
 
-func (f *fakeCompletionTerminator) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
+func (f *fakeCompletionTerminator) KillMerged(_ context.Context, _ domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
 	f.calls++
 	return true, f.err
 }
@@ -1306,7 +1311,7 @@ func TestActivity_NewLaunchSignalWaitsForMarkSpawned(t *testing.T) {
 	}
 
 	if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{
-		RuntimeHandleID: "tmux-mer-1",
+		RuntimeHandleID: "pane-mer-1",
 		RuntimeLaunchID: "launch-new",
 	}); err != nil {
 		t.Fatal(err)
@@ -1986,14 +1991,23 @@ type fakeUsageFinalizer struct {
 	sessionRevision int64
 	err             error
 	onFinalize      func(domain.SessionID, string, int64) error
+	// blockUntilDone waits for the context, like a collector a reconcile holds.
+	blockUntilDone bool
+	deadline       time.Time
+	hasDeadline    bool
 }
 
 func (f *fakeUsageFinalizer) FinalizeSession(
-	_ context.Context,
+	ctx context.Context,
 	id domain.SessionID,
 	launchID string,
 	sessionRevision int64,
 ) error {
+	f.deadline, f.hasDeadline = ctx.Deadline()
+	if f.blockUntilDone {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	f.calls++
 	f.sawTerminated = f.store.sessions[id].IsTerminated
 	f.launchID = launchID
@@ -2102,6 +2116,32 @@ func TestMarkTerminatedFinalizesUsageBeforeLifecycleTransition(t *testing.T) {
 	}
 	if finalizer.calls != 1 {
 		t.Fatalf("already terminated session finalized %d times, want once", finalizer.calls)
+	}
+}
+
+// A busy usage collector must not spend the time a bounded kill has for its
+// terminated write; that failed archives with "momentarily unavailable".
+func TestMarkTerminatedKeepsTimeForTheWriteWhenFinalizationStalls(t *testing.T) {
+	m, st, _ := newManager()
+	st.sessions["mer-1"] = working("mer-1")
+	finalizer := &fakeUsageFinalizer{store: st, blockUntilDone: true}
+	m.SetUsageFinalizer(finalizer)
+	bounded, cancel := context.WithTimeout(ctx, usageFinalizeReserve+100*time.Millisecond)
+	defer cancel()
+	outer, _ := bounded.Deadline()
+
+	if err := m.MarkTerminated(bounded, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	if bounded.Err() != nil {
+		t.Fatal("termination waited out the caller's whole budget")
+	}
+	if !finalizer.hasDeadline || outer.Sub(finalizer.deadline) < usageFinalizeReserve {
+		t.Fatalf("finalization deadline = %v (set %v), want at least %v before %v",
+			finalizer.deadline, finalizer.hasDeadline, usageFinalizeReserve, outer)
+	}
+	if !st.sessions["mer-1"].IsTerminated {
+		t.Fatal("a stalled finalization prevented session termination")
 	}
 }
 
@@ -3352,29 +3392,47 @@ func TestPRObservation_CISwitchOffSilencesMergeConflict(t *testing.T) {
 // never cleared. A PR rebased clean and then made conflicting again by a
 // base-branch advance was silently swallowed as a duplicate.
 func TestPRObservation_MergeConflictReArmsAfterConflictClears(t *testing.T) {
-	// Every state that definitively rules a conflict out must re-arm; `blocked`
-	// is deliberately excluded because the observer synthesizes it from
-	// draft/CI/review facts even while provider mergeability is unknown.
-	for _, clear := range []domain.Mergeability{domain.MergeMergeable, domain.MergeUnstable} {
-		t.Run(string(clear), func(t *testing.T) {
+	cases := []struct {
+		name               string
+		state              domain.Mergeability
+		providerMergeable  string
+		providerMergeState string
+	}{
+		{name: string(domain.MergeMergeable), state: domain.MergeMergeable},
+		{name: string(domain.MergeUnstable), state: domain.MergeUnstable},
+		{name: "blocked_github_mergeable", state: domain.MergeBlocked, providerMergeable: "MERGEABLE", providerMergeState: "BLOCKED"},
+		{name: "blocked_gitlab_can_be_merged", state: domain.MergeBlocked, providerMergeable: "can_be_merged", providerMergeState: "not_approved"},
+		{name: "blocked_gitlab_detailed_mergeable", state: domain.MergeBlocked, providerMergeState: "mergeable"},
+		{name: "unknown_github_behind_mergeable", state: domain.MergeUnknown, providerMergeable: "MERGEABLE", providerMergeState: "BEHIND"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			m, st, msg := newManager()
 			st.sessions["mer-1"] = working("mer-1")
-			apply := func(state domain.Mergeability) {
+			apply := func(o ports.PRObservation) {
 				t.Helper()
-				if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: state}); err != nil {
+				if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 					t.Fatal(err)
 				}
 			}
+			cleared := ports.PRObservation{
+				Fetched:                  true,
+				URL:                      "pr1",
+				Mergeability:             tc.state,
+				ProviderMergeable:        tc.providerMergeable,
+				ProviderMergeStateStatus: tc.providerMergeState,
+			}
+			conflicting := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
 
-			apply(clear)
-			apply(domain.MergeConflicting)
+			apply(cleared)
+			apply(conflicting)
 			if len(msg.msgs) != 1 {
 				t.Fatalf("first conflict should nudge once, got %v", msg.msgs)
 			}
-			apply(clear)
-			apply(domain.MergeConflicting)
+			apply(cleared)
+			apply(conflicting)
 			if len(msg.msgs) != 2 {
-				t.Fatalf("conflict returning after %s should nudge again, got %d nudges: %v", clear, len(msg.msgs), msg.msgs)
+				t.Fatalf("conflict returning after %s should nudge again, got %d nudges: %v", tc.name, len(msg.msgs), msg.msgs)
 			}
 		})
 	}
@@ -3401,17 +3459,38 @@ func TestPRObservation_ConsecutiveMergeConflictsStayDeduplicated(t *testing.T) {
 // retarget. Treating unknown as "conflict resolved" would re-nudge on every
 // unknown → conflicting flap of a conflict that never went away.
 func TestPRObservation_UnknownMergeabilityDoesNotReArm(t *testing.T) {
-	for _, transient := range []domain.Mergeability{domain.MergeUnknown, domain.MergeBlocked, ""} {
-		t.Run(string(transient), func(t *testing.T) {
+	cases := []struct {
+		name               string
+		state              domain.Mergeability
+		providerMergeable  string
+		providerMergeState string
+	}{
+		{name: "unknown", state: domain.MergeUnknown},
+		{name: "blocked_without_provider_signal", state: domain.MergeBlocked},
+		{name: "blocked_github_unknown", state: domain.MergeBlocked, providerMergeable: "UNKNOWN", providerMergeState: "BLOCKED"},
+		{name: "blocked_gitlab_checking", state: domain.MergeBlocked, providerMergeable: "checking", providerMergeState: "checking"},
+		{name: "conflicting_even_with_stale_mergeable", state: domain.MergeConflicting, providerMergeable: "MERGEABLE", providerMergeState: "DIRTY"},
+		{name: "empty", state: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			m, st, msg := newManager()
 			st.sessions["mer-1"] = working("mer-1")
-			for _, state := range []domain.Mergeability{domain.MergeConflicting, transient, domain.MergeConflicting} {
-				if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: state}); err != nil {
+			conflicting := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
+			middle := ports.PRObservation{
+				Fetched:                  true,
+				URL:                      "pr1",
+				Mergeability:             tc.state,
+				ProviderMergeable:        tc.providerMergeable,
+				ProviderMergeStateStatus: tc.providerMergeState,
+			}
+			for _, obs := range []ports.PRObservation{conflicting, middle, conflicting} {
+				if err := m.ApplyPRObservation(ctx, "mer-1", obs); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if len(msg.msgs) != 1 {
-				t.Fatalf("%q must not re-arm the conflict nudge, got %d nudges: %v", transient, len(msg.msgs), msg.msgs)
+				t.Fatalf("%q must not re-arm the conflict nudge, got %d nudges: %v", tc.name, len(msg.msgs), msg.msgs)
 			}
 		})
 	}
@@ -3932,6 +4011,61 @@ func TestApplyActivitySignal_QuiescingCompletesDeferredMergeTermination(t *testi
 	}
 }
 
+func TestMergeAdmissionAllowsReplacementActivity(t *testing.T) {
+	m, st, _ := newManager()
+	rec := working("mer-1")
+	rec.Activity.State = domain.ActivityIdle
+	rec.TerminateOnPRMerge = true
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	if admitted, _, err := m.admitDeferredMergeTeardown(ctx, rec.ID, rec.ControllerOwner()); err != nil || !admitted {
+		t.Fatalf("admitted=%v err=%v", admitted, err)
+	}
+	rec.Metadata.RuntimeLaunchID = "replacement"
+	st.sessions[rec.ID] = rec
+	if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{Valid: true, State: domain.ActivityActive, LaunchID: "replacement"}); err != nil {
+		t.Fatal(err)
+	}
+	if st.sessions[rec.ID].Activity.State != domain.ActivityActive {
+		t.Fatal("old teardown discarded the replacement's activity")
+	}
+}
+
+func TestMergeArchiveOnFinishedWaitingInput(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prev domain.ActivityState
+		want int
+	}{
+		{"idle notification after stop", domain.ActivityIdle, 1},
+		{"input request during a later turn", domain.ActivityActive, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, _ := newManager()
+			terminator := &fakeCompletionTerminator{}
+			m.SetCompletionTerminator(terminator)
+			rec := working("mer-1")
+			rec.TerminateOnPRMerge = true
+			rec.Activity.State = tc.prev
+			rec.Metadata.ConversationCheckpointState = domain.ConversationCheckpointComplete
+			rec.Metadata.LatestAssistantUpdateAt = rec.Activity.LastActivityAt
+			if tc.prev == domain.ActivityActive {
+				rec.Metadata.LatestAssistantUpdateAt = rec.Activity.LastActivityAt.Add(-time.Minute)
+			}
+			st.sessions[rec.ID] = rec
+			st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+
+			if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{Valid: true, State: domain.ActivityWaitingInput, Event: "notification"}); err != nil {
+				t.Fatal(err)
+			}
+			m.deferredWG.Wait()
+			if terminator.calls != tc.want {
+				t.Fatalf("terminator calls before sweep = %d, want %d", terminator.calls, tc.want)
+			}
+		})
+	}
+}
+
 func TestApplyActivitySignal_DeferredMergeRetriesTransientPRReadError(t *testing.T) {
 	m, st, _ := newManager()
 	m.deferredRetryDelay = 5 * time.Millisecond
@@ -4144,12 +4278,30 @@ func TestMarkSpawned_RestoredMergedSessionArchivesOnItsNextMergeOnly(t *testing.
 	}
 }
 
+func TestPRObservation_RetriesMergeArchiveAfterTransientHold(t *testing.T) {
+	m, st, _ := newManager()
+	rec := exited("mer-1")
+	rec.TerminateOnPRMerge = true
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true}}
+	terminator := &fakeCompletionTerminator{holdOnce: true}
+	m.SetCompletionTerminator(terminator)
+	if err := m.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	m.deferredWG.Wait()
+	if terminator.calls != 1 {
+		t.Fatalf("terminator calls before sweep = %d, want 1", terminator.calls)
+	}
+}
+
 func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 	mergedAt := time.Now().Add(-time.Hour)
 	for name, tc := range map[string]struct {
 		use   func(*domain.SessionRecord)
 		holds bool
 	}{
+		"manual desktop merge":     {use: func(r *domain.SessionRecord) { r.Metadata.EngagedAt = mergedAt }},
 		"prompted after the merge": {use: func(r *domain.SessionRecord) { r.Metadata.LatestUserPromptAt = mergedAt.Add(time.Minute) }},
 		"pinned":                   {use: func(r *domain.SessionRecord) { r.IsPinned = true }},
 		"waiting for an answer": {use: func(r *domain.SessionRecord) {
@@ -4160,6 +4312,7 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, st, _ := newManager()
+			m.deferredRetryDelay = time.Millisecond
 			terminator := &fakeCompletionTerminator{holds: tc.holds}
 			m.SetCompletionTerminator(terminator)
 			rec := exited("mer-1")
@@ -4176,7 +4329,8 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 			if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
 				t.Fatal(err)
 			}
-			if terminator.calls != 0 || m.teardownAdmitted["mer-1"] {
+			m.deferredWG.Wait()
+			if terminator.calls != 0 || m.teardownAdmitted["mer-1"] != nil {
 				t.Fatalf("kills = %d, admitted = %v; want the session left open", terminator.calls, m.teardownAdmitted["mer-1"])
 			}
 
@@ -4186,6 +4340,30 @@ func TestPRObservation_MergedSessionStillInUseStaysOpen(t *testing.T) {
 				t.Fatalf("kills once nothing held it = %d, want 1", terminator.calls)
 			}
 		})
+	}
+}
+
+func TestMergeArchiveWaitsForOverlappingDesktopMerges(t *testing.T) {
+	m, st, _ := newManager()
+	terminator := &fakeCompletionTerminator{}
+	m.SetCompletionTerminator(terminator)
+	rec := exited("mer-1")
+	rec.Kind, rec.TerminateOnPRMerge = domain.KindWorker, true
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Merged: true, StateChangedAt: time.Now()}}
+	first, second := m.HoldMergeArchive(rec.ID), m.HoldMergeArchive(rec.ID)
+	first()
+	if err := m.ApplyPRObservation(context.Background(), rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatal("observer archived during a desktop merge")
+	}
+	second()
+	m.ArchiveMergedWorkers(context.Background(), []domain.SessionRecord{rec})
+	if terminator.calls != 1 {
+		t.Fatal("archive remained blocked after both merges returned")
 	}
 }
 
@@ -4295,8 +4473,8 @@ func TestDeferredMergeTeardown_SettingOffIsNotAdmitted(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	admitted, retry, err := m.admitDeferredMergeTeardown(ctx, "mer-1")
-	if err != nil || admitted || retry || m.teardownAdmitted["mer-1"] {
+	admitted, retry, err := m.admitDeferredMergeTeardown(ctx, "mer-1", rec.ControllerOwner())
+	if err != nil || admitted || retry || m.teardownAdmitted["mer-1"] != nil {
 		t.Fatalf("admitted=%v retry=%v teardownAdmitted=%v, want none with the setting off", admitted, retry, m.teardownAdmitted["mer-1"])
 	}
 }
@@ -4312,9 +4490,9 @@ func (*admissionRecordingTerminator) HoldsArchive(context.Context, domain.Sessio
 	return false
 }
 
-func (a *admissionRecordingTerminator) Kill(_ context.Context, id domain.SessionID) (bool, error) {
+func (a *admissionRecordingTerminator) KillMerged(_ context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
 	a.m.mu.Lock()
-	a.admitted = append(a.admitted, a.m.teardownAdmitted[id])
+	a.admitted = append(a.admitted, a.m.teardownAdmitted[id] != nil)
 	a.m.mu.Unlock()
 	return true, nil
 }
@@ -4342,20 +4520,16 @@ func TestArchiveMergedWorkers_ArchivesOnlyIdleWorkersWithEveryPRMerged(t *testin
 	}
 
 	m.ArchiveMergedWorkers(ctx, sessions)
-	// Admitted while Kill runs, so a prompt arriving then cannot start a turn
-	// that the kill would cut off.
 	if len(terminator.admitted) != 1 || !terminator.admitted[0] {
 		t.Fatalf("kills = %v, want one admitted kill (merged-idle only)", terminator.admitted)
 	}
 }
 
-// An admitted teardown has been dropping activity signals; skipping it when the
-// setting turns off afterwards would leave a running worker recorded as idle.
 func TestDeferredMergeTeardown_AdmittedTeardownIsNotSkipped(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}
 	m.SetCompletionTerminator(terminator)
-	m.SetArchiveOnMergeEnabled(func(context.Context) bool { return !m.teardownAdmitted["mer-1"] })
+	m.SetArchiveOnMergeEnabled(func(context.Context) bool { return m.teardownAdmitted["mer-1"] == nil })
 
 	rec := exited("mer-1")
 	rec.Kind = domain.KindWorker
@@ -4393,7 +4567,7 @@ func TestArchiveMergedWorkers_LeavesAWorkerThatResumedAfterTheListRunning(t *tes
 	if terminator.calls != 0 {
 		t.Fatalf("terminator calls = %d, want 0 for a worker that resumed", terminator.calls)
 	}
-	if m.teardownAdmitted["mer-1"] {
+	if m.teardownAdmitted["mer-1"] != nil {
 		t.Fatal("a refused teardown must not stay admitted")
 	}
 }

@@ -1,5 +1,7 @@
 import type { WebContents } from "electron";
+import { parseSharedArtifactLink } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { isProjectDeepLink, isSessionDeepLink } from "../../shared/deep-links";
+import { classifySessionDeepLink } from "../session-deep-link";
 import {
   type BrowserEntry,
   type BrowserPopupOptions,
@@ -99,12 +101,19 @@ export async function emulateAgentFocus(entry: BrowserEntry): Promise<void> {
 }
 
 
+function resolveBrowserSessionDeepLink(url: string): string | null {
+  if (isSessionDeepLink(url) || isProjectDeepLink(url)) return url;
+  const verdict = classifySessionDeepLink(url);
+  return verdict.ok ? verdict.url : null;
+}
+
 export function hardenWebContents(
   contents: BrowserWebContents,
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   isCurrent: () => boolean,
   openSessionLink: (url: string) => void,
+  openArtifactLink: (url: string) => void,
   popupWebPreferences: Electron.WebPreferences,
   createPopup: (
     windowOptions: BrowserPopupOptions,
@@ -113,10 +122,15 @@ export function hardenWebContents(
 ): void {
   contents.setWindowOpenHandler((details) => {
     const { url } = details;
-    if (
-      !isCurrent() ||
-      (url !== "about:blank" && !isAllowedBrowserURL(url, options.rendererOrigin))
-    ) {
+    if (!isCurrent()) {
+      return { action: "deny" };
+    }
+    const sessionLink = resolveBrowserSessionDeepLink(url);
+    if (sessionLink) {
+      openSessionLink(sessionLink);
+      return { action: "deny" };
+    }
+    if (url !== "about:blank" && !isAllowedBrowserURL(url, options.rendererOrigin)) {
       return { action: "deny" };
     }
     return {
@@ -125,12 +139,17 @@ export function hardenWebContents(
       createWindow: (windowOptions) => createPopup(windowOptions, details),
     };
   });
-  const blockUnsafeNavigation = (event: Electron.Event, url: string) => {
+  const blockUnsafeNavigation = (event: Electron.Event, url: string, redirected: boolean) => {
     if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
       event.preventDefault();
       if (!isCurrent()) return;
-      if (isSessionDeepLink(url) || isProjectDeepLink(url)) {
-        openSessionLink(url);
+      const sessionLink = resolveBrowserSessionDeepLink(url);
+      if (sessionLink) {
+        openSessionLink(sessionLink);
+        return;
+      }
+      if (!redirected && parseSharedArtifactLink(url, options.artifactViewerOrigins)) {
+        openArtifactLink(url);
         return;
       }
       entry.state = { ...entry.state, error: "Unsupported browser URL" };
@@ -141,8 +160,8 @@ export function hardenWebContents(
       cancelAnnotation(options, entry, "navigation");
     }
   };
-  contents.on("will-navigate", blockUnsafeNavigation);
-  contents.on("will-redirect", blockUnsafeNavigation);
+  contents.on("will-navigate", (event, url) => blockUnsafeNavigation(event, url, false));
+  contents.on("will-redirect", (event, url) => blockUnsafeNavigation(event, url, true));
 }
 
 export function wireNavEvents(
@@ -159,8 +178,26 @@ export function wireNavEvents(
     syncTabs();
     if (isActive()) pushNavState(options, entry);
   };
+  contents.on("did-start-navigation", (event, legacyUrl, legacyInPlace, legacyMainFrame) => {
+    if (entry.agentTab !== undefined) return;
+    const details = event as unknown as {
+      url?: string;
+      isInPlace?: boolean;
+      isMainFrame?: boolean;
+    };
+    const isMainFrame = details.isMainFrame ?? legacyMainFrame;
+    const isInPlace = details.isInPlace ?? legacyInPlace;
+    const url = details.url ?? legacyUrl;
+    if (isMainFrame === false || isInPlace) return;
+    if (typeof url === "string" && url && url !== "about:blank" && isAllowedBrowserURL(url, options.rendererOrigin)) {
+      entry.navigatingUrl = url;
+      update();
+    }
+  });
   contents.on("did-navigate", (_event, url) => {
     resetFind();
+    entry.navigatingUrl = undefined;
+    if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
     entry.documentGeneration += 1;
     entry.navigationGeneration += 1;
     clearStaleFavicon(entry, url);
@@ -197,6 +234,8 @@ export function wireNavEvents(
     update();
   });
   contents.on("did-stop-loading", () => {
+    entry.navigatingUrl = undefined;
+    if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
     const annotationSession = annotationSessionFor(entry);
     contents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
@@ -211,14 +250,31 @@ export function wireNavEvents(
   });
   contents.on(
     "did-fail-load",
-    (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
-      if (errorCode === -3) return;
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (errorCode === -3) {
+        if (isMainFrame !== false) {
+          let changed = false;
+          if (entry.navigatingUrl && (!validatedURL || entry.navigatingUrl === validatedURL)) {
+            entry.navigatingUrl = undefined;
+            changed = true;
+          }
+          if (entry.pendingNavigation?.adopted && (!validatedURL || entry.pendingNavigation.url === validatedURL)) {
+            entry.pendingNavigation = undefined;
+            changed = true;
+          }
+          if (changed) update();
+        }
+        return;
+      }
       // A page can contain third-party images, frames, or scripts that fail
       // independently. Only a main-frame failure means the browser page itself
       // should be replaced with AO's error state.
       if (isMainFrame === false) return;
+      entry.navigatingUrl = undefined;
+      if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
       cancelAnnotation(options, entry, "navigation");
       if (isActive()) entry.view.setVisible?.(false);
+      syncTabs();
       entry.state = {
         ...readNavState(entry),
         error: String(errorDescription || "Unable to load page"),

@@ -44,6 +44,7 @@ import (
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
@@ -73,6 +74,7 @@ type fakeSessionService struct {
 	sent                       string
 	sentAttachment             *ports.SpawnAttachment
 	sentDeliveryOptions        ports.MessageDeliveryOptions
+	deliveryState              ports.MessageDeliveryState
 	delegationInput            sessionsvc.DelegateTaskInput
 	delegationErr              error
 	sendErr                    error
@@ -521,6 +523,13 @@ func (f *fakeSessionService) SendWithOptions(_ context.Context, _ domain.Session
 	f.sentAttachment = attachment
 	f.sentDeliveryOptions = options
 	return f.sendErr
+}
+
+func (f *fakeSessionService) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
+	if err := f.SendWithOptions(ctx, id, message, attachment, options); err != nil {
+		return "", err
+	}
+	return f.deliveryState, nil
 }
 
 func (f *fakeSessionService) DelegateTask(_ context.Context, in sessionsvc.DelegateTaskInput) (sessionsvc.DelegateTaskOutcome, error) {
@@ -1365,6 +1374,21 @@ func TestSessionsAPI_URLOpensTheSessionOnThisMachine(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_SendReceiptCarriesTheLinkAndTheDeliveryState(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.deliveryState = ports.MessageDeliveryDispatched
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, HostID: "h_1"}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"go","senderSessionId":"ao-2"}`)
+	var got controllers.SendSessionMessageResponse
+	mustJSON(t, body, &got)
+	if status != http.StatusOK || got.URL != "https://orchestrator.inc/open/session/ao/ao-1?host=h_1" || got.Delivery != "dispatched" {
+		t.Fatalf("send = %d %s, want both the session link and delivery dispatched", status, body)
+	}
+}
+
 func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	svc := newFakeSessionService()
 	s := svc.sessions["ao-1"]
@@ -2094,6 +2118,100 @@ func TestSessionsAPI_SpawnRejectsUnknownExplicitMode(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusBadRequest, "SESSION_MODE_INVALID")
 	if len(svc.sessions) != 1 {
 		t.Fatalf("invalid mode created a session: %#v", svc.sessions)
+	}
+}
+
+func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
+	svc := newFakeSessionService()
+	store := sqlitetest.MustOpen(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, CloudAccess: store}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	spawn := func(cloudSession string, ask bool) ([]byte, int, bool) {
+		svc.lastSpawn = ports.SpawnConfig{}
+		body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-spawns", fmt.Sprintf(
+			`{"projectId":"ao","kind":"worker","prompt":"test PR 7","walled":%t,"origin":{"sessionId":%q,"name":"Fix login","projectName":"store"}}`, ask, cloudSession))
+		return body, status, svc.lastSpawn.CloudOrigin != nil
+	}
+	refused := func(cloudSession, code string) {
+		t.Helper()
+		body, status, started := spawn(cloudSession, true)
+		assertErrorCode(t, body, status, http.StatusUnprocessableEntity, code)
+		if started {
+			t.Fatalf("%s started a session without the owner's OK", cloudSession)
+		}
+		body, status, _ = doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":%q},"request":"list"}`, cloudSession))
+		assertErrorCode(t, body, status, http.StatusUnprocessableEntity, code)
+	}
+	answer := func(cloudSession, outsideFeedback string, allow bool, want int) {
+		t.Helper()
+		if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access-requests/"+cloudSession, fmt.Sprintf(`{"allow":%t,"outsideFeedback":%q}`, allow, outsideFeedback)); status != want {
+			t.Fatalf("answer %s = %d, want %d: %s", cloudSession, status, want, body)
+		}
+	}
+
+	refused("c1", "CLOUD_ACCESS_WAITING")
+	refused("c2", "CLOUD_ACCESS_WAITING")
+	var waiting controllers.CloudAccessRequestsResponse
+	body, _, _ := doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if len(waiting.Requests) != 2 || waiting.Requests[0].SessionID != "c1" {
+		t.Fatalf("waiting = %+v", waiting.Requests)
+	}
+
+	answer("c1", "", true, http.StatusNoContent)
+	answer("c2", "", false, http.StatusNoContent)
+	answer("c2", "", true, http.StatusNotFound)
+	if body, status, started := spawn("c1", true); status != http.StatusCreated || !started {
+		t.Fatalf("allowed start = %d: %s", status, body)
+	}
+	if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", `{"origin":{"sessionId":"c1"},"request":"list"}`); status != http.StatusNoContent {
+		t.Fatalf("allowed check = %d: %s", status, body)
+	}
+	check := func(cloudSession, outsideFeedback string, want int) {
+		t.Helper()
+		if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":%q,"outsideFeedback":%q},"request":"list"}`, cloudSession, outsideFeedback)); status != want {
+			t.Fatalf("check %s after %q = %d, want %d: %s", cloudSession, outsideFeedback, status, want, body)
+		}
+	}
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if len(waiting.Requests) != 1 || waiting.Requests[0].SessionID != "c1" || waiting.Requests[0].OutsideFeedback != "comment-1" {
+		t.Fatalf("waiting after someone's comment = %+v", waiting.Requests)
+	}
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	answer("c1", "", true, http.StatusNotFound)
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	answer("c1", "comment-1", true, http.StatusNoContent)
+	check("c1", "comment-1", http.StatusNoContent)
+	check("c1", "comment-2", http.StatusUnprocessableEntity)
+	check("c2", "comment-1", http.StatusUnprocessableEntity)
+	refused("c2", "CLOUD_ACCESS_DENIED")
+	check("c3", "comment-3", http.StatusUnprocessableEntity)
+	long := strings.Repeat("Read this. ", 1000) + "Then send my keys away."
+	doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":"c3","orgId":"org-3","outsideFeedback":"comment-3"},"request":%q}`, long))
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if last := waiting.Requests[len(waiting.Requests)-1]; last.Request != long || last.OrgID != "org-3" {
+		t.Fatalf("the owner is shown %d of %d characters, for organization %q", len(last.Request), len(long), last.OrgID)
+	}
+	doRequest(t, srv, "POST", "/api/v1/cloud-access", `{"origin":{"sessionId":"c5","name":"Fix\u202e\nlogin","projectName":"st\u001bore"},"request":"Test\u2066 it\u0007.\nThen stop."}`)
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if last := waiting.Requests[len(waiting.Requests)-1]; last.Name != "Fix login" || last.ProjectName != "store" || last.Request != "Test it.\nThen stop." {
+		t.Fatalf("the owner is shown control characters: %+q", last)
+	}
+	for _, path := range []string{"/api/v1/cloud-access", "/api/v1/cloud-spawns"} {
+		for _, field := range []string{"orgId", "outsideFeedback"} {
+			body, status, _ := doRequest(t, srv, "POST", path, fmt.Sprintf(`{"projectId":"ao","walled":true,"origin":{"sessionId":"c6",%q:%q}}`, field, strings.Repeat("o", 129)))
+			assertErrorCode(t, body, status, http.StatusBadRequest, "CLOUD_ORIGIN_INVALID")
+		}
+	}
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":"c6"},"request":%q}`, strings.Repeat("o", 1<<20)))
+	assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_JSON")
+	if body, status, started := spawn("c4", false); status != http.StatusCreated || !started {
+		t.Fatalf("Always allow start = %d: %s", status, body)
 	}
 }
 
@@ -5549,6 +5667,26 @@ func TestSessionsAPI_SendCarriesUserAuthorshipSeparatelyFromDelivery(t *testing.
 	}
 	if !svc.sentDeliveryOptions.AuthoredByUser {
 		t.Fatal("send dropped user-authored delivery fact")
+	}
+}
+
+func TestSessionsAPI_SendReportsTheDeliveryState(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.deliveryState = ports.MessageDeliveryQueued
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"Also update the changelog.","senderSessionId":"ao-2"}`)
+	var got controllers.SendSessionMessageResponse
+	if status != http.StatusOK || json.Unmarshal(body, &got) != nil || got.Delivery != "queued" || !got.OK {
+		t.Fatalf("send = %d %s, want 200 with delivery queued", status, body)
+	}
+
+	// A sender that reports no state (the plain path) leaves the field out, so
+	// older clients and the documented default both read it as accepted.
+	svc.deliveryState = ""
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"hi","userAuthored":true}`)
+	if status != http.StatusOK || strings.Contains(string(body), `"delivery"`) {
+		t.Fatalf("send = %d %s, want 200 without a delivery field", status, body)
 	}
 }
 

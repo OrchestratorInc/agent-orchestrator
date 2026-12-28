@@ -97,11 +97,39 @@ export function orderGroupSessions(
 }
 
 /**
+ * A project's sessions in the order its list shows them: pinned sessions outside
+ * folders, then its folders, then the rest. Each part keeps the incoming order.
+ * Folder keys without a listed session (archived, deleted, offline) are skipped.
+ * With `pinnedFolder`, every pinned session goes in `pinned`, filed or not, for the list's Pinned folder.
+ */
+export function arrangeProjectSessions<T extends { key: string; session: WorkspaceSession }, F extends { sessionKeys: readonly string[] }>(
+	entries: readonly T[],
+	folders: readonly F[],
+	pinnedFolder = false,
+): { pinned: T[]; folders: { folder: F; entries: T[] }[]; rest: T[] } {
+	const grouped = folders.map((folder) => ({ folder, entries: [] as T[] }));
+	const folderOf = new Map(grouped.flatMap((group) => group.folder.sessionKeys.map((key) => [key, group] as const)));
+	const pinned: T[] = [];
+	const rest: T[] = [];
+	for (const entry of entries) {
+		const isPinned = isPinnedWorker(entry.session);
+		((pinnedFolder && isPinned ? undefined : folderOf.get(entry.key)?.entries) ?? (isPinned ? pinned : rest)).push(entry);
+	}
+	return { pinned, folders: grouped, rest };
+}
+
+/** The id the sidebar keeps a list's Pinned folder's fold under. It is not a folder the daemon keeps. */
+export function pinnedFolderId(scopeKey: string): string {
+	return `@pinned:${scopeKey}`;
+}
+
+/**
  * `sessionOrders` key the Sessions list publishes under while it is not grouped
  * by project: every listed session's `sessionUiKey`, in the
  * order shown. Keyboard navigation then follows that list instead.
  */
 export const FLAT_SESSION_ORDER_KEY = "@sidebar/flat";
+export const FLAT_ATTENTION_ORDER_KEY = "@sidebar/attention";
 
 export type SidebarNavSession = {
 	sessionId: string;
@@ -111,6 +139,7 @@ export type SidebarNavSession = {
 };
 
 export type SidebarOrderInput = {
+	includeCollapsed?: boolean;
 	workspaces: readonly WorkspaceSummary[];
 	remoteWorkspaces?: readonly WorkspaceSummary[];
 	/** Saved drag order of the project list. */
@@ -143,6 +172,7 @@ function listedSessions(
  * V1 ⌘1–9 jump both walk this list so they always agree with what is on screen.
  */
 export function buildSidebarSessionOrder({
+	includeCollapsed = false,
 	workspaces,
 	remoteWorkspaces = [],
 	projectOrder = [],
@@ -182,7 +212,7 @@ export function buildSidebarSessionOrder({
 	for (const workspace of remoteWorkspaces) {
 		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
 	}
-	const flatOrder = sessionOrders?.[FLAT_SESSION_ORDER_KEY];
+	const flatOrder = (includeCollapsed && sessionOrders?.[FLAT_ATTENTION_ORDER_KEY]) || sessionOrders?.[FLAT_SESSION_ORDER_KEY];
 	if (!flatOrder) return entries;
 	// Flat list: walk the rows in the order shown.
 	const byKey = new Map(entries.map((entry) => [sessionUiKey(entry.sessionId, entry.hostId), entry]));

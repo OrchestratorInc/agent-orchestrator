@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -47,6 +48,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 const (
@@ -62,7 +64,7 @@ const (
 	// (uploadAttachment) and named by its uploadId, which costs a few bytes here;
 	// clients inline only small files. The count cap stays: it bounds how many
 	// files one message names, not how big they are.
-	maxAttachments = 8
+	maxAttachments = messagefiles.MaxFiles
 	// maxInlineAttachmentsBytes is the decoded total one body may inline.
 	maxInlineAttachmentsBytes = 100 << 20
 	// maxSpawnBodyBytes bounds the raw request body before it is decoded, so an
@@ -166,6 +168,12 @@ type sessionMessageOptionsSender interface {
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
 }
 
+// sessionMessageDeliveryStateSender also reports what the daemon knew about
+// the message's delivery when the send returned.
+type sessionMessageDeliveryStateSender interface {
+	SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error)
+}
+
 // ActivityRecorder applies an agent activity-state signal to a session. It is
 // satisfied directly by *lifecycle.Manager: an activity signal is a pure
 // lifecycle reduction (no runtime/workspace teardown), so it bypasses
@@ -252,6 +260,10 @@ type SessionsController struct {
 	// ReadStates holds how far each session has been read; nil leaves sessions
 	// without read state and the read route unimplemented.
 	ReadStates SessionReadStateStore
+	// Notify tells the user a Cloud agent started a session here; nil sends nothing.
+	Notify func(context.Context, ports.NotificationIntent) error
+	// CloudAccess asks the owner before a Cloud session starts a session here.
+	CloudAccess CloudAccessStore
 }
 
 // SessionReadStateStore reads and moves sessions' read positions.
@@ -271,6 +283,7 @@ type SessionLatestMessageReader interface {
 func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions", c.list)
 	r.Post("/sessions", c.spawn)
+	r.Post("/cloud-spawns", c.cloudSpawn)
 	r.Post("/sessions/cleanup", c.cleanup)
 	r.Get("/sessions/{sessionId}", c.get)
 	r.Get("/sessions/{sessionId}/preview", c.preview)
@@ -442,6 +455,35 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	c.startSession(w, r, in, nil)
+}
+
+func (c *SessionsController) cloudSpawn(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/cloud-spawns")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSpawnBodyBytes)
+	var in CloudSpawnRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if in.ProjectID == "" || in.Kind == domain.KindSubagent {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CLOUD_SPAWN_INVALID", "A Cloud start needs a project and can't start a subagent", nil)
+		return
+	}
+	origin, ok := cloudOrigin(w, r, in.Origin)
+	if !ok || in.Walled && !cloudAccessAllowed(w, r, c.CloudAccess, origin, in.Origin, in.Prompt) {
+		return
+	}
+	origin.Walled = in.Walled
+	c.startSession(w, r, SpawnSessionRequest{ProjectID: in.ProjectID, Kind: in.Kind, Harness: in.Harness, Prompt: in.Prompt, Mode: in.Mode,
+		DisplayName: in.DisplayName, DisplayNameExplicit: strings.TrimSpace(in.DisplayName) != "", Model: in.Model, Effort: in.Effort,
+		Branch: in.Branch, ClientRequestID: in.ClientRequestID}, &origin)
+}
+
+func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request, in SpawnSessionRequest, origin *domain.CloudOrigin) {
 	if !validClientRequestID(in.ClientRequestID) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_CLIENT_REQUEST_ID", "clientRequestId must be 1-128 visible characters", nil)
 		return
@@ -487,24 +529,54 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_ISOLATION", "isolation must be \"shared\" or \"worktree\", and is for a subagent only", nil)
 		return
 	}
+	if in.BrowserTemporary && c.AgentBrowser != nil {
+		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "TEMPORARY_BROWSER_UNSUPPORTED", "This computer has one browser that all its sessions share, so a session cannot start in a temporary browser", nil)
+		return
+	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
 	if attachErr != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)
 		return
 	}
+	files, space, ok := receiveMessageFiles(w, r, c.Attachments, in.ClientRequestID, len(attachments) > 0 || in.Kind == domain.KindSubagent)
+	if !ok {
+		return
+	}
+	var retainSpace func() func()
+	if space != nil {
+		retainSpace = space.retain
+		defer space.done()
+		// Even an async spawn takes its canonical links before returning.
+		// A refused or replayed request has no use for its pending uploads.
+		defer func() {
+			for _, file := range files {
+				c.Attachments.DiscardUpload(context.WithoutCancel(r.Context()), file.Upload)
+			}
+		}()
+	}
+	attachments = append(attachments, files...)
 	requestHash := ""
 	if in.ClientRequestID != "" {
 		keyless := in
 		keyless.ClientRequestID = ""
 		keyless.Attachments = nil
-		requestHash = clientRequestFingerprint("session", keyless, attachments)
+		route := "session"
+		if origin != nil {
+			route = fmt.Sprintf("cloud-session:%t:%s", origin.Walled, origin.SessionID)
+		}
+		requestHash = clientRequestFingerprint(route, keyless, attachments)
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, RetainAttachmentSpace: retainSpace, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, CloudOrigin: origin, BrowserTemporary: in.BrowserTemporary, Folder: in.Folder})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	if origin != nil && sess.CloudOrigin != nil && c.Notify != nil {
+		name := cmp.Or(sess.DisplayName, string(sess.ID))
+		_ = c.Notify(r.Context(), ports.NotificationIntent{Type: domain.NotificationOrchestratorMessage, SessionID: sess.ID, ProjectID: sess.ProjectID,
+			SourceKey: "cloud_spawn:" + string(sess.ID), SessionDisplayName: name, Title: fmt.Sprintf("%s started %s from Cloud", origin.Name, name)})
 	}
 	envelope.WriteJSON(w, http.StatusCreated, SpawnSessionResponse{Session: sessionView(r, c.HostID, sess), PromptBytes: promptBytes, SystemPromptBytes: systemPromptBytes})
 }
@@ -659,13 +731,22 @@ func (c *SessionsController) uploadAttachment(w http.ResponseWriter, r *http.Req
 // idleDeadlineReader pushes the connection's read deadline out before every
 // read, so an upload fails only when its client stops sending.
 type idleDeadlineReader struct {
-	rc   *http.ResponseController
-	body io.Reader
-	idle time.Duration
+	rc    *http.ResponseController
+	body  io.Reader
+	idle  time.Duration
+	until time.Time
 }
 
 func (r idleDeadlineReader) Read(p []byte) (int, error) {
-	_ = r.rc.SetReadDeadline(time.Now().Add(r.idle))
+	now := time.Now()
+	deadline := now.Add(r.idle)
+	if !r.until.IsZero() && r.until.Before(deadline) {
+		if !now.Before(r.until) {
+			return 0, context.DeadlineExceeded
+		}
+		deadline = r.until
+	}
+	_ = r.rc.SetReadDeadline(deadline)
 	return r.body.Read(p)
 }
 
@@ -2739,20 +2820,33 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		}
 		attachment = &decoded
 	}
+	images, release, ok := c.stageMessageFiles(w, r, in.ClientMessageID, attachment != nil, &in.Message)
+	if !ok {
+		return
+	}
+	if release != nil {
+		defer release()
+	}
 	message := domain.SanitizeControlChars(in.Message)
 	name := senderName(r, in.SenderName, in.SenderSessionID)
+	host := senderHost(r, in.SenderHost, in.SenderSessionID)
 	var err error
-	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
-		sender, ok := c.Svc.(sessionMessageOptionsSender)
-		if !ok {
+	var delivery ports.MessageDeliveryState
+	if in.ClientMessageID != "" || in.UserAuthored || in.SenderSessionID != "" || name != "" || host.HostID != "" {
+		options := ports.MessageDeliveryOptions{ClientMessageID: in.ClientMessageID, Content: images, AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, SenderHost: host}
+		switch sender := c.Svc.(type) {
+		case sessionMessageDeliveryStateSender:
+			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
+		case sessionMessageOptionsSender:
+			err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, options)
+		default:
 			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
 			return
 		}
-		err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name})
 	} else {
 		err = c.Svc.Send(r.Context(), sessionID(r), message, attachment)
 	}
-	if errors.Is(err, chatsvc.ErrControllerHandoff) {
+	if errors.Is(err, chatsvc.ErrControllerHandoff) || errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_INTERFACE_TRANSITION",
 			"the session is switching agents or interfaces; send again after the handoff completes", nil)
 		return
@@ -2776,7 +2870,7 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	if recorder, ok := c.Svc.(UserMessageRecorder); ok {
 		recordUserMessage(r.Context(), recorder, sessionID(r), in.SenderSessionID, false)
 	}
-	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message}
+	response := SendSessionMessageResponse{OK: true, SessionID: sessionID(r), Message: message, Delivery: string(delivery)}
 	if rec, getErr := c.Svc.GetRecord(r.Context(), sessionID(r)); getErr == nil {
 		response.URL = sessionLinkURL(c.HostID, rec.ProjectID, rec.ID)
 	}
@@ -2856,6 +2950,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		TaskPreparation:   domain.TaskPreparationToken(strings.TrimSpace(in.TaskPreparation)),
 		FastMode:          in.FastMode,
 		AutoCompactWindow: in.AutoCompactWindow,
+		Folder:            in.Folder,
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -2884,7 +2979,9 @@ func clientRequestFingerprint(route string, request any, attachments []ports.Spa
 		_, _ = h.Write(attachment.Data)
 		// An upload is named, not hashed: its id is unique to its bytes, and a
 		// retry of the same request names the same upload.
-		if attachment.Upload != "" {
+		if attachment.Fingerprint != "" {
+			_, _ = fmt.Fprintf(h, "file:%s:", attachment.Fingerprint)
+		} else if attachment.Upload != "" {
 			_, _ = fmt.Fprintf(h, "upload:%d:%s:", len(attachment.Upload), attachment.Upload)
 		}
 	}
@@ -3327,7 +3424,13 @@ func (c *SessionsController) listOrchestrators(w http.ResponseWriter, r *http.Re
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: sessionViews(r, c.HostID, sessions)})
+	// The same latest line and read state as the sessions list: clients list orchestrators from here.
+	views, err := c.withReadStates(r, c.withLatestMessages(r, sessionViews(r, c.HostID, sessions)))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{Sessions: views})
 }
 
 func (c *SessionsController) getOrchestrator(w http.ResponseWriter, r *http.Request) {
@@ -3707,7 +3810,7 @@ func (c *SessionsController) withLatestMessages(r *http.Request, views []Session
 			continue
 		}
 		if text, ok := texts[views[i].ID]; ok {
-			if line := latestMessageLine(text); line != "" {
+			if line := latestMessageLine(text); line != "" || text == "" {
 				views[i].LatestMessage = line
 			}
 		}

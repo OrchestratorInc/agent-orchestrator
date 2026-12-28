@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -87,5 +88,54 @@ func TestStartupRelaunchesOrchestratorsWhoseLaunchChanged(t *testing.T) {
 				t.Fatalf("relaunched = %v, want %v (starts %+v)", got, tc.relaunch, launcher.checks)
 			}
 		})
+	}
+}
+
+// A V2 orchestrator's subagent launched with the old edit limit can never be
+// adopted: startup stops its host and leaves it stopped and resumable, in the
+// parent's workspace or in its own.
+func TestStartupStopsASubagentWhoseHostCannotBeAdopted(t *testing.T) {
+	for name, metadata := range map[string]domain.SessionMetadata{
+		"borrowed workspace": {ProviderConversationID: "thread-1"},
+		"own workspace":      {WorkspacePath: "/ws/sub", Branch: "ao/sub/root", ProviderConversationID: "thread-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			launcher := &relaunchLauncher{err: fmt.Errorf("%w: persistent ACP host: %w", ports.ErrChatRecoveryInconclusive, persistenthost.ErrIncompatible)}
+			m, st, _ := newChatManager(t, launcher)
+			parent := subagentParent(t, st, ports.PermissionModeAuto)
+			st.sessions["mer-sub"] = domain.SessionRecord{
+				ID: "mer-sub", ProjectID: chatTestProject, Kind: domain.KindSubagent, ParentSessionID: parent.ID, Harness: domain.HarnessClaudeCode,
+				Mode: domain.SessionModeChat, Metadata: metadata, Activity: domain.Activity{State: domain.ActivityIdle},
+			}
+			if err := m.checkSessionHealth(context.Background(), st.sessions["mer-sub"]); err != nil {
+				t.Fatalf("startup check: %v", err)
+			}
+			if got := st.sessions["mer-sub"].Activity.State; got != domain.ActivityExited {
+				t.Fatalf("activity = %q, want exited", got)
+			}
+		})
+	}
+}
+
+func TestStartupStopsASessionFromTheRemovedCloudSandbox(t *testing.T) {
+	launcher := &relaunchLauncher{}
+	m, st, _ := newChatManager(t, launcher)
+	rec := domain.SessionRecord{
+		ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		Metadata: domain.SessionMetadata{WorkspacePath: "/data/worktrees/.orchestrator-sandbox/mer/mer-1", Branch: "ao/mer-1/root", ProviderConversationID: "thread-1"},
+		Activity: domain.Activity{State: domain.ActivityIdle},
+	}
+	st.sessions["mer-1"] = rec
+	if err := m.checkSessionHealth(context.Background(), rec); err != nil {
+		t.Fatalf("startup check: %v", err)
+	}
+	if got := st.sessions["mer-1"].Activity.State; got != domain.ActivityExited {
+		t.Fatalf("activity = %q, want exited", got)
+	}
+	if _, err := m.resumeChatController(context.Background(), "resume", rec, domain.ProjectRecord{}, workspaceInfo(rec), false, false, ""); !errors.Is(err, ports.ErrCloudSandboxRemoved) {
+		t.Fatalf("resume = %v, want it refused", err)
+	}
+	if len(launcher.checks) != 0 {
+		t.Fatalf("reached the agent: %+v", launcher.checks)
 	}
 }

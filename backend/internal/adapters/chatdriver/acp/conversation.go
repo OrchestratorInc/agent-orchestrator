@@ -103,8 +103,15 @@ type nestedMessageState struct {
 }
 
 type conversation struct {
+	// rejectedEffort is a saved effort the agent refused; turns leave it out until another is picked.
+	rejectedEffort string
+	// restoredEffort is the saved effort a live reattach sends again with its first turn.
+	restoredEffort       string
 	harness              domain.AgentHarness
 	suppressSessionModes bool
+	// probeConfig, when set, collects config-option updates for a discovery
+	// probe; guarded by mu. See probe_settle.go.
+	probeConfig          *probeConfigRecorder
 	backgroundObserved   backgroundtasks.Tracker
 	conn                 *acpsdk.ClientSideConnection
 	legacyWire           *legacyACPTransport
@@ -237,11 +244,12 @@ type conversation struct {
 	liveApprovalRev uint64
 	autoModeRefusal string
 	permissionFor   PermissionPolicy
-	// noFileEdits refuses every edit-kind tool call outside writableDir, whatever
-	// the permission mode: an Orchestrator V2 orchestrator writes only its
-	// artifacts.
+	// noFileEdits marks an Orchestrator V2 orchestrator: whatever the permission
+	// mode, it may not change a repo or workDir, or publish (localshell.Policy).
+	// writableDir is its artifacts folder.
 	noFileEdits       bool
 	writableDir       string
+	workDir           string
 	initialPermission ports.PermissionMode
 	validateSettings  TurnSettingsValidator
 	extensionFor      ClientExtensionHandler
@@ -351,6 +359,8 @@ type conversation struct {
 	compactionMessage func(string, map[string]any) (CompactionReport, bool)
 	// promptErrorFailure: see Config.PromptErrorFailure.
 	promptErrorFailure func(error, bool) error
+	// sessionCloseWait: see Config.SessionCloseWait.
+	sessionCloseWait time.Duration
 	// historyUserChunkIsMessage: see Config.HistoryUserChunkIsMessage.
 	historyUserChunkIsMessage bool
 	// historyReconciler: see Config.HistoryReconciler.
@@ -765,6 +775,14 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := ctx.Err(); err != nil {
 		return ports.ChatTurnRef{}, err
 	}
+	c.mu.Lock()
+	apply := c.applyTurnSettings
+	if msg.Settings.Effort != c.restoredEffort {
+		c.restoredEffort = ""
+	} else if c.reapplySettings {
+		apply = c.applyRestoredSettings
+	}
+	c.mu.Unlock()
 	prompt, err := c.promptContent(msg)
 	if err != nil {
 		return ports.ChatTurnRef{}, err
@@ -781,7 +799,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := c.checkModelSwitch(ctx, msg.Settings.Model); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
 	}
-	if err := c.applyTurnSettings(ctx, msg.Settings); err != nil {
+	if err := apply(ctx, msg.Settings); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
 	}
 	c.mu.Lock()
@@ -881,6 +899,7 @@ func (c *conversation) markSettingsApplied(settings ports.ChatTurnSettings) {
 	modeFor, optionsFor := c.modeFor, c.optionsFor
 	legacyModel := c.legacyModel && !c.modelConfigOption
 	c.reapplySettings = true
+	c.restoredEffort = settings.Effort
 	c.mu.Unlock()
 	if modeFor != nil && settings.Approval != "" {
 		if mode := modeFor(settings.Approval); mode != "" {
@@ -1038,6 +1057,24 @@ func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint6
 	c.mu.Unlock()
 }
 
+// applyRestoredSettings drops a saved effort the model no longer offers, so the conversation can still resume.
+func (c *conversation) applyRestoredSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
+	err := c.applyTurnSettings(ctx, settings)
+	if err == nil || settings.Effort == "" || !isACPInvalidParams(err) {
+		return err
+	}
+	withoutEffort := settings
+	withoutEffort.Effort = ""
+	if c.applyTurnSettings(ctx, withoutEffort) != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.log.Warn("acp resume: saved effort rejected; resuming without it", "sessionID", c.sessionID, "effort", settings.Effort, "error", err)
+	c.rejectedEffort = settings.Effort
+	c.mu.Unlock()
+	return nil
+}
+
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
 	c.mu.Lock()
 	sessionID := c.sessionID
@@ -1053,6 +1090,11 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	legacyMode := c.legacyMode
 	configOptions := cloneConfigOptions(c.configOptions)
 	reapply := c.reapplySettings
+	if settings.Effort == c.rejectedEffort {
+		settings.Effort = ""
+	} else {
+		c.rejectedEffort = ""
+	}
 	c.mu.Unlock()
 	if sessionID == "" {
 		return errors.New("ACP session is not open")
@@ -1294,11 +1336,13 @@ func (c *conversation) setSessionOption(ctx context.Context, sessionID string, o
 		},
 	})
 	if err != nil {
-		// An optional setting the chosen model lacks is skipped; session/set_model
-		// does not return the new model's options to check in advance.
-		if option.Optional && isACPInvalidParams(err) {
+		if isACPInvalidParams(err) {
 			c.revertRestored(option.ID)
-			return nil
+			// An optional setting the chosen model lacks is skipped; session/set_model
+			// does not return the new model's options to check in advance.
+			if option.Optional {
+				return nil
+			}
 		}
 		if isACPMethodNotFound(err) {
 			return errors.Errorf("%w: session/set_config_option %q", ErrACPSetterUnsupported, option.ID)
@@ -1486,6 +1530,9 @@ func (c *conversation) finishPrompt(
 			state = domain.TurnStateFailed
 			turnErr = c.markSessionLost(errors.Errorf("ACP session/prompt: %w", err))
 			sessionLost = true
+		} else if isACPStopUnconfirmed(err) {
+			state = domain.TurnStateFailed
+			turnErr = errors.Errorf("the agent did not confirm that it stopped and may still be working: %w", err)
 		} else if interruptedLocally || errors.Is(err, context.Canceled) || isACPRequestCancelled(err) {
 			state = domain.TurnStateInterrupted
 		} else {
@@ -2296,6 +2343,25 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	return nil
 }
 
+// WaitTurnIdle waits until the active or prepared ACP prompt releases ownership.
+func (c *conversation) WaitTurnIdle(ctx context.Context) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		c.mu.Lock()
+		idle := c.closed || (c.activeTurn == "" && c.prepared == nil)
+		c.mu.Unlock()
+		if idle {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
 // turnInterruptedLocked reports whether session/cancel was sent for turnID.
 // The caller must hold c.mu.
 func (c *conversation) turnInterruptedLocked(turnID string) bool {
@@ -2509,6 +2575,9 @@ func (c *conversation) closeProvider(terminate, closeSession bool) error {
 			wait := sessionCloseWait
 			if c.proc != nil && c.proc.quickStop.Load() {
 				wait = quickSessionCloseWait
+			}
+			if c.sessionCloseWait > 0 {
+				wait = c.sessionCloseWait
 			}
 			closeCtx, cancelClose := context.WithTimeout(context.Background(), wait)
 			if _, err := c.conn.CloseSession(closeCtx, acpsdk.CloseSessionRequest{SessionId: acpsdk.SessionId(sessionID)}); err == nil && c.proc != nil {

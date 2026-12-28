@@ -6,7 +6,7 @@ import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import TerminalSessionScreen from "../../lib/session/TerminalSessionScreen";
 import { Spinner } from "../../lib/Spinner";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useAppSelector } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
@@ -23,8 +23,11 @@ export default function ShellRoute() {
 
 function ShellRouteContent() {
 	const { hostId: routeHostId } = useLocalSearchParams<{ hostId?: string }>();
-	const app = useApp();
-	const { config, currentHostId, loading, machine } = app;
+	const config = useAppSelector((state) => state.config);
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const loading = useAppSelector((state) => state.loading);
+	const machine = useAppSelector((state) => state.machine);
+	const appMachine = useAppSelector(machineState);
 	const router = useRouter();
 	// Once the shell has opened, it stays through an app switch: the terminal
 	// reconnects by itself, as a terminal session's does. Unmounted, it was
@@ -32,6 +35,9 @@ function ShellRouteContent() {
 	const openedFor = useRef<string | null>(null);
 	if (config && machine) openedFor.current = machine;
 	const opened = Boolean(machine) && openedFor.current === machine;
+	// Not for a connection an app switch closed: that one reconnects. A machine
+	// that refused this phone says so rather than spinning (see machineState).
+	const state = !config && !opened ? appMachine : "ok";
 	const t = useTheme();
 	const glassInset = useGlassBarInset();
 	if (!hostRouteMatches(routeHostId, currentHostId)) {
@@ -49,9 +55,6 @@ function ShellRouteContent() {
 			</View>
 		);
 	}
-	// Not for a connection an app switch closed: that one reconnects. A machine
-	// that refused this phone says so rather than spinning (see machineState).
-	const state = !config && !opened ? machineState(app) : "ok";
 	if (state === "rejected") {
 		return <View style={{ flex: 1, justifyContent: "center", backgroundColor: t.bgBase }}><MachineRejectedState /></View>;
 	}

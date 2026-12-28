@@ -21,12 +21,14 @@ import (
 // starting sessions (ao spawn, fork, delegate), its follow-ups, ending its wakes, and pausing its routines.
 var orchestratorOnlyRoutes = map[string]string{
 	"POST /api/v1/sessions":                                            "ao spawn",
+	"POST /api/v1/cloud-spawns":                                        "ao spawn",
 	"POST /api/v1/orchestrators":                                       "starting an orchestrator",
 	"POST /api/v1/orchestrators/delegate":                              "delegating a task",
 	"POST /api/v1/sessions/{sessionId}/fork":                           "forking a session",
 	"POST /api/v1/sessions/{sessionId}/follow-ups":                     "ao follow-up",
 	"POST /api/v1/sessions/{sessionId}/follow-ups/{followUpId}/cancel": "ao follow-up cancel",
 	"POST /api/v1/projects/{id}/routines/{routineId}/pause":            "ao orchestrator routine pause",
+	"POST /api/v1/projects/{id}/follow-ups/{followUpId}/cancel":        "canceling a follow-up",
 	"POST /api/v1/projects/{id}/orchestrator/ensure-chat":              "starting the orchestrator chat",
 }
 
@@ -39,6 +41,7 @@ var projectAdminRoutes = map[string]string{
 	"POST /api/v1/projects/clone":                "cloning a project",
 	"POST /api/v1/projects/clone/prepare":        "cloning a project",
 	"POST /api/v1/projects/clone/prepare/stream": "cloning a project",
+	"POST /api/v1/sessions/move/clone":           "cloning a project",
 	"POST /api/v1/projects/initialize":           "creating a project",
 	"DELETE /api/v1/projects/{id}":               "ao project rm",
 	"POST /api/v1/projects/{id}/move":            "moving a project",
@@ -55,12 +58,13 @@ var projectAdminRoutes = map[string]string{
 // permission defaults, the orchestrator mode, machine access and agent tokens.
 // In Orchestrator V2 only the user changes them.
 var userSettingRoutes = map[string]string{
-	"PATCH /api/v1/settings/harness-defaults/{agent}": "changing an agent's default permission mode",
-	"PATCH /api/v1/settings/orchestrator-mode":        "changing the orchestrator mode",
-	"PATCH /api/v1/settings/computer-use":             "changing computer use",
-	"PATCH /api/v1/settings/claude-in-chrome":         "changing browser access",
-	"POST /api/v1/access/tokens":                      "ao token create",
-	"DELETE /api/v1/access/tokens/{tokenId}":          "ao token revoke",
+	"PATCH /api/v1/settings/harness-defaults/{agent}":     "changing an agent's default permission mode",
+	"PATCH /api/v1/settings/orchestrator-mode":            "changing the orchestrator mode",
+	"PATCH /api/v1/settings/computer-use":                 "changing computer use",
+	"PATCH /api/v1/settings/claude-in-chrome":             "changing browser access",
+	"POST /api/v1/cloud-access-requests/{cloudSessionId}": "letting a Cloud session use this computer",
+	"POST /api/v1/access/tokens":                          "ao token create",
+	"DELETE /api/v1/access/tokens/{tokenId}":              "ao token revoke",
 }
 
 // workerGuard refuses orchestrator-only commands from an orchestrator's worker in Orchestrator V2:
@@ -138,7 +142,10 @@ func userOnly(r *http.Request, route string) (code, message string) {
 	if command, ok := userSettingRoutes[route]; ok {
 		return "SETTINGS_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to do it in the app."
 	}
-	if route == "POST /api/v1/sessions/{sessionId}/provider-switch" && switchLoosens(r) {
+	if (route == "POST /api/v1/sessions/{sessionId}/provider-switch" || route == "POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue") && switchLoosens(r) {
+		return "SWITCH_PERMISSION_USER_ONLY", "An agent can switch a session to auto or a stricter permission mode in Orchestrator V2, not to one that bypasses permissions. Ask the user to do it in the app."
+	}
+	if route == "PATCH /api/v1/sessions/{sessionId}/conversation/config-options/{configId}" && configOptionLoosens(r) {
 		return "SWITCH_PERMISSION_USER_ONLY", "An agent can switch a session to auto or a stricter permission mode in Orchestrator V2, not to one that bypasses permissions. Ask the user to do it in the app."
 	}
 	return "", ""
@@ -153,9 +160,23 @@ func switchLoosens(r *http.Request) bool {
 	var req struct {
 		TargetHarness  domain.AgentHarness   `json:"targetHarness"`
 		PermissionMode domain.PermissionMode `json:"permissionMode"`
+		ConfigOptions  map[string]struct {
+			Value   string `json:"value"`
+			Enabled *bool  `json:"enabled"`
+		} `json:"configOptions"`
 	}
 	if json.Unmarshal(body, &req) != nil || domain.AgentHarness(strings.TrimSpace(string(req.TargetHarness))) == domain.HarnessUnreal {
 		return true
+	}
+	targetHarness := domain.AgentHarness(strings.TrimSpace(string(req.TargetHarness)))
+	for rawKey, opt := range req.ConfigOptions {
+		key := strings.TrimSpace(rawKey)
+		if !isPermissionModeConfigID(key) {
+			continue
+		}
+		if opt.Enabled != nil || !configOptionModeSafe(opt.Value, targetHarness, true) {
+			return true
+		}
 	}
 	mode := domain.PermissionMode(strings.TrimSpace(string(req.PermissionMode)))
 	switch mode {
@@ -163,7 +184,55 @@ func switchLoosens(r *http.Request) bool {
 		return false
 	}
 	// "default" asks on most agents and is full access on Codex; with no agent named it could be either.
-	return req.TargetHarness == "" || domain.PortablePermissionMode(req.TargetHarness, mode) == domain.PermissionModeBypassPermissions
+	return targetHarness == "" || domain.PortablePermissionMode(targetHarness, mode) == domain.PermissionModeBypassPermissions
+}
+
+func configOptionLoosens(r *http.Request) bool {
+	configID := strings.TrimSpace(configIDFromPath(r.URL.Path))
+	if !isPermissionModeConfigID(configID) {
+		return false
+	}
+	body, err := peekBody(r)
+	if err != nil {
+		return true
+	}
+	var req struct {
+		Value   string `json:"value"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if json.Unmarshal(body, &req) != nil || req.Enabled != nil {
+		return true
+	}
+	return !configOptionModeSafe(req.Value, "", false)
+}
+
+func configIDFromPath(path string) string {
+	idx := strings.LastIndex(path, "/")
+	if idx < 0 {
+		return ""
+	}
+	return path[idx+1:]
+}
+
+func isPermissionModeConfigID(id string) bool {
+	return strings.EqualFold(id, "mode") || strings.EqualFold(id, "permissions-mode")
+}
+
+func configOptionModeSafe(raw string, targetHarness domain.AgentHarness, requireKnownTargetForDefault bool) bool {
+	value := strings.TrimSpace(raw)
+	switch value {
+	case "manual", "acceptEdits", "accept-edits", "auto_edit", "auto-accept", "auto", "plan", "dontAsk",
+		"ao-default", "ao-accept-edits", "ao-auto", "ao-auto-approve", "build":
+		return true
+	case "default":
+		if requireKnownTargetForDefault {
+			return targetHarness != "" && targetHarness != domain.HarnessCodex
+		}
+		return true
+	default:
+		// Refuse bypassPermissions, ao-bypass, bypass, yolo, empty, and any unrecognized mode.
+		return false
+	}
 }
 
 // subagentSpawn reports a session start for a subagent, which a worker may make. It reads as much

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -99,5 +100,121 @@ func TestUpdateRunsTheInstallerForAHostInstall(t *testing.T) {
 				t.Fatalf("args = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestUpdateScriptFailsWhenCurlDownloadsNothing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the CLI installer supports macOS and Linux")
+	}
+	for _, tc := range []struct {
+		name, curl string
+		want       int
+	}{
+		{"failed download with exit 0", "exit 0", 1},
+		{"failed download", "exit 22", 22},
+		{"installer runs", "echo 'exit 7'", 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "curl"), []byte("#!/bin/sh\n"+tc.curl+"\n"), 0o700); err != nil { //nolint:gosec // A test stub has to be executable.
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", updateScript, "ao-update", installScriptURL, "sh")
+			_ = cmd.Run()
+			if got := cmd.ProcessState.ExitCode(); got != tc.want {
+				t.Fatalf("exit code = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUpdateUsesThePowerShellInstallerOnWindows(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	release := filepath.Join(home, ".ao", "host", "releases", "0.16.2")
+	daemonDir := filepath.Join(release, "resources", "daemon")
+	if err := os.MkdirAll(daemonDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(daemonDir, "ao.exe"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(home, ".ao", "host", "current")
+	if err := os.Symlink(release, current); err != nil {
+		t.Skipf("links are unavailable here: %v", err)
+	}
+	hostAO := filepath.Join(current, "resources", "daemon", "ao.exe")
+	old := updateGOOS
+	updateGOOS = "windows"
+	t.Cleanup(func() { updateGOOS = old })
+
+	for _, tc := range []struct {
+		name, version string
+		installerArgs []string
+	}{
+		{"stable", "0.16.2", nil},
+		{"nightly", "0.16.2-nightly.202612110641", []string{"-Nightly"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotName string
+			var gotArgs []string
+			err := executeWithDeps(Deps{
+				Out:        io.Discard,
+				Err:        io.Discard,
+				Executable: func() (string, error) { return hostAO, nil },
+				CommandOutput: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+					return []byte(tc.version), nil
+				},
+				RunInteractiveCommand: func(_ context.Context, name, _ string, args []string, _ io.Reader, _, _ io.Writer) error {
+					gotName, gotArgs = name, args
+					return nil
+				},
+			}, []string{"update"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gotName != "powershell.exe" {
+				t.Fatalf("ran %q, want powershell.exe", gotName)
+			}
+			want := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", powerShellCommand(updatePowerShellScript, installPowerShellURL, tc.installerArgs)}
+			if !slices.Equal(gotArgs, want) {
+				t.Fatalf("args = %q, want %q", gotArgs, want)
+			}
+		})
+	}
+}
+
+func TestPowerShellCommandTextBindsTheInstallerArguments(t *testing.T) {
+	command := powerShellCommand(updatePowerShellScript, installPowerShellURL, []string{"-Nightly"})
+	// -Command runs this text; the URL and flags are arguments to the script
+	// block, not trailing argv that Windows PowerShell would ignore.
+	if !strings.HasPrefix(command, "& { param([string]$installerUrl, [string[]]$installerArgs)") {
+		t.Fatalf("command does not open with a script block that declares its parameters: %q", command)
+	}
+	if !strings.Contains(command, "'"+installPowerShellURL+"' @('-Nightly')") {
+		t.Fatalf("command does not pass the installer URL and flags as script block arguments: %q", command)
+	}
+	if strings.Contains(command, "$args") {
+		t.Fatalf("command still reads $args, which -Command does not bind: %q", command)
+	}
+	if stable := powerShellCommand(updatePowerShellScript, installPowerShellURL, nil); !strings.HasSuffix(stable, "'"+installPowerShellURL+"' @()") {
+		t.Fatalf("stable command does not end with the installer URL and an empty argument list: %q", stable)
+	}
+}
+
+func TestPowerShellCommandBindsParametersOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires Windows PowerShell")
+	}
+	command := powerShellCommand(`Write-Output ($installerUrl + "|" + ($installerArgs -join ","))`, "https://example.invalid/install.ps1", []string{"-Nightly"})
+	output, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command).CombinedOutput()
+	if err != nil {
+		t.Fatalf("PowerShell command failed: %v\n%s", err, output)
+	}
+	if strings.TrimSpace(string(output)) != "https://example.invalid/install.ps1|-Nightly" {
+		t.Fatalf("PowerShell bound unexpected parameters: %q", output)
 	}
 }

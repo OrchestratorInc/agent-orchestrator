@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -93,9 +95,10 @@ func ReplacementCleanupBudget(project domain.ProjectRecord) time.Duration {
 
 // runPreRemoveContext runs cleanup for the project as the session knows it:
 // a session made before its project changed shape cleans up the way it was
-// made (see loadSessionProject and sessionSetupView).
+// made (see loadSessionProject and sessionSetupView). In a removed-sandbox
+// worktree they would run the sandboxed agent's files, so none run.
 func (m *Manager) runPreRemoveContext(ctx context.Context, rec domain.SessionRecord, workspacePath string) error {
-	if workspacePath == "" {
+	if workspacePath == "" || ports.InRemovedCloudSandbox(workspacePath) {
 		return nil
 	}
 	projectID := rec.ProjectID
@@ -601,8 +604,28 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	m.cleanupSystemPromptDir(id)
 	m.cleanupAttachments(ctx, id)
 	m.cleanupChatHost(ctx, id)
+	m.cleanupWalledHome(rec)
 	m.destroyBrowserForceBestEffort(ctx, id)
 	return nil
+}
+
+// cleanupWalledHome removes a deleted walled session's private home. Its
+// repository stays, because deleting a session keeps its branches.
+func (m *Manager) cleanupWalledHome(rec domain.SessionRecord) {
+	root := box.Root(rec.Metadata.WorkspacePath)
+	if root == "" {
+		return
+	}
+	home := filepath.Join(box.State(root), "home")
+	_ = filepath.WalkDir(home, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			return os.Chmod(path, 0o700) //nolint:gosec // G302: directories need the execute bit; Go's module cache is read-only.
+		}
+		return nil
+	})
+	if err := os.RemoveAll(home); err != nil {
+		m.logger.Warn("walled home cleanup failed", "sessionID", rec.ID, "path", home, "error", err)
+	}
 }
 
 func (m *Manager) deleteSubagents(ctx context.Context, rec domain.SessionRecord, cleanup bool) error {
