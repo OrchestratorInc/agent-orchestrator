@@ -94,7 +94,7 @@ import { addRendererExceptionStep, captureRendererEvent, captureRendererExceptio
 import { captureProjectAddFailed } from "../lib/project-lifecycle-telemetry";
 import { noteUpgradeSource } from "../lib/cloud-telemetry";
 import { reportOnboardingProjectAdded } from "../lib/onboarding-telemetry";
-import { ShellProvider } from "../lib/shell-context";
+import { ShellProvider, type LinkedTerminal } from "../lib/shell-context";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
@@ -622,6 +622,7 @@ function ShellLayout() {
 	}, [isFullScreen]);
 	// Seeded to the current value so a mount never opens a terminal unasked.
 	const handledShellNonceRef = useRef(newShellTerminalNonce);
+	const linkedTerminal = useRef<LinkedTerminal | null>(null);
 	const [isKeyboardShortcutsOpen, setIsKeyboardShortcutsOpen] = useState(false);
 	const customizeKeyboardShortcuts = useCallback(() => {
 		setIsKeyboardShortcutsOpen(false);
@@ -1645,13 +1646,19 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (handledShellNonceRef.current === newShellTerminalNonce) return;
 		handledShellNonceRef.current = newShellTerminalNonce;
 		if (!routeParams.sessionId) return;
-		// The shortcut only knows listed sessions. An off-page Cloud worker
-		// can still open a terminal from SessionView, which has its direct read.
-		if (linkedScope === "cloud" && (!cloudReady || !scopedSession?.cloud || !scopedProjectId ||
-			cloudSessionRouteAmbiguous(workspacesRef.current, scopedProjectId, routeParams.sessionId))) {
-			cancelUnboundTerminalTypeAhead();
-			useUiStore.getState().showGlobalToast(t("terminal.shellOpenFailed"));
-			return;
+		if (linkedScope === "cloud") {
+			const resolved = cloudReady && scopedProjectId && !cloudSessionRouteAmbiguous(workspacesRef.current, scopedProjectId, routeParams.sessionId);
+			// Only the view has the verified off-page worker. Use its normal
+			// terminal action synchronously, never a delayed or local fallback.
+			if (resolved && !scopedSession?.cloud) {
+				const terminal = linkedTerminal.current;
+				if (terminal?.projectId === scopedProjectId && terminal.sessionId === routeParams.sessionId) return terminal.open();
+			}
+			if (!resolved || !scopedSession?.cloud) {
+				cancelUnboundTerminalTypeAhead();
+				useUiStore.getState().showGlobalToast(t("terminal.shellOpenFailed"));
+				return;
+			}
 		}
 		const shell = openShellTerminal.open({
 			projectId: routeParams.hostId ? routeParams.projectId : scopedProjectId,
@@ -2020,6 +2027,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		() => ({
 			daemonStatus,
 			workspaceStartupState,
+			linkedTerminal,
 			cloneProject: stableCloneProject,
 			createProject: stableCreateProject,
 			initializeProjectRepository: stableInitializeProjectRepository,

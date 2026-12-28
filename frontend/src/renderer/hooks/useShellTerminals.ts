@@ -360,7 +360,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const queryKey = shellTerminalsQueryKeyForHost(hostId);
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
-	const { client: cloudCpClient } = useCloudCp();
+	const { client: cloudCpClient } = useCloudCp(true, { bindAccount: true });
 	const createShell = async ({
 		projectId,
 		sessionId,

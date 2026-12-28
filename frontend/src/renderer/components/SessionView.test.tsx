@@ -100,6 +100,7 @@ const chatSurfaceWorkState = vi.hoisted(() => ({
 	hasRunningTurn: false,
 	queuedTurnCount: 0,
 }));
+const linkedTerminal = vi.hoisted(() => ({ current: null as import("../lib/shell-context").LinkedTerminal | null }));
 const cloudSessionQueryState = vi.hoisted(() => ({
 	data: undefined as WorkspaceSession | undefined,
 	isLoading: false,
@@ -975,11 +976,11 @@ vi.mock("./SessionInspector", async () => {
 });
 vi.mock("../lib/shell-context", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/shell-context")>(),
-	useShell: () => ({ daemonStatus: { state: "ready" } }),
+	useShell: () => ({ daemonStatus: { state: "ready" }, linkedTerminal }),
 }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
-	toCloudWorkspaceSession: vi.fn(),
+	toCloudWorkspaceSession: (session: WorkspaceSession) => session,
 	refetchCloudProjectsForUnknownSessions: vi.fn(),
 	refreshCloudSessionLifecycle: refreshCloudSessionLifecycleMock,
 	useCloudSessionQuery: (orgId: string | undefined, sessionId: string, enabled: boolean, poll?: boolean) => {
@@ -1773,6 +1774,27 @@ describe("SessionView", () => {
 		cloudChip.resolution = { state: "unavailable" };
 		fireEvent.click(screen.getByRole("button", { name: "open cloud chip" }));
 		expect(screen.getAllByTestId("cloud-file-workspace").some((view) => view.textContent === "src/gone.ts")).toBe(false);
+	});
+
+	it.each(["verified", "wrong project", "wrong organization", "wrong session", "failed"])("only offers the linked worker's terminal after a matching Cloud read (%s)", (status) => {
+		workspaceQueryState.data = [];
+		cloudSessionQueryState.isError = status === "failed";
+		cloudSessionQueryState.data = {
+			...workerSession("sess-1"), workspaceId: "cloud-project", mode: "chat", cloud: { orgId: "cloud-org" },
+			id: status === "wrong session" ? "other" : "sess-1",
+			projectId: status === "wrong project" ? "other" : "cloud-project",
+			orgId: status === "wrong organization" ? "other" : "cloud-org",
+		} as WorkspaceSession;
+		const view = render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" linkScope="cloud" />);
+		if (status === "verified") {
+			expect(linkedTerminal.current).toMatchObject({ projectId: "cloud-project", sessionId: "sess-1" });
+			act(() => { linkedTerminal.current?.open(); });
+			expect(openShellTerminalMock).toHaveBeenCalledWith(expect.objectContaining({
+				projectId: "cloud-project", sessionId: "sess-1", cloud: { orgId: "cloud-org" },
+			}));
+			view.rerender(<SessionView sessionId="sess-2" />);
+		}
+		expect(linkedTerminal.current).toBeNull();
 	});
 
 	it("does not substitute a local worker that appeared while a verified Cloud link awaited confirmation", () => {

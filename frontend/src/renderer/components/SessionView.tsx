@@ -845,7 +845,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		: undefined;
 	const cloudSessionWorkspace = directCloudWorkspace ?? (isCloudRoute ? routedWorkspace : undefined);
 	const directCloudSession = linkScope !== "local" && routeCloudOrgId && cloudRouteSession.data && (!routedWorkspace || isCloudRoute) &&
-		projectId === cloudRouteSession.data.projectId
+		projectId === cloudRouteSession.data.projectId &&
+		(linkScope !== "cloud" || (!cloudRouteSession.isError && cloudRouteSession.data.id === sessionId && cloudRouteSession.data.orgId === routeCloudOrgId))
 		? withOptimisticSessionTitle(toCloudWorkspaceSession(cloudRouteSession.data, {
 			id: cloudSessionWorkspace?.id ?? cloudRouteSession.data.projectId,
 			displayName: cloudSessionWorkspace?.name ?? "Cloud project",
@@ -952,7 +953,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	const setBrowserUnseen = useUiStore((state) => state.setBrowserUnseen);
 	const setComputerUseUnseen = useUiStore((state) => state.setComputerUseUnseen);
 	const setArtifactsUnseen = useUiStore((state) => state.setArtifactsUnseen);
-	const { daemonStatus } = useShell();
+	const { daemonStatus, linkedTerminal } = useShell();
 	const refusingHost = useShellMaybe()?.remoteHosts?.some((host) => host.hostId === hostId && host.status === "offline" && host.failureReason);
 	const resumeStatus = useSessionInterfaceTransitionStatus(canResumeAgent(session) ? session?.id : undefined, hostId);
 	const canResume = canResumeAgent(session, resumeStatus.transition) && !resumeStatus.isLoading && !resumeStatus.statusError;
@@ -1746,6 +1747,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		uiSessionId,
 	]);
 	const addShellTerminal = useCallback(() => openShellTab(), [openShellTab]);
+	useLayoutEffect(() => {
+		if (!linkedTerminal || linkScope !== "cloud" || !cloudCpReady || !projectId || !session?.cloud || listedSession) return;
+		const action = { projectId, sessionId, open: addShellTerminal };
+		linkedTerminal.current = action;
+		return () => {
+			if (linkedTerminal.current === action) linkedTerminal.current = null;
+		};
+	}, [linkedTerminal, linkScope, cloudCpReady, projectId, sessionId, session?.cloud, listedSession, addShellTerminal]);
 
 	const activateAuxiliaryTab = useCallback(
 		(key?: string) => {

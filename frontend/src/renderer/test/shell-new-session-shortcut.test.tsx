@@ -62,6 +62,7 @@ const shellMocks = vi.hoisted(() => {
 		shellValue: undefined as
 				| {
 						workspaceStartupState?: string;
+						linkedTerminal?: { current: import("../lib/shell-context").LinkedTerminal | null };
 						createProject?: (input: {
 							path: string;
 							defaultBranch?: string;
@@ -1317,7 +1318,7 @@ describe("shell new-shell-terminal shortcut subscription", () => {
 		);
 	});
 
-	it.each(["listed", "off-page", "local collision"])("keeps a linked Cloud worker's shortcut off the local daemon (%s)", async (result) => {
+	it.each(["listed", "off-page", "pending", "other worker", "local collision"])("keeps a linked Cloud worker's shortcut off the local daemon (%s)", async (result) => {
 		const route = { projectId: "proj-cloud", sessionId: "worker" };
 		shellMocks.state.routeParams = route;
 		shellMocks.state.linkedSession = { ...route, scope: "cloud" };
@@ -1327,11 +1328,15 @@ describe("shell new-shell-terminal shortcut subscription", () => {
 		if (result === "listed") setWorkspaces([{ id: route.projectId, kind: "cloud", cloudOrgId: "org-1", sessions: [worker] }] as unknown as WorkspaceSummary[]);
 		if (result === "local collision") setWorkspaces([{ id: route.projectId, sessions: [{ id: route.sessionId }] }] as WorkspaceSummary[]);
 		await renderShell();
+		const action = vi.fn();
+		const terminal = shellMocks.state.shellValue?.linkedTerminal;
+		if (terminal && result !== "pending") terminal.current = { ...route, sessionId: result === "other worker" ? "other" : route.sessionId, open: action };
 		pressNewShellTerminal();
+		expect(action).toHaveBeenCalledTimes(result === "off-page" ? 1 : 0);
 		if (result === "listed") expect(shellMocks.openShellTerminal).toHaveBeenCalledExactlyOnceWith({ ...route, cloud: worker.cloud });
 		else {
 			expect(shellMocks.openShellTerminal).not.toHaveBeenCalled();
-			expect(useUiStore.getState().globalToast?.title).toContain("terminal");
+			if (result !== "off-page") expect(useUiStore.getState().globalToast?.title).toContain("terminal");
 		}
 	});
 
