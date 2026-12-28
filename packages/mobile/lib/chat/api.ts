@@ -624,6 +624,7 @@ export type ConversationStreamOptions = {
 	onCursorAdvance?: (seq: number) => void;
 	/** Opts the stream in to pushed chat rows (see chatRows.ts). */
 	chatRows?: ConversationRowsStreamOptions;
+	stallMs?: number;
 };
 
 /**
@@ -655,6 +656,34 @@ const STREAM_YIELD_EVERY = 256;
 
 const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+export const EVENT_STREAM_STALL_MS = 25_000;
+
+export class EventStreamStalledError extends Error {
+	constructor() {
+		super("Live updates stopped arriving.");
+		this.name = "EventStreamStalledError";
+	}
+}
+
+function isHeartbeatFrame(frame: string): boolean {
+	return /^event:\s*heartbeat\s*$/m.test(frame);
+}
+
+async function readWithin<T>(reader: { read(): Promise<T> }, request: AbortController, ms: number): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const stalled = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			request.abort();
+			reject(new EventStreamStalledError());
+		}, ms);
+	});
+	try {
+		return await Promise.race([reader.read(), stalled]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /** Asks the daemon to gzip the event stream. The native HTTP stack decodes it; older daemons ignore it. */
 const EVENT_STREAM_COMPRESSION_HEADER = "X-AO-Event-Stream-Compression";
 
@@ -666,6 +695,26 @@ export async function streamGlobalConversationEvents(
 	onCursorReset?: (cursor: number) => void,
 	options?: ConversationStreamOptions,
 ): Promise<number> {
+	const request = new AbortController();
+	const forward = () => request.abort();
+	if (signal.aborted) request.abort();
+	else signal.addEventListener("abort", forward, { once: true });
+	try {
+		return await readGlobalConversationEvents(cfg, after, request, onEvent, onCursorReset, options);
+	} finally {
+		signal.removeEventListener("abort", forward);
+	}
+}
+
+async function readGlobalConversationEvents(
+	cfg: ServerConfig,
+	after: number,
+	request: AbortController,
+	onEvent: (event: ConversationEvent) => void,
+	onCursorReset?: (cursor: number) => void,
+	options?: ConversationStreamOptions,
+): Promise<number> {
+	const signal = request.signal;
 	const rows = options?.chatRows;
 	const query = new URLSearchParams({ after: String(Math.max(0, after)) });
 	if (rows) {
@@ -703,15 +752,17 @@ export async function streamGlobalConversationEvents(
 	// chats it lists are pushed: anything else is a notice stream as before.
 	let sawFirst = false;
 	let pushed: Set<string> | undefined;
+	let heartbeats = false;
 	try {
 		while (!signal.aborted) {
-			const { done, value } = await reader.read();
+			const { done, value } = heartbeats ? await readWithin(reader, request, options?.stallMs ?? EVENT_STREAM_STALL_MS) : await reader.read();
 			if (done) break;
 			buffer += decoder.decode(value, { stream: true });
 			const split = takeSseFrames(buffer);
 			buffer = split.remainder;
 			for (const frame of split.frames) {
 				if (!frame.trim()) continue;
+				if (!heartbeats && isHeartbeatFrame(frame)) heartbeats = true;
 				const first = !sawFirst;
 				sawFirst = true;
 				const head = readSseFrameHead(frame);
