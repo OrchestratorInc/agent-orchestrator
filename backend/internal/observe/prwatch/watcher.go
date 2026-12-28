@@ -228,8 +228,7 @@ func (w *Watcher) passTracked(ctx context.Context, now time.Time) (rest []domain
 	for _, f := range open {
 		ref, _ := domain.ParsePRWatchRef(f.RelatedRef)
 		t, ok := tracked[ref.Key()]
-		if ok && t.Handled && f.RequestedBy == domain.FollowUpRequestedByOrchestrator && f.MatchEvent != domain.PRWatchNeedsUser &&
-			rules.NeedsUserCovers(string(f.MatchEvent)) && !t.PR.Merged && !t.PR.Closed {
+		if ok && rules.FoldNeedsUser(string(f.MatchEvent), f.RequestedBy == domain.FollowUpRequestedByOrchestrator, t.Handled, t.PR.Merged || t.PR.Closed) {
 			// A watch whose instruction no longer fits stays its own.
 			if err := w.fold(ctx, f, now); !errors.Is(err, domain.ErrPRWatchInstructionLimit) {
 				errs = append(errs, err)

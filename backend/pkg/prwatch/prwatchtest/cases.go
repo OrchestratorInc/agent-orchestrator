@@ -110,3 +110,55 @@ func NeedsUserCases() []Case {
 			PR: prwatch.WatchedPR{Read: prwatch.WatchedPRFound, Merged: true}, Now: now, Satisfied: true},
 	}
 }
+
+type AttachmentCase struct {
+	Name        string
+	Watches     []prwatch.NeedsUserWatch
+	Own         bool
+	Instruction string
+	Limit       int
+	Want        prwatch.Attachment
+}
+
+func AttachmentCases() []AttachmentCase {
+	standard := prwatch.NeedsUserInstruction
+	own := prwatch.NeedsUserWatch{ID: "own", Own: true, Open: true, Instruction: standard}
+	user := prwatch.NeedsUserWatch{ID: "user", Open: true, Instruction: "tell the user"}
+	custom := own
+	custom.Instruction = "start next"
+	due := own
+	due.Due = true
+	return []AttachmentCase{
+		{Name: "create", Own: true, Instruction: standard, Limit: 1000, Want: prwatch.Attachment{Instruction: standard, Fits: true}},
+		{Name: "join own", Watches: []prwatch.NeedsUserWatch{own}, Own: true, Instruction: "start next", Limit: 1000, Want: prwatch.Attachment{ExistingID: "own", Instruction: "start next", Fits: true}},
+		{Name: "standard yields to user", Watches: []prwatch.NeedsUserWatch{user}, Own: true, Instruction: standard, Limit: 1000, Want: prwatch.Attachment{ExistingID: "user", Instruction: "tell the user", Fits: true}},
+		{Name: "user replaces standard", Watches: []prwatch.NeedsUserWatch{own}, Instruction: "tell the user", Limit: 1000, Want: prwatch.Attachment{ReplaceID: "own", Instruction: "tell the user", Fits: true}},
+		{Name: "custom stays apart", Watches: []prwatch.NeedsUserWatch{custom}, Instruction: "tell the user", Limit: 1000, Want: prwatch.Attachment{Instruction: "tell the user", Fits: true}},
+		{Name: "due standard stays apart", Watches: []prwatch.NeedsUserWatch{due}, Instruction: "tell the user", Limit: 1000, Want: prwatch.Attachment{Instruction: "tell the user", Fits: true}},
+		{Name: "overflow preserves instruction", Watches: []prwatch.NeedsUserWatch{custom}, Own: true, Instruction: "another instruction", Limit: 12, Want: prwatch.Attachment{ExistingID: "own", Instruction: "start next"}},
+	}
+}
+
+type LifecycleCase struct {
+	Name     string
+	PR       prwatch.WorkerPR
+	Required bool
+}
+
+func LifecycleCases() []LifecycleCase {
+	live := prwatch.WorkerPR{Fixing: true, Orchestrator: true}
+	fired := prwatch.WorkerPR{Orchestrator: true, LastStatus: "fired", LastSeen: prwatch.Seen{Needs: prwatch.Attention{Worked: true}}}
+	edit := func(p prwatch.WorkerPR, change func(*prwatch.WorkerPR)) prwatch.WorkerPR { change(&p); return p }
+	return []LifecycleCase{
+		{"live worker", live, true},
+		{"ended worker fired", fired, true},
+		{"closed", edit(live, func(p *prwatch.WorkerPR) { p.Closed = true }), false},
+		{"user started", edit(live, func(p *prwatch.WorkerPR) { p.UserStarted = true }), false},
+		{"routine", edit(live, func(p *prwatch.WorkerPR) { p.Routine = true }), false},
+		{"no orchestrator", edit(live, func(p *prwatch.WorkerPR) { p.Orchestrator = false }), false},
+		{"already open", edit(live, func(p *prwatch.WorkerPR) { p.OpenWatch = true }), false},
+		{"ended canceled", edit(fired, func(p *prwatch.WorkerPR) { p.LastStatus = "canceled" }), false},
+		{"ended unreadable", edit(fired, func(p *prwatch.WorkerPR) { p.LastSeen.Misses = 1 }), false},
+		{"never worked", edit(fired, func(p *prwatch.WorkerPR) { p.LastSeen.Needs.Worked = false }), false},
+	}
+}
