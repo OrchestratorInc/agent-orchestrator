@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
@@ -86,6 +87,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 				return ports.ChatUserMessage{}, batchInputError{queued.TurnID, err}
 			}
 		}
+		msg = c.providerImages(msg)
 		authored := msg
 		authored.AuthoredByUser = queued.AuthoredByUser
 		msg.Text = c.withSharedSkillInstructions(ctx, authored).Text
@@ -107,7 +109,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 		}
 	}
 	if steer != nil {
-		rendered := excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, *steer))
+		rendered := c.providerImages(excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, *steer)))
 		combined.ClientMessageID = rendered.ClientMessageID
 		combined.Origin = rendered.Origin
 		combined.Settings = rendered.Settings
@@ -163,7 +165,22 @@ func (c *Controller) overflowable(item batchInputItem) bool {
 	return domain.PRFeedbackClientID(item.clientID) || c.harness == domain.HarnessCodex
 }
 
+func (c *Controller) providerImages(msg ports.ChatUserMessage) ports.ChatUserMessage {
+	if len(msg.Content) > 0 {
+		msg.Content = providerContent(msg.Content, c.Capabilities())
+	}
+	return msg
+}
+
+func providerContent(content []ports.ChatContent, capabilities ports.ChatCapabilities) []ports.ChatContent {
+	if len(content) > 0 && !capabilities.Has(ports.ChatCapabilityImages) {
+		return slices.DeleteFunc(slices.Clone(content), func(item ports.ChatContent) bool { return item.Type == "image" && item.StagedImage })
+	}
+	return content
+}
+
 func (c *Controller) fitAgentMessage(ctx context.Context, msg ports.ChatUserMessage) ports.ChatUserMessage {
+	msg = c.providerImages(msg)
 	items := c.fitAgentText(ctx, []batchInputItem{{
 		Text: msg.Text, ContentCount: len(msg.Content), clientID: msg.ClientMessageID,
 		SenderSessionID: msg.SenderSessionID, SenderDisplayName: msg.SenderDisplayName,
@@ -217,7 +234,8 @@ func (c *Controller) fitAgentText(ctx context.Context, items []batchInputItem) [
 		c.log.Warn("chat: Orchestrator text stays inline; overflow file write failed", "session", c.sessionID, "err", err)
 		return items
 	}
-	fitted := make([]batchInputItem, 0, len(items)-len(texts)+1)
+	// Replacing one or more items with a single pointer cannot grow the batch.
+	fitted := make([]batchInputItem, 0, len(items))
 	for i, item := range items {
 		switch {
 		case i == first:

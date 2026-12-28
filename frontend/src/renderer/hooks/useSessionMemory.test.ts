@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCPU, formatMemory } from "./useSessionMemory";
+import { formatCPU, formatMemory, gpuSampleOf, type AppMemoryReading, type SystemMemoryReading } from "./useSessionMemory";
 import { formatDuration, processKind } from "../components/SessionMemoryPanel";
 
 describe("formatMemory", () => {
@@ -30,5 +30,30 @@ describe("formatDuration", () => {
 		expect(formatDuration(38_400)).toBe("38s");
 		expect(formatDuration(250_000)).toBe("4m 10s");
 		expect(formatDuration(3_720_000)).toBe("1h 2m");
+	});
+});
+
+describe("gpuSampleOf", () => {
+	const system = (overrides: Partial<SystemMemoryReading> = {}): SystemMemoryReading =>
+		({ gpuSupported: true, gpuPerProcessSupported: false, gpuPercent: 44, ...overrides }) as SystemMemoryReading;
+	const app = (overrides: Partial<AppMemoryReading> = {}): AppMemoryReading =>
+		({ gpuPercent: 0, gpuMeasured: false, ...overrides }) as AppMemoryReading;
+
+	it("reports a measured zero when per-process GPU use is supported but AO has no reading", () => {
+		expect(gpuSampleOf(system({ gpuPerProcessSupported: true }), app())).toEqual({ host: 44, ao: 0 });
+	});
+
+	it("keeps the Orchestrator figure unknown where per-process GPU use cannot be measured", () => {
+		expect(gpuSampleOf(system({ gpuPerProcessSupported: false }), app())).toEqual({ host: 44, ao: undefined });
+	});
+
+	it("uses AO's measured share when one is present", () => {
+		expect(gpuSampleOf(system(), app({ gpuPercent: 12, gpuMeasured: true }))).toEqual({ host: 44, ao: 12 });
+		expect(gpuSampleOf(system({ gpuPerProcessSupported: true }), app({ gpuPercent: 12, gpuMeasured: true }))).toEqual({ host: 44, ao: 12 });
+	});
+
+	it("is absent without a machine GPU reading", () => {
+		expect(gpuSampleOf(undefined, app())).toBeUndefined();
+		expect(gpuSampleOf(system({ gpuSupported: false }), app())).toBeUndefined();
 	});
 });

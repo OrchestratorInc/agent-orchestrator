@@ -203,7 +203,7 @@ export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessage
 		const outcome = await sendFileNotes(key, owner, sendMessage, t("remote.sendFailed"), new Set(notes.keys()), (ids) => {
 			for (const id of ids) {
 				const threadId = noteThreadId(notes.get(id)!)!;
-				if (!threadIds) markDelivered(threadId, notes.get(id)!.feedback);
+				markDelivered(threadId, notes.get(id)!.feedback);
 				// Everyone on the link sees it went to the agent.
 				if (publishedSlug && !localIds.has(threadId)) void markSent(threadId).catch(() => undefined);
 			}

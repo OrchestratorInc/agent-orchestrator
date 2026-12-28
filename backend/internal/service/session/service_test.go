@@ -7083,3 +7083,18 @@ func TestResumeAgentShowsImportVersionMessage(t *testing.T) {
 		t.Fatalf("err = %#v, want SESSION_IMPORT_RESUME_FAILED with the version message", err)
 	}
 }
+
+type uncertainFileSender struct{ *fakeCommander }
+
+func (uncertainFileSender) SendWithDeliveryState(context.Context, domain.SessionID, string, *ports.SpawnAttachment, ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
+	return "", sessionmanager.ErrDeliveryUnconfirmed
+}
+
+func TestFileSendUnconfirmedPreservesHandle(t *testing.T) {
+	svc := &Service{manager: uncertainFileSender{&fakeCommander{}}}
+	_, err := svc.SendWithDeliveryState(t.Context(), "mer-1", "check", nil, ports.MessageDeliveryOptions{ClientMessageID: "orbit"})
+	var api *apierr.Error
+	if !errors.As(err, &api) || api.Code != "SESSION_DELIVERY_UNCONFIRMED" || !strings.Contains(api.Message, "orbit") || strings.Contains(api.Message, "was written") {
+		t.Fatalf("delivery failure: %v", err)
+	}
+}

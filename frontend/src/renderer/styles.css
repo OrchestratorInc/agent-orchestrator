@@ -1104,6 +1104,42 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	background-color: var(--project-surface);
 }
 
+/* A stuck orchestrator row has no fill over the translucent window, so its
+ * workers scroll inside a window whose top holds at the row's bottom edge: the
+ * window slides down as they slide up, a scroll-driven transform the compositor
+ * runs with the scroll itself, so no scroll speed shows them through the row. */
+html[data-window-translucent="true"] [data-orchestrator-workers-window] {
+	--orchestrator-row-height: calc(var(--spacing) * 8);
+	view-timeline: --orchestrator-workers block;
+	view-timeline-inset: var(--orchestrator-row-height) 0px;
+	clip-path: inset(0 -100vw -100vh);
+	pointer-events: none;
+	animation: orchestrator-workers-window linear both;
+	animation-timeline: --orchestrator-workers;
+	animation-range: exit-crossing 0% exit-crossing 100%;
+}
+
+html[data-window-translucent="true"] [data-orchestrator-workers-window="detailed"] {
+	--orchestrator-row-height: calc(var(--spacing) * 12);
+}
+
+html[data-window-translucent="true"] [data-orchestrator-workers-window] > [data-orchestrator-workers] {
+	pointer-events: auto;
+	animation: orchestrator-workers-list linear both;
+	animation-timeline: --orchestrator-workers;
+	animation-range: exit-crossing 0% exit-crossing 100%;
+}
+
+@keyframes orchestrator-workers-window {
+	from { transform: translateY(0); }
+	to { transform: translateY(100%); }
+}
+
+@keyframes orchestrator-workers-list {
+	from { transform: translateY(0); }
+	to { transform: translateY(-100%); }
+}
+
 .sidebar-v2-projects [data-project-at-end] ~ .edge-fade-cap--end,
 .sidebar-v2-projects [data-fade-start-offset] ~ .edge-fade-cap--start {
 	--edge-fade-surface: var(--project-surface);
@@ -1127,11 +1163,15 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	flex-direction: column;
 }
 
+.sidebar-sections-split[data-extra-section] {
+	--sidebar-section-extra: 36px;
+}
+
 .sidebar-sections-split[data-split="custom"] > [data-orchestrators-section] {
 	flex: none;
 	height: max(
 		var(--sidebar-section-min),
-		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--space-2))
+		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--sidebar-section-extra, 0px) - var(--space-2))
 	);
 }
 
