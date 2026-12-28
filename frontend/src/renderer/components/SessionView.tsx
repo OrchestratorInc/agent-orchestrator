@@ -4846,7 +4846,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							) : null)}
 							{/* A chat opened in a tab stays mounted behind the others too, keeping its scroll and draft. */}
 							{stripTabChats.map((chat) => (
-								<div className={cn("absolute inset-0 z-10 bg-background", chat !== activeTabChat && "invisible pointer-events-none [content-visibility:hidden]")} data-tab-chat={chat.id} inert={chat !== activeTabChat ? true : undefined} key={chat.id}>
+								<div className={cn("absolute inset-0 z-10 bg-background", chat !== activeTabChat && "invisible pointer-events-none")} data-tab-chat={chat.id} inert={chat !== activeTabChat ? true : undefined} key={chat.id}>
 									<Activity mode={chat === activeTabChat ? "visible" : "hidden"}>
 										<SessionPane daemonReady={paneDaemonReady} focusRequested={false} session={chat} takesFocus theme={theme} {...tabChatPaneProps(chat)} />
 									</Activity>
