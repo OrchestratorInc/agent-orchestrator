@@ -151,8 +151,13 @@ func HoldLogin() (release func(), err error) {
 	}
 	// Older Grok versions break a lock whose stamp is over a minute old.
 	stamp := fmt.Appendf(nil, "%d:%d", os.Getpid(), time.Now().Unix())
-	if err := file.Truncate(0); err == nil {
-		_, _ = file.WriteAt(stamp, 0)
+	err = file.Truncate(0)
+	if err == nil {
+		_, err = file.WriteAt(stamp, 0)
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, errors.New("the saved Grok login could not be locked")
 	}
 	return func() { _ = file.Close() }, nil
 }

@@ -13,7 +13,7 @@ export function GrokPlanLimits({ hostId }: { hostId?: string }) {
 	const plan = formatPlanName(account.plan);
 	const empty = !problem && !account.limits?.windows.length;
 	return <div className="px-3 py-2.5" data-grok-plan-limits="">
-		{plan ? <p className="text-xs text-settings-label">{t("settings.codexAccounts.planLabel", { name: plan })}</p> : null}
+		{plan ? <p className="text-xs text-foreground">{t("settings.codexAccounts.planLabel", { name: plan })}</p> : null}
 		{problem?.actionable ? null : <AccountLimits account={account} />}
 		{empty ? <p className="text-xs text-muted-foreground">{t("usage.limits.noWindows")}</p> : null}
 		<AccountProblemNote account={account} />
