@@ -211,7 +211,10 @@ describe("BrowserImportDialog", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
-	it("imports again under a free name, refuses a used one, and says when only history came across", async () => {
+	it.each([
+		{ code: "encrypted-cookies-skipped" as const, count: 12 },
+		{ code: "cookie-database-missing" as const },
+	])("imports again under a free name, refuses a used one, and says when only history came across ($code)", async (warning) => {
 		const existing = { id: "11111111-1111-4111-8111-111111111111", name: "Google Chrome", createdAt: "2026-01-01", updatedAt: "2026-01-01" };
 		aoBridge.browserProfiles = {
 			...originalBridge,
@@ -221,7 +224,7 @@ describe("BrowserImportDialog", () => {
 				sourceProfileNames: ["Default"],
 				destinationProfile: { ...existing, id: "22222222-2222-4222-8222-222222222222", name: "Work" },
 				importedCookies: 0, importedHistoryEntries: 34, skippedCookies: 12,
-				warnings: [{ code: "encrypted-cookies-skipped" as const, count: 12 }],
+				warnings: [warning],
 			}] })),
 			onImportProgress: vi.fn(() => () => undefined),
 		};

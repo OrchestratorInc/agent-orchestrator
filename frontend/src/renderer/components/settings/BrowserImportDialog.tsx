@@ -619,7 +619,7 @@ function ResultStep({ empty, includeCookies, includeHistory, replacedDefault, re
 				<p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-foreground" role="alert">{t("settings.browserImport.defaultReplaced", replacedDefault)}</p>
 			) : null}
 			{includeCookies && result.entries.some(signInsBlocked) ? (
-				<p className="text-sm text-foreground">{t("settings.browserImport.signInsNotCopied", { browser: result.sourceName })}</p>
+				<p className="text-sm text-foreground" role="status">{t("settings.browserImport.signInsNotCopied", { browser: result.sourceName })}</p>
 			) : null}
 			{result.entries.map((entry) => (
 				<div className="rounded-lg border border-border px-3" key={entry.destinationProfile.id}>
@@ -678,7 +678,7 @@ async function findReplacedDefault(
 
 function signInsBlocked(entry: BrowserImportResult["entries"][number]): boolean {
 	return entry.importedCookies === 0
-		&& entry.warnings.some(({ code }) => code === "cookie-database-unreadable" || code === "encrypted-cookies-skipped");
+		&& entry.warnings.some(({ code }) => code === "cookie-database-missing" || code === "cookie-database-unreadable" || code === "encrypted-cookies-skipped");
 }
 
 function isNameTaken(name: string, others: string[]): boolean {
