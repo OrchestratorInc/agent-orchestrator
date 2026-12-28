@@ -97,6 +97,7 @@ const lastProps = () => mocks.chatProps.mock.lastCall?.[0] as {
 describe("shared session chat", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		localStorage.clear();
 		mocks.live = undefined;
 		mocks.features = [];
 		mocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
