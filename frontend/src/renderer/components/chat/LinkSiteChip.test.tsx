@@ -41,8 +41,8 @@ describe("SiteLinkChip", () => {
 	it("names its whole address and contacts nothing before it is opened", () => {
 		vi.mocked(preloadLinkFavicon).mockClear();
 		queryClient.setQueryData(linkPreviewQueryKey("https://example.com/"), { url: "https://example.com/", faviconUrl: "https://example.com/icon.png" });
-		const { container } = render(<><SiteLinkChip href="https://example.com/connect" /><SiteLinkChip href="https://example.com/connect">Open requested URL</SiteLinkChip></>);
-		expect(screen.getByRole("link", { name: "Open requested URL https://example.com/connect" })).toHaveTextContent("example.com");
+		const { container } = render(<SiteLinkChip href="https://example.com/connect" />);
+		expect(screen.getByRole("link", { name: "https://example.com/connect" })).toHaveTextContent("example.com");
 		expect(preloadLinkFavicon).not.toHaveBeenCalled();
 		expect(container.querySelector("img")).toBeNull();
 		expect(render(<ChatMarkdown text="https://example.com/" />).container.querySelector("img")).toHaveAttribute("src", "https://example.com/icon.png");

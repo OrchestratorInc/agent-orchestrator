@@ -79,11 +79,10 @@ export function LinkSiteIcon({ url, className }: { url: string; className?: stri
 }
 
 /**
- * A web link outside a reply's markdown, as the chip it would be inside one: a bare
- * address reads as its site, a link with words shows its site after them. Its address
- * may be untrusted: it is the tooltip and part of the name, and nothing is fetched from it.
+ * A web address outside a reply's markdown, as the site chip it would be inside one.
+ * It may be untrusted: the whole address is its tooltip and name, and nothing is fetched from it.
  */
-export function SiteLinkChip({ href, children }: { href: string; children?: string }) {
+export function SiteLinkChip({ href }: { href: string }) {
 	return (
 		<AppLink
 			href={href}
@@ -92,20 +91,12 @@ export function SiteLinkChip({ href, children }: { href: string; children?: stri
 			systemBrowser
 			noHoverPreview
 			title={href}
-			aria-label={children ? `${children} ${href}` : href}
+			aria-label={href}
 			data-chat-chip=""
 			data-link-chip=""
 			className={LINK_CHIP_CLASS}
 		>
-			{children ? (
-				<>
-					<LinkFavicon className="size-icon-sm shrink-0 self-center" />
-					<span className="shrink-0">{children}</span>
-					<span className="min-w-0 truncate font-normal text-muted-foreground">{linkSiteLabel(href)}</span>
-				</>
-			) : (
-				<LinkSiteChipContent url={href} untrusted />
-			)}
+			<LinkSiteChipContent url={href} untrusted />
 		</AppLink>
 	);
 }
