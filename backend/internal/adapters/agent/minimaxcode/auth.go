@@ -232,6 +232,17 @@ func oauthAuthStatus(dataDir string) ports.AgentAuthStatus {
 	return status
 }
 
+func hasAuthState(authHome string) (bool, error) {
+	paths, err := scopedAuthStatePaths(authHome)
+	if err != nil || len(paths) > 0 {
+		return len(paths) > 0, err
+	}
+	if _, err = os.Lstat(filepath.Join(authHome, "auth-state.json")); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // scopedAuthStatePaths lists <authHome>/<buildEnv>/<region>/mcode-public/
 // auth-state.json files that exist. It reads directories rather than globbing,
 // so a profile path containing pattern characters such as [1] stays literal.

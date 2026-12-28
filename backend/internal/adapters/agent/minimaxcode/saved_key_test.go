@@ -93,27 +93,54 @@ func TestSavedKeyIsUsedOnlyWithoutACredentialOfTheUsersOwn(t *testing.T) {
 
 func TestSavedKeyKeepsASignInMadeInsideTheSession(t *testing.T) {
 	clearAuthCredentialEnv(t)
-	source, data := t.TempDir(), t.TempDir()
-	launch := func() string {
-		t.Helper()
-		if err := New().GetAgentHooks(t.Context(), ports.WorkspaceHookConfig{
-			DataDir: data, SessionID: "saved-1", Env: map[string]string{"MINIMAX_DATA_DIR": source, savedKeyEnv: "test-secret"},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		profile, _ := profilePath(data, "saved-1")
-		raw, err := os.ReadFile(filepath.Join(profile, "config.yaml"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	if raw := launch(); !strings.Contains(raw, "${MINIMAX_API_KEY}") {
-		t.Fatalf("saved key is not used:\n%s", raw)
-	}
-	profile, _ := profilePath(data, "saved-1")
-	writeRefreshFixture(t, filepath.Join(profile, "auth", "prod", "en", "mcode-public", "auth-state.json"), `{"status":"authenticated"}`)
-	if raw := launch(); strings.Contains(raw, "MINIMAX_API_KEY") {
-		t.Fatalf("saved key overrides the session's own sign-in:\n%s", raw)
+	state := filepath.Join("auth", "prod", "en", "mcode-public", "auth-state.json")
+	for _, tc := range []struct {
+		name string
+		// source prepares the user's own profile.
+		source func(t *testing.T, dir string)
+		kept   bool
+	}{
+		{"no auth folder", func(*testing.T, string) {}, true},
+		{"auth folder without a state", func(t *testing.T, dir string) {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, state)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"signed out", func(t *testing.T, dir string) {
+			writeRefreshFixture(t, filepath.Join(dir, state), `{"status":"anonymous"}`)
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, data := t.TempDir(), t.TempDir()
+			tc.source(t, source)
+			writeRefreshFixture(t, filepath.Join(source, "config.yaml"), "telemetry: first\n")
+			launch := func() string {
+				t.Helper()
+				if err := New().GetAgentHooks(t.Context(), ports.WorkspaceHookConfig{
+					DataDir: data, SessionID: "saved-1", Env: map[string]string{"MINIMAX_DATA_DIR": source, savedKeyEnv: "test-secret"},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				profile, _ := profilePath(data, "saved-1")
+				raw, err := os.ReadFile(filepath.Join(profile, "config.yaml"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(raw)
+			}
+			if raw := launch(); !strings.Contains(raw, "${MINIMAX_API_KEY}") {
+				t.Fatalf("saved key is not used:\n%s", raw)
+			}
+			profile, _ := profilePath(data, "saved-1")
+			writeRefreshFixture(t, filepath.Join(profile, state), `{"status":"authenticated"}`)
+			writeRefreshFixture(t, filepath.Join(source, "config.yaml"), "telemetry: second\n")
+			raw := launch()
+			if kept := oauthAuthStatus(profile) == ports.AgentAuthStatusConfigured; kept != tc.kept || strings.Contains(raw, "MINIMAX_API_KEY") == tc.kept {
+				t.Fatalf("sign-in kept = %v, want %v, config:\n%s", kept, tc.kept, raw)
+			}
+			if !strings.Contains(raw, "telemetry: second") {
+				t.Fatalf("config was not refreshed:\n%s", raw)
+			}
+		})
 	}
 }

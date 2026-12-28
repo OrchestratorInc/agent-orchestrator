@@ -301,6 +301,17 @@ func refreshProfileCredentials(ctx context.Context, target, source string) error
 	if hasSourceAuth && !info.IsDir() {
 		return errors.New("MiniMax source auth must be a directory")
 	}
+	// MiniMax creates auth/ before any sign-in and writes a state file on
+	// sign-out. A source without one never signed in, so a sign-in made inside
+	// the session stays, with its region.
+	keepSignIn := false
+	if hasSourceAuth && oauthAuthStatus(target) == ports.AgentAuthStatusConfigured {
+		used, err := hasAuthState(stagedAuth)
+		if err != nil {
+			return err
+		}
+		keepSignIn = !used
+	}
 	var undo []func() error
 	rollback := func(cause error) error {
 		for i := len(undo) - 1; i >= 0; i-- {
@@ -346,16 +357,16 @@ func refreshProfileCredentials(ctx context.Context, target, source string) error
 	}
 	// Config-only providers need no source auth directory. MiniMax may create
 	// private auth state at runtime; leave it intact on restore.
-	if hasSourceAuth {
+	if hasSourceAuth && !keepSignIn {
 		if err := replace(stagedAuth, filepath.Join(target, "auth"), filepath.Join(staging, "previous"), "auth"); err != nil {
 			return rollback(err)
 		}
 	}
-	if _, err := os.Lstat(stagedPreference); err == nil {
+	if _, err := os.Lstat(stagedPreference); err == nil && !keepSignIn {
 		if err := replace(stagedPreference, filepath.Join(target, filepath.FromSlash(nativeRegionPreference)), filepath.Join(staging, "previous-region.json"), "region preference"); err != nil {
 			return rollback(err)
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return rollback(err)
 	}
 	if err := ctx.Err(); err != nil {
