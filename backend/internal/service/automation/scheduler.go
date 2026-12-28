@@ -22,8 +22,9 @@ const (
 	spawnLease        = 2 * time.Minute
 	maxRunErrorBytes  = 512
 
-	unfinishedRunMessage = "Did not finish before the next scheduled run"
-	failedTurnMessage    = "The agent turn failed"
+	unfinishedRunMessage      = "Did not finish before the next scheduled run"
+	failedTurnMessage         = "The agent turn failed"
+	heldContinuedQueueMessage = "Could not continue session: its queue is held behind a failed turn"
 )
 
 var (
@@ -165,10 +166,30 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	if run.Prompt != "" {
 		prompt = run.Prompt
 	}
-	if id, ok := s.lastRunSession(ctx, store, definition); ok {
-		if err := s.spawner.SendAutomationPrompt(ctx, id, prompt, string(run.ID), definition.DisplayName, definition.OwnerID); err != nil {
-			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
-			return errors.Join(err, markErr)
+	if id, ok, held, holdErr := s.lastRunSession(ctx, store, definition, now); holdErr != nil {
+		_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(holdErr), now)
+		return errors.Join(holdErr, markErr)
+	} else if held {
+		_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, heldContinuedQueueMessage, now)
+		return markErr
+	} else if ok {
+		turnID, state, sendErr := s.sendAutomationPrompt(ctx, id, prompt, string(run.ID), definition.DisplayName, definition.OwnerID)
+		if sendErr != nil {
+			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(sendErr), now)
+			return errors.Join(sendErr, markErr)
+		}
+		if state == ports.MessageDeliveryQueued && turnID != "" {
+			if held, err := s.continuedSessionQueueHeld(ctx, store, id, now); err == nil && held {
+				cancelErr := s.cancelQueuedAutomationTurn(context.WithoutCancel(ctx), store, id, turnID, now)
+				if cancelErr == nil {
+					_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, heldContinuedQueueMessage, now)
+					return markErr
+				}
+				if !errors.Is(cancelErr, domain.ErrQueuedTurnNotAvailable) {
+					_, markErr := store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, id, now)
+					return errors.Join(cancelErr, markErr)
+				}
+			}
 		}
 		_, err = store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, id, now)
 		return err
@@ -231,28 +252,92 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	return err
 }
 
-func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, definition domain.Automation) (domain.SessionID, bool) {
+func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, definition domain.Automation, now time.Time) (domain.SessionID, bool, bool, error) {
 	if !definition.ContinueSession {
-		return "", false
+		return "", false, false, nil
 	}
 	id, found, err := store.LatestAutomationRunSessionID(ctx, definition.ID)
 	if err != nil || !found {
-		return "", false
+		return "", false, false, nil
 	}
 	session, found, err := store.GetSession(ctx, id)
 	if err != nil || !found {
-		return "", false
+		return "", false, false, nil
 	}
 	if keep, err := s.continuable(ctx, definition, session); err != nil || !keep || ownerChanged(definition, session) {
-		return "", false
+		return "", false, false, nil
+	}
+	if held, err := s.continuedSessionQueueHeld(ctx, store, id, now); err != nil {
+		return "", false, false, err
+	} else if held {
+		return "", false, true, nil
 	}
 	if session.Activity.State == domain.ActivityExited {
 		if err := s.spawner.ResumeAutomationAgent(ctx, id, definition.OwnerID); err != nil {
 			s.logger.Warn("automation run starts a new session: resume failed", "automation", definition.ID, "session", id, "err", err)
-			return "", false
+			return "", false, false, nil
 		}
 	}
-	return id, true
+	return id, true, false, nil
+}
+
+type automationPromptStateSender interface {
+	SendAutomationPromptState(context.Context, domain.SessionID, string, string, string, string) (string, ports.MessageDeliveryState, error)
+}
+
+func (s *Service) sendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) (string, ports.MessageDeliveryState, error) {
+	if sender, ok := s.spawner.(automationPromptStateSender); ok {
+		return sender.SendAutomationPromptState(ctx, id, message, clientMessageID, automationName, ownerID)
+	}
+	return "", "", s.spawner.SendAutomationPrompt(ctx, id, message, clientMessageID, automationName, ownerID)
+}
+
+type queueHoldReader interface {
+	ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
+	ConversationQueueHeld(context.Context, string, time.Time) (bool, error)
+	ConversationQueueHeldByFailedTurn(context.Context, string) (bool, error)
+	ListVisibleRunningTurnProviderIDs(context.Context, string) ([]string, error)
+	NextQueuedTurn(context.Context, string) (domain.QueuedTurn, error)
+	CancelQueuedTurnByID(context.Context, string, string, time.Time) error
+}
+
+func (s *Service) continuedSessionQueueHeld(ctx context.Context, store schedulerStore, sessionID domain.SessionID, now time.Time) (bool, error) {
+	q, ok := store.(queueHoldReader)
+	if !ok {
+		return false, nil
+	}
+	conv, err := q.ConversationForSession(ctx, sessionID)
+	if errors.Is(err, domain.ErrNoConversation) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if held, err := q.ConversationQueueHeld(ctx, conv.ID, now); err != nil || held {
+		return held, err
+	}
+	running, err := q.ListVisibleRunningTurnProviderIDs(ctx, conv.ID)
+	if err != nil || len(running) > 0 {
+		return false, err
+	}
+	if _, err := q.NextQueuedTurn(ctx, conv.ID); errors.Is(err, domain.ErrNoQueuedTurn) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return q.ConversationQueueHeldByFailedTurn(ctx, conv.ID)
+}
+
+func (s *Service) cancelQueuedAutomationTurn(ctx context.Context, store schedulerStore, sessionID domain.SessionID, turnID string, now time.Time) error {
+	q, ok := store.(queueHoldReader)
+	if !ok {
+		return errors.New("queue store unavailable")
+	}
+	conv, err := q.ConversationForSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	return q.CancelQueuedTurnByID(ctx, conv.ID, turnID, now)
 }
 
 func (s *Service) closeLastRunOrchestrator(ctx context.Context, store schedulerStore, definition domain.Automation) error {
@@ -548,6 +633,10 @@ type chatDrainPendingChecker interface {
 	ChatDrainPending(domain.SessionID) bool
 }
 
+type chatDrainFence interface {
+	WithChatDrainFence(domain.SessionID, func() (bool, error)) (bool, error)
+}
+
 func (s *Service) failRunOnTerminalTurn(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, keep bool, now time.Time) (bool, error) {
 	if session.IsTerminated || (session.Kind != domain.KindWorker && !keep) || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
 		return false, nil
@@ -558,11 +647,17 @@ func (s *Service) failRunOnTerminalTurn(ctx context.Context, store schedulerStor
 	if s.spawner != nil && s.spawner.ResumeAfterQuitPending(session.ID) {
 		return false, nil
 	}
+	fail := func() (bool, error) {
+		_, failed, err := store.FailAutomationRunIfTurnFailed(ctx, run.ID, session.ID, keep, now, formatTurnFailureMessage)
+		return failed, err
+	}
+	if fence, ok := s.spawner.(chatDrainFence); ok {
+		return fence.WithChatDrainFence(session.ID, fail)
+	}
 	if checker, ok := s.spawner.(chatDrainPendingChecker); ok && checker.ChatDrainPending(session.ID) {
 		return false, nil
 	}
-	_, failed, err := store.FailAutomationRunIfTurnFailed(ctx, run.ID, session.ID, keep, now, formatTurnFailureMessage)
-	return failed, err
+	return fail()
 }
 
 func runError(err error) string {

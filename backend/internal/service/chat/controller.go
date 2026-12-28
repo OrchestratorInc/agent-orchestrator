@@ -415,9 +415,11 @@ type Controller struct {
 	// queuedSwitchAsked is set when the last drain asked for the switch the head of
 	// the queue waits for. A child turn that ends later asks again.
 	queuedSwitchAsked    bool
+	stopMu               sync.Mutex
 	stopCleanups         int
 	queuedSwitchDeferred bool
 	deferredDrainPending int
+	drainFence           *sync.RWMutex
 	// preserveProviderOnStop is set before deliberate daemon detach. It prevents
 	// the closing controller from projecting a false provider exit or failing work
 	// that the detached host continues to run.
@@ -3029,14 +3031,17 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		if err != nil {
 			return err
 		}
+		c.stopMu.Lock()
 		c.mu.Lock()
 		c.queuedSwitchAsked = preview[0].ProviderSwitchJSON != ""
 		if c.stopCleanups > 0 {
 			c.queuedSwitchDeferred = true
 			c.mu.Unlock()
+			c.stopMu.Unlock()
 			return nil
 		}
 		c.mu.Unlock()
+		c.stopMu.Unlock()
 		if preview[0].ProviderSwitchJSON != "" {
 			// The message was sent to another agent. A chat that is moving to another
 			// interface cannot switch agents on the way, so the message fails where
@@ -3420,6 +3425,8 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 
+	c.stopMu.Lock()
+	defer c.stopMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.handoff != controllerHandoffNone {
@@ -3497,9 +3504,11 @@ func (c *Controller) beginForcedBranchHandoff(ctx context.Context, expectedTurnI
 			restoreSteers = restore
 		}
 	}
+	c.stopMu.Lock()
 	c.mu.Lock()
 	if c.handoff != controllerHandoffNone || c.stopCleanups > 0 {
 		c.mu.Unlock()
+		c.stopMu.Unlock()
 		restoreSteers()
 		return domain.ProviderSwitchResult{}, ErrControllerHandoff
 	}
@@ -3507,6 +3516,7 @@ func (c *Controller) beginForcedBranchHandoff(ctx context.Context, expectedTurnI
 	c.handoff = controllerHandoffIdleBranch
 	c.branchHandoffDone = make(chan struct{})
 	c.mu.Unlock()
+	c.stopMu.Unlock()
 	terminated := false
 	fail := func(err error) (domain.ProviderSwitchResult, error) {
 		restoreSteers()

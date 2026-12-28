@@ -1011,6 +1011,14 @@ func (c chatLauncher) HasLiveChatController(id domain.SessionID) bool {
 	return c.svc.HasLiveChatController(id)
 }
 
+func (c chatLauncher) ChatDrainPending(id domain.SessionID) bool {
+	return c.svc.ChatDrainPending(id)
+}
+
+func (c chatLauncher) WithChatDrainFence(id domain.SessionID, fn func() (bool, error)) (bool, error) {
+	return c.svc.WithChatDrainFence(id, fn)
+}
+
 func (c chatLauncher) HibernateChat(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.HibernateChat(ctx, id)
 }

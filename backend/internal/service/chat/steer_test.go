@@ -1189,11 +1189,10 @@ func TestPromoteQueuedTurnIsAcceptedWhileAStoppedTurnIsCleanedUp(t *testing.T) {
 		t.Fatalf("InterruptTurnWithCleanup: %v", err)
 	}
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["after the stop"] == domain.TurnStateRunning
+		return turnStateByText(t, s)["after the stop"] == domain.TurnStateRunning &&
+			!h.svc.ChatDrainPending(testSession) &&
+			len(provider.sentTexts()) == 2
 	})
-	if h.svc.ChatDrainPending(testSession) {
-		t.Fatal("expected ChatDrainPending cleared after promoted turn started")
-	}
 	if got := provider.sentTexts(); len(got) != 2 || got[1] != "after the stop" {
 		t.Fatalf("provider received %v, want the message once after the cleanup", got)
 	}

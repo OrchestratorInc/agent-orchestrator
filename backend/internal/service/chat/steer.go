@@ -461,12 +461,14 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 	needsRefresh := c.needsEndpointRefresh()
 	starter, canStartAtomically := c.store.(atomicQueuedTurnStarter)
 	now := c.now()
+	c.stopMu.Lock()
 	c.mu.Lock()
 	deferred := c.stopCleanups > 0 || c.pauseDrainForSwitch || len(c.queueStops) > 0 || c.endpointRefreshInFlight || next.ProviderSwitchJSON != "" || needsRefresh
+	c.mu.Unlock()
 	if canStartAtomically && !deferred {
 		engaged := domain.UserSentMessage(next.Origin, next.SenderSessionID, next.AuthoredByUser)
 		startErr := starter.ReleaseQueueAndStartQueuedTurn(ctx, c.conversation.ID, turnID, engaged, now)
-		c.mu.Unlock()
+		c.stopMu.Unlock()
 		if startErr != nil {
 			if errors.Is(startErr, domain.ErrQueuedTurnNotAvailable) {
 				return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, startErr)
@@ -479,6 +481,11 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 		}
 		return PromoteQueuedTurnResult{SourceTurnID: turnID, ProviderTurnID: sent.ProviderTurnID}, nil
 	}
+	c.stopMu.Unlock()
+	if c.drainFence != nil {
+		c.drainFence.Lock()
+	}
+	c.mu.Lock()
 	c.deferredDrainPending++
 	c.mu.Unlock()
 	defer func() {
@@ -489,7 +496,13 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 		c.mu.Unlock()
 	}()
 	if err := releaseHeldQueue(ctx, c.store, c.conversation.ID); err != nil {
+		if c.drainFence != nil {
+			c.drainFence.Unlock()
+		}
 		return PromoteQueuedTurnResult{}, errors.Errorf("release held queue: %w", err)
+	}
+	if c.drainFence != nil {
+		c.drainFence.Unlock()
 	}
 	if err := c.drainLocked(ctx, true); err != nil {
 		return PromoteQueuedTurnResult{}, err

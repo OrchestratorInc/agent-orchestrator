@@ -128,6 +128,7 @@ type Service struct {
 	draftGen           uint64
 	draftCleared       func(domain.SessionID)
 	wakeMu             sync.Mutex
+	drainFenceMu       sync.RWMutex
 	waking             map[domain.SessionID]int
 	sendHolds          map[domain.SessionID]chan struct{}
 	wakeRuns           map[domain.SessionID]*wakeRun
@@ -1525,6 +1526,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// replaced can be told apart from the current one's.
 	controller := newController(
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
+	controller.drainFence = &s.drainFenceMu
 	if switchKeepsQueue {
 		controller.pendingResume, _ = ctx.Value(resumeSwitchKey{}).(*switchResume)
 	}
@@ -1873,27 +1875,34 @@ func (s *Service) HasLiveChatController(sessionID domain.SessionID) bool {
 // ChatDrainPending reports whether an accepted queued-turn start or deferred
 // drain is still waiting to dispatch this session's queue.
 func (s *Service) ChatDrainPending(sessionID domain.SessionID) bool {
-	s.wakeMu.Lock()
-	wake := s.backgroundWakes[sessionID]
-	wakePending := wake != nil && (wake.drain || wake.draining)
-	s.wakeMu.Unlock()
-	if wakePending {
-		return true
-	}
 	s.mu.RLock()
 	controller := s.controllers[sessionID]
 	s.mu.RUnlock()
-	if controller == nil {
-		return false
+	s.wakeMu.Lock()
+	wake := s.backgroundWakes[sessionID]
+	pending := wake != nil && (wake.drain || wake.draining)
+	if !pending && controller != nil {
+		controller.mu.Lock()
+		pending = controller.deferredDrainPending > 0 ||
+			controller.queuedSwitchAsked ||
+			controller.queuedSwitchDeferred ||
+			(controller.endpointRefreshInFlight && controller.endpointRefreshDrain) ||
+			(controller.pauseDrainForSwitch && controller.deferredDrainForSwitch)
+		controller.mu.Unlock()
 	}
-	controller.mu.Lock()
-	pending := controller.deferredDrainPending > 0 ||
-		controller.queuedSwitchAsked ||
-		controller.queuedSwitchDeferred ||
-		(controller.endpointRefreshInFlight && controller.endpointRefreshDrain) ||
-		(controller.pauseDrainForSwitch && controller.deferredDrainForSwitch)
-	controller.mu.Unlock()
+	s.wakeMu.Unlock()
 	return pending
+}
+
+// WithChatDrainFence runs fn while holding a read fence against deferred
+// queued-turn starts releasing a hold, skipping fn if a drain is already pending.
+func (s *Service) WithChatDrainFence(sessionID domain.SessionID, fn func() (bool, error)) (bool, error) {
+	s.drainFenceMu.RLock()
+	defer s.drainFenceMu.RUnlock()
+	if s.ChatDrainPending(sessionID) {
+		return false, nil
+	}
+	return fn()
 }
 
 // HasLiveControllerForOwner is the typed-owner form used by reviewer chats.
@@ -2417,18 +2426,23 @@ func (s *Service) InterruptTurnWithCleanup(ctx context.Context, id domain.Sessio
 	if cleanup == nil {
 		return controller.InterruptTurn(ctx, turnID)
 	}
-	controller.mu.Lock()
+	controller.stopMu.Lock()
 	controller.stopCleanups++
-	controller.mu.Unlock()
+	controller.stopMu.Unlock()
 	defer func() {
-		controller.mu.Lock()
+		controller.stopMu.Lock()
 		controller.stopCleanups--
-		release := controller.stopCleanups == 0 && controller.queuedSwitchDeferred
-		if release {
-			controller.queuedSwitchDeferred = false
-			controller.deferredDrainPending++
+		release := false
+		if controller.stopCleanups == 0 {
+			controller.mu.Lock()
+			if controller.queuedSwitchDeferred {
+				controller.queuedSwitchDeferred = false
+				controller.deferredDrainPending++
+				release = true
+			}
+			controller.mu.Unlock()
 		}
-		controller.mu.Unlock()
+		controller.stopMu.Unlock()
 		if release {
 			controller.triggerDeferredDrain()
 		}

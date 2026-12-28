@@ -66,11 +66,27 @@ type chatDrainPendingChecker interface {
 	ChatDrainPending(domain.SessionID) bool
 }
 
+type chatDrainFence interface {
+	WithChatDrainFence(domain.SessionID, func() (bool, error)) (bool, error)
+}
+
 // ChatDrainPending reports whether an accepted queued-turn start or deferred
 // drain is still waiting to dispatch this session's chat queue.
 func (m *Manager) ChatDrainPending(id domain.SessionID) bool {
 	checker, ok := m.chat.(chatDrainPendingChecker)
 	return ok && checker.ChatDrainPending(id)
+}
+
+// WithChatDrainFence runs fn under chat's drain fence when supported so a
+// deferred Send Now cannot release a queue hold between check and write.
+func (m *Manager) WithChatDrainFence(id domain.SessionID, fn func() (bool, error)) (bool, error) {
+	if fence, ok := m.chat.(chatDrainFence); ok {
+		return fence.WithChatDrainFence(id, fn)
+	}
+	if m.ChatDrainPending(id) {
+		return false, nil
+	}
+	return fn()
 }
 
 type chatEnvironmentPreflighter interface {

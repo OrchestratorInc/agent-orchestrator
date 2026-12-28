@@ -7188,24 +7188,42 @@ func (m *Manager) SendWithClientMessageID(ctx context.Context, id domain.Session
 // SendAutomationPrompt delivers a run's prompt under its automation's name. One a
 // bot owns goes to Chat without being deferred across an interface switch.
 func (m *Manager) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {
-	if ownerID == "" {
-		return m.send(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), SenderName: automationName})
-	}
-	if store, ok := m.store.(interfaceTransitionStore); ok {
-		if _, active, err := store.GetActiveSessionInterfaceTransition(ctx, id); err != nil {
-			return err
-		} else if active {
-			return ErrInterfaceTransitionInProgress
+	_, _, err := m.SendAutomationPromptState(ctx, id, message, clientMessageID, automationName, ownerID)
+	return err
+}
+
+// SendAutomationPromptState is SendAutomationPrompt that also returns the Chat
+// turn ID and delivery state so automation can distinguish a held queued prompt.
+func (m *Manager) SendAutomationPromptState(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) (string, ports.MessageDeliveryState, error) {
+	options := ports.MessageDeliveryOptions{InteractionAt: m.clock(), SenderName: automationName}
+	if ownerID != "" {
+		if store, ok := m.store.(interfaceTransitionStore); ok {
+			if _, active, err := store.GetActiveSessionInterfaceTransition(ctx, id); err != nil {
+				return "", "", err
+			} else if active {
+				return "", "", ErrInterfaceTransitionInProgress
+			}
 		}
+		options.ExpectedOwnerID = ownerID
+		turnID, handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options)
+		if err != nil {
+			return "", "", err
+		}
+		if !handled {
+			return "", "", errors.WithStack(ports.ErrChatUnsupported)
+		}
+		return turnID, state, nil
 	}
-	_, handled, err := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{InteractionAt: m.clock(), ExpectedOwnerID: ownerID, SenderName: automationName})
-	if err != nil {
-		return err
+	if queued, err := m.queueDuringInterfaceTransition(ctx, id, message, clientMessageID, options); err != nil {
+		return "", "", errors.Errorf("send %s: interface transition: %w", id, err)
+	} else if queued {
+		return "", ports.MessageDeliveryQueued, nil
 	}
-	if !handled {
-		return errors.WithStack(ports.ErrChatUnsupported)
+	if turnID, handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options); handled {
+		return turnID, state, err
 	}
-	return nil
+	state, err := m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil)
+	return "", state, err
 }
 
 type semanticDeliveryStore interface {
