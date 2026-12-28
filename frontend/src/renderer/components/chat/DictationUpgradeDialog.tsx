@@ -117,8 +117,6 @@ export function useDictationUpgrade(ownerKey?: string) {
 	}, [ownerKey]);
 	const toast = (title: string, body: string | undefined, tone: "info" | "success" | "error") =>
 		useUiStore.getState().showGlobalToast(title, body, { tone, dedupeKey: "dictation-install" });
-	// The dictation language picks which Phonon is offered; the full catalog is on the Advanced models page.
-	const english = dictationLanguage().toLowerCase().startsWith("en");
 	const requestStart = async (onStart: () => void) => {
 		if (checking.current || open) return;
 		checking.current = true;
@@ -148,6 +146,8 @@ export function useDictationUpgrade(ownerKey?: string) {
 				return;
 			}
 			const models: Record<string, ModelOption> = {};
+			// Read after publishing the status, which can bring a different language from the daemon.
+			const english = dictationLanguage().toLowerCase().startsWith("en");
 			const phonon = english && data.models.some((model) => model.id === englishModel) ? englishModel : recommendedModel;
 			for (const id of [phonon, whisperModel, bestOverallModel]) {
 				const found = data.models.find((model) => model.id === id);

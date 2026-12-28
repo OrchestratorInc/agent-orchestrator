@@ -331,6 +331,19 @@ it("offers Phonon, Whisper and the best overall model, and nothing else from the
 	expect(offered[2]).toHaveTextContent("Best overall");
 });
 
+it("offers the multilingual Phonon when the daemon's language replaces a cached English one", async () => {
+	setDictationLanguage("en");
+	try {
+		api.GET.mockResolvedValue({ data: { ...initial, selected: "", language: "de", languageConfigured: true, models: catalog } });
+		render(<Harness />);
+		await userEvent.click(screen.getByText("Dictate"));
+		expect(await screen.findByRole("button", { name: "Use Phonon 2.5" })).toHaveAttribute("aria-current", "true");
+		expect(screen.queryByRole("button", { name: "Use Phonon 2.5 English" })).not.toBeInTheDocument();
+	} finally {
+		setDictationLanguage(null);
+	}
+});
+
 it("recommends Whisper for a language the other picks do not speak", async () => {
 	setDictationLanguage("hi");
 	try {
