@@ -96,17 +96,36 @@ func TestV2LeavesATerminalWithUnsentTextAlone(t *testing.T) {
 
 func TestV2LeavesAnEarlierTerminalOrchestratorAlone(t *testing.T) {
 	ctx := context.Background()
-	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)
-	asOrchestrator(store)
-	newer := store.sessions["session-1"]
-	newer.ID, newer.Mode, newer.CreatedAt = "session-2", domain.SessionModeChat, newer.CreatedAt.Add(time.Hour)
-	store.sessions["session-2"] = newer
-	setOrchestratorMode(manager, domain.OrchestratorModeV2)
-	if err := manager.MoveTerminalOrchestratorsToChat(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, found, _ := store.GetLatestSessionInterfaceTransition(ctx, "session-1"); found {
-		t.Fatal("the project's earlier terminal orchestrator was moved to chat beside its newer one")
+	for name, tc := range map[string]struct {
+		newer   domain.ActivityState
+		restore bool
+	}{
+		"newer one awake":            {newer: domain.ActivityIdle},
+		"newer one asleep":           {newer: domain.ActivityExited},
+		"earlier one restored in V2": {newer: domain.ActivityExited, restore: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)
+			asOrchestrator(store)
+			earlier := store.sessions["session-1"]
+			newer := earlier
+			newer.ID, newer.Mode, newer.CreatedAt = "session-2", domain.SessionModeChat, newer.CreatedAt.Add(time.Hour)
+			newer.Activity.State = tc.newer
+			store.sessions["session-2"] = newer
+			setOrchestratorMode(manager, domain.OrchestratorModeV2)
+			if tc.restore {
+				earlier.IsTerminated, earlier.Activity.State = true, domain.ActivityExited
+				store.sessions["session-1"] = earlier
+				if _, err := manager.RestoreWithMode(ctx, "session-1"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := manager.MoveTerminalOrchestratorsToChat(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, found, _ := store.GetLatestSessionInterfaceTransition(ctx, "session-1"); found {
+				t.Fatal("the project's earlier terminal orchestrator was moved to chat beside its newer one")
+			}
+		})
 	}
 }
 

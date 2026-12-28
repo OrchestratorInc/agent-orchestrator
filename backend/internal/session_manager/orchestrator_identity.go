@@ -261,19 +261,17 @@ func (m *Manager) MoveTerminalOrchestratorsToChat(ctx context.Context) error {
 		return err
 	}
 	for _, rec := range recs {
-		if !replacedOrchestrator(rec, recs) {
-			m.moveTerminalOrchestratorToChat(ctx, rec)
-		}
+		m.moveTerminalOrchestratorToChat(ctx, rec)
 	}
 	return nil
 }
 
-// replacedOrchestrator reports whether the project has a newer running orchestrator, as when the user reopened its
+// replacedOrchestrator reports whether the project has a newer orchestrator, awake or asleep, as when the user reopened its
 // earlier terminal in V1. Moving that one to Chat too would give the project two.
 func replacedOrchestrator(rec domain.SessionRecord, recs []domain.SessionRecord) bool {
 	return rec.Kind == domain.KindOrchestrator && slices.ContainsFunc(recs, func(other domain.SessionRecord) bool {
 		return other.Kind == domain.KindOrchestrator && other.ProjectID == rec.ProjectID && !other.IsTerminated &&
-			other.Activity.State != domain.ActivityExited && other.CreatedAt.After(rec.CreatedAt)
+			other.CreatedAt.After(rec.CreatedAt)
 	})
 }
 
@@ -285,7 +283,15 @@ func (m *Manager) moveTerminalOrchestratorToChat(ctx context.Context, rec domain
 		m.chat == nil || !m.chat.SupportsChat(rec.Harness) || m.composerHoldsDraft(ctx, rec, m.lastTerminalInputAt(rec)) {
 		return
 	}
-	_, err := m.StartInterfaceTransition(ctx, rec.ID, domain.SessionModeChat,
+	recs, err := m.store.ListSessions(ctx, rec.ProjectID)
+	if err != nil {
+		m.logger.Warn("list a project's orchestrators", "sessionID", rec.ID, "error", err)
+		return
+	}
+	if replacedOrchestrator(rec, recs) {
+		return
+	}
+	_, err = m.StartInterfaceTransition(ctx, rec.ID, domain.SessionModeChat,
 		domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
 	if err != nil && !errors.Is(err, ErrInterfaceTransitionInProgress) && !errors.Is(err, ErrInterfaceAlreadySelected) {
 		m.logger.Warn("move terminal orchestrator to chat", "sessionID", rec.ID, "error", err)
@@ -309,9 +315,7 @@ func (m *Manager) RefreshOrchestratorPrompts(ctx context.Context, projectID doma
 	}
 	var errs []error
 	for _, rec := range recs {
-		if !replacedOrchestrator(rec, recs) {
-			m.moveTerminalOrchestratorToChat(ctx, rec)
-		}
+		m.moveTerminalOrchestratorToChat(ctx, rec)
 		if !liveOrchestratorChat(rec) {
 			continue
 		}
