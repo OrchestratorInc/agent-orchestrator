@@ -99,7 +99,7 @@ const switchFailure = vi.hoisted(() => ({
 }));
 
 const configState = vi.hoisted(() => ({
-	options: [] as ChatConfigOption[], loaded: false, error: undefined as string | undefined,
+	options: [] as ChatConfigOption[], loaded: false, error: undefined as string | undefined, clearError: vi.fn(),
 }));
 
 const sideMocks = vi.hoisted(() => ({

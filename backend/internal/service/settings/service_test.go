@@ -44,6 +44,10 @@ func (*hibernationSettingsStore) SetSkillSharing(context.Context, bool, time.Tim
 	return nil
 }
 
+func (*hibernationSettingsStore) SetBackgroundCI(context.Context, bool, time.Time) error {
+	return nil
+}
+
 func (*hibernationSettingsStore) SetCommitAttribution(context.Context, bool, time.Time) error {
 	return nil
 }

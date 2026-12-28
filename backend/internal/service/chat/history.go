@@ -457,6 +457,7 @@ func (s *Service) EditMessage(
 	replacement.artifactTurns = source.artifactTurns
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
+	replacement.queuedDeliveryCheck = source.queuedDeliveryCheck
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
 	replacement.onTurnFinished = source.onTurnFinished
@@ -992,6 +993,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	replacement.artifactTurns = source.artifactTurns
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
+	replacement.queuedDeliveryCheck = source.queuedDeliveryCheck
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
 	replacement.onTurnFinished = source.onTurnFinished
@@ -1125,6 +1127,7 @@ func (s *Service) restoreClosedSourceController(
 	replacement.artifactTurns = source.artifactTurns
 	replacement.workspaceDir = source.workspaceDir
 	replacement.turnsDispatched = source.turnsDispatched
+	replacement.queuedDeliveryCheck = source.queuedDeliveryCheck
 	replacement.telemetry = source.telemetry
 	replacement.onUsageLimitResetMissing = source.onUsageLimitResetMissing
 	replacement.onTurnFinished = source.onTurnFinished

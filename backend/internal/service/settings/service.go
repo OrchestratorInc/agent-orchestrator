@@ -32,6 +32,7 @@ type Store interface {
 	SetComputerUse(ctx context.Context, enabled bool, now time.Time) error
 	SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error
 	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
+	SetBackgroundCI(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
 	SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error
@@ -62,6 +63,7 @@ type Snapshot struct {
 	// SkillSharing gives every agent the user's skills it does not load itself
 	// (Settings, General). Off by default.
 	SkillSharing bool
+	BackgroundCI bool
 	// NotificationsRevamp mirrors the app's Notifications revamp preview
 	// (Settings, Developer mode), which the app keeps in step with its own
 	// switch. Off by default. While it is off the daemon records no
@@ -339,6 +341,20 @@ func (s *Service) SkillSharingEnabled(ctx context.Context) bool {
 // follow at once; the folders an agent loaded follow at its next resume.
 func (s *Service) SetSkillSharing(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetSkillSharing(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// BackgroundCIEnabled reports the Background CI setting; a failed read counts as off.
+func (s *Service) BackgroundCIEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.BackgroundCI
+}
+
+// SetBackgroundCI turns Background CI on or off.
+func (s *Service) SetBackgroundCI(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetBackgroundCI(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

@@ -174,6 +174,12 @@ type sessionMessageDeliveryStateSender interface {
 	SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error)
 }
 
+type sessionPRSubscriptionService interface {
+	CreatePRSubscription(ctx context.Context, id domain.SessionID, in sessionsvc.CreatePRSubscriptionInput) (sessionsvc.CreatePRSubscriptionResult, error)
+	ListPRSubscriptions(ctx context.Context, id domain.SessionID, includeClosed bool) ([]domain.PRSubscription, error)
+	CancelPRSubscription(ctx context.Context, id domain.SessionID, subscriptionID string) (domain.PRSubscription, error)
+}
+
 // ActivityRecorder applies an agent activity-state signal to a session. It is
 // satisfied directly by *lifecycle.Manager: an activity signal is a pure
 // lifecycle reduction (no runtime/workspace teardown), so it bypasses
@@ -348,6 +354,9 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/pr/{prNumber}/file/revision", c.getPRFileRevision)
 	r.Get("/sessions/{sessionId}/pr", c.listPRs)
 	r.Post("/sessions/{sessionId}/pr/claim", c.claimPR)
+	r.Get("/sessions/{sessionId}/pr/subscriptions", c.listPRSubscriptions)
+	r.Post("/sessions/{sessionId}/pr/subscriptions", c.createPRSubscription)
+	r.Delete("/sessions/{sessionId}/pr/subscriptions/{subscriptionId}", c.cancelPRSubscription)
 	r.Get("/sessions/{sessionId}/transfer", c.transferState)
 	r.Post("/sessions/{sessionId}/transfer/prepare", c.prepareTransfer)
 	r.Get("/sessions/{sessionId}/transfer/{transferId}/archive", c.transferArchive)
@@ -2420,6 +2429,104 @@ func (c *SessionsController) claimPR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, ClaimPRResponse{OK: true, SessionID: sessionID(r), PRs: sessionPRFacts(res.PRs), BranchChanged: res.BranchChanged, TakenOverFrom: nonNilSessionIDs(res.TakenOverFrom)})
+}
+
+func (c *SessionsController) listPRSubscriptions(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(sessionPRSubscriptionService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/sessions/{sessionId}/pr/subscriptions")
+		return
+	}
+	all := r.URL.Query().Get("all") == "true"
+	subs, err := svc.ListPRSubscriptions(r.Context(), sessionID(r), all)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := make([]PRSubscriptionDTO, len(subs))
+	for i, sub := range subs {
+		out[i] = prSubscriptionDTO(sub)
+	}
+	envelope.WriteJSON(w, http.StatusOK, ListPRSubscriptionsResponse{Subscriptions: out})
+}
+
+func (c *SessionsController) createPRSubscription(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(sessionPRSubscriptionService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/sessions/{sessionId}/pr/subscriptions")
+		return
+	}
+	var in CreatePRSubscriptionRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	events := make([]domain.PRSubscriptionEvent, len(in.Events))
+	for i, e := range in.Events {
+		events[i] = domain.PRSubscriptionEvent(e)
+	}
+	res, err := svc.CreatePRSubscription(r.Context(), sessionID(r), sessionsvc.CreatePRSubscriptionInput{
+		PR:      in.PR,
+		Events:  events,
+		Note:    in.Note,
+		HeadSHA: in.HeadSHA,
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if refresh, ok := c.PRRefresh.(interface{ RequestReviewRefresh(string) }); ok {
+		refresh.RequestReviewRefresh(res.Subscription.PRURL)
+	}
+	envelope.WriteJSON(w, http.StatusCreated, CreatePRSubscriptionResponse{
+		Subscription: prSubscriptionDTO(res.Subscription),
+		CurrentState: PRSubscriptionCurrentState{
+			CI:           string(res.CurrentCI),
+			Review:       string(res.CurrentReview),
+			Mergeability: string(res.CurrentMergeability),
+			HeadSHA:      res.CurrentHeadSHA,
+		},
+		Next: "Subscription active. If you are waiting, report --waiting when required and end your turn. Orchestrator will wake you when the event occurs.",
+	})
+}
+
+func (c *SessionsController) cancelPRSubscription(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(sessionPRSubscriptionService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodDelete, "/api/v1/sessions/{sessionId}/pr/subscriptions/{subscriptionId}")
+		return
+	}
+	sub, err := svc.CancelPRSubscription(r.Context(), sessionID(r), chi.URLParam(r, "subscriptionId"))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, CancelPRSubscriptionResponse{Subscription: prSubscriptionDTO(sub)})
+}
+
+func prSubscriptionDTO(sub domain.PRSubscription) PRSubscriptionDTO {
+	events := make([]string, len(sub.Events))
+	for i, e := range sub.Events {
+		events[i] = string(e)
+	}
+	out := PRSubscriptionDTO{
+		ID:           sub.ID,
+		SessionID:    sub.SessionID,
+		PRURL:        sub.PRURL,
+		PRNumber:     sub.PRNumber,
+		Events:       events,
+		Note:         sub.Note,
+		HeadSHA:      sub.HeadSHA,
+		Status:       string(sub.Status),
+		FiredEvent:   string(sub.FiredEvent),
+		FiredSummary: sub.FiredSummary,
+		CreatedAt:    sub.CreatedAt,
+	}
+	if !sub.ClosedAt.IsZero() {
+		closed := sub.ClosedAt
+		out.ClosedAt = &closed
+	}
+	return out
 }
 
 func (c *SessionsController) rename(w http.ResponseWriter, r *http.Request) {
