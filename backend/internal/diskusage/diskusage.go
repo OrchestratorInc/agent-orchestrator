@@ -8,9 +8,9 @@ import (
 )
 
 // Dir is the disk space deleting dir frees: the blocks its files use, which
-// for a sparse file is less than its length, without files that have another
-// hard link and so stay on disk. Unreadable entries are left out. On Windows it
-// is the length of the files.
+// for a sparse file is less than its length, without files that have a hard
+// link outside dir and so stay on disk. Unreadable entries are left out. On
+// Windows it is the length of the files.
 func Dir(ctx context.Context, dir string) (int64, error) {
 	var size int64
 	hardlinks := map[any]hardlinkStat{}
