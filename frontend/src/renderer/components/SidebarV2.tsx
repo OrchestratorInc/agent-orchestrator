@@ -137,7 +137,7 @@ import { useWorkspaceMembers } from "../hooks/useTeams";
 import type { CloudCpOrgMember } from "../lib/cloud-cp";
 import { PersonAvatar, TeamTile } from "./teams/TeamVisuals";
 import { isUrgentMarker } from "../hooks/useSidebarGroup";
-import { applyOrder, arrangeProjectSessions, coverGroupOrder, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, pinnedFolderId, placeInGroupOrder, type GroupOrder, type PlaceSession, type SessionPlace } from "../lib/sidebar-order";
+import { applyOrder, arrangeProjectSessions, coverGroupOrder, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, pinnedFolderId, placeInGroupOrder, slotAmong, type GroupOrder, type PlaceSession, type SessionPlace } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useSettings } from "../hooks/useSettings";
@@ -3059,12 +3059,14 @@ function entryGroupOrder(keys: readonly string[], entries: readonly SidebarListE
 
 /** Moves one session in its group's saved order. */
 function placeSession(group: string, entries: readonly SidebarListEntry[], place: SessionPlace): ReturnType<PlaceSession> {
+	const part = place.pinned ? "pinned" : "rest";
 	const saved = () => useSidebarViewStore.getState().sessionOrders[group] ?? EMPTY_GROUP_ORDER;
 	const save = (order: GroupOrder) => useSidebarViewStore.getState().setSessionOrders({ [group]: order });
-	save(placeInGroupOrder(coverGroupOrder(saved(), entryGroupOrder(entries.map((entry) => entry.key), entries)), place));
-	return (slot) => {
+	const before = coverGroupOrder(saved(), entryGroupOrder(entries.map((entry) => entry.key), entries));
+	save(placeInGroupOrder(before, place));
+	return (stays) => {
+		const slot = slotAmong(before[part], place.key, stays);
 		const order = saved();
-		const part = place.pinned ? "pinned" : "rest";
 		save(slot ? placeInGroupOrder(order, { ...place, ...slot }) : { ...order, [part]: order[part].filter((key) => key !== place.key) });
 	};
 }

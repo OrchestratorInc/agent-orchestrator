@@ -121,8 +121,8 @@ export function arrangeProjectSessions<T extends { key: string; session: Workspa
 /** A session's slot in one part of its group's saved order: next to the session `id`. */
 export type SessionSlot = { id: string; edge: "before" | "after" };
 export type SessionPlace = SessionSlot & { key: string; pinned: boolean };
-/** Saves a dragged place, and returns how to move the session elsewhere in that part, or take it out with null. */
-export type PlaceSession = (place: SessionPlace) => (slot: SessionSlot | null) => void;
+/** Saves a dragged place, and returns how to undo it: back beside its nearest old neighbour that `stays`, or out of the order when none does. */
+export type PlaceSession = (place: SessionPlace) => (stays: (key: string) => boolean) => void;
 
 /** Moves a session within one part of its group. The other part keeps it until its pin settles. */
 export function placeInGroupOrder(order: GroupOrder, { key, pinned, id, edge }: SessionPlace): GroupOrder {

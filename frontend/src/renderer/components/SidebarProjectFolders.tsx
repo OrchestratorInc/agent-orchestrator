@@ -14,7 +14,7 @@ import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { apiErrorMessage } from "../lib/api-client";
 import { sessionUiKey } from "../lib/hosts";
 import type { SessionRowIndicator } from "../lib/session-presentation";
-import { dropZoneAt, folderDropZones, groupEndDropId, isPinnedWorker, sessionDropZones, slotAmong, type DropGroup, type PlaceSession, type SessionSlot } from "../lib/sidebar-order";
+import { dropZoneAt, folderDropZones, groupEndDropId, isPinnedWorker, sessionDropZones, type DropGroup, type PlaceSession, type SessionSlot } from "../lib/sidebar-order";
 import { cn } from "../lib/utils";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useUiStore } from "../stores/ui-store";
@@ -538,25 +538,29 @@ export function ProjectFolderDrag({ scope, folders, arranged, pinnedFolderId, se
 			return;
 		}
 		if (homeOf(sessionKey) === pinnedFolderId) {
+			let reported = false;
 			void queueDrop(sessionKey, home, async () => {
 				const before = folderOfSession(queryClient, scope, sessionKey) ?? PROJECT_ROOT_DROP_ID;
 				const saved = unpinSession(session);
-				const move = place();
+				const undo = place();
+				// Filing says so itself when it fails, also for a failed unpin.
+				reported = !(await file(sessionKey, home, saved));
 				// Not filed: it takes the top of its old place, as any unpinned session does.
-				if (!(await file(sessionKey, home, saved)) && !placedSince(before)) move?.(null);
+				if (reported && !placedSince(before)) undo?.(() => false);
 				await saved;
-			}, false).catch(failed);
+			}, false).catch((error: unknown) => {
+				if (!reported) failed(error);
+			});
 			return;
 		}
-		const neighbours = groups.find((group) => group.keys.includes(sessionKey))?.keys ?? [];
 		void queueDrop(sessionKey, home, async () => {
 			const before = folderOfSession(queryClient, scope, sessionKey);
-			const move = place();
+			const undo = place();
 			if (await file(sessionKey, home) || placedSince(before ?? PROJECT_ROOT_DROP_ID)) return;
-			move?.(slotAmong(neighbours, sessionKey, (key) => {
+			undo?.((key) => {
 				const other = sessionOf(key);
 				return other !== undefined && !isPinnedWorker(other) && folderOfSession(queryClient, scope, key) === before;
-			}));
+			});
 		}, true).catch(failed);
 	};
 	const zonesFor = (activeId: string, rects: ReadonlyMap<UniqueIdentifier, ClientRect>) => folderIds.includes(activeId)
