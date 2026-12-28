@@ -1,7 +1,7 @@
 ---
 title: クイックスタート
 description: デスクトップアプリでローカルリポジトリについてエージェントに質問し、回答を確認します。
-translatedFrom: b95153bd0cbd
+translatedFrom: e6a773f1684b
 ---
 
 まず[デスクトップアプリをインストール](/installation)し、[コーディングエージェントにサインイン](/installation#install-and-sign-in-to-an-external-agent)します。プルリクエストを作成せずに完了できます。
@@ -24,10 +24,14 @@ translatedFrom: b95153bd0cbd
 
 すでにプロジェクトを開いている場合は、[プロンプトの送信](#send-the-first-prompt)に進みます。ダイアログが開いていない場合はサイドバーの `+` を押し、表示された項目に従います。
 
-**リモートがない場合** — **New orchestrator** には `origin` という名前のリモートが必要です。GitHub リポジトリの作成とプッシュを提案されたら、**Pick another repo** で断れます。コミット済みのリポジトリをローカルだけで使うには、リポジトリのルートでターミナルを開き、[同梱の CLI](/installation#where-the-ao-command-is) で `ao setup --path . --json` を実行します。`project.path` が目的のパスと一致し、`ready` が `true` なら、アプリでそのプロジェクトを開き、[プロンプトを送信](#send-the-first-prompt)します。問題があれば[設定結果の読み方](/agent-setup#start-here)を確認してください。
+**リモートがない場合** — **New orchestrator** には `origin` という名前のリモートが必要です。GitHub リポジトリの作成とプッシュを提案されたら、**Pick another repo** で断れます。コミット済みのリポジトリをローカルだけで使うには、リポジトリのルートでターミナルを開き、[同梱の CLI](/installation#where-the-ao-command-is) で `ao setup --path . --json` を実行します。Windows ではリンク先の PowerShell の例に従い、同梱の `ao.exe` を使います。`project.path` が目的のパスと一致し、`ready` が `true` なら、アプリでそのプロジェクトを開き、[プロンプトを送信](#send-the-first-prompt)します。問題があれば[設定結果の読み方](/agent-setup#start-here)を確認してください。
 
-- **New project** の場合は、場所を聞かれたら **On this computer** を選び、**Open a local folder** でリポジトリのルートを選択します。**Import a repo** ではリモートリポジトリを先にクローンします。
-- **New orchestrator** の場合は、`origin` のあるリポジトリを使います。**Start from scratch** を選び、名前と目標の画面を進め、**On this computer** → **Add a local folder** を選びます。最初の候補がすでに選択されている場合があります。目的のリポジトリ以外のチェックをすべて外し、準備済みのエージェントを選んで **Continue** を押します。
+- **New project** の場合は、場所を聞かれたら **On this computer** を選び、**Open a local folder** でリポジトリのルートを選択します。表示された場合は **Create and start** を押します。**Import a repo** ではリモートリポジトリを先にクローンします。
+- **New orchestrator** の場合は、`origin` のあるリポジトリを使います。場所を聞かれたら **On this computer** を選び、表示された項目に従います。
+  - **Create orchestrator** が表示されたら、名前を確認して **Create orchestrator** を押し、**Open a local folder** を選びます。
+  - **Start from scratch** が表示されたら、それを選んで名前と目標の画面を進め、**Add a local folder** を選びます。
+
+**New orchestrator** では候補がすでに選択されている場合があります。目的のリポジトリ以外のチェックをすべて外し、必要に応じて準備済みのエージェントを選んで **Continue** を押します。
 
 登録済みのプロジェクトで既定のブランチを特定できない場合は、**Project settings** の **Default branch** に、コミットが 1 つ以上ある既存のブランチを指定します。
 
@@ -133,7 +137,7 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 任意の CLI
 
-[同梱の CLI を探す](/installation#where-the-ao-command-is)か、[デスクトップアプリなしでインストール](/installation#install-the-cli-only)します。[CLI の手順](/agent-setup#start-here)では **New task** と同じように `ao task start` に `--worker` を付けてワーカーに直接依頼します。`--worker` を省略するとプロジェクトのオーケストレーターに届きます。どちらも `--wait` で開始を確認できます。
+Windows x64 では[デスクトップアプリに同梱の `ao.exe`](/installation#where-the-ao-command-is) を使います。macOS と Linux では [CLI だけをインストール](/installation#install-the-cli-only)することもできます。[CLI の手順](/agent-setup#start-here)では **New task** と同じように `ao task start` に `--worker` を付けてワーカーに直接依頼します。`--worker` を省略するとプロジェクトのオーケストレーターに届きます。どちらも `--wait` で開始を確認できます。
 
 アプリですでに送信した場合は、オーケストレーターを含む既存のセッションを確認します。
 

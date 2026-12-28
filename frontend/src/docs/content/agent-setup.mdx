@@ -13,7 +13,16 @@ For the desktop walkthrough, see [Quickstart](/quickstart). Read this page as Ma
 
 Use a local Git repository with a committed `README.md` on its default branch. The example asks for a heading you can verify without requesting edits or a pull request. If the person already specified a task, use their brief and scope instead.
 
-1. **Find the CLI.** Run `ao version`. The [desktop app bundles it](/installation#where-the-ao-command-is). If the shell cannot find it, [locate the bundled command](#find-ao) before installing another copy. For a machine without the app, follow [CLI-only installation](/installation#install-the-cli-only) for macOS, Linux or Windows. Open a new terminal on Windows. On macOS and Linux, add the installer’s bin directory to `PATH` if needed.
+1. **Find the CLI.** The [desktop app bundles it](/installation#where-the-ao-command-is). On macOS or Linux, run `ao version`. If needed, [locate the bundled command](#find-ao) or [install the CLI only](/installation#install-the-cli-only) on a machine without the app.
+
+   **Windows x64** — Install the [desktop app](/installation). [v0.16.2](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.2) has no Windows CLI-only ZIP. The app does not add `ao.exe` to `PATH`. For a default per-user install, run this in PowerShell.
+
+   ```powershell
+   $ao = "$env:LOCALAPPDATA\Programs\agent-orchestrator\resources\daemon\ao.exe"
+   & $ao version
+   ```
+
+   For a custom or all-users install, point `$ao` to `resources\daemon\ao.exe` under the actual install folder. In the same PowerShell session, replace the leading `ao` in each command below with `& $ao`, for example `& $ao setup --path . --json`.
 
 2. **Register the repository.** Confirm you are in the intended Git repository before using `--path .`, or replace `.` with its quoted absolute path. Inside an Orchestrator session, omitting `--path` selects the project in `AO_PROJECT_ID` even after you change directories. Setup can update that project’s configuration before it returns.
 
@@ -116,7 +125,6 @@ Use these when `ao setup` is not in your `ao` yet, or you need to do one part by
 | Install | `ao` |
 | --- | --- |
 | CLI installer (macOS, Linux) | `~/.local/bin/ao` (or `$AO_INSTALL_BIN_DIR/ao`) |
-| CLI installer (Windows) | `%USERPROFILE%\.local\bin\ao.cmd` (or `$env:AO_INSTALL_BIN_DIR\ao.cmd`) |
 | macOS app | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` (or under `~/Applications` for a per-user install) |
 | Windows app | `resources\daemon\ao.exe` inside the app's install folder |
 | Linux `.deb` / `.rpm` | `resources/daemon/ao` inside the app's install folder |

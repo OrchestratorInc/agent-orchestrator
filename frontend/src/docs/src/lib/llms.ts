@@ -19,7 +19,7 @@ export const COMMANDS_SLUGS = ["cli", "commands"];
 
 /** The commands an agent needs before it reads anything else. */
 const AGENT_QUICKSTART = [
-  `Use the desktop app’s bundled CLI or follow [Installation](${COMPANY.DOCS_URL}/installation.md) for a CLI-only machine. Confirm the working directory is the intended Git repository. Run each step separately.`,
+  `On Windows x64, use the [desktop app](${COMPANY.DOCS_URL}/installation.md#where-the-ao-command-is). v0.16.2 has no Windows CLI-only ZIP. In PowerShell, replace the leading \`ao\` in each command with \`& "$env:LOCALAPPDATA\\Programs\\agent-orchestrator\\resources\\daemon\\ao.exe"\` for the default per-user install. Adjust the path for other installs. On macOS or Linux, use the bundled CLI or [install the CLI only](${COMPANY.DOCS_URL}/installation.md#install-the-cli-only). Confirm the working directory is the intended Git repository. Run each step separately.`,
   "",
   "1. Run `ao version`, then `ao setup --path . --json`. Keep `--path` even with `--start`, since `AO_PROJECT_ID` otherwise takes precedence over the current directory. On exit 10, inspect `steps` and `next_actions` and have the person complete any login before retrying setup. Continue only when `ready` is true and `project.path` matches.",
   '2. Replace PROJECT_ID with `project.id`. For a repository with a committed README, try `ao task start "Quote the first heading in README.md. Do not edit files, commit, push or open a PR." --worker --project PROJECT_ID --wait --json`. Omit `--worker` to delegate through the orchestrator. This confirms startup. Save the full `taskId`.',

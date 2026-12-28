@@ -1,14 +1,14 @@
 ---
 title: 安装
 description: 安装 Orchestrator 桌面应用或单独安装 CLI，并连接编程工具。
-translatedFrom: 169f8225834f
+translatedFrom: b2e13be55ddb
 ---
 
 如需最新的稳定版桌面构建，请从 [Orchestrator 官方下载页面](https://orchestrator.inc/download/)开始。该页面还列出了每夜构建和移动应用。如果你想直接获取桌面安装包，请从下面选择：
 
 <InstallDownloads />
 
-已安装？请[设置编程代理](#set-up-orchestrator)。如果不使用桌面应用，可以[单独安装 CLI](#install-the-cli-only)。
+已安装？请[设置编程代理](#set-up-orchestrator)。在 Windows x64 上，使用桌面应用[自带的 `ao.exe`](#where-the-ao-command-is)。在 macOS 和 Linux 上，也可以[单独安装 CLI](#install-the-cli-only)。
 
 <span id="prerequisites" />
 ## 前提条件
@@ -76,7 +76,7 @@ macOS 和 Linux 内置的 Unreal Agent 需要配置提供方。它在 Chat 中�
 <span id="add-a-project" />
 ### 添加项目
 
-继续完成[第一个桌面任务](/quickstart)，通过 **New project** 或 **New orchestrator** 添加本地仓库并核对代理的回答。如果仓库已打开，请[直接查看提示词](/quickstart#send-the-first-prompt)。
+在 **New project** 中选择 **Open a local folder**。在 **New orchestrator** 中，根据界面提示选择 **Create orchestrator** → **Open a local folder** 或 **Start from scratch** → **Add a local folder**。请按[第一个桌面任务](/quickstart)的步骤核对代理的回答。如果仓库已打开，请[直接查看提示词](/quickstart#send-the-first-prompt)。
 
 </Step>
 </Steps>
@@ -90,7 +90,9 @@ macOS 和 Linux 内置的 Unreal Agent 需要配置提供方。它在 Chat 中�
 <span id="install-the-cli-only" />
 ## 只安装 CLI
 
-在 macOS、Linux 和 Windows（arm64 / x64）上，可以不安装桌面应用，只安装 `ao` 及其守护进程。安装脚本会从最新版本下载主机包，校验 SHA-256，安装到 `~/.ao/host`，并写入 `ao` 启动器（macOS 和 Linux 为 `~/.local/bin/ao`，Windows 为 `%USERPROFILE%\.local\bin\ao.cmd`）。不需要 `sudo`，也不需要管理员权限。
+v0.16.2 为 macOS 和 Linux 提供 arm64 和 x64 的独立 CLI 包。Linux arm64 只能使用 CLI。安装脚本会校验包的 SHA-256，安装到 `~/.ao/host`，并在 `~/.local/bin/ao` 创建启动器。无需 `sudo`。
+
+此版本没有 Windows 主机 ZIP 包。在 Windows x64 上，请跳过下方的安装命令，使用[桌面应用自带的 CLI](#where-the-ao-command-is)。
 
 在 macOS 和 Linux 上：
 
@@ -149,6 +151,15 @@ brew install --cask agent-orchestrator
 
 桌面应用自带 `ao` CLI。日常使用桌面应用不需要它，但脚本和编程代理会用它来操作 Orchestrator。
 
+在 Windows x64 上，桌面安装程序不会将 `ao.exe` 加入 `PATH`。如果按默认设置为当前用户安装，请在 PowerShell 中检查应用自带的 CLI。
+
+```powershell
+$ao = "$env:LOCALAPPDATA\Programs\agent-orchestrator\resources\daemon\ao.exe"
+& $ao version
+```
+
+如果使用了自定义安装目录或为所有用户安装，请根据实际安装位置调整 `$ao`。在同一个 PowerShell 会话中，将各示例开头的 `ao` 换成 `& $ao`。在目标仓库中运行 `& $ao setup --path . --json`。
+
 | 安装方式 | `ao` 的位置 |
 | --- | --- |
 | Homebrew cask（macOS） | 从应用包链接，在 `PATH` 中名为 `ao` |
@@ -156,7 +167,6 @@ brew install --cask agent-orchestrator
 | Windows 安装程序或 winget | 应用安装目录中的 `resources\daemon\ao.exe` |
 | Linux `.deb` 或 `.rpm` | 应用安装目录中的 `resources/daemon/ao` |
 | CLI 安装脚本（macOS、Linux） | `~/.local/bin/ao` |
-| CLI 安装脚本（Windows） | `%USERPROFILE%\.local\bin\ao.cmd` |
 
 不使用 cask 时，请用完整路径调用 `ao`，或在 shell 配置文件中添加别名。别名只在交互式 shell 中有效，脚本看不到它，因此脚本应使用完整路径或已链接的 `ao`：
 

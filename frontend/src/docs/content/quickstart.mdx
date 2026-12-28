@@ -22,10 +22,14 @@ If your project is already open, [send the prompt](#send-the-first-prompt).
 
 Otherwise, use the dialog that opens after setup or click `+` in the sidebar. Follow the option you see.
 
-**No remote?** The **New orchestrator** dialog requires a remote named `origin`. If it offers to create a GitHub repository and push your code, choose **Pick another repo** to decline. To keep a committed repository local, open a terminal in its root and run `ao setup --path . --json` with the [bundled CLI](/installation#where-the-ao-command-is). Check that `project.path` matches and `ready` is true, then open that project in the app and [send the prompt](#send-the-first-prompt). See [setup results](/agent-setup#start-here) if you get stuck.
+**No remote?** The **New orchestrator** dialog requires a remote named `origin`. If it offers to create a GitHub repository and push your code, choose **Pick another repo** to decline. To keep a committed repository local, open a terminal in its root and run `ao setup --path . --json` with the [bundled CLI](/installation#where-the-ao-command-is). On Windows, use the PowerShell example there to run the bundled `ao.exe`. Check that `project.path` matches and `ready` is true, then open that project in the app and [send the prompt](#send-the-first-prompt). See [setup results](/agent-setup#start-here) if you get stuck.
 
-- **New project** — Choose **On this computer** if asked, then **Open a local folder** and select the repository root. **Import a repo** clones a remote repository first.
-- **New orchestrator** — For a repository with `origin`, choose **Start from scratch**, continue through the name and objective screen, then choose **On this computer** and **Add a local folder**. The first suggestion may already be checked. Deselect every repository except the one you want, choose a ready agent and click **Continue**.
+- **New project** — Choose **On this computer** if asked, then **Open a local folder** and select the repository root. Click **Create and start** if prompted. **Import a repo** clones a remote repository first.
+- **New orchestrator** — Use a repository with `origin`. Choose **On this computer** when asked. Follow the controls you see.
+  - **Create orchestrator** — Confirm the name, click **Create orchestrator**, then **Open a local folder**.
+  - **Start from scratch** — Continue through the name and objective screen, then choose **Add a local folder**.
+
+In **New orchestrator**, a suggested repository may already be checked. Keep only the intended repository selected, choose a ready agent if asked and click **Continue**.
 
 If a registered project can’t resolve its default branch, set **Project settings → Default branch** to an existing branch with at least one commit.
 
@@ -123,7 +127,7 @@ If offered, **Finish work, then switch** waits for accepted work. **Stop now and
 
 ## Optional CLI
 
-[Find the bundled CLI](/installation#where-the-ao-command-is) or [install it without the desktop app](/installation#install-the-cli-only). For a new task, the [CLI walkthrough](/agent-setup#start-here) uses `ao task start` with `--worker` to match **New task**. Without `--worker`, the project’s orchestrator receives the brief. The `--wait` flag confirms startup on either route.
+On Windows x64, use the [desktop app’s bundled `ao.exe`](/installation#where-the-ao-command-is). On macOS and Linux, you can also [install the CLI only](/installation#install-the-cli-only). For a new task, the [CLI walkthrough](/agent-setup#start-here) uses `ao task start` with `--worker` to match **New task**. Without `--worker`, the project’s orchestrator receives the brief. The `--wait` flag confirms startup on either route.
 
 If you already sent the prompt in the app, inspect the existing sessions, including orchestrators.
 

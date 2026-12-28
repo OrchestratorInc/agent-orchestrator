@@ -1,7 +1,7 @@
 ---
 title: 快速开始
 description: 在桌面应用中向编程代理询问本地仓库的内容，并核对回答。
-translatedFrom: b95153bd0cbd
+translatedFrom: e6a773f1684b
 ---
 
 先[安装桌面应用](/installation)并[登录编程代理](/installation#install-and-sign-in-to-an-external-agent)。完成本练习无需创建拉取请求。
@@ -24,10 +24,14 @@ translatedFrom: b95153bd0cbd
 
 如果项目已打开，请直接[发送提示词](#send-the-first-prompt)。如果没有弹出对话框，请点击侧边栏的 `+`，按看到的选项操作。
 
-**没有远程仓库？** **New orchestrator** 要求配置名为 `origin` 的远程仓库。如果系统建议创建 GitHub 仓库并推送代码，可选择 **Pick another repo** 拒绝。要让已有提交的仓库只保留在本地，请在仓库根目录打开终端，使用[应用自带的 CLI](/installation#where-the-ao-command-is) 运行 `ao setup --path . --json`。确认 `project.path` 与目标路径一致且 `ready` 为 `true` 后，在应用中打开该项目并[发送提示词](#send-the-first-prompt)。遇到问题时，请参阅[设置结果说明](/agent-setup#start-here)。
+**没有远程仓库？** **New orchestrator** 要求配置名为 `origin` 的远程仓库。如果系统建议创建 GitHub 仓库并推送代码，可选择 **Pick another repo** 拒绝。要让已有提交的仓库只保留在本地，请在仓库根目录打开终端，使用[应用自带的 CLI](/installation#where-the-ao-command-is) 运行 `ao setup --path . --json`。在 Windows 上，请按链接中的 PowerShell 示例运行应用自带的 `ao.exe`。确认 `project.path` 与目标路径一致且 `ready` 为 `true` 后，在应用中打开该项目并[发送提示词](#send-the-first-prompt)。遇到问题时，请参阅[设置结果说明](/agent-setup#start-here)。
 
-- **New project** — 如果询问运行位置，选择 **On this computer**。点击 **Open a local folder**，选择仓库根目录。要先克隆远程仓库，可选 **Import a repo**。
-- **New orchestrator** — 对于已配置 `origin` 的仓库，选择 **Start from scratch**，完成名称和目标设置，再选择 **On this computer** → **Add a local folder**。第一个推荐的仓库可能已被勾选。请取消勾选其他所有仓库，只保留目标仓库，选择就绪的代理后点击 **Continue**。
+- **New project** — 如果询问运行位置，选择 **On this computer**。点击 **Open a local folder**，选择仓库根目录。如果出现 **Create and start**，请点击该按钮。要先克隆远程仓库，可选 **Import a repo**。
+- **New orchestrator** — 使用已配置 `origin` 的仓库。如果询问运行位置，选择 **On this computer**。按照界面上显示的选项操作。
+  - 如果看到 **Create orchestrator**，请确认名称，点击 **Create orchestrator**，再选择 **Open a local folder**。
+  - 如果看到 **Start from scratch**，请选择该选项，完成名称和目标设置，再选择 **Add a local folder**。
+
+在 **New orchestrator** 中，推荐的仓库可能已被勾选。请取消勾选其他所有仓库，只保留目标仓库，按提示选择就绪的代理并点击 **Continue**。
 
 如果已注册的项目无法确定默认分支，请打开 **Project settings**，将 **Default branch** 设为至少有一次提交的现有分支。
 
@@ -133,7 +137,7 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 可选的 CLI
 
-[找到应用自带的 CLI](/installation#where-the-ao-command-is)，或[单独安装 CLI](/installation#install-the-cli-only)。[CLI 操作步骤](/agent-setup#start-here)在 `ao task start` 中加上 `--worker`，与 **New task** 一样直接交给一个 worker。省略 `--worker` 时，任务会发给项目编排器。两种方式都可以用 `--wait` 确认启动。
+在 Windows x64 上，请使用[桌面应用自带的 `ao.exe`](/installation#where-the-ao-command-is)。在 macOS 和 Linux 上，也可以[单独安装 CLI](/installation#install-the-cli-only)。[CLI 操作步骤](/agent-setup#start-here)在 `ao task start` 中加上 `--worker`，与 **New task** 一样直接交给一个 worker。省略 `--worker` 时，任务会发给项目编排器。两种方式都可以用 `--wait` 确认启动。
 
 如果已在应用中发送提示词，请查看现有会话，列表中也会包含编排器。
 
