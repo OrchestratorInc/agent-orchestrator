@@ -7027,6 +7027,35 @@ describe("CloudSessionChatSurface in Orchestrator V2", () => {
 		await waitFor(() => expect(cloudMocks.markSessionRead).toHaveBeenCalledTimes(1));
 		expect(cloudMocks.markSessionRead).toHaveBeenCalledWith("org-1", session.id, "2026-11-02T00:00:02.000Z");
 	});
+
+	it("does not tell Cloud a wake's reply is read while the page with its prompt is still loading", async () => {
+		const event = (sequence: number, type: string, payload: object) => ({ sequence, type, sessionId: "session-1", createdAt: `2026-11-02T00:00:0${sequence}Z`, payload });
+		const attended = vi.spyOn(window.ao!.attention, "get").mockResolvedValue(true);
+		onTestFinished(() => attended.mockRestore());
+		cloudMocks.markSessionRead.mockClear();
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		let loadOlder = (_page: unknown) => {};
+		cloudMocks.listChatEvents.mockReset()
+			.mockResolvedValueOnce({ events: [
+				event(4, "chat.assistant_delta", { turnId: "wake", itemId: "b", text: "Nothing to say." }),
+				event(5, "chat.turn_completed", { turnId: "wake" }),
+			], hasMore: false, nextAfter: 5, hasOlder: true, nextBefore: 4 })
+			.mockReturnValueOnce(new Promise((resolve) => { loadOlder = resolve; }))
+			.mockResolvedValue({ events: [], hasMore: false, nextAfter: 5, hasOlder: false, nextBefore: 1 });
+		const orchestrator = { ...session, kind: "orchestrator", cloud: { orgId: "org-1", permissionMode: "trusted", orchestratorV2: true } } as WorkspaceSession;
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><CloudSessionChatSurface session={orchestrator} reportsRead /></QueryClientProvider>);
+		await waitFor(() => expect(cloudMocks.listChatEvents).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items).toHaveLength(1));
+		await act(async () => {});
+		expect(cloudMocks.markSessionRead).not.toHaveBeenCalled();
+		await act(async () => loadOlder({ events: [
+			event(1, "chat.user_message", { text: "Hi", turnId: "mine", authorUserId: "user-1" }),
+			event(2, "chat.assistant_delta", { turnId: "mine", itemId: "a", text: "Hello." }),
+			event(3, "chat.user_message", { text: "Why you woke: CI", turnId: "wake", origin: "automation" }),
+		], hasMore: false, nextAfter: 3, hasOlder: false, nextBefore: 1 }));
+		await waitFor(() => expect(cloudMocks.markSessionRead).toHaveBeenCalledTimes(1));
+		expect(cloudMocks.markSessionRead).toHaveBeenCalledWith("org-1", session.id, "2026-11-02T00:00:02.000Z");
+	});
 });
 
 describe("CloudSessionChatSurface palette jump", () => {

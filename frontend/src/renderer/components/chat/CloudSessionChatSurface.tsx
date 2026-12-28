@@ -2585,12 +2585,6 @@ export function CloudSessionChatSurface({
 		if (arrival) return { ...steerable, items: [] };
 		return itemFilter ? { ...steerable, items: itemFilter(sinceMove ?? steerable.items) } : steerable;
 	}, [arrival, itemFilter, queuedSteerOffered, sinceMove, snapshot]);
-	const hidesWakes = session.kind === "orchestrator" && cloud?.orchestratorV2 === true;
-	const newestReply = useMemo(
-		() => (reportsRead && chatInFront ? Math.max(0, ...assistantMessageTimes(shownChatMessages(snapshot, hidesWakes))) : 0),
-		[chatInFront, hidesWakes, reportsRead, snapshot],
-	);
-	useReportCloudSessionRead(session, newestReply);
 	// Read before the filter drops the prompts that mark them.
 	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot, cloud?.orchestratorV2 === true) : undefined), [cloud?.orchestratorV2, itemFilter, snapshot]);
 	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? snapshot.items : undefined);
@@ -2618,6 +2612,15 @@ export function CloudSessionChatSurface({
 	const quietPage = Boolean(eventsQuery.data && history?.hasOlder && !showsConversation(snapshot.items));
 	const readingBack = history?.readBack === "running" || (quietPage && !history?.readBack);
 	const readBackReady = quietPage && !history?.readBack && !recentPending && !history?.recentPending && !olderInFlight;
+	const historyPending = (Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown;
+	const hidesWakes = session.kind === "orchestrator" && cloud?.orchestratorV2 === true;
+	// A page can lack the prompt that marks a wake, so its hidden reply counts as shown until the older page lands.
+	const readSettled = reportsRead && chatInFront && historySettled && !historyPending;
+	const newestReply = useMemo(
+		() => (readSettled ? Math.max(0, ...assistantMessageTimes(shownChatMessages(snapshot, hidesWakes))) : 0),
+		[hidesWakes, readSettled, snapshot],
+	);
+	useReportCloudSessionRead(session, newestReply);
 	const conversationOf = useRef({ session, me });
 	conversationOf.current = { session, me };
 	useEffect(() => {
@@ -3506,7 +3509,7 @@ export function CloudSessionChatSurface({
 			// worker may start with its task, and a woken session has history: both
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
-			historyPending={(Boolean(cloud && ready) && ((eventsQuery.data === undefined && !eventsQuery.isError) || readingBack) && !openedNew) || chatControls.branchesUnknown}
+			historyPending={historyPending}
 			hasOlder={history?.hasOlder && !sinceMove && !arrival}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}

@@ -357,7 +357,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	}, [client, ownOrgId]);
 	useMarkChatRead(
 		timelineShown && onScreen && foreground && current === "chat",
-		ownOrgId && session && newestReply ? { id: session.id, unread: Date.parse(newestReply) > readUntilOf(session.readAt), replyAt: newestReply } : undefined,
+		ownOrgId && session && newestReply && conversation.historySettled ? { id: session.id, unread: Date.parse(newestReply) > readUntilOf(session.readAt), replyAt: newestReply } : undefined,
 		reportRead,
 	);
 	const title = orchestratorFace?.name || session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
