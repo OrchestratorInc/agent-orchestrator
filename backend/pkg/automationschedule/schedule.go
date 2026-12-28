@@ -327,7 +327,7 @@ func walk(rule *rrule.RRule, at time.Time, limit int) (latest, next time.Time, a
 		}
 		latest = value
 	}
-	return latest, time.Time{}, nil, coded("scan", fmt.Errorf("schedule anchor too far in the past"))
+	return latest, time.Time{}, nil, coded("scan", fmt.Errorf("recurrence search exceeded its iteration budget"))
 }
 
 func Around(rruleText, timezone string, at time.Time, options Options) (time.Time, time.Time, error) {
