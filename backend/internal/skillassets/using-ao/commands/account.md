@@ -93,10 +93,11 @@ the command again if the request is still stopped. `--json` prints `resumed`
 once the request runs again. `--resume` does not go with `--stop-turn`, nor with
 your own session.
 
-Without `--resume` the stopped request stays stopped. Messages queued behind a
-request from an orchestrator or another agent run on the new account once the
-move completes. Behind a request the user sent, they keep waiting until the
-limit resets or the user sends another message.
+Without `--resume` the stopped request stays stopped. If it came from an
+orchestrator or another agent, the messages queued behind it run on the new
+account once the move completes. They keep waiting until the limit resets or
+the user sends another message if the user sent the stopped request, or already
+had a message queued behind it when it hit the limit.
 
 To move the worker to another agent instead, see `ao session switch --resume`
 in [session.md](session.md).

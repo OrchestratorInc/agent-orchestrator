@@ -1080,13 +1080,40 @@ func TestAccountTransitionDeliversTheQueueAfterTheResume(t *testing.T) {
 
 func TestAccountTransitionToResumeNeedsALimitedRequest(t *testing.T) {
 	manager, store, _, inner, accounts, _ := newAccountTransitionManager(t, domain.SessionModeChat)
-	manager.chat = &limitedQueueChat{transitionChat: inner}
-	if _, err := manager.StartAccountTransitionToResume(context.Background(), "session-1", "acct-b"); !errors.Is(err, errNothingLimited) {
-		t.Fatalf("move with nothing to resume = %v", err)
+	chat := &limitedQueueChat{transitionChat: inner}
+	manager.chat = chat
+	refused := func(when string) {
+		t.Helper()
+		if _, err := manager.StartAccountTransitionToResume(context.Background(), "session-1", "acct-b"); !errors.Is(err, errNothingLimited) {
+			t.Fatalf("move with nothing to resume %s = %v", when, err)
+		}
+		if accounts.boundTo("session-1") == "acct-b" {
+			t.Fatalf("the session moved with nothing to resume %s", when)
+		}
 	}
-	if _, found, _ := store.GetLatestSessionInterfaceTransition(context.Background(), "session-1"); found || accounts.boundTo("session-1") == "acct-b" {
-		t.Fatal("the session moved with nothing to resume")
+	refused("at the start")
+	if _, found, _ := store.GetLatestSessionInterfaceTransition(context.Background(), "session-1"); found {
+		t.Fatal("a refused move was recorded")
 	}
+	manager.chat = &resumedWhileArming{limitedQueueChat: chat}
+	chat.set(func() { chat.limited = true })
+	refused("once the source is armed")
+	if latest, _, _ := store.GetLatestSessionInterfaceTransition(context.Background(), "session-1"); latest.Phase != domain.SessionInterfaceTransitionFailed {
+		t.Fatalf("refused move left %s", latest.Phase)
+	}
+	select {
+	case <-inner.aborted:
+	default:
+		t.Fatal("the source stayed armed")
+	}
+}
+
+// resumedWhileArming is a chat whose limited request another resume runs just before arming.
+type resumedWhileArming struct{ *limitedQueueChat }
+
+func (c *resumedWhileArming) ArmChatHandoff(ctx context.Context, id domain.SessionID, policy domain.SessionInterfaceTransitionPolicy) error {
+	c.set(func() { c.limited = false })
+	return c.limitedQueueChat.ArmChatHandoff(ctx, id, policy)
 }
 
 // The daemon's own resume waits out what it cannot read and any later move, and

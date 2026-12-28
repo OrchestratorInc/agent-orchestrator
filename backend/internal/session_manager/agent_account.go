@@ -129,7 +129,7 @@ func (m *Manager) startAccountTransition(
 		return transition, ErrInterfaceTransitionInProgress
 	}
 	transition.ResumeTurnID = resumeTurnID
-	if err := m.launchInterfaceTransition(ctx, transition); err != nil {
+	if err := m.launchInterfaceTransition(ctx, &transition); err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
 	return transition, nil
