@@ -19,12 +19,34 @@ const (
 	ciSteerGitReadTimeout = 2 * time.Second
 )
 
+type ciCheckRef struct {
+	name       string
+	commitHash string
+	url        string
+}
+
+func ciCheckRefsFromObservations(checks []ports.PRCheckObservation) []ciCheckRef {
+	if len(checks) == 0 {
+		return nil
+	}
+	out := make([]ciCheckRef, 0, len(checks))
+	for _, ch := range checks {
+		out = append(out, ciCheckRef{
+			name:       ch.Name,
+			commitHash: ch.CommitHash,
+			url:        ch.URL,
+		})
+	}
+	return out
+}
+
 type steeredCICandidate struct {
 	clientID string
 	prURL    string
 	key      string
 	sig      string
 	msg      string
+	checks   []ciCheckRef
 }
 
 type steeredCISnapshot struct {
@@ -32,6 +54,7 @@ type steeredCISnapshot struct {
 	key          string
 	sig          string
 	msg          string
+	checks       []ciCheckRef
 	sourceBranch string
 	preRemoteSHA string
 	steeredAt    time.Time
@@ -88,6 +111,7 @@ func (m *Manager) recordPreSteerCISnapshots(ctx context.Context, rec domain.Sess
 				key:          c.key,
 				sig:          c.sig,
 				msg:          c.msg,
+				checks:       append([]ciCheckRef(nil), c.checks...),
 				sourceBranch: sourceBranch,
 				preRemoteSHA: preSHA,
 				steeredAt:    now,
@@ -238,36 +262,9 @@ type ciCheckStore interface {
 	ListChecks(ctx context.Context, prURL string) ([]domain.PullRequestCheck, error)
 }
 
-type ciSigCheck struct {
-	name       string
-	commitHash string
-	url        string
-}
-
-func parseCISignatureChecks(sig string) ([]ciSigCheck, bool) {
-	if sig == "" {
-		return nil, false
-	}
-	parts := strings.Split(sig, "\x01")
-	out := make([]ciSigCheck, 0, len(parts))
-	for _, part := range parts {
-		fields := strings.SplitN(part, "\x00", 5)
-		if len(fields) != 5 {
-			return nil, false
-		}
-		out = append(out, ciSigCheck{
-			name:       fields[0],
-			commitHash: fields[1],
-			url:        fields[3],
-		})
-	}
-	return out, len(out) > 0
-}
-
-func ciSnapshotMatchesChecks(snapSig, prHeadSHA string, checks []domain.PullRequestCheck) bool {
-	snapChecks, structured := parseCISignatureChecks(snapSig)
+func ciSnapshotMatchesChecks(snapChecks []ciCheckRef, prHeadSHA string, checks []domain.PullRequestCheck) bool {
 	headSHA := prHeadSHA
-	if headSHA == "" && structured {
+	if headSHA == "" {
 		for _, sc := range snapChecks {
 			if sc.commitHash != "" {
 				headSHA = sc.commitHash
@@ -294,25 +291,32 @@ func ciSnapshotMatchesChecks(snapSig, prHeadSHA string, checks []domain.PullRequ
 	if len(failed) == 0 {
 		return false
 	}
-	if !structured {
+	if len(snapChecks) == 0 {
 		return true
 	}
-	if len(snapChecks) != len(failed) {
-		return false
-	}
-	used := make([]bool, len(failed))
+	byName := make(map[string][]ciCheckRef, len(snapChecks))
 	for _, sc := range snapChecks {
+		byName[sc.name] = append(byName[sc.name], sc)
+	}
+	for name, group := range byName {
 		matched := false
-		for i, ch := range failed {
-			if used[i] || ch.Name != sc.name || ch.URL != sc.url {
+		for _, ch := range failed {
+			if ch.Name != name {
 				continue
 			}
-			if sc.commitHash != "" && ch.CommitHash != "" && ch.CommitHash != sc.commitHash {
-				continue
+			for _, sc := range group {
+				if ch.URL != sc.url {
+					continue
+				}
+				if sc.commitHash != "" && ch.CommitHash != "" && ch.CommitHash != sc.commitHash {
+					continue
+				}
+				matched = true
+				break
 			}
-			used[i] = true
-			matched = true
-			break
+			if matched {
+				break
+			}
 		}
 		if !matched {
 			return false
@@ -398,7 +402,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 				_ = m.QueuedNudgeDropped(ctx, id, item.id)
 				continue
 			}
-			if !ciSnapshotMatchesChecks(snap.sig, pr.HeadSHA, checks) {
+			if !ciSnapshotMatchesChecks(snap.checks, pr.HeadSHA, checks) {
 				continue
 			}
 		}

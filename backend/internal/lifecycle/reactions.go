@@ -96,7 +96,8 @@ type pendingNudge struct {
 	// re-checked against the provider right before sending.
 	threadID string
 	// fb carries the nudge's latency facts to ao.pr_feedback.delivered.
-	fb feedbackFacts
+	fb       feedbackFacts
+	ciChecks []ciCheckRef
 }
 
 // ApplyPRObservation reacts to a fetched PR observation after the PR service has
@@ -239,7 +240,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 						msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 					}
 					nudges = append(nudges, pendingNudge{key: "ci:" + o.URL, sig: ciFailureSignature(checks), msg: msg, maxAttempts: 0,
-						fb: base.with(deliverytelemetry.FeedbackCIFailed, latestCheckCompletion(checks))})
+						fb:       base.with(deliverytelemetry.FeedbackCIFailed, latestCheckCompletion(checks)),
+						ciChecks: ciCheckRefsFromObservations(checks)})
 				}
 			}
 		}

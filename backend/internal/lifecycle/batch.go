@@ -373,6 +373,7 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 						key:      n.key,
 						sig:      n.sig,
 						msg:      msg,
+						checks:   n.ciChecks,
 					})
 				}
 			} else {
