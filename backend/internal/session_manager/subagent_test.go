@@ -82,9 +82,6 @@ func TestIsolatedSubagentGetsAWorktreeAtItsParentsCommit(t *testing.T) {
 	deferred := deferredBackground(m)
 	ws := m.workspace.(*fakeWorkspace)
 	parent := subagentParent(t, st, ports.PermissionModeAuto)
-	project := st.projects[string(parent.ProjectID)]
-	project.Config.DefaultBranch = "trunk"
-	st.projects[string(parent.ProjectID)] = project
 	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"}} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = parent.Metadata.WorkspacePath
@@ -112,8 +109,8 @@ func TestIsolatedSubagentGetsAWorktreeAtItsParentsCommit(t *testing.T) {
 	if !ws.lastCfg.FreshBranch || ws.lastCfg.StartPoint != head {
 		t.Fatalf("worktree = %+v, want a new branch at %s", ws.lastCfg, head)
 	}
-	if ws.lastCfg.BaseBranch != "trunk" {
-		t.Fatalf("base branch = %q, want the project's default branch", ws.lastCfg.BaseBranch)
+	if ws.lastCfg.StartRef != head || ws.lastCfg.BaseRef != head {
+		t.Fatalf("worktree = %+v, want no default branch lookup", ws.lastCfg)
 	}
 	if launcher.started[0].WorkspacePath != got.Metadata.WorkspacePath {
 		t.Fatalf("chat started in %s", launcher.started[0].WorkspacePath)
