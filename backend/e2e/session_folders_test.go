@@ -157,6 +157,29 @@ func TestSessionFolders(t *testing.T) {
 	if status, err := d.call("POST", "/sessions", map[string]any{"projectId": shop, "kind": "orchestrator", "harness": "opencode", "mode": "chat", "folder": "Spikes"}, nil); err != nil || status != http.StatusBadRequest {
 		t.Fatalf("an orchestrator spawn took a folder: HTTP %d, %v", status, err)
 	}
+	var docsOnly struct {
+		Secret string `json:"secret"`
+	}
+	d.mustCall("POST", "/access/tokens", http.StatusCreated, map[string]any{"name": "docs only", "level": "operate", "projects": []string{docs}}, &docsOnly)
+	tokenBody, err := json.Marshal(map[string]any{"projectId": docs, "kind": "worker", "harness": "opencode", "mode": "chat", "prompt": "Wait.", "parentSessionId": lead, "folder": "Token made"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenSpawn, err := http.NewRequest("POST", d.baseURL+"/sessions", strings.NewReader(string(tokenBody)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenSpawn.Header.Set("content-type", "application/json")
+	tokenSpawn.Header.Set("Authorization", "Bearer "+docsOnly.Secret)
+	refused, err := httpClient.Do(tokenSpawn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = refused.Body.Close()
+	if refused.StatusCode != http.StatusForbidden {
+		t.Fatalf("a docs-only token filed a worker in shop's list: HTTP %d", refused.StatusCode)
+	}
+	expect("a token reaches no folder outside its grant", shop, map[string][]string{"Checkout redesign": {a, b}, "Bug fixes": {c}, "Other repositories": {abroad, placed}, "Spikes": {spike}})
 	d.mustAO(lead, shop, "folder", "delete", "Other repositories")
 	d.mustAO(lead, shop, "folder", "delete", "Spikes")
 

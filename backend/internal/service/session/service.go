@@ -16,6 +16,8 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -713,13 +715,26 @@ func (s *Service) placeInFolder(ctx context.Context, cfg *ports.SpawnConfig) err
 		return apierr.Invalid("SESSION_FOLDERS_UNAVAILABLE", "Folders are not available here.", nil)
 	}
 	list := cmp.Or(cfg.ProjectID, domain.StandaloneLinkProject)
-	if cfg.ParentSessionID != "" {
-		parent, found, err := s.store.GetSession(ctx, cfg.ParentSessionID)
+	parentID, err := s.recordedParent(ctx, cfg.ParentSessionID)
+	if err != nil {
+		return err
+	}
+	if parentID != "" {
+		parent, found, err := s.store.GetSession(ctx, parentID)
 		if err != nil {
 			return err
 		}
 		if found && parent.Kind == domain.KindOrchestrator && parent.ProjectID != "" {
 			list = parent.ProjectID
+		}
+	}
+	if grant := access.CallerFrom(ctx).Grant; grant != nil {
+		action, ok := access.ActionByID("session-folder.create")
+		if !ok {
+			return errors.Errorf("session-folder.create is not in the access catalog")
+		}
+		if refusal := grant.Check(action, string(list), true); refusal != nil {
+			return apierr.Forbidden("GRANT_REFUSED", refusal.Message)
 		}
 	}
 	folder, err := s.folders.Placement(ctx, list, cfg.Folder)
@@ -728,6 +743,32 @@ func (s *Service) placeInFolder(ctx context.Context, cfg *ports.SpawnConfig) err
 	}
 	cfg.FileIn = &folder
 	return nil
+}
+
+// recordedParent is the parent the manager will record: the calling session
+// when it acts for a V2 orchestrator, as in Manager.Spawn, else the named one.
+func (s *Service) recordedParent(ctx context.Context, named domain.SessionID) (domain.SessionID, error) {
+	from := domain.SessionID(caller.From(ctx))
+	if from == "" || from == named || s.orchestratorMode == nil || s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
+		return named, nil
+	}
+	seen := map[domain.SessionID]bool{}
+	for id := from; !seen[id]; {
+		seen[id] = true
+		rec, ok, err := s.store.GetSession(ctx, id)
+		if err != nil || !ok {
+			return named, err
+		}
+		if rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
+			id = rec.ParentSessionID
+			continue
+		}
+		if rec.Kind == domain.KindOrchestrator {
+			return from, nil
+		}
+		break
+	}
+	return named, nil
 }
 
 // harnessDefaultedKey marks a start whose request named no harness, so its

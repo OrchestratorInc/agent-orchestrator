@@ -155,6 +155,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.folder != "" && opts.kind == "orchestrator" {
 				return usageError{fmt.Errorf("--folder is supported for worker sessions only")}
 			}
+			if utf8.RuneCountInString(strings.Join(strings.Fields(opts.folder), " ")) > 80 {
+				return usageError{fmt.Errorf("--folder takes a folder name of at most 80 characters")}
+			}
 			if opts.standalone {
 				if opts.kind == "orchestrator" {
 					return usageError{fmt.Errorf("standalone sessions must be workers")}
