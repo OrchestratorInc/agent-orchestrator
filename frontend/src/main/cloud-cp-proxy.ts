@@ -12,7 +12,7 @@
 // cloud-control-plane-url.ts): a request whose baseUrl names any other server
 // is refused before the token is read.
 
-import { app, ipcMain, net } from "electron";
+import { app, ipcMain } from "electron";
 import { randomUUID } from "node:crypto";
 import { getCloudAccessToken, getCloudCredential } from "./cloud-auth";
 import { ExpectedIpcError } from "./main-error-capture";
@@ -653,25 +653,8 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	return { request, requestBinary, cancelBinary, openStream, closeStream };
 }
 
-const CHROMIUM_REQUEST_LIMIT_MS = 300_000;
-
-// Chromium keeps one HTTP/2 connection open for these; Node's fetch drops an idle
-// one after 4 s, so most requests paid for a new one. Chromium may resend a request
-// when a reused connection dies, and caps HTTP/1.1 at 6 connections a host, so
-// unrepeatable writes and streams stay on Node's fetch. Chromium sets no time
-// limit of its own; this is the one Node's fetch has.
-const chromiumFetch: typeof fetch = async (input, init) => {
-	const limit = AbortSignal.timeout(CHROMIUM_REQUEST_LIMIT_MS);
-	const signal = init?.signal ? AbortSignal.any([init.signal, limit]) : limit;
-	try {
-		return await net.fetch(String(input), { ...init, signal, cache: "no-store", credentials: "omit" });
-	} catch (error) {
-		throw chromiumFetchError(error);
-	}
-};
-
 export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: ControlPlaneUrlResolver): CloudCpProxy {
-	const proxy = createCloudCpProxy(getDataDir, { controlPlaneUrl, repeatableFetchImpl: chromiumFetch });
+	const proxy = createCloudCpProxy(getDataDir, { controlPlaneUrl });
 	ipcMain.handle(CLOUD_CP_REQUEST_CHANNEL, (_event, init: unknown) => proxy.request(init));
 	ipcMain.handle(CLOUD_CP_REQUEST_BINARY_CHANNEL, (event, init: unknown) => proxy.requestBinary(init, event.sender));
 	ipcMain.on(CLOUD_CP_CANCEL_BINARY_CHANNEL, (event, requestId: unknown) => {
