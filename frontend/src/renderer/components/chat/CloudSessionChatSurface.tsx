@@ -314,7 +314,7 @@ export function readCloudTurnSettings(key: string, agentSwitchId?: string): Clou
 			model: typeof saved.model === "string" ? saved.model : undefined,
 			reasoningEffort: typeof saved.reasoningEffort === "string" ? saved.reasoningEffort : undefined,
 			fastMode: saved.fastMode === true || undefined,
-			approvalMode: saved.approvalModeChosen === true && saved.agentSwitchId === agentSwitchId
+			approvalMode: saved.approvalModeChosen === true && (!agentSwitchId || saved.agentSwitchId === agentSwitchId)
 				? savedApprovalMode(saved.approvalMode) : undefined,
 		};
 	} catch {

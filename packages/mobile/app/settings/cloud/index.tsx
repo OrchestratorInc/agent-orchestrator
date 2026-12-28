@@ -374,7 +374,7 @@ function usageLimitSections({ setting, pending, error, change }: ReturnType<type
 	const chosen = setting.fallbackAgents;
 	const switchesAgents = setting.agents.length > 0;
 	const account = (
-		<SettingsSection key="account" title="At a usage limit" footer={!switchesAgents && error ? error : "A Cloud chat moves to another of your signed-in accounts with room, and the prompt is sent again. It never moves to an API key."}>
+		<SettingsSection key="account" title="At a usage limit" footer={!switchesAgents && error ? error : "A Cloud chat moves to another of your signed-in accounts with room, and the prompt is sent again. This needs a second account for the same agent. It never moves to an API key."}>
 			<SettingsToggleRow icon="account" label="Move to another account" value={setting.accountHandoff} disabled={pending} onValueChange={(accountHandoff) => void change({ accountHandoff })} testID="cloud-settings-limit-account" />
 		</SettingsSection>
 	);

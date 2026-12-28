@@ -626,10 +626,10 @@ describe("CloudSessionChatSurface", () => {
 				expect(await sent("switched again")).not.toHaveProperty("approvalMode");
 			});
 
-			it("leaves out a mode picked for a switch the control plane doesn't name", async () => {
+			it("leaves out a mode picked for a switch that failed before the one the session reports", async () => {
 				localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`,
 					JSON.stringify({ approvalMode: "bypass-permissions", approvalModeChosen: true, agentSwitchId: "a-failed-switch" }));
-				render(surfaceFor()("codex", { currentApprovalMode: "accept-edits" }));
+				render(surfaceFor()("codex", { currentApprovalMode: "accept-edits", agentSwitchId: "a-later-switch" }));
 				await waitFor(() => expect(chat().snapshot.settings.approvalMode).toBe("accept-edits"));
 				expect(await sent("after it failed")).not.toHaveProperty("approvalMode");
 			});
@@ -647,7 +647,10 @@ describe("CloudSessionChatSurface", () => {
 				await waitFor(() => expect(chat().agentSwitch.chatPermissionMode).toBe(starts));
 			});
 
-			it("sends the mode picked for the new agent only once that agent runs", async () => {
+			it.each([
+				{ server: "a control plane that reports the switch", reported: { agentSwitchId: transition.id } },
+				{ server: "an older control plane, which doesn't", reported: {} },
+			])("sends the mode picked for the new agent once that agent runs, and keeps it, on $server", async ({ reported }) => {
 				cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: { ...transition, phase: "draining" } });
 				cloudMocks.getSession.mockResolvedValue({ session: { interfaceMode: "chat", harness: "claude-code" } });
 				const surface = surfaceFor();
@@ -666,7 +669,7 @@ describe("CloudSessionChatSurface", () => {
 				await act(async () => { await delivered; });
 				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "go", approvalMode: "default" });
 
-				view.rerender(surface("claude-code", { currentApprovalMode: "bypass-permissions", agentSwitchId: transition.id }));
+				view.rerender(surface("claude-code", { currentApprovalMode: "bypass-permissions", ...reported }));
 				expect(await sent("the next one")).toMatchObject({ approvalMode: "default" });
 			});
 
