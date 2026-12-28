@@ -173,21 +173,25 @@ describe("useCloudHarnessVersions", () => {
 			expect(await toggle()).toBeChecked();
 		});
 
-		it("keeps naming an agent it could not turn off, though the page shows it off, until a read confirms it", async () => {
+		it("keeps offering to turn off an agent it could not turn off, though the page showed it off", async () => {
 			on = { "claude-code": true, codex: false, cursor: false };
-			const { page, queryClient, listOrgHarnessVersions } = open(async (agentId) => {
-				if (agentId === "codex") throw new CloudCpError("Try again later.", { status: 503 });
+			let failing = true;
+			const { page, listOrgHarnessVersions } = open(async (agentId) => {
+				if (failing && agentId === "codex") throw new CloudCpError("Try again later.", { status: 503 });
 			});
 			page();
 			await toggle();
+			on.codex = true;
 			listOrgHarnessVersions.mockRejectedValueOnce(new CloudCpError("Try again later.", { status: 503 }));
 			fireEvent.click(await toggle());
 			expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't change auto-update for Codex. Try again later.");
-			expect(await toggle()).not.toBeChecked();
+			expect(await toggle()).toBeChecked();
 
-			await act(() => queryClient.refetchQueries({ queryKey: ["cloud-harness-versions"] }));
-			await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-			expect(await toggle()).not.toBeChecked();
+			failing = false;
+			fireEvent.click(await toggle());
+			await waitFor(async () => { expect(await toggle()).toBeEnabled(); expect(await toggle()).not.toBeChecked(); });
+			expect(on).toEqual({ "claude-code": false, codex: false, cursor: false });
+			expect(screen.queryByRole("alert")).toBeNull();
 		});
 
 		it("becomes read-only when the person is no longer an admin", async () => {
