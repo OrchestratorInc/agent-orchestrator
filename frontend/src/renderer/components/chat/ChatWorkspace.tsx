@@ -729,6 +729,7 @@ export interface ChatWorkspaceProps {
 	 * in a shared session whose owner sets them.
 	 */
 	settingsLocked?: boolean;
+	settingsLockedReason?: string;
 	/** The AO session this surface renders for. Used to attach the reviewer pane. */
 	session?: WorkspaceSession;
 	/** Refresh the owning workspace cache after the shared primary tab is renamed. */
@@ -1181,6 +1182,7 @@ function ChatWorkspaceContent({
 	hostAway = false,
 	importBlock,
 	settingsLocked = false,
+	settingsLockedReason,
 	onComposerInput,
 	composerMentions,
 	composerReferences,
@@ -2568,9 +2570,10 @@ function ChatWorkspaceContent({
 					approvalModes={approvalModes}
 					approvalModeLimits={approvalModeLimits}
 					reroute={stableModelReroute}
-					onChange={newWorkDisabled || settingsLocked ? undefined : onChooseSettings}
+					onChange={newWorkDisabled ? undefined : onChooseSettings}
 					configOptions={configOptions ?? []}
-					onChangeConfigOption={newWorkDisabled || settingsLocked ? undefined : onChooseConfigOption}
+					onChangeConfigOption={newWorkDisabled ? undefined : onChooseConfigOption}
+					lockedReason={settingsLockedReason}
 					configPending={configOptionPending}
 					autoSelectEffortOnOpen={!hasVisibleItems && !hasTurn}
 					error={configOptionError}
@@ -2591,6 +2594,7 @@ function ChatWorkspaceContent({
 		[
 			settingsReady,
 			settingsLocked,
+			settingsLockedReason,
 			settingsLoading,
 			allowDeviceCatalog,
 			lastModel,
@@ -2660,10 +2664,11 @@ function ChatWorkspaceContent({
 					nativePlan={canPlanMode}
 					onChange={newWorkDisabled ? undefined : onChooseSettings}
 					onChangeConfigOption={newWorkDisabled ? undefined : onChooseConfigOption}
-					disabled={configOptionPending || controllerTransitioning}
+					disabled={configOptionPending || controllerTransitioning || settingsLocked}
+					lockedReason={settingsLockedReason}
 				/>
 			) : undefined,
-		[agentSwitch, terminated, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning],
+		[agentSwitch, terminated, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning, settingsLocked, settingsLockedReason],
 	);
 	const composerContextChip = useMemo(
 		() => (artifactNotes.length > 0 ? <ArtifactNotesCards entries={artifactNotes} onOpen={openArtifactNote} /> : undefined),
@@ -2675,11 +2680,12 @@ function ChatWorkspaceContent({
 				<ApprovalCard
 					activity={stablePendingApproval}
 					onDecide={onDecide}
-					busy={busy}
+					busy={busy || !onDecide}
+					lockedReason={onDecide ? undefined : composerLockedPlaceholder}
 					embedded
 				/>
 			) : undefined,
-		[busy, onDecide, stablePendingApproval],
+		[busy, composerLockedPlaceholder, onDecide, stablePendingApproval],
 	);
 	const composerElicitation = useMemo(
 		() =>
