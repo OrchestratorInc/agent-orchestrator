@@ -136,6 +136,22 @@ describe("subscribeCloudSessionEvents", () => {
 		expect(cloudSessionEventsState(TARGET).live).toEqual(liveState);
 	});
 
+	it("does not sit out the pause before its next try when asked to reconnect", async () => {
+		vi.useFakeTimers();
+		const bridge = fakeBridge();
+		bridge.openStream.mockRejectedValue(new Error("offline"));
+		subscribe(bridge, { live: true });
+		await vi.advanceTimersByTimeAsync(60_000);
+		const tries = bridge.openStream.mock.calls.length;
+		await vi.advanceTimersByTimeAsync(100);
+		expect(bridge.openStream).toHaveBeenCalledTimes(tries);
+		reconnectCloudSessionEvents(TARGET);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(bridge.openStream).toHaveBeenCalledTimes(tries + 1);
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(bridge.openStream).toHaveBeenCalledTimes(tries + 2);
+	});
+
 	it("connects again when a connect hangs before the control plane answers", async () => {
 		vi.useFakeTimers();
 		const bridge = fakeBridge();

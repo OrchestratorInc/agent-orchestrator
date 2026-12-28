@@ -4528,6 +4528,40 @@ describe("CloudSessionChatSurface", () => {
 			}
 		});
 
+		it.each([
+			["reconnects at once and sends with the mode Cloud holds now", "default", "bypass-permissions", "accept-edits", "accept-edits"],
+			["sends with the mode Cloud last held when Cloud can't be read", "default", "bypass-permissions", undefined, "default"],
+			["waits again for the next message", "auto", "accept-edits", undefined, "accept-edits"],
+		])("with a pick Cloud does not hold, %s", async (_what, before, picked, now, expected) => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				cloudMocks.setSessionChatSettings.mockReset().mockResolvedValue({}).mockRejectedValueOnce(new CloudCpError("fetch failed", { status: 0 }));
+				reconnectEvents.mockImplementation(() => { cloudLive.current = undefined; });
+				const view = await open(live({ approvalMode: before as "auto" }));
+				pick(picked);
+				await waitFor(() => expect(reconnectEvents).toHaveBeenCalledTimes(1));
+				await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS * 4); });
+				let sent: Promise<unknown> | undefined;
+				act(() => { sent = chat().onSend("go", [], "first"); });
+				await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+				expect(reconnectEvents).toHaveBeenCalledTimes(2);
+				expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+				if (now) await view.show(live({ approvalMode: now as "auto" }));
+				await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await sent; });
+				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe(expected);
+				expect(shown()).toBe(expected);
+				if (before !== "auto") return;
+				act(() => { sent = chat().onSend("again", [], "second"); });
+				await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+				expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1);
+				await view.show(live({ approvalMode: "default" }));
+				await act(async () => { await vi.advanceTimersByTimeAsync(100); await sent; });
+				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe("default");
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		it("does not let a wider mode picked long before Cloud's settings loaded replace a stricter one", async () => {
 			vi.useFakeTimers({ shouldAdvanceTime: true });
 			try {
@@ -4539,9 +4573,9 @@ describe("CloudSessionChatSurface", () => {
 				act(() => { sent = chat().onSend("go", [], "late"); });
 				await act(async () => { await vi.advanceTimersByTimeAsync(100); });
 				expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
-				// Cloud's settings never came, and nothing newer than the pick is known.
+				// Cloud's settings never came: another device may have picked since.
 				await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await sent; });
-				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe("bypass-permissions");
+				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe("accept-edits");
 				await view.show(live({ approvalMode: "accept-edits" }));
 				expect(shown()).toBe("accept-edits");
 				expect(savedModes()).toEqual([]);
@@ -4643,7 +4677,7 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe("accept-edits");
 		});
 
-		it("sends with the stricter of an earlier visit's unsaved pick and the last one sent when the live settings never load", async () => {
+		it("sends with the strictest of an earlier visit's unsaved pick, the mode it replaces and the last one sent when the live settings never load", async () => {
 			keep({ approvalMode: "bypass-permissions", unsavedApproval: { replaces: ["default"] } });
 			cloudMocks.listChatEvents.mockResolvedValue({ events: [prompt(1, { approvalMode: "accept-edits", authorUserId: "user-1" })], hasMore: false, nextAfter: 1 });
 			await open();
@@ -4651,7 +4685,7 @@ describe("CloudSessionChatSurface", () => {
 			onTestFinished(() => { vi.useRealTimers(); });
 			const sent = chat().onSend("go", [], "stored-never");
 			await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await sent; });
-			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe("accept-edits");
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe("default");
 		});
 
 		it("does not count a pick that was never sent to Cloud as one the next pick replaces", async () => {

@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, storedUnsavedApproval, stricterApproval, type CloudApprovalPick } from "../../../shared/chat/cloud-approval";
+import { CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, storedUnsavedApproval, unreadCloudApproval, type CloudApprovalPick } from "../../../shared/chat/cloud-approval";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { shouldPoll } from "../appStatePoll";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "../chat/turnRetry";
@@ -822,15 +822,14 @@ export function useCloudConversation(input: {
 		left.current = !active || !foreground;
 		return () => {
 			left.current = true;
-			pickedHere.current = undefined;
 		};
 	}, [active, foreground]);
 	/**
 	 * The settings a message goes with. Until the live state says which mode
 	 * Cloud holds, one picked on another device would be missed and the turn
 	 * would run with full permissions, so the message waits for it. If it never
-	 * comes, a pick made here since the last message goes, else the stricter of
-	 * the kept mode and the last one sent.
+	 * comes, the strictest mode known here goes: with an unsaved pick, another
+	 * device may have picked since.
 	 */
 	const settingsToSend = useCallback(async () => {
 		let own = latest.current;
@@ -838,18 +837,19 @@ export function useCloudConversation(input: {
 		if (own.ready || pickedNow() || own.settings.plan || own.session?.isTerminated) return own;
 		const shown = () => latest.current.key === own.key;
 		const settled = () => latest.current.ready || pickedNow();
-		if (liveMissing.current !== own.key) await cloudSettingsReady(() => {
+		// After a dropped connection the stream may pause longer before its next try than the message waits.
+		if (!left.current && !liveRef.current.live && !streamingRef.current && (own.kept.unsavedApproval || seeded.current === ownerRef.current)) setLiveReads((reads) => reads + 1);
+		if (liveMissing.current !== own.key || own.kept.unsavedApproval) await cloudSettingsReady(() => {
 			if (!shown()) return true;
 			own = latest.current;
 			return left.current || settled();
 		});
 		// Another chat was opened meanwhile: Cloud's mode never came for this one.
-		if (!shown()) return own.session ? { ...own, settings: { ...own.settings, approvalMode: stricterApproval(own.session.harness, own.settings.approvalMode, own.sentApproval) } } : own;
+		if (!shown()) return own.session ? { ...own, settings: { ...own.settings, approvalMode: unreadCloudApproval(own.session.harness, { mode: own.settings.approvalMode, unsaved: own.kept.unsavedApproval }, own.sentApproval) } } : own;
 		const now = latest.current;
 		if (settled() || !now.session) return now;
 		if (!left.current) liveMissing.current = own.key;
-		if (now.kept.unsavedApproval && pickedHere.current && pickedHere.current.sent === now.sentApproval) return now;
-		const approvalMode = stricterApproval(now.session.harness, now.settings.approvalMode, now.sentApproval);
+		const approvalMode = unreadCloudApproval(now.session.harness, { mode: now.settings.approvalMode, unsaved: now.kept.unsavedApproval }, now.sentApproval);
 		if (approvalMode === now.settings.approvalMode) return now;
 		setSettings((current) => withApproval(current, { mode: approvalMode }));
 		return { ...now, settings: { ...now.settings, approvalMode } };

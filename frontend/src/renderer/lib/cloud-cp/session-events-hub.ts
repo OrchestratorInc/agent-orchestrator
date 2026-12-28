@@ -232,25 +232,26 @@ function connect(hub: Hub, from?: number): void {
 			return;
 		}
 		if (Date.now() - (connection.activeAt ?? 0) < STREAM_STALL_MS) return;
-		drop(hub, connection);
+		clearInterval(connection.watchdog);
+		hub.connection = undefined;
+		connection.controller.abort();
+		publish(hub, CLOSED_CLOUD_SESSION_EVENTS);
+		clearTimer(hub);
+		hub.delay = RECONNECT_MIN_MS;
+		hub.timer = setTimeout(() => connect(hub), hub.delay);
 	}, STALL_CHECK_MS);
 }
 
-function drop(hub: Hub, connection: Connection): void {
-	clearInterval(connection.watchdog);
-	hub.connection = undefined;
-	connection.controller.abort();
-	publish(hub, CLOSED_CLOUD_SESSION_EVENTS);
-	clearTimer(hub);
-	hub.delay = RECONNECT_MIN_MS;
-	hub.timer = setTimeout(() => connect(hub), hub.delay);
-}
-
-/** Drops what the stream last said and reads it again: a request that got no answer means it may be old. */
+/** Drops what the stream last said and reads it again now, without the pause before a next try. */
 export function reconnectCloudSessionEvents(target: CloudSessionEventsTarget): void {
 	const hub = hubs.get(hubKey(target));
-	if (hub?.connection) drop(hub, hub.connection);
-	else if (hub) publish(hub, CLOSED_CLOUD_SESSION_EVENTS);
+	if (!hub) return;
+	clearInterval(hub.connection?.watchdog);
+	hub.connection?.controller.abort();
+	hub.connection = undefined;
+	publish(hub, CLOSED_CLOUD_SESSION_EVENTS);
+	hub.delay = RECONNECT_MIN_MS;
+	connect(hub);
 }
 
 /** Closes the open connection and opens one that fits the current subscribers. */

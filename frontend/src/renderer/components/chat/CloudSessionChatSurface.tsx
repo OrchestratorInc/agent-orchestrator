@@ -94,7 +94,7 @@ import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
 import { LOCAL_TURN_PREFIX, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment, type CloudAttachment } from "../../lib/cloud-attachments";
-import { approvalStepDown, CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, storedUnsavedApproval, stricterApproval, type CloudApprovalPick } from "../../../../../packages/shared/chat/cloud-approval";
+import { approvalStepDown, CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, storedUnsavedApproval, unreadCloudApproval, type CloudApprovalPick } from "../../../../../packages/shared/chat/cloud-approval";
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
 import { SharedComposerNotice, sharedComposerNoticeShows } from "./SharedComposerNotice";
 import { MentionTintContext, type MentionTint } from "./MentionChip";
@@ -3203,8 +3203,8 @@ export function CloudSessionChatSurface({
 	 * The settings a message goes with. Until the live state says which mode
 	 * Cloud holds, one picked on another device would be missed and the turn
 	 * would run with full permissions, so the message waits for it. If it never
-	 * comes, a pick made here since the last message goes, else the stricter of
-	 * the kept mode and the last one sent.
+	 * comes, the strictest mode known here goes: with an unsaved pick, another
+	 * device may have picked since.
 	 */
 	const settingsToSend = async (): Promise<CloudTurnSettings> => {
 		if (settingsRef.current.key !== settingsKey) return {};
@@ -3214,19 +3214,22 @@ export function CloudSessionChatSurface({
 		let sentBefore = sentApprovalRef.current;
 		const shown = () => settingsRef.current.key === settingsKey;
 		const settled = () => approvalReadyRef.current === settingsKey || Boolean(settingsRef.current.settings.unsavedApproval && pickedJustNow());
-		if (liveMissingRef.current !== settingsKey) await cloudSettingsReady(() => {
+		// After a dropped connection the stream may pause longer before its next try than the message waits.
+		if (!settled() && !liveStateRef.current.live && !streaming && cloudOrgId && (before.unsavedApproval || approvalReadRef.current === settingsKey)) {
+			reconnectCloudSessionEvents({ baseUrl, orgId: cloudOrgId, sessionId: session.id });
+		}
+		if (liveMissingRef.current !== settingsKey || before.unsavedApproval) await cloudSettingsReady(() => {
 			if (!shown()) return true;
 			before = settingsRef.current.settings;
 			sentBefore = sentApprovalRef.current;
 			return closedRef.current || settled();
 		});
 		// Another chat was opened meanwhile: Cloud's mode never came for this one. A switched agent takes none of the old one's picks.
-		if (!shown()) return agentsRef.current.get(session.id) === agent ? { ...before, approvalMode: stricterApproval(session.provider, before.approvalMode, sentBefore) } : {};
+		if (!shown()) return agentsRef.current.get(session.id) === agent ? { ...before, approvalMode: unreadCloudApproval(session.provider, { mode: before.approvalMode, unsaved: before.unsavedApproval }, sentBefore) } : {};
 		if (!settled()) {
 			liveMissingRef.current = settingsKey;
 			const { approvalMode, unsavedApproval: unsaved } = settingsRef.current.settings;
-			if (unsaved && pickedHereRef.current && pickedHereRef.current.sent === sentApprovalRef.current) return settingsRef.current.settings;
-			const stricter = stricterApproval(session.provider, approvalMode, sentApprovalRef.current);
+			const stricter = unreadCloudApproval(session.provider, { mode: approvalMode, unsaved }, sentApprovalRef.current);
 			if (stricter && stricter !== approvalMode && sessionApprovalModes.includes(stricter)) keepApproval(stricter);
 		}
 		return settingsRef.current.settings;

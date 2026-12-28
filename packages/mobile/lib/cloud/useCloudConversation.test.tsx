@@ -25,9 +25,11 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "key" }));
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
-const streams = vi.hoisted(() => ({ onEvents: undefined as undefined | ((events: unknown[]) => void), onLive: undefined as undefined | ((live: unknown) => void) }));
+const streams = vi.hoisted(() => ({ opened: 0, onOpenChange: undefined as undefined | ((open: boolean) => void), onEvents: undefined as undefined | ((events: unknown[]) => void), onLive: undefined as undefined | ((live: unknown) => void) }));
 vi.mock("./eventStream", () => ({
-	followCloudSessionEvents: (input: { onEvents(events: unknown[]): void; onLive?(live: unknown): void }) => {
+	followCloudSessionEvents: (input: { onOpenChange(open: boolean): void; onEvents(events: unknown[]): void; onLive?(live: unknown): void }) => {
+		streams.opened++;
+		streams.onOpenChange = input.onOpenChange;
 		streams.onEvents = input.onEvents;
 		streams.onLive = input.onLive;
 		return () => { streams.onEvents = undefined; streams.onLive = undefined; };
@@ -1106,6 +1108,112 @@ describe("the owner's permission mode across devices", () => {
 		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
 	});
 
+	const pickOffline = async (client: ReturnType<typeof owner>, cloudMode: string, mode: "accept-edits" | "bypass-permissions") => {
+		client.setSessionChatSettings.mockRejectedValue(new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0 }));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		await act(async () => { streams.onLive?.(live({ approvalMode: cloudMode })); });
+		await act(async () => { await chat.chooseSettings({ approvalMode: mode }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS * 4); });
+		client.setSessionChatSettings.mockReset().mockImplementation(async (_org, _session, chatSettings) => ({ chatSettings }));
+	};
+
+	// Seen on real phones, 3 of 3: the stream was still pausing before its next try when the wait ended.
+	it("reconnects at once for a message sent with a pick Cloud does not hold", async () => {
+		vi.useFakeTimers();
+		keep();
+		const client = owner();
+		await pickOffline(client, "default", "bypass-permissions");
+		const opened = streams.opened;
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		expect(streams.opened).toBe(opened + 1);
+		await act(async () => { streams.onLive?.(live({ approvalMode: "accept-edits" })); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); await sent; });
+		expect(client.sentMode()).toBe("accept-edits");
+	});
+
+	it("reconnects at once for a message sent with the mode Cloud held before the connection dropped", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		await show(live({ approvalMode: "bypass-permissions" }));
+		await show(undefined);
+		const opened = streams.opened;
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await settle();
+		expect(streams.opened).toBe(opened + 1);
+		await show(live({ approvalMode: "accept-edits" }));
+		await act(async () => { await sent; });
+		expect(client.sentMode()).toBe("accept-edits");
+	});
+
+	it("leaves a stream alone that is open and about to send Cloud's settings", async () => {
+		vi.useFakeTimers();
+		keep();
+		const client = owner();
+		await pickOffline(client, "default", "bypass-permissions");
+		await act(async () => { streams.onOpenChange?.(true); });
+		const opened = streams.opened;
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		expect(streams.opened).toBe(opened);
+		await act(async () => { streams.onLive?.(live({ approvalMode: "default" })); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); await sent; });
+		expect(client.sentMode()).toBe("bypass-permissions");
+	});
+
+	it("sends with the mode Cloud last held when it is stricter than an unsaved pick and Cloud can't be read", async () => {
+		vi.useFakeTimers();
+		keep();
+		const client = owner();
+		await pickOffline(client, "default", "bypass-permissions");
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await sent; });
+		expect(client.sentMode()).toBe("default");
+		expect(chat.settings.approvalMode).toBe("default");
+	});
+
+	it("waits again for the next message while a pick is unsaved", async () => {
+		vi.useFakeTimers();
+		keep();
+		const client = owner();
+		await pickOffline(client, "auto", "accept-edits");
+		client.sendMessage.mockRejectedValueOnce(new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0 }));
+		let failed: Promise<void> | undefined;
+		act(() => { failed = chat.send("hi").catch(() => undefined); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await failed; });
+		expect(client.sentMode()).toBe("accept-edits");
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		expect(client.sendMessage).toHaveBeenCalledTimes(1);
+		await act(async () => { streams.onLive?.(live({ approvalMode: "default" })); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); await sent; });
+		expect(client.sentMode()).toBe("default");
+	});
+
+	it("keeps a pick made here when the chat is covered or in the background for a moment", async () => {
+		keep();
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits", authorUserId: "u" })]));
+		client.setSessionChatSettings.mockRejectedValue(new CloudError("Bad gateway", { status: 502 }));
+		await start(client);
+		await show(live({ model: "opus" }));
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await settle();
+		await act(async () => { renderer?.update(<Probe client={client} active={false} />); });
+		await settle();
+		await act(async () => { renderer?.update(<Probe client={client} />); });
+		await settle();
+		await show(live({ model: "opus" }));
+		expect(chat.settings.approvalMode).toBe("bypass-permissions");
+	});
+
 	it("saves a pick that never reached Cloud once Cloud's settings are read again unchanged", async () => {
 		keep();
 		const client = owner();
@@ -1133,9 +1241,9 @@ describe("the owner's permission mode across devices", () => {
 		act(() => { sent = chat.send("hi"); });
 		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
 		expect(client.sendMessage).not.toHaveBeenCalled();
-		// Cloud's settings never came, and nothing newer than the pick is known.
+		// Cloud's settings never came: another device may have picked since.
 		await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await sent; });
-		expect(client.sentMode()).toBe("bypass-permissions");
+		expect(client.sentMode()).toBe("accept-edits");
 		await act(async () => { streams.onLive?.(live({ approvalMode: "accept-edits" })); });
 		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
 		expect(chat.settings.approvalMode).toBe("accept-edits");
@@ -1315,7 +1423,7 @@ describe("the owner's permission mode across devices", () => {
 		expect(client.sentMode()).toBe("accept-edits");
 	});
 
-	it("sends with the stricter of an earlier visit's unsaved pick and the last one sent when the live settings never load", async () => {
+	it("sends with the strictest of an earlier visit's unsaved pick, the mode it replaces and the last one sent when the live settings never load", async () => {
 		vi.useFakeTimers();
 		keep({ approvalMode: "bypass-permissions", unsavedApproval: { replaces: ["default"] } });
 		const client = owner();
@@ -1325,7 +1433,7 @@ describe("the owner's permission mode across devices", () => {
 		let sent: Promise<void> | undefined;
 		act(() => { sent = chat.send("hi"); });
 		await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await sent; });
-		expect(client.sentMode()).toBe("accept-edits");
+		expect(client.sentMode()).toBe("default");
 	});
 
 	it("does not count a pick that was never sent to Cloud as one the next pick replaces", async () => {

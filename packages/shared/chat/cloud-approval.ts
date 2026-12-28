@@ -66,6 +66,11 @@ export function settleCloudApproval(harness: string, pick: CloudApprovalPick, cl
 	return stricterApproval(harness, pick.mode, cloud) === pick.mode ? { mode: pick.mode, unsaved: { replaces: [cloud] } } : { mode: cloud };
 }
 
+/** The mode a message goes with when Cloud's can't be read: the strictest of the kept one, the one Cloud last held before an unsaved pick, and the last one sent. */
+export function unreadCloudApproval(harness: string, pick: CloudApprovalPick, sent: CloudApproval | undefined): CloudApproval | undefined {
+	return stricterApproval(harness, stricterApproval(harness, pick.mode, pick.unsaved?.replaces?.at(-1)), sent);
+}
+
 /** The mode this person's last message to the running agent named; without a viewer id, anyone's. */
 export function lastSentApproval(events: readonly { type: string; payload: unknown }[] | undefined, viewerUserId: string | undefined): CloudApproval | undefined {
 	for (let index = (events?.length ?? 0) - 1; index >= 0; index--) {
