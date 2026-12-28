@@ -202,7 +202,8 @@ func CodexPermissionArgs(policy PermissionPolicy) []string {
 	case PermissionAcceptEdits:
 		return []string{"--ask-for-approval", "on-request"}
 	case PermissionAuto:
-		return []string{"--ask-for-approval", "on-request", "-c", `approvals_reviewer="auto_review"`}
+		// Auto keeps workspace-write but needs loopback to reach the AO daemon.
+		return []string{"--ask-for-approval", "on-request", "-c", `approvals_reviewer="auto_review"`, "-c", "sandbox_workspace_write.network_access=true"}
 	default:
 		return []string{"--dangerously-bypass-approvals-and-sandbox"}
 	}
