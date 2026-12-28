@@ -822,9 +822,23 @@ export function useCloudConversation(input: {
 	}, [chatKey, holdsConversation, loadOlder, readBackReady]);
 	const snapshot = readingBack ? null : conversation;
 
+	const sessionKey = `${orgId}/${sessionId}`;
+	// The session and the history are read apart, so either can be the one behind, as on the desktop.
+	const lastSwitch = useMemo(() => {
+		const switched = events.findLast((event) => event.type === "chat.agent_switched");
+		const agent = (switched?.payload as { targetHarness?: unknown } | undefined)?.targetHarness;
+		return switched && typeof agent === "string" && agent !== "" ? { agent, sequence: switched.sequence } : undefined;
+	}, [events]);
+	const agentsDiffer = lastSwitch !== undefined && lastSwitch.agent !== harness;
+	const agreedRef = useRef<{ session: string; agent?: string; sequence: number } | undefined>(undefined);
+	if (harness && historyRead && !agentsDiffer) agreedRef.current = { session: sessionKey, agent: harness, sequence: lastSwitch?.sequence ?? 0 };
+	const agreed = agreedRef.current?.session === sessionKey ? agreedRef.current : undefined;
+	const rowAhead = agreed !== undefined && agreed.agent !== harness && agreed.sequence === (lastSwitch?.sequence ?? 0);
+	const agentLeft = agentsDiffer && !rowAhead;
+
 	// What a message sent now goes with, read again once a wait for the live settings ends.
-	const latest = useRef({ key: "", ready: false, kept, models, session, settings, sentApproval });
-	latest.current = { key: `${orgId}/${sessionId}`, ready: settingsLocked || (Boolean(live) && approvalKnown && settingsRead === settingsOwner), kept, models, session, settings, sentApproval };
+	const latest = useRef({ key: "", ready: false, agentLeft, kept, models, session, settings, sentApproval });
+	latest.current = { key: `${orgId}/${sessionId}`, ready: settingsLocked || (Boolean(live) && approvalKnown && settingsRead === settingsOwner), agentLeft, kept, models, session, settings, sentApproval };
 	// The live state never came: messages go without waiting until it does.
 	const liveMissing = useRef<string | undefined>(undefined);
 	if (live) liveMissing.current = undefined;
@@ -872,15 +886,16 @@ export function useCloudConversation(input: {
 		if (!orgId || !session || (!body && !attachmentIds.length)) return;
 		setSending(true);
 		try {
-			const { models, session: current, settings } = sendOptions.afterSwitch ? latest.current : await settingsToSend();
+			const { agentLeft, models, session: current, settings } = sendOptions.afterSwitch ? latest.current : await settingsToSend();
+			const newAgent = sendOptions.afterSwitch || agentLeft;
 			await client.sendMessage(orgId, sessionId, {
 				...(sendOptions.excerpt ? cloudMessageReference(body, sendOptions.excerpt) : { text: body }),
 				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
 				// The model and effort the composer shows, so a woken worker does not run its own.
-				...(sendOptions.afterSwitch ? {} : cloudTurnSettings(models, current ?? session, settings)),
+				...(newAgent ? {} : cloudTurnSettings(models, current ?? session, settings)),
 				// Plan mode is a read-only turn, whichever agent takes it; the session's own mode applies otherwise.
 				...(settings.plan ? { mode: "read-only" as const } : {}),
-				...(settings.approvalMode && !sendOptions.afterSwitch ? { approvalMode: settings.approvalMode } : {}),
+				...(settings.approvalMode && !newAgent ? { approvalMode: settings.approvalMode } : {}),
 				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
 				...(sendOptions.continuation ? { continuation: true } : {}),
 				...(sendOptions.mentions?.length ? { mentions: sendOptions.mentions.map(({ projectId }) => ({ kind: "orchestrator" as const, projectId })) } : {}),
@@ -1026,7 +1041,6 @@ export function useCloudConversation(input: {
 		}
 	}, [client, loadEvents, orgId, sessionId]);
 
-	const sessionKey = `${orgId}/${sessionId}`;
 	// An older control plane refuses fastMode and lists no model with supportsFast.
 	const shareable = useCallback((chosen: CloudTurnSettings): CloudSessionChatSettings => {
 		const fastOffered = Boolean(session && cloudTurnSettings(models, session, chosen).fastMode);
@@ -1060,7 +1074,7 @@ export function useCloudConversation(input: {
 		// not once the session moved to another agent while it was saved.
 		if (canConfigure && settingsHarness.current === harness) setUnshared((current) => ({
 			key: `${orgId}/${sessionId}`, settings: merged,
-			approvalOnly: approvalOnly && (current?.key !== `${orgId}/${sessionId}` || current.approvalOnly),
+			approvalOnly: approvalOnly && !latest.current.agentLeft && (current?.key !== `${orgId}/${sessionId}` || current.approvalOnly),
 		}));
 	}, [canConfigure, cloudApproval, harnessNow, kept, lockedSettings, models, orgId, ownSettings, sentApproval, session, sessionId, settingsOwner]);
 
@@ -1081,7 +1095,8 @@ export function useCloudConversation(input: {
 	// leaves everyone else on the old settings, so it is offered again, and the
 	// newest choice replaces one still waiting.
 	useEffect(() => {
-		if (!orgId || !unshared || unshared.key !== sessionKey || !canConfigure) return;
+		// A choice made once the agent was left waits: the session's new agent drops it, the history catching up shares it.
+		if (!orgId || !unshared || unshared.key !== sessionKey || !canConfigure || agentLeft) return;
 		const pending = unshared;
 		const owner = settingsOwner;
 		// Still the chat and agent the save is for; a newer pick may have replaced it (`cancelled`).
@@ -1137,16 +1152,12 @@ export function useCloudConversation(input: {
 			cancelled = true;
 			if (retry) clearTimeout(retry);
 		};
-	}, [canConfigure, client, keepNow, orgId, sessionId, sessionKey, settingsOwner, unshared]);
+	}, [agentLeft, canConfigure, client, keepNow, orgId, sessionId, sessionKey, settingsOwner, unshared]);
 
 	// The owner opening a session whose settings were never set makes their
 	// current choice the session's, once, as the desktop does: once the phone
 	// has read the session and the choice it keeps for its agent, not before. A
 	// mode Cloud does not hold (its save failed, or an older app dropped it) is saved again.
-	const agentLeft = useMemo(() => {
-		const target = (events.findLast((event) => event.type === "chat.agent_switched")?.payload as { targetHarness?: unknown } | undefined)?.targetHarness;
-		return typeof target === "string" && target !== "" && target !== harness;
-	}, [events, harness]);
 	const seeded = useRef("");
 	const liveSettingsEmpty = live ? Object.values(live.chatSettings ?? {}).every((value) => value == null) : false;
 	const approvalUnsaved = Boolean(kept.unsavedApproval) || (!liveSettingsEmpty && Boolean(ownSettings.approvalMode) && !cloudApproval);

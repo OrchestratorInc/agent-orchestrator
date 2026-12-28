@@ -914,6 +914,62 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
+	const switchedTo = (sequence: number, sourceHarness: string, targetHarness: string) => act(() => streams.onEvents?.([
+		{ sessionId: "s1", sequence, type: "chat.agent_switched", payload: { sourceHarness, targetHarness }, createdAt: "2026-11-09T12:00:00Z" },
+	]));
+
+	it("sends nothing of the old agent's but Plan once the history says it was left", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "opus", reasoningEffort: "high", approvalMode: "default" });
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
+		await open(Object.assign(withSettings(), { sendMessage }));
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "zen" } })));
+		switchedTo(451, "cursor", "opencode");
+		await act(async () => { await chat.send("hi"); });
+		expect(sendMessage.mock.lastCall?.[2]).toEqual({ text: "hi" });
+		await act(async () => { await chat.chooseSettings({ plan: true }); });
+		await act(async () => { await chat.send("plan"); });
+		expect(sendMessage.mock.lastCall?.[2]).toEqual({ text: "plan", mode: "read-only" });
+	});
+
+	it.each([
+		["dropped once the session reads as the new agent", "opencode", []],
+		["shared once the history shows the session came back", "cursor", [["org", "s1", { model: "sonnet" }]]],
+	])("holds a choice made for an agent the history says was left: %s", async (_, agent, shared) => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "zen" } })));
+		await settle();
+		switchedTo(451, "cursor", "opencode");
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		client.getSession = vi.fn(async () => ({ session: { ...SESSION, harness: agent } }));
+		if (agent === "cursor") switchedTo(452, "opencode", "cursor");
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		expect(client.setSessionChatSettings.mock.calls).toEqual(shared);
+	});
+
+	it("sends and shares a choice for the new agent when the session shows it before the history does", async () => {
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
+		const client = Object.assign(withSettings(), { sendMessage });
+		await open(client);
+		await settle();
+		switchedTo(451, "opencode", "cursor");
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		client.getSession = vi.fn(async () => ({ session: { ...SESSION, harness: "opencode" } }));
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		await act(async () => { await chat.chooseSettings({ model: "my-gateway/custom-model" }); });
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "my-gateway/custom-model" });
+		await act(async () => { await chat.send("hi"); });
+		expect(sendMessage.mock.lastCall?.[2]).toMatchObject({ text: "hi", model: "my-gateway/custom-model" });
+	});
+
 	it("shares a stored Fast mode only where the session's model lists it, and keeps the choice", async () => {
 		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
 		const client = withSettings();
