@@ -49,6 +49,17 @@ describe("background task panel", () => {
 		expect(mutateMock).toHaveBeenCalledWith("dev");
 	});
 
+	it("stops a Cloud task through the control plane and reads no output from the daemon", async () => {
+		outputMock.mockReturnValue({ data: undefined, isError: false, refetch: vi.fn() });
+		const stopTask = vi.fn().mockResolvedValue(undefined);
+		render(<Panel isVisible sessionId="s" stopTask={stopTask} tab={{ task: task() }} />);
+		expect(outputMock).toHaveBeenCalledWith("s", "dev", undefined, { enabled: false, live: true, over: false });
+		expect(screen.getByText("This agent doesn't report this task's output")).toBeVisible();
+		await userEvent.click(screen.getByRole("button", { name: "Stop Dev server on port 3000" }));
+		expect(stopTask).toHaveBeenCalledExactlyOnceWith("dev");
+		expect(mutateMock).not.toHaveBeenCalled();
+	});
+
 	it("counts the output's warnings and errors and tints their rows", () => {
 		outputMock.mockReturnValue(outputOf("✓ Ready in 1.4s\n⚠ Fast Refresh had to perform a full reload\nsrc/a.tsx:4:2 - error TS2322: nope\nFound 1 error.\n"));
 		render(<Panel isVisible sessionId="s" tab={{ task: task() }} />);
