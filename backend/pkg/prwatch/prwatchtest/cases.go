@@ -140,26 +140,23 @@ func AttachmentCases() []AttachmentCase {
 }
 
 type LifecycleCase struct {
-	Name     string
-	PR       prwatch.WorkerPR
-	Required bool
+	Name       string
+	Fixing     bool
+	LastStatus string
+	LastSeen   prwatch.Seen
+	Required   bool
 }
 
 func LifecycleCases() []LifecycleCase {
-	live := prwatch.WorkerPR{Fixing: true, Orchestrator: true}
-	fired := prwatch.WorkerPR{Orchestrator: true, LastStatus: "fired", LastSeen: prwatch.Seen{Needs: prwatch.Attention{Worked: true}}}
-	edit := func(p prwatch.WorkerPR, change func(*prwatch.WorkerPR)) prwatch.WorkerPR { change(&p); return p }
+	worked := prwatch.Seen{Needs: prwatch.Attention{Worked: true}}
+	hidden := worked
+	hidden.Misses = 1
 	return []LifecycleCase{
-		{"live worker", live, true},
-		{"ended worker fired", fired, true},
-		{"closed", edit(live, func(p *prwatch.WorkerPR) { p.Closed = true }), false},
-		{"user started", edit(live, func(p *prwatch.WorkerPR) { p.UserStarted = true }), false},
-		{"routine", edit(live, func(p *prwatch.WorkerPR) { p.Routine = true }), false},
-		{"no orchestrator", edit(live, func(p *prwatch.WorkerPR) { p.Orchestrator = false }), false},
-		{"already open", edit(live, func(p *prwatch.WorkerPR) { p.OpenWatch = true }), false},
-		{"ended canceled", edit(fired, func(p *prwatch.WorkerPR) { p.LastStatus = "canceled" }), false},
-		{"ended unreadable", edit(fired, func(p *prwatch.WorkerPR) { p.LastSeen.Misses = 1 }), false},
-		{"never worked", edit(fired, func(p *prwatch.WorkerPR) { p.LastSeen.Needs.Worked = false }), false},
+		{Name: "fixing", Fixing: true, Required: true},
+		{Name: "ended fired", LastStatus: "fired", LastSeen: worked, Required: true},
+		{Name: "ended canceled", LastStatus: "canceled", LastSeen: worked},
+		{Name: "ended unreadable", LastStatus: "fired", LastSeen: hidden},
+		{Name: "never worked", LastStatus: "fired"},
 	}
 }
 
@@ -177,19 +174,18 @@ func FoldCases() []FoldCase {
 }
 
 type CapacityCase struct {
-	Name, Event  string
-	Tracked, Own bool
-	Seen         prwatch.Seen
-	Uses         bool
+	Name, Event string
+	Own         bool
+	Seen        prwatch.Seen
+	Follows     bool
 }
 
 func CapacityCases() []CapacityCase {
 	worked := prwatch.Seen{Needs: prwatch.Attention{Worked: true}}
 	return []CapacityCase{
-		{Name: "tracked costs nothing", Tracked: true, Event: prwatch.PRWatchClosed},
-		{Name: "automatic outlives worker", Own: true, Event: prwatch.PRWatchNeedsUser, Seen: worked},
-		{Name: "user watch counts", Event: prwatch.PRWatchNeedsUser, Seen: worked, Uses: true},
-		{Name: "untracked explicit counts", Own: true, Event: prwatch.PRWatchNeedsUser, Uses: true},
-		{Name: "other event counts", Own: true, Event: prwatch.PRWatchClosed, Seen: worked, Uses: true},
+		{Name: "automatic outlives worker", Own: true, Event: prwatch.PRWatchNeedsUser, Seen: worked, Follows: true},
+		{Name: "user watch counts", Event: prwatch.PRWatchNeedsUser, Seen: worked, Follows: false},
+		{Name: "untracked explicit counts", Own: true, Event: prwatch.PRWatchNeedsUser, Follows: false},
+		{Name: "other event counts", Own: true, Event: prwatch.PRWatchClosed, Seen: worked, Follows: false},
 	}
 }

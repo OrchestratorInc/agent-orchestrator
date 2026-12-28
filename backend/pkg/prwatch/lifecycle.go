@@ -44,15 +44,8 @@ func AttachNeedsUser(watches []NeedsUserWatch, own bool, instruction string, lim
 	return plan
 }
 
-type WorkerPR struct {
-	Closed, UserStarted, Routine, Orchestrator, OpenWatch, Fixing bool
-	LastStatus                                                    string
-	LastSeen                                                      Seen
-}
-
-func NeedsUserWatchRequired(pr WorkerPR) bool {
-	return !pr.Closed && !pr.UserStarted && !pr.Routine && pr.Orchestrator && !pr.OpenWatch &&
-		(pr.Fixing || (pr.LastStatus == "fired" && pr.LastSeen.Needs.Worked && pr.LastSeen.Misses == 0))
+func NeedsUserWatchRequired(fixing bool, lastStatus string, lastSeen Seen) bool {
+	return fixing || (lastStatus == "fired" && lastSeen.Needs.Worked && lastSeen.Misses == 0)
 }
 
 func FoldNeedsUser(event string, own, handled, closed bool) bool {
@@ -61,8 +54,4 @@ func FoldNeedsUser(event string, own, handled, closed bool) bool {
 
 func FollowsWorkerPR(event string, own bool, seen Seen) bool {
 	return event == PRWatchNeedsUser && own && seen.Needs.Worked
-}
-
-func UsesPRWatchCapacity(tracked bool, event string, own bool, seen Seen) bool {
-	return !tracked && !FollowsWorkerPR(event, own, seen)
 }

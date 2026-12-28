@@ -17,7 +17,7 @@ func TestSharedLifecycleCases(t *testing.T) {
 	}
 	for _, c := range prwatchtest.LifecycleCases() {
 		t.Run(c.Name, func(t *testing.T) {
-			if got := prwatch.NeedsUserWatchRequired(c.PR); got != c.Required {
+			if got := prwatch.NeedsUserWatchRequired(c.Fixing, c.LastStatus, c.LastSeen); got != c.Required {
 				t.Fatalf("got %v, want %v", got, c.Required)
 			}
 		})
@@ -31,8 +31,8 @@ func TestSharedLifecycleCases(t *testing.T) {
 	}
 	for _, c := range prwatchtest.CapacityCases() {
 		t.Run(c.Name, func(t *testing.T) {
-			if got := prwatch.UsesPRWatchCapacity(c.Tracked, c.Event, c.Own, c.Seen); got != c.Uses {
-				t.Fatalf("got %v, want %v", got, c.Uses)
+			if got := prwatch.FollowsWorkerPR(c.Event, c.Own, c.Seen); got != c.Follows {
+				t.Fatalf("got %v, want %v", got, c.Follows)
 			}
 		})
 	}

@@ -772,19 +772,12 @@ func (q *Queries) ListTimedOutOrchestratorWatches(ctx context.Context, dueAt sql
 }
 
 const listWorkerPRsWithoutWatch = `-- name: ListWorkerPRsWithoutWatch :many
-SELECT pr.url, p.id AS project_id, CAST(COALESCE((
+SELECT pr.url, p.id AS project_id, CAST((
     SELECT o.id FROM sessions AS o
     WHERE o.project_id = s.project_id AND o.kind = 'orchestrator' AND o.is_terminated = 0
     ORDER BY o.created_at DESC LIMIT 1
-), '') AS TEXT) AS orchestrator_id,
-    CAST(pr.pr_state IN ('merged', 'closed') AS BOOLEAN) AS closed,
-    CAST(s.started_by_user AS BOOLEAN) AS started_by_user, CAST(s.requested_output = 'routine' AS BOOLEAN) AS routine,
+) AS TEXT) AS orchestrator_id,
     CAST(s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review) AS BOOLEAN) AS fixing,
-    CAST(EXISTS (
-      SELECT 1 FROM orchestrator_follow_ups AS f
-      WHERE f.project_id = s.project_id AND f.status = 'open' AND f.match_event = 'needs_user'
-        AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
-    ) AS BOOLEAN) AS open_watch,
     CAST(COALESCE((SELECT f.status FROM orchestrator_follow_ups AS f
       WHERE f.project_id = s.project_id AND f.match_event = 'needs_user'
         AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
@@ -799,6 +792,12 @@ JOIN projects AS p ON p.id = s.project_id
 WHERE s.kind = 'worker' AND s.branch != '' AND p.archived_at IS NULL
   AND pr.pr_state NOT IN ('merged', 'closed')
   AND s.started_by_user = 0 AND s.requested_output != 'routine'
+  AND ((s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review)) OR (
+      SELECT f.status = 'fired' FROM orchestrator_follow_ups AS f
+      WHERE f.project_id = s.project_id AND f.match_event = 'needs_user'
+        AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
+      ORDER BY f.created_at DESC, f.id DESC LIMIT 1
+  ))
   AND EXISTS (SELECT 1 FROM sessions AS o WHERE o.project_id = s.project_id AND o.kind = 'orchestrator' AND o.is_terminated = 0)
   AND NOT EXISTS (
       SELECT 1 FROM orchestrator_follow_ups AS f
@@ -812,11 +811,7 @@ type ListWorkerPRsWithoutWatchRow struct {
 	URL            string
 	ProjectID      domain.ProjectID
 	OrchestratorID string
-	Closed         bool
-	StartedByUser  bool
-	Routine        bool
 	Fixing         bool
-	OpenWatch      bool
 	LastStatus     string
 	LastSeen       string
 }
@@ -837,11 +832,7 @@ func (q *Queries) ListWorkerPRsWithoutWatch(ctx context.Context) ([]ListWorkerPR
 			&i.URL,
 			&i.ProjectID,
 			&i.OrchestratorID,
-			&i.Closed,
-			&i.StartedByUser,
-			&i.Routine,
 			&i.Fixing,
-			&i.OpenWatch,
 			&i.LastStatus,
 			&i.LastSeen,
 		); err != nil {

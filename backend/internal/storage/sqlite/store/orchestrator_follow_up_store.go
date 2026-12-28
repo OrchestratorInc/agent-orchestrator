@@ -394,7 +394,7 @@ func ownPRWatch(by domain.FollowUpRequester) bool {
 // of the orchestrator's limit, also after the worker ended.
 func followsWorkerPR(event domain.FollowUpEvent, by domain.FollowUpRequester, prSeen string) bool {
 	var seen prwatch.Seen
-	return json.Unmarshal([]byte(prSeen), &seen) == nil && !prwatch.UsesPRWatchCapacity(false, string(event), ownPRWatch(by), seen)
+	return json.Unmarshal([]byte(prSeen), &seen) == nil && prwatch.FollowsWorkerPR(string(event), ownPRWatch(by), seen)
 }
 
 // SetWorkerPRWatches gives every open PR an orchestrator's worker is fixing its needs_user watch, and sets it again after
@@ -410,7 +410,7 @@ func (s *Store) SetWorkerPRWatches(ctx context.Context, now time.Time) error {
 		if row.LastSeen != "" {
 			_ = json.Unmarshal([]byte(row.LastSeen), &last)
 		}
-		if !prwatch.NeedsUserWatchRequired(prwatch.WorkerPR{Closed: row.Closed, UserStarted: row.StartedByUser, Routine: row.Routine, Orchestrator: row.OrchestratorID != "", OpenWatch: row.OpenWatch, Fixing: row.Fixing, LastStatus: row.LastStatus, LastSeen: last}) {
+		if !prwatch.NeedsUserWatchRequired(row.Fixing, row.LastStatus, last) {
 			continue
 		}
 		ref, ok := domain.ParsePRWatchRef(row.URL)
