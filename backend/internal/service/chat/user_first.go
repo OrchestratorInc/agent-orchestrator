@@ -3,14 +3,13 @@ package chat
 import (
 	"cmp"
 	"context"
-	"slices"
-	"strings"
-	"time"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+	"slices"
+	"strings"
+	"time"
 )
 
 const (
@@ -55,15 +54,6 @@ func (c *Controller) putsUserFirst(ctx context.Context) bool {
 
 func (c *Controller) goesFirst(ctx context.Context, msg ports.ChatUserMessage) bool {
 	return domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) && c.putsUserFirst(ctx)
-}
-
-func typedByUser(q domain.QueuedTurn) bool {
-	return domain.UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser)
-}
-
-// resumesUser reports the user's earlier request, sent again after a newer message stopped it.
-func resumesUser(q domain.QueuedTurn) bool {
-	return !typedByUser(q) && strings.HasSuffix(q.Text, resumed)
 }
 
 // sendUserFirstLocked records the message before steering it, so a refused steer leaves it queued rather than lost.
@@ -368,16 +358,4 @@ func (c *Controller) orderUserFirst(ctx context.Context) {
 			c.log.Warn("chat: put the user's messages first", "session", c.sessionID, "error", err)
 		}
 	}
-}
-
-// userRun is how many leading messages a turn takes: the user's own go without what waits behind them, and an earlier
-// request of theirs goes alone, since the user sees that turn's reply.
-func userRun(queue []domain.QueuedTurn) int {
-	if len(queue) > 0 && resumesUser(queue[0]) {
-		return 1
-	}
-	if i := slices.IndexFunc(queue, func(q domain.QueuedTurn) bool { return !typedByUser(q) }); i > 0 {
-		return i
-	}
-	return len(queue)
 }

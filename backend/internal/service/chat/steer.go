@@ -2,18 +2,13 @@ package chat
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
-	"strings"
-	"time"
-	"unicode/utf8"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"strings"
+	"time"
 )
 
 // Steering: guidance delivered into a turn that is already running.
@@ -931,50 +926,6 @@ type steerDeliveryRequest struct {
 	Settings        deliveryRequestSettings      `json:"settings"`
 }
 
-func encodeSteerDeliveryRequest(msg ports.ChatUserMessage) (string, error) {
-	encoded, err := json.Marshal(steerDeliveryRequest{
-		Text: msg.Text, Content: msg.Content, Excerpts: msg.Excerpts, Origin: normalizeOrigin(msg.Origin),
-		SenderSessionID: msg.SenderSessionID,
-		Settings: deliveryRequestSettings{
-			Model: msg.Settings.Model, Effort: msg.Settings.Effort, Approval: msg.Settings.Approval,
-		},
-	})
-	if err != nil {
-		return "", errors.Errorf("encode steer delivery request: %w", err)
-	}
-	if msg.UploadedFiles {
-		// Reservation is not acceptance. Store only the replay identity so
-		// the draft trigger doesn't commit files before provider dispatch.
-		// The steer activity itself retains the message and its previews.
-		return fmt.Sprintf(`{"uploadSHA256":"%x"}`, sha256.Sum256(encoded)), nil
-	}
-	return string(encoded), nil
-}
-
-func replaySteerDelivery(
-	delivery domain.ConversationSteerDelivery,
-	requestJSON string,
-) (SteerResult, error) {
-	if delivery.RequestJSON != requestJSON {
-		return SteerResult{}, ErrSteerIdempotencyConflict
-	}
-	switch delivery.State {
-	case domain.ConversationSteerAccepted:
-		return SteerResult{
-			ProviderTurnID: delivery.ProviderTurnID,
-			ActivityID:     delivery.ActivityID,
-			Replayed:       true,
-		}, nil
-	case domain.ConversationSteerRejected:
-		return SteerResult{}, replaySteerRejection(delivery)
-	case domain.ConversationSteerReserved:
-		return SteerResult{}, ErrSteerDeliveryUncertain
-	default:
-		return SteerResult{}, errors.Errorf("%w: invalid durable state %q",
-			ErrSteerDeliveryUncertain, delivery.State)
-	}
-}
-
 type storedSteerRejection struct {
 	message string
 	cause   error
@@ -982,50 +933,6 @@ type storedSteerRejection struct {
 
 func (e storedSteerRejection) Error() string { return e.message }
 func (e storedSteerRejection) Unwrap() error { return e.cause }
-
-func replaySteerRejection(delivery domain.ConversationSteerDelivery) error {
-	var cause error
-	switch delivery.RejectionKind {
-	case domain.ConversationSteerRejectedNoActiveTurn:
-		cause = ErrNoActiveTurn
-	case domain.ConversationSteerRejectedUnsupported:
-		cause = ErrSteerUnsupported
-	case domain.ConversationSteerRejectedTurnNotSteerable:
-		cause = ErrTurnNotSteerable
-	case domain.ConversationSteerRejectedContentUnsupported:
-		cause = ErrSteerContentUnsupported
-	case domain.ConversationSteerRejectedByProvider:
-		cause = ErrProviderRefused
-	case domain.ConversationSteerRejectedInterfaceTransition:
-		cause = ErrControllerHandoff
-	default:
-		return errors.Errorf("%w: invalid durable rejection %q",
-			ErrSteerDeliveryUncertain, delivery.RejectionKind)
-	}
-	return storedSteerRejection{message: delivery.RejectionMessage, cause: cause}
-}
-
-func classifySteerRejection(
-	err error,
-) (domain.ConversationSteerRejectionKind, bool, error) {
-	switch {
-	case errors.Is(err, ports.ErrChatNoSteerableTurn):
-		// The turn ended, or was replaced, between AO's check and the provider's.
-		// The provider is the authority on that, and losing the race is ordinary.
-		return domain.ConversationSteerRejectedNoActiveTurn, true, ErrNoActiveTurn
-	case errors.Is(err, ports.ErrChatTurnNotSteerable):
-		return domain.ConversationSteerRejectedTurnNotSteerable, true,
-			errors.Errorf("%w: %w", ErrTurnNotSteerable, err)
-	case errors.Is(err, ports.ErrChatSteerContentUnsupported):
-		return domain.ConversationSteerRejectedContentUnsupported, true,
-			errors.Errorf("%w: %w", ErrSteerContentUnsupported, err)
-	}
-	classified := classify(err)
-	if errors.Is(classified, ErrProviderRefused) {
-		return domain.ConversationSteerRejectedByProvider, true, classified
-	}
-	return "", false, classified
-}
 
 // recordSteer writes the guidance onto the turn that took it.
 //
@@ -1072,75 +979,6 @@ type steerProviderInput struct {
 	AnswerEdited bool
 }
 
-func makeSteerActivity(
-	id string,
-	msg ports.ChatUserMessage,
-	sourceTurnID string,
-	providerInputs ...steerProviderInput,
-) (domain.ConversationActivity, error) {
-	detail := map[string]any{
-		"event":  "steer",
-		"text":   msg.Text,
-		"origin": string(normalizeOrigin(msg.Origin)),
-	}
-	if msg.AuthoredByUser {
-		detail["authoredByUser"] = true
-	}
-	if msg.SenderSessionID != "" {
-		detail["senderSessionId"] = msg.SenderSessionID
-		if msg.SenderProjectID != "" {
-			detail["senderProjectId"] = msg.SenderProjectID
-		}
-	}
-	if msg.SenderDisplayName != "" {
-		detail["senderDisplayName"] = msg.SenderDisplayName
-	}
-	if msg.SenderHost.HostID != "" {
-		detail["senderHost"] = msg.SenderHost
-	}
-	if msg.ClientMessageID != "" {
-		detail["clientMessageId"] = msg.ClientMessageID
-	}
-	if sourceTurnID != "" {
-		detail["sourceTurnId"] = sourceTurnID
-	}
-	if len(providerInputs) > 0 {
-		detail["providerInputCaptured"] = true
-		detail["providerInputText"] = providerInputs[0].Text
-		detail["providerInputContent"] = providerInputs[0].Content
-		detail["providerInputSourceTurnIds"] = providerInputs[0].SourceTurnIDs
-		detail["providerInputStoredOnTurn"] = providerInputs[0].StoredOnTurn
-		if !providerInputs[0].SentAt.IsZero() {
-			detail["sentAt"] = providerInputs[0].SentAt.UTC().Format(time.RFC3339Nano)
-		}
-		if providerInputs[0].Taken {
-			detail["taken"] = true
-		}
-		if providerInputs[0].AnswerEdited {
-			detail["answerEdited"] = true
-		}
-	}
-	if len(msg.Content) > 0 {
-		detail["content"] = msg.Content
-	}
-	encoded, err := json.Marshal(detail)
-	if err != nil {
-		return domain.ConversationActivity{}, errors.Errorf("encode steer detail: %w", err)
-	}
-	return domain.ConversationActivity{
-		ID:     id,
-		Kind:   domain.ActivityKindSystem,
-		Status: domain.ActivityStatusCompleted,
-		// Delivered, not pending: the provider accepted it before this ran.
-		Summary: steerSummary(msg.Text),
-		Detail:  encoded,
-		// A synthetic item key, so a client retrying with the same idempotency
-		// handle updates this row instead of adding a second one. Prefixed because
-		// this id is AO's, not the provider's, and the two share a column.
-		ProviderItemID: steerItemID(msg.ClientMessageID),
-	}, nil
-}
-
 // answerEdited reports a question's answer the user edited in the queue: the
 // question still shows the first answer, so the chat keeps this one too.
 func (c *Controller) answerEdited(ctx context.Context, clientMessageID string) (bool, error) {
@@ -1152,24 +990,4 @@ func (c *Controller) answerEdited(ctx context.Context, clientMessageID string) (
 		return false, errors.Errorf("read queued answer %s: %w", clientMessageID, err)
 	}
 	return found && message.Revision > 0, nil
-}
-
-// steerItemID is the dedupe key for a recorded steer, or empty when the caller
-// supplied no idempotency handle and every request is a distinct piece of guidance.
-func steerItemID(clientMessageID string) string {
-	if clientMessageID == "" {
-		return ""
-	}
-	return "steer:" + clientMessageID
-}
-
-// steerSummary reduces guidance to a one-line label. The full text stays in the
-// detail payload, so this only decides what a collapsed row reads like.
-func steerSummary(text string) string {
-	collapsed := strings.Join(strings.Fields(text), " ")
-	if utf8.RuneCountInString(collapsed) <= maxSteerSummaryRunes {
-		return collapsed
-	}
-	runes := []rune(collapsed)
-	return strings.TrimRight(string(runes[:maxSteerSummaryRunes]), " ") + "…"
 }

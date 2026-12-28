@@ -5,15 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"slices"
 	"strings"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type batchInputError struct {
@@ -130,29 +127,6 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 	}
 	combined.Text = "Orchestrator pending messages: the user's own messages first, then the rest in enqueue order. Each JSON item is one complete message; kind steer identifies active-turn guidance. Content blocks follow the same item order, using contentStart and contentCount indices.\n" + string(encoded)
 	return combined, nil
-}
-
-func queuedBatchIDs(batch []domain.QueuedTurn) []string {
-	ids := make([]string, 0, len(batch))
-	for _, queued := range batch {
-		ids = append(ids, queued.TurnID)
-	}
-	return ids
-}
-
-// drainRun is how many queued messages, from the front, the next turn takes:
-// everything waiting goes as one input, the user's typed messages included
-// (the claim puts those first, see domain.TypedFirst). It stops before a message sent to
-// another agent, which waits for its switch.
-func drainRun(queue []domain.QueuedTurn) int {
-	if len(queue) == 0 {
-		return 0
-	}
-	n := 1
-	for n < len(queue) && queue[n].ProviderSwitchJSON == "" {
-		n++
-	}
-	return n
 }
 
 func (c *Controller) overflowable(item batchInputItem) bool {
