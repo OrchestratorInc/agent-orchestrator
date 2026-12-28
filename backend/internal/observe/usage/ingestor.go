@@ -223,8 +223,12 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 	defer closeFile()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		if err != nil && isDisposable && !disp.HadConflict && disp.CleanupState == domain.UsageDisposablePending &&
+		if isDisposable && !disp.HadConflict && disp.CleanupState == domain.UsageDisposablePending &&
 			source.Source.State == domain.UsageSourceComplete {
+			if err == nil {
+				_ = i.updateDisposableState(ctx, source.Source.ID, domain.UsageDisposableRetained, now)
+				return result, nil
+			}
 			retryAt := now.Add(retryDelay(1))
 			result.RetryAt = &retryAt
 			return result, err

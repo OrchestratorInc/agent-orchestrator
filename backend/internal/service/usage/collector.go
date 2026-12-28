@@ -576,6 +576,50 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 	return c.recordHook(ctx, sessionID, signal, "")
 }
 
+// RetainDisposableHook durably revokes cleanup permission for a verified
+// regular Claude hook before an async queue acknowledges admission.
+func (c *Collector) RetainDisposableHook(ctx context.Context, sessionID domain.SessionID, signal HookSignal) error {
+	if signal.Event == BackgroundTaskEvent || finalizingEvent(signal.Event) {
+		return nil
+	}
+	mainPath := strings.TrimSpace(signal.TranscriptPath)
+	if mainPath == "" {
+		return nil
+	}
+	disposableStore, ok := c.store.(disposableUsageSourceStore)
+	if !ok {
+		return nil
+	}
+	signal.LaunchID = boundedUsageMetadata(signal.LaunchID)
+	session, proceed, err := c.hookSession(ctx, sessionID, signal, false)
+	if err != nil || !proceed || session.Harness != domain.HarnessClaudeCode {
+		return err
+	}
+	signal.NativeSessionID = boundedUsageMetadata(signal.NativeSessionID)
+	if signal.NativeSessionID == "" {
+		signal.NativeSessionID = usageNativeSessionID(session)
+	}
+	if signal.NativeSessionID == "" {
+		signal.NativeSessionID = nativeIDFromTranscript(mainPath)
+	}
+	if signal.NativeSessionID == "" {
+		return nil
+	}
+	mainArtifact, err := c.validateHookArtifact(ctx, session.Harness, session.ID, mainPath)
+	if err != nil || mainArtifact == nil {
+		return nil
+	}
+	binding := domain.UsageBindingRecord{
+		SessionID:    sessionID,
+		Harness:      session.Harness,
+		NativeRootID: signal.NativeSessionID,
+	}
+	if err := c.validateSourceAttribution(ctx, binding, domain.UsageSourceClaudeMain, signal.NativeSessionID, "", mainArtifact.path, ""); err != nil {
+		return nil
+	}
+	return disposableStore.RetainDisposableUsageSourcesByPath(ctx, mainArtifact.path, c.now().UTC())
+}
+
 func (c *Collector) recordHook(ctx context.Context, sessionID domain.SessionID, signal HookSignal, trustedBackgroundIdentity string) error {
 	signal.LaunchID = boundedUsageMetadata(signal.LaunchID)
 	finalizing := finalizingEvent(signal.Event)
@@ -710,20 +754,12 @@ func (c *Collector) recordHook(ctx context.Context, sessionID domain.SessionID, 
 			return errors.Errorf("usage: unsupported harness %q", session.Harness)
 		}
 		deleteAfterIngest := false
-		if kind == domain.UsageSourceClaudeMain {
-			if signal.Event != BackgroundTaskEvent {
-				if disposableStore, ok := c.store.(disposableUsageSourceStore); ok {
-					if retainErr := disposableStore.RetainDisposableUsageSourcesByPath(ctx, mainArtifact.path, now); retainErr != nil {
-						return retainErr
-					}
-				}
-			} else if trustedBackgroundIdentity != "" {
-				owned, ownErr := c.store.HasUsageSourceByPath(ctx, mainArtifact.path)
-				if ownErr != nil {
-					return ownErr
-				}
-				deleteAfterIngest = !owned && mainArtifact.identity == trustedBackgroundIdentity
+		if kind == domain.UsageSourceClaudeMain && signal.Event == BackgroundTaskEvent && trustedBackgroundIdentity != "" {
+			owned, ownErr := c.store.HasUsageSourceByPath(ctx, mainArtifact.path)
+			if ownErr != nil {
+				return ownErr
 			}
+			deleteAfterIngest = !owned && mainArtifact.identity == trustedBackgroundIdentity
 		}
 		changed, err := c.registerHookSource(
 			ctx,
@@ -735,6 +771,7 @@ func (c *Collector) recordHook(ctx context.Context, sessionID domain.SessionID, 
 			now,
 			signal.Event == "session-start" || finalizing,
 			deleteAfterIngest,
+			kind == domain.UsageSourceClaudeMain && signal.Event != BackgroundTaskEvent,
 		)
 		if err != nil {
 			c.notifySourceInventory(true)
@@ -772,6 +809,7 @@ func (c *Collector) recordHook(ctx context.Context, sessionID domain.SessionID, 
 			*subagentArtifact,
 			now,
 			finalizing || signal.Event == "subagent-stop",
+			false,
 			false,
 		)
 		if err != nil {
@@ -1901,6 +1939,7 @@ func (c *Collector) registerHookSource(
 	now time.Time,
 	reactivateExisting bool,
 	deleteAfterIngest bool,
+	revokeDisposable bool,
 ) (bool, error) {
 	expectedParentID := ""
 	if kind == domain.UsageSourceCodexRollout && subagentID != "" {
@@ -1916,6 +1955,13 @@ func (c *Collector) registerHookSource(
 		expectedParentID,
 	); err != nil {
 		return false, err
+	}
+	if revokeDisposable && kind == domain.UsageSourceClaudeMain {
+		if disposableStore, ok := c.store.(disposableUsageSourceStore); ok {
+			if retainErr := disposableStore.RetainDisposableUsageSourcesByPath(ctx, artifact.path, now); retainErr != nil {
+				return false, retainErr
+			}
+		}
 	}
 	sources, err := c.store.ListUsageSourcesForBinding(ctx, binding.ID)
 	if err != nil {

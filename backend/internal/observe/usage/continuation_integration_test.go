@@ -1215,6 +1215,43 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		if _, err := os.Stat(racePath); err != nil {
 			t.Fatalf("transcript deleted despite revocation right before delete: %v", err)
 		}
+
+		queuedPath, _, queuedSource := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-queued-resume", 14)
+		queuedNow := time.Unix(1700000000, 0).UTC()
+		queuedIngestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return queuedNow }, ClaudeProjects: claudeRoot})
+		queuedFirst, err := queuedIngestor.Ingest(ctx, queuedSource.ID)
+		mustNoError(t, err)
+		queue := usagesvc.NewHookQueue(collector, nil)
+		mustNoError(t, queue.RecordHook(ctx, resumedSession.ID, usagesvc.HookSignal{
+			Event:           "session-start",
+			Harness:         domain.HarnessClaudeCode,
+			NativeSessionID: "mismatched-native-id",
+			TranscriptPath:  queuedPath,
+			ProviderHint:    "anthropic",
+		}))
+		dispMismatch, _, err := store.GetUsageDisposableSource(ctx, queuedSource.ID)
+		mustNoError(t, err)
+		if dispMismatch.CleanupState != domain.UsageDisposablePending {
+			t.Fatalf("mismatched attribution hook revoked cleanup before rejection: %+v", dispMismatch)
+		}
+		mustNoError(t, queue.RecordHook(ctx, resumedSession.ID, usagesvc.HookSignal{
+			Event:           "session-start",
+			Harness:         domain.HarnessClaudeCode,
+			NativeSessionID: "title-queued-resume",
+			TranscriptPath:  queuedPath,
+			ProviderHint:    "anthropic",
+		}))
+		dispQueued, _, err := store.GetUsageDisposableSource(ctx, queuedSource.ID)
+		mustNoError(t, err)
+		if dispQueued.CleanupState != domain.UsageDisposableRetained {
+			t.Fatalf("HookQueue.RecordHook acknowledged session-start without revoking cleanup: %+v", dispQueued)
+		}
+		queuedNow = *queuedFirst.RetryAt
+		_, err = queuedIngestor.Ingest(ctx, queuedSource.ID)
+		mustNoError(t, err)
+		if _, err := os.Stat(queuedPath); err != nil {
+			t.Fatalf("queued session-start transcript was deleted before queue drained: %v", err)
+		}
 	})
 
 	t.Run("non-ErrNotExist open failure preserves completed source state and resumes cleanup", func(t *testing.T) {

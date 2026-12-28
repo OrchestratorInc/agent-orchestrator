@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"log/slog"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -23,6 +24,10 @@ type hookRecorder interface {
 	RecordHook(ctx context.Context, id domain.SessionID, signal HookSignal) error
 	FinalizeSession(ctx context.Context, id domain.SessionID, expectedRuntimeLaunchID string, expectedSessionRevision int64) error
 	ReactivateSession(ctx context.Context, id domain.SessionID, expectedRuntimeLaunchID string) error
+}
+
+type disposableHookRetainer interface {
+	RetainDisposableHook(ctx context.Context, id domain.SessionID, signal HookSignal) error
 }
 
 type queuedHookSignal struct {
@@ -54,6 +59,14 @@ func NewHookQueue(next hookRecorder, log *slog.Logger) *HookQueue {
 // RecordHook queues the signal. A full queue makes the caller wait for space
 // rather than record out of order.
 func (q *HookQueue) RecordHook(ctx context.Context, id domain.SessionID, signal HookSignal) error {
+	if retainer, ok := q.next.(disposableHookRetainer); ok &&
+		signal.Event != BackgroundTaskEvent &&
+		!finalizingEvent(signal.Event) &&
+		strings.TrimSpace(signal.TranscriptPath) != "" {
+		if err := retainer.RetainDisposableHook(ctx, id, signal); err != nil {
+			return err
+		}
+	}
 	select {
 	case q.signals <- queuedHookSignal{id: id, signal: signal}:
 		return nil
