@@ -201,7 +201,11 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 		queryKey: ["ensure-chat", orchestratorTargetKey(target), projectId],
 		queryFn: async (): Promise<EnsureChatResult> => {
 			const held = switchFailed.current.projectId === projectId ? switchFailed.current.at + FAILED_SWITCH_HELD_MS - Date.now() : 0;
-			if (held > 0) await new Promise((resolve) => setTimeout(resolve, held));
+			if (held > 0) {
+				await new Promise((resolve) => setTimeout(resolve, held));
+				const shown = queryClient.getQueryData<EnsureChatResult>(["ensure-chat", orchestratorTargetKey(target), projectId]);
+				if (shown && queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode === "v1") return shown;
+			}
 			if (target.cloudOrgId) {
 				// Its creator opening it in V2 is the switch for everyone in it, made
 				// before its orchestrator starts. A failed switch says so and leaves

@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -105,13 +106,19 @@ func (s *Service) greetMovedOrchestrator(ctx context.Context, project domain.Pro
 	go s.wakeMovedOrchestrator(context.WithoutCancel(ctx), project, sess)
 }
 
+func (s *Service) userResumesOf(id domain.SessionID) *atomic.Int32 {
+	stored, _ := s.userResumes.LoadOrStore(id, new(atomic.Int32))
+	resumes, _ := stored.(*atomic.Int32)
+	return resumes
+}
+
 // wakeMovedOrchestrator greets once a sleeping agent, as after an app restart, is awake, whoever wakes it: the
 // daemon's own relaunch does not greet, while the user's resume does.
 func (s *Service) wakeMovedOrchestrator(ctx context.Context, project domain.ProjectRecord, sess domain.Session) {
 	bg, cancel := context.WithTimeout(ctx, orchestratorGreetingBudget)
 	defer cancel()
 	_, err := s.manager.ResumeAgentWithMode(bg, sess.ID)
-	for errors.Is(err, sessionmanager.ErrResumeInProgress) || errors.Is(err, sessionmanager.ErrAgentNotExited) && s.userResumes.Load() > 0 {
+	for errors.Is(err, sessionmanager.ErrResumeInProgress) || errors.Is(err, sessionmanager.ErrAgentNotExited) && s.userResumesOf(sess.ID).Load() > 0 {
 		select {
 		case <-bg.Done():
 			err = bg.Err()
@@ -128,7 +135,7 @@ func (s *Service) wakeMovedOrchestrator(ctx context.Context, project domain.Proj
 		return
 	}
 	if greeted, _ := s.greetedInV2.Load(project.ID); greeted != true {
-		s.greetOrchestrator(ctx, project, sess, false)
+		s.greetReturningOrchestrator(ctx, sess)
 	}
 }
 
