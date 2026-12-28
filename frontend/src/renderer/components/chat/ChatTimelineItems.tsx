@@ -4644,7 +4644,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 
 const TOOL_RASTER_MIME = /^image\/(?:png|apng|jpe?g|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon)$/i;
 
-function inlineToolImageData(raw: unknown, structured: boolean) {
+function inlineToolImageData(raw: unknown, kind: "content" | "structured" | "base64") {
 	if (typeof raw !== "string") return undefined;
 	const prefix = /^data:(image\/[a-z0-9.+-]{1,64});base64,/i.exec(raw);
 	const data = raw.slice(prefix?.[0].length ?? 0).replace(/\s/g, "");
@@ -4655,10 +4655,13 @@ function inlineToolImageData(raw: unknown, structured: boolean) {
 	const webp = header.startsWith("RIFF") && header.slice(8, 12) === "WEBP";
 	const avif = /^ftypavi[fs]/.test(header.slice(4));
 	const previewable = raster || webp || avif;
-	if (!prefix && !previewable) {
+	// Untagged structured data may be a bare asset name. Only infer a path
+	// when the encoding and the file signature both leave room for one.
+	const unsupported = /^(?:II[*+]\0|MM\0[*+]|\s*<(?:svg\b|\?xml\b))/i.test(header);
+	if (kind !== "base64" && !prefix && !previewable && !unsupported) {
 		const reference = /^(?:[a-z][a-z0-9+.-]*:|[.~\\])/i.test(data) || /\.[a-z0-9]+(?:[?#].*)?$/i.test(data);
-		const path = !padding && data.includes("/") && /^[\w/-]+$/.test(data);
-		if (reference || path || (structured && !valid)) return undefined;
+		const path = !padding && (kind === "structured" || data.includes("/")) && /^[\w/-]+$/.test(data);
+		if (reference || path || (kind === "structured" && !valid)) return undefined;
 	}
 	const bytes = data ? Math.max(0, Math.floor(data.length * 3 / 4) - padding) : undefined;
 	return { mime: prefix?.[1], data: previewable ? data : undefined, bytes };
@@ -4698,10 +4701,11 @@ function splitToolImages(value: unknown) {
 		const sourceValue = retained(record.source);
 		const source = sourceValue && typeof sourceValue === "object" ? sourceValue as Record<string, unknown> : undefined;
 		const hasImageMime = typeof source?.media_type === "string" && /^image\//i.test(source.media_type);
-		const sourceData = hasImageMime ? inlineToolImageData(source.data, structuredResult) : undefined;
-		const directData = record.type === "image" ? inlineToolImageData(record.data, structuredResult) : undefined;
+		const kind = structuredResult ? "structured" : "content";
+		const sourceData = hasImageMime ? inlineToolImageData(source.data, source.type === "base64" ? "base64" : kind) : undefined;
+		const directData = record.type === "image" ? inlineToolImageData(record.data, kind) : undefined;
 		const resourceData = typeof record.uri === "string" && typeof record.mimeType === "string" && /^image\//i.test(record.mimeType)
-			? inlineToolImageData(record.blob, structuredResult) : undefined;
+			? inlineToolImageData(record.blob, "base64") : undefined;
 		const stub = record.type === "image" && record.data == null && (!structuredResult || record.truncated === true);
 		const imageSource = hasImageMime && (sourceData !== undefined || (stub && source.type === "base64" && source.data == null));
 		const imageBlock = (record.type === "image" && (directData !== undefined || (record.data == null && imageSource)))

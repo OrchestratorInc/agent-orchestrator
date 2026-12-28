@@ -1338,6 +1338,7 @@ describe("MCP tool rows", () => {
 			{ type: "image", mimeType: "image/png", data: "/api/images/42?size=small" },
 			{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
 			{ type: "image", mimeType: "image/png", data: "assets/chart" },
+			{ type: "image", mimeType: "image/png", data: "logo" },
 			{ type: "image", mimeType: "image/png", data: "/api/images/" },
 			{ type: "image", mimeType: "image/png", data: "//server/share" },
 			{ type: "image", mimeType: "image/png", data: "screenshots/chart.png" },
@@ -1367,6 +1368,7 @@ describe("MCP tool rows", () => {
 			content: [
 				{ type: "image", mimeType: "image/svg+xml", data: svg },
 				{ type: "image", mimeType: "image/png", data: "/wAAAA==" },
+				{ source: { type: "base64", media_type: "image/tiff", data: "////" } },
 				{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
 			],
 			structuredContent: { deep, preview: { type: "image", mimeType: "image/tiff", data: tiff } },
@@ -1376,6 +1378,8 @@ describe("MCP tool rows", () => {
 		);
 		fireEvent.click(screen.getByRole("button", { name: /Archive/ }));
 		expect(screen.queryByRole("img")).toBeNull();
+		expect(screen.getByText("image/tiff (3 B)")).toBeInTheDocument();
+		expect(container.textContent).not.toContain("////");
 		expect(screen.getByText("image/tiff (123 B)")).toBeInTheDocument();
 		expect(screen.getByText("image/svg+xml (11 B)")).toBeInTheDocument();
 		expect(container.textContent).toContain("/api/images/1234");
