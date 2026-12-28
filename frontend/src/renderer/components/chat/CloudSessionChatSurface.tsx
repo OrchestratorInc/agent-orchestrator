@@ -1764,7 +1764,9 @@ export function CloudSessionChatSurface({
 		// session's shared backoff, as long as it stays connected and the
 		// session's starting budget lasts (cloud-worker-starting).
 		retry: (failures, error) => liveRef.current.connected && !liveRef.current.terminated &&
-			((error instanceof CloudAgentChanged && failures < 3) || isWorkerUnavailable(error) || cloudWorkerStartingWaits(error) || (isTransportTimeout(error) && failures < 3) ||
+			((error instanceof CloudAgentChanged && failures < 3) ||
+				(failures < 1 && error instanceof CloudCpError && !isWorkerStarting(error) && (error.status === 0 || error.status >= 500)) ||
+				isWorkerUnavailable(error) || cloudWorkerStartingWaits(error) || (isTransportTimeout(error) && failures < 3) ||
 				(isWorkerOperationFailed(error) && failures < MODELS_FAILED_RETRIES) ||
 				(isAgentSettingUp(error) && failures < AGENT_SETUP_RETRIES)),
 		// WORKER_STARTING is asked again after its Retry-After; a timeout or an
@@ -2590,8 +2592,11 @@ export function CloudSessionChatSurface({
 	const targetModes = useMemo(() => targetAgent
 		? modelApprovalModes(allowedApprovalModes(targetAgent, cloud?.permissionMode), targetModel)
 		: sessionApprovalModes, [targetAgent, cloud?.permissionMode, targetModel, sessionApprovalModes]);
-	const targetApproval = displayedSwitch?.approvalMode ?? (targetAgent
-		? readSettings(readCloudTurnSettings(`cloud-chat-settings:${cloud?.orgId}:${session.id}:${targetAgent}`), targetAgent).approvalMode : undefined);
+	const rememberedApproval = targetAgent && !displayedSwitch?.approvalMode
+		? readSettings(readCloudTurnSettings(`cloud-chat-settings:${cloud?.orgId}:${session.id}:${targetAgent}`), targetAgent).approvalMode : undefined;
+	const inheritedApprovalMode = targetAgent && rememberedApproval
+		? effectiveApprovalMode(targetAgent, rememberedApproval, targetModes) ?? rememberedApproval : undefined;
+	const targetApproval = displayedSwitch?.approvalMode ?? inheritedApprovalMode;
 	const unavailableTarget = pendingSwitch?.model && targetCatalog?.unavailableModels?.find((model) => model.id === pendingSwitch.model);
 	const pickProblem = !pendingSwitch ? unavailablePickReason
 		: unavailableTarget ? appI18n.t("newTask.cloudModelUnavailable", { model: unavailableTarget.id, agent: agentLabel(pendingSwitch.harness) })
@@ -3161,7 +3166,8 @@ export function CloudSessionChatSurface({
 		projectId: session.workspaceId,
 		cloudOrgId: cloud?.orgId,
 		agents: agentSwitchAllowed ? cloudSwitch.agents : [{ id: session.provider, label: agentLabel(session.provider) }],
-		pending: displayedSwitch && targetApproval ? { ...displayedSwitch, approvalMode: targetApproval } : displayedSwitch,
+		pending: displayedSwitch,
+		inheritedApprovalMode,
 		chatPermissionMode: targetAgent ? defaultApprovalMode(targetAgent, targetModes, cloud?.permissionMode) : undefined,
 		onPendingChange: agentSwitchAllowed ? setChosenSwitch : () => undefined,
 		// Switching is refused while the agent is working or a switch runs.
@@ -3169,7 +3175,7 @@ export function CloudSessionChatSurface({
 		harnessView: "cloud",
 		pendingPermissionModes: targetModes,
 		account,
-	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, displayedSwitch, setChosenSwitch, switching, session.provider, session.workspaceId, targetAgent, targetApproval, targetModes, cloud?.permissionMode]);
+	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, displayedSwitch, setChosenSwitch, switching, session.provider, session.workspaceId, targetAgent, inheritedApprovalMode, targetModes, cloud?.permissionMode]);
 	const pickerModels = useMemo(() => [
 		...listedModels,
 		...(fallbackCatalog ? unavailableCloudModels(session.provider, fallbackCatalog) : [])

@@ -2121,8 +2121,8 @@ function ChatWorkspaceContent({
 	const pendingPick = agentSwitch?.cloudOrgId ? agentSwitch.pending : undefined;
 	const pendingCloudSwitch = useMemo(() => pendingPick && ({
 		harness: pendingPick.harness, model: pendingPick.model, effort: switchEffort(pendingPick),
-		mode: session?.cloud?.permissionMode, approvalMode: pendingPick.approvalMode,
-	}), [pendingPick, session?.cloud?.permissionMode]);
+		mode: session?.cloud?.permissionMode, approvalMode: pendingPick.approvalMode ?? agentSwitch?.inheritedApprovalMode,
+	}), [pendingPick, agentSwitch?.inheritedApprovalMode, session?.cloud?.permissionMode]);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
 	const steer = useCallback(
 		async (
