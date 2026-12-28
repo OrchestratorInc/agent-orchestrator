@@ -118,7 +118,7 @@ it("keeps equal local, Box A, and Box B session IDs isolated through chat sends"
 	])));
 });
 
-const HOST_AWAY = "Host is offline. You can send when it connects.";
+const HOST_AWAY = "Not connected to the host. Your message stays here; send it once the host reconnects.";
 
 it("keeps a remote chat readable and open for typing while its host is away, and sends only once it is back", async () => {
 	localGet.mockReset();
@@ -149,7 +149,7 @@ it("keeps a remote chat readable and open for typing while its host is away, and
 	await typeInLexicalEditor(field, "typed while away");
 	expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 	fireEvent.keyDown(field, { key: "Enter" });
-	expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	expect(await screen.findByRole("alert")).toHaveTextContent(HOST_AWAY);
 	// The refused read of the outage must not take the chat away while the first read after it runs.
 	await act(async () => { await queryClient.refetchQueries({ queryKey: remoteWorkspaceQueryKey("box-a") }); });
 	expect(queryClient.getQueryState(remoteWorkspaceQueryKey("box-a"))?.status).toBe("error");
@@ -293,11 +293,20 @@ it("shows the host as offline above the chat while it is away, with Retry", asyn
 	expect(await screen.findByText("Saved answer")).toBeInTheDocument();
 	expect(screen.queryByTestId("host-offline")).not.toBeInTheDocument();
 	await act(async () => { await disconnectHost("box-a"); });
-	expect(await screen.findByTestId("host-offline")).toHaveTextContent("Offline");
+	expect(await screen.findByTestId("host-offline")).toHaveTextContent("Connecting to Box A…");
 	await userEvent.click(screen.getByRole("button", { name: "Retry Box A" }));
 	expect(retryRemoteHosts).toHaveBeenCalledOnce();
 	await act(async () => { await connectHost("http://box-a:3001"); });
 	await waitFor(() => expect(screen.queryByTestId("host-offline")).not.toBeInTheDocument());
+});
+
+it("says access was rejected and offers to pair again once a refusing host's sessions are forgotten", async () => {
+	const shell = { remoteHosts: [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001", status: "offline", failureReason: "unauthorized" }], retryRemoteHosts: vi.fn() } as unknown as ShellContextValue;
+	render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<ShellProvider value={shell}><TooltipProvider><SessionTopbarProvider><PageTopbarSurface notifications><SessionView hostId="box-a" sessionId="session-1" /></PageTopbarSurface></SessionTopbarProvider></TooltipProvider></ShellProvider>
+	</QueryClientProvider>);
+	expect(await screen.findByRole("status")).toHaveTextContent("Access rejected");
+	expect(screen.getByRole("button", { name: "Pair again" })).toBeInTheDocument();
 });
 
 it("resumes an exited remote agent on its own host when the chat opens, without the stopped banner", async () => {
@@ -689,7 +698,7 @@ it("locks the last saved chat when the upstream daemon fails but its proxy remai
 it.each([
 	[401, { error: "unauthorized", code: "BAD_PASSWORD" }, "The host rejected this device"],
 	[426, { error: "incompatible", code: "HOST_API_INCOMPATIBLE" }, "Orchestrator versions are incompatible"],
-	[502, { error: "unavailable", code: "HOST_IDENTITY_UNVERIFIED", message: "Host identity changed" }, "Host is offline"],
+	[502, { error: "unavailable", code: "HOST_IDENTITY_UNVERIFIED", message: "Host identity changed" }, "Can't reach this host"],
 ])("explains remote session HTTP %i failures while its proxy is still connected", async (status, body, message) => {
 	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
 	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
