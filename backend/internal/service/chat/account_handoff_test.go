@@ -1462,6 +1462,34 @@ func testUnsentResume(t *testing.T, run func(context.Context, *chatsvc.Service, 
 	}
 }
 
+// The limit's resume is allowed to callers an ordinary retry is not.
+func TestResumeLeavesAnOrdinaryRetryAlone(t *testing.T) {
+	ctx := t.Context()
+	var broken *undispatchedStore
+	h := newHarnessWithConversationAndStoreForHarness(t, nil, func(st *sqlite.Store) chatsvc.Store {
+		broken = &undispatchedStore{Store: st}
+		return broken
+	}, domain.HarnessCodex)
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "finish this task", ClientMessageID: "c1", Origin: domain.MessageOriginHuman})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID,
+		TurnState: domain.TurnStateFailed, Err: errors.New("the agent stopped")})
+	failedTurnSnapshot(t, h, turn.ID)
+	broken.fail.Store(true)
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); err == nil {
+		t.Fatal("a retry that could not be dispatched succeeded")
+	}
+	broken.fail.Store(false)
+	if _, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession, chatsvc.UsageLimitResume{TurnID: turn.ID}); !errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) {
+		t.Fatalf("resume of an ordinary retry = %v", err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("provider received %v, want the request once", got)
+	}
+}
+
 type undispatchedStore struct {
 	*sqlite.Store
 	fail atomic.Bool

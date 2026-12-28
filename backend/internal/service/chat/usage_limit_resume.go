@@ -166,7 +166,13 @@ func (s *Service) admitResumeLocked(ctx context.Context, controller *Controller,
 		return "", ErrResumeMoved
 	}
 	if want.TurnID != "" {
-		if _, retried, err := s.store.RetryTurnIDForSource(ctx, controller.conversation.ID, want.TurnID); err != nil || retried {
+		if _, retried, err := s.store.RetryTurnIDForSource(ctx, controller.conversation.ID, want.TurnID); err != nil {
+			return "", err
+		} else if retried {
+			source, err := s.store.TurnByID(ctx, want.TurnID)
+			if err == nil && source.UsageLimit == nil {
+				err = ErrNoUsageLimitedTurn
+			}
 			return want.TurnID, err
 		}
 	}
