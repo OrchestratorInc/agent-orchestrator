@@ -182,8 +182,9 @@ func (s *Service) runMoveClone(key string, clone *moveClone, in projectsvc.Clone
 	ctx, cancel := context.WithTimeout(s.backgroundContext, moveCloneLimit)
 	defer cancel()
 	clone.project, clone.err = s.cloudMoves.cloner.CloneForMove(ctx, in, func(repository int, progress projectsvc.CloneProgress) {
-		for i := range repository {
-			clone.run.done(i)
+		if progress.Done {
+			clone.run.done(repository)
+			return
 		}
 		clone.run.set(repository, func(repo *MoveRepositoryProgress) {
 			repo.Phase, repo.Percent, repo.Bytes, repo.Attempt = progress.Phase, progress.Percent, progress.Bytes, progress.Attempt

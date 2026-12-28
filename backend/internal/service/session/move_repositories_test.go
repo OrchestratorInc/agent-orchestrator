@@ -778,6 +778,7 @@ func TestCloneForMoveOutlivesItsRequest(t *testing.T) {
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: newFakeStore()}})
 	svc.SetMoveCloner(moveCloner(func(ctx context.Context, _ projectsvc.CloneInput, onProgress func(int, projectsvc.CloneProgress)) (projectsvc.Project, error) {
 		onProgress(1, projectsvc.CloneProgress{Phase: projectsvc.ClonePhaseReceivingObjects, Attempt: 1, Percent: &percent})
+		onProgress(0, projectsvc.CloneProgress{Done: true})
 		calls <- ctx
 		if err := <-finish; err != nil {
 			return projectsvc.Project{}, err
