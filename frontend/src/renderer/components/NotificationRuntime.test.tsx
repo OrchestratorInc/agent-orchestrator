@@ -40,7 +40,7 @@ const unreadCache: NotificationsCache = {
 
 const { setBadge, show, clickListeners, navigateToSession, cloud } = vi.hoisted(() => ({
 	setBadge: vi.fn(),
-	show: vi.fn(),
+	show: vi.fn(async () => undefined),
 	clickListeners: new Set<(id: string) => void>(),
 	navigateToSession: vi.fn(),
 	// The Cloud inbox CloudNotificationRuntime keeps live; absent until a test loads one.

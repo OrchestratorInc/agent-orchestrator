@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 
 const { setBadge, show, inbox } = vi.hoisted(() => ({
 	setBadge: vi.fn(),
-	show: vi.fn(),
+	show: vi.fn(async () => undefined),
 	inbox: { unreadCount: 36 },
 }));
 

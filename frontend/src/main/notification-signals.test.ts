@@ -31,17 +31,10 @@ describe("shouldToast", () => {
 });
 
 describe("alreadyLooking", () => {
-	it("skips visual signals while the window has focus, or the prompt is on screen", () => {
-		expect(alreadyLooking(true, {})).toBe(true);
-		expect(alreadyLooking(false, { watched: true })).toBe(true);
-		expect(alreadyLooking(false, {})).toBe(false);
-	});
-
-	it("alerts while focused for a cloud mention or aside reply about a session not on screen", () => {
-		expect(alreadyLooking(true, { watched: false, alertWhenFocused: true })).toBe(false);
-		expect(alreadyLooking(false, { alertWhenFocused: true })).toBe(false);
-		// The session on screen stays quiet even then.
-		expect(alreadyLooking(true, { watched: true, alertWhenFocused: true })).toBe(true);
+	it("skips visual signals only while the renderer says that session is open on screen", () => {
+		expect(alreadyLooking({ watched: true })).toBe(true);
+		expect(alreadyLooking({ watched: false })).toBe(false);
+		expect(alreadyLooking({})).toBe(false);
 	});
 });
 

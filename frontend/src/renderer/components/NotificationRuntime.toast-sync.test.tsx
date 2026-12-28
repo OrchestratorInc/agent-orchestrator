@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 
 const { setBadge, show, inbox, cloud } = vi.hoisted(() => ({
 	setBadge: vi.fn(),
-	show: vi.fn(),
+	show: vi.fn(async () => undefined),
 	inbox: { rows: [] as Array<Record<string, unknown>> },
 	cloud: { userId: "user-1" as string | undefined },
 }));

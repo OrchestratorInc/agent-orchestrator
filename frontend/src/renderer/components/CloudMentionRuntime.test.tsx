@@ -116,7 +116,6 @@ describe("CloudMentionRuntime", () => {
 			body: "Can you check the retry backoff before we merge?",
 			type: "mentioned",
 			watched: false,
-			alertWhenFocused: true,
 			tag: "cloud-session:session-1",
 		});
 	});
@@ -181,7 +180,7 @@ describe("CloudMentionRuntime", () => {
 		act(() => publishLiveCloudNotificationEvent(event(replyRow())));
 		expect(mocks.prefetch).toHaveBeenCalledWith(expect.anything(), expect.anything(), "https://cp.test", expect.objectContaining({ kind: "aside_reply", asideId: "a-1", sequence: 42 }));
 		expect(mocks.show).toHaveBeenCalledWith(expect.objectContaining({
-			id: "cloud-mention:n-5", title: "Priya Nair replied in an aside", type: "aside_reply", alertWhenFocused: true, tag: "cloud-aside:a-1",
+			id: "cloud-mention:n-5", title: "Priya Nair replied in an aside", type: "aside_reply", tag: "cloud-aside:a-1",
 		}));
 		// One row per aside: a newer reply replaces it and alerts again.
 		act(() => publishLiveCloudNotificationEvent(event(replyRow({ eventId: "e-6", body: "Merging now." }))));
@@ -199,7 +198,7 @@ describe("CloudMentionRuntime", () => {
 		const view = renderRuntime();
 		act(() => publishLiveCloudNotificationEvent(event(replyRow())));
 		expect(mocks.show).toHaveBeenCalledTimes(1);
-		expect(mocks.show).toHaveBeenLastCalledWith(expect.objectContaining({ watched: false, alertWhenFocused: true }));
+		expect(mocks.show).toHaveBeenLastCalledWith(expect.objectContaining({ watched: false }));
 		mocks.params = { sessionId: "session-1", hostId: undefined };
 		view.refresh();
 		act(() => publishLiveCloudNotificationEvent(event(replyRow({ eventId: "e-8" }))));
