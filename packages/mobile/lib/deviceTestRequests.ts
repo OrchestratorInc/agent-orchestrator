@@ -1,0 +1,59 @@
+import { getAccountAccessToken } from "./account";
+import { request } from "./request";
+
+const CONTROL_PLANE = (process.env.EXPO_PUBLIC_AO_CLOUD_API_BASE_URL || "https://api.aoagents.dev").replace(/\/$/, "");
+
+export type DeviceTestRequest = {
+  id: string;
+  sessionId: string;
+  hostId: string;
+  platform: "ios" | "android";
+  buildRef: string;
+  testPlan: string;
+  dataCapture: string;
+  deviceId?: string;
+  durationSeconds?: number;
+  status: "pending" | "approved" | "denied" | "revoked" | "expired" | "completed";
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export async function listHostDeviceTestRequests(hostId: string, signal?: AbortSignal): Promise<DeviceTestRequest[]> {
+  const access = await getAccountAccessToken();
+  if (!access) return [];
+  const url = `${CONTROL_PLANE}/api/cloud/v1/me/hosts/${encodeURIComponent(hostId)}/device-test-requests`;
+  return request(url, {
+    headers: { Authorization: `Bearer ${access}`, Accept: "application/json" },
+    signal,
+    timeoutMs: 10_000,
+  }, async (response) => {
+    if (!response.ok) return [];
+    const body = (await response.json()) as { requests: DeviceTestRequest[] };
+    return body.requests ?? [];
+  });
+}
+
+export async function decideDeviceTestRequest(
+  hostId: string,
+  requestId: string,
+  action: "approve" | "deny" | "revoke",
+  options?: { deviceId?: string; durationSeconds?: number },
+): Promise<DeviceTestRequest | null> {
+  const access = await getAccountAccessToken();
+  if (!access) return null;
+  const url = `${CONTROL_PLANE}/api/cloud/v1/me/hosts/${encodeURIComponent(hostId)}/device-test-requests/${encodeURIComponent(requestId)}`;
+  const body: Record<string, unknown> = { action };
+  if (options?.deviceId) body.deviceId = options.deviceId;
+  if (options?.durationSeconds) body.durationSeconds = options.durationSeconds;
+  return request(url, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(body),
+    timeoutMs: 10_000,
+  }, async (response) => {
+    if (!response.ok) return null;
+    const result = (await response.json()) as { request: DeviceTestRequest };
+    return result.request ?? null;
+  });
+}

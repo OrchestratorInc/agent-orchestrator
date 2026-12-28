@@ -306,6 +306,8 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 	}
 	closeCmd.Flags().BoolVar(&shutdown, "shutdown", false, "also power the simulator or emulator off")
 	cmd.AddCommand(closeCmd)
+
+	cmd.AddCommand(newDeviceTestRequestCommand(ctx, &jsonOutput))
 	return cmd
 }
 
