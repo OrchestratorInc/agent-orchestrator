@@ -2845,7 +2845,7 @@
 	"settings.codexPlugins.install": "Install",
 	"settings.codexPlugins.installing": "Installing…",
 	"settings.codexPlugins.noMatches": "No plugins match",
-	"settings.codexPlugins.more": "Showing {{shown}} of {{total}}. Search to narrow the list.",
+	"settings.codexPlugins.showMore": "Show more",
 	"settings.codexPlugins.marketplaces": "Marketplaces",
 	"settings.codexPlugins.marketplaceCounts": "{{plugins}} plugins · {{installed}} installed",
 	"settings.codexPlugins.updateAll": "Update all",

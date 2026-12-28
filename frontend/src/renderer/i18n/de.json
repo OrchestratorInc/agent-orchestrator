@@ -4066,7 +4066,7 @@
 	"settings.codexPlugins.install": "Installieren",
 	"settings.codexPlugins.installing": "Wird installiert…",
 	"settings.codexPlugins.noMatches": "Keine passenden Plugins",
-	"settings.codexPlugins.more": "{{shown}} von {{total}} angezeigt. Suche, um die Liste einzugrenzen.",
+	"settings.codexPlugins.showMore": "Mehr anzeigen",
 	"settings.codexPlugins.marketplaces": "Marktplätze",
 	"settings.codexPlugins.marketplaceCounts": "{{plugins}} Plugins · {{installed}} installiert",
 	"settings.codexPlugins.updateAll": "Alle aktualisieren",
