@@ -1,7 +1,7 @@
 name: Linux arm64 host package
 
 # There is no arm64 Linux desktop app, so arm64 hosts install this headless
-# package (daemon, Node ACP runtime, tmux) with setup-self-hosted.sh. Release
+# package (daemon, Node ACP runtime) with setup-self-hosted.sh. Release
 # and nightly builds include it; pull requests build it only when they change
 # how it is packaged or installed.
 
@@ -21,11 +21,9 @@ on:
       - "frontend/scripts/build-acp-runtime*.mjs"
       - "frontend/scripts/build-daemon.mjs"
       - "frontend/scripts/build-host-bundle.mjs"
-      - "frontend/scripts/build-tmux.mjs"
       - "frontend/scripts/check-linux-abi.mjs"
       - "frontend/scripts/go-version.mjs"
       - "frontend/scripts/prepare-package.mjs"
-      - "frontend/scripts/tmux-version.mjs"
       - "scripts/bootstrap-self-hosted.sh"
       - "scripts/setup-self-hosted.sh"
       - "scripts/install.sh"
@@ -42,7 +40,7 @@ concurrency:
 jobs:
   build:
     name: Build linux-arm64 host package
-    # Native, not cross-built: tmux compiles from source and Node is per-arch.
+    # Native, not cross-built: Node is per-arch.
     # Runs on ubuntu-24.04-arm and builds inside a pinned ubuntu:22.04 container
     # to hold the glibc 2.34 baseline while keeping the AL2023 Docker smoke on
     # the host runner.
@@ -57,31 +55,16 @@ jobs:
         working-directory: frontend
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - name: Check bundled tmux cache support
-        id: tmux-cache-support
-        run: |
-          if grep -q 'cachedLicenses' scripts/build-tmux.mjs 2>/dev/null; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Cache bundled tmux
-        if: steps.tmux-cache-support.outputs.enabled == 'true'
-        uses: actions/cache@v4
-        with:
-          path: |
-            .cache/bundled-tmux/*/tmux
-            .cache/bundled-tmux/*/complete.json
-            .cache/bundled-tmux/*/licenses
-          key: bundled-tmux-v1-ubuntu-22.04-arm-linux-arm64-${{ hashFiles('frontend/scripts/build-tmux.mjs', 'frontend/scripts/tmux-version.mjs') }}
       - name: Verify WorkOS build configuration
         if: inputs.version != ''
         run: |
@@ -179,7 +162,7 @@ jobs:
         run: node scripts/verify-release-telemetry.mjs --daemon-only
       # From this workflow's own commit: inputs.ref may predate the checker.
       - name: Check out ABI checker
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.workflow_sha }}
           path: abi-tools
@@ -204,7 +187,6 @@ jobs:
           fi
           "$resources/daemon/ao" hosts --help >/dev/null
           "$resources/acp-runtime/node/bin/node" --version
-          "$resources/tmux/bin/tmux" -V
           node ../abi-tools/frontend/scripts/check-linux-abi.mjs "$resources"
       # The one-line installer (scripts/install.sh) against this package, in a throwaway HOME.
       - name: Test install.sh with this package
@@ -235,10 +217,6 @@ jobs:
           resources="$HOME/.ao/host/current/resources"
           ~/.local/bin/ao version
           "$resources/acp-runtime/node/bin/node" --version
-          tmux="$resources/tmux/bin/tmux"
-          "$tmux" -S /tmp/smoke.sock -f /dev/null new-session -d -s smoke 'sleep 30'
-          "$tmux" -S /tmp/smoke.sock has-session -t smoke
-          "$tmux" -S /tmp/smoke.sock kill-server
           ~/.local/bin/ao daemon > /tmp/daemon.log 2>&1 &
           ready() { ~/.local/bin/ao status --json | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("state") != "ready")'; }
           for _ in $(seq 60); do ready && break; sleep 1; done
@@ -261,7 +239,7 @@ jobs:
           jq -n --arg f "$name" --arg h "$hash" '{($f): $h}' > dist-artifact/linux-arm64-host.digest.json
           echo "linux-arm64-host: $name sha256=$hash" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-arm64-host
           path: frontend/dist-artifact/ao-host-linux-arm64.tar.gz
@@ -269,7 +247,7 @@ jobs:
           retention-days: ${{ inputs.version != '' && 1 || 7 }}
           if-no-files-found: error
       - name: Upload digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # build-artifacts.yml's digests job merges every digest-* artifact.
           name: digest-linux-arm64-host

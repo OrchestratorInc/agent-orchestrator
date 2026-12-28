@@ -29,6 +29,7 @@ import type {
   RepositoryRequest,
   OrchestratorMode,
   ProjectRoutineList,
+  ProjectFollowUpList,
   SetOrchestratorIdentityInput,
   CreateProjectInput,
   CreateSessionInput,
@@ -340,6 +341,17 @@ export class CloudClient {
   pauseProjectRoutine(orgId: string, projectId: string, routineId: string, paused: boolean, options: RequestOptions = {}): Promise<ProjectRoutineList> {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/pause`), {
       method: "POST", body: { paused }, signal: options.signal,
+    });
+  }
+
+  /** The reminders and watches the project's orchestrator set up, with orchestrator.follow-ups. */
+  listProjectFollowUps(orgId: string, projectId: string, options: RequestOptions = {}): Promise<ProjectFollowUpList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/follow-ups`), options);
+  }
+
+  cancelProjectFollowUp(orgId: string, projectId: string, followUpId: string, options: RequestOptions = {}): Promise<ProjectFollowUpList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/follow-ups/${encodeURIComponent(followUpId)}/cancel`), {
+      method: "POST", signal: options.signal,
     });
   }
 

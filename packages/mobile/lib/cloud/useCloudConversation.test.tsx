@@ -22,6 +22,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 	setItem: (key: string, value: string) => storage.setItem(key, value),
 	removeItem: (key: string) => storage.removeItem(key),
 } }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => "key" }));
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 const streams = vi.hoisted(() => ({ onEvents: undefined as undefined | ((events: unknown[]) => void), onLive: undefined as undefined | ((live: unknown) => void) }));
 vi.mock("./eventStream", () => ({
@@ -775,6 +776,29 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settings).toEqual({ model: "sonnet" });
 		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "sonnet" });
 		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
+	});
+
+	// The composer hands every setting it shows back with a pick.
+	it("keeps the approval mode the session runs on out of the owner's choices until they pick one", async () => {
+		const client = withSettings();
+		const base = client.getSession;
+		client.getSession = vi.fn(async (...args: Parameters<typeof base>) => {
+			const answer = await base(...args);
+			return { ...answer, session: { ...answer.session, currentApprovalMode: "bypass-permissions" } };
+		}) as typeof base;
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(chat.snapshot!.settings.approvalMode).toBe("bypass-permissions");
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, model: "sonnet" }); });
+		await settle();
+		expect(chat.settings).toMatchObject({ model: "sonnet" });
+		expect(chat.settings.approvalMode).toBeUndefined();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", expect.not.objectContaining({ approvalMode: expect.anything() }));
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "auto" }); });
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "bypass-permissions" }); });
+		expect(chat.settings.approvalMode).toBe("bypass-permissions");
 	});
 
 	// Live state that arrived before the phone read its stored choice marked the

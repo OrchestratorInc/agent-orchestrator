@@ -133,7 +133,7 @@ func TestHermesAdmissionKeepsPendingAfterAmbiguousSendError(t *testing.T) {
 	}
 	rule := strings.Repeat("─", 40)
 	idle := rule + "\n❯ \n" + rule
-	runtime := &lineInputRuntime{screen: idle, sendErr: errors.New("tmux acknowledged after applying input")}
+	runtime := &lineInputRuntime{screen: idle, sendErr: errors.New("acknowledged after applying input")}
 	messenger := newSessionMessenger(store, runtime, nil, lineAgentResolver{})
 	if err := messenger.Send(ctx, rec.ID, "first"); err == nil {
 		t.Fatal("write failure ignored")

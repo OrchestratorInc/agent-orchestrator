@@ -15,6 +15,10 @@ export type OrchestratorIdentity = {
 	/** The look token ("blue" or "blue.tuner"). */
 	color: string;
 	objective?: string;
+	/** The ready objective it was made from. */
+	objectiveTemplate?: string;
+	/** How it works toward the objective. */
+	objectiveRules?: string;
 	/** The user finished setting it up. */
 	setUp: boolean;
 	/** Its agent cannot run in Chat, so V2 shows it as a project. */
@@ -31,12 +35,16 @@ export function parseOrchestratorIdentity(raw: unknown): OrchestratorIdentity | 
 	if (!name) return undefined;
 	const orchestratorId = text(value.orchestratorId);
 	const objective = text(value.objective);
+	const objectiveTemplate = objective ? text(value.objectiveTemplate) : "";
+	const objectiveRules = objective ? text(value.objectiveRules) : "";
 	return {
 		...(orchestratorId ? { orchestratorId } : {}),
 		name,
 		nameSet: value.nameSet === true,
 		color: text(value.color),
 		...(objective ? { objective } : {}),
+		...(objectiveTemplate ? { objectiveTemplate } : {}),
+		...(objectiveRules ? { objectiveRules } : {}),
 		setUp: value.setUp === true,
 		chatUnsupported: value.chatUnsupported === true,
 	};
@@ -44,7 +52,7 @@ export function parseOrchestratorIdentity(raw: unknown): OrchestratorIdentity | 
 
 /** How a machine's project orchestrator is shown: as a V2 orchestrator with a name and face, or as its project. */
 export type OrchestratorPresentation =
-	| { kind: "orchestrator"; name: string; look: string; character: BotCharacter; objective?: string }
+	| { kind: "orchestrator"; name: string; look: string; character: BotCharacter; objective?: string; objectiveTemplate?: string; objectiveRules?: string }
 	| { kind: "project"; name: string };
 
 /**
@@ -62,5 +70,7 @@ export function orchestratorPresentation(mode: OrchestratorMode, projectName: st
 		look,
 		character: identity.color ? parseBotLook(identity.color).character : DEFAULT_BOT_CHARACTER,
 		...(identity.objective ? { objective: identity.objective } : {}),
+		...(identity.objectiveTemplate ? { objectiveTemplate: identity.objectiveTemplate } : {}),
+		...(identity.objectiveRules ? { objectiveRules: identity.objectiveRules } : {}),
 	};
 }

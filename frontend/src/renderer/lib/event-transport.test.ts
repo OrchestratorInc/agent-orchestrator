@@ -141,6 +141,37 @@ afterEach(() => {
 });
 
 describe("createEventTransport", () => {
+	it("refreshes only the reconnected daemon's accounts and session bindings", async () => {
+		connectedHostsMock.mockReturnValue(["box"]);
+		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box");
+		const client = new QueryClient();
+		const close = createEventTransport(client).connect();
+		const local = cdcSources()[0];
+		local.onopen?.();
+		const list = ["agent-accounts"];
+		const binding = [...list, "session", "same"];
+		const remote = [...list, "host", "box"];
+		const remoteBinding = [...remote, "session", "same"];
+		const usage = [...list, "usage", 30];
+		const cloud = ["cloud-agent-accounts", "list", "server", "user"];
+		const keys = [list, binding, remote, remoteBinding, usage, cloud];
+		const changed = () => keys.filter((queryKey) => client.getQueryState(queryKey)?.isInvalidated);
+		try {
+			for (const key of keys) client.setQueryData(key, []);
+			local.onopen?.();
+			await vi.waitFor(() => expect(changed()).toEqual([list, binding]));
+			for (const key of keys) client.setQueryData(key, []);
+			connectedHostsMock.mockReturnValue([]);
+			subscribeConnectedHostsMock.mock.calls[0][0]();
+			connectedHostsMock.mockReturnValue(["box"]);
+			subscribeConnectedHostsMock.mock.calls[0][0]();
+			await vi.waitFor(() => expect(changed()).toEqual([remote, remoteBinding]));
+		} finally {
+			close();
+			client.clear();
+		}
+	});
+
 	it("polls while probing every host, then stops after a delivered stream frame", async () => {
 		vi.useFakeTimers();
 		try {
@@ -192,7 +223,9 @@ describe("createEventTransport", () => {
 		remoteA.emit("session_updated", JSON.stringify({ sessionId: "closed", payload: { conversationId: "closed-conversation" } }));
 		remoteA.emit("review_run_updated", JSON.stringify({ sessionId: "same", payload: { reviewId: "review-1", conversationId: "review-conversation" } }));
 		remoteA.emit("session_updated", JSON.stringify({ sessionId: "same", type: "session_updated", payload: { id: "same", sessionId: "same", reviewId: "review-2", reviewSurface: true, reviewerHandleId: "" } }));
-		// Conversation and review-surface events refresh only their target caches, not the host's lists.
+		remoteA.emit("session_updated", JSON.stringify({ projectId: "shop", type: "session_updated", payload: { sessionFolders: true } }));
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-folders", "box-a"] }, { cancelRefetch: false });
+		// Conversation, folder and review-surface events refresh only their target caches, not the host's lists.
 		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-a"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "box-a", "review-1"] }, { cancelRefetch: false });
 		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["session-reviews", "box-a", "same"] }, { cancelRefetch: false });

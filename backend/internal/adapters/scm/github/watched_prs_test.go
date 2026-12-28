@@ -9,15 +9,52 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/githubci/githubcitest"
 )
 
 func TestWatchedPRCurrentChecks(t *testing.T) {
+	for _, test := range githubcitest.Cases() {
+		t.Run(test.Name, func(t *testing.T) {
+			pr := map[string]any{"commits": map[string]any{"nodes": []any{map[string]any{
+				"commit": map[string]any{"statusCheckRollup": test.Rollup},
+			}}}}
+			if got := ciSummaryFromGraphQL(pr); got != test.Board {
+				t.Fatalf("board = %q, want %q", got, test.Board)
+			}
+			want := map[contract.CIState]string{
+				contract.CIPassing: ports.WatchedCIPassed, contract.CIFailing: ports.WatchedCIFailed,
+				contract.CIPending: ports.WatchedCIPending,
+			}[test.Finished]
+			if got := watchedPR(pr).CI; got != want {
+				t.Fatalf("finished = %q, want %q", got, want)
+			}
+		})
+	}
+
 	checks := []any{actionsCheckRun("Go", "lint", "FAILURE", 1), actionsCheckRun("Go", "lint", "SUCCESS", 2)}
 	rollup := map[string]any{"state": "FAILURE", "contexts": map[string]any{"nodes": checks}}
 	commit := map[string]any{"commit": map[string]any{"statusCheckRollup": rollup}}
 	pr := map[string]any{"commits": map[string]any{"nodes": []any{commit}}}
 	if got := watchedPR(pr).CI; got != ports.WatchedCIPassed {
 		t.Fatal(got)
+	}
+	oldBuild := actionsCheckRun("Go", "build", "", 1)
+	oldBuild["status"] = "IN_PROGRESS"
+	build := actionsCheckRun("Go", "build", "", 2)
+	rollup["contexts"] = map[string]any{"nodes": []any{actionsCheckRun("Go", "lint", "FAILURE", 2), oldBuild, build}}
+	for _, status := range []string{"QUEUED", "IN_PROGRESS"} {
+		build["status"] = status
+		if got := watchedPR(pr).CI; got != ports.WatchedCIPending {
+			t.Fatalf("watch with failed lint and %s build = %q, want pending", status, got)
+		}
+		if got := ciSummaryFromGraphQL(pr); got != domain.CIFailing {
+			t.Fatalf("board with failed lint and %s build = %q, want failing", status, got)
+		}
+	}
+	build["status"], build["conclusion"] = "COMPLETED", "SUCCESS"
+	if got := watchedPR(pr).CI; got != ports.WatchedCIFailed {
+		t.Fatalf("watch after current build finished = %q, want failed", got)
 	}
 	failedRun := func(checks ...any) string {
 		rollup["contexts"] = map[string]any{"nodes": checks}

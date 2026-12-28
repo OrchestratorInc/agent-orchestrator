@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { cloudSessionStartRequestInFlight, cloudWorkerAnswering, subscribeCloudSessionStartRequests } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, forgetCloudWorkerStarting, subscribeCloudWorkerStarting } from "../lib/cloud-worker-starting";
-import type { WorkspaceSession } from "../types/workspace";
+import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 
 /**
  * Whether a Cloud session's workspace reads (review, files, Chat models and
@@ -22,6 +22,13 @@ export function useCloudWorkspaceReady(session: WorkspaceSession | undefined): b
 		if (orgId && sessionId && !answering) forgetCloudWorkerStarting(orgId, sessionId);
 	}, [answering, orgId, sessionId]);
 	return answering && !waiting;
+}
+
+/** Whether the session's files can be read now, wherever it runs. */
+export function useSessionFilesReady(session: WorkspaceSession | undefined): boolean {
+	const cloudReady = useCloudWorkspaceReady(session);
+	if (!session || session.needsResume) return false;
+	return session.cloud ? cloudReady : sessionWorkspaceReady(session);
 }
 
 /** Whether a resume, workspace checkout or restore of the session is in flight, so the controls that send one wait. */

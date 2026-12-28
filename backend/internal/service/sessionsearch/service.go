@@ -73,6 +73,7 @@ type Store interface {
 	SearchSessionSearchDocs(ctx context.Context, params domain.SessionSearchParams) ([]domain.SessionSearchHit, error)
 	BrowseSessionSearchDocs(ctx context.Context, params domain.SessionSearchParams) ([]domain.SessionSearchHit, error)
 	SessionSearchMatchCounts(ctx context.Context, matchQuery string, sessionIDs []string) (map[string]int, error)
+	SessionSearchGivenNames(ctx context.Context) ([]string, error)
 	CountSessionSearchDocsMatching(ctx context.Context, params domain.SessionSearchParams) (int64, error)
 	CountSessionSearchSessionsBrowsing(ctx context.Context, params domain.SessionSearchParams) (int64, error)
 	UpsertSessionSearchDocs(ctx context.Context, docs []domain.SessionSearchDoc) error
@@ -92,9 +93,7 @@ type Store interface {
 	ListSessionSearchTargets(ctx context.Context) ([]domain.SessionSearchTarget, error)
 	ListSessionSearchConversations(ctx context.Context) ([]domain.SessionSearchConversation, error)
 	SessionSearchConversationStamps(ctx context.Context) (map[string]domain.SessionSearchConversationStamp, error)
-	SessionSearchVisibleMessages(ctx context.Context, conversationID string) ([]domain.SessionSearchMessage, error)
-	SessionSearchActivities(ctx context.Context, conversationID string) ([]domain.SessionSearchActivity, error)
-	SessionSearchTouchedPaths(ctx context.Context, conversationID string) ([]string, error)
+	SessionSearchChatContent(ctx context.Context, conversationID string) ([]domain.SessionSearchMessage, []domain.SessionSearchActivity, []string, error)
 	ResetSessionSearchIndex(ctx context.Context) error
 }
 
@@ -149,6 +148,9 @@ type Options struct {
 	Now func() time.Time
 	// Logger receives indexer warnings. Nil discards them.
 	Logger *slog.Logger
+	// ChangingChatInterval is how often a sweep rebuilds a conversation that
+	// keeps changing. Zero rebuilds it on every sweep that sees a change.
+	ChangingChatInterval time.Duration
 }
 
 // Service indexes session content and answers ranked queries over it.
@@ -169,6 +171,10 @@ type Service struct {
 	// reindex carries a pending reindex request to the index loop, which runs
 	// every pass; one slot, so repeated requests collapse into one rebuild.
 	reindex chan struct{}
+
+	changingChatInterval time.Duration
+	// changingChats holds the stamp a sweep last deferred a conversation at.
+	changingChats map[string]string
 }
 
 // New constructs the session search service.
@@ -184,6 +190,7 @@ func New(opts Options) *Service {
 	return &Service{
 		store: opts.Store, roots: opts.Roots, namer: opts.Namer, prs: opts.PRs,
 		now: now, log: log, state: "ready", reindex: make(chan struct{}, 1),
+		changingChatInterval: opts.ChangingChatInterval, changingChats: map[string]string{},
 	}
 }
 
@@ -296,6 +303,13 @@ func (s *Service) Search(ctx context.Context, parsed domain.SessionSearchParsedQ
 		}
 	}
 
+	if len(parsed.RankTerms) > 0 {
+		names, err := s.store.SessionSearchGivenNames(ctx)
+		if err != nil {
+			return domain.SessionSearchResponse{}, err
+		}
+		parsed = parsed.CorrectTypos(names)
+	}
 	params.ExcludeQuery = parsed.ExcludeQuery
 	match := firstNonEmpty(parsed.MatchQuery, params.MatchQuery)
 	var hits []domain.SessionSearchHit
@@ -306,6 +320,7 @@ func (s *Service) Search(ctx context.Context, parsed domain.SessionSearchParsedQ
 		if match == parsed.MatchQuery {
 			params.ExactQuery = parsed.ExactQuery
 			params.HighlightTerms = parsed.HighlightTerms
+			params.RankTerms = parsed.RankTerms
 		}
 		hits, err = s.store.SearchSessionSearchDocs(ctx, params)
 	case hasSessionSearchFilter(params):
@@ -450,6 +465,7 @@ func (s *Service) toResults(ctx context.Context, hits []domain.SessionSearchHit)
 			Highlights:     highlights,
 			Rank:           hit.Rank,
 			CreatedAt:      hit.CreatedAt,
+			LastUsedAt:     hit.LastUsedAt,
 			SessionMatches: hit.SessionMatches,
 			ReviewID:       hit.ReviewID,
 			NamedForQuery:  hit.NamedForQuery,
@@ -642,13 +658,14 @@ func NativeSourceKey(harness domain.AgentHarness, sessionID string) string {
 // everything the current view no longer shows, which is what makes a rollback,
 // an edit, or a deleted message disappear from results.
 func (s *Service) IndexChat(ctx context.Context, conversation domain.SessionSearchConversation) (int, error) {
-	return s.indexChatWithStamp(ctx, conversation, nil)
+	return s.indexChatWithStamp(ctx, conversation, nil, false)
 }
 
 // indexChatWithStamp is IndexChat with an optional pre-read aggregate. The sweep
 // passes one so an unchanged conversation is skipped without loading its
 // timeline; the backfill passes nil because it must read everything anyway.
-func (s *Service) indexChatWithStamp(ctx context.Context, conversation domain.SessionSearchConversation, stamp *domain.SessionSearchConversationStamp) (int, error) {
+// deferChanging lets the sweep put off a conversation that keeps changing.
+func (s *Service) indexChatWithStamp(ctx context.Context, conversation domain.SessionSearchConversation, stamp *domain.SessionSearchConversationStamp, deferChanging bool) (int, error) {
 	if s == nil || s.store == nil {
 		return 0, errors.New("session search: store is required")
 	}
@@ -663,17 +680,12 @@ func (s *Service) indexChatWithStamp(ctx context.Context, conversation domain.Se
 		previous.Stamp == stampFingerprint(*stamp) {
 		return 0, nil
 	}
-	messages, err := s.store.SessionSearchVisibleMessages(ctx, conversation.ID)
-	if err != nil {
-		return 0, errors.Errorf("read conversation messages: %w", err)
+	if deferChanging && stamp != nil && hadPrevious && s.deferChangingChat(conversation.ID, previous, stampFingerprint(*stamp)) {
+		return 0, nil
 	}
-	activities, err := s.store.SessionSearchActivities(ctx, conversation.ID)
+	messages, activities, paths, err := s.store.SessionSearchChatContent(ctx, conversation.ID)
 	if err != nil {
-		return 0, errors.Errorf("read conversation activities: %w", err)
-	}
-	paths, err := s.store.SessionSearchTouchedPaths(ctx, conversation.ID)
-	if err != nil {
-		return 0, errors.Errorf("read conversation paths: %w", err)
+		return 0, errors.Errorf("read conversation content: %w", err)
 	}
 	fingerprint := chatFingerprint(conversation, messages, activities, paths)
 	if hadPrevious && previous.State == domain.SessionSearchSourceActive && previous.Fingerprint == fingerprint {
@@ -793,6 +805,27 @@ func (s *Service) indexChatWithStamp(ctx context.Context, conversation domain.Se
 		return 0, err
 	}
 	return written, nil
+}
+
+// deferChangingChat reports whether a sweep should leave a changed conversation
+// for a later one. A conversation that changed again since the last sweep, and
+// was rebuilt within ChangingChatInterval, waits: rebuilding a streaming chat
+// on every sweep re-read and re-hashed its whole timeline each time. It is
+// rebuilt once a sweep finds it unchanged, or once the interval has passed.
+func (s *Service) deferChangingChat(conversationID string, previous domain.SessionSearchSource, stamp string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.changingChatInterval <= 0 || previous.State != domain.SessionSearchSourceActive ||
+		s.now().Sub(previous.UpdatedAt) >= s.changingChatInterval {
+		delete(s.changingChats, conversationID)
+		return false
+	}
+	if seen, ok := s.changingChats[conversationID]; ok && seen == stamp {
+		delete(s.changingChats, conversationID)
+		return false
+	}
+	s.changingChats[conversationID] = stamp
+	return true
 }
 
 // Budgets for the short text of an activity that is not a tool call (a plan,
@@ -1233,7 +1266,7 @@ func (s *Service) indexAll(ctx context.Context) (int, error) {
 						stamp = &found
 					}
 				}
-				count, indexErr := s.indexChatWithStamp(ctx, conversation, stamp)
+				count, indexErr := s.indexChatWithStamp(ctx, conversation, stamp, false)
 				if indexErr != nil {
 					s.recordSourceError(ctx, conversationSourceKey(conversation), domain.SessionSearchSourceChat, target, indexErr)
 					continue
@@ -1299,7 +1332,7 @@ func (s *Service) Sweep(ctx context.Context) (int, error) {
 				stamp = &found
 			}
 		}
-		count, indexErr := s.indexChatWithStamp(ctx, conversation, stamp)
+		count, indexErr := s.indexChatWithStamp(ctx, conversation, stamp, true)
 		if indexErr != nil {
 			s.log.Warn("session search chat index failed", "conversation", conversation.ID, "error", indexErr)
 			continue

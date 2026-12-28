@@ -16,7 +16,6 @@ import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import { notePRTabSection, type PRTabSection } from "../lib/pr-tabs";
 import { sessionUiKey } from "../lib/hosts";
 import { useDiffViewOptions } from "../lib/diff-view-options";
-import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { GitHubIcon } from "./GitHubIcon";
@@ -338,9 +337,8 @@ function PRAuthor({ pr }: { pr: SessionPRSummary }) {
 function usePrefetchPRFiles({ enabled, hostId, pr, sessionId }: { enabled: boolean; hostId?: string; pr: SessionPRSummary | undefined; sessionId: string }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const prView = usePRViewEnabled();
 	const viewOptions = useDiffViewOptions();
-	const ignoreWhitespace = prView && viewOptions.ignoreWhitespace;
+	const ignoreWhitespace = viewOptions.ignoreWhitespace;
 	const errorMessage = t("files.error.loadWorkspace");
 	const headSha = pr?.headSha;
 	const number = pr?.number;

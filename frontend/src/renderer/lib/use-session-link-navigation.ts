@@ -12,6 +12,7 @@ import { anchorSpells, currentSettingsNavigation, missingAnchorNotice, parseAppL
 import { OpenSessionInPanel } from "./bot-navigation";
 import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
+import type { SessionOpenOptions } from "./session-panel";
 
 export type SessionLinkSource = {
 	ready: boolean;
@@ -64,7 +65,7 @@ export function useSessionLinkSource(sourceHostId?: string, sourceKind?: "cloud"
 	return useSource(remoteHostId ?? "");
 }
 
-export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cloud"): (url: string) => boolean {
+export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cloud"): (url: string, options?: SessionOpenOptions) => boolean {
 	const remoteHostId = sourceHostId && sourceHostId !== LOCAL_HOST ? sourceHostId : undefined;
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
 	const navigateToSession = useNavigateToSession();
@@ -74,7 +75,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 	const queryClient = useQueryClient();
 	const openAppLink = useAppLinkNavigation(remoteHostId);
 	const openInPanel = useContext(OpenSessionInPanel);
-	return useCallback((url: string) => {
+	return useCallback((url: string, options?: SessionOpenOptions) => {
 		const place = parseAppLink(url);
 		if (place) return openAppLink(place);
 		const artifact = parseArtifactLink(url);
@@ -125,7 +126,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 			});
 		}
 		if (artifact) requestWorkspaceFileOpen(resolved.sessionId, artifact.path, remoteHostId, "artifact");
-		else if (openInPanel?.(resolved.sessionId)) return true;
+		else if (!options?.mainView && openInPanel?.(resolved.sessionId)) return true;
 		if (remoteHostId) navigateToSession(resolved.projectId, resolved.sessionId, remoteHostId);
 		else navigateToSession(resolved.projectId, resolved.sessionId);
 		return true;

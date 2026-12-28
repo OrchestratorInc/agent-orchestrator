@@ -1,7 +1,8 @@
 # ao account
 
-List this machine's Claude Code, Codex and Antigravity (agy) subscription accounts, set the
-default account for new sessions, and move a session to another account.
+List this machine's Claude Code, Codex, Antigravity (agy) and OpenCode subscription
+accounts, set the default account for new sessions, and move a session to another
+account.
 
 The commands act on the daemon of the machine they run on. On a remote host,
 they list and change that host's accounts.
@@ -12,10 +13,10 @@ Adding, signing in, signing out, and removing accounts stay in the desktop app
 ## Syntax
 
 ```
-ao account ls [--agent claude-code|codex|agy] [--refresh] [--json]
-ao account default <account-id>
+ao account ls [--agent claude-code|codex|agy|opencode] [--refresh] [--json]
+ao account default <account-id> [--json]
 ao account show [session-id] [--json]
-ao account switch <session-id> <account-id> [--stop-turn] [--wait] [--timeout 3m]
+ao account switch <session-id> <account-id> [--stop-turn] [--wait] [--timeout 3m] [--json]
 ```
 
 `show` without a session id uses this session (`AO_SESSION_ID`).
@@ -24,7 +25,7 @@ ao account switch <session-id> <account-id> [--stop-turn] [--wait] [--timeout 3m
 
 | Command | Flag | Meaning | Default |
 |---|---|---|---|
-| `ls` | `--agent` | Only `claude-code`, `codex` or `agy` accounts | All |
+| `ls` | `--agent` | Only `claude-code`, `codex`, `agy` or `opencode` accounts (`opencode-v2` shares the OpenCode account) | All |
 | `ls` | `--refresh` | Read sign-in state and limits again instead of cached values | Off |
 | `switch` | `--stop-turn` | Stop a turn in progress now instead of waiting for it to finish | Off |
 | `switch` | `--wait` | Return only when the move completes or fails | Off |
@@ -43,6 +44,23 @@ limit.
 To move your own session, run `switch` without `--wait`: the move starts after
 your turn ends, so waiting for it in that turn never finishes.
 
+After the daemon accepts a move, `--json` prints `sessionId` and the last
+confirmed `transition`, including its `id` and `phase`. Without `--wait`, a
+pending phase means the move has started. With `--wait`, a positive
+`--timeout` limits the wait. Exit `4` means the move was still pending when
+the wait ended. Do not start it again. A failed, cancelled, or replaced move
+exits `1`. Read the error on stderr alongside the last confirmed transition
+on stdout.
+
+After a timeout, run the read-only command from `error.hint` on the same
+machine, for example `ao call session.interface-transition --input '{"sessionId":"mer-3"}'`.
+Compare `transition.id` with the original ID before reading `transition.phase`.
+If the transition is missing or the ID changed, the original outcome is
+unknown. Use `ao account show <session-id> --json` to check the current
+assignment separately.
+
+The account commands do not accept `--host`.
+
 ## Antigravity (agy) accounts
 
 Besides this computer's own agy login, each agy account is its own agy folder
@@ -51,6 +69,13 @@ by side. Conversations, skills, settings and MCP config follow every account,
 so a moved session resumes the same conversation. Each account shows its own
 usage limits, read with `agy /usage` in its folder, so a session can move to
 another agy account at a limit like Claude Code and Codex sessions.
+
+## OpenCode accounts
+
+OpenCode keeps one login for both OpenCode harnesses. Its account is this
+computer's own OpenCode 2 login (`device-opencode`), shown in `ao account ls`
+and read for plan limits in Usage → Limits. AO does not add, sign in or sign
+out OpenCode accounts from the account commands; use OpenCode's own login.
 
 ## Starting on an account
 

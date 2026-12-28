@@ -1,3 +1,4 @@
+import type { WrappedStats } from "./shared/wrapped";
 import type { GitHubIssueArtifact, GitHubIssueArtifactResult, GitHubIssueChoice } from "./shared/github-issue-artifact";
 import type { TriageResult } from "./main/triage-launch";
 import type { VaultListResult } from "./main/browser-vault-ipc";
@@ -28,11 +29,11 @@ import type {
 } from "./main/browser-view-host";
 import type { UserBrowser } from "./main/user-browser";
 import {
-	TRAY_OPEN_SESSION_CHANNEL,
+	TRAY_OPEN_ORCHESTRATOR_CHANNEL,
 	TRAY_RENDERER_READY_CHANNEL,
 	TRAY_SET_ATTENTION_STATE_CHANNEL,
 	type TrayAttentionState,
-	type TrayOpenSessionTarget,
+	type TrayOpenOrchestratorTarget,
 } from "./shared/tray";
 import type { DaemonStatus } from "./shared/daemon-status";
 import type { AgentLoginRequest, AgentLoginResponse } from "./main/agent-login-ipc";
@@ -91,6 +92,7 @@ import {
 	type CloudSharePublishResult,
 	type HostShareLink,
 } from "./shared/cloud-share";
+import type { MoveArtifactsDownload, MoveArtifactsDownloaded, MoveArtifactsProgress, MoveArtifactsUpload, MoveArtifactsUploaded } from "./shared/cloud-move-artifacts";
 import type { LocalLoginInput, LocalRegisterInput } from "./main/cloud-auth-local";
 import type { PushFolderInput, PushFolderPreview, PushFolderResult } from "./main/cloud-folder-push";
 import type { CloudSigninsPrepared, CloudSigninsSaved } from "./main/cloud-browser-signins";
@@ -303,6 +305,14 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 // Binary control-plane requests this page has running, by requestId.
 const binaryRequestsInFlight = new Set<string>();
 
+/** Artifact copies running for this page; a reload cancels them, and a retry picks up what arrived. */
+const artifactMovesInFlight = new Set<string>();
+
+function moveArtifacts<T>(channel: string, input: { requestId: string }): Promise<T> {
+	artifactMovesInFlight.add(input.requestId);
+	return (ipcRenderer.invoke(channel, input) as Promise<T>).finally(() => artifactMovesInFlight.delete(input.requestId));
+}
+
 // Synchronous so the renderer's first frame can be the onboarding rather than
 // the startup screen; main answers from a value it read at its own launch.
 const firstRunLaunch = (() => {
@@ -313,7 +323,18 @@ const firstRunLaunch = (() => {
 	}
 })();
 
+const sideBySide = (() => {
+	try {
+		return ipcRenderer.sendSync("appState:sideBySide") === true;
+	} catch {
+		return false;
+	}
+})();
+
 const api = {
+	wrapped: {
+		stats: () => ipcRenderer.invoke("wrapped:stats") as Promise<WrappedStats | null>,
+	},
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
 	},
@@ -630,8 +651,8 @@ const api = {
 		save: (input: { name: string; bytes: Uint8Array }) => ipcRenderer.invoke("chatImage:save", input) as Promise<boolean>,
 	},
 	// Cached artifact preview images, rendered once in a hidden window (main/artifact-snapshots.ts).
-	// Cards load them from the snapshot scheme; this only asks for a missing one.
 	artifactSnapshot: {
+		paint: (job: unknown, userId: string) => ipcRenderer.invoke("artifactSnapshot:paint", job, userId) as Promise<Uint8Array | null>,
 		/** Renders a missing preview; true once it is cached. */
 		request: (job: unknown) => ipcRenderer.invoke("artifactSnapshot:request", job) as Promise<boolean>,
 	},
@@ -669,6 +690,18 @@ const api = {
 			ipcRenderer.on(CLOUD_SHARE_PROGRESS_CHANNEL, wrapped);
 			return () => {
 				ipcRenderer.off(CLOUD_SHARE_PROGRESS_CHANNEL, wrapped);
+			};
+		},
+	},
+	/** Copies a moving session's artifact files to and from Orchestrator Cloud, in the main process. */
+	cloudMove: {
+		uploadArtifacts: (input: MoveArtifactsUpload) => moveArtifacts<MoveArtifactsUploaded>("cloudMove:uploadArtifacts", input),
+		downloadArtifacts: (input: MoveArtifactsDownload) => moveArtifacts<MoveArtifactsDownloaded>("cloudMove:downloadArtifacts", input),
+		onArtifactsProgress: (listener: (progress: MoveArtifactsProgress) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, progress: MoveArtifactsProgress) => listener(progress);
+			ipcRenderer.on("cloudMove:artifactsProgress", wrapped);
+			return () => {
+				ipcRenderer.off("cloudMove:artifactsProgress", wrapped);
 			};
 		},
 	},
@@ -1094,18 +1127,20 @@ const api = {
 	},
 	tray: {
 		setAttentionState: (state: TrayAttentionState) => ipcRenderer.send(TRAY_SET_ATTENTION_STATE_CHANNEL, state),
-			onOpenSession: (listener: (target: TrayOpenSessionTarget) => void) => {
-				const wrapped = (_event: Electron.IpcRendererEvent, target: TrayOpenSessionTarget) => listener(target);
-				ipcRenderer.on(TRAY_OPEN_SESSION_CHANNEL, wrapped);
+			onOpenOrchestrator: (listener: (target: TrayOpenOrchestratorTarget) => void) => {
+				const wrapped = (_event: Electron.IpcRendererEvent, target: TrayOpenOrchestratorTarget) => listener(target);
+				ipcRenderer.on(TRAY_OPEN_ORCHESTRATOR_CHANNEL, wrapped);
 				ipcRenderer.send(TRAY_RENDERER_READY_CHANNEL);
 			return () => {
-				ipcRenderer.off(TRAY_OPEN_SESSION_CHANNEL, wrapped);
+				ipcRenderer.off(TRAY_OPEN_ORCHESTRATOR_CHANNEL, wrapped);
 			};
 		},
 	},
 	appState: {
 		/** Whether this launch opens straight onto first-run onboarding (read once, at load). */
 		firstRunLaunch: () => firstRunLaunch,
+		/** Whether this is a dev build or runs on its own AO_DATA_DIR or AO_RUN_FILE, beside the user's real install. */
+		sideBySide: () => sideBySide,
 		getMigration: () => ipcRenderer.invoke("appState:getMigration") as Promise<MigrationState>,
 		setMigration: (migration: MigrationState) =>
 			ipcRenderer.invoke("appState:setMigration", migration) as Promise<void>,
@@ -1200,6 +1235,8 @@ const api = {
 		// Saves the account's machines from AO Cloud and forgets the ones it no longer lists.
 		syncAccountHosts: (accountId: string) => ipcRenderer.invoke("remotes:syncAccountHosts", accountId) as Promise<void>,
 		// Lists a paired host under the signed-in account.
+		/** Renames a machine on the account without contacting it; false when the account does not list it. */
+		rename: (url: string, name: string) => ipcRenderer.invoke("remotes:rename", url, name) as Promise<boolean>,
 		linkAccountHost: (url: string) => ipcRenderer.invoke("remotes:linkAccountHost", url) as Promise<void>,
 		add: (input: { label: string; url: string; password: string }) =>
 			ipcRenderer.invoke("remotes:add", input) as Promise<RemoteHealth>,
@@ -1218,7 +1255,7 @@ const api = {
 		// The name this machine is listed under on the account's other devices.
 		computerName: () => ipcRenderer.invoke("remotes:computerName") as Promise<string>,
 		setLend: (hostId: string, kind: "browser" | "screen", on: boolean) => ipcRenderer.invoke("remotes:setLend", hostId, kind, on) as Promise<void>,
-		startMove: (hostId: string, sessionId: string, input: { projectId: string; transferId?: string; stopTurn?: boolean }) =>
+		startMove: (hostId: string, sessionId: string, input: { projectId: string; transferId?: string; stopTurn?: boolean; afterTurn?: boolean }) =>
 			ipcRenderer.invoke("remotes:startMove", hostId, sessionId, input) as Promise<{ ok: boolean; status: number; body: unknown }>,
 		onLendChanged: (listener: () => void) => {
 			const handler = () => listener();
@@ -1254,6 +1291,7 @@ const api = {
 		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
 		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
 			ipcRenderer.invoke("cloud:connectProviderAuth", input) as Promise<
+				| { accountId: string }
 				| string
 				| { secret: string; refreshToken?: string; expiresIn?: number; refreshTokenExpiresIn?: number }
 				| void
@@ -1378,6 +1416,8 @@ const api = {
 window.addEventListener("pagehide", () => {
 	for (const requestId of binaryRequestsInFlight) ipcRenderer.send("cloudCp:cancelBinary", requestId);
 	binaryRequestsInFlight.clear();
+	for (const requestId of artifactMovesInFlight) ipcRenderer.send("cloudMove:cancelArtifacts", requestId);
+	artifactMovesInFlight.clear();
 });
 
 contextBridge.exposeInMainWorld("ao", api);

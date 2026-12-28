@@ -435,7 +435,7 @@ function FolderRow({
 				</span>
 			</span>
 			<span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-				<span className="flex items-center gap-0.5" role="img" aria-label={folder.agents.map(agentLabel).join(", ")}>
+				<span className="flex items-center gap-0.5" role="img" aria-label={folder.agents.map((id) => agentLabel(id)).join(", ")}>
 					{folder.agents.slice(0, MAX_FOLDER_LOGOS).map((agent) => (
 						<AgentAvatar key={agent} className="size-icon-sm" decorative provider={agent} />
 					))}
