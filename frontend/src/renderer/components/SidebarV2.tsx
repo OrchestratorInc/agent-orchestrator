@@ -134,7 +134,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
 import { botFaceKey, useBotFace } from "../stores/bot-face-store";
-import { isSessionUnread, sessionReadKey, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
+import { isSessionUnread, sessionReadKey, sharedReadState, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { orchestratorActivityTime, sharedSessionsGroup, STANDALONE_SESSIONS_GROUP, useSidebarViewStore, type SidebarDensity, type SidebarOrchestratorSort, type SidebarSessionSort } from "../stores/sidebar-view-store";
 import { useWorkspaceMembers } from "../hooks/useTeams";
 import type { CloudCpOrgMember } from "../lib/cloud-cp";
@@ -359,36 +359,21 @@ const restrictToListBounds: Modifier = ({ activeNodeRect, containerNodeRect, tra
 	};
 };
 
-/** Keeps the top fade and revealed rows below a stuck orchestrator row; clips its workers only where a translucent sidebar has no fill. */
-function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement): () => void {
+/** Starts the top fade below a stuck orchestrator row; CSS (`[data-orchestrator-workers-window]`) hides the workers under it, in step with the compositor's scroll. */
+function keepStuckOrchestratorRowsClear(scroller: HTMLElement): () => void {
 	const wrapper = scroller.parentElement;
-	const root = document.documentElement;
-	const clipped = new Map<HTMLElement, number>();
 	let fadeOffset: number | null = null;
 	let scrollPadding = 0;
-	const setClip = (workers: HTMLElement, covered: number) => {
-		if ((clipped.get(workers) ?? 0) === covered) return;
-		if (covered > 0) {
-			clipped.set(workers, covered);
-			workers.style.clipPath = `inset(${covered}px 0 0 0)`;
-		} else {
-			clipped.delete(workers);
-			workers.style.removeProperty("clip-path");
-		}
-	};
 	const update = () => {
-		const translucent = root.dataset.windowTranslucent === "true";
-		for (const workers of clipped.keys()) if (!workers.isConnected || !translucent) setClip(workers, 0);
 		const scrollerTop = scroller.getBoundingClientRect().top;
 		let nextFadeOffset: number | null = null;
 		let rowHeight = 0;
-		for (const workers of list.querySelectorAll<HTMLElement>("[data-orchestrator-group] > [data-orchestrator-workers]")) {
-			const row = workers.parentElement?.querySelector<HTMLElement>(":scope > [data-orchestrator-row]");
+		for (const workers of scroller.querySelectorAll<HTMLElement>("[data-orchestrator-group] > [data-orchestrator-workers-window] > [data-orchestrator-workers]")) {
+			const row = workers.parentElement?.parentElement?.querySelector<HTMLElement>(":scope > [data-orchestrator-row]");
 			if (!row) continue;
 			const rowRect = row.getBoundingClientRect();
 			rowHeight = Math.max(rowHeight, Math.round(rowRect.height));
 			const covered = Math.max(0, Math.round(rowRect.bottom - workers.getBoundingClientRect().top));
-			if (translucent) setClip(workers, covered);
 			if (covered > 0 && rowRect.top >= scrollerTop - 1) nextFadeOffset = Math.round(rowRect.bottom - scrollerTop);
 		}
 		if (rowHeight !== scrollPadding) {
@@ -409,21 +394,20 @@ function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement
 	const onTransitionEnd = (event: TransitionEvent) => {
 		if (event.propertyName === "transform") update();
 	};
+	const content = scroller.firstElementChild;
 	update();
 	scroller.addEventListener("scroll", update, { passive: true });
-	list.addEventListener("transitionend", onTransitionEnd);
+	scroller.addEventListener("transitionend", onTransitionEnd);
 	const resizeObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
 	resizeObserver?.observe(scroller);
-	resizeObserver?.observe(list);
+	if (content) resizeObserver?.observe(content);
 	const mutationObserver = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(update);
-	mutationObserver?.observe(list, { childList: true });
-	mutationObserver?.observe(root, { attributes: true, attributeFilter: ["data-window-translucent"] });
+	if (content) mutationObserver?.observe(content, { childList: true });
 	return () => {
 		scroller.removeEventListener("scroll", update);
-		list.removeEventListener("transitionend", onTransitionEnd);
+		scroller.removeEventListener("transitionend", onTransitionEnd);
 		resizeObserver?.disconnect();
 		mutationObserver?.disconnect();
-		for (const workers of clipped.keys()) workers.style.removeProperty("clip-path");
 		wrapper?.style.removeProperty("--edge-fade-start-offset");
 		scroller.removeAttribute("data-fade-start-offset");
 		scroller.style.removeProperty("scroll-padding-top");
@@ -1867,8 +1851,11 @@ function OrchestratorsSection({
 	}), [dragBlockRect]);
 	const hasStickyRows = listedIds.some((key) => Boolean(workersByProject.get(key)?.length || foldersOf(projectFolders, key)?.length));
 	const hasStickyPins = pinnedOpen && pinnedKeys.some((key) => Boolean(workersByProject.get(key)?.length || foldersOf(projectFolders, key)?.length));
-	useLayoutEffect(() => clearStuckRows(listRef.current, hasStickyRows), [hasStickyRows]);
-	useLayoutEffect(() => clearStuckRows(pinnedListRef.current, hasStickyPins), [hasStickyPins]);
+	const hasStuckRows = hasStickyRows || hasStickyPins;
+	useLayoutEffect(() => {
+		const scroller = (listRef.current ?? pinnedListRef.current)?.closest<HTMLElement>("[data-sidebar-section-scroller]");
+		return hasStuckRows && scroller ? keepStuckOrchestratorRowsClear(scroller) : undefined;
+	}, [hasStuckRows]);
 
 	useEffect(() => {
 		if (!listDragging) return;
@@ -2074,11 +2061,6 @@ function OrchestratorsSection({
 			</DndContext>
 		</div>
 	);
-}
-
-function clearStuckRows(list: HTMLElement | null, enabled: boolean) {
-	const scroller = list?.closest<HTMLElement>("[data-sidebar-section-scroller]");
-	return enabled && list && scroller ? keepStuckOrchestratorRowsClear(list, scroller) : undefined;
 }
 
 const PLACE_SORTABLE_DATA = { kind: "place" } as const;
@@ -2542,10 +2524,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const active = botViewActive || sessionOpen;
 	useMarkBotChatRead(sessionOpen ? orchestrator : undefined, lastMessage?.assistantMessageTimes);
 	const readKey = orchestrator ? sessionReadKey(orchestrator) : "";
-	const readUntil = useSessionReadStore((state) => (orchestrator ? (state.readAt[readKey] ?? state.baseline) : Number.POSITIVE_INFINITY));
-	const sessionUnread = Boolean(orchestrator && Number.isFinite(Date.parse(orchestrator.updatedAt)) && Date.parse(orchestrator.updatedAt) > readUntil);
-	const { count: unreadCount, capped: unreadCapped } = orchestrator
-		? countUnreadAssistantMessages(lastMessage, readUntil, sessionUnread)
+	const readHere = useSessionReadStore((state) => state.readAt[readKey] ?? state.baseline);
+	const read = orchestrator && sharedReadState(orchestrator, readHere);
+	const { count: unreadCount, capped: unreadCapped } = read
+		? countUnreadAssistantMessages(lastMessage, read.readUntil, read.unread)
 		: { count: 0, capped: false };
 	const unreadBadgeText = unreadCount > 99 ? "99+" : unreadCapped ? `${unreadCount}+` : String(unreadCount);
 	const rowIndicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
@@ -2800,6 +2782,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 			<WorkerLabelContext.Provider value>
 			<SessionRowDisplayContext.Provider value={workerDisplay}>
 			<FolderScopeContext.Provider value={folderScope}>
+			<div className={cn(detailed && "-mt-1.5")} data-orchestrator-workers-window={detailed ? "detailed" : "compact"}>
 				<OrchestratorSessions
 					activeKey={activeWorker?.key}
 					detailed={detailed}
@@ -2813,6 +2796,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 					projectRef={groupRef}
 					workers={workers ?? NO_WORKERS}
 				/>
+			</div>
 			</FolderScopeContext.Provider>
 			</SessionRowDisplayContext.Provider>
 			</WorkerLabelContext.Provider>
@@ -2845,7 +2829,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 	const arranged = useMemo(() => arrangeProjectSessions(workers, folders), [folders, workers]);
 	if (!hasFolderRows) {
 		return (
-			<div className={cn("sidebar-tree", detailed && "-mt-1.5")} data-orchestrator-workers={detailed ? "detailed" : "compact"}>
+			<div className="sidebar-tree" data-orchestrator-workers={detailed ? "detailed" : "compact"}>
 				<SessionReorderList dndId={dndId} entries={workers} onReorder={onReorder}>
 					{(entry, consumeDragClick) => (
 						<ListSessionRow
@@ -2876,7 +2860,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 		/>
 	);
 	const list = (dragging: boolean, dropId: string | null) => (
-		<div className={cn("sidebar-tree", detailed && "-mt-1.5")} data-orchestrator-workers={detailed ? "detailed" : "compact"} data-tree-folders={hasFolderRows ? (detailed ? "detailed" : "compact") : undefined}>
+		<div className="sidebar-tree" data-orchestrator-workers={detailed ? "detailed" : "compact"} data-tree-folders={hasFolderRows ? (detailed ? "detailed" : "compact") : undefined}>
 			<FlatSessionList dragging={dragging}>
 				{arranged.pinned.map(renderRow)}
 				{folderScope ? arranged.folders.map(({ folder, entries }) => (

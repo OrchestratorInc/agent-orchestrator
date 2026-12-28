@@ -1188,6 +1188,25 @@ describe("Sessions and orchestrators", () => {
 		expect(useSessionReadStore.getState().readAt[":proj-1-orchestrator"]).toBe(replyAt);
 	});
 
+	it("counts only the replies nobody has read on another device", () => {
+		const [first, second] = ["2026-06-02T11:00:00Z", "2026-06-02T12:00:00Z"];
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "idle", updatedAt: "2026-06-02T13:00:00Z", replyAt: second };
+		const count = (over: Partial<WorkspaceSession>) => {
+			renderSidebar({ workspaces: [{ ...botProject("Project One"), sessions: [{ ...orchestrator, ...over }] }, adhoc] });
+			const shown = document.querySelector('[data-orchestrator-row="proj-1"] [data-unread-count]')?.textContent;
+			cleanup();
+			return shown;
+		};
+		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });
+		useSessionReadStore.setState({ baseline: 0, readAt: {} });
+		botLastMessages[orchestrator.id] = { text: "Done", at: second, fromUser: false, assistantMessageTimes: [Date.parse(first), Date.parse(second)] };
+		expect(count({ unread: true })).toBe("2");
+		expect(count({ unread: true, readAt: first })).toBe("1");
+		expect(count({ unread: false, readAt: second })).toBeUndefined();
+		delete botLastMessages[orchestrator.id];
+		expect(count({ unread: false, readAt: second })).toBeUndefined();
+	});
+
 	it("keeps an orchestrator row's unread count on its Orchestrator V2 page until the chat itself shows", () => {
 		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orchestrator", kind: "orchestrator", status: "idle" };
 		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1"] });

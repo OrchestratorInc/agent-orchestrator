@@ -22,6 +22,10 @@ import { isSessionLink, remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem, type ConversationMessage, type SenderHost } from "../../types/conversation";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
+import { useChatAttachmentSource } from "./chat-image-source";
+import { stagedAttachmentParts } from "./messageAttachments";
+import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
+import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { ArtifactPathCode, ChatLinkHost, ChatMarkdown, ChatSessionLinkOpener, SessionLabelLink, useChatLinkWorkspaces, UserMarkdown } from "./ChatMarkdown";
 import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, USER_BODY_CLASS, withoutBotContext } from "./ChatTimelineItems";
@@ -52,7 +56,38 @@ export interface WorkerUpdate {
 	sessionId?: string;
 	projectId?: string;
 	body: string;
+	paths?: string[];
+	names?: Record<string, string>;
+	cloudAttachments?: ConversationMessage["cloudAttachments"];
 	createdAt: string;
+}
+
+function agentParts(text: string, cloudAttachments?: ConversationMessage["cloudAttachments"]) {
+	const { body, attachments, names } = stagedAttachmentParts(text);
+	return { body, paths: attachments.length ? attachments : undefined, names, cloudAttachments };
+}
+
+function AgentFiles({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
+	const { t } = useTranslation();
+	const source = useChatAttachmentSource();
+	if (!files.paths?.length && !files.cloudAttachments?.length) return null;
+	return (
+		<AttachmentStrip className="my-1">
+			{source && files.paths ? (
+				<StagedAttachmentItems paths={files.paths} names={files.names} sessionId={source.sessionId} apiBaseUrl={source.baseUrl ?? null} ariaLabel={t("chat.attachment.list")} className="contents" />
+			) : null}
+			<CloudMessageAttachments attachments={files.cloudAttachments} className="contents" />
+		</AttachmentStrip>
+	);
+}
+
+function AgentBody({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
+	return (
+		<>
+			<AgentFiles files={files} />
+			<Folded watch={files.body}><AgentProse text={files.body} /></Folded>
+		</>
+	);
 }
 
 const REPORTS_HEADER = "Reports since your previous turn:";
@@ -133,7 +168,7 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			name: item.detail?.senderDisplayName?.trim() || sender,
 			sessionId: sender,
 			projectId: item.detail?.senderProjectId,
-			body: stripSteerSenderPrefix(item.detail?.text ?? item.summary, sender).trim(),
+			...agentParts(stripSteerSenderPrefix(item.detail?.text ?? item.summary, sender).trim(), item.detail?.cloudAttachments),
 			createdAt: item.createdAt,
 		}];
 	}
@@ -146,7 +181,7 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			name: item.senderDisplayName?.trim() || prefix?.[2]?.trim() || sender,
 			sessionId: sender,
 			projectId: item.senderProjectId,
-			body: stripSteerSenderPrefix(item.text, sender).trim(),
+			...agentParts(stripSteerSenderPrefix(item.text, sender).trim(), item.cloudAttachments),
 			createdAt: item.createdAt,
 		}];
 	}
@@ -167,7 +202,8 @@ export const relayedVia = cachedBy((item): { name: string; body: string; automat
 	const via = VIA_PREFIX.exec(text);
 	const name = stored?.trim() || via?.[1]?.trim();
 	const clientMessageId = item.kind === "message" ? item.clientMessageId : item.detail?.clientMessageId;
-	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: stored?.trim() ?? "", body: text, automation: true };
+	const label = item.kind === "message" ? item.senderLabel : item.detail?.senderLabel;
+	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: (stored ?? label)?.trim() ?? "", body: text, automation: true };
 	return name ? { name, body: via ? text.slice(via[0].length) : text } : null;
 });
 
@@ -438,6 +474,7 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, time
 	const name = <span className="block truncate">{update.name === update.sessionId ? session?.title || update.name : update.name}</span>;
 	const details = (
 		<>
+			<AgentFiles files={update} />
 			{artifacts.map((path) => (
 				<p key={path} className="ml-6 flex h-6 min-w-0 items-center gap-1.5 text-muted-foreground">
 					<ChatFileIcon path={path} className="shrink-0" />
@@ -840,8 +877,9 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 				: exactName
 					? AGENT_LABELS[exactName]
 					: via.name;
-		const images = item.kind === "activity" ? (item.detail?.content ?? []).filter((content) => content.type === "image") : [];
-		const body = <Folded watch={via.body}><AgentProse text={via.body} /></Folded>;
+		const files = agentParts(via.body, item.kind === "message" ? item.cloudAttachments : item.detail?.cloudAttachments);
+		const images = item.kind === "activity" && !files.paths ? (item.detail?.content ?? []).filter((content) => content.type === "image") : [];
+		const body = <AgentBody files={files} />;
 		const bubble = (
 			<SenderBubble avatar={<SenderAvatar provider={grokBot ? "grok" : harness} terminal={terminal} />} name={name} kind={grokBot ? t("chat.sender.externalBot") : undefined} createdAt={item.createdAt} queued={queued}>
 				{body}
@@ -871,21 +909,27 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 			</>
 		);
 	}
-	if (!update || !source) return <>{children}</>;
+	if (!update) return <>{children}</>;
+	if (!source) {
+		if (!update.paths?.length && !update.cloudAttachments?.length) return <>{children}</>;
+		return (
+			<SenderBubble avatar={<SenderAvatar />} name={update.name} href={sessionHref(update)} createdAt={update.createdAt} queued={queued}>
+				<AgentBody files={update} />
+			</SenderBubble>
+		);
+	}
 	const { session, workspace } = source;
 	const name = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title || update.name;
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });
 	const kind = senderKind(t, source, projectId);
 	const row = (
 		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={kind} createdAt={update.createdAt} queued={queued}>
-			<Folded watch={update.body}><AgentProse text={update.body} /></Folded>
+			<AgentBody files={update} />
 		</SenderBubble>
 	);
 	return session.kind === "orchestrator" && workspace.identity && href ? (
 		<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={update.createdAt} fallback={row}>
-			<Folded watch={update.body}>
-				<AgentProse text={update.body} />
-			</Folded>
+			<AgentBody files={update} />
 		</OrchestratorSender>
 	) : row;
 }
@@ -916,29 +960,43 @@ export function isOpeningBrief(message: ConversationMessage): boolean {
  * drawn as that agent's message, as {@link FromAgent} draws what it sends later:
  * its bot's mascot and name, or its avatar and name. Under it, the task's title
  * and the brief's first line, the whole brief one click away. A sender the
- * session list cannot find keeps `children`, the user's bubble.
+ * session list cannot find (still loading, or not this viewer's to open) draws
+ * as an unlinked orchestrator row, never as the person whose task it is.
  */
-export function OpeningBrief({ message, queued, status, open, onOpenChange, children }: {
+export function OpeningBrief({ message, queued, status, open, onOpenChange }: {
 	message: ConversationMessage;
 	queued?: boolean;
 	/** Where the brief's turn stands (a login refusal), under the card as under the bubble. */
 	status?: ReactNode;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	children: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const title = useContext(OpeningBriefTitle);
 	const projectId = useContext(ChatProject);
 	const source = useWorkerSource(message.senderSessionId?.trim(), message.senderProjectId);
-	if (!source) return <>{children}</>;
+	const files = agentParts(humanVisibleText(message.text), message.cloudAttachments);
+	const summary = (
+		<>
+			<AgentFiles files={files} />
+			<BriefSummary messageId={message.id} title={title} body={files.body} open={open} onOpenChange={onOpenChange} />
+		</>
+	);
+	if (!source) {
+		return (
+			<div className="min-w-0" data-chat-focus-id={message.id}>
+				<SenderBubble avatar={<SenderAvatar />} name={t("shell.orchestrator")} createdAt={message.createdAt} queued={queued}>
+					{summary}
+				</SenderBubble>
+				{status ? <div className="mt-1 flex items-center">{status}</div> : null}
+			</div>
+		);
+	}
 	const { session, workspace } = source;
 	const orchestrator = session.kind === "orchestrator";
 	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
 	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
 	const kind = senderKind(t, source, projectId);
-	const body = humanVisibleText(message.text);
-	const summary = <BriefSummary messageId={message.id} title={title} body={body} open={open} onOpenChange={onOpenChange} />;
 	const row = (
 		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={kind} createdAt={message.createdAt} queued={queued}>
 			{summary}

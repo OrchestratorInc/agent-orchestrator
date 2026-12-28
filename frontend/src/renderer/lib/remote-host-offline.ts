@@ -41,7 +41,7 @@ export function hostStatusText(state: HostConnectionState, label: string, t: TFu
 }
 
 /** Why a host is not connected, in words the UI can show. */
-export function offlineReason(host: RemoteHost | undefined, t: TFunction): string {
+export function offlineReason(host: Pick<RemoteHost, "failureReason" | "unreachable" | "missedCheck" | "error" | "localNotReady"> | undefined, t: TFunction): string {
 	if (host?.failureReason === "unauthorized") return t("remote.hostUnauthorized");
 	if (host?.failureReason === "incompatible") return t("remote.hostIncompatible");
 	if (host?.localNotReady) return t("remote.localNotReadyDetail");
