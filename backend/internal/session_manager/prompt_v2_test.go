@@ -60,7 +60,7 @@ func TestV2PromptsNeverSayProject(t *testing.T) {
 				t.Error("only scheduled workers should require CI before reporting their PR done")
 			}
 			prompts["routine worker"] = routine
-			subagent, err := mgr.subagentSystemPrompt(context.Background(), project, chatTestProject, "mer-1", false)
+			subagent, err := mgr.subagentSystemPrompt(context.Background(), project, chatTestProject, "mer-1", subagentRole(false, false))
 			if err != nil {
 				t.Fatal(err)
 			}

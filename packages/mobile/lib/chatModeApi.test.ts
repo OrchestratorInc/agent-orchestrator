@@ -164,6 +164,14 @@ describe("mobile Chat API boundaries", () => {
 		expect(JSON.parse(String(init?.body))).toEqual({ path: "", name: "PR Reviewer", repos: [], config: { identity: { name: "PR Reviewer", color: "violet.listener", setUp: true, objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" } } });
 	});
 
+	it("creates a template's orchestrator with its objective on a daemon that predates templates", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "bad_request", code: "INVALID_JSON", message: "Invalid JSON body" }, 400))
+			.mockResolvedValueOnce(response({ project: { id: "p-9" } }, 201));
+		await expect(createOrchestratorProject(cfg, { name: "Ops", color: "blue", objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" })).resolves.toBe("p-9");
+		expect(JSON.parse(String(vi.mocked(fetch).mock.calls[1]?.[1]?.body)).config.identity).toEqual({ name: "Ops", color: "blue", setUp: true, objective: "Keep reviews moving." });
+	});
+
 	it("saves a template's objective on a daemon that predates templates, and says it took no template", async () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(response({ error: "bad_request", code: "INVALID_JSON", message: "unknown field objectiveTemplate" }, 400))

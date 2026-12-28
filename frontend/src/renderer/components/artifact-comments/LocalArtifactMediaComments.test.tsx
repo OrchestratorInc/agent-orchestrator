@@ -21,8 +21,8 @@ const render = ((ui: ReactElement, options?: Parameters<typeof baseRender>[1]) =
 const KEY = artifactCommentsKey("sess-1", "shot.png");
 const sendMessage = vi.fn<(message: string) => Promise<void>>();
 
-function View() {
-	const queue = useArtifactCommentQueue({ name: "shot.png", path: "shot.png", sendMessage, sessionId: "sess-1" });
+function View({ version }: { version?: string }) {
+	const queue = useArtifactCommentQueue({ artifact: { version }, name: "shot.png", path: "shot.png", sendMessage, sessionId: "sess-1" });
 	return <LocalArtifactMediaComments kind="image" queue={queue} src="https://files.test/shot.png" title="shot.png" />;
 }
 
@@ -39,10 +39,10 @@ function stubSizes() {
 	});
 }
 
-const click = () => {
+const click = (clientX = 100) => {
 	const overlay = screen.getByTestId("artifact-comments-media-overlay");
-	fireEvent.pointerDown(overlay, { button: 0, clientX: 100, clientY: 150 });
-	fireEvent.pointerUp(overlay, { button: 0, clientX: 100, clientY: 150 });
+	fireEvent.pointerDown(overlay, { button: 0, clientX, clientY: 150 });
+	fireEvent.pointerUp(overlay, { button: 0, clientX, clientY: 150 });
 };
 
 beforeEach(() => {
@@ -79,13 +79,65 @@ describe("LocalArtifactMediaComments", () => {
 		expect(useArtifactCommentsStore.getState().pickingFor).toBeNull();
 	});
 
-	it("adds a note on a point of the image with no comment, as a chat annotation can be the part alone", async () => {
+	it("keeps a written comment where it is when another spot is clicked", async () => {
 		render(<TooltipProvider><View /></TooltipProvider>);
 		fireEvent.load(screen.getByRole("img"));
 		act(() => useArtifactCommentsStore.getState().setPicking(KEY));
 		click();
-		await userEvent.click(await screen.findByRole("button", { name: "Add comment to the file" }));
-		expect(useArtifactCommentsStore.getState().pending[KEY]?.threads?.map((thread) => thread.comments.map((comment) => comment.body))).toEqual([[""]]);
+		await userEvent.type(await screen.findByRole("textbox"), "Crop this");
+		click(300);
+		expect(screen.getByRole("textbox")).toHaveValue("Crop this");
+		await userEvent.type(screen.getByRole("textbox"), "{Enter}");
+		const [thread] = useArtifactCommentsStore.getState().pending[KEY]!.threads!;
+		expect(thread).toMatchObject({ comments: [{ body: "Crop this" }], place: { anchor: { region: { x: 0.25 } } } });
+	});
+
+	it("brings a half-typed comment back with the image, and after Escape at the next pick, until it is added", async () => {
+		const open = () => {
+			const view = render(<TooltipProvider><View /></TooltipProvider>);
+			fireEvent.load(screen.getByRole("img"));
+			return view;
+		};
+		const first = open();
+		act(() => useArtifactCommentsStore.getState().setPicking(KEY));
+		click();
+		await userEvent.type(await screen.findByRole("textbox"), "Crop this");
+		first.unmount();
+
+		const second = open();
+		expect(screen.getByRole("textbox")).toHaveValue("Crop this");
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+		expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+		click(300);
+		expect(screen.getByRole("textbox")).toHaveValue("Crop this");
+		await userEvent.type(screen.getByRole("textbox"), "{Enter}");
+		expect(useArtifactCommentsStore.getState().pending[KEY]?.threads?.map((thread) => thread.comments[0]!.body)).toEqual(["Crop this"]);
+		second.unmount();
+
+		open();
+		expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+	});
+
+	it("marks a comment brought back after the image changed with the version it was written on", async () => {
+		const first = render(<TooltipProvider><View version="v1" /></TooltipProvider>);
+		fireEvent.load(screen.getByRole("img"));
+		act(() => useArtifactCommentsStore.getState().setPicking(KEY));
+		click();
+		await userEvent.type(await screen.findByRole("textbox"), "Crop this");
+		first.unmount();
+		render(<TooltipProvider><View version="v2" /></TooltipProvider>);
+		await userEvent.type(screen.getByRole("textbox"), "{Enter}");
+		expect(useArtifactCommentsStore.getState().pending[KEY]?.threads?.map((thread) => thread.stamp)).toEqual(["v1"]);
+	});
+
+	it("adds no note on a point of the image without a comment", async () => {
+		render(<TooltipProvider><View /></TooltipProvider>);
+		fireEvent.load(screen.getByRole("img"));
+		act(() => useArtifactCommentsStore.getState().setPicking(KEY));
+		click();
+		await userEvent.type(await screen.findByRole("textbox"), "{Enter}");
+		expect(screen.getByRole("button", { name: "Add comment to the file" })).toBeDisabled();
+		expect(useArtifactCommentsStore.getState().pending[KEY]).toBeUndefined();
 	});
 
 	it("opens a pinned thread from its pin state, and closes its pin with the thread once its one comment is deleted", async () => {
@@ -169,7 +221,93 @@ describe("LocalArtifactMediaComments", () => {
 		await userEvent.click(marker);
 		expect(within(await screen.findByTestId("local-thread-card")).getByText("Later moment")).toBeInTheDocument();
 	});
+
+	it("leaves playback alone when pressing a single-note badge again to close it", async () => {
+		const { state, pause } = stubVideoPlayback(100);
+		const key = artifactCommentsKey("sess-1", "clip.mp4");
+		useArtifactCommentsStore.getState().addThread(key, { sessionId: "sess-1", path: "clip.mp4", name: "clip.mp4" }, { place: { kind: "media", anchor: videoCommentAnchor(12.5) }, body: "Check frame" });
+		render(<TooltipProvider><VideoView /></TooltipProvider>);
+		const video = document.querySelector("video")!;
+		act(() => { video.dispatchEvent(new Event("loadedmetadata")); });
+
+		const badge = await screen.findByTestId("artifact-comments-timeline-point");
+		await userEvent.click(badge);
+		expect(within(await screen.findByTestId("local-thread-card")).getByText("Check frame")).toBeInTheDocument();
+		expect(pause).toHaveBeenCalled();
+		expect(video.currentTime).toBe(12.5);
+
+		pause.mockClear();
+		state.paused = false;
+		video.currentTime = 48;
+		fireEvent.timeUpdate(video);
+
+		await userEvent.click(badge);
+		await waitFor(() => expect(screen.queryByTestId("local-thread-card")).not.toBeInTheDocument());
+		expect(pause).not.toHaveBeenCalled();
+		expect(state.paused).toBe(false);
+		expect(video.currentTime).toBe(48);
+	});
+
+	it("seeks to each note's own timestamp when stepping through a shared badge, and leaves playback alone when closing", async () => {
+		const { state, pause } = stubVideoPlayback(600);
+		const key = artifactCommentsKey("sess-1", "clip.mp4");
+		const owner = { sessionId: "sess-1", path: "clip.mp4", name: "clip.mp4" };
+		useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "media", anchor: videoCommentAnchor(120) }, body: "First" });
+		useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "media", anchor: videoCommentAnchor(125) }, body: "Second" });
+		useArtifactCommentsStore.getState().addThread(key, owner, { place: { kind: "media", anchor: videoCommentAnchor(125) }, body: "Third" });
+		render(<TooltipProvider><VideoView /></TooltipProvider>);
+		const video = document.querySelector("video")!;
+		act(() => { video.dispatchEvent(new Event("loadedmetadata")); });
+
+		const badge = await screen.findByTestId("artifact-comments-timeline-point");
+		await userEvent.click(badge);
+		expect(within(await screen.findByTestId("local-thread-card")).getByText("First")).toBeInTheDocument();
+		expect(video.currentTime).toBe(120);
+
+		await userEvent.click(badge);
+		expect(within(await screen.findByTestId("local-thread-card")).getByText("Second")).toBeInTheDocument();
+		expect(video.currentTime).toBe(125);
+
+		pause.mockClear();
+		state.paused = false;
+		video.currentTime = 200;
+		fireEvent.timeUpdate(video);
+
+		await userEvent.click(badge);
+		expect(within(await screen.findByTestId("local-thread-card")).getByText("Third")).toBeInTheDocument();
+		expect(pause).toHaveBeenCalled();
+		expect(video.currentTime).toBe(125);
+
+		pause.mockClear();
+		state.paused = false;
+		video.currentTime = 250;
+		fireEvent.timeUpdate(video);
+
+		await userEvent.click(badge);
+		await waitFor(() => expect(screen.queryByTestId("local-thread-card")).not.toBeInTheDocument());
+		expect(pause).not.toHaveBeenCalled();
+		expect(state.paused).toBe(false);
+		expect(video.currentTime).toBe(250);
+	});
 });
+
+function stubVideoPlayback(duration: number) {
+	const state = { currentTime: 0, paused: true };
+	vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(4);
+	vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(duration);
+	vi.spyOn(HTMLMediaElement.prototype, "currentTime", "get").mockImplementation(() => state.currentTime);
+	vi.spyOn(HTMLMediaElement.prototype, "currentTime", "set").mockImplementation((value) => {
+		state.currentTime = value;
+	});
+	vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => state.paused);
+	const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {
+		state.paused = true;
+	});
+	vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => {
+		state.paused = false;
+	});
+	return { state, pause };
+}
 
 function VideoView() {
 	const queue = useArtifactCommentQueue({ name: "clip.mp4", path: "clip.mp4", sessionId: "sess-1" });

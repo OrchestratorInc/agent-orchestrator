@@ -81,4 +81,22 @@ describe("useArtifactScrollRestore", () => {
 		expect(memory.current()).toBeUndefined();
 		expect(memory.pendingPosition()).toBeUndefined();
 	});
+
+	it("re-arms only a non-zero remembered position on restoreCurrent without replacing a pending target", () => {
+		const memory = new ArtifactScrollMemory();
+		memory.restoreCurrent();
+		expect(memory.pendingPosition()).toBeUndefined();
+
+		memory.record({ x: 0, y: 0 });
+		memory.restoreCurrent();
+		expect(memory.pendingPosition()).toBeUndefined();
+
+		memory.record({ x: 12, y: 480 });
+		memory.restoreCurrent();
+		expect(memory.pendingPosition()).toEqual({ x: 12, y: 480 });
+
+		memory.record({ x: 0, y: 0 });
+		memory.restoreCurrent();
+		expect(memory.pendingPosition()).toEqual({ x: 12, y: 480 });
+	});
 });

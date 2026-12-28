@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
@@ -557,5 +560,72 @@ func TestRetiredHashesAreCapped(t *testing.T) {
 	}
 	if state.retiredPasswordMatches("pass0000") {
 		t.Fatal("the oldest retired password is still recognized")
+	}
+}
+
+func TestViewOnlyLetsDevicesReadButNotChange(t *testing.T) {
+	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, _ := access.NewGrant(access.LevelManage, nil, time.Time{})
+	_, agentSecret, err := registry.Create("bot", grant, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &authState{agents: registry}
+	state.setHash(mobilebridge.HashPassword("password"))
+	state.setAccountHash(mobilebridge.HashPassword("account-token"))
+	var viewOnly bool
+	h := authMiddleware(state, newLockout(time.Now), nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		viewOnly = requestscope.CredentialFrom(r.Context()).ViewOnly
+		w.WriteHeader(http.StatusOK)
+	}))
+	call := func(method, path, token, upgrade string) *httptest.ResponseRecorder {
+		r := reqTo(method, path, "Bearer "+token)
+		if upgrade != "" {
+			r.Header.Set("Connection", "Upgrade")
+			r.Header.Set("Upgrade", upgrade)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	cases := []struct {
+		name, method, path, token string
+		upgrade                   string
+		want                      int
+	}{
+		{"read", http.MethodGet, "/api/v1/sessions", "account-token", "", http.StatusOK},
+		{"head", http.MethodHead, "/api/v1/sessions", "account-token", "", http.StatusOK},
+		{"start", http.MethodPost, "/api/v1/sessions", "account-token", "", http.StatusForbidden},
+		{"cloud start", http.MethodPost, "/api/v1/cloud-spawns", "account-token", "", http.StatusForbidden},
+		{"delete", http.MethodDelete, "/api/v1/projects/p", "account-token", "", http.StatusForbidden},
+		{"password", http.MethodPatch, "/api/v1/settings", "password", "", http.StatusForbidden},
+		{"terminal", http.MethodGet, "/mux", "account-token", "websocket", http.StatusOK},
+		{"request tunnel", http.MethodGet, "/api/v1/tunnel", "account-token", "websocket", http.StatusOK},
+		{"port tunnel", http.MethodGet, "/api/v1/loopback-tunnel?port=3000", "account-token", "websocket", http.StatusForbidden},
+		{"lend", http.MethodGet, "/api/v1/lend", "account-token", "websocket", http.StatusForbidden},
+		{"lend with a padded upgrade", http.MethodGet, "/api/v1/lend", "account-token", "websocket, x", http.StatusForbidden},
+		{"browser", http.MethodGet, "/api/v1/sessions/s/browser/live", "account-token", "websocket", http.StatusForbidden},
+		{"agent token keeps its grant", http.MethodPost, "/api/v1/sessions", agentSecret, "", http.StatusOK},
+	}
+	state.viewOnly.Store(true)
+	for _, tc := range cases {
+		viewOnly = false
+		w := call(tc.method, tc.path, tc.token, tc.upgrade)
+		if w.Code != tc.want {
+			t.Errorf("%s: got %d, want %d: %s", tc.name, w.Code, tc.want, w.Body)
+		}
+		if tc.want == http.StatusForbidden && !strings.Contains(w.Body.String(), "VIEW_ONLY") {
+			t.Errorf("%s: refusal is not VIEW_ONLY: %s", tc.name, w.Body)
+		}
+		if tc.want == http.StatusOK && tc.token != agentSecret && !viewOnly {
+			t.Errorf("%s: credential not marked view only", tc.name)
+		}
+	}
+	state.viewOnly.Store(false)
+	if w := call(http.MethodPost, "/api/v1/sessions", "account-token", ""); w.Code != http.StatusOK || viewOnly {
+		t.Fatalf("full access refused a change: %d viewOnly=%v", w.Code, viewOnly)
 	}
 }

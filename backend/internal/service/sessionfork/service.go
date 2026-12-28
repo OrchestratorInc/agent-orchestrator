@@ -18,7 +18,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -42,7 +41,7 @@ const (
 	// CodeTurnHasRepository: a plain folder's older turn whose files include a
 	// git repository, which its snapshot never recorded.
 	CodeTurnHasRepository = "FORK_TURN_HAS_REPOSITORY"
-	CodeWalled            = "FORK_WALLED"
+	CodeSandboxRemoved    = "FORK_SANDBOX_REMOVED"
 )
 
 var refusalMessages = map[string]string{
@@ -58,8 +57,8 @@ var refusalMessages = map[string]string{
 	CodeTurnFilesMissing:   "The files from this turn weren't saved, so it can't be forked.",
 	CodeOlderTurn:          "This agent can fork only from its latest turn.",
 	CodeWorkspaceUnmanaged: "This session's folder can't be copied.",
+	CodeSandboxRemoved:     "This session ran in a sandbox that Orchestrator no longer has, so it can't be forked.",
 	CodeTurnHasRepository:  "This turn's files include a git repository, so it can be forked only from its latest turn.",
-	CodeWalled:             "A session a Cloud agent started walled off can't be forked.",
 }
 
 // ErrDisabled means session forks are turned off for this service.
@@ -533,8 +532,8 @@ func (s *Service) plan(ctx context.Context, sourceID domain.SessionID, turnID st
 	if rec.IsTerminated {
 		return forkPlan{}, refuse(CodeSourceTerminated)
 	}
-	if box.Root(rec.Metadata.WorkspacePath) != "" {
-		return forkPlan{}, refuse(CodeWalled)
+	if ports.InRemovedCloudSandbox(rec.Metadata.WorkspacePath) {
+		return forkPlan{}, refuse(CodeSandboxRemoved)
 	}
 	// A standalone agent, or a legacy Scratch project's session, works in a
 	// plain folder with no git repository.

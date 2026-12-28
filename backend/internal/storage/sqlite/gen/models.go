@@ -274,6 +274,11 @@ type BotMention struct {
 	CreatedAt       time.Time
 }
 
+type CancelledMove struct {
+	MoveID      string
+	CancelledAt time.Time
+}
+
 type ChangeLog struct {
 	Seq       int64
 	ProjectID *domain.ProjectID
@@ -292,6 +297,17 @@ type ChatAttachmentLease struct {
 	ReclaimingAtMs sql.NullInt64
 	ReclaimedAtMs  sql.NullInt64
 	Accepting      int64
+}
+
+type CloudSessionAccess struct {
+	CloudSessionID  string
+	OrgID           string
+	Name            string
+	ProjectName     string
+	Request         string
+	OutsideFeedback string
+	State           string
+	AskedAt         time.Time
 }
 
 type CodexAccountSwitch struct {
@@ -571,6 +587,11 @@ type ModelUsageEvent struct {
 	BillingProviderSource sql.NullString
 	ServiceTier           sql.NullString
 	ProviderMessageID     sql.NullString
+}
+
+type MoveCloneFolder struct {
+	Path      string
+	CreatedAt time.Time
 }
 
 type Notification struct {
@@ -885,6 +906,11 @@ type ReviewRun struct {
 	CancelRequestedAt       sql.NullTime
 	EndedAt                 sql.NullTime
 	RequesterSessionID      domain.SessionID
+}
+
+type ScmViewerLogin struct {
+	Scope string
+	Login string
 }
 
 type Session struct {

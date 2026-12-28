@@ -17,7 +17,7 @@ import { Button } from "../ui/button";
 import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
-import { ProfileSettingsSection } from "./ProfileSettingsSection";
+import { DataRetentionSection } from "./DataRetentionSection";
 import { CloudSkillsPage } from "./CloudSkillsPage";
 import { CloudSkillsPageContext } from "./CloudSkillsSettings";
 import { DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
@@ -585,7 +585,7 @@ export function GeneralSettingsSection({
 
 			<DefaultCloudSandboxSection />
 
-			<ProfileSettingsSection />
+			<DataRetentionSection />
 
 			<SettingsSection title={t("settings.privacy")} grouped>
 				<TelemetryEventsRow />
@@ -607,7 +607,6 @@ export function GeneralSettingsSection({
 				{developerMode && <SplitPanesRow />}
 				{developerMode && <CanvasRow />}
 				{developerMode && <NotificationsRevampRow />}
-				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
 				{developerMode && <OrchestratorModeRow />}
@@ -804,18 +803,6 @@ function NotificationsRevampRow() {
 	return (
 		<SettingsRow label={t("settings.notificationsRevamp")} description={t("settings.notificationsRevampHint")}>
 			<Switch aria-label={t("settings.notificationsRevamp")} checked={notificationsRevamp} onCheckedChange={setNotificationsRevamp} />
-		</SettingsRow>
-	);
-}
-
-/** Developer Mode-only switch for the local Project Settings → Instructions page (worker and orchestrator rules). Off by default. */
-function ProjectInstructionsRow() {
-	const { t } = useTranslation();
-	const projectInstructions = useUiStore((state) => state.projectInstructions);
-	const setProjectInstructions = useUiStore((state) => state.setProjectInstructions);
-	return (
-		<SettingsRow label={t("settings.projectInstructions")} description={t("settings.projectInstructionsHint")}>
-			<Switch aria-label={t("settings.projectInstructions")} checked={projectInstructions} onCheckedChange={setProjectInstructions} />
 		</SettingsRow>
 	);
 }
