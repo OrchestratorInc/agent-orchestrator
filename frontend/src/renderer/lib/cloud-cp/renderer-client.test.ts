@@ -5,7 +5,7 @@ import { cloudMeQueryKey } from "../cloud-offering";
 import { freeCloudRefused, resetFreeCloudForTest } from "../cloud-free";
 import { takeUpgradeSource } from "../cloud-telemetry";
 import { queryClient } from "../query-client";
-import { cloudCpFetch, handlePlanRefusal, openUpgradeAfterPlanRefusal } from "./renderer-client";
+import { cloudCpFetch, createRendererCloudCpClient, handlePlanRefusal, openUpgradeAfterPlanRefusal } from "./renderer-client";
 
 function seedBillingMode(billingMode: "self_serve" | "contract" | "off") {
 	queryClient.setQueryData([...cloudMeQueryKey, "https://cp.test", "user-1"], {
@@ -94,6 +94,26 @@ describe("handlePlanRefusal", () => {
 });
 
 describe("cloudCpFetch", () => {
+	it("pins account reads to the user who started them when the bridge changes users", async () => {
+		const w = window as unknown as { ao?: { cloudCp?: { request: unknown } } };
+		const before = w.ao;
+		const request = vi.fn(async ({ account }: { account?: string }) => account === "first"
+			? { status: 409, headers: {}, body: JSON.stringify({ code: "account_changed" }) }
+			: { status: 200, headers: {}, body: JSON.stringify({ agentAccounts: [{ id: "second" }] }) });
+		w.ao = { ...before, cloudCp: { request } };
+		try {
+			const first = createRendererCloudCpClient("https://cp.test", "first");
+			const second = createRendererCloudCpClient("https://cp.test", "second");
+			await expect(second.listAgentAccounts()).resolves.toEqual({ agentAccounts: [{ id: "second" }] });
+			for (const read of [first.listAgentAccounts(), first.listUserProviderConnections(), first.getSessionAgentAccount("o", "s")]) {
+				await expect(read).rejects.toMatchObject({ status: 409 });
+			}
+			expect(request.mock.calls.map(([input]) => input.account)).toEqual(["second", "first", "first", "first"]);
+		} finally {
+			w.ao = before;
+		}
+	});
+
 	// The main process cannot be told to stop, but the caller stops waiting
 	// when its signal fires, as with fetch.
 	it("gives up when the caller's signal fires", async () => {

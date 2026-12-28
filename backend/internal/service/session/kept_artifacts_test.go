@@ -155,6 +155,10 @@ func TestDeleteKeepingArtifactsKeepsTheFilesUntilEachIsDeleted(t *testing.T) {
 		t.Fatalf("ArtifactSession = %+v, %v, %v", stand, kept, err)
 	}
 
+	if rec, kept, err := f.svc.ArtifactRecord(ctx, id); err != nil || !kept || rec.Metadata.ArtifactDir != dir || !rec.IsTerminated {
+		t.Fatalf("ArtifactRecord = %+v, %v, %v", rec, kept, err)
+	}
+
 	for _, rel := range []string{"report.html", "img/chart.png"} {
 		if err := os.Remove(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
 			t.Fatal(err)
@@ -168,6 +172,9 @@ func TestDeleteKeepingArtifactsKeepsTheFilesUntilEachIsDeleted(t *testing.T) {
 	}
 	if sets, err := f.svc.ListKeptArtifacts(ctx); err != nil || len(sets) != 0 {
 		t.Fatalf("kept sets after the last delete = %+v, %v", sets, err)
+	}
+	if _, _, err := f.svc.ArtifactRecord(ctx, id); !isNotFound(err) {
+		t.Fatalf("ArtifactRecord after the last delete err = %v, want not found", err)
 	}
 	if _, _, err := f.svc.ArtifactSession(ctx, id); !isNotFound(err) {
 		t.Fatalf("ArtifactSession after the last delete err = %v, want not found", err)
@@ -208,7 +215,8 @@ func TestDeleteExpiredKeepsArtifactsOfTheSessionsItDeletes(t *testing.T) {
 	f := newKeptFixture(t)
 	withFiles := f.archivedSession(t, "Report", "report.md")
 	without := f.archivedSession(t, "Nothing")
-	f.svc.clock = func() time.Time { return f.now.AddDate(0, 0, 60) }
+	// The store stamps archived_at with the wall clock, so expiry is measured from it, not from the fixture's date.
+	f.svc.clock = func() time.Time { return time.Now().AddDate(0, 0, 60) }
 
 	if err := f.svc.DeleteExpired(ctx, 30); err != nil {
 		t.Fatalf("DeleteExpired: %v", err)

@@ -129,7 +129,7 @@ func newCloudAdviseCommand(ctx *commandContext) *cobra.Command {
 			return ctx.cloudAdvise(cmd.Context(), cmd.OutOrStdout(), workers, asJSON)
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	cmd.Flags().IntVar(&workers, "workers", 0, "workers you are about to start (0 for one long task)")
 	return cmd
 }
@@ -160,7 +160,7 @@ func newCloudSuggestCommand(ctx *commandContext) *cobra.Command {
 			return ctx.cloudSuggest(cmd.Context(), cmd.OutOrStdout(), req, asJSON)
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	cmd.Flags().IntVar(&workers, "workers", 0, "workers the plan starts")
 	cmd.Flags().StringVar(&reason, "reason", "", "why cloud would help, in a short sentence (shown to the user)")
 	return cmd

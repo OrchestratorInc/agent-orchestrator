@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
@@ -62,12 +64,12 @@ type SingleTrackerResolver struct {
 // when the resolver was constructed without a provider pin.
 func (s SingleTrackerResolver) Resolve(provider domain.TrackerProvider) (ports.Tracker, error) {
 	if s.Adapter == nil {
-		return nil, fmt.Errorf("tracker intake: no adapter for provider %q", provider)
+		return nil, errors.Errorf("tracker intake: no adapter for provider %q", provider)
 	}
 	if s.Provider == "" || provider == "" || provider == s.Provider {
 		return s.Adapter, nil
 	}
-	return nil, fmt.Errorf("tracker intake: no adapter for provider %q", provider)
+	return nil, errors.Errorf("tracker intake: no adapter for provider %q", provider)
 }
 
 // Config holds optional observer knobs. Zero values use production defaults.
@@ -144,6 +146,18 @@ func (o *Observer) Poll(ctx context.Context) error {
 		return err
 	}
 	seen := seenIssueIDs(sessions)
+	if lister, ok := o.store.(movedSessionLister); ok {
+		moved, err := lister.ListMovedSessionIDs(ctx)
+		if err != nil {
+			return err
+		}
+		// A session that moved to another machine still holds its issue there.
+		for _, sess := range sessions {
+			if sess.IssueID != "" && moved[sess.ID] {
+				seen[sess.IssueID] = true
+			}
+		}
+	}
 	for _, project := range enabledProjects {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -251,6 +265,10 @@ func containsFold(values []string, needle string) bool {
 		}
 	}
 	return false
+}
+
+type movedSessionLister interface {
+	ListMovedSessionIDs(ctx context.Context) (map[domain.SessionID]bool, error)
 }
 
 func seenIssueIDs(sessions []domain.SessionRecord) map[domain.IssueID]bool {

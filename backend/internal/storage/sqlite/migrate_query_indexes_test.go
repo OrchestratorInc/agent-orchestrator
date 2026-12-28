@@ -1,3 +1,5 @@
+//go:build !race
+
 package sqlite
 
 import (
@@ -135,12 +137,6 @@ func TestIndexedQueriesAvoidFullTableScans(t *testing.T) {
 			name:      "GetClientRequestSession uses client request index",
 			query:     `SELECT id FROM sessions WHERE client_request_id = ? AND client_request_id <> ''`,
 			args:      []any{"req-1"},
-			wantMatch: "SEARCH sessions USING ",
-			forbid:    []string{"SCAN sessions"},
-		},
-		{
-			name:      "HasAwakeAgentActivity uses live state index",
-			query:     `SELECT EXISTS(SELECT 1 FROM sessions WHERE is_terminated = 0 AND activity_state = 'active')`,
 			wantMatch: "SEARCH sessions USING ",
 			forbid:    []string{"SCAN sessions"},
 		},

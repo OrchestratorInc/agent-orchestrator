@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -309,4 +310,9 @@ func TestHooksPreserveSettingsAndReconcile(t *testing.T) {
 	if ok, err := p.AreHooksInstalled(context.Background(), ws); err != nil || ok {
 		t.Fatalf("uninstall = %v, %v", ok, err)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).RelocateImportedSession(context.Background(), ports.ImportedSessionRelocation{LaunchCWD: t.TempDir(), ConfigDir: t.TempDir(), TranscriptPath: filepath.Join(t.TempDir(), "outside.json")})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/gemini")
 }

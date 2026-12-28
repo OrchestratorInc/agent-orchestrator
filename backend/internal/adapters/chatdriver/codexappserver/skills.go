@@ -2,8 +2,8 @@ package codexappserver
 
 import (
 	"context"
-	"fmt"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -40,18 +40,17 @@ type skillsListResponse struct {
 
 // ListSkills asks the provider which named skills this agent can be pointed at.
 //
-// `cwds` is deliberately omitted. app-server defaults its scan to the session
-// working directory, and the driver already launches app-server with the session
-// worktree as its cwd — so the default is already the right tree, and naming it
-// again would be a second place that has to stay in sync with the spawn.
-//
 // Disabled skills are dropped. `enabled: false` is a skill the user switched off
 // in their Codex config; offering it would put a command in the menu that the
 // provider will not run.
 func (c *conversation) ListSkills(ctx context.Context) ([]ports.ChatSkill, error) {
 	var resp skillsListResponse
-	if err := c.conn.request(ctx, "skills/list", map[string]any{}, &resp); err != nil {
-		return nil, fmt.Errorf("skills/list: %w", err)
+	params := map[string]any{}
+	if c.workspace != "" {
+		params["cwds"] = []string{c.workspace}
+	}
+	if err := c.conn.request(ctx, "skills/list", params, &resp); err != nil {
+		return nil, errors.Errorf("skills/list: %w", err)
 	}
 
 	skills := make([]ports.ChatSkill, 0)

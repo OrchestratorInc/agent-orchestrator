@@ -1,12 +1,12 @@
 import { MAC_TITLEBAR_HEIGHT } from "../../shared/window-chrome";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { aoBridge } from "../lib/bridge";
-import { isMacPlatform } from "../lib/platform";
+import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 
 export function useWindowZoomFactor(): number {
 	const [zoomFactor, setZoomFactor] = useState(1);
 	useEffect(() => {
-		if (!isMacPlatform()) return;
+		if (!isMacPlatform() && !isWindowsPlatform()) return;
 		let live = true;
 		let version = 0;
 		const off = aoBridge.window.onZoomFactor((value) => {
@@ -14,30 +14,39 @@ export function useWindowZoomFactor(): number {
 			setZoomFactor(value);
 		});
 		// Native menu zoom roles do not emit zoom-changed. Chromium does resize
-		// the CSS viewport, so refresh the native placement and reserve here too.
+		// the CSS viewport, so refresh the native placement once resize settles
+		// instead of issuing an IPC round-trip on every pixel of a window drag.
+		let resizeTimer: number | undefined;
 		const refresh = () => {
 			const requestVersion = ++version;
 			void aoBridge.window.getZoomFactor().then((value) => {
 				if (live && version === requestVersion) setZoomFactor(value);
 			});
 		};
+		const onResize = () => {
+			window.clearTimeout(resizeTimer);
+			resizeTimer = window.setTimeout(refresh, 150);
+		};
 		refresh();
-		window.addEventListener("resize", refresh);
+		window.addEventListener("resize", onResize);
 		return () => {
 			live = false;
+			window.clearTimeout(resizeTimer);
 			off();
-			window.removeEventListener("resize", refresh);
+			window.removeEventListener("resize", onResize);
 		};
 	}, []);
 	// Set tokens on their declaration scope: inherited custom properties have
 	// already resolved var() references, so a shell-only override cannot update
 	// the dependent native-control/content clearances (including body portals).
 	useLayoutEffect(() => {
-		if (!isMacPlatform()) return;
+		if (!isMacPlatform() && !isWindowsPlatform()) return;
 		const style = document.documentElement.style;
-		const values = {
-			"--size-topbar-primary": `${MAC_TITLEBAR_HEIGHT}px`,
-			"--size-topbar-secondary": `${MAC_TITLEBAR_HEIGHT}px`,
+		const values: Record<string, string> = {
+			...(isMacPlatform() && {
+				"--size-topbar-primary": `${MAC_TITLEBAR_HEIGHT}px`,
+				"--size-topbar-secondary": `${MAC_TITLEBAR_HEIGHT}px`,
+			}),
 			"--ao-window-zoom": String(zoomFactor),
 		};
 		const previous = Object.keys(values).map((name) => [name, style.getPropertyValue(name)]);

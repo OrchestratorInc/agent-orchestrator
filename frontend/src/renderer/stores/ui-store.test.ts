@@ -392,43 +392,7 @@ describe("global settings deep links", () => {
 	});
 });
 
-describe("cloud review cleanup", () => {
-	it("keeps pane state for the same target and resets only that repository when the target changes", () => {
-		useUiStore.setState({ inspectorSessions: {} });
-		const store = useUiStore.getState();
-		store.setCloudReviewSelection("sess-1", undefined, { scope: "staged" });
-		store.setCloudReviewUi("sess-1", undefined, { filter: "src", pane: { selectionKey: "staged", files: { "src/a.ts": { fingerprint: "fp", collapsed: true, loadedDeferred: false } } } });
-		store.setCloudReviewUi("sess-1", "sibling", { commitBrowserOpen: true });
-		const before = useUiStore.getState();
-		store.setCloudReviewSelection("sess-1", undefined, { scope: "staged" });
-		expect(useUiStore.getState()).toBe(before);
-		store.setCloudReviewSelection("sess-1", undefined, { scope: "combined" });
-		const ui = useUiStore.getState().inspectorSessions["sess-1"].cloudReviewUi;
-		expect(ui?.[""].pane).toBeUndefined();
-		expect(ui?.[""].filter).toBe("src");
-		expect(ui?.sibling).toBe(before.inspectorSessions["sess-1"].cloudReviewUi?.sibling);
-	});
-
-	it("clears cloud review state at the Files reset boundary without changing another session or inspector preferences", () => {
-		useUiStore.setState({ inspectorSessions: {} });
-		useUiStore.getState().setCloudReviewSelection("sess-1", "sibling", { scope: "committed", commitSha: "abc123" });
-		useUiStore.getState().setCloudReviewRepository("sess-1", "sibling");
-		useUiStore.getState().setCloudReviewUi("sess-1", "sibling", { filter: "src", commitBrowserOpen: true });
-		useUiStore.getState().setInspectorView("sess-1", "files");
-		useUiStore.getState().setCloudReviewSelection("sess-2", undefined, { scope: "staged" });
-		const other = useUiStore.getState().inspectorSessions["sess-2"];
-		useUiStore.getState().resetFilesSelection("sess-1");
-		const state = useUiStore.getState();
-		expect(state.inspectorSessions["sess-1"].cloudReviewSelection).toBeUndefined();
-		expect(state.inspectorSessions["sess-1"].cloudReviewRepository).toBeUndefined();
-		expect(state.inspectorSessions["sess-1"].cloudReviewUi).toBeUndefined();
-		expect(state.inspectorSessions["sess-1"].view).toBe("files");
-		expect(state.inspectorSessions["sess-2"]).toBe(other);
-		useUiStore.getState().resetFilesSelection("sess-1");
-		useUiStore.getState().resetFilesSelection("absent");
-		expect(useUiStore.getState()).toBe(state);
-	});
-
+describe("inspector tabs", () => {
 	it("clears Computer use's new-step dot when its tab opens, either way", () => {
 		useUiStore.setState({ inspectorSessions: {} });
 		const store = useUiStore.getState();
@@ -506,35 +470,63 @@ describe("chat send key preference", () => {
 	});
 });
 
-describe("Cloud review persistence", () => {
+describe("chat follow-up mode preference", () => {
 	beforeEach(() => {
-		useUiStore.setState({ inspectorSessions: {} });
+		window.localStorage.clear();
+		vi.resetModules();
+		useUiStore.setState({ chatFollowUpMode: "queue" });
 	});
 
-	it("normalizes the main repository and preserves sibling and session selections", () => {
-		const store = useUiStore.getState();
-		store.setCloudReviewSelection("sess-1", undefined, { scope: "staged" });
-		const before = useUiStore.getState();
-		store.setCloudReviewSelection("sess-1", "", { scope: "staged" });
-		expect(useUiStore.getState()).toBe(before);
-		store.setCloudReviewSelection("sess-1", "11x", { scope: "committed", commitSha: "abc123" });
-		store.setCloudReviewSelection("sess-2", undefined, { scope: "combined" });
-		expect(useUiStore.getState().inspectorSessions["sess-1"].cloudReviewSelection).toEqual({
-			"": { scope: "staged" }, "11x": { scope: "committed", commitSha: "abc123" },
+	it("defaults to queue, including for an invalid saved value", async () => {
+		expect((await bootStore()).getState().chatFollowUpMode).toBe("queue");
+		vi.resetModules();
+		window.localStorage.setItem("ao.chatFollowUpMode", "invalid");
+		expect((await bootStore()).getState().chatFollowUpMode).toBe("queue");
+	});
+
+	it.each(["queue", "steer"] as const)("persists %s across a renderer restart", async (mode) => {
+		useUiStore.getState().setChatFollowUpMode(mode);
+		expect(useUiStore.getState().chatFollowUpMode).toBe(mode);
+		expect(window.localStorage.getItem("ao.chatFollowUpMode")).toBe(mode);
+		expect((await bootStore()).getState().chatFollowUpMode).toBe(mode);
+	});
+});
+
+describe("bot chat style preference", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+		useUiStore.setState({ botChatStyles: {} });
+	});
+
+	it("opens every bot in Bubbles by default, ignoring unknown or unreadable saved values", async () => {
+		expect((await bootStore()).getState().botChatStyles).toEqual({});
+		vi.resetModules();
+		window.localStorage.setItem("ao.botChatStyles", JSON.stringify({ b1: "cards", b2: "full", b3: "bubbles" }));
+		expect((await bootStore()).getState().botChatStyles).toEqual({ b2: "full" });
+		vi.resetModules();
+		window.localStorage.setItem("ao.botChatStyles", "not json");
+		expect((await bootStore()).getState().botChatStyles).toEqual({});
+	});
+
+	it("keeps each bot's style apart and across a renderer restart", async () => {
+		useUiStore.getState().setBotChatStyle("b1", "full");
+		useUiStore.getState().setBotChatStyle("b2", "full");
+		useUiStore.getState().setBotChatStyle("b2", "bubbles");
+		expect(useUiStore.getState().botChatStyles).toEqual({ b1: "full" });
+		expect((await bootStore()).getState().botChatStyles).toEqual({ b1: "full" });
+	});
+
+	it("applies the style even when it cannot be saved", () => {
+		const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("full", "QuotaExceededError");
 		});
-		expect(useUiStore.getState().inspectorSessions["sess-2"].cloudReviewSelection).toEqual({ "": { scope: "combined" } });
-	});
-
-	it("remembers the active repository per session without redundant writes", () => {
-		const store = useUiStore.getState();
-		store.setCloudReviewRepository("sess-1", "11x");
-		const before = useUiStore.getState();
-		store.setCloudReviewRepository("sess-1", "11x");
-		store.setCloudReviewRepository("sess-2", "");
-		expect(useUiStore.getState()).toBe(before);
-		expect(useUiStore.getState().inspectorSessions["sess-2"]).toBeUndefined();
-		store.setCloudReviewRepository("sess-1", "");
-		expect(useUiStore.getState().inspectorSessions["sess-1"].cloudReviewRepository).toBe("");
+		try {
+			useUiStore.getState().setBotChatStyle("b1", "full");
+			expect(useUiStore.getState().botChatStyles).toEqual({ b1: "full" });
+		} finally {
+			setItem.mockRestore();
+		}
 	});
 });
 
@@ -611,23 +603,19 @@ describe("open orchestrator on project click", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 		vi.resetModules();
-		useUiStore.setState({ openOrchestratorOnProjectClick: false, projectClickOrchestratorNoticeSeen: false });
+		useUiStore.setState({ openOrchestratorOnProjectClick: false });
 	});
 
 	it("is on by default and persists changes across restarts", async () => {
 		let store = await bootStore();
 		expect(store.getState().openOrchestratorOnProjectClick).toBe(true);
-		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(false);
 
 		store.getState().setOpenOrchestratorOnProjectClick(false);
-		store.getState().markProjectClickOrchestratorNoticeSeen();
 		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
-		expect(window.localStorage.getItem("ao.projectClickOrchestratorNoticeSeen")).toBe("true");
 
 		vi.resetModules();
 		store = await bootStore();
 		expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
-		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
 	});
 
 	it("still updates in-memory state when localStorage.setItem throws", async () => {
@@ -637,12 +625,41 @@ describe("open orchestrator on project click", () => {
 		});
 		try {
 			expect(() => store.getState().setOpenOrchestratorOnProjectClick(false)).not.toThrow();
-			expect(() => store.getState().markProjectClickOrchestratorNoticeSeen()).not.toThrow();
+			expect(() => store.getState().markArchiveOnMergeNoticeSeen()).not.toThrow();
 			expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
-			expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+			expect(store.getState().archiveOnMergeNoticeSeen).toBe(true);
 		} finally {
 			setItemSpy.mockRestore();
 		}
+	});
+
+	it("persists archive-on-merge notice acknowledgement across restarts", async () => {
+		let store = await bootStore();
+		expect(store.getState().archiveOnMergeNoticeSeen).toBe(false);
+
+		store.getState().markArchiveOnMergeNoticeSeen();
+		expect(window.localStorage.getItem("ao.archiveOnMergeNoticeSeen")).toBe("true");
+
+		vi.resetModules();
+		store = await bootStore();
+		expect(store.getState().archiveOnMergeNoticeSeen).toBe(true);
+	});
+});
+
+describe("folder drop request", () => {
+	it("marks a taken drop as handled and leaves the next one pending", () => {
+		useUiStore.setState({ folderDropRequest: null, folderDropHandledNonce: 0 });
+		useUiStore.getState().requestCreateProjectFromPath("/dropped/first");
+		const first = useUiStore.getState().folderDropRequest;
+		expect(first).toEqual({ nonce: 1, path: "/dropped/first" });
+
+		useUiStore.getState().consumeFolderDropRequest(1);
+		expect(useUiStore.getState().folderDropHandledNonce).toBe(1);
+
+		useUiStore.getState().requestCreateProjectFromPath("/dropped/second");
+		expect(useUiStore.getState().folderDropRequest).toEqual({ nonce: 2, path: "/dropped/second" });
+		expect(useUiStore.getState().folderDropHandledNonce).toBe(1);
+		useUiStore.setState({ folderDropRequest: null, folderDropHandledNonce: 0 });
 	});
 });
 
@@ -812,30 +829,38 @@ describe("palette search requests", () => {
 	});
 });
 
-describe("Interface v2 default", () => {
+describe("Pointer cursor preference", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
+		delete document.documentElement.dataset.pointerCursor;
 		vi.resetModules();
 	});
 
-	it("is on by default for someone who never touched the switch, even outside Developer mode", async () => {
-		window.localStorage.setItem("ao.developerMode", "false");
-		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
+	it("defaults to off, persists toggles, and syncs the document attribute", async () => {
+		const { pointerCursorStorageKey, readStoredPointerCursor } = await import("../lib/pointer-cursor");
+		const store = await bootStore();
 
-		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(true);
-		expect(readStoredNewDesktopUi()).toBe(true);
+		expect(store.getState().pointerCursor).toBe(false);
+		expect(readStoredPointerCursor()).toBe(false);
+		expect(document.documentElement.dataset.pointerCursor).toBeUndefined();
+
+		store.getState().setPointerCursor(true);
+		expect(store.getState().pointerCursor).toBe(true);
+		expect(window.localStorage.getItem(pointerCursorStorageKey)).toBe("true");
+		expect(document.documentElement.dataset.pointerCursor).toBe("true");
+
+		store.getState().setPointerCursor(false);
+		expect(store.getState().pointerCursor).toBe(false);
+		expect(window.localStorage.getItem(pointerCursorStorageKey)).toBe("false");
+		expect(document.documentElement.dataset.pointerCursor).toBeUndefined();
 	});
 
-	it("stays off for someone who explicitly switched it off", async () => {
-		window.localStorage.setItem("ao.developerMode", "false");
-		window.localStorage.setItem("ao.newDesktopUi", "false");
-		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
+	it("restores an enabled preference on boot", async () => {
+		window.localStorage.setItem("ao.pointerCursor", "true");
+		const { readStoredPointerCursor } = await import("../lib/pointer-cursor");
 
-		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(false);
-		expect(readStoredNewDesktopUi()).toBe(false);
-
-		window.localStorage.setItem("ao.developerMode", "true");
-		expect(readStoredNewDesktopUi()).toBe(false);
+		expect(readStoredPointerCursor()).toBe(true);
+		expect((await bootStore()).getState().pointerCursor).toBe(true);
 	});
 });
 

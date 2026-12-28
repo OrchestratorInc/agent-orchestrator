@@ -47,7 +47,7 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 						) : null}
 					</div>
 				) : (
-					<p className="min-w-0 flex-[1_1_16rem] text-sm leading-snug text-foreground/90">{copy.reason}</p>
+					<p className="min-w-0 flex-[1_1_16rem] text-sm leading-snug text-foreground">{copy.reason}</p>
 				)}
 				<div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
 					{plan && signingIn ? (
@@ -60,8 +60,8 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 					<Button type="button" variant="secondary" size="sm" onClick={dismiss} data-testid="cloud-suggestion-dismiss">
 						{copy.dismiss}
 					</Button>
-					<Button type="button" variant="primary" size="sm" onClick={accept} disabled={signingIn} data-testid="cloud-suggestion-accept">
-						{signingIn && !plan ? t("cloudSuggest.signingInShort") : copy.accept}
+					<Button type="button" variant="primary" size="sm" onClick={accept} loading={signingIn} loadingLabel={plan ? undefined : t("cloudSuggest.signingInShort")} data-testid="cloud-suggestion-accept">
+						{copy.accept}
 					</Button>
 				</div>
 			</section>

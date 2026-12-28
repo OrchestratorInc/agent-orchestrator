@@ -8,6 +8,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import { create } from "zustand";
 import type { BrowserSiteBlock } from "../../shared/browser-site-block";
 import { Button } from "./ui/button";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -34,7 +35,7 @@ export function useUserBrowser(): UserBrowserInfo | null {
 
 export function resetUserBrowserForTest(): void {
 	userBrowserLookup = undefined;
-	dismissedHosts.clear();
+	useDismissedHosts.setState({ hosts: new Set() });
 }
 
 /** "Continue in Chrome", or the default browser's name, or a generic label. */
@@ -78,7 +79,11 @@ export function useOpenInUserBrowser(viewId: string): { state: OpenState; open: 
 }
 
 // Hosts the person waved off this run: the bar never nags twice for one site.
-const dismissedHosts = new Set<string>();
+const useDismissedHosts = create<{ hosts: ReadonlySet<string> }>(() => ({ hosts: new Set() }));
+
+function dismissHost(host: string): void {
+	useDismissedHosts.setState(({ hosts }) => ({ hosts: new Set(hosts).add(host) }));
+}
 
 const OPENED_VISIBLE_MS = 2_500;
 
@@ -89,8 +94,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 	const { state, open, reset } = useOpenInUserBrowser(viewId);
 	const host = siteBlock?.host;
 	// Read during render, so a dismissed site never flashes back for a frame.
-	const [, rerender] = useState(0);
-	const dismissed = host ? dismissedHosts.has(host) : false;
+	const dismissed = useDismissedHosts(({ hosts }) => Boolean(host && hosts.has(host)));
 	const doneTimer = useRef<number | null>(null);
 
 	// A different site, view (or none) starts fresh, and a pending fold-away
@@ -108,8 +112,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 	}, []);
 
 	const dismiss = useCallback(() => {
-		if (host) dismissedHosts.add(host);
-		rerender((count) => count + 1);
+		if (host) dismissHost(host);
 	}, [host]);
 
 	const continueElsewhere = useCallback(async () => {
@@ -119,8 +122,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 		// Leave the confirmation up long enough to read, then fold away.
 		doneTimer.current = window.setTimeout(() => {
 			doneTimer.current = null;
-			if (openedHost) dismissedHosts.add(openedHost);
-			rerender((count) => count + 1);
+			if (openedHost) dismissHost(openedHost);
 		}, OPENED_VISIBLE_MS);
 	}, [host, open]);
 
@@ -146,7 +148,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 					role="status"
 					transition={prefersReducedMotion ? { duration: 0 } : { duration: MOTION_S.moderate, ease: EASE_OUT }}
 				>
-					<ShieldAlert aria-hidden="true" className="size-icon-base shrink-0 text-status-needs-you" />
+					<ShieldAlert aria-hidden="true" className="size-icon-md shrink-0 text-status-needs-you" />
 					<span className="min-w-0 flex-1 truncate" title={message}>
 						{state.status === "opened"
 							? state.name
@@ -177,7 +179,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 						type="button"
 						variant="quiet"
 					>
-						<X aria-hidden="true" className="size-icon-base" />
+						<X aria-hidden="true" className="size-icon-md" />
 					</Button>
 				</motion.div>
 			) : null}

@@ -1,6 +1,8 @@
 package gitlab
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,10 +23,10 @@ var _ ports.SCMCommenter = (*Provider)(nil)
 // so ready and draft are unsupported.
 func (p *Provider) ChangePullRequestState(ctx context.Context, request ports.SCMPRStateRequest) error {
 	if p == nil || p.client == nil {
-		return fmt.Errorf("gitlab scm: state provider is not configured")
+		return errors.Errorf("gitlab scm: state provider is not configured")
 	}
 	if request.PR.Number <= 0 || strings.TrimSpace(request.PR.Repo.Owner) == "" || strings.TrimSpace(request.PR.Repo.Name) == "" {
-		return fmt.Errorf("gitlab scm: invalid merge request reference")
+		return errors.Errorf("gitlab scm: invalid merge request reference")
 	}
 	var event, want string
 	switch request.Action {
@@ -33,7 +35,7 @@ func (p *Provider) ChangePullRequestState(ctx context.Context, request ports.SCM
 	case ports.SCMPRReopen:
 		event, want = "reopen", "opened"
 	default:
-		return fmt.Errorf("%w: gitlab merge request state action %q", ports.ErrSCMUnsupported, request.Action)
+		return errors.Errorf("%w: gitlab merge request state action %q", ports.ErrSCMUnsupported, request.Action)
 	}
 	client, err := p.clientForRepoErr(request.PR.Repo)
 	if err != nil {
@@ -50,10 +52,10 @@ func (p *Provider) ChangePullRequestState(ctx context.Context, request ports.SCM
 		State string `json:"state"`
 	}
 	if err := json.Unmarshal(resp.Body, &mr); err != nil {
-		return fmt.Errorf("gitlab scm: decode merge request state response: %w", err)
+		return errors.Errorf("gitlab scm: decode merge request state response: %w", err)
 	}
 	if mr.State != want {
-		return fmt.Errorf("%w: merge request state is %q, want %q", ports.ErrSCMRejected, mr.State, want)
+		return errors.Errorf("%w: merge request state is %q, want %q", ports.ErrSCMRejected, mr.State, want)
 	}
 	return nil
 }
@@ -62,13 +64,13 @@ func (p *Provider) ChangePullRequestState(ctx context.Context, request ports.SCM
 // discussion named by request.ThreadID.
 func (p *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequest) (ports.SCMCommentResult, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMCommentResult{}, fmt.Errorf("gitlab scm: comment provider is not configured")
+		return ports.SCMCommentResult{}, errors.Errorf("gitlab scm: comment provider is not configured")
 	}
 	if request.PR.Number <= 0 || strings.TrimSpace(request.PR.Repo.Owner) == "" || strings.TrimSpace(request.PR.Repo.Name) == "" {
-		return ports.SCMCommentResult{}, fmt.Errorf("gitlab scm: invalid merge request reference")
+		return ports.SCMCommentResult{}, errors.Errorf("gitlab scm: invalid merge request reference")
 	}
 	if strings.TrimSpace(request.Body) == "" {
-		return ports.SCMCommentResult{}, fmt.Errorf("gitlab scm: comment body is required")
+		return ports.SCMCommentResult{}, errors.Errorf("gitlab scm: comment body is required")
 	}
 	client, err := p.clientForRepoErr(request.PR.Repo)
 	if err != nil {
@@ -95,10 +97,10 @@ func (p *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequ
 		} `json:"author"`
 	}
 	if err := json.Unmarshal(resp.Body, &note); err != nil {
-		return ports.SCMCommentResult{}, fmt.Errorf("gitlab scm: decode note response: %w", err)
+		return ports.SCMCommentResult{}, errors.Errorf("gitlab scm: decode note response: %w", err)
 	}
 	if note.ID <= 0 {
-		return ports.SCMCommentResult{}, fmt.Errorf("gitlab scm: note response missing id")
+		return ports.SCMCommentResult{}, errors.Errorf("gitlab scm: note response missing id")
 	}
 	body := note.Body
 	if body == "" {
@@ -119,9 +121,9 @@ func (p *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequ
 func mapMutationStatus(status int, err error) error {
 	switch status {
 	case http.StatusNotFound:
-		return fmt.Errorf("%w: %w", ports.ErrSCMNotFound, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 	case http.StatusBadRequest, http.StatusMethodNotAllowed, http.StatusConflict, http.StatusUnprocessableEntity:
-		return fmt.Errorf("%w: %w", ports.ErrSCMRejected, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMRejected, err)
 	default:
 		return err
 	}
@@ -133,7 +135,7 @@ var _ ports.SCMAttachmentStore = (*Provider)(nil)
 // as project uploads, not in the repository, so commenting is all it takes.
 func (p *Provider) AttachmentAccess(_ context.Context, ref ports.SCMPRRef) (ports.SCMAttachmentAccess, error) {
 	if ref.Number <= 0 || strings.TrimSpace(ref.Repo.Owner) == "" || strings.TrimSpace(ref.Repo.Name) == "" {
-		return ports.SCMAttachmentAccess{}, fmt.Errorf("gitlab scm: invalid merge request reference")
+		return ports.SCMAttachmentAccess{}, errors.Errorf("gitlab scm: invalid merge request reference")
 	}
 	return ports.SCMAttachmentAccess{Allowed: true, Location: ref.Repo.Owner + "/" + ref.Repo.Name}, nil
 }
@@ -143,14 +145,14 @@ func (p *Provider) AttachmentAccess(_ context.Context, ref ports.SCMPRRef) (port
 // absolute on the PR's web host.
 func (p *Provider) StoreAttachments(ctx context.Context, batch ports.SCMAttachmentBatch) (ports.SCMStoredAttachments, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMStoredAttachments{}, fmt.Errorf("gitlab scm: attachment provider is not configured")
+		return ports.SCMStoredAttachments{}, errors.Errorf("gitlab scm: attachment provider is not configured")
 	}
 	ref := batch.PR
 	if ref.Number <= 0 || strings.TrimSpace(ref.Repo.Owner) == "" || strings.TrimSpace(ref.Repo.Name) == "" {
-		return ports.SCMStoredAttachments{}, fmt.Errorf("gitlab scm: invalid merge request reference")
+		return ports.SCMStoredAttachments{}, errors.Errorf("gitlab scm: invalid merge request reference")
 	}
 	if len(batch.Files) == 0 {
-		return ports.SCMStoredAttachments{}, fmt.Errorf("gitlab scm: no attachments to store")
+		return ports.SCMStoredAttachments{}, errors.Errorf("gitlab scm: no attachments to store")
 	}
 	client, err := p.clientForRepoErr(ref.Repo)
 	if err != nil {
@@ -159,7 +161,7 @@ func (p *Provider) StoreAttachments(ctx context.Context, batch ports.SCMAttachme
 	urls := make([]string, 0, len(batch.Files))
 	for _, file := range batch.Files {
 		if strings.TrimSpace(file.Name) == "" || len(file.Data) == 0 {
-			return ports.SCMStoredAttachments{}, fmt.Errorf("gitlab scm: attachment name and content are required")
+			return ports.SCMStoredAttachments{}, errors.Errorf("gitlab scm: attachment name and content are required")
 		}
 		path := fmt.Sprintf("/projects/%s/uploads", projectPath(ref.Repo.Owner, ref.Repo.Name))
 		resp, err := client.doPOSTFile(ctx, path, file.Name, file.ContentType, file.Data)
@@ -171,10 +173,10 @@ func (p *Provider) StoreAttachments(ctx context.Context, batch ports.SCMAttachme
 			FullPath string `json:"full_path"`
 		}
 		if err := json.Unmarshal(resp.Body, &upload); err != nil {
-			return ports.SCMStoredAttachments{}, fmt.Errorf("gitlab scm: decode upload response: %w", err)
+			return ports.SCMStoredAttachments{}, errors.Errorf("gitlab scm: decode upload response: %w", err)
 		}
 		if strings.TrimSpace(upload.URL) == "" && strings.TrimSpace(upload.FullPath) == "" {
-			return ports.SCMStoredAttachments{}, fmt.Errorf("gitlab scm: upload response missing url")
+			return ports.SCMStoredAttachments{}, errors.Errorf("gitlab scm: upload response missing url")
 		}
 		urls = append(urls, uploadURL(ref, upload.URL, upload.FullPath))
 	}

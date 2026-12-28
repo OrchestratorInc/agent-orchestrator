@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 type transitionStore struct {
@@ -331,7 +332,7 @@ func (s *transitionStore) EnqueueSessionInterfaceTransitionMessage(_ context.Con
 	s.nextMessage++
 	s.messages[transitionID] = append(s.messages[transitionID], domain.SessionInterfaceTransitionMessage{
 		ID: s.nextMessage, TransitionID: transitionID, ClientMessageID: clientMessageID,
-		Message: message, CreatedAt: now, SenderSessionID: opts.SenderSessionID, AuthoredByUser: opts.AuthoredByUser,
+		Message: message, CreatedAt: now, SenderSessionID: opts.SenderSessionID, SenderName: opts.SenderName, AuthoredByUser: opts.AuthoredByUser,
 	})
 	return nil
 }
@@ -789,7 +790,7 @@ func (c *transitionChat) StartChat(ctx context.Context, cfg ChatStart) (ChatStar
 	}
 	return started, nil
 }
-func (*transitionChat) StartChatTurn(context.Context, domain.SessionID, string) (string, error) {
+func (*transitionChat) StartChatTurn(context.Context, domain.SessionID, string, ports.PromptSender) (string, error) {
 	return "", nil
 }
 func (c *transitionChat) RelaySessionChatTurn(_ context.Context, _ domain.SessionID, text, clientMessageID string, _ ports.MessageDeliveryOptions) (string, error) {
@@ -1553,7 +1554,7 @@ func TestInterfaceTransitionProviderHistoryRecoverySurvivesDaemonRestart(t *test
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
-	beforeRestart, err := sqlite.Open(dataDir)
+	beforeRestart, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open pre-restart store: %v", err)
 	}
@@ -1591,7 +1592,7 @@ func TestInterfaceTransitionProviderHistoryRecoverySurvivesDaemonRestart(t *test
 		t.Fatalf("close pre-restart store: %v", err)
 	}
 
-	afterRestart, err := sqlite.Open(dataDir)
+	afterRestart, err := sqlite.OpenPreMigrated(dataDir)
 	if err != nil {
 		t.Fatalf("reopen durable store: %v", err)
 	}
@@ -2854,6 +2855,24 @@ func TestInterfaceTransitionChatToTUIPreflightFailureReopensArmedSource(t *testi
 	}
 }
 
+func TestBotAutomationDoesNotQueueAcrossInterfaceTransition(t *testing.T) {
+	manager, store, _, chat, _ := newTransitionManager(t, domain.SessionModeChat)
+	store.transitions["switch"] = domain.SessionInterfaceTransition{ID: "switch", SessionID: "session-1", Phase: domain.SessionInterfaceTransitionDraining}
+	if err := manager.SendAutomationPrompt(t.Context(), "session-1", "check", "run", "Nightly", "bot"); !errors.Is(err, ErrInterfaceTransitionInProgress) {
+		t.Fatalf("send during transition: %v", err)
+	}
+	if len(store.messages) != 0 || len(chat.relayIDs) != 0 {
+		t.Fatal("prompt escaped ownership check")
+	}
+	delete(store.transitions, "switch")
+	if err := manager.SendAutomationPrompt(t.Context(), "session-1", "check", "run", "Nightly", "bot"); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(chat.relayIDs) != "[run]" {
+		t.Fatalf("relay ids: %v", chat.relayIDs)
+	}
+}
+
 func TestSendQueuesDuringInterfaceTransition(t *testing.T) {
 	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeTUI)
 	now := time.Now()
@@ -3124,7 +3143,7 @@ func TestAcknowledgeInterfaceTransitionNoticeIsScopedToTerminalFailureNotice(t *
 
 func TestInterfaceTransitionRetriesAnAmbiguousSourceStopBeforeStartingTarget(t *testing.T) {
 	manager, store, runtime, _, log := newTransitionManager(t, domain.SessionModeTUI)
-	runtime.stopErrors = []error{errors.New("tmux command timed out"), nil}
+	runtime.stopErrors = []error{errors.New("stop timed out"), nil}
 	runtime.aliveByHandle = map[string]bool{"runtime-1": true}
 
 	transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
@@ -3197,7 +3216,7 @@ func TestRecoverInterruptedClaudeTUIToChatPreservesPoisonedCheckpointThroughResu
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
-	st, err := sqlite.Open(dataDir)
+	st, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -3358,7 +3377,7 @@ func TestInterfaceTransitionStatusReportsUnverifiedWhenInspectionFails(t *testin
 	}
 }
 
-func (c *transitionChat) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string) (string, error) {
+func (c *transitionChat) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ ports.PromptSender) (string, error) {
 	return "", nil
 }
 

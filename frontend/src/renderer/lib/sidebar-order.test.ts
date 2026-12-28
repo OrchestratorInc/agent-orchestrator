@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
-import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "./sidebar-order";
+import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "./sidebar-order";
 
 function row(id: string, pinnedAt?: string, kind: WorkspaceSession["kind"] = "worker"): WorkspaceSession {
 	return {
@@ -62,6 +62,17 @@ describe("buildSidebarSessionOrder with pins", () => {
 			projectOrder: ["alpha", "bravo"],
 		});
 		expect(order.map((entry) => entry.sessionId)).toEqual(["alpha-pin", "alpha-1", "bravo-pin", "bravo-1"]);
+	});
+
+	it("walks the flat list's published order and skips rows it does not list", () => {
+		const project = (id: string, sessions: WorkspaceSession[]): WorkspaceSummary => ({ id, name: id, path: `/${id}`, sessions });
+		const order = buildSidebarSessionOrder({
+			workspaces: [project("alpha", [row("alpha-1"), row("alpha-2")]), project("bravo", [row("bravo-1")])],
+			projectOrder: ["alpha", "bravo"],
+			// "alpha-2" is not on the list yet.
+			sessionOrders: { [FLAT_SESSION_ORDER_KEY]: ["bravo-1", "alpha-1"] },
+		});
+		expect(order.map((entry) => [entry.sessionId, entry.projectId])).toEqual([["bravo-1", "bravo"], ["alpha-1", "alpha"]]);
 	});
 });
 

@@ -6,13 +6,12 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -58,7 +57,7 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 	// on macOS), so compare and bind against the resolved path.
 	launch, err := filepath.EvalSymlinks(r.LaunchCWD)
 	if err != nil {
-		return ports.NativeSessionRef{}, fmt.Errorf("opencode: resolve launch directory: %w", err)
+		return ports.NativeSessionRef{}, errors.Errorf("opencode: resolve launch directory: %w", err)
 	}
 	configDir := strings.TrimSpace(r.ConfigDir)
 	if configDir == "" {
@@ -80,7 +79,7 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 			return ports.NativeSessionRef{}, errors.New("opencode: the prepared session has no messages")
 		}
 		if err := matchOpenCodeFingerprint(ctx, configDir, target, r.SourceFingerprint); err != nil {
-			return ports.NativeSessionRef{}, fmt.Errorf("opencode: the prepared session copy does not hold the selected history: %w", err)
+			return ports.NativeSessionRef{}, errors.Errorf("opencode: the prepared session copy does not hold the selected history: %w", err)
 		}
 		return ref, nil
 	}
@@ -88,7 +87,7 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 		return ports.NativeSessionRef{}, errors.New("opencode: AO's data directory is required to stage the session copy")
 	}
 	if err := matchOpenCodeFingerprint(ctx, configDir, source, r.SourceFingerprint); err != nil {
-		return ports.NativeSessionRef{}, fmt.Errorf("opencode: the session changed since it was selected; scan again before importing: %w", err)
+		return ports.NativeSessionRef{}, errors.Errorf("opencode: the session changed since it was selected; scan again before importing: %w", err)
 	}
 
 	// The copy must be written by the same major version that resumes it, and
@@ -106,7 +105,7 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 	}
 	exported, err := runOpenCode(ctx, binary, launch, env, "export", "--pure", source)
 	if err != nil {
-		return ports.NativeSessionRef{}, fmt.Errorf("opencode: export imported session: %w", err)
+		return ports.NativeSessionRef{}, errors.Errorf("opencode: export imported session: %w", err)
 	}
 	doc, messages, err := rewriteOpenCodeExport(exported, source, target, launch)
 	if err != nil {
@@ -131,7 +130,7 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 		return ports.NativeSessionRef{}, err
 	}
 	if _, err := runOpenCode(ctx, binary, launch, env, "import", "--pure", file); err != nil {
-		return ports.NativeSessionRef{}, fmt.Errorf("opencode: import session copy: %w", err)
+		return ports.NativeSessionRef{}, errors.Errorf("opencode: import session copy: %w", err)
 	}
 
 	// Trust only what OpenCode stored: the copy must exist, be bound to the
@@ -147,11 +146,11 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 		return ports.NativeSessionRef{}, errors.New("opencode: the session copy is not bound to AO's workspace")
 	}
 	if copied.messages != messages {
-		return ports.NativeSessionRef{}, fmt.Errorf("opencode: the session copy holds %d of %d messages", copied.messages, messages)
+		return ports.NativeSessionRef{}, errors.Errorf("opencode: the session copy holds %d of %d messages", copied.messages, messages)
 	}
 	// The source can gain a turn between the check above and the export.
 	if err := matchOpenCodeFingerprint(ctx, configDir, target, r.SourceFingerprint); err != nil {
-		return ports.NativeSessionRef{}, fmt.Errorf("opencode: the session changed while it was copied; scan again before importing: %w", err)
+		return ports.NativeSessionRef{}, errors.Errorf("opencode: the session changed while it was copied; scan again before importing: %w", err)
 	}
 	return ref, nil
 }
@@ -190,7 +189,7 @@ func rewriteOpenCodeExport(data []byte, source, target, launch string) ([]byte, 
 	dec.UseNumber()
 	var doc map[string]any
 	if err := dec.Decode(&doc); err != nil {
-		return nil, 0, fmt.Errorf("opencode: read exported session: %w", err)
+		return nil, 0, errors.Errorf("opencode: read exported session: %w", err)
 	}
 	info, ok := doc["info"].(map[string]any)
 	if !ok || info["id"] != source {
@@ -207,7 +206,7 @@ func rewriteOpenCodeExport(data []byte, source, target, launch string) ([]byte, 
 			return value
 		}
 		if len(old) <= openCodeIDTimeLen {
-			idErr = fmt.Errorf("opencode: unexpected id %q in export", old)
+			idErr = errors.Errorf("opencode: unexpected id %q in export", old)
 			return value
 		}
 		return derivedOpenCodeID(old, target)
@@ -286,7 +285,7 @@ func readOpenCodeCopy(ctx context.Context, configDir, id string) (openCodeCopy, 
 		return openCodeCopy{}, false, nil
 	}
 	if err != nil {
-		return openCodeCopy{}, false, fmt.Errorf("opencode: read session copy: %w", err)
+		return openCodeCopy{}, false, errors.Errorf("opencode: read session copy: %w", err)
 	}
 	return copied, true, nil
 }
@@ -373,7 +372,7 @@ func runOpenCode(ctx context.Context, binary, dir string, env []string, args ...
 		if len(msg) > 400 {
 			msg = msg[:400]
 		}
-		return nil, fmt.Errorf("%s %s: %w: %s", filepath.Base(binary), args[0], err, msg)
+		return nil, errors.Errorf("%s %s: %w: %s", filepath.Base(binary), args[0], err, msg)
 	}
 	return stdout.Bytes(), nil
 }

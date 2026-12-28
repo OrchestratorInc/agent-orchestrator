@@ -4,10 +4,11 @@ package procmem
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 	"time"
 	"unsafe"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/windows"
 )
@@ -24,7 +25,7 @@ func Identities(ctx context.Context) (map[int]Identity, error) {
 	}
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return nil, fmt.Errorf("procmem: CreateToolhelp32Snapshot: %w", err)
+		return nil, errors.Errorf("procmem: CreateToolhelp32Snapshot: %w", err)
 	}
 	defer func() { _ = windows.CloseHandle(snap) }()
 	snapshotAt := time.Now()

@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -77,7 +77,7 @@ func (d *checkpointDriver) VerifyNativeCheckpoint(ctx context.Context, request p
 var checkpointRetainedBytes, checkpointTranscriptBytes int64 = 64 << 20, 1 << 30
 
 func checkpointUnsettled(reason string) error {
-	return fmt.Errorf("claude native checkpoint: %s: %w", reason,
+	return errors.Errorf("claude native checkpoint: %s: %w", reason,
 		&ports.ChatHistoryUnsettledError{Dimensions: []ports.ChatHistoryMismatchDimension{ports.ChatHistoryMismatchUnsettledBoundary}})
 }
 
@@ -226,6 +226,23 @@ func claudeTranscriptNotice(text string) bool {
 	return strings.HasPrefix(text, "<task-notification>") ||
 		strings.HasPrefix(text, claudeCompactionSummary) ||
 		strings.HasPrefix(text, "[Request interrupted by user") && strings.HasSuffix(text, "]")
+}
+
+func claudeAgentNotice(text string, meta map[string]any) bool {
+	return claudeRemoteControlNotice(text) || claudeMCPServerStatusNotice(meta)
+}
+
+// claudeRemoteControlNotice reports the notice claude-agent-acp sends each time
+// it starts Remote Control for a resumed query, as a blockquoted reply chunk.
+func claudeRemoteControlNotice(text string) bool {
+	return strings.HasPrefix(text, "\n\n> **Remote Control connected:** ") ||
+		strings.HasPrefix(text, "\n\n> **Could not start Remote Control:** ")
+}
+
+func claudeMCPServerStatusNotice(meta map[string]any) bool {
+	claude, _ := meta["claudeCode"].(map[string]any)
+	kind, _ := claude["kind"].(string)
+	return kind == "mcpServerStatus"
 }
 
 // Native logs are append-only graphs, not a list of alternating text messages.

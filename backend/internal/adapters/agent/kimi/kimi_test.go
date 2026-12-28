@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1197,5 +1200,136 @@ func TestPrepareACPInstructionsDoesNotWriteThroughALinkedFolder(t *testing.T) {
 	}
 	if !CodeInstructionsOwnedByProject(context.Background(), workspace) {
 		t.Fatal("a linked .kimi-code was not left to the project, so the chat would drop AO's instructions")
+	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
+	errorstest.RequireOriginStack(t, err, "adapters/agent/kimi")
+}
+
+const kimiInlineHooksUserConfig = `api_key = "user-key"
+default_model = "kimi-code/kimi-for-coding"
+hooks = [
+  { event = "Stop", command = "echo user-stop", timeout = 3 },
+]
+
+[loop_control]
+max_steps = 7
+`
+
+func assertKimiInlineHooksMerged(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		APIKey      string `toml:"api_key"`
+		LoopControl struct {
+			MaxSteps int `toml:"max_steps"`
+		} `toml:"loop_control"`
+		Hooks []struct {
+			Event   string `toml:"event"`
+			Command string `toml:"command"`
+		} `toml:"hooks"`
+	}
+	if err := toml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("managed config is invalid TOML: %v\n%s", err, data)
+	}
+	if cfg.APIKey != "user-key" || cfg.LoopControl.MaxSteps != 7 {
+		t.Fatalf("user config lost: %+v", cfg)
+	}
+	user, ao := 0, 0
+	for _, h := range cfg.Hooks {
+		switch h.Command {
+		case "echo user-stop":
+			user++
+		case "ao hooks kimi session-start":
+			ao++
+		}
+	}
+	if user != 1 || ao != 1 {
+		t.Fatalf("user hooks = %d, AO session-start hooks = %d:\n%s", user, ao, data)
+	}
+}
+
+func TestGetAgentHooksMergesIntoSourceProfileWithInlineHooks(t *testing.T) {
+	userHome, aoHome := t.TempDir(), t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	src := filepath.Join(userHome, "config.toml")
+	if err := os.WriteFile(src, []byte(kimiInlineHooksUserConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), Env: map[string]string{kimiCodeHomeEnv: aoHome}}
+	for range 2 {
+		if err := (&Plugin{}).GetAgentHooks(context.Background(), cfg); err != nil {
+			t.Fatalf("GetAgentHooks err = %v", err)
+		}
+		assertKimiInlineHooksMerged(t, filepath.Join(aoHome, "config.toml"))
+	}
+	if got, _ := os.ReadFile(src); string(got) != kimiInlineHooksUserConfig {
+		t.Fatalf("source config mutated:\n%s", got)
+	}
+}
+
+func TestGetAgentHooksNormalizesManagedFileWithInlineHooksAndAppendedBlock(t *testing.T) {
+	aoHome := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, t.TempDir())
+	existing := kimiInlineHooksUserConfig + "\n" + kimiHooksConfigBlock()
+	path := filepath.Join(aoHome, "config.toml")
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), Env: map[string]string{kimiCodeHomeEnv: aoHome}}
+	if err := (&Plugin{}).GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatalf("GetAgentHooks err = %v", err)
+	}
+	assertKimiInlineHooksMerged(t, path)
+}
+
+func TestGetAgentHooksRejectsUnparseableManagedConfigWithoutWriting(t *testing.T) {
+	aoHome := t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, t.TempDir())
+	path := filepath.Join(aoHome, "config.toml")
+	bad := "api_key = \"k\"\nhooks = [\n"
+	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), Env: map[string]string{kimiCodeHomeEnv: aoHome}})
+	if err == nil || !strings.Contains(err.Error(), "not valid TOML") {
+		t.Fatalf("err = %v, want actionable invalid TOML error", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != bad {
+		t.Fatalf("config was modified:\n%s", got)
+	}
+}
+
+func TestGetAgentHooksMergesIntoProfileWithEmptyHooksList(t *testing.T) {
+	userHome, aoHome := t.TempDir(), t.TempDir()
+	t.Setenv(kimiCodeHomeEnv, userHome)
+	profile := "api_key = \"user-key\"\nhooks = []\n\n[loop_control]\nmax_steps = 7\n"
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte(profile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), Env: map[string]string{kimiCodeHomeEnv: aoHome}}
+	for range 2 {
+		if err := (&Plugin{}).GetAgentHooks(context.Background(), cfg); err != nil {
+			t.Fatalf("GetAgentHooks err = %v", err)
+		}
+		data, err := os.ReadFile(filepath.Join(aoHome, "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parsed struct {
+			APIKey string           `toml:"api_key"`
+			Hooks  []map[string]any `toml:"hooks"`
+		}
+		if err := toml.Unmarshal(data, &parsed); err != nil {
+			t.Fatalf("managed config is invalid TOML: %v\n%s", err, data)
+		}
+		if parsed.APIKey != "user-key" || len(parsed.Hooks) != 11 || !strings.Contains(string(data), "max_steps = 7") {
+			t.Fatalf("unexpected merge (hooks=%d):\n%s", len(parsed.Hooks), data)
+		}
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 func writeFile(t *testing.T, path, body string, mode os.FileMode) {
@@ -288,4 +290,13 @@ func TestCaptureCopyLeavesDependencyFoldersOut(t *testing.T) {
 		}
 		t.Errorf("the clone left %s out", deps[0])
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	err := Capture(context.Background(), "/ao-missing-workspace-for-stack-test", filepath.Join(t.TempDir(), "seed"))
+	errorstest.RequireStackless(t, ErrCloneUnsupported)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing workspace cause lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/workspace/dirseed")
 }

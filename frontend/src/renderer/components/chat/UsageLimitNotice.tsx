@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Gauge, Loader2, Play } from "@/components/app-icons";
+import { Gauge, Play } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import type { ConversationUsageLimit } from "../../types/conversation";
 import { Button } from "../ui/button";
@@ -8,11 +8,15 @@ import { Button } from "../ui/button";
 export interface UsageLimitNoticeProps {
 	usageLimit: ConversationUsageLimit;
 	onResume?: () => void;
+	/** The picked agent or model Resume carries on with now. The limited one's reset does not matter to it, so Resume is all that is offered. */
+	resumeOn?: string;
 	onAutoResumeChange?: (enabled: boolean) => void;
 	pending?: boolean;
 	/** Prevents starting work; cancellation only waits for an in-flight request. */
 	disabled?: boolean;
 	error?: string;
+	/** Another way forward, said before the controls. Left out once a resume is scheduled: the user chose to wait. */
+	hint?: ReactNode;
 	className?: string;
 }
 
@@ -20,7 +24,7 @@ export function UsageLimitMarker() {
 	const { t } = useTranslation();
 	return (
 		<div data-testid="usage-limit-marker" className="flex min-w-0 items-center gap-2.5 py-1">
-			<Gauge aria-hidden="true" className="size-4 shrink-0 text-warning" />
+			<Gauge aria-hidden="true" className="size-icon-md shrink-0 text-warning" />
 			<strong className="text-balance text-xs font-medium text-foreground">{t("chat.usageLimit.title")}</strong>
 		</div>
 	);
@@ -30,21 +34,26 @@ export function UsageLimitMarker() {
 export function UsageLimitNotice({
 	usageLimit,
 	onResume,
+	resumeOn,
 	onAutoResumeChange,
 	pending = false,
 	disabled = false,
 	error,
+	hint,
 	className,
 }: UsageLimitNoticeProps) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const [now, setNow] = useState(Date.now);
 	const parsedReset = usageLimit.resetsAt ? Date.parse(usageLimit.resetsAt) : NaN;
 	const resetAt = Number.isFinite(parsedReset) ? parsedReset : undefined;
 	const ready = resetAt === undefined || now >= resetAt;
 	const actionError = error ?? usageLimit.resumeError;
-	const scheduled = usageLimit.autoResume;
-	const showResume = onResume && resetAt === undefined && !scheduled;
-	const showAutoResume = onAutoResumeChange && (scheduled || (resetAt !== undefined && !ready));
+	const picked = Boolean(onResume && resumeOn);
+	const scheduled = usageLimit.autoResume && !picked;
+	const showResume = onResume && (picked || (resetAt === undefined && !scheduled));
+	const showAutoResume = onAutoResumeChange && !picked && (scheduled || (resetAt !== undefined && !ready));
+	const resetTime = resetAt === undefined || ready ? null : new Intl.DateTimeFormat(i18n.language,
+		resetAt - now < 86_400_000 ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }).format(resetAt);
 
 	useEffect(() => {
 		if (resetAt === undefined || ready) return;
@@ -66,18 +75,22 @@ export function UsageLimitNotice({
 			aria-busy={pending || undefined}
 			className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1", className)}
 		>
+			{scheduled ? null : hint}
 			{scheduled ? (
 				<span role="status" className="text-pretty text-xs text-muted-foreground">
-					{t(ready ? "chat.usageLimit.waiting" : "chat.usageLimit.scheduled")}
+					{ready ? t("chat.usageLimit.waiting") : resetTime ? t("chat.usageLimit.scheduledAt", { time: resetTime }) : t("chat.usageLimit.scheduled")}
 				</span>
+			) : showAutoResume && resetTime ? (
+				<span className="text-pretty text-xs text-muted-foreground">{t("chat.usageLimit.resetsAt", { time: resetTime })}</span>
 			) : null}
 			{showResume ? (
 				<Button
+					loading={pending} loadingLabel={t("settings.harness.working")}
 					type="button" size="sm" variant="primary" onClick={onResume}
-					disabled={pending || disabled}
+					disabled={disabled}
 				>
-					{pending ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Play aria-hidden="true" className="size-3.5" />}
-					{t("chat.usageLimit.resume")}
+					<Play aria-hidden="true" className="size-icon-sm" />
+					{resumeOn ? t("chat.usageLimit.resumeOn", { name: resumeOn }) : t("chat.usageLimit.resume")}
 				</Button>
 			) : null}
 			{showAutoResume ? (

@@ -10,6 +10,7 @@ import {
 	type OpenTargetId,
 } from "../../shared/editor-handoff";
 import { aoBridge } from "../lib/bridge";
+import { withQueryFields } from "../lib/query-result";
 import { captureRendererEvent } from "../lib/telemetry";
 
 export const editorHandoffQueryKey = (sessionId: string) => ["editor-handoff", sessionId] as const;
@@ -94,9 +95,9 @@ async function readEditorHandoffState(sessionId: string, awaitWorkspace: boolean
  */
 export function prefetchEditorHandoffState(
 	queryClient: QueryClient,
-	session: { id: string; createdAt?: string; isTerminated?: boolean },
+	session: { id: string; createdAt?: string; isTerminated?: boolean; hostId?: string; cloud?: unknown },
 ) {
-	if (!session.id) return;
+	if (!session.id || session.hostId || session.cloud) return;
 	const awaitWorkspace = shouldAwaitWorkspace({ sessionCreatedAt: session.createdAt, sessionTerminated: session.isTerminated });
 	const queryKey = editorHandoffQueryKey(session.id);
 	void queryClient
@@ -137,14 +138,13 @@ export function useEditorHandoffState(sessionId: string, readiness: EditorHandof
 			return failedChecks.current < WORKSPACE_CHECK_MAX_FAILURES ? state : { ...state, unavailableCode: undefined };
 		},
 	});
-	return {
-		...query,
+	return withQueryFields(query, {
 		async refreshTargets() {
 			await queryClient.cancelQueries({ queryKey: editorHandoffQueryKey(sessionId), exact: true });
 			const state = await aoBridge.editorHandoff.getState(sessionId, { refreshTerminals: true });
 			queryClient.setQueryData(editorHandoffQueryKey(sessionId), state);
 		},
-	};
+	});
 }
 
 // Every session's cached state and Settings share the one stored preference.

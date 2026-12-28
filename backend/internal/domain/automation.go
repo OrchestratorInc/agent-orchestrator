@@ -51,6 +51,8 @@ type Automation struct {
 	HookSignatureHeader string       `json:"hookSignatureHeader,omitempty"`
 	HookFilters         []string     `json:"hookFilters,omitempty"`
 	HookDedupeKey       string       `json:"hookDedupeKey,omitempty"`
+	OwnerID             string       `json:"-"`
+	OwnerName           string       `json:"-"`
 	ContinueSession     bool         `json:"continueSession"`
 	// LatestRun and ActiveRun are populated by list/get service reads for API
 	// projection. They are derived from automation_runs and never persisted on

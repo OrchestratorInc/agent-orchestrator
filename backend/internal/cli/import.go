@@ -43,7 +43,7 @@ func newImportCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&opts.from, "from", "", "Legacy Orchestrator root to read (default ~/.agent-orchestrator)")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Parse and report the planned import without writing")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip the confirmation prompt (for non-interactive use)")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output the import report as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 

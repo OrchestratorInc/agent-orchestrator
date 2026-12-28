@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,10 +13,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/githubci"
 )
 
 // ciFailureLogTailLines is the number of trailing lines of a failed job's
@@ -56,8 +58,9 @@ type Provider struct {
 	randomSuffix func() string
 	// owners caches each repository's current owner login for head-filtered
 	// branch lookups, keyed by the configured lowercase owner/name.
-	ownersMu sync.Mutex
-	owners   map[string]cachedOwner
+	ownersMu     sync.Mutex
+	owners       map[string]cachedOwner
+	reviewBodies reviewBodyCache
 }
 
 type cachedOwner struct {
@@ -128,7 +131,7 @@ func (p *Provider) AuthenticatedIdentity(ctx context.Context) (ports.SCMIdentity
 		Type  string `json:"type"`
 	}
 	if err := json.Unmarshal(resp.Body, &user); err != nil {
-		return ports.SCMIdentity{}, fmt.Errorf("github scm: decode authenticated user: %w", err)
+		return ports.SCMIdentity{}, errors.Errorf("github scm: decode authenticated user: %w", err)
 	}
 	p.identity = ports.SCMIdentity{
 		Login: strings.TrimSpace(user.Login),
@@ -208,7 +211,7 @@ func (p *Provider) Observe(ctx context.Context, prURL string) (ports.PRObservati
 
 func scmObserveError(err error) error {
 	if errors.Is(err, ErrNotFound) {
-		return fmt.Errorf("%w: %w", ports.ErrSCMPRNotFound, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMPRNotFound, err)
 	}
 	return err
 }
@@ -239,7 +242,7 @@ func (p *Provider) fetchRESTPull(ctx context.Context, owner, repo string, number
 	}
 	var pull restPull
 	if err := json.Unmarshal(resp.Body, &pull); err != nil {
-		return restPull{}, fmt.Errorf("github scm: decode pull: %w", err)
+		return restPull{}, errors.Errorf("github scm: decode pull: %w", err)
 	}
 	return pull, nil
 }
@@ -260,7 +263,7 @@ const graphQLCheckContextLimit = 100
 // checkRunFields is the CheckRun selection every rollup query uses. The
 // workflow database ID and run number/attempt identify reruns of the same job
 // (see latestCheckRuns). Suite IDs keep cancellation evidence within one run.
-const checkRunFields = `name status conclusion detailsUrl url databaseId checkSuite{ conclusion id workflowRun{ event runNumber runAttempt workflow{ databaseId } } }`
+const checkRunFields = `name status conclusion completedAt detailsUrl url databaseId checkSuite{ conclusion id workflowRun{ event runNumber runAttempt workflow{ databaseId } } }`
 
 // prObservationQuery is the GraphQL query (derived from PR #28, credited
 // to @whoisasx) that pulls everything we need in one round trip:
@@ -322,7 +325,7 @@ func (p *Provider) fetchGraphQL(ctx context.Context, owner, repo string, number 
 	repoData, _ := data["repository"].(map[string]any)
 	pr, _ := repoData["pullRequest"].(map[string]any)
 	if pr == nil {
-		return nil, fmt.Errorf("%w: pull request not found in graphql response", ErrNotFound)
+		return nil, errors.Errorf("%w: pull request not found in graphql response", ErrNotFound)
 	}
 	return pr, nil
 }
@@ -419,55 +422,20 @@ func cancellationGateLog(log string) bool {
 // is not consulted there, because it still counts superseded runs. A STALE
 // check (never finished) is not a skip, so a stale-only set stays unknown.
 func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
-	roll := statusRollup(pr)
+	return ciSummaryFromRollup(statusRollup(pr), false)
+}
+
+func ciSummaryFromRollup(roll map[string]any, finished bool) domain.CIState {
 	if roll == nil {
 		return domain.CIUnknown
 	}
 	contexts, _ := roll["contexts"].(map[string]any)
-	rawNodes := latestCheckRuns(nodes(contexts["nodes"]))
-	if len(rawNodes) == 0 {
-		// GitHub returns a top-level "state" on the rollup even when the
-		// nodes list is empty (e.g. SUCCESS / FAILURE / PENDING). Honor it
-		// rather than returning CIUnknown for an otherwise-decided PR.
-		return mapRollupState(str(roll["state"]))
+	checks := ciChecks(nodes(contexts["nodes"]))
+	fallback, more := mapRollupState(str(roll["state"])), pageInfoHasMore(contexts)
+	if finished {
+		return githubci.Finished(checks, fallback, more)
 	}
-	pending, passing, skipped, unknown := false, false, false, false
-	incomplete := pageInfoHasMore(contexts)
-	for _, n := range rawNodes {
-		st := checkStatusFromGraphQL(n)
-		switch st {
-		case domain.PRCheckFailed, domain.PRCheckCancelled:
-			if !incomplete {
-				return domain.CIFailing
-			}
-			if key, _, _ := checkRunKey(n); key == "" {
-				return domain.CIFailing
-			}
-		case domain.PRCheckQueued, domain.PRCheckInProgress:
-			pending = true
-		case domain.PRCheckPassed:
-			passing = true
-		case domain.PRCheckSkipped:
-			// STALE shares the skipped status but means the check never
-			// finished (GitHub marks it after 14 days), so it proves nothing.
-			skipped = skipped || strings.EqualFold(strings.TrimSpace(str(n["conclusion"])), "SKIPPED")
-		case domain.PRCheckUnknown:
-			unknown = true
-		}
-	}
-	if incomplete {
-		return domain.CIUnknown
-	}
-	switch {
-	case pending:
-		return domain.CIPending
-	case unknown:
-		return domain.CIUnknown
-	case passing, skipped:
-		return domain.CIPassing
-	default:
-		return domain.CIUnknown
-	}
+	return githubci.Board(checks, fallback, more)
 }
 
 // pageInfoHasMore reports whether the rollup contexts have a next page
@@ -483,16 +451,7 @@ func pageInfoHasMore(contexts map[string]any) bool {
 }
 
 func mapRollupState(s string) domain.CIState {
-	switch strings.ToUpper(strings.TrimSpace(s)) {
-	case "SUCCESS":
-		return domain.CIPassing
-	case "FAILURE", "ERROR":
-		return domain.CIFailing
-	case "PENDING", "EXPECTED":
-		return domain.CIPending
-	default:
-		return domain.CIUnknown
-	}
+	return githubci.RollupState(s)
 }
 
 // reviewDecisionFromGraphQL normalizes the GraphQL reviewDecision enum
@@ -687,42 +646,28 @@ func jobIDForCheck(pr map[string]any, name string) int64 {
 // complete workflow metadata (another app, or a token without Actions access)
 // is always kept: it can't be safely matched to its reruns.
 func latestCheckRuns(in []map[string]any) []map[string]any {
-	type runVersion struct{ number, attempt float64 }
-	newest := map[string]runVersion{}
-	for _, n := range in {
-		if key, number, attempt := checkRunKey(n); key != "" {
-			current := newest[key]
-			if number > current.number || (number == current.number && attempt > current.attempt) {
-				newest[key] = runVersion{number, attempt}
-			}
-		}
-	}
 	out := make([]map[string]any, 0, len(in))
-	for _, n := range in {
-		if key, number, attempt := checkRunKey(n); key != "" {
-			current := newest[key]
-			if number < current.number || (number == current.number && attempt < current.attempt) {
-				continue
-			}
-		}
-		out = append(out, n)
+	for _, i := range githubci.Current(ciChecks(in)) {
+		out = append(out, in[i])
 	}
 	return out
 }
 
-func checkRunKey(n map[string]any) (string, float64, float64) {
-	if str(n["__typename"]) != "CheckRun" {
-		return "", 0, 0
+func ciChecks(in []map[string]any) []githubci.Check {
+	out := make([]githubci.Check, 0, len(in))
+	for _, node := range in {
+		suite, _ := node["checkSuite"].(map[string]any)
+		run, _ := suite["workflowRun"].(map[string]any)
+		workflow, _ := run["workflow"].(map[string]any)
+		id, event := num(workflow["databaseId"]), str(run["event"])
+		check := githubci.Check{Name: str(node["name"]), Run: num(run["runNumber"]), Attempt: num(run["runAttempt"]),
+			State: checkStatusFromGraphQL(node), Stale: strings.EqualFold(strings.TrimSpace(str(node["conclusion"])), "STALE")}
+		if str(node["__typename"]) == "CheckRun" && id > 0 && check.Run > 0 && check.Attempt > 0 && event != "" && check.Name != "" {
+			check.Workflow = strconv.FormatInt(int64(id), 10) + "\x00" + event
+		}
+		out = append(out, check)
 	}
-	suite, _ := n["checkSuite"].(map[string]any)
-	run, _ := suite["workflowRun"].(map[string]any)
-	workflow, _ := run["workflow"].(map[string]any)
-	workflowID, number, attempt := num(workflow["databaseId"]), num(run["runNumber"]), num(run["runAttempt"])
-	event := str(run["event"])
-	if workflowID <= 0 || number <= 0 || attempt <= 0 || event == "" || str(n["name"]) == "" {
-		return "", 0, 0
-	}
-	return strconv.FormatInt(int64(workflowID), 10) + "\x00" + event + "\x00" + str(n["name"]), number, attempt
+	return out
 }
 
 // statusRollup extracts the commits[0].commit.statusCheckRollup blob
@@ -744,47 +689,15 @@ func statusRollup(pr map[string]any) map[string]any {
 // onto the domain enum. Failure-class conclusions always win — pending
 // status with a final conclusion of "failure" is still a failed check.
 func checkStatusFromGraphQL(n map[string]any) domain.PRCheckStatus {
-	typ := str(n["__typename"])
-	if typ == "StatusContext" {
-		switch strings.ToUpper(strings.TrimSpace(str(n["state"]))) {
-		case "SUCCESS":
-			return domain.PRCheckPassed
-		case "FAILURE", "ERROR":
-			return domain.PRCheckFailed
-		case "PENDING", "EXPECTED":
-			return domain.PRCheckInProgress
-		default:
-			return domain.PRCheckUnknown
-		}
+	kind := str(n["__typename"])
+	if kind == "StatusContext" {
+		return githubci.Status(kind, "", str(n["state"]))
 	}
-	conclusion := strings.ToUpper(strings.TrimSpace(str(n["conclusion"])))
-	status := strings.ToUpper(strings.TrimSpace(str(n["status"])))
-	switch conclusion {
-	case "SUCCESS", "NEUTRAL":
-		return domain.PRCheckPassed
-	case "FAILURE":
-		if boolv(n["cancelledGateFailure"]) && checkSuiteConclusion(n) == "CANCELLED" {
-			return domain.PRCheckCancelled
-		}
-		return domain.PRCheckFailed
-	case "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE":
-		return domain.PRCheckFailed
-	case "CANCELLED":
+	state := githubci.Status(kind, str(n["status"]), str(n["conclusion"]))
+	if state == domain.PRCheckFailed && strings.EqualFold(strings.TrimSpace(str(n["conclusion"])), "FAILURE") && boolv(n["cancelledGateFailure"]) && checkSuiteConclusion(n) == "CANCELLED" {
 		return domain.PRCheckCancelled
-	case "SKIPPED", "STALE":
-		return domain.PRCheckSkipped
 	}
-	switch status {
-	case "QUEUED", "PENDING", "REQUESTED", "WAITING":
-		return domain.PRCheckQueued
-	case "IN_PROGRESS":
-		return domain.PRCheckInProgress
-	case "COMPLETED":
-		// Completed without a conclusion is unusual but reachable — treat
-		// it as unknown so the caller does not over-trust an absent state.
-		return domain.PRCheckUnknown
-	}
-	return domain.PRCheckUnknown
+	return state
 }
 
 // checkSuiteConclusion is the upper-cased conclusion of the check suite a
@@ -809,11 +722,11 @@ func isFailingCheckStatus(s domain.PRCheckStatus) bool {
 // other "PR isn't on GitHub" outcome).
 func parsePRURL(prURL string) (string, string, int, error) {
 	if prURL == "" {
-		return "", "", 0, fmt.Errorf("%w: empty PR url", ErrNotFound)
+		return "", "", 0, errors.Errorf("%w: empty PR url", ErrNotFound)
 	}
 	u, err := url.Parse(prURL)
 	if err != nil {
-		return "", "", 0, fmt.Errorf("%w: parse url: %w", ErrNotFound, err)
+		return "", "", 0, errors.Errorf("%w: parse url: %w", ErrNotFound, err)
 	}
 	host := strings.ToLower(u.Host)
 	// Accept github.com (web) and api.github.com (REST/GraphQL). GitHub
@@ -829,7 +742,7 @@ func parsePRURL(prURL string) (string, string, int, error) {
 	case strings.HasSuffix(host, ".github.com") || strings.HasSuffix(host, ".ghe.io"):
 		// enterprise
 	default:
-		return "", "", 0, fmt.Errorf("%w: host %q is not a github host", ErrNotFound, host)
+		return "", "", 0, errors.Errorf("%w: host %q is not a github host", ErrNotFound, host)
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	// Web form: /owner/repo/pull/123
@@ -837,7 +750,7 @@ func parsePRURL(prURL string) (string, string, int, error) {
 		owner, repo := parts[0], parts[1]
 		n, err := strconv.Atoi(parts[3])
 		if err != nil || n <= 0 {
-			return "", "", 0, fmt.Errorf("%w: bad PR number %q", ErrNotFound, parts[3])
+			return "", "", 0, errors.Errorf("%w: bad PR number %q", ErrNotFound, parts[3])
 		}
 		return owner, repo, n, nil
 	}
@@ -846,11 +759,11 @@ func parsePRURL(prURL string) (string, string, int, error) {
 		owner, repo := parts[1], parts[2]
 		n, err := strconv.Atoi(parts[4])
 		if err != nil || n <= 0 {
-			return "", "", 0, fmt.Errorf("%w: bad PR number %q", ErrNotFound, parts[4])
+			return "", "", 0, errors.Errorf("%w: bad PR number %q", ErrNotFound, parts[4])
 		}
 		return owner, repo, n, nil
 	}
-	return "", "", 0, fmt.Errorf("%w: not a github PR url: %s", ErrNotFound, prURL)
+	return "", "", 0, errors.Errorf("%w: not a github PR url: %s", ErrNotFound, prURL)
 }
 
 func repoPath(owner, repo string, elems ...string) string {

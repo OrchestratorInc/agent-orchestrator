@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Info, Loader2 } from "@/components/app-icons";
+import { Info } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import type { ConversationContentSummary } from "../../types/conversation";
 import { cn } from "../../lib/utils";
@@ -222,7 +222,7 @@ export function HumanMessageEditor({
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<span aria-hidden="true" className="flex h-6 items-center text-muted-foreground">
-									<Info className="size-3.5" />
+									<Info className="size-icon-sm" />
 								</span>
 							</TooltipTrigger>
 							<TooltipContent side="bottom">{t("chat.edit.branchNote")}</TooltipContent>
@@ -248,17 +248,15 @@ export function HumanMessageEditor({
 					<TooltipTrigger asChild>
 						<span className="inline-flex">
 							<Button
+								loading={pending} loadingLabel={shownRecoveryLabel ?? t("browser.sending")}
 								type="button"
 								variant="primary"
 								size="xs"
 								onClick={submit}
 								disabled={sendDisabled}
 								aria-label={shownRecoveryLabel ?? t("chat.edit.send")}
-								className="relative"
 							>
-								{/* The spinner sits over the label, so the button keeps its width. */}
-								<span className={cn(pending && "invisible")}>{shownRecoveryLabel ?? t("chat.edit.sendAction")}</span>
-								{pending ? <Loader2 aria-hidden="true" className="absolute size-3.5 animate-spin" /> : null}
+								{shownRecoveryLabel ?? t("chat.edit.sendAction")}
 							</Button>
 						</span>
 					</TooltipTrigger>

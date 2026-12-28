@@ -5,14 +5,14 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/searchtext"
 )
@@ -29,6 +29,7 @@ const sessionSearchFilterSQL = `
   -- A deleted session's documents are removed after it, in batches; until
   -- then they are not results.
   AND d.session_id NOT IN (SELECT session_id FROM session_search_deleted)
+  AND d.session_id NOT IN (SELECT id FROM sessions WHERE requested_output = 'routine')
   AND (? = '' OR d.project_id = ?)
   AND (? = '' OR d.harness = ?)
   AND (? = '' OR d.session_id = ?)
@@ -80,7 +81,8 @@ func sessionSearchFilterArgs(params domain.SessionSearchParams) []any {
 // the sessions table aliased as s: a browse that dropped one (a pasted PR's
 // session, path:, !term) listed every session instead.
 const browseSessionFilterSQL = `
-WHERE (? = '' OR s.project_id = ?)
+WHERE s.requested_output <> 'routine'
+  AND (? = '' OR s.project_id = ?)
   AND (? = '' OR s.harness = ?)
   AND (? = '' OR s.id = ?)
   AND (? = '' OR s.id IN (
@@ -121,31 +123,35 @@ func browseSessionFilterArgs(params domain.SessionSearchParams) []any {
 	}
 }
 
-// searchSessionSearchDocsSQL ranks candidates and returns one page.
+// sessionSearchHitColumnsSQL and sessionSearchHitJoinsSQL read one result row.
 //
-// Scoring is bm25 throughout. FTS5's bm25 weights the title column above paths
-// above body, and the document's kind multiplies the score
-// (domain.SessionSearchKindWeights). FTS5 scores are negative, better is more
-// negative, so a weight above 1 promotes and ascending order is best-first.
+// A reviewer chat stays searchable after its review is archived (which is
+// what ending a session does) or switched to the terminal, because "any word
+// from any past session" includes it. It is only openable while the review is
+// live in Chat, which is when the app shows that transcript; otherwise the
+// result opens the session itself rather than a reviewer chat that cannot
+// render, so it carries neither the review id nor a message to scroll to.
+const sessionSearchHitColumnsSQL = `d.session_id, d.project_id, d.harness, d.kind,
+       CASE WHEN d.source_key LIKE 'review:%' AND rv.id IS NULL THEN '' ELSE d.message_id END`
+
+const sessionSearchHitJoinsSQL = `
+LEFT JOIN session_search_text t ON t.id = d.id
+LEFT JOIN review rv ON d.source_key = 'review:' || rv.id AND rv.is_archived = 0 AND rv.interface_mode = 'chat'`
+
+// searchSessionSearchDocsSQL lists matching documents, or, grouped, the best
+// document of each session, and returns one page. Which sessions come first is
+// decided by searchSessions, except for a recency sort.
 //
-// Order, most significant first:
+// FTS5's bm25 weights the title column above paths above body, and the
+// document's kind multiplies the score (domain.SessionSearchKindWeights). FTS5
+// scores are negative, better is more negative, so a weight above 1 promotes
+// and ascending order is best-first. Documents that hold every ranked word as
+// typed come before those that match only a widened form; recency, then id,
+// keep equal scores in a stable order while typing.
 //
-//  1. name: grouped by session, sessions whose name holds every typed word
-//     come first (sessionsNamedFor). bm25 cannot see a name match: a session
-//     with nothing indexed but its name, or one mentioned hundreds of times
-//     elsewhere, would otherwise lose to volume.
-//  2. exact: candidates that hold every ranked word as typed come before
-//     those that match only a widened form (the stem's prefix, or a longer
-//     word), which bm25 cannot tell apart. For a grouped session, any one
-//     exact document lifts the session and is the row it is shown as.
-//  3. rank: the weighted bm25 score (for a grouped session, its best document
-//     plus a quarter of the rest; domain.SessionSearchTailWeight).
-//  4. recency, then id, so equal scores keep a stable order while typing.
-//
-// When grouped, each session contributes its single best document, so one
-// long session cannot fill a page. Snippets are cut from the page's rows by
-// domain.SessionSearchSnippet, and the total is COUNT(*) OVER () on the
-// collapsed rows before LIMIT, so neither needs a second full-text pass.
+// Snippets are cut from the page's rows by domain.SessionSearchSnippet, and the
+// total is COUNT(*) OVER () on the collapsed rows before LIMIT, so neither
+// needs a second full-text pass.
 const searchSessionSearchDocsSQL = `
 WITH candidates AS (
     -- Stage one: FTS5 alone ranks the matches by raw bm25 and keeps the best
@@ -180,8 +186,6 @@ matched AS (
                WHEN 'tool' THEN ?
                ELSE ?
            END AS rank,
-           -- Sessions named for the query (a JSON array; '' when none).
-           CASE WHEN ? <> '' AND d.session_id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END AS name_tier,
            -- Holds every ranked word as typed ('' when nothing was widened).
            CASE WHEN ? = '' OR d.id IN (
                SELECT rowid FROM session_search_fts WHERE session_search_fts MATCH ?
@@ -190,7 +194,6 @@ matched AS (
     JOIN session_search_docs d ON d.id = c.id
     WHERE 1 = 1` + sessionSearchFilterSQL + `
       -- Paging past the candidate cap leaves out what the capped part returned.
-      AND (? = '' OR d.session_id NOT IN (SELECT value FROM json_each(?)))
       AND (? = '' OR d.id NOT IN (SELECT value FROM json_each(?)))
 ),
 -- The row's match count ("· 7 matches") is not computed here: these are the
@@ -214,36 +217,8 @@ ranked AS (
                         m.exact_tier, m.rank, m.created_at DESC, m.id
            ) AS position_in_session,
            0 AS session_matches,
-           MIN(m.rank) OVER (PARTITION BY m.session_id) AS session_best_rank,
-           MIN(m.exact_tier) OVER (PARTITION BY m.session_id) AS session_exact_tier,
-           ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.rank, m.id) AS rank_in_session,
            COUNT(*) OVER () AS candidate_count
     FROM matched m
-),
-tailed AS (
-    -- A session's tail: its next-best matches after the best one, at most
-    -- domain.SessionSearchTailDepth of them. An unbounded tail lets a long
-    -- session win on volume alone: the orchestrator, which relays every
-    -- worker's messages, outranked the session named exactly what was typed.
-    SELECT r.*,
-           SUM(CASE WHEN r.rank_in_session > 1 AND r.rank_in_session <= ? + 1 THEN r.rank ELSE 0 END)
-               OVER (PARTITION BY r.session_id) AS session_tail
-    FROM ranked r
-),
-scored AS (
-    -- One blended score per session: its best document, title or content (the
-    -- title column weighs 8x in bm25, so a name match leads), plus a fraction
-    -- of its tail (domain.SessionSearchTailWeight).
-    -- Ungrouped rows score, and tier, as themselves.
-    SELECT r.*,
-           CASE WHEN ? = 1 THEN r.session_best_rank + ? * r.session_tail ELSE r.rank END AS score,
-           CASE WHEN ? = 1 THEN r.session_exact_tier ELSE r.exact_tier END AS order_exact_tier,
-           -- The name tier ranks sessions by relevance; single messages and a
-           -- recency sort keep their own order, though each row still says
-           -- whether its session is named for the query.
-           CASE WHEN ? = 1 AND ? = 0 THEN r.name_tier ELSE 1 END AS order_name_tier
-    FROM tailed r
-    WHERE r.position_in_session = 1
 ),
 page AS (
     -- The page is cut before any text is read: the window total is computed
@@ -251,28 +226,20 @@ page AS (
     -- LIMIT are joined to their text below.
     SELECT r.*, COUNT(*) OVER () AS match_total,
            CASE WHEN ? = 1 THEN r.created_at END AS recency
-    FROM scored r
-    ORDER BY recency DESC, r.order_name_tier ASC, r.order_exact_tier ASC, r.score ASC, r.created_at DESC, r.id
+    FROM ranked r
+    WHERE r.position_in_session = 1
+    ORDER BY recency DESC, r.exact_tier ASC, r.rank ASC, r.created_at DESC, r.id
     LIMIT ? OFFSET ?
 )
--- A reviewer chat stays searchable after its review is archived (which is
--- what ending a session does) or switched to the terminal, because "any word
--- from any past session" includes it. It is only openable while the review is
--- live in Chat, which is when the app shows that transcript; otherwise the
--- result opens the session itself rather than a reviewer chat that cannot
--- render, so it carries neither the review id nor a message to scroll to.
-SELECT p.id, d.session_id, d.project_id, d.harness, d.kind,
-       CASE WHEN d.source_key LIKE 'review:%' AND rv.id IS NULL THEN '' ELSE d.message_id END,
+SELECT p.id, ` + sessionSearchHitColumnsSQL + `,
        d.seq,
-       COALESCE(t.title, ''), d.created_at, p.score, p.session_matches,
+       COALESCE(t.title, ''), d.created_at, p.rank, p.session_matches,
        CASE WHEN ? = 1 THEN NULL ELSE t.body END,
        p.match_total, p.candidate_count,
-       COALESCE(rv.id, ''), p.name_tier = 0
+       COALESCE(rv.id, '')
 FROM page p
-JOIN session_search_docs d ON d.id = p.id
-LEFT JOIN session_search_text t ON t.id = p.id
-LEFT JOIN review rv ON d.source_key = 'review:' || rv.id AND rv.is_archived = 0 AND rv.interface_mode = 'chat'
-ORDER BY p.recency DESC, p.order_name_tier ASC, p.order_exact_tier ASC, p.score ASC, p.created_at DESC, p.id;`
+JOIN session_search_docs d ON d.id = p.id` + sessionSearchHitJoinsSQL + `
+ORDER BY p.recency DESC, p.exact_tier ASC, p.rank ASC, p.created_at DESC, p.id;`
 
 // browseSessionSearchDocsSQL lists one row per session for the recency view.
 //
@@ -285,13 +252,14 @@ SELECT s.id, COALESCE(s.project_id, ''), s.harness,
        'title', '', 0,
        COALESCE(NULLIF(s.display_name, ''), s.id),
        ` + sessionCreatedMillisSQL + `,
+       ` + sessionLastUsedMillisSQL + `,
        0.0 AS rank,
        (SELECT dt.body FROM session_search_docs d
         JOIN session_search_text dt ON dt.id = d.id
         WHERE d.session_id = s.id AND length(dt.body) > 1
         ORDER BY d.seq DESC LIMIT 1) AS snippet
 FROM sessions s` + browseSessionFilterSQL + `
-ORDER BY s.created_at DESC, s.id
+ORDER BY ` + sessionLastUsedSQL + ` DESC, s.id
 LIMIT ? OFFSET ?;`
 
 // sessionSearchCandidateCap is how many raw-bm25 candidates the ranking stage
@@ -338,6 +306,9 @@ func sessionSearchFiltered(params domain.SessionSearchParams) bool {
 // bm25 and the final order also applies kind weights and tiers, so the two
 // orders disagree. Pages inside the cap, nearly all of them, cost one pass.
 func (s *Store) SearchSessionSearchDocs(ctx context.Context, params domain.SessionSearchParams) ([]domain.SessionSearchHit, error) {
+	if params.Sort != domain.SessionSearchSortRecent && params.Group != domain.SessionSearchGroupMessage {
+		return s.searchSessions(ctx, params)
+	}
 	capped := sessionSearchCandidateCap
 	if params.Sort == domain.SessionSearchSortRecent || sessionSearchFiltered(params) {
 		capped = -1
@@ -359,20 +330,12 @@ func (s *Store) SearchSessionSearchDocs(ctx context.Context, params domain.Sessi
 		return hits, err
 	}
 	pass := sessionSearchPass{capped: -1, limit: limit - len(hits)}
-	if params.Group != domain.SessionSearchGroupMessage {
-		ids := make([]string, 0, len(capPart))
-		for _, hit := range capPart {
-			ids = append(ids, hit.SessionID)
-		}
-		pass.excludeSessions = jsonArray(ids)
-	} else {
-		ids := make([]int64, 0, len(capPart))
-		for _, hit := range capPart {
-			ids = append(ids, hit.DocID)
-		}
-		encoded, _ := json.Marshal(ids)
-		pass.excludeDocs = string(encoded)
+	ids := make([]int64, 0, len(capPart))
+	for _, hit := range capPart {
+		ids = append(ids, hit.DocID)
 	}
+	encoded, _ := json.Marshal(ids)
+	pass.excludeDocs = string(encoded)
 	rest := params
 	rest.Offset = max(0, params.Offset-len(capPart))
 	more, _, err := s.searchSessionSearchDocs(ctx, rest, pass)
@@ -389,12 +352,11 @@ func (s *Store) SearchSessionSearchDocs(ctx context.Context, params domain.Sessi
 
 // sessionSearchPass shapes one ranked query: how many stage-one candidates to
 // keep (-1: all), a row limit overriding the request's (0: the request's), and
-// sessions or documents (JSON arrays) to leave out.
+// documents (a JSON array) to leave out.
 type sessionSearchPass struct {
-	capped          int
-	limit           int
-	excludeSessions string
-	excludeDocs     string
+	capped      int
+	limit       int
+	excludeDocs string
 }
 
 // searchSessionSearchDocs runs one ranked query against the index and reports
@@ -419,13 +381,11 @@ func (s *Store) searchSessionSearchDocs(ctx context.Context, params domain.Sessi
 	if recent == 0 {
 		exact = params.ExactQuery
 	}
-	// Sessions named for the query. They lead a relevance-ranked session list
-	// (order_name_tier), and every row says whether its session is one of them,
-	// whatever the sort or grouping.
-	named, err := s.sessionsNamedFor(ctx, params.HighlightTerms)
+	facts, err := s.sessionSearchFacts(ctx)
 	if err != nil {
 		return nil, false, err
 	}
+	terms := sessionSearchRankTerms(params)
 	weights := domain.SessionSearchKindWeights
 	args := make([]any, 0, 40)
 	args = append(args, params.MatchQuery, capped,
@@ -435,19 +395,18 @@ func (s *Store) searchSessionSearchDocs(ctx context.Context, params domain.Sessi
 		weights[domain.SessionSearchKindAssistant],
 		weights[domain.SessionSearchKindTool],
 		weights[domain.SessionSearchKindCommand],
-		named, named,
 		exact, exact,
 	)
 	args = append(args, sessionSearchFilterArgs(params)...)
-	args = append(args, pass.excludeSessions, pass.excludeSessions, pass.excludeDocs, pass.excludeDocs)
+	args = append(args, pass.excludeDocs, pass.excludeDocs)
 	skipSnippets := 0
 	if params.SkipSnippets {
 		skipSnippets = 1
 	}
-	args = append(args, grouped, recent, domain.SessionSearchTailDepth, grouped, domain.SessionSearchTailWeight, grouped, grouped, recent, recent, limit, offset, skipSnippets)
+	args = append(args, grouped, recent, recent, limit, offset, skipSnippets)
 	rows, err := s.searchReader().QueryContext(ctx, searchSessionSearchDocsSQL, args...)
 	if err != nil {
-		return nil, false, fmt.Errorf("search session index: %w", err)
+		return nil, false, errors.Errorf("search session index: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	hits := make([]domain.SessionSearchHit, 0, limit)
@@ -460,28 +419,37 @@ func (s *Store) searchSessionSearchDocs(ctx context.Context, params domain.Sessi
 		if err := rows.Scan(
 			&docID, &hit.SessionID, &hit.ProjectID, &hit.Harness, &kind, &hit.MessageID, &hit.Seq,
 			&hit.Title, &createdAt, &hit.Rank, &hit.SessionMatches, &body, &hit.MatchTotal, &candidates,
-			&hit.ReviewID, &hit.NamedForQuery,
+			&hit.ReviewID,
 		); err != nil {
-			return nil, false, fmt.Errorf("scan session search hit: %w", err)
+			return nil, false, errors.Errorf("scan session search hit: %w", err)
 		}
 		hit.Kind = domain.SessionSearchKind(kind)
 		hit.DocID = docID
+		hit.NamedForQuery = domain.SessionSearchNameHasAllTerms(facts[hit.SessionID].name, terms)
 		hit.CreatedAt = time.UnixMilli(createdAt).UTC()
 		hit.MatchTotalCapped = capped > 0 && candidates >= int64(capped)
 		capReached = capReached || hit.MatchTotalCapped
 		if !params.SkipSnippets {
-			text := hit.Title
-			if hit.Kind != domain.SessionSearchKindTitle || hit.Title == "" {
-				text = searchtext.Decode(body)
-			}
-			hit.Snippet = domain.SessionSearchSnippet(text, params.HighlightTerms)
+			hit.Snippet = sessionSearchHitSnippet(hit, body, params)
 		}
 		hits = append(hits, hit)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, false, fmt.Errorf("iterate session search hits: %w", err)
+		return nil, false, errors.Errorf("iterate session search hits: %w", err)
 	}
 	return hits, capReached, nil
+}
+
+func sessionSearchHitSnippet(hit domain.SessionSearchHit, body []byte, params domain.SessionSearchParams) string {
+	text, terms := hit.Title, params.HighlightTerms
+	if hit.Kind != domain.SessionSearchKindTitle || hit.Title == "" {
+		text = searchtext.Decode(body)
+	} else {
+		for _, term := range params.RankTerms {
+			terms = slices.Concat(terms, term.Corrections)
+		}
+	}
+	return domain.SessionSearchSnippet(text, terms)
 }
 
 // CountSessionSearchDocsMatching returns how many results a query has, ignoring
@@ -503,7 +471,7 @@ FROM session_search_fts
 JOIN session_search_docs d ON d.id = session_search_fts.rowid
 WHERE session_search_fts MATCH ?`+sessionSearchFilterSQL, args...).Scan(&count)
 	if err != nil {
-		return 0, fmt.Errorf("count session search matches: %w", err)
+		return 0, errors.Errorf("count session search matches: %w", err)
 	}
 	return count, nil
 }
@@ -516,7 +484,7 @@ func (s *Store) CountSessionSearchSessionsBrowsing(ctx context.Context, params d
 		browseSessionFilterArgs(params)...,
 	).Scan(&count)
 	if err != nil {
-		return 0, fmt.Errorf("count session search browse rows: %w", err)
+		return 0, errors.Errorf("count session search browse rows: %w", err)
 	}
 	return count, nil
 }
@@ -530,28 +498,31 @@ func (s *Store) BrowseSessionSearchDocs(ctx context.Context, params domain.Sessi
 	args := append(browseSessionFilterArgs(params), limit, offset)
 	rows, err := s.searchReader().QueryContext(ctx, browseSessionSearchDocsSQL, args...)
 	if err != nil {
-		return nil, fmt.Errorf("browse session index: %w", err)
+		return nil, errors.Errorf("browse session index: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	hits := make([]domain.SessionSearchHit, 0, limit)
 	for rows.Next() {
 		var hit domain.SessionSearchHit
-		var createdAt int64
+		var createdAt, lastUsedAt int64
 		var kind string
 		var preview []byte
 		if err := rows.Scan(
 			&hit.SessionID, &hit.ProjectID, &hit.Harness, &kind, &hit.MessageID, &hit.Seq,
-			&hit.Title, &createdAt, &hit.Rank, &preview,
+			&hit.Title, &createdAt, &lastUsedAt, &hit.Rank, &preview,
 		); err != nil {
-			return nil, fmt.Errorf("scan session search browse row: %w", err)
+			return nil, errors.Errorf("scan session search browse row: %w", err)
 		}
 		hit.Snippet = searchtext.Decode(preview)
 		hit.Kind = domain.SessionSearchKind(kind)
 		hit.CreatedAt = time.UnixMilli(createdAt).UTC()
+		if lastUsedAt > 0 {
+			hit.LastUsedAt = time.UnixMilli(lastUsedAt).UTC()
+		}
 		hits = append(hits, hit)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate session search browse rows: %w", err)
+		return nil, errors.Errorf("iterate session search browse rows: %w", err)
 	}
 	return hits, nil
 }
@@ -569,7 +540,7 @@ func (s *Store) SessionSearchMatchCounts(ctx context.Context, matchQuery string,
 	}
 	ids, err := json.Marshal(sessionIDs)
 	if err != nil {
-		return nil, fmt.Errorf("encode session ids: %w", err)
+		return nil, errors.Errorf("encode session ids: %w", err)
 	}
 	rows, err := s.searchReader().QueryContext(ctx, `
 SELECT d.session_id, COUNT(DISTINCT COALESCE(NULLIF(d.message_id, ''),
@@ -583,19 +554,19 @@ WHERE d.session_id IN (SELECT value FROM json_each(?))
   AND d.id IN (SELECT rowid FROM session_search_fts WHERE session_search_fts MATCH ?)
 GROUP BY d.session_id`, string(ids), matchQuery)
 	if err != nil {
-		return nil, fmt.Errorf("count session search matches: %w", err)
+		return nil, errors.Errorf("count session search matches: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id string
 		var count int
 		if err := rows.Scan(&id, &count); err != nil {
-			return nil, fmt.Errorf("scan session search match count: %w", err)
+			return nil, errors.Errorf("scan session search match count: %w", err)
 		}
 		counts[id] = count
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate session search match counts: %w", err)
+		return nil, errors.Errorf("iterate session search match counts: %w", err)
 	}
 	return counts, nil
 }
@@ -604,7 +575,7 @@ GROUP BY d.session_id`, string(ids), matchQuery)
 func (s *Store) CountSessionSearchDocs(ctx context.Context) (int64, error) {
 	var count int64
 	if err := s.searchReader().QueryRowContext(ctx, `SELECT COUNT(*) FROM session_search_docs`).Scan(&count); err != nil {
-		return 0, fmt.Errorf("count session search docs: %w", err)
+		return 0, errors.Errorf("count session search docs: %w", err)
 	}
 	return count, nil
 }
@@ -648,7 +619,7 @@ func (s *Store) UpsertSessionSearchDocs(ctx context.Context, docs []domain.Sessi
 	return s.inSearchTx(ctx, "upsert session search docs", func(executor *sql.Tx) error {
 		docStmt, err := executor.PrepareContext(ctx, upsertSessionSearchDocSQL)
 		if err != nil {
-			return fmt.Errorf("prepare session search upsert: %w", err)
+			return errors.Errorf("prepare session search upsert: %w", err)
 		}
 		defer func() { _ = docStmt.Close() }()
 		ids := make([]int64, len(docs))
@@ -658,7 +629,7 @@ func (s *Store) UpsertSessionSearchDocs(ctx context.Context, docs []domain.Sessi
 				string(doc.Kind), doc.MessageID, doc.Seq,
 				doc.CreatedAt.UnixMilli(), doc.IndexedAt.UnixMilli(), prepared[index].fingerprint,
 			).Scan(&ids[index]); err != nil {
-				return fmt.Errorf("upsert session search doc %s/%s: %w", doc.SourceKey, doc.DocKey, err)
+				return errors.Errorf("upsert session search doc %s/%s: %w", doc.SourceKey, doc.DocKey, err)
 			}
 		}
 		stored, err := sessionSearchStoredHashes(ctx, executor, ids)
@@ -695,14 +666,14 @@ func (s *Store) UpsertSessionSearchDocs(ctx context.Context, docs []domain.Sessi
 		if len(replaced) > 0 {
 			replacedIDs, err := json.Marshal(replaced)
 			if err != nil {
-				return fmt.Errorf("encode replaced session search rows: %w", err)
+				return errors.Errorf("encode replaced session search rows: %w", err)
 			}
 			if _, err := executor.ExecContext(ctx, `
 INSERT INTO session_search_fts (session_search_fts, rowid, title, body, paths)
 SELECT 'delete', t.id, t.title, ao_search_body(t.body), t.paths
 FROM session_search_text t
 WHERE t.id IN (SELECT value FROM json_each(?))`, string(replacedIDs)); err != nil {
-				return fmt.Errorf("remove replaced session search index rows: %w", err)
+				return errors.Errorf("remove replaced session search index rows: %w", err)
 			}
 		}
 		if _, err := executor.ExecContext(ctx, `
@@ -715,13 +686,13 @@ ON CONFLICT (id) DO UPDATE SET
     paths = excluded.paths,
     body = excluded.body,
     hash = excluded.hash`, textRows.String()); err != nil {
-			return fmt.Errorf("store session search text: %w", err)
+			return errors.Errorf("store session search text: %w", err)
 		}
 		if _, err := executor.ExecContext(ctx, `
 INSERT INTO session_search_fts (rowid, title, body, paths)
 SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]')
 FROM json_each(?)`, indexRows.String()); err != nil {
-			return fmt.Errorf("index session search docs: %w", err)
+			return errors.Errorf("index session search docs: %w", err)
 		}
 		return nil
 	})
@@ -731,14 +702,14 @@ FROM json_each(?)`, indexRows.String()); err != nil {
 func (s *Store) inSearchTx(ctx context.Context, what string, fn func(*sql.Tx) error) error {
 	tx, err := s.searchWriter().BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin %s: %w", what, err)
+		return errors.Errorf("begin %s: %w", what, err)
 	}
 	if err := fn(tx); err != nil {
 		_ = tx.Rollback()
-		return fmt.Errorf("%s: %w", what, err)
+		return errors.Errorf("%s: %w", what, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit %s: %w", what, err)
+		return errors.Errorf("commit %s: %w", what, err)
 	}
 	return nil
 }
@@ -759,11 +730,11 @@ func prepareSessionSearchDocs(docs []domain.SessionSearchDoc) ([]preparedSession
 		hash := searchtext.Hash(title, body, paths)
 		textRow, err := json.Marshal([4]any{title, paths, hex.EncodeToString(searchtext.Encode(body)), hash})
 		if err != nil {
-			return nil, fmt.Errorf("encode session search text row: %w", err)
+			return nil, errors.Errorf("encode session search text row: %w", err)
 		}
 		indexRow, err := json.Marshal([3]any{title, body, paths})
 		if err != nil {
-			return nil, fmt.Errorf("encode session search index row: %w", err)
+			return nil, errors.Errorf("encode session search index row: %w", err)
 		}
 		prepared[index] = preparedSessionSearchDoc{
 			fingerprint: doc.Fingerprint(),
@@ -805,19 +776,19 @@ func (r *jsonRows) String() string { return string(r.b) + "]" }
 func sessionSearchStoredHashes(ctx context.Context, executor gen.DBTX, ids []int64) (map[int64]int64, error) {
 	encoded, err := json.Marshal(ids)
 	if err != nil {
-		return nil, fmt.Errorf("encode session search ids: %w", err)
+		return nil, errors.Errorf("encode session search ids: %w", err)
 	}
 	rows, err := executor.QueryContext(ctx,
 		`SELECT id, hash FROM session_search_text WHERE id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
-		return nil, fmt.Errorf("read session search text hashes: %w", err)
+		return nil, errors.Errorf("read session search text hashes: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	hashes := make(map[int64]int64, len(ids))
 	for rows.Next() {
 		var id, hash int64
 		if err := rows.Scan(&id, &hash); err != nil {
-			return nil, fmt.Errorf("scan session search text hash: %w", err)
+			return nil, errors.Errorf("scan session search text hash: %w", err)
 		}
 		hashes[id] = hash
 	}
@@ -837,7 +808,7 @@ func (s *Store) SessionSearchSourceDocs(ctx context.Context, sourceKey string) (
 	rows, err := s.searchReader().QueryContext(ctx,
 		`SELECT id, doc_key, kind, fingerprint FROM session_search_docs WHERE source_key = ?`, sourceKey)
 	if err != nil {
-		return nil, fmt.Errorf("list session search source docs: %w", err)
+		return nil, errors.Errorf("list session search source docs: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var refs []domain.SessionSearchDocRef
@@ -845,7 +816,7 @@ func (s *Store) SessionSearchSourceDocs(ctx context.Context, sourceKey string) (
 		var ref domain.SessionSearchDocRef
 		var kind string
 		if err := rows.Scan(&ref.ID, &ref.DocKey, &kind, &ref.Fingerprint); err != nil {
-			return nil, fmt.Errorf("scan session search source doc: %w", err)
+			return nil, errors.Errorf("scan session search source doc: %w", err)
 		}
 		ref.Kind = domain.SessionSearchKind(kind)
 		refs = append(refs, ref)
@@ -863,14 +834,14 @@ WHERE state = ? AND harness <> ''
 ORDER BY harness`,
 		string(domain.SessionSearchSourceUnsupported))
 	if err != nil {
-		return nil, fmt.Errorf("list unsupported session search harnesses: %w", err)
+		return nil, errors.Errorf("list unsupported session search harnesses: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var harnesses []string
 	for rows.Next() {
 		var harness string
 		if err := rows.Scan(&harness); err != nil {
-			return nil, fmt.Errorf("scan unsupported session search harness: %w", err)
+			return nil, errors.Errorf("scan unsupported session search harness: %w", err)
 		}
 		harnesses = append(harnesses, harness)
 	}
@@ -887,7 +858,7 @@ func (s *Store) SessionSearchDocFingerprint(ctx context.Context, sourceKey, docK
 		return 0, false, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("read session search doc fingerprint: %w", err)
+		return 0, false, errors.Errorf("read session search doc fingerprint: %w", err)
 	}
 	return fingerprint, true, nil
 }
@@ -898,12 +869,12 @@ func (s *Store) DeleteSessionSearchDocsByID(ctx context.Context, ids []int64) er
 	for start := 0; start < len(ids); start += sessionSearchDeleteBatch {
 		encoded, err := json.Marshal(ids[start:min(start+sessionSearchDeleteBatch, len(ids))])
 		if err != nil {
-			return fmt.Errorf("encode session search ids: %w", err)
+			return errors.Errorf("encode session search ids: %w", err)
 		}
 		if _, err := s.searchWriter().ExecContext(ctx,
 			`DELETE FROM session_search_docs WHERE id IN (SELECT value FROM json_each(?))`, string(encoded),
 		); err != nil {
-			return fmt.Errorf("delete session search docs: %w", err)
+			return errors.Errorf("delete session search docs: %w", err)
 		}
 	}
 	return nil
@@ -920,7 +891,7 @@ func (s *Store) deleteSessionSearchDocsWhere(ctx context.Context, column, value 
 		}
 		result, err := s.searchWriter().ExecContext(ctx, query, value, sessionSearchDeleteBatch)
 		if err != nil {
-			return fmt.Errorf("delete session search docs by %s: %w", column, err)
+			return errors.Errorf("delete session search docs by %s: %w", column, err)
 		}
 		if removed, err := result.RowsAffected(); err != nil || removed < sessionSearchDeleteBatch {
 			return err
@@ -941,14 +912,14 @@ func (s *Store) DeleteSessionSearchDocsForSource(ctx context.Context, sourceKey 
 func (s *Store) SessionSearchOrphanSessions(ctx context.Context, limit int) ([]string, error) {
 	rows, err := s.searchReader().QueryContext(ctx, `SELECT session_id FROM session_search_deleted LIMIT ?`, limit)
 	if err != nil {
-		return nil, fmt.Errorf("list session search orphans: %w", err)
+		return nil, errors.Errorf("list session search orphans: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var ids []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan session search orphan: %w", err)
+			return nil, errors.Errorf("scan session search orphan: %w", err)
 		}
 		ids = append(ids, id)
 	}
@@ -979,19 +950,19 @@ WHERE held.session_id != ''
   AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = held.session_id)
   AND held.session_id NOT IN (SELECT session_id FROM session_search_deleted)`)
 	if err != nil {
-		return 0, fmt.Errorf("list indexed sessions missing from the database: %w", err)
+		return 0, errors.Errorf("list indexed sessions missing from the database: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var ids []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return 0, fmt.Errorf("scan indexed session: %w", err)
+			return 0, errors.Errorf("scan indexed session: %w", err)
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("iterate indexed sessions: %w", err)
+		return 0, errors.Errorf("iterate indexed sessions: %w", err)
 	}
 	recorded := 0
 	for start := 0; start < len(ids); start += sessionSearchMissingBatch {
@@ -1003,7 +974,7 @@ INSERT OR IGNORE INTO session_search_deleted (session_id)
 SELECT value FROM json_each(?)
 WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE id = value)`, jsonArray(batch))
 		if err != nil {
-			return recorded, fmt.Errorf("record sessions missing from the database: %w", err)
+			return recorded, errors.Errorf("record sessions missing from the database: %w", err)
 		}
 		if count, err := result.RowsAffected(); err == nil {
 			recorded += int(count)
@@ -1021,12 +992,12 @@ func (s *Store) DeleteSessionSearchSession(ctx context.Context, sessionID string
 	if _, err := s.searchWriter().ExecContext(ctx,
 		`DELETE FROM session_search_sources WHERE session_id = ?`, sessionID,
 	); err != nil {
-		return fmt.Errorf("delete session search sources: %w", err)
+		return errors.Errorf("delete session search sources: %w", err)
 	}
 	if _, err := s.writeDB.ExecContext(ctx,
 		`DELETE FROM session_search_deleted WHERE session_id = ?`, sessionID,
 	); err != nil {
-		return fmt.Errorf("clear deleted session %s: %w", sessionID, err)
+		return errors.Errorf("clear deleted session %s: %w", sessionID, err)
 	}
 	return nil
 }
@@ -1037,7 +1008,7 @@ func (s *Store) CountSessionSearchDocsForSource(ctx context.Context, sourceKey s
 	if err := s.searchReader().QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM session_search_docs WHERE source_key = ?`, sourceKey,
 	).Scan(&count); err != nil {
-		return 0, fmt.Errorf("count session search docs: %w", err)
+		return 0, errors.Errorf("count session search docs: %w", err)
 	}
 	return count, nil
 }
@@ -1070,7 +1041,7 @@ func (s *Store) UpsertSessionSearchSource(ctx context.Context, source domain.Ses
 		source.Path, source.CursorValue, source.FileSize, source.FileMtime, source.Fingerprint, source.Stamp, source.DocCount,
 		string(source.State), source.LastErrorCode, source.UpdatedAt.UnixMilli(),
 	); err != nil {
-		return fmt.Errorf("upsert session search source %s: %w", source.SourceKey, err)
+		return errors.Errorf("upsert session search source %s: %w", source.SourceKey, err)
 	}
 	return nil
 }
@@ -1094,7 +1065,7 @@ FROM session_search_sources WHERE source_key = ?`, sourceKey,
 		return domain.SessionSearchSource{}, false, nil
 	}
 	if err != nil {
-		return domain.SessionSearchSource{}, false, fmt.Errorf("get session search source: %w", err)
+		return domain.SessionSearchSource{}, false, errors.Errorf("get session search source: %w", err)
 	}
 	source.Kind = domain.SessionSearchSourceKind(kind)
 	source.State = domain.SessionSearchSourceState(state)
@@ -1109,7 +1080,7 @@ func (s *Store) CountSessionSearchSourcesByState(ctx context.Context) (map[domai
 		`SELECT state, COUNT(*) FROM session_search_sources
 WHERE session_id NOT IN (SELECT session_id FROM session_search_deleted) GROUP BY state`)
 	if err != nil {
-		return nil, fmt.Errorf("count session search sources: %w", err)
+		return nil, errors.Errorf("count session search sources: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	counts := map[domain.SessionSearchSourceState]int64{}
@@ -1117,12 +1088,12 @@ WHERE session_id NOT IN (SELECT session_id FROM session_search_deleted) GROUP BY
 		var state string
 		var count int64
 		if err := rows.Scan(&state, &count); err != nil {
-			return nil, fmt.Errorf("scan session search source state: %w", err)
+			return nil, errors.Errorf("scan session search source state: %w", err)
 		}
 		counts[domain.SessionSearchSourceState(state)] = count
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate session search source states: %w", err)
+		return nil, errors.Errorf("iterate session search source states: %w", err)
 	}
 	return counts, nil
 }
@@ -1138,9 +1109,10 @@ SELECT id, COALESCE(project_id, ''), harness, kind, display_name, prompt, latest
        workspace_path, branch, session_mode, is_terminated, hibernated_at IS NOT NULL, created_at,
        agent_session_id, native_transcript_path
 FROM sessions
+WHERE kind <> 'subagent'
 ORDER BY created_at, id`)
 	if err != nil {
-		return nil, fmt.Errorf("list session search targets: %w", err)
+		return nil, errors.Errorf("list session search targets: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var targets []domain.SessionSearchTarget
@@ -1154,7 +1126,7 @@ ORDER BY created_at, id`)
 			&target.IsTerminated, &target.Hibernated, &createdAt,
 			&target.NativeSessionID, &target.NativeTranscriptPath,
 		); err != nil {
-			return nil, fmt.Errorf("scan session search target: %w", err)
+			return nil, errors.Errorf("scan session search target: %w", err)
 		}
 		target.Harness = domain.AgentHarness(harness)
 		target.SessionMode = domain.SessionMode(mode)
@@ -1162,7 +1134,7 @@ ORDER BY created_at, id`)
 		targets = append(targets, target)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate session search targets: %w", err)
+		return nil, errors.Errorf("iterate session search targets: %w", err)
 	}
 	return targets, nil
 }
@@ -1193,7 +1165,7 @@ WHERE
     OR (c.current_review_id IS NOT NULL AND r.session_id IS NOT NULL)
 ORDER BY c.created_at, c.id`)
 	if err != nil {
-		return nil, fmt.Errorf("list session search conversations: %w", err)
+		return nil, errors.Errorf("list session search conversations: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var conversations []domain.SessionSearchConversation
@@ -1209,7 +1181,7 @@ ORDER BY c.created_at, c.id`)
 			&conversation.DisplayName, &harness, &conversation.ReviewID, &conversation.Branch,
 			&sessionCreated, &conversationCreated,
 		); err != nil {
-			return nil, fmt.Errorf("scan session search conversation: %w", err)
+			return nil, errors.Errorf("scan session search conversation: %w", err)
 		}
 		conversation.Harness = domain.AgentHarness(harness)
 		conversation.CreatedAt = conversationCreated.Time
@@ -1219,7 +1191,7 @@ ORDER BY c.created_at, c.id`)
 		conversations = append(conversations, conversation)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate session search conversations: %w", err)
+		return nil, errors.Errorf("iterate session search conversations: %w", err)
 	}
 	return conversations, nil
 }
@@ -1233,6 +1205,10 @@ func (s *Store) SessionSearchVisibleMessages(ctx context.Context, conversationID
 	if err != nil {
 		return nil, err
 	}
+	return sessionSearchMessages(messages), nil
+}
+
+func sessionSearchMessages(messages []domain.ConversationMessage) []domain.SessionSearchMessage {
 	visible := make([]domain.SessionSearchMessage, 0, len(messages))
 	for _, message := range messages {
 		visible = append(visible, domain.SessionSearchMessage{
@@ -1243,7 +1219,7 @@ func (s *Store) SessionSearchVisibleMessages(ctx context.Context, conversationID
 			CreatedAt: message.CreatedAt,
 		})
 	}
-	return visible, nil
+	return visible
 }
 
 // SessionSearchActivities returns the searchable slice of a conversation's
@@ -1254,9 +1230,28 @@ func (s *Store) SessionSearchActivities(ctx context.Context, conversationID stri
 	if err != nil {
 		return nil, err
 	}
-	// Each activity opens at its turn's message: the last one at or before it,
-	// else the turn's first. Only visible messages count, so a result never
-	// points at a message the transcript cannot display.
+	sortBySequence(messages)
+	return sessionSearchActivities(activities, messages), nil
+}
+
+// SessionSearchChatContent is SessionSearchVisibleMessages, SessionSearchActivities
+// and SessionSearchTouchedPaths from one read of the conversation's activities
+// and messages. A chat pass needs all three, and reading each on its own read
+// both tables twice.
+func (s *Store) SessionSearchChatContent(ctx context.Context, conversationID string) ([]domain.SessionSearchMessage, []domain.SessionSearchActivity, []string, error) {
+	activities, messages, err := s.sessionSearchVisibleTimeline(ctx, conversationID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	sorted := slices.Clone(messages)
+	sortBySequence(sorted)
+	return sessionSearchMessages(messages), sessionSearchActivities(activities, sorted), sessionSearchTouchedPaths(activities), nil
+}
+
+// sessionSearchActivities anchors each activity at its turn's message: the last
+// one at or before it, else the turn's first. Only visible messages count, so a
+// result never points at a message the transcript cannot display.
+func sessionSearchActivities(activities []domain.ConversationActivity, messages []domain.ConversationMessage) []domain.SessionSearchActivity {
 	byTurn := map[string][]domain.ConversationMessage{}
 	for _, message := range messages {
 		if message.TurnID != "" {
@@ -1280,7 +1275,7 @@ func (s *Store) SessionSearchActivities(ctx context.Context, conversationID stri
 			CreatedAt: activity.CreatedAt, UpdatedAt: activity.UpdatedAt, AnchorMessageID: anchor,
 		})
 	}
-	return out, nil
+	return out
 }
 
 // sessionSearchVisibleTimeline reads a conversation's activities and messages
@@ -1291,7 +1286,7 @@ func (s *Store) SessionSearchActivities(ctx context.Context, conversationID stri
 func (s *Store) sessionSearchVisibleTimeline(ctx context.Context, conversationID string) ([]domain.ConversationActivity, []domain.ConversationMessage, error) {
 	activityRows, err := s.qr.SelectConversationActivities(ctx, conversationID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list session search activities: %w", err)
+		return nil, nil, errors.Errorf("list session search activities: %w", err)
 	}
 	activities := make([]domain.ConversationActivity, 0, len(activityRows))
 	for _, row := range activityRows {
@@ -1299,10 +1294,13 @@ func (s *Store) sessionSearchVisibleTimeline(ctx context.Context, conversationID
 	}
 	messages, err := s.ConversationMessages(ctx, conversationID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list session search messages: %w", err)
+		return nil, nil, errors.Errorf("list session search messages: %w", err)
 	}
-	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Sequence < messages[j].Sequence })
 	return activities, messages, nil
+}
+
+func sortBySequence(messages []domain.ConversationMessage) {
+	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Sequence < messages[j].Sequence })
 }
 
 // SessionSearchTouchedPaths returns the file paths a conversation's visible
@@ -1311,12 +1309,19 @@ func (s *Store) sessionSearchVisibleTimeline(ctx context.Context, conversationID
 func (s *Store) SessionSearchTouchedPaths(ctx context.Context, conversationID string) ([]string, error) {
 	activityRows, err := s.qr.SelectConversationActivities(ctx, conversationID)
 	if err != nil {
-		return nil, fmt.Errorf("list session search touched paths: %w", err)
+		return nil, errors.Errorf("list session search touched paths: %w", err)
 	}
+	activities := make([]domain.ConversationActivity, 0, len(activityRows))
+	for _, row := range activityRows {
+		activities = append(activities, activityToDomain(row))
+	}
+	return sessionSearchTouchedPaths(activities), nil
+}
+
+func sessionSearchTouchedPaths(activities []domain.ConversationActivity) []string {
 	seen := map[string]struct{}{}
 	var paths []string
-	for _, row := range activityRows {
-		activity := activityToDomain(row)
+	for _, activity := range activities {
 		if activity.Kind != domain.ActivityKindFileChange {
 			continue
 		}
@@ -1328,7 +1333,7 @@ func (s *Store) SessionSearchTouchedPaths(ctx context.Context, conversationID st
 			paths = append(paths, path)
 		}
 	}
-	return paths, nil
+	return paths
 }
 
 // pathsFromFileChangeDetail extracts paths without decoding unrelated provider
@@ -1430,7 +1435,7 @@ LEFT JOIN review r ON r.id = c.current_review_id
 LEFT JOIN sessions s ON s.id = COALESCE(c.current_session_id, r.session_id)
 WHERE c.current_session_id IS NOT NULL OR c.current_review_id IS NOT NULL`)
 	if err != nil {
-		return nil, fmt.Errorf("read session search conversation stamps: %w", err)
+		return nil, errors.Errorf("read session search conversation stamps: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -1439,12 +1444,12 @@ WHERE c.current_session_id IS NOT NULL OR c.current_review_id IS NOT NULL`)
 			&stamp.ConversationID, &stamp.MessageCount, &stamp.MessageSeqMax,
 			&stamp.ActivityCount, &stamp.ActivitySeqMax, &stamp.UpdatedAt, &stamp.Witness,
 		); err != nil {
-			return nil, fmt.Errorf("scan session search conversation stamp: %w", err)
+			return nil, errors.Errorf("scan session search conversation stamp: %w", err)
 		}
 		stamps[stamp.ConversationID] = stamp
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate session search conversation stamps: %w", err)
+		return nil, errors.Errorf("iterate session search conversation stamps: %w", err)
 	}
 	return stamps, nil
 }

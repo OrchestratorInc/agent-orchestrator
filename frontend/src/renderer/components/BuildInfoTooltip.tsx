@@ -100,7 +100,7 @@ export function BuildInfoTooltip({ children }: { children: React.ReactNode }) {
             // Show the whole branch: a name longer than the card wraps instead of truncating
             // (the tooltip ignores the pointer, so a title attribute could never reveal it).
             <div className="flex items-start gap-1.5 border-t border-border pt-2 text-muted-foreground">
-              <GitBranch aria-hidden="true" className="mt-px size-3 shrink-0" />
+              <GitBranch aria-hidden="true" className="mt-px size-icon-xs shrink-0" />
               <span className="min-w-0 font-mono text-caption [overflow-wrap:anywhere]">{DEV_BUILD_INFO.branch}</span>
             </div>
           ) : null}

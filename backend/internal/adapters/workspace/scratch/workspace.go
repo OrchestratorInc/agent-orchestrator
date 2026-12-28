@@ -2,8 +2,6 @@ package scratch
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,17 +9,24 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // Options configures the scratch workspace adapter.
 type Options struct {
 	ManagedRoot string
+	// RetiredRoots are folders that held session workspaces before their
+	// feature was retired (bots kept theirs under <data>/bots). Sessions
+	// recorded there may still be restored, observed and torn down; nothing
+	// new is ever created in them.
+	RetiredRoots []string
 }
 
 // Workspace creates per-session plain directories under AO's managed root.
 type Workspace struct {
-	managedRoot string
+	managedRoot  string
+	retiredRoots []string
 }
 
 var _ ports.Workspace = (*Workspace)(nil)
@@ -35,12 +40,23 @@ func New(opts Options) (*Workspace, error) {
 	}
 	root, err := physicalAbs(opts.ManagedRoot)
 	if err != nil {
-		return nil, fmt.Errorf("scratch workspace: managed root: %w", err)
+		return nil, errors.Errorf("scratch workspace: managed root: %w", err)
 	}
 	if err := os.MkdirAll(root, 0o750); err != nil {
-		return nil, fmt.Errorf("scratch workspace: create managed root: %w", err)
+		return nil, errors.Errorf("scratch workspace: create managed root: %w", err)
 	}
-	return &Workspace{managedRoot: filepath.Clean(root)}, nil
+	w := &Workspace{managedRoot: filepath.Clean(root)}
+	for _, retired := range opts.RetiredRoots {
+		if strings.TrimSpace(retired) == "" {
+			continue
+		}
+		abs, err := physicalAbs(retired)
+		if err != nil {
+			return nil, errors.Errorf("scratch workspace: retired root: %w", err)
+		}
+		w.retiredRoots = append(w.retiredRoots, filepath.Clean(abs))
+	}
+	return w, nil
 }
 
 // Create materializes a branchless scratch directory for one session.
@@ -52,22 +68,38 @@ func (w *Workspace) Create(_ context.Context, cfg ports.WorkspaceConfig) (ports.
 	if exists, err := pathExistsNonEmpty(path); err != nil {
 		return ports.WorkspaceInfo{}, err
 	} else if exists {
-		return ports.WorkspaceInfo{}, fmt.Errorf("scratch workspace: path %q already contains files: %w", path, ports.ErrWorkspaceDirty)
+		return ports.WorkspaceInfo{}, errors.Errorf("scratch workspace: path %q already contains files: %w", path, ports.ErrWorkspaceDirty)
 	}
 	if err := os.MkdirAll(path, 0o750); err != nil {
-		return ports.WorkspaceInfo{}, fmt.Errorf("scratch workspace: create %q: %w", path, err)
+		return ports.WorkspaceInfo{}, errors.Errorf("scratch workspace: create %q: %w", path, err)
 	}
 	return ports.WorkspaceInfo{Path: path, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}, nil
 }
 
 // Restore ensures the preserved scratch directory exists and returns it.
+// For a path under a retired root (such as a former bot worker), Restore never
+// creates a fresh empty directory: if the folder is already gone, its repo
+// checkouts cannot be rebuilt and Restore fails explicitly.
 func (w *Workspace) Restore(_ context.Context, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, error) {
 	path, err := w.restorePath(cfg)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
+	if w.isRetiredPath(path) {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				return ports.WorkspaceInfo{}, errors.Errorf("scratch workspace: retired workspace %q no longer exists and cannot be rebuilt: %w", path, os.ErrNotExist)
+			}
+			return ports.WorkspaceInfo{}, errors.Errorf("scratch workspace: inspect retired workspace %q: %w", path, statErr)
+		}
+		if !info.IsDir() {
+			return ports.WorkspaceInfo{}, errors.Errorf("scratch workspace: retired workspace %q is not a directory", path)
+		}
+		return ports.WorkspaceInfo{Path: path, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}, nil
+	}
 	if err := os.MkdirAll(path, 0o750); err != nil {
-		return ports.WorkspaceInfo{}, fmt.Errorf("scratch workspace: restore %q: %w", path, err)
+		return ports.WorkspaceInfo{}, errors.Errorf("scratch workspace: restore %q: %w", path, err)
 	}
 	return ports.WorkspaceInfo{Path: path, SessionID: cfg.SessionID, ProjectID: cfg.ProjectID}, nil
 }
@@ -89,7 +121,7 @@ func (w *Workspace) DestroyReclaim(ctx context.Context, info ports.WorkspaceInfo
 }
 
 func (w *Workspace) destroy(_ context.Context, info ports.WorkspaceInfo) (ports.WorkspaceReclaim, error) {
-	path, err := w.validateManagedPath(info.Path)
+	path, err := w.validateRecordedPath(info.Path)
 	if err != nil {
 		return ports.WorkspaceReclaimAlreadyAbsent, err
 	}
@@ -105,7 +137,7 @@ func (w *Workspace) destroy(_ context.Context, info ports.WorkspaceInfo) (ports.
 		return reclaim, err
 	}
 	if contents.userWork {
-		return reclaim, fmt.Errorf("scratch workspace: preserve non-empty %q: %w", path, ports.ErrWorkspaceDirty)
+		return reclaim, errors.Errorf("scratch workspace: preserve non-empty %q: %w", path, ports.ErrWorkspaceDirty)
 	}
 	if err := contents.remove(path); err != nil {
 		return reclaim, err
@@ -199,7 +231,7 @@ func scanScratchContents(root string, releaseAgentState bool) (scratchContents, 
 		return filepath.SkipAll
 	})
 	if err != nil {
-		return scratchContents{}, fmt.Errorf("scratch workspace: inspect %q: %w", root, err)
+		return scratchContents{}, errors.Errorf("scratch workspace: inspect %q: %w", root, err)
 	}
 	return contents, nil
 }
@@ -235,13 +267,13 @@ func (c scratchContents) remove(root string) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("scratch workspace: inspect AO file %q: %w", file.path, err)
+			return errors.Errorf("scratch workspace: inspect AO file %q: %w", file.path, err)
 		}
 		if !os.SameFile(current, file.info) || current.Mode().Type() != file.info.Mode().Type() {
-			return fmt.Errorf("scratch workspace: preserve replaced %q: %w", file.path, ports.ErrWorkspaceDirty)
+			return errors.Errorf("scratch workspace: preserve replaced %q: %w", file.path, ports.ErrWorkspaceDirty)
 		}
 		if err := os.Remove(file.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("scratch workspace: remove AO file %q: %w", file.path, err)
+			return errors.Errorf("scratch workspace: remove AO file %q: %w", file.path, err)
 		}
 	}
 	// Children before parents, the root last.
@@ -252,20 +284,20 @@ func (c scratchContents) remove(root string) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("scratch workspace: inspect %q: %w", dirs[i], err)
+			return errors.Errorf("scratch workspace: inspect %q: %w", dirs[i], err)
 		}
 		if !current.IsDir() {
 			// Replaced by a file or symlink after the scan: not ours to remove.
-			return fmt.Errorf("scratch workspace: preserve replaced %q: %w", dirs[i], ports.ErrWorkspaceDirty)
+			return errors.Errorf("scratch workspace: preserve replaced %q: %w", dirs[i], ports.ErrWorkspaceDirty)
 		}
 		err = os.Remove(dirs[i])
 		if err == nil || errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if nonEmpty, _ := pathExistsNonEmpty(dirs[i]); nonEmpty {
-			return fmt.Errorf("scratch workspace: preserve non-empty %q: %w", dirs[i], ports.ErrWorkspaceDirty)
+			return errors.Errorf("scratch workspace: preserve non-empty %q: %w", dirs[i], ports.ErrWorkspaceDirty)
 		}
-		return fmt.Errorf("scratch workspace: remove empty %q: %w", dirs[i], err)
+		return errors.Errorf("scratch workspace: remove empty %q: %w", dirs[i], err)
 	}
 	return nil
 }
@@ -313,7 +345,7 @@ func (w *Workspace) AddExclude(context.Context, ports.WorkspaceInfo, ...string) 
 // ObserveWorkspace validates the managed path and returns a path-only
 // observation. Scratch projects intentionally have no fabricated Git facts.
 func (w *Workspace) ObserveWorkspace(_ context.Context, info ports.WorkspaceInfo) (ports.WorkspaceObservation, error) {
-	path, err := w.validateManagedPath(info.Path)
+	path, err := w.validateRecordedPath(info.Path)
 	if err != nil {
 		return ports.WorkspaceObservation{}, err
 	}
@@ -342,39 +374,67 @@ func (w *Workspace) managedPath(cfg ports.WorkspaceConfig) (string, error) {
 
 func (w *Workspace) restorePath(cfg ports.WorkspaceConfig) (string, error) {
 	if strings.TrimSpace(cfg.Path) != "" {
-		return w.validateManagedPath(filepath.Clean(cfg.Path))
+		return w.validateRecordedPath(filepath.Clean(cfg.Path))
 	}
 	return w.managedPath(cfg)
 }
 
 func validatePathComponent(name, value string) error {
 	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("scratch workspace: %s is required", name)
+		return errors.Errorf("scratch workspace: %s is required", name)
 	}
 	if strings.ContainsAny(value, `/\`) || value == "." || value == ".." {
-		return fmt.Errorf("scratch workspace: %s %q must not contain path separators or traversal components", name, value)
+		return errors.Errorf("scratch workspace: %s %q must not contain path separators or traversal components", name, value)
 	}
 	return nil
 }
 
+// validateRecordedPath checks a path a session already recorded: inside the
+// managed root, or strictly inside a retired root.
+func (w *Workspace) validateRecordedPath(path string) (string, error) {
+	physical, err := w.validateManagedPath(path)
+	if err == nil || !errors.Is(err, ports.ErrWorkspaceUnsafePath) || len(w.retiredRoots) == 0 || !filepath.IsAbs(path) {
+		return physical, err
+	}
+	resolved, resolveErr := physicalAbs(filepath.Clean(path))
+	if resolveErr != nil {
+		return "", err
+	}
+	for _, root := range w.retiredRoots {
+		if inside, insideErr := pathWithin(root, resolved); insideErr == nil && inside && !samePath(resolved, root) {
+			return resolved, nil
+		}
+	}
+	return "", err
+}
+
+func (w *Workspace) isRetiredPath(path string) bool {
+	for _, root := range w.retiredRoots {
+		if inside, err := pathWithin(root, path); err == nil && inside && !samePath(path, root) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *Workspace) validateManagedPath(path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
-		return "", fmt.Errorf("scratch workspace: empty path: %w", ports.ErrWorkspaceUnsafePath)
+		return "", errors.Errorf("scratch workspace: empty path: %w", ports.ErrWorkspaceUnsafePath)
 	}
 	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("scratch workspace: %q is not absolute: %w", path, ports.ErrWorkspaceUnsafePath)
+		return "", errors.Errorf("scratch workspace: %q is not absolute: %w", path, ports.ErrWorkspaceUnsafePath)
 	}
 	clean := filepath.Clean(path)
 	physical, err := physicalAbs(clean)
 	if err != nil {
-		return "", fmt.Errorf("scratch workspace: resolve path %q: %w", path, err)
+		return "", errors.Errorf("scratch workspace: resolve path %q: %w", path, err)
 	}
 	inside, err := pathWithin(w.managedRoot, physical)
 	if err != nil {
 		return "", err
 	}
 	if !inside || samePath(physical, w.managedRoot) {
-		return "", fmt.Errorf("scratch workspace: path %q is outside managed root %q: %w", physical, w.managedRoot, ports.ErrWorkspaceUnsafePath)
+		return "", errors.Errorf("scratch workspace: path %q is outside managed root %q: %w", physical, w.managedRoot, ports.ErrWorkspaceUnsafePath)
 	}
 	return physical, nil
 }
@@ -387,7 +447,7 @@ func pathExistsNonEmpty(path string) (bool, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	return false, fmt.Errorf("scratch workspace: inspect %q: %w", path, err)
+	return false, errors.Errorf("scratch workspace: inspect %q: %w", path, err)
 }
 
 func physicalAbs(path string) (string, error) {
@@ -417,7 +477,7 @@ func physicalAbs(path string) (string, error) {
 func pathWithin(root, path string) (bool, error) {
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
-		return false, fmt.Errorf("scratch workspace: compare paths: %w", err)
+		return false, errors.Errorf("scratch workspace: compare paths: %w", err)
 	}
 	return rel == "." || (rel != "" && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))), nil
 }

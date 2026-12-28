@@ -32,8 +32,9 @@ type devImportProjectsResponse struct {
 
 func newDevCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "dev",
-		Short: "Developer utilities",
+		Use:    "dev",
+		Short:  "Developer utilities",
+		Hidden: true,
 	}
 	cmd.AddCommand(newDevImportProjectsCommand(ctx))
 	return cmd
@@ -56,7 +57,7 @@ func newDevImportProjectsCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&opts.fromDataDir, "from-data-dir", "", "Orchestrator data dir to read (default ~/.ao/data)")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Report planned changes without writing")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output the import report as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 

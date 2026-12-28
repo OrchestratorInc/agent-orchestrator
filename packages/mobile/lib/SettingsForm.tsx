@@ -1,4 +1,4 @@
-import { FieldGroup, Host, ListItem } from "@expo/ui";
+import { FieldGroup, ListItem } from "@expo/ui";
 import { Button, HStack, Image, Label, LabeledContent, Picker, ProgressView, RNHostView, Spacer, Text, Toggle, VStack } from "@expo/ui/swift-ui";
 import {
 	accessibilityAddTraits,
@@ -48,7 +48,9 @@ import {
 import { SYSTEM_GLASS_HEADER } from "./stackScreenOptions";
 import { appFont } from "./swiftUIFont";
 import { useTheme, useThemeState } from "./ThemeProvider";
+import { keyboardClearance } from "./keyboardClearance";
 import { rowIconWidth, space } from "./tokens";
+import { ScreenHost } from "./native-host";
 
 export { settingsIcons, type SettingsIconName, type SettingsOption, type SettingsTone } from "./SettingsForm.types";
 
@@ -66,7 +68,7 @@ export function SettingsForm({ children, testID }: SettingsFormProps) {
 	const { scheme } = useThemeState();
 	const headerHeight = useHeaderHeight();
 	return (
-		<Host style={[styles.fill, { backgroundColor: t.bgBase }]} colorScheme={scheme}>
+		<ScreenHost style={[styles.fill, { backgroundColor: t.bgBase }]} colorScheme={scheme}>
 			<FieldGroup
 				testID={testID}
 				modifiers={[
@@ -87,6 +89,7 @@ export function SettingsForm({ children, testID }: SettingsFormProps) {
 					// sat under the title and scrolling back up was undone by the next.
 					defaultScrollAnchorForRole("top", "initialOffset"),
 					background(t.bgBase),
+					keyboardClearance(),
 					// Every row's text in the app's family, scaled with Dynamic Type.
 					appFont("body"),
 					foregroundStyle(t.textPrimary),
@@ -95,7 +98,7 @@ export function SettingsForm({ children, testID }: SettingsFormProps) {
 				{SYSTEM_GLASS_HEADER ? <BarSpace height={headerHeight + (leadsWithTitle(children) ? TITLED_BAR_SPACE_OFFSET : UNTITLED_BAR_SPACE_OFFSET)} /> : null}
 				{children}
 			</FieldGroup>
-		</Host>
+		</ScreenHost>
 	);
 }
 
@@ -235,8 +238,20 @@ export function SettingsLinkRow({ icon, label, value, onPress, testID }: Setting
 	);
 }
 
-export function SettingsValueRow({ icon, label, value, tone, loading = false, testID }: SettingsValueRowProps) {
+export function SettingsValueRow({ icon, label, value, tone, loading = false, wraps = false, testID }: SettingsValueRowProps) {
 	const t = useTheme();
+	// Laid out as a meter row is, so the label lines up with the list-item rows.
+	if (wraps && value && !loading) {
+		return (
+			<HStack alignment="top" spacing={12} testID={testID} modifiers={[...rowModifiers(t), accessibilityElement("combine")]}>
+				<RowIcon icon={icon} />
+				<VStack alignment="leading" spacing={space.xs}>
+					<Text modifiers={[foregroundStyle(t.textPrimary)]}>{label}</Text>
+					<Text modifiers={[appFont("subheadline"), foregroundStyle(settingsToneColor(t, tone))]}>{value}</Text>
+				</VStack>
+			</HStack>
+		);
+	}
 	return (
 		<LabeledContent label={<RowLabel icon={icon} label={label} />} testID={testID} modifiers={rowModifiers(t)}>
 			{loading ? <ProgressView /> : value ? <ValueText value={value} color={settingsToneColor(t, tone)} /> : null}
@@ -378,10 +393,10 @@ export function SettingsPickerRow<T extends string>({ icon, label, options, sele
  * of our own rather than an inline Picker: its checkmark is the system accent
  * and follows neither the picker's tint nor the section's, so it stayed blue.
  */
-export function SettingsChoiceSection<T extends string>({ options, selectedValue, onValueChange, footer, testID }: SettingsChoiceSectionProps<T>) {
+export function SettingsChoiceSection<T extends string>({ title, options, selectedValue, onValueChange, footer, testID }: SettingsChoiceSectionProps<T>) {
 	const t = useTheme();
 	return (
-		<SettingsSection footer={footer} testID={testID}>
+		<SettingsSection title={title} footer={footer} testID={testID}>
 			{options.map((option) => {
 				const selected = option.value === selectedValue;
 				return (

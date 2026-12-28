@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // The design canvas tools: the agent draws frames (self-contained HTML pages)
@@ -72,11 +71,18 @@ const maxCanvasFramesPerCall = 20
 const maxCanvasFrameBytes = 2 << 20
 
 func canvasSessionPath() (string, error) {
-	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	return canvasSessionPathFor(strings.TrimSpace(os.Getenv("AO_SESSION_ID")))
+}
+
+func canvasSessionPathFor(sessionID string) (string, error) {
 	if sessionID == "" {
 		return "", errors.New("ao mcp must run inside an Orchestrator chat session (AO_SESSION_ID is not set)")
 	}
 	return "sessions/" + url.PathEscape(sessionID) + "/canvas", nil
+}
+
+func (s *server) canvasSessionPath() (string, error) {
+	return canvasSessionPathFor(s.cfg.sessionID())
 }
 
 func decodeArgs(raw json.RawMessage, out any) error {
@@ -84,7 +90,7 @@ func decodeArgs(raw json.RawMessage, out any) error {
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
+		return errors.Errorf("invalid arguments: %w", err)
 	}
 	return nil
 }
@@ -98,7 +104,7 @@ func mcpJSON(v any) (*mcp.TextContent, error) {
 }
 
 func (s *server) callCanvasRead(ctx context.Context) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -114,7 +120,7 @@ func (s *server) callCanvasRead(ctx context.Context) *mcp.CallToolResult {
 }
 
 func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -125,7 +131,7 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *
 		return mcpToolError(err)
 	}
 	if len(args.Frames) == 0 || len(args.Frames) > maxCanvasFramesPerCall {
-		return mcpToolError(fmt.Errorf("frames must list 1 to %d frames", maxCanvasFramesPerCall))
+		return mcpToolError(errors.Errorf("frames must list 1 to %d frames", maxCanvasFramesPerCall))
 	}
 	for i := range args.Frames {
 		html := args.Frames[i].HTML
@@ -133,7 +139,7 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *
 			continue
 		}
 		if len(*html) > MaxRenderFileBytes {
-			return mcpToolError(fmt.Errorf("frames[%d].html is too long; the limit is %d bytes", i, MaxRenderFileBytes))
+			return mcpToolError(errors.Errorf("frames[%d].html is too long; the limit is %d bytes", i, MaxRenderFileBytes))
 		}
 		inlined, missing, err := InlineLocalImages(*html)
 		if err != nil {
@@ -143,7 +149,7 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *
 			return mcpToolError(MissingImagesError(missing))
 		}
 		if len(inlined) > maxCanvasFrameBytes {
-			return mcpToolError(fmt.Errorf("frames[%d] is %d bytes with its local images inlined; a frame holds at most %d. Use smaller or compressed images", i, len(inlined), maxCanvasFrameBytes))
+			return mcpToolError(errors.Errorf("frames[%d] is %d bytes with its local images inlined; a frame holds at most %d. Use smaller or compressed images", i, len(inlined), maxCanvasFrameBytes))
 		}
 		args.Frames[i].HTML = &inlined
 	}
@@ -151,7 +157,10 @@ func (s *server) callCanvasPutFrames(ctx context.Context, raw json.RawMessage) *
 		Canvas Canvas   `json:"canvas"`
 		IDs    []string `json:"ids"`
 	}
-	if err := s.daemon.PostJSON(ctx, base+"/frames", map[string]any{"frames": args.Frames}, &resp); err != nil {
+	// The canvas places each new frame itself, where the user already watches
+	// it being drawn, so an agent's x and y only move a frame that exists. The
+	// store decides which frames are new as it writes.
+	if err := s.daemon.PostJSON(ctx, base+"/frames", map[string]any{"frames": args.Frames, "placeNew": true}, &resp); err != nil {
 		return mcpToolError(err)
 	}
 	text, err := mcpJSON(resp)
@@ -196,18 +205,18 @@ type CanvasEdit struct {
 func applyCanvasEdits(html string, edits []CanvasEdit) (string, error) {
 	for i, edit := range edits {
 		if edit.Find == "" {
-			return "", fmt.Errorf("edits[%d].find is empty", i)
+			return "", errors.Errorf("edits[%d].find is empty", i)
 		}
 		switch n := strings.Count(html, edit.Find); {
 		case n == 0:
-			return "", fmt.Errorf("edits[%d].find is not in the page; canvas_screenshot shows the page, and find must match its source exactly", i)
+			return "", errors.Errorf("edits[%d].find is not in the page; canvas_screenshot shows the page, and find must match its source exactly", i)
 		case n > 1 && !edit.All:
-			return "", fmt.Errorf("edits[%d].find matches %d places; add more of the surrounding text, or set all to change every one", i, n)
+			return "", errors.Errorf("edits[%d].find matches %d places; add more of the surrounding text, or set all to change every one", i, n)
 		default:
 			// The result's size is known before it is built, so an edit that
 			// multiplies the page is refused without allocating it.
 			if grown := len(html) + n*(len(edit.Replace)-len(edit.Find)); grown > maxCanvasFrameBytes {
-				return "", fmt.Errorf("edits[%d] makes the page %d bytes; a frame holds at most %d", i, grown, maxCanvasFrameBytes)
+				return "", errors.Errorf("edits[%d] makes the page %d bytes; a frame holds at most %d", i, grown, maxCanvasFrameBytes)
 			}
 		}
 		html = strings.ReplaceAll(html, edit.Find, edit.Replace)
@@ -217,7 +226,7 @@ func applyCanvasEdits(html string, edits []CanvasEdit) (string, error) {
 
 // callCanvasEditFrame changes part of a frame's page without resending it.
 func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -239,7 +248,7 @@ func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) *
 		Revision *int   `json:"revision"`
 	}
 	if err := s.daemon.GetJSON(ctx, base+"/frames/"+url.PathEscape(args.ID)+"/source", &source); err != nil {
-		return mcpToolError(fmt.Errorf("no frame %q to edit (canvas_read lists them): %w", args.ID, err))
+		return mcpToolError(errors.Errorf("no frame %q to edit (canvas_read lists them): %w", args.ID, err))
 	}
 	html, err := applyCanvasEdits(source.HTML, args.Edits)
 	if err != nil {
@@ -253,7 +262,7 @@ func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) *
 		return mcpToolError(MissingImagesError(missing))
 	}
 	if len(html) > maxCanvasFrameBytes {
-		return mcpToolError(fmt.Errorf("the edited page is %d bytes; a frame holds at most %d", len(html), maxCanvasFrameBytes))
+		return mcpToolError(errors.Errorf("the edited page is %d bytes; a frame holds at most %d", len(html), maxCanvasFrameBytes))
 	}
 	var resp struct {
 		Canvas Canvas   `json:"canvas"`
@@ -289,7 +298,7 @@ func findCanvasFrame(doc Canvas, id string) (CanvasFrame, bool) {
 // canvasFrameShot renders a frame's page at its own width: the screenshot and
 // a short report, or a note when it cannot (the desktop app is closed).
 func (s *server) canvasFrameShot(ctx context.Context, frame CanvasFrame, html string) []mcp.Content {
-	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	sessionID := s.cfg.sessionID()
 	width := min(max(frame.Width, 240), 1600)
 	resp, _, err := s.postRenderCheck(ctx, sessionID, staticFramePage(html), width)
 	if err != nil {
@@ -327,7 +336,7 @@ func (s *server) canvasFrameShot(ctx context.Context, frame CanvasFrame, html st
 }
 
 func (s *server) callCanvasDeleteFrames(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -351,7 +360,7 @@ func (s *server) callCanvasDeleteFrames(ctx context.Context, raw json.RawMessage
 // callCanvasScreenshot renders one frame at its own width in the desktop app,
 // the way html_preview checks a page.
 func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -370,7 +379,7 @@ func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) 
 	}
 	frame, ok := findCanvasFrame(doc, args.ID)
 	if !ok {
-		return mcpToolError(fmt.Errorf("no frame %q on the canvas; canvas_read lists them", args.ID))
+		return mcpToolError(errors.Errorf("no frame %q on the canvas; canvas_read lists them", args.ID))
 	}
 	var source struct {
 		HTML string `json:"html"`
@@ -386,7 +395,7 @@ func (s *server) callCanvasScreenshot(ctx context.Context, raw json.RawMessage) 
 }
 
 func (s *server) callCanvasResolveComments(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -411,7 +420,7 @@ func (s *server) callCanvasResolveComments(ctx context.Context, raw json.RawMess
 }
 
 func (s *server) callCanvasExport(ctx context.Context, raw json.RawMessage) *mcp.CallToolResult {
-	base, err := canvasSessionPath()
+	base, err := s.canvasSessionPath()
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -446,8 +455,8 @@ const canvasGuide = `The design canvas is an infinite board in the Canvas tab be
 	`The frame clips what does not fit, so set html and body to the frame's size and give the page its own background. ` +
 	`Frames are static HTML and CSS: the canvas does not run JavaScript, so scripts, event handlers and iframes are dropped. ` +
 	`CSS animations, transitions, :hover styles, inline SVG, images and web fonts (Google Fonts links or @font-face) all work. ` +
-	`Lay frames out deliberately: variants of one screen side by side in a row, steps of a flow left to right, separate ideas on separate rows, with gaps of about 80 px. ` +
-	`Coordinates are CSS pixels; x grows right and y grows down. A new frame without x and y goes to the right of the others. ` +
+	`The canvas places each new frame itself, where the user is already watching it being drawn, filling gaps first and growing the board into a compact grid that stays in view. ` +
+	`Coordinates are CSS pixels; x grows right and y grows down. x and y only move a frame that already exists (send its id with them); they are ignored on a new frame. ` +
 	`The user can pin comments on frames, each at a point on the page (x, y), on an area of it (x, y, width, height) or on one element ` +
 	`(its path from <body>, each tag with its place among same-tag siblings, like body>main:1>h1:1, and its tag and text). ` +
 	`canvas_read lists the open ones. Comments the user sends from the chat arrive as comments on the artifact "Design canvas" (File: canvas), ` +
@@ -463,8 +472,8 @@ var canvasFrameItemSchema = map[string]any{
 			"description": "The frame to update. For a new frame, an id to give it; omit it to name the frame after its title.",
 		},
 		"title":  map[string]any{"type": "string", "minLength": 1, "maxLength": 120, "description": "Name shown above the frame, a few words."},
-		"x":      map[string]any{"type": "integer", "description": "Left edge on the board, in CSS pixels."},
-		"y":      map[string]any{"type": "integer", "description": "Top edge on the board, in CSS pixels."},
+		"x":      map[string]any{"type": "integer", "description": "Left edge on the board, in CSS pixels. Only moves a frame already on the canvas; a new frame is placed by the canvas."},
+		"y":      map[string]any{"type": "integer", "description": "Top edge on the board, in CSS pixels. Only moves a frame already on the canvas; a new frame is placed by the canvas."},
 		"width":  map[string]any{"type": "integer", "minimum": 32, "maximum": 4096},
 		"height": map[string]any{"type": "integer", "minimum": 32, "maximum": 16384},
 		"html": map[string]any{
@@ -572,10 +581,6 @@ var canvasTools = []*mcp.Tool{
 	},
 }
 
-// canvasOffered reports whether this session's tool server offers the canvas
-// tools: the design canvas (Developer mode) was on as the session started.
-func canvasOffered() bool { return os.Getenv(config.EnvCanvas) == "1" }
-
 var canvasHandlers = map[string]func(*server, context.Context, json.RawMessage) *mcp.CallToolResult{
 	"canvas_read": func(s *server, ctx context.Context, _ json.RawMessage) *mcp.CallToolResult {
 		return s.callCanvasRead(ctx)
@@ -590,7 +595,7 @@ var canvasHandlers = map[string]func(*server, context.Context, json.RawMessage) 
 
 // addCanvasTools lists the canvas tools when the canvas is on.
 func (s *server) addCanvasTools() {
-	if !canvasOffered() {
+	if !s.cfg.Canvas {
 		return
 	}
 	for _, tool := range canvasTools {

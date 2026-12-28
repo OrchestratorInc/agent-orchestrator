@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useNavigation } from "expo-router";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppState, View } from "react-native";
 import { getAccountAccessToken } from "../../lib/account";
 import { shouldPoll } from "../../lib/appStatePoll";
@@ -8,6 +8,8 @@ import { useCloud } from "../../lib/cloud/CloudProvider";
 import { CloudSignIn } from "../../lib/cloud/components";
 import { CLOUD_API_BASE_URL } from "../../lib/cloud/config";
 import { useCloudSessionOrg } from "../../lib/cloud/sessionOrg";
+import { browserAddress } from "../../lib/preview/browserAddress";
+import { BrowserHeaderTitle } from "../../lib/preview/BrowserHeaderTitle";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { Spinner } from "../../lib/Spinner";
 import { useTheme } from "../../lib/ThemeProvider";
@@ -38,10 +40,24 @@ export default function CloudBrowserRoute() {
 	// this person's organizations, or shared from one, isn't in the active one.
 	const orgId = useCloudSessionOrg(sessionId).orgId;
 	const [pageTitle, setPageTitle] = useState<string>();
+	const [pageURL, setPageURL] = useState<string>();
+	const address = browserAddress(pageURL);
+	// The pane fills this in while its browser can take an address, and says
+	// when that changes: until then the title is not a button.
+	const openURLRef = useRef<(() => void) | null>(null);
+	const openURL = useCallback(() => openURLRef.current?.(), []);
+	const [canOpenURL, setCanOpenURL] = useState(false);
 
 	useLayoutEffect(() => {
-		navigation.setOptions({ title: pageTitle ?? "Browser" });
-	}, [navigation, pageTitle]);
+		const title = pageTitle ?? address ?? "Browser";
+		navigation.setOptions({
+			title,
+			// The site under the title, so a person sees where they are before
+			// typing into it. One header action: the browser's menu.
+			// Tapping it opens "Open URL…" on the page's address.
+			headerTitle: () => <BrowserHeaderTitle title={title} address={address !== title ? address : undefined} actions={1} onPress={canOpenURL ? openURL : undefined} />,
+		});
+	}, [navigation, pageTitle, address, openURL, canOpenURL]);
 
 	useEffect(() => {
 		if (!orgId || !sessionId || status !== "ready") return;
@@ -57,6 +73,7 @@ export default function CloudBrowserRoute() {
 		? () => new CloudBrowserTransport({ baseUrl: CLOUD_API_BASE_URL, orgId, sessionId, getToken: getAccountAccessToken, subscribeAppState })
 		: undefined, [orgId, sessionId]);
 	const onTitle = useCallback((title: string | undefined) => setPageTitle(title), []);
+	const onAddress = useCallback((url: string | undefined) => setPageURL(url), []);
 
 	if (status === "signed-out") return <View style={{ flex: 1, backgroundColor: t.bgBase }}><CloudSignIn /></View>;
 	if (!transport) {
@@ -77,7 +94,7 @@ export default function CloudBrowserRoute() {
 	}
 	return (
 		<View style={{ flex: 1, paddingTop: glassInset, backgroundColor: t.bgBase }}>
-			<BrowserLivePane sessionID={sessionId} transport={transport} browserName="agent browser" onTitle={onTitle} />
+			<BrowserLivePane sessionID={sessionId} transport={transport} browserName="agent browser" onTitle={onTitle} onAddress={onAddress} openURLRef={openURLRef} onCanOpenURL={setCanOpenURL} />
 		</View>
 	);
 }

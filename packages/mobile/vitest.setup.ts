@@ -1,5 +1,11 @@
 import { vi } from "vitest";
 
+vi.mock("expo-speech-recognition", () => ({
+	ExpoSpeechRecognitionModule: {
+		getSupportedLocales: async () => ({ locales: [], installedLocales: [] }),
+	},
+}));
+
 // expo-symbols cannot load under node: its entry reaches expo-modules-core
 // through expo-font. `AppSymbol` is meant to sit in widely shared chrome, so it
 // is mocked once here rather than in every test that happens to render one.
@@ -19,4 +25,9 @@ vi.mock("expo-device", () => ({ deviceName: "Test phone", osName: "iOS" }));
 vi.mock("expo-keep-awake", () => ({
 	activateKeepAwakeAsync: vi.fn(async () => {}),
 	deactivateKeepAwake: vi.fn(async () => {}),
+}));
+
+// expo-image reaches expo-modules-core native view managers, which do not load under Node.
+vi.mock("expo-image", () => ({
+	Image: "Image",
 }));

@@ -34,8 +34,8 @@ describe("AccountBadge", () => {
 		const badge = container.firstElementChild as HTMLElement;
 		expect(badge).not.toHaveClass("border");
 		const [logo, letters] = Array.from(badge.children) as HTMLElement[];
-		expect(logo).toHaveClass("size-3.5");
-		expect(letters).toHaveClass("rounded-[5px]");
+		expect(logo).toHaveClass("size-icon-sm");
+		expect(letters).toHaveClass("rounded-sm");
 		expect(letters).not.toHaveClass("border-l");
 		expect(letters).toHaveTextContent("WO");
 	});

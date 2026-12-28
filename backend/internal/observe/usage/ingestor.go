@@ -5,12 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
@@ -133,7 +134,7 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 			source.Source,
 			domain.UsageErrorInvalidParserState,
 			now,
-			fmt.Errorf("decode parser state: %w", err),
+			errors.Errorf("decode parser state: %w", err),
 		)
 	}
 	if sqliteUsageSource(source.Source.Kind) {
@@ -366,7 +367,7 @@ func (i *Ingestor) applyParsedChunk(
 					estimate, estimateErr := snapshot.Estimate(parsed.Events[index])
 					if estimateErr != nil {
 						parsed.Events[index].Costs.PricingVersion = snapshot.ProviderVersion(parsed.Events[index].BillingProviderID)
-						i.onPricingError(fmt.Errorf("estimate usage event %q: %w", parsed.Events[index].SourceEventKey, estimateErr))
+						i.onPricingError(errors.Errorf("estimate usage event %q: %w", parsed.Events[index].SourceEventKey, estimateErr))
 						continue
 					}
 					parsed.Events[index].Costs = domain.UsageEventCosts{
@@ -424,7 +425,7 @@ func (i *Ingestor) applyParsedChunk(
 			}
 			return true, nil
 		}
-		return true, fmt.Errorf("apply usage source %d: %w", source.Source.ID, err)
+		return true, errors.Errorf("apply usage source %d: %w", source.Source.ID, err)
 	}
 	return false, nil
 }
@@ -705,18 +706,20 @@ func (i *Ingestor) retrySource(
 ) (IngestResult, error) {
 	failures := source.FailureCount + 1
 	delay := retryDelay(failures)
-	next := now.Add(delay)
-	result := IngestResult{RetryAt: &next}
+	result := IngestResult{}
 	if code == domain.UsageErrorArtifactMissing {
+		delay = missingRetryDelay(failures, source.ID)
 		result.Reconcile = true
 	}
+	next := now.Add(delay)
+	result.RetryAt = &next
 	if _, err := i.store.MarkUsageSourceFailure(ctx, source.ID, failures, code, next, now); err != nil {
 		return result, err
 	}
 	if cause == nil {
 		cause = errors.New(code)
 	}
-	return result, fmt.Errorf("usage source %d: %w", source.ID, cause)
+	return result, errors.Errorf("usage source %d: %w", source.ID, cause)
 }
 
 func (i *Ingestor) completeBinding(ctx context.Context, bindingID int64, now time.Time) error {
@@ -735,6 +738,29 @@ func retryDelay(failure int64) time.Duration {
 	default:
 		return 5 * time.Minute
 	}
+}
+
+// missingRetryDelay is retryDelay for a transcript that is not there. A file
+// that stays missing (a removed worktree, a settled session) is looked for
+// ever less often, up to every 6 hours; one that returns is picked up by the
+// watcher. Each source is offset by up to a fifth of the delay, so sources that
+// went missing together do not keep retrying together (#12847).
+func missingRetryDelay(failure, sourceID int64) time.Duration {
+	var delay time.Duration
+	switch {
+	case failure <= 4:
+		return retryDelay(failure)
+	case failure == 5:
+		delay = 15 * time.Minute
+	case failure == 6:
+		delay = time.Hour
+	default:
+		delay = 6 * time.Hour
+	}
+	if sourceID < 0 {
+		sourceID = -sourceID
+	}
+	return delay + delay/5*time.Duration(sourceID%16)/16
 }
 
 type jsonlChunk struct {

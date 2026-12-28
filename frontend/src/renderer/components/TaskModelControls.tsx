@@ -1,6 +1,7 @@
-import { useEffect, useId, type ReactNode } from "react";
+import { useEffect, useId, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TaskComposerEffortControl, TaskComposerModelControl } from "@aoagents/product-ui";
+import { isRefreshingCatalog } from "../hooks/useAgentModelsQuery";
 import { acceptsLocalModelID, agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../lib/agent-model-choices";
 import { agentLabel } from "../lib/agent-options";
 import { fallbackEffort } from "../lib/effort";
@@ -49,6 +50,8 @@ export function TaskModelPicker({
 	agentId,
 	agentLabel,
 	catalog,
+	projectId,
+	fetching,
 	disabled,
 	value,
 	mode,
@@ -72,11 +75,18 @@ export function TaskModelPicker({
 }) {
 	const { t } = useTranslation();
 
+	const pickerKey = JSON.stringify([allowNativeSelection, hostId, projectId, agentId]);
+	const models = catalog?.selectionMode === "mode" ? undefined : catalog?.models;
+	const displayModels = useMemo(() => (models ?? []).map((item) => ({
+		...item,
+		label: item.id === "auto" ? t("settings.models.autoRouteLabel") : agentModelDisplayLabel(agentId, item.label),
+	})), [agentId, models, t]);
+
 	// Keep the no-agent placeholder until there is an agent to configure.
 	if (agentId === "") {
 		return (
 			<span
-				className={`${MENU_TRIGGER_CHROME} composer-chip composer-toolbar-option pointer-events-none w-fit cursor-not-allowed justify-start opacity-50`}
+				className={`${MENU_TRIGGER_CHROME} composer-chip composer-toolbar-option pointer-events-none w-fit justify-start opacity-50`}
 				aria-disabled="true"
 				aria-label={t("newTask.model")}
 			>
@@ -88,6 +98,7 @@ export function TaskModelPicker({
 	if (catalog?.selectionMode === "mode") {
 		return (
 			<NativeModePicker
+				key={pickerKey}
 				models={catalog.models ?? []}
 				mode={mode}
 				onModeChange={onModeChange}
@@ -99,22 +110,22 @@ export function TaskModelPicker({
 		);
 	}
 
-	const displayModels = (catalog?.models ?? []).map((item) => {
-		if (item.id === "auto") return { ...item, label: t("settings.models.autoRouteLabel") };
-		return { ...item, label: agentModelDisplayLabel(agentId, item.label) };
-	});
-	const selectCatalogModel = (nextModel: string) => {
-		onModelChange(nextModel);
-	};
 	// Open Interpreter's native catalog can be empty or partial for a custom
 	// provider, so a local task still accepts a model ID it names directly.
 	const directEntry = !allowNativeSelection && ((agentId === "open-interpreter" && catalog?.customModelEntry === "direct") || acceptsLocalModelID(agentId, catalog));
 	const acceptsCustom = allowNativeSelection || directEntry;
+	const refreshing = fetching || isRefreshingCatalog(catalog);
+	const loading = refreshing && displayModels.length === 0;
+	const failure = catalog?.refreshError || (catalog?.refreshState === "error" ? t("settings.models.refreshFailed") : undefined);
+	const notice = loading ? t("settings.models.loading")
+		: failure ? t("settings.models.refreshFailed")
+		: catalog && !displayModels.length && !acceptsCustom ? t("settings.harness.models.empty")
+		: undefined;
 
 	return (
 		<AgentModelCombobox
 			hostId={hostId}
-			key={agentId}
+			key={pickerKey}
 			aria-label={t("newTask.model")}
 			value={value}
 			models={displayModels}
@@ -123,18 +134,18 @@ export function TaskModelPicker({
 			onCustom={acceptsCustom ? onModelChange : undefined}
 			// Default sends no model, so the project's or the agent's own applies.
 			// A local direct-entry task needs it too, to undo a typed model ID.
-			onUseDefault={allowNativeSelection || directEntry ? () => onModelChange("") : undefined}
+			onUseDefault={acceptsCustom ? () => onModelChange("") : undefined}
 			emptyLabel={allowNativeSelection ? t("newTask.cloudConfiguredDefault") : undefined}
-			footer={footer}
+			footer={notice ?? footer}
 			modelHint={modelHint}
 			agentLabel={agentLabel}
 			onRefresh={onRefresh}
-			refreshing={catalog?.refreshState === "queued" || catalog?.refreshState === "refreshing"}
-			refreshError={catalog?.refreshError}
+			refreshing={refreshing}
+			refreshError={onRefresh ? failure : undefined}
 			retryAt={catalog?.retryAt}
-			disabled={disabled || agentId === ""}
+			disabled={disabled}
 			agentId={agentId}
-			onChange={selectCatalogModel}
+			onChange={onModelChange}
 			compact
 			recentScope={agentId}
 			triggerClassName="composer-chip composer-toolbar-option w-fit"
@@ -215,7 +226,7 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button type="button" variant="quiet" size="icon-xs" aria-label={t("newTask.modelNotice.icon")} aria-describedby={problemId} className={`shrink-0 cursor-default ${blocking ? "text-destructive hover:text-destructive focus-visible:text-destructive" : "text-warning hover:text-warning focus-visible:text-warning"}`}>
-								<TriangleAlert aria-hidden="true" className="size-3.5" />
+								<TriangleAlert aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="top" className="max-w-80">{problem}</TooltipContent>

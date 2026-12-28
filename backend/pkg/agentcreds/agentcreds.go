@@ -35,12 +35,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ErrInvalidCredential reports that the provider rejected the credential. It
@@ -327,7 +328,7 @@ func (v *Validator) followAnthropicPages(spec requestSpec, body []byte, models [
 			return nil, errors.New("provider reported more models without a cursor")
 		}
 		if _, duplicate := seen[cursor]; duplicate {
-			return nil, fmt.Errorf("provider repeated model cursor %q", cursor)
+			return nil, errors.Errorf("provider repeated model cursor %q", cursor)
 		}
 		seen[cursor] = struct{}{}
 
@@ -345,7 +346,7 @@ func (v *Validator) followAnthropicPages(spec requestSpec, body []byte, models [
 			return nil, readErr
 		}
 		if response.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("pagination returned HTTP %d", response.StatusCode)
+			return nil, errors.Errorf("pagination returned HTTP %d", response.StatusCode)
 		}
 		pageModels, parseErr := spec.parseModels(pageBody)
 		if parseErr != nil {

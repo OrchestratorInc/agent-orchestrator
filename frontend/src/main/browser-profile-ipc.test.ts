@@ -57,12 +57,14 @@ async function setup() {
 			return { sourceName: "Chrome", entries: [] };
 		}),
 	};
+	const profileHasSiteData = vi.fn(async (_profileId: string) => false);
 	const ipc = registerBrowserProfileIpc({
 		ipcMain: ipcMain as never,
 		shellWebContents: shell as never,
 		mainWindow: {},
 		store,
 		importer: importer as never,
+		profileHasSiteData,
 		host,
 		buildMenu: (items) => {
 			menuItems = items;
@@ -70,10 +72,25 @@ async function setup() {
 		},
 	});
 	const invoke = (channel: string, sender: object, ...args: unknown[]) => handlers.get(channel)!({ sender }, ...args);
-	return { host, importer, invoke, ipc, menuItems: () => menuItems, menuPopup, renderer, shell, state: () => state, store };
+	return { host, importer, invoke, ipc, menuItems: () => menuItems, menuPopup, profileHasSiteData, renderer, shell, state: () => state, store };
 }
 
 describe("browser profile IPC", () => {
+	it("reports a profile's site data to the shell only, and treats any doubt as signed in", async () => {
+		const { invoke, profileHasSiteData, renderer, shell, store } = await setup();
+		const profile = await store.createProfile("Work");
+
+		expect(await invoke("browserProfiles:hasSiteData", shell, { id: profile.id })).toBe(false);
+		expect(profileHasSiteData).toHaveBeenCalledWith(profile.id);
+
+		expect(await invoke("browserProfiles:hasSiteData", renderer, { id: profile.id })).toBe(true);
+		expect(await invoke("browserProfiles:hasSiteData", shell, { id: "00000000-0000-4000-8000-000000000000" })).toBe(true);
+		profileHasSiteData.mockRejectedValueOnce(new Error("cookie store closed"));
+		expect(await invoke("browserProfiles:hasSiteData", shell, { id: profile.id })).toBe(true);
+		await expect(invoke("browserProfiles:hasSiteData", shell, { id: "../escape" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		expect(profileHasSiteData).toHaveBeenCalledTimes(2);
+	});
+
 	it("rejects untrusted profile management and invalid renderer ownership", async () => {
 		const { invoke, renderer, host } = await setup();
 

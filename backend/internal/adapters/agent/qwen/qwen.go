@@ -21,14 +21,14 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -211,7 +211,7 @@ func (p *Plugin) NativeConversationExists(
 	if qwenHome == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return false, fmt.Errorf("qwen: resolve chats root: %w", err)
+			return false, errors.Errorf("qwen: resolve chats root: %w", err)
 		}
 		qwenHome = filepath.Join(home, ".qwen")
 	}
@@ -242,7 +242,7 @@ func (p *Plugin) NativeConversationExists(
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("qwen: inspect chats root %s: %w", projectsDir, err)
+		return false, errors.Errorf("qwen: inspect chats root %s: %w", projectsDir, err)
 	}
 	return found, nil
 }
@@ -279,7 +279,7 @@ func systemPromptTextFrom(inline, file string) (string, error) {
 	}
 	data, err := os.ReadFile(file) //nolint:gosec // path is AO-owned launch config
 	if err != nil {
-		return "", fmt.Errorf("qwen: read system prompt file: %w", err)
+		return "", errors.Errorf("qwen: read system prompt file: %w", err)
 	}
 	return string(data), nil
 }
@@ -425,10 +425,10 @@ func qwenWorkerRemoteInputCommand(qwenCmd []string, cfg ports.LaunchConfig) ([]s
 	// Linux's 128 KiB per-argument exec limit. The wrapper renames it into the
 	// input file, so Qwen never reads a partly written line.
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("qwen: create remote input dir: %w", err)
+		return nil, errors.Errorf("qwen: create remote input dir: %w", err)
 	}
 	if err := os.WriteFile(submitPath, append(submit, '\n'), 0o600); err != nil {
-		return nil, fmt.Errorf("qwen: stage remote input task: %w", err)
+		return nil, errors.Errorf("qwen: stage remote input task: %w", err)
 	}
 
 	args := append([]string{}, qwenCmd...)

@@ -46,9 +46,15 @@ func addCloudCLICommands(ctx *commandContext, cmd *cobra.Command) {
 		newCloudAgentCommand(ctx, flags),
 		newCloudSessionCommand(ctx, flags),
 	} {
-		sub.PersistentFlags().StringVar(&flags.cloudURL, "cloud-url", "", "Orchestrator Cloud API URL. login defaults to $AO_CLOUD_URL, then the daemon's setting, then "+defaultCloudURL+"; other commands use the URL you signed in to and refuse a different one")
+		sub.PersistentFlags().StringVar(&flags.cloudURL, "cloud-url", "", "Orchestrator Cloud API URL. login defaults to $AO_CLOUD_URL, then the daemon's setting, then "+defaultCloudURL+"; the others use the URL you signed in to and refuse a different one")
 		sub.PersistentFlags().StringVar(&flags.org, "org", "", "Organization id or slug to use instead of the active one")
-		sub.PersistentFlags().BoolVar(&flags.json, "json", false, "Print JSON")
+		leaves := sub.Commands()
+		if len(leaves) == 0 {
+			leaves = []*cobra.Command{sub}
+		}
+		for _, leaf := range leaves {
+			ctx.bindJSON(leaf, &flags.json)
+		}
 		cmd.AddCommand(sub)
 	}
 }

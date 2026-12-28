@@ -1,17 +1,21 @@
 export type OpenURLPromptProps = {
-	/** The prompt is up while this is true; it opens, empty, each time this turns true. */
+	/** The prompt is up while this is true; it opens afresh each time this turns true. */
 	visible: boolean;
 	/** The address entered, trimmed and never empty. Called after `onDismiss`. */
 	onSubmit(url: string): void;
 	/** The prompt has closed, by either button or by dismissing it. */
 	onDismiss(): void;
-	/** The browser the address opens in, as the prompt names it. */
-	browserName?: "desktop browser" | "agent browser";
+	/**
+	 * The page's own address. The field starts with it selected, as a browser's
+	 * address bar does: typing replaces it, and it can be edited instead.
+	 */
+	defaultValue?: string;
 };
 
 export const openURLPromptCopy = {
 	title: "Open URL",
-	message: (browserName: "desktop browser" | "agent browser" = "desktop browser") => `Opens in the ${browserName}'s current tab.`,
+	message: "Opens in the page you're viewing.",
+	label: "Address",
 	placeholder: "example.com",
 	open: "Open",
 	cancel: "Cancel",

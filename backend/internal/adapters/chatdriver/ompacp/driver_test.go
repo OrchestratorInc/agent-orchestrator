@@ -8,6 +8,7 @@ import (
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -58,6 +59,44 @@ func TestSessionOptionsUseAdvertisedModelOption(t *testing.T) {
 	want := []acpdriver.SessionOption{{ID: "model", Value: "zai/glm-5.2"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("settings = %#v, want %#v", got, want)
+	}
+}
+
+func TestSessionOptionsForwardsEffortAsOMPEffortOption(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings ports.ChatTurnSettings
+		want     []acpdriver.SessionOption
+	}{
+		{name: "empty", settings: ports.ChatTurnSettings{}, want: nil},
+		{
+			name:     "effort only",
+			settings: ports.ChatTurnSettings{Effort: "high"},
+			// OMP ACP advertises "thinking" (category: thought_level), not
+			// "effort" or "thought_level".
+			want: []acpdriver.SessionOption{{ID: "thinking", Value: "high"}},
+		},
+		{
+			name:     "model and effort",
+			settings: ports.ChatTurnSettings{Model: "zai/glm-5.2", Effort: "medium"},
+			want: []acpdriver.SessionOption{
+				{ID: "model", Value: "zai/glm-5.2"},
+				{ID: "thinking", Value: "medium"},
+			},
+		},
+		{
+			name:     "whitespace effort is ignored",
+			settings: ports.ChatTurnSettings{Effort: "  "},
+			want:     nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := sessionOptions(tt.settings)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("sessionOptions(%#v) = %#v, want %#v", tt.settings, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -147,4 +186,12 @@ func (p *fakePlugin) ResolveBinary(context.Context) (string, error) {
 func (p *fakePlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
 	p.authCalls++
 	return p.status, nil
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Approval: ports.PermissionModeBypassPermissions})
+	if !errors.Is(err, acpdriver.ErrACPSetterUnsupported) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/ompacp")
 }

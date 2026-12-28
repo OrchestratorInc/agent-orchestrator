@@ -79,7 +79,8 @@ An agent that never reports its activity cannot be waited on: the command
 fails with no_signal instead of calling it idle. To message a
 session and wait for its reply, use ` + "`ao send --wait`" + `: a message can reach
 the agent after ` + "`ao send`" + ` returns, so a wait started then can see the
-idle state from before the message.
+idle state from before the message. ` + "`ao send --host`" + ` takes no --wait: run
+this command with the same --host after it.
 
 Exit codes: 0 the agent finished its turn or exited; 3 the session waits for
 an answer or an approval; 4 no session settled before --timeout; 5 refused by
@@ -94,13 +95,16 @@ restart, or any other failure.`,
 	f := cmd.Flags()
 	f.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "Give up after this long and exit 4")
 	f.DurationVar(&opts.interval, "interval", 2*time.Second, "Time between checks when the daemon cannot stream session changes")
-	f.BoolVar(&opts.json, "json", false, "Output as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 
 func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts sessionWaitOptions) error {
 	if opts.timeout <= 0 || opts.interval <= 0 {
 		return usageError{errors.New("--timeout and --interval must be above zero")}
+	}
+	if c.host != "" && !cmd.Flags().Changed("interval") && c.daemonHosted() {
+		opts.interval = 10 * time.Second
 	}
 	for i, arg := range ids {
 		id, err := normalizeSessionID(arg)
@@ -221,6 +225,9 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			case "terminated":
 				return fmt.Errorf("%s was terminated", id)
 			case "failed":
+				if reason := strings.TrimSpace(res.Session.ProvisionError); reason != "" {
+					return fmt.Errorf("%s failed to start: %s", id, reason)
+				}
 				return fmt.Errorf("%s failed to start", id)
 			case "unverified":
 				return fmt.Errorf("the daemon could not verify %s after it restarted, so its recorded state may be stale", id)

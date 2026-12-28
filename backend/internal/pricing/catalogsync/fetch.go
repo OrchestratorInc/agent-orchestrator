@@ -4,11 +4,12 @@ import (
 	"context"
 	"crypto/sha1" //nolint:gosec // A git object id is SHA-1 by definition; it names bytes, it does not protect them.
 	"encoding/hex"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 )
@@ -72,25 +73,25 @@ func (f *Fetcher) Fetch(ctx context.Context, etag string, cacheAvailable bool) (
 	}
 	response, err := f.client.Do(request)
 	if err != nil {
-		return pricing.FetchResult{}, fmt.Errorf("fetch LiteLLM prices: %w", err)
+		return pricing.FetchResult{}, errors.Errorf("fetch LiteLLM prices: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	switch {
 	case conditional && response.StatusCode == http.StatusNotModified:
 		return pricing.FetchResult{ETag: etag, NotModified: true}, nil
 	case response.StatusCode != http.StatusOK:
-		return pricing.FetchResult{}, fmt.Errorf("fetch LiteLLM prices: unexpected HTTP status %d", response.StatusCode)
+		return pricing.FetchResult{}, errors.Errorf("fetch LiteLLM prices: unexpected HTTP status %d", response.StatusCode)
 	}
 	upstream, err := io.ReadAll(io.LimitReader(response.Body, MaxSourceBytes+1))
 	if err != nil {
-		return pricing.FetchResult{}, fmt.Errorf("read LiteLLM prices: %w", err)
+		return pricing.FetchResult{}, errors.Errorf("read LiteLLM prices: %w", err)
 	}
 	if len(upstream) > MaxSourceBytes {
-		return pricing.FetchResult{}, fmt.Errorf("LiteLLM prices exceed %d bytes", MaxSourceBytes)
+		return pricing.FetchResult{}, errors.Errorf("LiteLLM prices exceed %d bytes", MaxSourceBytes)
 	}
 	catalog, err := Catalog(upstream)
 	if err != nil {
-		return pricing.FetchResult{}, fmt.Errorf("build pricing catalog from LiteLLM: %w", err)
+		return pricing.FetchResult{}, errors.Errorf("build pricing catalog from LiteLLM: %w", err)
 	}
 	return pricing.FetchResult{Catalog: catalog, ETag: response.Header.Get("ETag")}, nil
 }

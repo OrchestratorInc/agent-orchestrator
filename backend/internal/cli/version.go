@@ -28,13 +28,16 @@ func VersionString() string {
 }
 
 func newVersionCommand() *cobra.Command {
-	return &cobra.Command{
+	return markJSON(&cobra.Command{
 		Use:   "version",
 		Short: "Print version information",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if jsonFlag(cmd) {
+				return writeJSON(cmd.OutOrStdout(), map[string]string{"version": Version, "commit": Commit, "date": Date})
+			}
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), VersionString())
 			return err
 		},
-	}
+	})
 }

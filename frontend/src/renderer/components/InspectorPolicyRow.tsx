@@ -37,7 +37,7 @@ export function InspectorPolicyRow({
 								aria-label={description}
 								className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
 							>
-								<Info aria-hidden="true" className="size-icon-2xs" />
+								<Info aria-hidden="true" className="size-icon-xs" />
 							</Pressable>
 						</TooltipTrigger>
 						<TooltipContent className={cn("leading-normal", tooltipClassName)}>{description}</TooltipContent>

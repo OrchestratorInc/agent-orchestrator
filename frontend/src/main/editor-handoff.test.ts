@@ -264,6 +264,16 @@ describe("editor handoff", () => {
 		expect(discoverTerminalApps).toHaveBeenCalledTimes(2);
 	});
 
+	it("warms discovery once at startup so a plain read already lists discovered apps", async () => {
+		const app = { bundleId: "org.example.shell", name: "Shell", appPath: "/Applications/Shell.app" };
+		const discoverTerminalApps = vi.fn().mockResolvedValue([app]);
+		const handoff = createEditorHandoff(deps({ discoverTerminalApps, isDirectory: () => true }));
+		await Promise.all([handoff.warmTerminals(), handoff.warmTerminals()]);
+		expect(discoverTerminalApps).toHaveBeenCalledTimes(1);
+		expect((await handoff.getState("ao-1")).targets.some((target) => target.name === "Shell")).toBe(true);
+		expect(discoverTerminalApps).toHaveBeenCalledTimes(1);
+	});
+
 	it("never blocks editor/Finder launches or readiness checks on an in-flight terminal refresh", async () => {
 		let finish!: (apps: []) => void;
 		const discoverTerminalApps = vi.fn(() => new Promise<[]>((resolve) => { finish = resolve; }));

@@ -2,13 +2,13 @@ package store
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
@@ -68,7 +68,7 @@ func (s *Store) countUsageBrowserFamilies(ctx context.Context, db gen.DBTX, conv
 			ON CONFLICT(session_id, family) DO UPDATE SET
 				count = MIN(usage_browser_tool_counts.count + 1, 1000000000)`, family, now, conversationID)
 		if err != nil {
-			return fmt.Errorf("count browser tool use: %w", err)
+			return errors.Errorf("count browser tool use: %w", err)
 		}
 	}
 	return nil
@@ -78,7 +78,7 @@ func (s *Store) countUsageBrowserFamilies(ctx context.Context, db gen.DBTX, conv
 // family counts. Orchestrator's own browser is never returned as a family.
 func (s *Store) DrainUsageBrowserTools(ctx context.Context, limit int, terminatedOnly bool, installID string) ([]UsageBrowserToolBatch, error) {
 	if installID == "" {
-		return nil, fmt.Errorf("usage identity requires install")
+		return nil, errors.Errorf("usage identity requires install")
 	}
 	if limit < 1 || limit > 1000 {
 		limit = 1000

@@ -3,10 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -16,7 +15,7 @@ func (s *Store) SetSessionCommitAttribution(ctx context.Context, id domain.Sessi
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.UpsertSessionCommitAttribution(ctx, gen.UpsertSessionCommitAttributionParams{SessionID: string(id), CoAuthor: coAuthor}); err != nil {
-		return fmt.Errorf("record commit attribution for session %s: %w", id, err)
+		return errors.Errorf("record commit attribution for session %s: %w", id, err)
 	}
 	return nil
 }
@@ -29,7 +28,7 @@ func (s *Store) SessionCommitAttribution(ctx context.Context, id domain.SessionI
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read commit attribution for session %s: %w", id, err)
+		return "", errors.Errorf("read commit attribution for session %s: %w", id, err)
 	}
 	return coAuthor, nil
 }
@@ -44,7 +43,7 @@ func (s *Store) SetSessionPRFooter(ctx context.Context, id domain.SessionID, foo
 		value.Int64 = 1
 	}
 	if err := s.qw.UpsertSessionPRFooter(ctx, gen.UpsertSessionPRFooterParams{SessionID: string(id), PRFooter: value}); err != nil {
-		return fmt.Errorf("record PR footer choice for session %s: %w", id, err)
+		return errors.Errorf("record PR footer choice for session %s: %w", id, err)
 	}
 	return nil
 }
@@ -58,7 +57,7 @@ func (s *Store) SessionPRFooter(ctx context.Context, id domain.SessionID) (foote
 		return false, false, nil
 	}
 	if err != nil {
-		return false, false, fmt.Errorf("read PR footer choice for session %s: %w", id, err)
+		return false, false, errors.Errorf("read PR footer choice for session %s: %w", id, err)
 	}
 	return value.Valid && value.Int64 == 1, value.Valid, nil
 }

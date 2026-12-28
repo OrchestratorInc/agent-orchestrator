@@ -1,4 +1,4 @@
-import { apiRequest } from "../api";
+import { ApiError, apiRequest } from "../api";
 import type { ServerConfig } from "../config";
 
 // The daemon routes the desktop already uses to add a project on another
@@ -119,6 +119,24 @@ export async function prepareClone(cfg: ServerConfig, input: { remoteUrl: string
 /** Removes a prepared clone that will not become a project. */
 export async function cleanupClone(cfg: ServerConfig, input: { path: string; preparationId: string }): Promise<void> {
 	await apiRequest(cfg, "/api/v1/projects/clone/cleanup", { method: "POST", body: JSON.stringify(input) });
+}
+
+export type CloneDestination = { path: string; exists: boolean; canUseExisting: boolean };
+
+/** Where a clone would land and what is there; undefined from a machine too old to say. */
+export async function checkCloneDestination(cfg: ServerConfig, input: { remoteUrl: string; destinationParent: string }): Promise<CloneDestination | undefined> {
+	try {
+		const res = await apiRequest(cfg, "/api/v1/projects/clone/check", { method: "POST", body: JSON.stringify(input) });
+		return await res.json() as CloneDestination;
+	} catch (cause) {
+		if (cause instanceof ApiError && (cause.status === 404 || cause.status === 405)) return undefined;
+		throw cause;
+	}
+}
+
+/** Keeps a prepared clone as an ordinary folder. Only for a machine that answers checkCloneDestination: an older one would delete it. */
+export async function keepClone(cfg: ServerConfig, input: { path: string; preparationId: string }): Promise<void> {
+	await apiRequest(cfg, "/api/v1/projects/clone/cleanup", { method: "POST", body: JSON.stringify({ ...input, keepCheckout: true }) });
 }
 
 export type GitHubOwner = { login: string; avatarUrl: string };
