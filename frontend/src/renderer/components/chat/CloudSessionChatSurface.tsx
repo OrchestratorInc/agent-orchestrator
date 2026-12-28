@@ -1647,7 +1647,11 @@ export function CloudSessionChatSurface({
 	// The newest picked model or effort Cloud has not taken yet, by settings key.
 	const modelUnsavedRef = useRef(new Map<string, object>());
 	// Each session's running agent; a switch, also there and back, makes a new entry.
-	const agentsRef = useRef(new Map<string, { provider: string; before?: typeof live }>());
+	const agentsRef = useRef(new Map<string, {
+		provider: string;
+		before?: typeof live;
+		modelCheck?: { scope: string; model?: string; blockedReason?: string };
+	}>());
 	const agentBefore = agentsRef.current.get(session.id);
 	if (agentBefore?.provider !== session.provider) {
 		agentsRef.current.set(session.id, { provider: session.provider, before: agentBefore && live?.canConfigure && Object.keys(live.chatSettings ?? {}).length ? live : undefined });
@@ -2017,7 +2021,8 @@ export function CloudSessionChatSurface({
 	const awaitingAgyCatalog = allowFallback && session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	// The agent's own model is never "unavailable": it is what the session runs.
-	const pendingPick = resumePick && resumePick.scope === JSON.stringify(modelScope) ? resumePick.model : undefined;
+	const modelScopeKey = useMemo(() => JSON.stringify(modelScope), [modelScope]);
+	const pendingPick = resumePick?.scope === modelScopeKey ? resumePick.model : undefined;
 	const selectedId = pendingPick ?? settings.model;
 	const unavailablePick = modelsQuery.data && !awaitingAgyCatalog && (listedModels.length > 0 || pendingPick) && selectedId &&
 		selectedId !== modelsQuery.data.model && !cloudCatalogOffers(listedModels, selectedId) ? selectedId : undefined;
@@ -2032,7 +2037,7 @@ export function CloudSessionChatSurface({
 	const chooseModelSettings = (picks: CloudTurnSettings) => {
 		if (settingsLocked || (resumePick && picks.model === resumePick.model)) return;
 		if (resumeCatalog && picks.model && picks.model !== settingsRef.current.settings.model) {
-			setResumePick({ scope: JSON.stringify(modelScope), model: picks.model });
+			setResumePick({ scope: modelScopeKey, model: picks.model });
 			return;
 		}
 		setResumePick(undefined);
@@ -2056,6 +2061,10 @@ export function CloudSessionChatSurface({
 		: unavailablePickReason || (resumePick || (modelsBlocked && selectedId && !liveOwner)
 			? appI18n.t(modelsQuery.isError ? "settings.models.unavailable" : "settings.models.loading") : undefined);
 	listedModelsRef.current = { models: listedModels, pendingModel, blockedReason: modelBlockedReason };
+	useLayoutEffect(() => {
+		const agent = agentsRef.current.get(session.id);
+		if (agent) agent.modelCheck = { scope: modelScopeKey, model: selectedId, blockedReason: modelBlockedReason };
+	}, [session.id, modelScopeKey, selectedId, modelBlockedReason]);
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
 		? (cloudCatalogModel(listedModels, settings.model ?? pendingModel) ?? listedModels.find((model) => model.default))
 		: undefined;
@@ -2879,9 +2888,11 @@ export function CloudSessionChatSurface({
 			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
 			const agent = agentsRef.current.get(session.id);
 			const checkModel = () => {
-				if (agentsRef.current.get(session.id) !== agent) throw new Error(appI18n.t("agentSwitch.switching"));
-				const reason = settingsRef.current.key === settingsKey ? listedModelsRef.current.blockedReason : modelBlockedReason;
-				if (reason) throw new Error(reason);
+				const check = agent?.modelCheck;
+				if (check?.blockedReason) throw new Error(check.blockedReason);
+				if (agentsRef.current.get(session.id) !== agent || check?.scope !== modelScopeKey || check.model !== selectedId) {
+					throw new Error(appI18n.t("newTask.modelCheckUnavailable", { agent: agentLabel(session.provider) }));
+				}
 			};
 			if (!pick) checkModel();
 			if (pick) {
