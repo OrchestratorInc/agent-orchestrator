@@ -156,7 +156,7 @@ describe("useSessionBrowserLink", () => {
 		it.each([
 			["a remote session's localhost link", "http://localhost:3000/", remote, viewed],
 			["a Cloud session's localhost link", "http://localhost:3000/", { ...session, cloud: { orgId: "org-1" } } as WorkspaceSession, viewed],
-			["a remote session's own preview page", "http://ao-preview.onsxg4zngi.localhost:3001/reports/index.html", remote, { ...viewed, hostId: "host-1" } as WorkspaceSession],
+			["a remote session's own preview page", " http://user@ao-preview.onsxg4zngi.localhost:3001/reports/index.html", remote, { ...viewed, hostId: "host-1" } as WorkspaceSession],
 		])("says it cannot open %s instead of sending it to the wrong place", (_name, url, target, viewedSession) => {
 			const { openInViewed, openExternal } = openBeside(url, { target, viewedSession });
 			expect(postMock).not.toHaveBeenCalled();
@@ -182,11 +182,19 @@ describe("useSessionBrowserLink", () => {
 			expect(source.openInViewed).not.toHaveBeenCalled();
 		});
 
-		it("opens an HTML link with a fragment as a page, in the session viewed once it resolves", async () => {
+		it("asks the daemon for the file an HTML link names, without its fragment or encoding", async () => {
+			const { openDefault } = openBeside("docs/user%20guide.html#setup");
+			await waitFor(() => expect(postMock).toHaveBeenCalledExactlyOnceWith("/api/v1/sessions/{sessionId}/preview", {
+				params: { path: { sessionId: "sess-1" } },
+				body: { url: "docs/user guide.html", requireWorkspaceFile: true },
+			}));
+			expect(openDefault).not.toHaveBeenCalled();
+		});
+
+		it("opens a page in the session viewed once it resolves", async () => {
 			let resolvePreview = (_result: unknown) => {};
 			postMock.mockReturnValue(new Promise((resolve) => { resolvePreview = resolve; }));
-			const { openInViewed, openDefault, viewedBrowser } = openBeside("docs/guide.html#setup");
-			expect(openDefault).not.toHaveBeenCalled();
+			const { openInViewed, viewedBrowser } = openBeside("docs/guide.html");
 			const openInNext = vi.fn(async (_uri: string) => undefined);
 			viewedBrowser.current = { session: { ...viewed, id: "viewed-2" }, openLink: openInNext };
 			resolvePreview({ data: { session: { previewUrl: "http://127.0.0.1:3001/guide.html" } } });

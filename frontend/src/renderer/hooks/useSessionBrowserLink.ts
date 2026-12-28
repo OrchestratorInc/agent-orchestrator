@@ -30,7 +30,7 @@ export const ViewedSessionBrowserContext = createContext<RefObject<ViewedSession
 // A default `[]` would be a new array each render, and with it a new callback:
 // the shell provides this callback to every chat link, so each one re-rendered.
 const NO_WORKSPACE_PATHS: string[] = [];
-const SESSION_PREVIEW_LINK = /^https?:\/\/ao-preview[-.]/i;
+const isSessionPreviewLink = (url: string) => /^ao-preview[-.]/i.test(new URL(url).hostname);
 
 export function useSessionBrowserLink(
 	session?: WorkspaceSession,
@@ -70,7 +70,7 @@ export function useSessionBrowserLink(
 				// A remote host also serves a session's own preview pages only to that session's Browser.
 				const hostLocal = isHostLocalWebLink(url);
 				const unreachable = hostLocal && isBeside(viewed) &&
-					(cloud || viewed?.session.cloud || viewed?.session.hostId !== hostId || (hostId && SESSION_PREVIEW_LINK.test(url)));
+					(cloud || viewed?.session.cloud || viewed?.session.hostId !== hostId || (hostId && isSessionPreviewLink(url)));
 				if (!viewed || !sessionIsActive(viewed.session) || unreachable) {
 					if (hostLocal && (hostId || cloud)) linkFailed();
 					else void openLinkInSystemBrowser(url);
@@ -150,12 +150,11 @@ export function useSessionBrowserLink(
 					}
 				})();
 			};
-			const reference = webLink || uri.trim().startsWith("//") ? "" : normalizeWorkspaceFileReference(uri);
+			const reference = webLink || uri.trim().startsWith("//") ? "" : normalizeWorkspaceFileReference(beside ? uri.replace(/[?#].*$/, "") : uri);
 			// The Browser shows pages. With no Files panel for this session, its other files open in their default app.
-			const besideFile = normalizeWorkspaceFileReference(uri.replace(/[?#].*$/, ""));
-			const inDefaultApp = beside && !hostId && !onUnownedFile && isPotentialWorkspaceFileLink(uri) && !/\.html?$/i.test(besideFile);
+			const inDefaultApp = beside && !hostId && !onUnownedFile && isPotentialWorkspaceFileLink(uri) && !/\.html?$/i.test(reference);
 			if (inDefaultApp && !isAbsoluteFileReference(reference)) {
-				void openLocalFileInDefaultApp({ sessionId, path: besideFile });
+				void openLocalFileInDefaultApp({ sessionId, path: reference });
 				return;
 			}
 			if (isAbsoluteFileReference(reference)) {
@@ -164,7 +163,7 @@ export function useSessionBrowserLink(
 				// before anything is previewed.
 				const originKey = `${hostId ?? ""}:${sessionId}`;
 				void (async () => {
-					const resolved = await resolveSessionWorkspacePath(sessionId, inDefaultApp ? besideFile : reference, hostId);
+					const resolved = await resolveSessionWorkspacePath(sessionId, reference, hostId);
 					if (activeSessionKeyRef.current !== originKey) return;
 					if (inDefaultApp && (resolved?.kind === "workspace" || resolved?.kind === "artifact")) void openLocalFileInDefaultApp({ sessionId, path: resolved.path, root: resolved.kind });
 					else if (resolved?.kind === "workspace") openPreview(resolved.path, resolved.path);
@@ -173,13 +172,13 @@ export function useSessionBrowserLink(
 					// The daemon could not classify the path (an older build). Its
 					// preview endpoint still confines the path to the workspace
 					// itself, so ask it rather than guess from the file list.
-					else openPreview(uri, undefined);
+					else openPreview(beside ? reference : uri, undefined);
 				})();
 				return;
 			}
 			const workspacePath = workspaceFilePath(uri, workspacePaths);
 			if (!webLink && !workspacePath && !isPotentialWorkspaceFileLink(uri)) return;
-			openPreview(uri, workspacePath);
+			openPreview(beside ? reference : uri, workspacePath);
 		},
 		[active, cloud, hostId, onUnownedFile, openInBrowser, queryClient, session?.id, session?.kind, setInspectorOpen, setInspectorView, showGlobalToast, viewedBrowser, workspacePaths],
 	);
