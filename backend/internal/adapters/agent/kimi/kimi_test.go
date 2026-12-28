@@ -1353,6 +1353,7 @@ func TestAugmentRuntimeEnvUsesSavedAPIKey(t *testing.T) {
 	}{
 		{name: "Kimi key", env: kimiKey, wantKey: "saved", wantModel: "kimi-k3"},
 		{name: "Moonshot key", env: map[string]string{"MOONSHOT_API_KEY": "saved"}, wantKey: "saved", wantModel: "kimi-k3"},
+		{name: "Moonshot key for another address", env: map[string]string{"MOONSHOT_API_KEY": "saved", "MOONSHOT_BASE_URL": "https://gateway.invalid"}},
 		{name: "no key"},
 		{name: "legacy home is not used by the launch", env: kimiKey, legacy: apiKey, wantKey: "saved", wantModel: "kimi-k3"},
 		{name: "provider env key is not copied for the launch", env: kimiKey, user: envKey, wantKey: "saved", wantModel: "kimi-k3"},

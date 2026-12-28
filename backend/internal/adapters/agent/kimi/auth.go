@@ -105,9 +105,14 @@ func dropSavedKimiAPIKey(env map[string]string) {
 	}
 }
 
+// savedKimiAPIKey skips a Moonshot key that comes with its own address: Kimi
+// does not read that address and would send the key to Moonshot.
 func savedKimiAPIKey(env map[string]string) string {
 	if key := strings.TrimSpace(env["KIMI_API_KEY"]); key != "" {
 		return key
+	}
+	if strings.TrimSpace(env["MOONSHOT_BASE_URL"]) != "" {
+		return ""
 	}
 	return strings.TrimSpace(env["MOONSHOT_API_KEY"])
 }
