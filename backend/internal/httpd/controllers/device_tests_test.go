@@ -141,7 +141,7 @@ func TestDeviceTestControllerFirstRunWithBuildProvisioning(t *testing.T) {
 	h := sha256.Sum256(apkContent)
 	digest := "sha256:" + hex.EncodeToString(h[:])
 
-	artifactServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	artifactServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(apkContent)
 	}))
 	defer artifactServer.Close()
@@ -151,6 +151,7 @@ func TestDeviceTestControllerFirstRunWithBuildProvisioning(t *testing.T) {
 	runner := devicetest.NewRunner(android, nil)
 	srvURL, _ := url.Parse(artifactServer.URL)
 	runner.TrustedArtifactHost = srvURL.Host
+	runner.HTTPClient = artifactServer.Client()
 	handler := deviceTestRouter(runner)
 
 	body := `{"requestId":"00000000-0000-0000-0000-000000000104","platform":"android","buildRef":"pr-99-abc","buildDigest":"` + digest + `","buildURL":"` + artifactServer.URL + `/builds/pr-99-abc.apk","testPlan":"com.example.test/InstrumentationTestRunner","deviceId":"serial-FIRST"}`
@@ -195,7 +196,7 @@ func TestDeviceTestControllerFirstRunDigestMismatch(t *testing.T) {
 	apkContent := []byte("real-artifact")
 	wrongDigest := "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
-	artifactServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	artifactServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(apkContent)
 	}))
 	defer artifactServer.Close()
@@ -205,6 +206,7 @@ func TestDeviceTestControllerFirstRunDigestMismatch(t *testing.T) {
 	runner := devicetest.NewRunner(android, nil)
 	srvURL2, _ := url.Parse(artifactServer.URL)
 	runner.TrustedArtifactHost = srvURL2.Host
+	runner.HTTPClient = artifactServer.Client()
 	handler := deviceTestRouter(runner)
 
 	body := `{"requestId":"00000000-0000-0000-0000-000000000105","platform":"android","buildRef":"bad-ref","buildDigest":"` + wrongDigest + `","buildURL":"` + artifactServer.URL + `/builds/bad-ref.apk","testPlan":"com.test/runner","deviceId":"serial-X"}`

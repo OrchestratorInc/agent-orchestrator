@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -56,6 +57,7 @@ type Runner struct {
 	Android             Platform
 	IOS                 Platform
 	TrustedArtifactHost string
+	HTTPClient          *http.Client
 
 	mu   sync.Mutex
 	runs map[string]*run
@@ -64,10 +66,12 @@ type Runner struct {
 type run struct {
 	req       StartRequest
 	cancel    context.CancelFunc
-	cancelled bool
+	cancelled atomic.Bool
 	done      chan struct{}
-	result    *Result
-	err       error
+
+	mu     sync.Mutex
+	result *Result
+	err    error
 }
 
 func NewRunner(android, ios Platform) *Runner {
@@ -79,61 +83,33 @@ func NewRunner(android, ios Platform) *Runner {
 }
 
 func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error) {
+	if req.BuildRef == "" {
+		return Status{}, errors.New("build reference is required")
+	}
+	if !validRequestID.MatchString(req.RequestID) {
+		return Status{}, fmt.Errorf("invalid request ID format: %q", req.RequestID)
+	}
+
 	r.mu.Lock()
 	if existing, ok := r.runs[req.RequestID]; ok {
 		r.mu.Unlock()
 		select {
 		case <-existing.done:
-			if existing.err != nil {
-				return Status{}, existing.err
+			existing.mu.Lock()
+			result, err := existing.result, existing.err
+			existing.mu.Unlock()
+			if err != nil {
+				return Status{}, err
 			}
-			return Status{Result: existing.result}, nil
+			return Status{Result: result}, nil
 		default:
 			return Status{Running: true}, nil
 		}
 	}
 
-	p, err := r.platformFor(ctx, req.Platform)
-	if err != nil {
-		r.mu.Unlock()
-		return Status{}, err
-	}
-
-	if req.BuildRef == "" {
-		r.mu.Unlock()
-		return Status{}, errors.New("build reference is required")
-	}
-
-	if !validRequestID.MatchString(req.RequestID) {
-		r.mu.Unlock()
-		return Status{}, fmt.Errorf("invalid request ID format: %q", req.RequestID)
-	}
-
 	if !req.ExpiresAt.IsZero() && time.Now().After(req.ExpiresAt) {
 		r.mu.Unlock()
 		return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "request expired before start"}}, nil
-	}
-
-	localName := localBuildName(req.RequestID)
-
-	if req.BuildURL != "" {
-		if err := r.fetchBuildIfMissing(ctx, p, req, localName); err != nil {
-			r.mu.Unlock()
-			return Status{}, fmt.Errorf("build provisioning failed: %w", err)
-		}
-	}
-
-	artifactPath, err := p.VerifyBuild(ctx, localName)
-	if err != nil {
-		r.mu.Unlock()
-		return Status{}, fmt.Errorf("build verification failed: %w", err)
-	}
-
-	if req.BuildDigest != "" {
-		if err := verifyDigest(artifactPath, req.BuildDigest); err != nil {
-			r.mu.Unlock()
-			return Status{}, fmt.Errorf("build digest mismatch: %w", err)
-		}
 	}
 
 	var runCtx context.Context
@@ -147,32 +123,77 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	r.runs[req.RequestID] = rn
 	r.mu.Unlock()
 
+	p, err := r.platformFor(ctx, req.Platform)
+	if err != nil {
+		runCancel()
+		r.removeRun(req.RequestID)
+		return Status{}, err
+	}
+
+	localName := localBuildName(req.RequestID)
+	if req.BuildURL != "" {
+		if err := r.fetchBuildIfMissing(runCtx, p, req, localName); err != nil {
+			ctxErr := runCtx.Err()
+			runCancel()
+			r.removeRun(req.RequestID)
+			if ctxErr != nil {
+				return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "cancelled during build download"}}, nil
+			}
+			return Status{}, fmt.Errorf("build provisioning failed: %w", err)
+		}
+	}
+
+	artifactPath, err := p.VerifyBuild(ctx, localName)
+	if err != nil {
+		runCancel()
+		r.removeRun(req.RequestID)
+		return Status{}, fmt.Errorf("build verification failed: %w", err)
+	}
+
+	if req.BuildDigest != "" {
+		if err := verifyDigest(artifactPath, req.BuildDigest); err != nil {
+			runCancel()
+			r.removeRun(req.RequestID)
+			return Status{}, fmt.Errorf("build digest mismatch: %w", err)
+		}
+	}
+
 	go func() {
 		defer close(rn.done)
 		defer runCancel()
 		if err := p.Install(runCtx, req.DeviceID, artifactPath); err != nil {
+			rn.mu.Lock()
 			if runCtx.Err() != nil {
-				rn.cancelled = true
+				rn.cancelled.Store(true)
 				rn.result = &Result{Passed: false, Summary: "cancelled: approval expired or revoked"}
-				return
+			} else {
+				rn.result = &Result{Passed: false, Summary: fmt.Sprintf("install failed: %v", err)}
 			}
-			rn.result = &Result{Passed: false, Summary: fmt.Sprintf("install failed: %v", err)}
+			rn.mu.Unlock()
 			return
 		}
 		result, err := p.RunTest(runCtx, req.DeviceID, req.TestPlan)
+		rn.mu.Lock()
 		if err != nil {
 			if runCtx.Err() != nil {
-				rn.cancelled = true
+				rn.cancelled.Store(true)
 				rn.result = &Result{Passed: false, Summary: "cancelled: approval expired or revoked"}
-				return
+			} else {
+				rn.result = &Result{Passed: false, Summary: fmt.Sprintf("test execution failed: %v", err)}
 			}
-			rn.result = &Result{Passed: false, Summary: fmt.Sprintf("test execution failed: %v", err)}
-			return
+		} else {
+			rn.result = &result
 		}
-		rn.result = &result
+		rn.mu.Unlock()
 	}()
 
 	return Status{Running: true}, nil
+}
+
+func (r *Runner) removeRun(requestID string) {
+	r.mu.Lock()
+	delete(r.runs, requestID)
+	r.mu.Unlock()
 }
 
 func (r *Runner) CancelTest(requestID string) {
@@ -180,7 +201,7 @@ func (r *Runner) CancelTest(requestID string) {
 	rn, ok := r.runs[requestID]
 	r.mu.Unlock()
 	if ok {
-		rn.cancelled = true
+		rn.cancelled.Store(true)
 		if rn.cancel != nil {
 			rn.cancel()
 		}
@@ -197,12 +218,15 @@ func (r *Runner) PollTest(_ context.Context, requestID string) (Status, error) {
 
 	select {
 	case <-rn.done:
-		if rn.err != nil {
-			return Status{Result: &Result{Passed: false, Summary: rn.err.Error()}}, nil
+		rn.mu.Lock()
+		result, err := rn.result, rn.err
+		rn.mu.Unlock()
+		if err != nil {
+			return Status{Result: &Result{Passed: false, Summary: err.Error()}}, nil
 		}
-		return Status{Cancelled: rn.cancelled, Result: rn.result}, nil
+		return Status{Cancelled: rn.cancelled.Load(), Result: result}, nil
 	default:
-		if rn.cancelled {
+		if rn.cancelled.Load() {
 			return Status{Running: true, Cancelled: true}, nil
 		}
 		return Status{Running: true}, nil
@@ -264,20 +288,21 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 	defer cancel()
 
 	trustedHost := r.TrustedArtifactHost
+	var transport http.RoundTripper
+	if r.HTTPClient != nil {
+		transport = r.HTTPClient.Transport
+	}
 	client := &http.Client{
+		Transport: transport,
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) > 2 {
 				return errors.New("too many redirects")
 			}
-			if next.URL.Scheme != "https" && next.URL.Scheme != "http" {
-				return fmt.Errorf("redirect to disallowed scheme %q", next.URL.Scheme)
+			if next.URL.Scheme != "https" {
+				return fmt.Errorf("redirect to non-HTTPS scheme %q", next.URL.Scheme)
 			}
 			if next.URL.Host != trustedHost {
 				return fmt.Errorf("redirect to untrusted host %q (trusted: %q)", next.URL.Host, trustedHost)
-			}
-			origin := via[0].URL.Host
-			if next.URL.Host != origin {
-				return fmt.Errorf("redirect to different host %q (expected %q)", next.URL.Host, origin)
 			}
 			return nil
 		},
@@ -360,8 +385,8 @@ func validateBuildURL(rawURL, trustedHost string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid build URL: %w", err)
 	}
-	if u.Scheme != "https" && u.Scheme != "http" {
-		return "", fmt.Errorf("build URL scheme must be https or http, got %q", u.Scheme)
+	if u.Scheme != "https" {
+		return "", fmt.Errorf("build URL scheme must be https, got %q", u.Scheme)
 	}
 	if u.Host == "" {
 		return "", errors.New("build URL must have a host")
@@ -369,14 +394,7 @@ func validateBuildURL(rawURL, trustedHost string) (string, error) {
 	if u.Host != trustedHost {
 		return "", fmt.Errorf("build URL host %q is not the trusted artifact origin %q", u.Host, trustedHost)
 	}
-	clean := &url.URL{
-		Scheme:   u.Scheme,
-		Host:     u.Host,
-		Path:     u.Path,
-		RawPath:  u.RawPath,
-		RawQuery: u.RawQuery,
-	}
-	return clean.String(), nil
+	return "https://" + trustedHost + u.RequestURI(), nil
 }
 
 func redactURL(u string) string {

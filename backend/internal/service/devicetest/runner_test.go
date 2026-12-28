@@ -535,18 +535,24 @@ func testHost(srvURL string) string {
 	return u.Host
 }
 
+func tlsRunner(srv *httptest.Server, android, ios Platform) *Runner {
+	r := NewRunner(android, ios)
+	r.TrustedArtifactHost = testHost(srv.URL)
+	r.HTTPClient = srv.Client()
+	return r
+}
+
 func TestBuildProvisioningFromURL(t *testing.T) {
 	apkContent := []byte("fake-apk-content-for-test")
 	digest := digestOf(apkContent)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(apkContent)
 	}))
 	defer srv.Close()
 
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
-	runner := NewRunner(android, nil)
-	runner.TrustedArtifactHost = testHost(srv.URL)
+	runner := tlsRunner(srv, android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID:   "00000000-0000-0000-0000-00000000000d",
@@ -599,14 +605,14 @@ func TestBuildProvisioningSkipsExisting(t *testing.T) {
 	os.WriteFile(artifact, content, 0o644)
 
 	fetched := false
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fetched = true
 		w.Write([]byte("should-not-be-fetched"))
 	}))
 	defer srv.Close()
 
 	android := &AndroidPlatform{BuildDir: buildDir}
-	runner := NewRunner(android, nil)
+	runner := tlsRunner(srv, android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID:   "00000000-0000-0000-0000-00000000000f",
@@ -632,15 +638,14 @@ func TestBuildProvisioningSkipsExisting(t *testing.T) {
 func TestBuildDigestMismatchRejected(t *testing.T) {
 	apkContent := []byte("correct-artifact")
 	wrongDigest := "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(apkContent)
 	}))
 	defer srv.Close()
 
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
-	runner := NewRunner(android, nil)
-	runner.TrustedArtifactHost = testHost(srv.URL)
+	runner := tlsRunner(srv, android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID:   "00000000-0000-0000-0000-000000000010",
@@ -688,15 +693,14 @@ func TestBuildDigestMismatchOnCachedArtifact(t *testing.T) {
 }
 
 func TestBuildURLRedactedInErrors(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer srv.Close()
 
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
-	runner := NewRunner(android, nil)
-	runner.TrustedArtifactHost = testHost(srv.URL)
+	runner := tlsRunner(srv, android, nil)
 
 	signedURL := srv.URL + "/builds/secret.apk?token=supersecret&sig=abc123"
 	_, err := runner.StartTest(context.Background(), StartRequest{
@@ -771,15 +775,14 @@ func TestInvalidRequestIDRejected(t *testing.T) {
 func TestNestedArtifactPathWithOpaqueLocalName(t *testing.T) {
 	apkContent := []byte("nested-path-artifact")
 	digest := digestOf(apkContent)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(apkContent)
 	}))
 	defer srv.Close()
 
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
-	runner := NewRunner(android, nil)
-	runner.TrustedArtifactHost = testHost(srv.URL)
+	runner := tlsRunner(srv, android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID:   "00000000-0000-0000-0000-000000000020",
@@ -805,20 +808,19 @@ func TestNestedArtifactPathWithOpaqueLocalName(t *testing.T) {
 }
 
 func TestBuildURLRedirectToDifferentHostRejected(t *testing.T) {
-	evilServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	evilServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("should not reach evil server")
 	}))
 	defer evilServer.Close()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, evilServer.URL+"/evil.apk", http.StatusFound)
 	}))
 	defer srv.Close()
 
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
-	runner := NewRunner(android, nil)
-	runner.TrustedArtifactHost = testHost(srv.URL)
+	runner := tlsRunner(srv, android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID: "00000000-0000-0000-0000-000000000021",
@@ -837,7 +839,7 @@ func TestBuildURLRedirectToDifferentHostRejected(t *testing.T) {
 }
 
 func TestUntrustedArtifactOriginRejected(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("should not reach untrusted server")
 	}))
 	defer srv.Close()
@@ -866,7 +868,7 @@ func TestUntrustedArtifactOriginRejected(t *testing.T) {
 func TestTrustedArtifactOriginAllowed(t *testing.T) {
 	apkContent := []byte("trusted-origin-artifact")
 	digest := digestOf(apkContent)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("X-Amz-Signature") != "presigned-sig" {
 			t.Fatal("presigned signature should be preserved")
 		}
@@ -874,11 +876,9 @@ func TestTrustedArtifactOriginAllowed(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	srvURL, _ := url.Parse(srv.URL)
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
-	runner := NewRunner(android, nil)
-	runner.TrustedArtifactHost = srvURL.Host
+	runner := tlsRunner(srv, android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID:   "00000000-0000-0000-0000-000000000041",
@@ -898,17 +898,15 @@ func TestEscapedS3ObjectKeyPreserved(t *testing.T) {
 	apkContent := []byte("escaped-key-artifact")
 	digest := digestOf(apkContent)
 	var gotRequestURI string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotRequestURI = r.RequestURI
 		w.Write(apkContent)
 	}))
 	defer srv.Close()
 
-	srvURL, _ := url.Parse(srv.URL)
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
-	runner := NewRunner(android, nil)
-	runner.TrustedArtifactHost = srvURL.Host
+	runner := tlsRunner(srv, android, nil)
 
 	escapedPath := "/orgs/org-1/sessions/sess%2Fone/artifacts/build.apk"
 	fullURL := srv.URL + escapedPath + "?X-Amz-Signature=sig123&X-Amz-Credential=cred"
@@ -1113,5 +1111,102 @@ func TestCancelledStatusOnPollBeforeComplete(t *testing.T) {
 	}
 	if !status.Running {
 		t.Fatal("should still be running until goroutine finishes")
+	}
+}
+
+func TestCancelOneRunWhileAnotherDownloadStalled(t *testing.T) {
+	downloadStarted := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(downloadStarted)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := tlsRunner(srv, android, nil)
+
+	stalledID := "00000000-0000-0000-0000-000000000050"
+	secondID := "00000000-0000-0000-0000-000000000051"
+	os.WriteFile(filepath.Join(buildDir, "build-"+secondID+".apk"), []byte("pre-staged"), 0o644)
+
+	go func() {
+		runner.StartTest(context.Background(), StartRequest{
+			RequestID: stalledID,
+			Platform:  "android",
+			DeviceID:  "serial-stall",
+			BuildRef:  "stall-build",
+			BuildURL:  srv.URL + "/builds/stall.apk",
+			TestPlan:  "com.test/runner",
+		})
+	}()
+	<-downloadStarted
+
+	status, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: secondID,
+		Platform:  "android",
+		DeviceID:  "serial-second",
+		BuildRef:  "second-build",
+		TestPlan:  "com.test/runner",
+	})
+	if err != nil {
+		t.Fatalf("second StartTest must not block on stalled download: %v", err)
+	}
+	if !status.Running {
+		t.Fatal("second run should be running")
+	}
+
+	result := waitForResult(t, runner, secondID)
+	if result.Result == nil {
+		t.Fatal("second run should complete while first download is stalled")
+	}
+
+	runner.CancelTest(stalledID)
+}
+
+func TestCancelDuringDownloadBeforeInstall(t *testing.T) {
+	downloadStarted := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(downloadStarted)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := tlsRunner(srv, android, nil)
+
+	reqID := "00000000-0000-0000-0000-000000000052"
+	done := make(chan struct{})
+	var startStatus Status
+	var startErr error
+	go func() {
+		defer close(done)
+		startStatus, startErr = runner.StartTest(context.Background(), StartRequest{
+			RequestID:   reqID,
+			Platform:    "android",
+			DeviceID:    "serial-X",
+			BuildRef:    "download-build",
+			BuildURL:    srv.URL + "/builds/download.apk",
+			TestPlan:    "com.test/runner",
+			ExpiresAt:   time.Now().Add(5 * time.Second),
+		})
+	}()
+
+	<-downloadStarted
+	runner.CancelTest(reqID)
+	<-done
+
+	if startErr != nil {
+		if !startStatus.Cancelled {
+			t.Fatalf("expected cancelled status or nil error, got err=%v status=%+v", startErr, startStatus)
+		}
+	} else {
+		if !startStatus.Cancelled {
+			t.Fatal("expected cancelled status after cancel during download")
+		}
+	}
+	if startStatus.Result != nil && startStatus.Result.Passed {
+		t.Fatal("cancelled download should not pass")
 	}
 }
