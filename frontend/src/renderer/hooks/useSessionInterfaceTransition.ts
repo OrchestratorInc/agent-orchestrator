@@ -329,7 +329,7 @@ function useSessionInterfaceTransitionStatusQuery(
 				// Status offers the opposite of the committed mode. Equal modes mean
 				// the parallel reads straddled a switch. Keep polling until they agree
 				// before inferring completion or cancellation from a missing row.
-				if (!transitionStatus.transition && previous && previousTransition &&
+				if (!transitionStatus.transition && previous && previousTransition?.sourceMode && !previousTransition.targetAccountId &&
 					(wasPending || previousTransition.phase === "completed") &&
 					previousTransition.sourceMode !== previousTransition.targetMode &&
 					transitionStatus.targetMode === sessionResponse.session.interfaceMode) return previous;
