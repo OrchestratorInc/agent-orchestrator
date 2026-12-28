@@ -36,8 +36,6 @@ import {
 	type ArtifactLocation,
 	type ArtifactOwner,
 	type ArtifactRow,
-	type ArtifactSharing,
-	type ArtifactType,
 } from "../lib/artifacts";
 import { fileMediaKind } from "../lib/file-media";
 import { formatTimeCompact } from "../lib/format-time";
@@ -51,7 +49,7 @@ import type { SharedViewAccount } from "./SharedArtifactFrame";
 import { LOCAL_HOST } from "../lib/hosts";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { cn } from "../lib/utils";
-import { useArtifactsViewStore, type ArtifactSort, type ArtifactViewMode } from "../stores/artifacts-view-store";
+import { NO_ARTIFACT_FILTERS, useArtifactsViewStore, type ArtifactSort, type ArtifactViewMode } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { DeferredArtifactActionsMenu } from "./ArtifactActionsMenu";
@@ -147,14 +145,8 @@ export function ArtifactsView() {
 	// A row's session's files: as its session lists them, or, for one no session lists, its group's rows.
 	const sessionFilesOf = useCallback<SessionFilesOf>((row) => sessionFiles.get(`${row.hostId ?? ""}\u0000${row.sessionId}`)
 		?? groups.flatMap((group) => group.rows).filter((other) => other.sessionId === row.sessionId && (other.hostId ?? "") === (row.hostId ?? "")), [groups, sessionFiles]);
-	const [query, setQuery] = useState("");
-	// Each filter keeps several values at once; an empty list shows every artifact.
-	const [projectIds, setProjectIds] = useState<readonly string[]>([]);
-	const [location, setLocation] = useState<ArtifactLocation | undefined>();
-	const [types, setTypes] = useState<readonly ArtifactType[]>([]);
-	const [sharings, setSharings] = useState<readonly ArtifactSharing[]>([]);
-	const [owner, setOwner] = useState<ArtifactOwner | undefined>();
-	const [pinnedOnly, setPinnedOnly] = useState(false);
+	const { query, projectIds, location, types, sharings, owner, pinnedOnly } = useArtifactsViewStore((state) => state.filters);
+	const setFilters = useArtifactsViewStore((state) => state.setFilters);
 	const [preview, setPreview] = useState<{ row: ArtifactRow; projectName: string; source: PreviewSource } | null>(null);
 	// Each preview opened counts as an open, for the composer's and palette's Recently opened.
 	const previewKey = preview ? artifactKey(preview.row) : undefined;
@@ -235,15 +227,7 @@ export function ArtifactsView() {
 					: (Date.parse(right.row.updatedAt) || 0) - (Date.parse(left.row.updatedAt) || 0)));
 	}, [visibleGroups, pinnedArtifactIds, hostLabels, cloudUserId, sort, t]);
 	const createArtifact = useCreateArtifactSession();
-	const clearFilters = () => {
-		setQuery("");
-		setProjectIds([]);
-		setLocation(undefined);
-		setTypes([]);
-		setSharings([]);
-		setOwner(undefined);
-		setPinnedOnly(false);
-	};
+	const clearFilters = () => setFilters(NO_ARTIFACT_FILTERS);
 	const locationOptions: { value: ArtifactLocation | undefined; label: string }[] = [
 		{ value: undefined, label: t("artifacts.locationAll") },
 		{ value: "local", label: t("artifacts.locationLocal") },
@@ -606,7 +590,7 @@ export function ArtifactsView() {
 									size="sm"
 									variant="ghost"
 									aria-pressed={location === option.value}
-									onClick={() => setLocation(option.value)}
+									onClick={() => setFilters({ location: option.value })}
 								>
 									{option.label}
 									<span aria-hidden="true" className="tabular-nums text-passive">{locationCounts.get(option.value ?? "all") ?? 0}</span>
@@ -617,7 +601,7 @@ export function ArtifactsView() {
 					<div className="ms-auto flex shrink-0 items-center gap-0.5">
 						{hasArtifacts ? (
 							<>
-								<ToolbarSearch label={t("artifacts.search")} query={query} onQueryChange={setQuery} />
+								<ToolbarSearch label={t("artifacts.search")} query={query} onQueryChange={(value) => setFilters({ query: value })} />
 								<DropdownMenu>
 									<Tooltip>
 										<TooltipTrigger asChild>
@@ -644,7 +628,7 @@ export function ArtifactsView() {
 										<DropdownMenuSub>
 											<FilterMenuRow label={t("artifacts.filterOwner")} value={owner ? ownerLabel(owner) : t("artifacts.ownerAny")} />
 											<DropdownMenuSubContent className="min-w-44" data-browser-native-overlay="true">
-												<DropdownMenuRadioGroup value={owner ?? "any"} onValueChange={(value) => setOwner(value === "any" ? undefined : value as ArtifactOwner)}>
+												<DropdownMenuRadioGroup value={owner ?? "any"} onValueChange={(value) => setFilters({ owner: value === "any" ? undefined : value as ArtifactOwner })}>
 													<DropdownMenuRadioItem value="any">{t("artifacts.ownerAny")}</DropdownMenuRadioItem>
 													{ARTIFACT_OWNERS.map((value) => (
 														<DropdownMenuRadioItem key={value} value={value}>{ownerLabel(value)}</DropdownMenuRadioItem>
@@ -655,12 +639,12 @@ export function ArtifactsView() {
 										<DropdownMenuSub>
 											<FilterMenuRow label={t("artifacts.filterProject")} value={chosen(selectedProjects.map(projectName), t("artifacts.allProjects"))} />
 											<DropdownMenuSubContent className="max-h-[min(30rem,70vh)] min-w-52 overflow-y-auto" data-browser-native-overlay="true">
-												<FilterOption checked={projectIds.length === 0} onToggle={() => setProjectIds([])}>{t("artifacts.allProjects")}</FilterOption>
+												<FilterOption checked={projectIds.length === 0} onToggle={() => setFilters({ projectIds: [] })}>{t("artifacts.allProjects")}</FilterOption>
 												<DropdownMenuSeparator />
 												{groups
 													.filter((group) => !location || group.rows.some((row) => artifactLocation(row, group) === location))
 													.map((group) => (
-														<FilterOption key={group.id} checked={projectIds.includes(group.id)} onToggle={() => setProjectIds(toggled(projectIds, group.id))}>
+														<FilterOption key={group.id} checked={projectIds.includes(group.id)} onToggle={() => setFilters({ projectIds: toggled(projectIds, group.id) })}>
 															<span className="truncate">{projectName(group)}</span>
 														</FilterOption>
 													))}
@@ -669,25 +653,25 @@ export function ArtifactsView() {
 										<DropdownMenuSub>
 											<FilterMenuRow label={t("artifacts.filterType")} value={chosen(types.map((value) => t(`artifacts.type.${value}`)), t("artifacts.allTypes"))} />
 											<DropdownMenuSubContent className="min-w-48" data-browser-native-overlay="true">
-												<FilterOption checked={types.length === 0} onToggle={() => setTypes([])}>{t("artifacts.allTypes")}</FilterOption>
+												<FilterOption checked={types.length === 0} onToggle={() => setFilters({ types: [] })}>{t("artifacts.allTypes")}</FilterOption>
 												<DropdownMenuSeparator />
 												{ARTIFACT_TYPES.map((value) => (
-													<FilterOption key={value} checked={types.includes(value)} onToggle={() => setTypes(toggled(types, value))}>{t(`artifacts.type.${value}`)}</FilterOption>
+													<FilterOption key={value} checked={types.includes(value)} onToggle={() => setFilters({ types: toggled(types, value) })}>{t(`artifacts.type.${value}`)}</FilterOption>
 												))}
 											</DropdownMenuSubContent>
 										</DropdownMenuSub>
 										<DropdownMenuSub>
 											<FilterMenuRow label={t("artifacts.filterSharing")} value={chosen(sharings.map((value) => t(`artifacts.sharing.${value}`)), t("artifacts.allSharing"))} />
 											<DropdownMenuSubContent className="min-w-48" data-browser-native-overlay="true">
-												<FilterOption checked={sharings.length === 0} onToggle={() => setSharings([])}>{t("artifacts.allSharing")}</FilterOption>
+												<FilterOption checked={sharings.length === 0} onToggle={() => setFilters({ sharings: [] })}>{t("artifacts.allSharing")}</FilterOption>
 												<DropdownMenuSeparator />
 												{ARTIFACT_SHARINGS.map((value) => (
-													<FilterOption key={value} checked={sharings.includes(value)} onToggle={() => setSharings(toggled(sharings, value))}>{t(`artifacts.sharing.${value}`)}</FilterOption>
+													<FilterOption key={value} checked={sharings.includes(value)} onToggle={() => setFilters({ sharings: toggled(sharings, value) })}>{t(`artifacts.sharing.${value}`)}</FilterOption>
 												))}
 											</DropdownMenuSubContent>
 										</DropdownMenuSub>
 										<DropdownMenuSeparator />
-										<FilterOption checked={pinnedOnly} onToggle={() => setPinnedOnly(!pinnedOnly)}>{t("artifacts.pinned")}</FilterOption>
+										<FilterOption checked={pinnedOnly} onToggle={() => setFilters({ pinnedOnly: !pinnedOnly })}>{t("artifacts.pinned")}</FilterOption>
 										{filtering ? (
 											<>
 												<DropdownMenuSeparator />
@@ -781,10 +765,10 @@ export function ArtifactsView() {
 				{hasArtifacts && filtering ? (
 					<div className="mt-2 flex flex-wrap items-center gap-1.5">
 						{([
-							[t("artifacts.filterOwner"), owner ? [ownerLabel(owner)] : [], () => setOwner(undefined)],
-							[t("artifacts.filterProject"), selectedProjects.map(projectName), () => setProjectIds([])],
-							[t("artifacts.filterType"), types.map((value) => t(`artifacts.type.${value}`)), () => setTypes([])],
-							[t("artifacts.filterSharing"), sharings.map((value) => t(`artifacts.sharing.${value}`)), () => setSharings([])],
+							[t("artifacts.filterOwner"), owner ? [ownerLabel(owner)] : [], () => setFilters({ owner: undefined })],
+							[t("artifacts.filterProject"), selectedProjects.map(projectName), () => setFilters({ projectIds: [] })],
+							[t("artifacts.filterType"), types.map((value) => t(`artifacts.type.${value}`)), () => setFilters({ types: [] })],
+							[t("artifacts.filterSharing"), sharings.map((value) => t(`artifacts.sharing.${value}`)), () => setFilters({ sharings: [] })],
 						] as const).map(([label, values, clear]) => values.length > 0 ? (
 							<FilterChip
 								key={label}
@@ -798,7 +782,7 @@ export function ArtifactsView() {
 							<FilterChip
 								label={t("artifacts.pinned")}
 								removeLabel={t("artifacts.removeFilter", { filter: t("artifacts.pinned") })}
-								onRemove={() => setPinnedOnly(false)}
+								onRemove={() => setFilters({ pinnedOnly: false })}
 							/>
 						) : null}
 					</div>

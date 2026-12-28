@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
-import { useArtifactsViewStore } from "../stores/artifacts-view-store";
+import { NO_ARTIFACT_FILTERS, useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { ArtifactsView } from "./ArtifactsView";
@@ -314,7 +314,7 @@ describe("ArtifactsView", () => {
 		window.localStorage.removeItem("ao.artifacts.view");
 		// These tests are about the one list (Library under All); Recently opened
 		// repeats recent cards above it and is folded away here. Its own tests open it.
-		useArtifactsViewStore.setState({ view: "gallery", collapsedSections: ["recent"], pinnedArtifactIds: [] });
+		useArtifactsViewStore.setState({ view: "gallery", collapsedSections: ["recent"], pinnedArtifactIds: [], filters: NO_ARTIFACT_FILTERS });
 		vi.stubGlobal("IntersectionObserver", class {
 			constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
 			observe() { this.callback([{ isIntersecting: true }]); }
@@ -1282,6 +1282,18 @@ describe("ArtifactsView", () => {
 		expect(screen.queryByRole("img", { name: "Pinned" })).not.toBeInTheDocument();
 	});
 
+	it("keeps the search, filters and location when returning", async () => {
+		const user = userEvent.setup();
+		const { unmount } = renderView();
+		await user.click(within(screen.getByRole("group", { name: "Artifact location" })).getByRole("button", { name: "On this machine" }));
+		await user.type(await openSearch(user), "pricing");
+		unmount();
+		renderView();
+		expect(screen.getByRole("searchbox", { name: "Search artifacts" })).toHaveValue("pricing");
+		expect(within(screen.getByRole("group", { name: "Artifact location" })).getByRole("button", { name: "On this machine" })).toHaveAttribute("aria-pressed", "true");
+		expect(within(artifactList()).getAllByRole("listitem")).toHaveLength(1);
+	});
+
 	it("remembers list view when returning", async () => {
 		const user = userEvent.setup();
 		const { unmount } = renderView();
@@ -2157,7 +2169,7 @@ describe("ArtifactsView Recently opened", () => {
 		recordArtifactOpened(artifactKey({ sessionId: "ao-2", path: "pricing.md" }), new Date("2026-10-10T10:00:00Z"));
 		recordArtifactOpened(artifactKey({ sessionId: "standalone-1", path: "caching-options.md" }), new Date("2026-10-08T10:00:00Z"));
 		useRecentlyOpenedStore.setState({ key: null, entries: [] });
-		useArtifactsViewStore.setState({ view: "gallery", sort: "updated", collapsedSections: [], pinnedArtifactIds: [] });
+		useArtifactsViewStore.setState({ view: "gallery", sort: "updated", collapsedSections: [], pinnedArtifactIds: [], filters: NO_ARTIFACT_FILTERS });
 		vi.stubGlobal("IntersectionObserver", class {
 			constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
 			observe() { this.callback([{ isIntersecting: true }]); }
