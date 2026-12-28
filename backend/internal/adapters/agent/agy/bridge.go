@@ -41,51 +41,79 @@ const (
 var SignInFiles = []string{UnifiedSignInFile, UnifiedSignInSessionFile, SignInFile}
 
 // ShareSignInWithACP links the ACP folder's sign-in files to the terminal
-// CLI's, so Chat uses the sign-in made in the terminal.
+// CLI's, so Chat uses the sign-in made in the terminal. Once the terminal is
+// signed out, it removes those links.
 //
 // agy renews a sign-in by renaming a new file over the link, which leaves Chat
 // a copy that outlives a sign-out or an account change in the terminal. The
-// session file's link stays, so it tells such a copy from a sign-in made in the
-// ACP folder itself: the copy is linked again, or removed once the terminal is
-// signed out, and the other is left alone. agy before 1.5.30 has no session
-// file, so its copies stay.
+// session file's link stays, so while it is there a sign-in file beside it is
+// such a copy: it is linked again, or removed with the link once the terminal
+// is signed out. Any other session file means the sign-in was made in the ACP
+// folder itself, and it is left alone. agy ignores a sign-in without a session
+// file, so a leftover of that kind does not stop the links.
+//
+// The older SignInFile has no session file, so a copy of it stays. agy reads it
+// only where there is no unified sign-in, so it does not stop those links.
 func ShareSignInWithACP(geminiHome string) error {
 	shareSignInMu.Lock()
 	defer shareSignInMu.Unlock()
 	cliDir, acpDir := filepath.Join(geminiHome, CLIStorageDir), filepath.Join(geminiHome, ACPStorageDir)
-	target, err := os.Readlink(filepath.Join(acpDir, UnifiedSignInSessionFile))
+	share := func(name string, signedIn, replaceCopy bool) error {
+		if err := shareSignInFile(filepath.Join(cliDir, name), filepath.Join(acpDir, name), signedIn, replaceCopy); err != nil {
+			return errors.Errorf("link %s: %w", name, err)
+		}
+		return nil
+	}
+	signedIn, err := fileExists(filepath.Join(cliDir, SignInFile))
+	if err != nil {
+		return err
+	}
+	errs := []error{share(SignInFile, signedIn, false)}
+
+	signedIn, err = fileExists(filepath.Join(cliDir, UnifiedSignInFile))
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	hasSession, err := fileExists(filepath.Join(cliDir, UnifiedSignInSessionFile))
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	session := filepath.Join(acpDir, UnifiedSignInSessionFile)
+	target, err := os.Readlink(session)
 	shared := err == nil && target == filepath.Join(cliDir, UnifiedSignInSessionFile)
-	present := map[string]os.FileInfo{}
-	for _, name := range SignInFiles {
-		if info, err := os.Lstat(filepath.Join(acpDir, name)); err == nil {
-			present[name] = info
-			if info.Mode().IsRegular() && !shared {
-				return nil
-			}
-		}
+	if _, err := os.Lstat(session); err == nil && !shared {
+		return errors.Join(errs...)
 	}
-	var errs []error
-	for _, name := range SignInFiles {
-		if info := present[name]; info != nil && !info.Mode().IsRegular() {
-			continue
-		}
-		if err := shareSignInFile(filepath.Join(cliDir, name), filepath.Join(acpDir, name)); err != nil {
-			errs = append(errs, errors.Errorf("link %s: %w", name, err))
-		}
+	// The session file's link goes last: it is what marks a copy as one.
+	if err := share(UnifiedSignInFile, signedIn, shared || signedIn && hasSession); err != nil {
+		return errors.Join(append(errs, err)...)
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, share(UnifiedSignInSessionFile, signedIn && hasSession, false))...)
 }
 
 var shareSignInMu sync.Mutex
 
-func shareSignInFile(cli, acp string) error {
-	if _, err := os.Stat(cli); errors.Is(err, fs.ErrNotExist) {
-		if err := os.Remove(acp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
-	} else if err != nil {
+// shareSignInFile links acp to cli, or removes that link when the terminal is
+// not signed in. A regular file at acp is replaced or removed only if
+// replaceCopy is set, and a link to anywhere else is left alone.
+func shareSignInFile(cli, acp string, signedIn, replaceCopy bool) error {
+	info, err := os.Lstat(acp)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
+	}
+	if err == nil {
+		target, linkErr := os.Readlink(acp)
+		linked := linkErr == nil && target == cli
+		isCopy := replaceCopy && info.Mode().IsRegular()
+		if !linked && !isCopy || linked && signedIn {
+			return nil
+		}
+		if !signedIn {
+			return os.Remove(acp)
+		}
+	}
+	if !signedIn {
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(acp), 0o700); err != nil {
 		return err
@@ -98,6 +126,14 @@ func shareSignInFile(cli, acp string) error {
 		return err
 	}
 	return os.Rename(link, acp)
+}
+
+func fileExists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // GeminiHome resolves Antigravity's storage directory (~/.gemini or $GEMINI_HOME).

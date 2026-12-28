@@ -419,6 +419,11 @@ func TestLaunchSharesTheTerminalsFileSignInWithChat(t *testing.T) {
 		if err := os.Rename(filepath.Join(dir, "new"), filepath.Join(dir, token)); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := os.Lstat(filepath.Join(dir, token+"-session")); os.IsNotExist(err) {
+			if err := os.WriteFile(filepath.Join(dir, token+"-session"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	wantChat := func(want string) {
 		t.Helper()
@@ -436,9 +441,6 @@ func TestLaunchSharesTheTerminalsFileSignInWithChat(t *testing.T) {
 
 	signIn(chat, "Chat's own")
 	signIn(terminal, "first account")
-	if err := os.WriteFile(filepath.Join(terminal, token+"-session"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	wantChat("Chat's own")
 	wantChat("Chat's own")
 	if err := os.RemoveAll(chat); err != nil {
@@ -455,6 +457,31 @@ func TestLaunchSharesTheTerminalsFileSignInWithChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantChat("")
+
+	signIn(chat, "Chat's own, after the terminal signed out")
+	wantChat("Chat's own, after the terminal signed out")
+	signIn(terminal, "third account")
+	wantChat("Chat's own, after the terminal signed out")
+
+	if err := os.RemoveAll(chat); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(chat, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// agy ignores a sign-in without its session file.
+	if err := os.WriteFile(filepath.Join(chat, token), []byte("leftover"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// agy before 1.5.30 renewed its sign-in here, then was upgraded.
+	old := filepath.Join(chat, "antigravity-oauth-token")
+	if err := os.WriteFile(old, []byte("old copy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantChat("third account")
+	if got, err := os.ReadFile(old); err != nil || string(got) != "old copy" {
+		t.Fatalf("old sign-in file = %q, %v; want it left alone", got, err)
+	}
 }
 
 func TestProbeReportsAMissingServerAsUnavailable(t *testing.T) {
