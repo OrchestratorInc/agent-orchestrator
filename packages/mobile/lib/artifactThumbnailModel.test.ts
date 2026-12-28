@@ -121,6 +121,40 @@ describe("painted posters", () => {
 		expect(lastFrameKey(last, previous)).toBe(last);
 	});
 
+	it.each(["eviction", "pressure"])("hands the visible frame across versions after %s without caching borrowed pixels", async (mode) => {
+		const first = start();
+		first.current!.dependOn("logo.png");
+		first.current!.finish(image);
+		first.leave();
+		const middle = frameKey(backend, file.sessionId, { ...artifact, updatedAt: "2" }, "light 72");
+		const last = frameKey(backend, file.sessionId, { ...artifact, updatedAt: "3" }, "light 72");
+		const second = start(middle, { previous: key });
+		second.current!.finish(undefined, { status: 503 });
+		if (mode === "pressure") trimFrames();
+		else for (let i = 0; i < 24; i++) {
+			const other = start(String(i));
+			other.current!.finish({ ...image, __expo_shared_object_id__: i + 10 });
+			other.leave();
+		}
+		expect(readFrame(key)).toBeUndefined();
+		const previous = lastFrameKey(middle, key);
+		expect(readFrame(last, true, previous)).toBe(image);
+		expect(readFrame(frameKey({ ...backend }, file.sessionId, artifact, "light 72"), true, previous)).toBeUndefined();
+		second.leave();
+		const third = start(last, { previous });
+		const late = third.current!;
+		await Promise.resolve();
+		expect(lastFrameKey(middle)).toBeUndefined();
+		expect(late.hasPreview).toBe(true);
+		expect(readFrame(last, true)).toBe(image);
+		expect(readFrame(last)).toBeUndefined();
+		if (mode === "pressure") forgetCloudAccountCaches();
+		else beginFrameList(backend, file.sessionId).accept([artifact]);
+		expect(late.signal.aborted).toBe(true);
+		late.finish(image);
+		expect(readFrame(last, true)).toBeUndefined();
+	});
+
 	it("skips fleeting warm returns, coalesces settled ones and refreshes immediately on demand", () => {
 		vi.useFakeTimers();
 		try {
@@ -280,12 +314,35 @@ describe("painted posters", () => {
 		release();
 	});
 
+	it.each(["same", "switched"])("applies pending deletion only to the same access after reopening with %s account", async (account) => {
+		const release = retainFrameList(backend, file.sessionId);
+		beginFrameList(backend, file.sessionId).accept([artifact]);
+		let confirm!: () => void;
+		const deletion = removeArtifact({ ...backend, remove: () => new Promise<void>((resolve) => { confirm = resolve; }) }, file.sessionId, artifact);
+		release();
+		if (account === "switched") forgetCloudAccountCaches();
+		const reopened = retainFrameList(backend, file.sessionId);
+		beginFrameList(backend, file.sessionId).cancel();
+		const tile = start();
+		tile.current!.finish(image);
+		tile.retry();
+		const pending = tile.current!;
+		confirm();
+		await deletion;
+		expect(pending.signal.aborted).toBe(account === "same");
+		pending.finish(image);
+		expect(readFrame(key, true)).toBe(account === "same" ? undefined : image);
+		reopened();
+	});
+
 	it("drops borrowed pixels on a late deletion without cancelling the successor", async () => {
 		const release = retainFrameList(backend, file.sessionId);
 		beginFrameList(backend, file.sessionId).accept([artifact]);
 		start().current!.finish(image);
 		let confirm!: () => void;
 		const deletion = removeArtifact({ ...backend, remove: () => new Promise<void>((resolve) => { confirm = resolve; }) }, file.sessionId, artifact);
+		release();
+		const reopened = retainFrameList(backend, file.sessionId);
 		const replacement = { ...artifact, updatedAt: "2" };
 		beginFrameList(backend, file.sessionId).accept([replacement]);
 		const next = frameKey(backend, file.sessionId, replacement, "light 72");
@@ -303,7 +360,7 @@ describe("painted posters", () => {
 		expect(pending.signal.aborted).toBe(false);
 		pending.finish({ ...image, __expo_shared_object_id__: 2 });
 		expect(readFrame(next)?.__expo_shared_object_id__).toBe(2);
-		release();
+		reopened();
 	});
 
 	it("checks a late dependency against the latest list from another screen", () => {

@@ -59,21 +59,34 @@ export function subscribeFrames(listener: () => void) {
 	return () => { listeners.delete(listener); };
 }
 
+function paintedFrame(key: string) {
+	const cached = frames.get(key);
+	if (cached) return cached;
+	const display = displays.get(key);
+	return display?.image && !display.image.uniform ? display : undefined;
+}
+
 export function lastFrameKey(key: string | null, previous?: string) {
 	if (!key) return;
 	if (frames.has(key)) return key;
-	if (!previous || !key.includes("\n") || previous.split("\n")[0] !== key.split("\n")[0]) return;
-	return frames.has(previous) ? previous : undefined;
+	const current = paintedFrame(key);
+	if (previous && key.includes("\n") && previous.split("\n")[0] === key.split("\n")[0]) {
+		const fallback = paintedFrame(previous);
+		if (fallback && (!current || current.image === fallback.image)) return previous;
+	}
+	return current ? key : undefined;
 }
 
 function cachedFrame(key: string, previous?: string) {
 	const source = lastFrameKey(key, previous);
-	return source ? frames.get(source) : undefined;
+	return source ? paintedFrame(source) : undefined;
 }
 
 export function readFrame(key: string, visible = false, previous?: string) {
-	const display = visible && displays.get(key);
-	return display ? display.image : cachedFrame(key, visible ? previous : undefined)?.image;
+	if (!visible) return frames.get(key)?.image;
+	const display = displays.get(key);
+	if (display && !display.mounted.size) return frames.get(key)?.image;
+	return display ? display.image : cachedFrame(key, previous)?.image;
 }
 
 export function fallbackImageKey(key: string, file: File) {
@@ -187,12 +200,20 @@ export function retainFrameList(backend: ArtifactsBackend, sessionId: string) {
 
 export async function removeArtifact(backend: ArtifactsBackend, sessionId: string, artifact: SessionArtifact) {
 	const scope = listKey(backend, sessionId);
-	const list = lists.get(scope);
-	const before = list?.paths;
-	await backend.remove(sessionId, artifact.path);
-	if (lists.get(scope) !== list) return;
-	const paths = list?.paths;
-	const current = paths !== before ? paths?.get(artifact.path) : undefined;
+	const release = retainFrameList(backend, sessionId);
+	const list = lists.get(scope)!;
+	const before = list.paths;
+	try {
+		await backend.remove(sessionId, artifact.path);
+		if (lists.get(scope) !== list) return;
+		applyDeletion(backend, sessionId, artifact, list.paths, list.paths !== before);
+	} finally {
+		release();
+	}
+}
+
+function applyDeletion(backend: ArtifactsBackend, sessionId: string, artifact: SessionArtifact, paths: Map<string, string | null> | undefined, refreshed: boolean) {
+	const current = refreshed ? paths?.get(artifact.path) : undefined;
 	const successor = current && current !== version(artifact) ? current : undefined;
 	if (!successor) {
 		paths?.set(artifact.path, null);
@@ -368,7 +389,15 @@ export function refreshFrame(key: string, file: File, start: Start, options?: { 
 		dropLive(display, start);
 		if (!display.mounted.size) {
 			clearTimeout(display.delay);
-			displays.delete(key);
+			display.delay = undefined;
+			if (display.image && !display.image.uniform && !frames.has(key)) {
+				// Keep the visible frame through the next keyed layout effect in this commit.
+				queueMicrotask(() => {
+					if (!display.mounted.size && displays.get(key) === display) displays.delete(key);
+				});
+			} else {
+				displays.delete(key);
+			}
 		}
 		if (display.owner === start) display.cancel?.();
 		pump();
