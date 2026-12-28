@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 // TestPipelineIngestsDiscoveredClaudeContinuation reproduces the #5745 shape:
@@ -103,6 +104,10 @@ func TestCollectorCountsABackgroundTaskWithoutFinalizingTheWorker(t *testing.T) 
 	}, resolved)
 	writeLine(t, filepath.Join(claudeRoot, projectDir, "title-call.jsonl"),
 		`{"type":"assistant","uuid":"u1","message":{"id":"msg-t","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":40,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":6}}}`+"\n")
+	titlePath := filepath.Join(claudeRoot, projectDir, "title-call.jsonl")
+	workerPath := filepath.Join(claudeRoot, "encoded-worker", "worker-root.jsonl")
+	writeLine(t, workerPath,
+		`{"type":"assistant","uuid":"w1","message":{"id":"msg-w","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}`+"\n")
 
 	collector := usagesvc.NewCollector(store, usagesvc.SourceRoots{ClaudeProjects: claudeRoot}, nil)
 	mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, workspace))
@@ -120,6 +125,259 @@ func TestCollectorCountsABackgroundTaskWithoutFinalizingTheWorker(t *testing.T) 
 		t.Fatalf("worker binding state = %s, want %s", after.State, worker.State)
 	}
 
-	ingestAllWatchable(ctx, t, store, NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }}))
+	sources, err := store.ListUsageSourcesForBinding(ctx, call.ID)
+	mustNoError(t, err)
+	if len(sources) != 1 {
+		t.Fatalf("background sources = %d, want 1", len(sources))
+	}
+	current := now
+	ingestor := NewIngestor(store, IngestorConfig{
+		Clock:          func() time.Time { return current },
+		ClaudeProjects: claudeRoot,
+	})
+	first, err := ingestor.Ingest(ctx, sources[0].ID)
+	mustNoError(t, err)
+	if first.RetryAt == nil {
+		t.Fatal("expected finalization wait before deleting background transcript")
+	}
 	assertTokenAggregate(t, store, session.ID, 46)
+	if _, err := os.Stat(titlePath); err != nil {
+		t.Fatalf("background transcript deleted before settlement: %v", err)
+	}
+
+	current = *first.RetryAt
+	_, err = ingestor.Ingest(ctx, sources[0].ID)
+	mustNoError(t, err)
+	assertTokenAggregate(t, store, session.ID, 46)
+	if _, err := os.Stat(titlePath); !os.IsNotExist(err) {
+		t.Fatalf("background transcript still present after ingestion settled: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(titlePath)); !os.IsNotExist(err) {
+		t.Fatalf("empty background project dir still present after ingestion settled: %v", err)
+	}
+	if _, err := os.Stat(workerPath); err != nil {
+		t.Fatalf("unrelated transcript removed: %v", err)
+	}
+
+	_, err = ingestor.Ingest(ctx, sources[0].ID)
+	mustNoError(t, err)
+	callAfter, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "title-call")
+	mustNoError(t, err)
+	sourcesAfter, err := store.ListUsageSourcesForBinding(ctx, call.ID)
+	mustNoError(t, err)
+	if callAfter.State != domain.UsageBindingComplete || sourcesAfter[0].State != domain.UsageSourceComplete || sourcesAfter[0].LastErrorCode != "" {
+		t.Fatalf("post-delete ingest corrupted background state: binding=%+v source=%+v", callAfter, sourcesAfter[0])
+	}
+
+	mustNoError(t, collector.RecordHook(ctx, session.ID, usagesvc.HookSignal{
+		Event:           "session-start",
+		Harness:         session.Harness,
+		NativeSessionID: "worker-root",
+		TranscriptPath:  workerPath,
+		ProviderHint:    "anthropic",
+	}))
+	mustNoError(t, collector.RecordHook(ctx, session.ID, usagesvc.HookSignal{
+		Event:           usagesvc.BackgroundTaskEvent,
+		Harness:         session.Harness,
+		NativeSessionID: "worker-root",
+		TranscriptPath:  workerPath,
+		ProviderHint:    "anthropic",
+	}))
+	workerSources, err := store.ListUsageSourcesForBinding(ctx, worker.ID)
+	mustNoError(t, err)
+	if len(workerSources) != 1 {
+		t.Fatalf("worker sources = %d, want 1", len(workerSources))
+	}
+	mustNoError(t, collector.RecordHook(ctx, session.ID, usagesvc.HookSignal{
+		Event:   "session-end",
+		Harness: session.Harness,
+	}))
+	callAfterExit, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "title-call")
+	mustNoError(t, err)
+	sourcesAfterExit, err := store.ListUsageSourcesForBinding(ctx, call.ID)
+	mustNoError(t, err)
+	if callAfterExit.State != domain.UsageBindingComplete || sourcesAfterExit[0].State != domain.UsageSourceComplete {
+		t.Fatalf("session-end reactivated deleted background source: binding=%+v source=%+v", callAfterExit, sourcesAfterExit[0])
+	}
+	workerFirst, err := ingestor.Ingest(ctx, workerSources[0].ID)
+	mustNoError(t, err)
+	if workerFirst.RetryAt != nil {
+		current = *workerFirst.RetryAt
+		_, err = ingestor.Ingest(ctx, workerSources[0].ID)
+		mustNoError(t, err)
+	}
+	if _, err := os.Stat(workerPath); err != nil {
+		t.Fatalf("normal worker transcript deleted after completion: %v", err)
+	}
+	assertTokenAggregate(t, store, session.ID, 48)
+}
+
+func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
+	newSetup := func(t *testing.T) (context.Context, *sqlite.Store, domain.SessionRecord, string, *usagesvc.Collector) {
+		t.Helper()
+		ctx := context.Background()
+		now := time.Unix(1700000000, 0).UTC()
+		store, session := seedUsageTestSession(
+			t, t.TempDir(), "usage", domain.HarnessClaudeCode, domain.ActivityIdle, "worker-root", now,
+		)
+		_, err := store.UpsertUsageBinding(ctx, domain.UsageBindingRecord{
+			SessionID: session.ID, Harness: session.Harness, NativeRootID: "worker-root",
+			ProviderHint: "anthropic", State: domain.UsageBindingActive, UpdatedAt: now,
+		})
+		mustNoError(t, err)
+		claudeRoot := t.TempDir()
+		collector := usagesvc.NewCollector(store, usagesvc.SourceRoots{ClaudeProjects: claudeRoot}, nil)
+		return ctx, store, session, claudeRoot, collector
+	}
+	makeBackground := func(t *testing.T, ctx context.Context, collector *usagesvc.Collector, store *sqlite.Store, session domain.SessionRecord, claudeRoot, id string, tokens int) (string, domain.UsageBindingRecord, domain.UsageSourceRecord) {
+		t.Helper()
+		workspace := filepath.Join(t.TempDir(), "background-tasks", "title-"+id)
+		mustNoError(t, os.MkdirAll(workspace, 0o700))
+		resolved, err := filepath.EvalSymlinks(workspace)
+		mustNoError(t, err)
+		dirName := strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+				return r
+			}
+			return '-'
+		}, resolved)
+		path := filepath.Join(claudeRoot, dirName, id+".jsonl")
+		writeLine(t, path, `{"type":"assistant","uuid":"u1","message":{"id":"msg-`+id+`","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":`+strconv.Itoa(tokens)+`,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
+		mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, workspace))
+		binding, ok, err := store.GetUsageBinding(ctx, session.ID, session.Harness, id)
+		if err != nil || !ok {
+			t.Fatalf("binding %s ok=%v err=%v", id, ok, err)
+		}
+		sources, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		if len(sources) != 1 {
+			t.Fatalf("sources for %s = %d, want 1", id, len(sources))
+		}
+		return path, binding, sources[0]
+	}
+
+	t.Run("crash recovery deletes file while keeping non-empty parent dir", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-crash", 10)
+		sibling := filepath.Join(filepath.Dir(path), "keep.txt")
+		writeLine(t, sibling, "keep\n")
+
+		now := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }, ClaudeProjects: claudeRoot})
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if first.RetryAt == nil {
+			t.Fatal("expected finalization wait on first pass")
+		}
+		updated, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		mustNoError(t, store.ApplyUsageChunk(ctx, source.ID, updated[0].ByteOffset, updated[0].UpdatedAt, domain.SourceCursorState{
+			ByteOffset:      updated[0].ByteOffset,
+			State:           domain.UsageSourceComplete,
+			ParserStateJSON: updated[0].ParserStateJSON,
+			UpdatedAt:       now,
+		}, nil))
+		completed, err := store.CompleteUsageBindingIfSettled(ctx, binding.ID, now)
+		mustNoError(t, err)
+		if !completed {
+			t.Fatal("expected binding to complete")
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("expected file to remain on disk to simulate crash before removal: %v", err)
+		}
+
+		_, err = ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("crash-recovery ingest left disposable file behind: %v", err)
+		}
+		if _, err := os.Stat(sibling); err != nil {
+			t.Fatalf("sibling file removed: %v", err)
+		}
+	})
+
+	t.Run("swapped file identity is never deleted", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-swap", 12)
+		moved := filepath.Join(t.TempDir(), "orig.jsonl")
+
+		current := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if first.RetryAt == nil {
+			t.Fatal("expected finalization wait on first pass")
+		}
+		mustNoError(t, os.Rename(path, moved))
+		writeLine(t, path, `{"type":"assistant","uuid":"u2","message":{"id":"msg-swap","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
+
+		current = *first.RetryAt
+		replaced, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if replaced.ReplacementSourceID == 0 {
+			t.Fatal("expected replacement source when file identity changed")
+		}
+		repFirst, err := ingestor.Ingest(ctx, replaced.ReplacementSourceID)
+		mustNoError(t, err)
+		if repFirst.RetryAt != nil {
+			current = *repFirst.RetryAt
+			_, err = ingestor.Ingest(ctx, replaced.ReplacementSourceID)
+			mustNoError(t, err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("swapped file was deleted: %v", err)
+		}
+		after, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, binding.NativeRootID)
+		mustNoError(t, err)
+		if after.State != domain.UsageBindingComplete {
+			t.Fatalf("replacement binding state = %s, want complete", after.State)
+		}
+	})
+
+	t.Run("coordinator with real watcher deletes settled file without artifact_missing", func(t *testing.T) {
+		ctx, store, session, claudeRoot, _ := newSetup(t)
+		watcher, err := NewTranscriptWatcher(ctx, []string{claudeRoot})
+		mustNoError(t, err)
+		ingestor := NewIngestor(store, IngestorConfig{FinalizationWait: 25 * time.Millisecond, ClaudeProjects: claudeRoot})
+		coord := NewCoordinator(store, ingestor, watcher, CoordinatorConfig{
+			RetryDelay: 25 * time.Millisecond,
+		})
+		collector := usagesvc.NewCollector(store, usagesvc.SourceRoots{ClaudeProjects: claudeRoot}, func(reconcile bool) {
+			if reconcile {
+				coord.NotifySourcesChanged()
+			} else {
+				coord.NotifyInventoryChanged()
+			}
+		})
+		coordCtx, cancel := context.WithCancel(ctx)
+		done := coord.Start(coordCtx)
+		defer func() {
+			cancel()
+			<-done
+		}()
+
+		path, binding, _ := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-coord", 19)
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(path); os.IsNotExist(err) {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("coordinator did not delete background transcript: %v", err)
+		}
+		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+			t.Fatalf("coordinator left empty background project dir: %v", err)
+		}
+		coord.Flush(ctx)
+		after, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, binding.NativeRootID)
+		mustNoError(t, err)
+		sources, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		if after.State != domain.UsageBindingComplete || sources[0].State != domain.UsageSourceComplete || sources[0].LastErrorCode != "" {
+			t.Fatalf("coordinator left bad state after deletion: binding=%+v source=%+v", after, sources[0])
+		}
+		assertTokenAggregate(t, store, session.ID, 19)
+	})
 }

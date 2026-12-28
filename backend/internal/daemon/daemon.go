@@ -1433,7 +1433,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		if usagePricing != nil {
 			usageCollector.OnRouteResolved(usagePricing.RepairLegacyAttribution)
 		}
-		ingestorConfig := usagepipeline.IngestorConfig{}
+		ingestorConfig := usagepipeline.IngestorConfig{
+			ClaudeProjects: roots.ClaudeProjects,
+		}
 		if usagePricing != nil {
 			ingestorConfig.Pricing = usagePricing.Manager()
 			ingestorConfig.OnPricingError = func(err error) {

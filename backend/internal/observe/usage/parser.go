@@ -142,9 +142,10 @@ type stableTailStateV1 struct {
 }
 
 type claudeParserStateV1 struct {
-	ModelID    string                  `json:"model_id,omitempty"`
-	Provider   string                  `json:"billing_provider,omitempty"`
-	Unfinished *claudeTranscriptRecord `json:"unfinished,omitempty"`
+	ModelID           string                  `json:"model_id,omitempty"`
+	Provider          string                  `json:"billing_provider,omitempty"`
+	Unfinished        *claudeTranscriptRecord `json:"unfinished,omitempty"`
+	DeleteAfterIngest bool                    `json:"delete_after_ingest,omitempty"`
 	// LegacyProvider is the retired "provider" key. A build before #2928 filled
 	// it with the harness name — "claude-code", "openai" — not a billing route,
 	// so decoding must accept it (DisallowUnknownFields) and must never read

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -44,6 +45,7 @@ type IngestorConfig struct {
 	Pricing          *pricing.Manager
 	OnPricingError   func(error)
 	SQLiteChunkRows  int
+	ClaudeProjects   string
 	// RequestAttributionRepair asks for a legacy repair pass. See
 	// notifyLateRouteEvidence for the one window it closes.
 	RequestAttributionRepair func()
@@ -69,6 +71,7 @@ type Ingestor struct {
 	recordBytes      int
 	finalizationWait time.Duration
 	sqliteChunkRows  int
+	claudeProjects   string
 	now              func() time.Time
 	pricing          *pricing.Manager
 	onPricingError   func(error)
@@ -103,6 +106,7 @@ func NewIngestor(store ingestorStore, cfg IngestorConfig) *Ingestor {
 		recordBytes:      cfg.RecordBytes,
 		finalizationWait: cfg.FinalizationWait,
 		sqliteChunkRows:  cfg.SQLiteChunkRows,
+		claudeProjects:   strings.TrimSpace(cfg.ClaudeProjects),
 		now:              cfg.Clock,
 		pricing:          cfg.Pricing,
 		onPricingError:   cfg.OnPricingError,
@@ -142,9 +146,21 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 	}
 	file, err := i.openTranscript(source.Source.ArtifactPath) //nolint:gosec // path was validated at registration.
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) &&
+			source.Source.State == domain.UsageSourceComplete &&
+			isDisposableClaudeTranscript(source.Source, parserState) {
+			return result, nil
+		}
 		return i.retrySource(ctx, source.Source, domain.UsageErrorArtifactMissing, now, nil)
 	}
-	defer func() { _ = file.Close() }()
+	fileClosed := false
+	closeFile := func() {
+		if !fileClosed {
+			fileClosed = true
+			_ = file.Close()
+		}
+	}
+	defer closeFile()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return i.retrySource(ctx, source.Source, domain.UsageErrorArtifactMissing, now, nil)
@@ -186,6 +202,10 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 		(info.Size() == source.Source.ByteOffset ||
 			(source.Source.LastErrorCode == domain.UsageErrorSourceEventConflict &&
 				conflict != nil && conflict.Size == info.Size() && conflict.ModTime.Equal(info.ModTime()))) {
+		if shouldDeleteDisposableClaude(source.Source, parserState, source.Source.LastErrorCode) {
+			closeFile()
+			i.removeDisposableTranscript(source.Source)
+		}
 		return result, nil
 	}
 	parserState.Integrity.ConflictSnapshot = nil
@@ -326,7 +346,14 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 	i.notifyLateRouteEvidence(ctx, source.Source.ID)
 	result.Reconcile = parsed.newCodexChild
 	if parsed.Cursor.State == domain.UsageSourceComplete {
-		return result, i.completeBinding(ctx, source.Source.BindingID, now)
+		if err := i.completeBinding(ctx, source.Source.BindingID, now); err != nil {
+			return result, err
+		}
+		if shouldDeleteDisposableClaude(source.Source, parserState, parsed.Cursor.LastErrorCode) {
+			closeFile()
+			i.removeDisposableTranscript(source.Source)
+		}
+		return result, nil
 	}
 	result.More = progressed && !chunk.atEOF && !chunk.readToEOF
 	return result, nil
@@ -725,6 +752,59 @@ func (i *Ingestor) retrySource(
 func (i *Ingestor) completeBinding(ctx context.Context, bindingID int64, now time.Time) error {
 	_, err := i.store.CompleteUsageBindingIfSettled(ctx, bindingID, now)
 	return err
+}
+
+func isDisposableClaudeTranscript(source domain.UsageSourceRecord, state *parserStateEnvelope) bool {
+	return source.Kind == domain.UsageSourceClaudeMain &&
+		state != nil && state.Claude != nil && state.Claude.DeleteAfterIngest
+}
+
+func shouldDeleteDisposableClaude(source domain.UsageSourceRecord, state *parserStateEnvelope, lastErrorCode string) bool {
+	return isDisposableClaudeTranscript(source, state) &&
+		lastErrorCode != domain.UsageErrorSourceEventConflict &&
+		lastErrorCode != domain.UsageErrorArtifactReplaced
+}
+
+func (i *Ingestor) removeDisposableTranscript(source domain.UsageSourceRecord) {
+	info, err := os.Lstat(source.ArtifactPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	f, err := i.openTranscript(source.ArtifactPath) //nolint:gosec // path was validated at registration.
+	if err != nil {
+		return
+	}
+	identity, idErr := usagesvc.SourceIdentityFromFile(f)
+	_ = f.Close()
+	if idErr != nil || identity != source.FileIdentity {
+		return
+	}
+	if err := os.Remove(source.ArtifactPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	parent := filepath.Dir(source.ArtifactPath)
+	if isDirectChildDir(i.claudeProjects, parent) {
+		if dirInfo, err := os.Lstat(parent); err == nil && dirInfo.Mode().IsDir() {
+			_ = os.Remove(parent)
+		}
+	}
+}
+
+func isDirectChildDir(root, dir string) bool {
+	if root == "" {
+		return false
+	}
+	parent := filepath.Clean(filepath.Dir(dir))
+	cleanRoot := filepath.Clean(root)
+	if parent == cleanRoot {
+		return true
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(cleanRoot)
+	if err != nil {
+		return false
+	}
+	resolvedParent, err := filepath.EvalSymlinks(parent)
+	return err == nil && filepath.Clean(resolvedParent) == filepath.Clean(resolvedRoot)
 }
 
 func retryDelay(failure int64) time.Duration {

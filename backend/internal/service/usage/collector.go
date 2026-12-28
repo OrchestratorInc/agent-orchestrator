@@ -686,6 +686,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 			*mainArtifact,
 			now,
 			signal.Event == "session-start" || finalizing,
+			signal.Event == BackgroundTaskEvent && kind == domain.UsageSourceClaudeMain,
 		)
 		if err != nil {
 			c.notifySourceInventory(true)
@@ -723,6 +724,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 			*subagentArtifact,
 			now,
 			finalizing || signal.Event == "subagent-stop",
+			false,
 		)
 		if err != nil {
 			c.notifySourceInventory(true)
@@ -1802,6 +1804,7 @@ func (c *Collector) registerHookSource(
 	artifact validatedSourceArtifact,
 	now time.Time,
 	reactivateExisting bool,
+	deleteAfterIngest bool,
 ) (bool, error) {
 	expectedParentID := ""
 	if kind == domain.UsageSourceCodexRollout && subagentID != "" {
@@ -1834,6 +1837,7 @@ func (c *Collector) registerHookSource(
 		artifact.size,
 		now,
 		reactivateExisting,
+		deleteAfterIngest,
 		newBindingSourceInventory(sources),
 	)
 }
@@ -1880,6 +1884,7 @@ func (c *Collector) registerSourceWithExpectedParent(
 		size,
 		now,
 		reactivateExisting,
+		false,
 		newBindingSourceInventory(sources),
 	)
 }
@@ -1923,6 +1928,7 @@ func (c *Collector) registerSourceWithInventory(
 		size,
 		now,
 		reactivateExisting,
+		false,
 		inventory,
 	)
 }
@@ -1939,6 +1945,7 @@ func (c *Collector) registerValidatedSource(
 	size int64,
 	now time.Time,
 	reactivateExisting bool,
+	deleteAfterIngest bool,
 	inventory *bindingSourceInventory,
 ) (bool, error) {
 	if c.codexSourceBudgetExceeded(inventory, kind, nativeSessionID, subagentID) {
@@ -2000,6 +2007,14 @@ func (c *Collector) registerValidatedSource(
 		}
 		record.ParserStateJSON = state
 	}
+	if kind == domain.UsageSourceClaudeMain && deleteAfterIngest &&
+		latest == nil && replaced == nil && identityMatch == nil {
+		state, err := initialBackgroundClaudeParserState()
+		if err != nil {
+			return false, err
+		}
+		record.ParserStateJSON = state
+	}
 	if latest == nil && identityMatch != nil {
 		resumeState := true
 		if kind == domain.UsageSourceCodexRollout {
@@ -2053,6 +2068,55 @@ func initialCodexParserState(nativeSessionID, directParentID string) (string, er
 		return "", errors.Errorf("encode Codex parser state: %w", err)
 	}
 	return string(encoded), nil
+}
+
+func initialBackgroundClaudeParserState() (string, error) {
+	state := struct {
+		Version    int                    `json:"version"`
+		SourceKind domain.UsageSourceKind `json:"source_kind"`
+		Integrity  struct{}               `json:"integrity"`
+		Claude     struct {
+			DeleteAfterIngest bool `json:"delete_after_ingest"`
+		} `json:"claude"`
+	}{
+		Version:    1,
+		SourceKind: domain.UsageSourceClaudeMain,
+	}
+	state.Claude.DeleteAfterIngest = true
+	encoded, err := json.Marshal(state)
+	if err != nil {
+		return "", errors.Errorf("encode background Claude parser state: %w", err)
+	}
+	return string(encoded), nil
+}
+
+func isDisposableClaudeSource(source domain.UsageSourceRecord) bool {
+	if source.Kind != domain.UsageSourceClaudeMain {
+		return false
+	}
+	var state struct {
+		Claude struct {
+			DeleteAfterIngest bool `json:"delete_after_ingest"`
+		} `json:"claude"`
+	}
+	return json.Unmarshal([]byte(source.ParserStateJSON), &state) == nil && state.Claude.DeleteAfterIngest
+}
+
+func (c *Collector) completedDisposableClaudeBinding(ctx context.Context, binding domain.UsageBindingRecord) bool {
+	if binding.Harness != domain.HarnessClaudeCode ||
+		(binding.State != domain.UsageBindingComplete && binding.State != domain.UsageBindingPartial) {
+		return false
+	}
+	sources, err := c.store.ListUsageSourcesForBinding(ctx, binding.ID)
+	if err != nil || len(sources) == 0 {
+		return false
+	}
+	for _, source := range sources {
+		if source.State != domain.UsageSourceComplete || !isDisposableClaudeSource(source) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Collector) codexSourceBudgetExceeded(
@@ -2614,6 +2678,9 @@ func (c *Collector) finalizeSession(ctx context.Context, sessionID domain.Sessio
 		return err
 	}
 	for _, binding := range bindings {
+		if c.completedDisposableClaudeBinding(ctx, binding) {
+			continue
+		}
 		errorCode := ""
 		if binding.LastErrorCode == domain.UsageErrorCodexSourceBudgetExceeded {
 			errorCode = binding.LastErrorCode
