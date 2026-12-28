@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -177,6 +178,50 @@ func TestRestoreOrchestratorRejectsAnotherActiveOrchestrator(t *testing.T) {
 			preserved, _, _ := store.GetSession(context.Background(), old.ID)
 			if !preserved.IsTerminated {
 				t.Fatal("rejected restore changed the archived session")
+			}
+		})
+	}
+}
+
+type movedRestoreCommander struct {
+	*orchestratorRestoreCommander
+	transferCommander
+	move domain.SessionMovedTo
+}
+
+func (m *movedRestoreCommander) SessionMovedTo(_ context.Context, id domain.SessionID) (domain.SessionMovedTo, bool, error) {
+	return m.move, id == "source" && m.move.HostID != "", nil
+}
+
+func TestRestoreOrchestratorMoveTakesPrecedenceOverReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cloud *domain.SessionMove
+		move  domain.SessionMovedTo
+		code  string
+		want  string
+	}{
+		{name: "another host", move: domain.SessionMovedTo{HostID: "host", Label: "Laptop", SessionID: "remote-7"}, code: "SESSION_MOVED", want: "Laptop as remote-7"},
+		{name: "pending", move: domain.SessionMovedTo{HostID: "host", Label: "Laptop"}, code: "TRANSFER_PENDING", want: "Laptop"},
+		{name: "cloud", cloud: &domain.SessionMove{SessionID: "cloud-7"}, code: "SESSION_MOVED", want: "cloud"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, store, manager := orchestratorRestoreFixture()
+			svc.manager = &movedRestoreCommander{orchestratorRestoreCommander: manager, move: tc.move}
+			source := archivedOrchestrator("source")
+			source.MovedTo = tc.cloud
+			store.put(source)
+			replacement := archivedOrchestrator("replacement")
+			replacement.IsTerminated = false
+			store.put(replacement)
+
+			_, err := svc.Restore(t.Context(), source.ID)
+			var apiError *apierr.Error
+			if !errors.As(err, &apiError) || apiError.Kind != apierr.KindConflict || apiError.Code != tc.code || !strings.Contains(apiError.Message, tc.want) {
+				t.Fatalf("restore error = %v, want %s with %q", err, tc.code, tc.want)
+			}
+			if got := manager.restoreCalls.Load(); got != 0 {
+				t.Fatalf("manager restore calls = %d, want zero", got)
 			}
 		})
 	}

@@ -1468,12 +1468,35 @@ func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	}
 	for _, candidate := range existing {
 		if candidate.ID != id {
-			return RestoreOutcome{}, apierr.Conflict("ORCHESTRATOR_ALREADY_ACTIVE",
-				fmt.Sprintf("Orchestrator %s is still registered for this project. Check its status before restoring another orchestrator.", candidate.ID),
-				map[string]any{"sessionId": string(candidate.ID)})
+			return RestoreOutcome{}, s.orchestratorRestoreConflict(ctx, id, candidate.ID)
 		}
 	}
 	return s.restoreAdmitted(ctx, id, picks)
+}
+
+// A move can finish while restore waits for admission. Check the source again
+// before suggesting that the user stop a replacement that cannot unblock it.
+func (s *Service) orchestratorRestoreConflict(ctx context.Context, id, activeID domain.SessionID) error {
+	rec, found, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return errors.Errorf("restore %s: %w", id, err)
+	}
+	if !found {
+		return toAPIError(sessionmanager.ErrNotFound)
+	}
+	if rec.MovedTo != nil {
+		return toAPIError(sessionmanager.ErrSessionMoved)
+	}
+	move, moved, err := s.SessionMovedTo(ctx, id)
+	if err != nil {
+		return errors.Errorf("restore %s: %w", id, err)
+	}
+	if moved {
+		return toAPIError(errors.Errorf("restore %s: %w", id, sessionmanager.TransferRefusal(move)))
+	}
+	return apierr.Conflict("ORCHESTRATOR_ALREADY_ACTIVE",
+		fmt.Sprintf("Orchestrator %s is still registered for this project. Check its status before restoring another orchestrator.", activeID),
+		map[string]any{"sessionId": string(activeID)})
 }
 
 func (s *Service) restoreAdmitted(ctx context.Context, id domain.SessionID, picks RestoreSettings) (RestoreOutcome, error) {
