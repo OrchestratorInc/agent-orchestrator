@@ -62,6 +62,17 @@ type ChatLauncher interface {
 	DrainChatQueue(ctx context.Context, id domain.SessionID) error
 }
 
+type chatDrainPendingChecker interface {
+	ChatDrainPending(domain.SessionID) bool
+}
+
+// ChatDrainPending reports whether an accepted queued-turn start or deferred
+// drain is still waiting to dispatch this session's chat queue.
+func (m *Manager) ChatDrainPending(id domain.SessionID) bool {
+	checker, ok := m.chat.(chatDrainPendingChecker)
+	return ok && checker.ChatDrainPending(id)
+}
+
 type chatEnvironmentPreflighter interface {
 	PreflightChatWithEnv(context.Context, domain.AgentHarness, ports.PermissionMode, map[string]string) error
 }

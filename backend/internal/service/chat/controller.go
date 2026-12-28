@@ -417,6 +417,7 @@ type Controller struct {
 	queuedSwitchAsked    bool
 	stopCleanups         int
 	queuedSwitchDeferred bool
+	deferredDrainPending int
 	// preserveProviderOnStop is set before deliberate daemon detach. It prevents
 	// the closing controller from projecting a false provider exit or failing work
 	// that the detached host continues to run.
@@ -2882,8 +2883,19 @@ func (c *Controller) drainOne(ctx context.Context) error {
 }
 
 func (c *Controller) triggerDrain() {
+	c.triggerDrainTracked(false)
+}
+
+func (c *Controller) triggerDeferredDrain() {
+	c.triggerDrainTracked(true)
+}
+
+func (c *Controller) triggerDrainTracked(pending bool) {
 	c.mu.Lock()
 	if c.bgClosed || c.state == ports.ChatControllerStopped {
+		if pending && c.deferredDrainPending > 0 {
+			c.deferredDrainPending--
+		}
 		c.mu.Unlock()
 		return
 	}
@@ -2895,6 +2907,15 @@ func (c *Controller) triggerDrain() {
 	c.mu.Unlock()
 	go func() {
 		defer c.bgWG.Done()
+		if pending {
+			defer func() {
+				c.mu.Lock()
+				if c.deferredDrainPending > 0 {
+					c.deferredDrainPending--
+				}
+				c.mu.Unlock()
+			}()
+		}
 		_ = c.drainOne(bgCtx)
 	}()
 }

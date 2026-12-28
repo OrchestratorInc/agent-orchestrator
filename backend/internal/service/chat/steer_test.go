@@ -1174,6 +1174,9 @@ func TestPromoteQueuedTurnIsAcceptedWhileAStoppedTurnIsCleanedUp(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PromoteQueuedTurn: %v", err)
 		}
+		if !h.svc.ChatDrainPending(testSession) {
+			t.Fatal("expected ChatDrainPending while promoted turn waits for stop cleanup")
+		}
 		if result.SourceTurnID != queued.ID || result.ProviderTurnID != "" {
 			t.Fatalf("result = %+v, want the message accepted and not yet sent", result)
 		}
@@ -1188,6 +1191,9 @@ func TestPromoteQueuedTurnIsAcceptedWhileAStoppedTurnIsCleanedUp(t *testing.T) {
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return turnStateByText(t, s)["after the stop"] == domain.TurnStateRunning
 	})
+	if h.svc.ChatDrainPending(testSession) {
+		t.Fatal("expected ChatDrainPending cleared after promoted turn started")
+	}
 	if got := provider.sentTexts(); len(got) != 2 || got[1] != "after the stop" {
 		t.Fatalf("provider received %v, want the message once after the cleanup", got)
 	}
@@ -1223,17 +1229,25 @@ func TestPromoteQueuedTurnWithNothingRunningNeedsNoSteering(t *testing.T) {
 
 type releaseHookStore struct {
 	*store.Store
-	mu         sync.Mutex
-	onReleased func()
+	mu             sync.Mutex
+	onStarted      func()
+	separateCalled bool
 }
 
 func (s *releaseHookStore) ReleaseConversationQueue(ctx context.Context, conversationID string) error {
-	if err := s.Store.ReleaseConversationQueue(ctx, conversationID); err != nil {
+	s.mu.Lock()
+	s.separateCalled = true
+	s.mu.Unlock()
+	return s.Store.ReleaseConversationQueue(ctx, conversationID)
+}
+
+func (s *releaseHookStore) ReleaseQueueAndStartQueuedTurn(ctx context.Context, conversationID, turnID string, engaged bool, now time.Time) error {
+	if err := s.Store.ReleaseQueueAndStartQueuedTurn(ctx, conversationID, turnID, engaged, now); err != nil {
 		return err
 	}
 	s.mu.Lock()
-	hook := s.onReleased
-	s.onReleased = nil
+	hook := s.onStarted
+	s.onStarted = nil
 	s.mu.Unlock()
 	if hook != nil {
 		hook()
@@ -1249,7 +1263,7 @@ func TestPromoteQueuedTurnFencesConcurrentFailureBetweenReleaseAndClaim(t *testi
 		wantFailed bool
 	}{
 		{name: "unpromoted held message stays exempt", promote: false, wantFailed: true},
-		{name: "promoted message stays fenced between release and claim", promote: true, wantFailed: false},
+		{name: "promoted message starts atomically and stays fenced", promote: true, wantFailed: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var hookStore *releaseHookStore
@@ -1316,13 +1330,19 @@ func TestPromoteQueuedTurnFencesConcurrentFailureBetweenReleaseAndClaim(t *testi
 				hookErr    error
 			)
 			hookStore.mu.Lock()
-			hookStore.onReleased = func() {
+			hookStore.onStarted = func() {
 				called = true
 				_, hookFailed, hookErr = h.st.FailAutomationRunIfTurnFailed(ctx, runID, testSession, false, now.Add(time.Minute), nil)
 			}
 			hookStore.mu.Unlock()
 			if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); err != nil {
 				t.Fatalf("PromoteQueuedTurn: %v", err)
+			}
+			hookStore.mu.Lock()
+			separate := hookStore.separateCalled
+			hookStore.mu.Unlock()
+			if separate {
+				t.Fatal("immediate promotion called ReleaseConversationQueue separately")
 			}
 			if !called || hookErr != nil || hookFailed != tc.wantFailed {
 				t.Fatalf("hook called=%v failed=%v err=%v, want called=true failed=%v err=nil", called, hookFailed, hookErr, tc.wantFailed)

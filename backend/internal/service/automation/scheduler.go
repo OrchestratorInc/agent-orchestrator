@@ -544,6 +544,10 @@ func (s *Service) rollbackIncompleteLaunch(ctx context.Context, store schedulerS
 	return err
 }
 
+type chatDrainPendingChecker interface {
+	ChatDrainPending(domain.SessionID) bool
+}
+
 func (s *Service) failRunOnTerminalTurn(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, keep bool, now time.Time) (bool, error) {
 	if session.IsTerminated || (session.Kind != domain.KindWorker && !keep) || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
 		return false, nil
@@ -552,6 +556,9 @@ func (s *Service) failRunOnTerminalTurn(ctx context.Context, store schedulerStor
 		return false, nil
 	}
 	if s.spawner != nil && s.spawner.ResumeAfterQuitPending(session.ID) {
+		return false, nil
+	}
+	if checker, ok := s.spawner.(chatDrainPendingChecker); ok && checker.ChatDrainPending(session.ID) {
 		return false, nil
 	}
 	_, failed, err := store.FailAutomationRunIfTurnFailed(ctx, run.ID, session.ID, keep, now, formatTurnFailureMessage)

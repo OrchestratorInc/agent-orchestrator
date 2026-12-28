@@ -3402,9 +3402,9 @@ func (s *Store) ReleaseQueuedTurnPromotion(
 	return nil
 }
 
-// StartReservedQueuedTurn moves an already-reserved queued turn into running
-// right before dispatch, matching ClaimQueuedBatch without dropping the fence.
-func (s *Store) StartReservedQueuedTurn(
+// ReleaseQueueAndStartQueuedTurn reserves turnID, releases the queue hold,
+// records engagement if engaged, and marks turnID running in one transaction.
+func (s *Store) ReleaseQueueAndStartQueuedTurn(
 	ctx context.Context,
 	conversationID, turnID string,
 	engaged bool,
@@ -3412,12 +3412,19 @@ func (s *Store) StartReservedQueuedTurn(
 ) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	err := s.inTx(ctx, "start reserved queued turn", func(q *gen.Queries) error {
-		if _, err := q.SelectReservedConversationTurnForPromotion(ctx,
-			gen.SelectReservedConversationTurnForPromotionParams{ID: turnID, ConversationID: conversationID}); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
-			}
+	err := s.inTx(ctx, "release queue and start queued turn", func(q *gen.Queries) error {
+		rows, err := q.ReserveQueuedConversationTurnForPromotion(ctx,
+			gen.ReserveQueuedConversationTurnForPromotionParams{
+				PromotionStartedAt: sql.NullTime{Time: now, Valid: true},
+				ID:                 turnID, ConversationID: conversationID,
+			})
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+		}
+		if err := q.ReleaseConversationQueue(ctx, conversationID); err != nil {
 			return err
 		}
 		if engaged {
@@ -3427,13 +3434,11 @@ func (s *Store) StartReservedQueuedTurn(
 				return err
 			}
 		}
-		rows, err := q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: turnID})
-		return expectBatchRow("dispatch reserved queued turn", turnID, rows, err)
+		rows, err = q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: turnID})
+		return expectBatchRow("dispatch promoted queued turn", turnID, rows, err)
 	})
 	if err != nil {
-		_, _ = s.qw.ReleaseQueuedConversationTurnPromotion(context.WithoutCancel(ctx),
-			gen.ReleaseQueuedConversationTurnPromotionParams{ID: turnID, ConversationID: conversationID})
-		return errors.Errorf("start reserved queued turn %s: %w", turnID, err)
+		return errors.Errorf("start queued turn %s: %w", turnID, err)
 	}
 	return nil
 }

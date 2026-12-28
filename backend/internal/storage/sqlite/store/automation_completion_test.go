@@ -2,12 +2,14 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func TestAutomationChatCompletionRequiresSuccessfulSettledWork(t *testing.T) {
@@ -705,4 +707,85 @@ func TestFailAutomationRunIfTurnFailedFollowsBranchLineage(t *testing.T) {
 			t.Fatal("off-lineage hold must not exempt queued message")
 		}
 	})
+}
+
+func TestReleaseQueueAndStartQueuedTurnRollsBackAtomically(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	seedProject(t, s, "scheduled")
+	rec := sampleRecord("scheduled")
+	rec.Kind, rec.Mode, rec.Activity.State = domain.KindWorker, domain.SessionModeChat, domain.ActivityIdle
+	rec.Metadata.ControllerGeneration = "generation-root"
+	session, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, err := s.CreateConversation(ctx, "conversation-atomic", domain.ConversationScopeSession, session.ProjectID, session.ID, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendBranchPrompt(t, s, session, conv, "generation-root", "a", "First work")
+	appendBranchPrompt(t, s, session, conv, "generation-root", "queued", "Queued work")
+	if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, "You've hit your usage limit.", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateAutomation(ctx, domain.Automation{
+		ID: "automation-atomic", ProjectID: session.ProjectID, DisplayName: "Daily", Prompt: "Review",
+		Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true,
+		NextRunAt: testNow.Add(24 * time.Hour), CreatedAt: testNow, UpdatedAt: testNow,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runID := domain.AutomationRunID("run-atomic")
+	if _, _, err := s.CreateAutomationRun(ctx, domain.AutomationRun{
+		ID: runID, AutomationID: "automation-atomic", ScheduledFor: testNow,
+		Status: domain.AutomationRunPending, CreatedAt: testNow, UpdatedAt: testNow,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.ClaimNextAutomationRun(ctx, testNow, testNow.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("claim ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.MarkAutomationRunRunning(ctx, runID, session.ID, testNow); err != nil || !ok {
+		t.Fatalf("mark running ok=%v err=%v", ok, err)
+	}
+
+	raw := openRawDB(t, dir)
+	if _, err := raw.ExecContext(ctx, `
+		CREATE TRIGGER abort_turn_running BEFORE UPDATE OF state ON conversation_turns
+		WHEN NEW.state = 'running'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected start failure');
+		END;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReleaseQueueAndStartQueuedTurn(ctx, conv.ID, "turn-queued", true, testNow.Add(time.Second)); err == nil {
+		t.Fatal("expected injected trigger failure")
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
+		t.Fatalf("expected queue hold preserved after rollback: held=%v err=%v", held, err)
+	}
+	var promo sql.NullTime
+	var state string
+	if err := raw.QueryRowContext(ctx, `SELECT state, promotion_started_at FROM conversation_turns WHERE id = 'turn-queued'`).Scan(&state, &promo); err != nil {
+		t.Fatal(err)
+	}
+	if state != string(domain.TurnStateQueued) || promo.Valid {
+		t.Fatalf("turn after rollback = state:%s promotion_started_at:%+v, want queued with NULL promotion_started_at", state, promo)
+	}
+
+	if _, err := raw.ExecContext(ctx, `DROP TRIGGER abort_turn_running`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReleaseQueueAndStartQueuedTurn(ctx, conv.ID, "turn-queued", true, testNow.Add(2*time.Second)); err != nil {
+		t.Fatalf("ReleaseQueueAndStartQueuedTurn: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || held {
+		t.Fatalf("expected queue hold released after commit: held=%v err=%v", held, err)
+	}
+	if _, failed, err := s.FailAutomationRunIfTurnFailed(ctx, runID, session.ID, false, testNow.Add(time.Minute), nil); err != nil || failed {
+		t.Fatalf("FailAutomationRunIfTurnFailed after start = failed:%v err:%v, want false nil", failed, err)
+	}
 }

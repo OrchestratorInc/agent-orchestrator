@@ -58,3 +58,8 @@ func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.
 func (s automationSessions) ResumeAfterQuitPending(id domain.SessionID) bool {
 	return s.manager != nil && s.manager.ResumeAfterQuitPending(id)
 }
+
+func (s automationSessions) ChatDrainPending(id domain.SessionID) bool {
+	checker, ok := s.manager.(interface{ ChatDrainPending(domain.SessionID) bool })
+	return ok && checker.ChatDrainPending(id)
+}

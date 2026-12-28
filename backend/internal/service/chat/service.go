@@ -1870,6 +1870,32 @@ func (s *Service) HasLiveChatController(sessionID domain.SessionID) bool {
 	return controller != nil && controller.State() != ports.ChatControllerStopped
 }
 
+// ChatDrainPending reports whether an accepted queued-turn start or deferred
+// drain is still waiting to dispatch this session's queue.
+func (s *Service) ChatDrainPending(sessionID domain.SessionID) bool {
+	s.wakeMu.Lock()
+	wake := s.backgroundWakes[sessionID]
+	wakePending := wake != nil && (wake.drain || wake.draining)
+	s.wakeMu.Unlock()
+	if wakePending {
+		return true
+	}
+	s.mu.RLock()
+	controller := s.controllers[sessionID]
+	s.mu.RUnlock()
+	if controller == nil {
+		return false
+	}
+	controller.mu.Lock()
+	pending := controller.deferredDrainPending > 0 ||
+		controller.queuedSwitchAsked ||
+		controller.queuedSwitchDeferred ||
+		(controller.endpointRefreshInFlight && controller.endpointRefreshDrain) ||
+		(controller.pauseDrainForSwitch && controller.deferredDrainForSwitch)
+	controller.mu.Unlock()
+	return pending
+}
+
 // HasLiveControllerForOwner is the typed-owner form used by reviewer chats.
 func (s *Service) HasLiveControllerForOwner(owner domain.ConversationOwner) bool {
 	controller, err := s.ControllerForOwner(owner)
@@ -2400,10 +2426,11 @@ func (s *Service) InterruptTurnWithCleanup(ctx context.Context, id domain.Sessio
 		release := controller.stopCleanups == 0 && controller.queuedSwitchDeferred
 		if release {
 			controller.queuedSwitchDeferred = false
+			controller.deferredDrainPending++
 		}
 		controller.mu.Unlock()
 		if release {
-			controller.triggerDrain()
+			controller.triggerDeferredDrain()
 		}
 	}()
 	if err := controller.InterruptTurn(ctx, turnID); err != nil {
