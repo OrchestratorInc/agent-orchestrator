@@ -823,3 +823,167 @@ func TestBuildURLRedirectToDifferentHostRejected(t *testing.T) {
 		t.Fatalf("error = %q, want redirect to different host", err.Error())
 	}
 }
+
+type blockingPlatform struct {
+	installStarted chan struct{}
+	testStarted    chan struct{}
+	ctxDone        chan struct{}
+}
+
+func (b *blockingPlatform) Available(_ context.Context) error { return nil }
+func (b *blockingPlatform) VerifyBuild(_ context.Context, name string) (string, error) {
+	return "/builds/" + name + ".apk", nil
+}
+func (b *blockingPlatform) Install(ctx context.Context, _, _ string) error {
+	if b.installStarted != nil {
+		close(b.installStarted)
+	}
+	<-ctx.Done()
+	if b.ctxDone != nil {
+		close(b.ctxDone)
+	}
+	return ctx.Err()
+}
+func (b *blockingPlatform) RunTest(ctx context.Context, _, _ string) (Result, error) {
+	if b.testStarted != nil {
+		close(b.testStarted)
+	}
+	<-ctx.Done()
+	return Result{}, ctx.Err()
+}
+
+func TestCancelDuringBlockedInstall(t *testing.T) {
+	bp := &blockingPlatform{
+		installStarted: make(chan struct{}),
+		ctxDone:        make(chan struct{}),
+	}
+	runner := NewRunner(bp, nil)
+
+	reqID := "00000000-0000-0000-0000-000000000030"
+	status, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID,
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		TestPlan:  "com.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Running {
+		t.Fatal("expected running")
+	}
+
+	<-bp.installStarted
+	runner.CancelTest(reqID)
+	<-bp.ctxDone
+
+	status = waitForResult(t, runner, reqID)
+	if !status.Cancelled {
+		t.Fatal("expected cancelled status")
+	}
+	if status.Result == nil || status.Result.Passed {
+		t.Fatal("cancelled test should not pass")
+	}
+	if !strings.Contains(status.Result.Summary, "cancelled") {
+		t.Fatalf("summary = %q, want 'cancelled'", status.Result.Summary)
+	}
+}
+
+func TestExpiryStopsRunningTest(t *testing.T) {
+	bp := &blockingPlatform{
+		installStarted: make(chan struct{}),
+		ctxDone:        make(chan struct{}),
+	}
+	runner := NewRunner(bp, nil)
+
+	reqID := "00000000-0000-0000-0000-000000000031"
+	status, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID,
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		TestPlan:  "com.test/runner",
+		ExpiresAt: time.Now().Add(100 * time.Millisecond),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Running {
+		t.Fatal("expected running")
+	}
+
+	<-bp.installStarted
+	<-bp.ctxDone
+
+	status = waitForResult(t, runner, reqID)
+	if !status.Cancelled {
+		t.Fatal("expected cancelled on expiry")
+	}
+	if status.Result == nil || status.Result.Passed {
+		t.Fatal("expired test should not pass")
+	}
+}
+
+func TestLateStartAfterExpiry(t *testing.T) {
+	runner := NewRunner(&fakePlatform{}, nil)
+
+	status, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-000000000032",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		TestPlan:  "com.test/runner",
+		ExpiresAt: time.Now().Add(-1 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Cancelled {
+		t.Fatal("expected cancelled for expired start")
+	}
+	if status.Result == nil || status.Result.Passed {
+		t.Fatal("expired start should not pass")
+	}
+	if !strings.Contains(status.Result.Summary, "expired before start") {
+		t.Fatalf("summary = %q, want 'expired before start'", status.Result.Summary)
+	}
+}
+
+func TestCancelUnknownRequestIsNoop(t *testing.T) {
+	runner := NewRunner(&fakePlatform{}, nil)
+	runner.CancelTest("00000000-0000-0000-0000-000000000099")
+}
+
+func TestCancelledStatusOnPollBeforeComplete(t *testing.T) {
+	bp := &blockingPlatform{
+		installStarted: make(chan struct{}),
+	}
+	runner := NewRunner(bp, nil)
+
+	reqID := "00000000-0000-0000-0000-000000000033"
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: reqID,
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		TestPlan:  "com.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	<-bp.installStarted
+	runner.CancelTest(reqID)
+
+	status, err := runner.PollTest(context.Background(), reqID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Cancelled {
+		t.Fatal("poll should report cancelled before completion")
+	}
+	if !status.Running {
+		t.Fatal("should still be running until goroutine finishes")
+	}
+}

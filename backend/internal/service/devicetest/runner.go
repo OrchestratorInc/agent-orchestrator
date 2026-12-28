@@ -35,19 +35,21 @@ type Result struct {
 }
 
 type Status struct {
-	Running bool    `json:"running"`
-	Result  *Result `json:"result,omitempty"`
+	Running   bool    `json:"running"`
+	Cancelled bool    `json:"cancelled,omitempty"`
+	Result    *Result `json:"result,omitempty"`
 }
 
 type StartRequest struct {
-	RequestID   string `json:"requestId"`
-	Platform    string `json:"platform"`
-	BuildRef    string `json:"buildRef"`
-	BuildDigest string `json:"buildDigest,omitempty"`
-	BuildURL    string `json:"buildURL,omitempty"`
-	TestPlan    string `json:"testPlan"`
-	DataCapture string `json:"dataCapture"`
-	DeviceID    string `json:"deviceId"`
+	RequestID   string    `json:"requestId"`
+	Platform    string    `json:"platform"`
+	BuildRef    string    `json:"buildRef"`
+	BuildDigest string    `json:"buildDigest,omitempty"`
+	BuildURL    string    `json:"buildURL,omitempty"`
+	TestPlan    string    `json:"testPlan"`
+	DataCapture string    `json:"dataCapture"`
+	DeviceID    string    `json:"deviceId"`
+	ExpiresAt   time.Time `json:"expiresAt,omitempty"`
 }
 
 type Runner struct {
@@ -59,11 +61,12 @@ type Runner struct {
 }
 
 type run struct {
-	req    StartRequest
-	cancel context.CancelFunc
-	done   chan struct{}
-	result *Result
-	err    error
+	req       StartRequest
+	cancel    context.CancelFunc
+	cancelled bool
+	done      chan struct{}
+	result    *Result
+	err       error
 }
 
 func NewRunner(android, ios Platform) *Runner {
@@ -105,6 +108,11 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		return Status{}, fmt.Errorf("invalid request ID format: %q", req.RequestID)
 	}
 
+	if !req.ExpiresAt.IsZero() && time.Now().After(req.ExpiresAt) {
+		r.mu.Unlock()
+		return Status{Cancelled: true, Result: &Result{Passed: false, Summary: "request expired before start"}}, nil
+	}
+
 	localName := localBuildName(req.RequestID)
 
 	if req.BuildURL != "" {
@@ -127,7 +135,13 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		}
 	}
 
-	runCtx, runCancel := context.WithCancel(context.Background())
+	var runCtx context.Context
+	var runCancel context.CancelFunc
+	if !req.ExpiresAt.IsZero() {
+		runCtx, runCancel = context.WithDeadline(context.Background(), req.ExpiresAt)
+	} else {
+		runCtx, runCancel = context.WithCancel(context.Background())
+	}
 	rn := &run{req: req, cancel: runCancel, done: make(chan struct{})}
 	r.runs[req.RequestID] = rn
 	r.mu.Unlock()
@@ -136,11 +150,21 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		defer close(rn.done)
 		defer runCancel()
 		if err := p.Install(runCtx, req.DeviceID, artifactPath); err != nil {
+			if runCtx.Err() != nil {
+				rn.cancelled = true
+				rn.result = &Result{Passed: false, Summary: "cancelled: approval expired or revoked"}
+				return
+			}
 			rn.result = &Result{Passed: false, Summary: fmt.Sprintf("install failed: %v", err)}
 			return
 		}
 		result, err := p.RunTest(runCtx, req.DeviceID, req.TestPlan)
 		if err != nil {
+			if runCtx.Err() != nil {
+				rn.cancelled = true
+				rn.result = &Result{Passed: false, Summary: "cancelled: approval expired or revoked"}
+				return
+			}
 			rn.result = &Result{Passed: false, Summary: fmt.Sprintf("test execution failed: %v", err)}
 			return
 		}
@@ -154,8 +178,11 @@ func (r *Runner) CancelTest(requestID string) {
 	r.mu.Lock()
 	rn, ok := r.runs[requestID]
 	r.mu.Unlock()
-	if ok && rn.cancel != nil {
-		rn.cancel()
+	if ok {
+		rn.cancelled = true
+		if rn.cancel != nil {
+			rn.cancel()
+		}
 	}
 }
 
@@ -172,8 +199,11 @@ func (r *Runner) PollTest(_ context.Context, requestID string) (Status, error) {
 		if rn.err != nil {
 			return Status{Result: &Result{Passed: false, Summary: rn.err.Error()}}, nil
 		}
-		return Status{Result: rn.result}, nil
+		return Status{Cancelled: rn.cancelled, Result: rn.result}, nil
 	default:
+		if rn.cancelled {
+			return Status{Running: true, Cancelled: true}, nil
+		}
 		return Status{Running: true}, nil
 	}
 }
@@ -211,7 +241,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 		return nil
 	}
 
-	parsedURL, err := validateAndParseBuildURL(req.BuildURL)
+	safeURL, err := sanitizeBuildURL(req.BuildURL)
 	if err != nil {
 		return err
 	}
@@ -247,7 +277,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 			return nil
 		},
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, safeURL, nil)
 	if err != nil {
 		return fmt.Errorf("invalid build URL: %w", err)
 	}
@@ -317,18 +347,24 @@ func verifyDigest(path, expected string) error {
 	return nil
 }
 
-func validateAndParseBuildURL(rawURL string) (*url.URL, error) {
+func sanitizeBuildURL(rawURL string) (string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid build URL: %w", err)
+		return "", fmt.Errorf("invalid build URL: %w", err)
 	}
 	if u.Scheme != "https" && u.Scheme != "http" {
-		return nil, fmt.Errorf("build URL scheme must be https or http, got %q", u.Scheme)
+		return "", fmt.Errorf("build URL scheme must be https or http, got %q", u.Scheme)
 	}
 	if u.Host == "" {
-		return nil, errors.New("build URL must have a host")
+		return "", errors.New("build URL must have a host")
 	}
-	return u, nil
+	safe := &url.URL{
+		Scheme:   u.Scheme,
+		Host:     u.Host,
+		Path:     u.Path,
+		RawQuery: u.RawQuery,
+	}
+	return safe.String(), nil
 }
 
 func redactURL(u string) string {
