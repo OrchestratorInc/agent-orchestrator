@@ -169,6 +169,15 @@ it("makes and fills a new orchestrator on the self-hosted machine given, never h
 	expect(getMock.mock.calls.filter(([path]) => path !== "/api/v1/settings")).toEqual([]);
 });
 
+it("makes a template's orchestrator with its objective on a machine that predates templates", async () => {
+	hostPost.mockReset().mockImplementation(async (_path: string, { body }: { body: { config: { identity: object } } }) =>
+		"objectiveTemplate" in body.config.identity ? { error: { code: "INVALID_JSON", message: "Invalid JSON body" } } : { data: { project: { id: "nova" } } });
+	const { result } = renderHook(() => useCreateOrchestratorProject("box"), { wrapper });
+	const made = { name: "Nova", color: "violet", objective: "Keep my PR review queue clear" };
+	await act(async () => expect(await result.current.mutateAsync({ ...made, objectiveTemplate: "pr-reviewer" })).toBe("nova"));
+	expect(hostPost.mock.calls.at(-1)?.[1].body.config.identity).toEqual({ ...made, setUp: true });
+});
+
 it("adds folders that share a name, and the rest when one is refused, then names the refused one", async () => {
 	const joined: { name: string; path: string }[] = [];
 	postMock.mockReset().mockImplementation(async (_route: string, { body }: { body: { path: string; name?: string } }) => {

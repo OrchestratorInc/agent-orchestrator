@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
+import { apiErrorCode } from "../lib/api-client";
 import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
 import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
@@ -232,12 +233,14 @@ export function useCreateOrchestratorProject(hostId?: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: async ({ name, color, objective, objectiveTemplate, agent }: NewOrchestratorInput) => {
-			const template = objectiveTemplate ? { objectiveTemplate } : {};
-			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects", {
+			const create = (template: { objectiveTemplate?: string }) => clientForSessionHost(hostId).POST("/api/v1/projects", {
 				body: { path: "", name, repos: [], config: { identity: { name, color, setUp: true, ...(objective ? { objective, ...template } : {}) }, ...(agent ? { orchestrator: orchestratorRoleConfig(agent) } : {}) } },
 			});
-			if (error) throw error;
-			return data.project.id;
+			let answer = await create(objectiveTemplate ? { objectiveTemplate } : {});
+			// A host on an older version refuses the template field before making anything; it still takes the objective.
+			if (objective && objectiveTemplate && apiErrorCode(answer.error) === "INVALID_JSON") answer = await create({});
+			if (answer.error) throw answer.error;
+			return answer.data.project.id;
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
 	});
