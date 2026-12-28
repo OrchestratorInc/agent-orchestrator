@@ -606,8 +606,8 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao start`                    | Open the desktop application, downloading a release if necessary; the app supervises its daemon.                                                                        |
 | `ao stop`                     | Gracefully stop the daemon via loopback `POST /shutdown` after verifying daemon identity.                                         |
 | `ao serve` / `--json`         | Reuse the daemon serving this data dir, or start the hidden `ao daemon` detached (headless, no `AO_OWNER`) and wait for `/readyz`; `--foreground` runs or watches it in process. |
-| `ao service install/status/uninstall` | Keep `ao serve --foreground` running as a launchd user agent (macOS) or systemd user unit (Linux); never needs sudo. |
-| `ao update` | Local only, no daemon route: run `scripts/install.sh` again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
+| `ao service install/status/uninstall` | Keep `ao serve --foreground` running as a launchd user agent (macOS), a systemd user unit (Linux) or a Task Scheduler task that starts at logon (Windows); never needs sudo or administrator rights. |
+| `ao update` | Local only, no daemon route: run `scripts/install.sh` (`scripts/install.ps1` on Windows) again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
 | `ao setup` / `--json` | One-command setup: the `ao serve` start path, `POST /api/v1/agents/readiness/ensure` + `POST /api/v1/agents/{id}/probe` (fix from `GET /api/v1/agents/auth-plans`), `GET /api/v1/system/github-auth`, `POST /api/v1/projects` (or reuse; `PUT /api/v1/projects/{id}/config` for a no-remote default branch), and `ao task start` with `--start`. Exit 0 ready, 10 needs a person, 1 failed, 2 usage, 3 task waiting on the user, 4 task submitted but the wait ended first (queued or interrupted; do not resend). `--check`/`--dry-run` write nothing. |
 | `ao status` / `--json`        | Report daemon state from `running.json`, process liveness, `/healthz`, and `/readyz`.                                             |
 | `ao doctor` / `--json`        | Check config, data directory, DB-file presence, daemon state and `git`; on Windows conpty is built in. |
@@ -639,7 +639,9 @@ and needs no account. `--label` sets the name devices show (default: the name
 the account already has for the machine, else the hostname). Running it again
 prints the current details and a new pairing code without rotating the
 password. `ao remote pair` prints another code, and `ao remote devices` lists
-and revokes paired devices. The LAN listener uses plain HTTP; do not publish
+and revokes paired devices. `ao remote view-only on` lets those devices, and
+the account's other machines, see this machine but not send, start, stop or
+type into anything; `off` gives them full access again. The LAN listener uses plain HTTP; do not publish
 its port directly to the internet. Cloudflare terminates tunnel TLS and can see
 its traffic.
 
@@ -884,10 +886,12 @@ Agents do not open artifacts with `ao preview`. A deliverable registered with
 `ao artifact add` appears in the session's Artifacts tab whatever its file type.
 The tab previews supported formats; an unsupported binary file shows that it
 can't be previewed. When it is registered while you are viewing a running
-session, the desktop also opens that tab on it, unless you are watching a live
-page in Browser or reviewing Files, where it badges the Artifacts tab and shows
-a notice with an Open button instead; an artifact registered before you opened
-the session, or in a terminated session, waits in the Artifacts tab. `ao
+session, the desktop also opens that tab on it, if no artifact is open and the
+side panel is on Summary, on a Browser with no page (open or closed on either),
+or open on the artifact list. Otherwise it leaves the panel as it is, badges the
+Artifacts tab and shows a notice with an Open button; an artifact registered
+before you opened the session, or in a terminated session, waits in the
+Artifacts tab. `ao
 preview` is for workspace pages and running apps, or an artifact the user
 explicitly asks to see in the Browser panel. Supporting assets must not replace
 an active application preview.

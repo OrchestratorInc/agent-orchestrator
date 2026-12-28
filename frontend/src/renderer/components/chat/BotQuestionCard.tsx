@@ -335,7 +335,7 @@ function PagerDots({ total, at }: { total: number; at: number }) {
 }
 
 /** The box in front of an option of a question that takes several picks: the shared checkbox's look, drawn (a button cannot hold a button). */
-function PickBox({ checked }: { checked: boolean }) {
+export function PickBox({ checked }: { checked: boolean }) {
 	return (
 		<span
 			aria-hidden="true"

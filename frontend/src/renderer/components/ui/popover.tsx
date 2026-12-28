@@ -8,6 +8,8 @@ export const PopoverTrigger = PopoverPrimitive.Trigger;
 export function PopoverContent({
 	className,
 	sideOffset = 6,
+	// Clears the 17px corner (--radius-overlay) and the 2px a turned arrow overhangs.
+	arrowPadding = 20,
 	portalContainer,
 	...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content> & { portalContainer?: HTMLElement | null }) {
@@ -16,12 +18,13 @@ export function PopoverContent({
 			<PopoverPrimitive.Content
 				data-slot="popover-content"
 				className={cn(
-					"z-overlay rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) outline-none",
+					"z-overlay rounded-(--radius-overlay) border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) outline-none",
 					"origin-(--radix-popover-content-transform-origin)",
 					"data-[state=open]:animate-popover-in data-[state=closed]:animate-popover-out",
 					className,
 				)}
 				sideOffset={sideOffset}
+				arrowPadding={arrowPadding}
 				{...props}
 			/>
 		</PopoverPrimitive.Portal>

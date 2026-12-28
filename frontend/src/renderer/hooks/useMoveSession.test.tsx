@@ -95,7 +95,7 @@ const live = (): Live[] => [
 ];
 
 /** Each move that succeeds ends the session on the source, as committing does. */
-function moveAll(source: ReturnType<typeof host>, log: string[], options: { failOn?: string; after?: (id: string) => void } = {}) {
+function moveAll(source: ReturnType<typeof host>, log: string[], options: { failOn?: string; warnOn?: string; after?: (id: string) => void } = {}) {
 	const showGlobalToast = vi.fn();
 	useUiStore.setState({ showGlobalToast });
 	vi.mocked(runMove).mockImplementation(async (_key, input, run) => {
@@ -104,7 +104,7 @@ function moveAll(source: ReturnType<typeof host>, log: string[], options: { fail
 		if (id === options.failOn) return run?.onFail?.(new MoveError("Claude isn't signed in on MacBook B.", "prepare", true));
 		source.state.sessions = source.state.sessions.filter((session) => session.id !== id);
 		options.after?.(id);
-		run?.onDone?.({ committed: true } as MoveResult);
+		run?.onDone?.({ committed: true, warnings: id === options.warnOn ? ["Not sent: fix the login"] : [] } as unknown as MoveResult);
 	});
 	const { result } = renderHook(() => useMoveProject(), { wrapper });
 	return { run: result.current, showGlobalToast };
@@ -137,6 +137,21 @@ it("pauses intake here first, moves a worker that started meanwhile, then turns 
 
 	expect(log).toEqual(["web off Web", "move web-orchestrator", "move web-1", "move web-2", "move web-3", "web-b on Web", "web off Web"]);
 	expect(showGlobalToast).toHaveBeenCalledWith("Moved Web to MacBook B", "Issue intake now runs on MacBook B.", "success");
+});
+
+it("keeps what a session could not take along on screen when the project moved or stopped", async () => {
+	for (const failOn of [undefined, "web-1"]) {
+		const log: string[] = [];
+		const source = host("web", false, log, { sessions: live() });
+		clients.local = source.client;
+		clients["host-b"] = host("web-b", false, log).client;
+		const { run, showGlobalToast } = moveAll(source, log, { warnOn: "web-orchestrator", failOn });
+
+		await run(web, target);
+
+		expect(showGlobalToast).toHaveBeenCalledTimes(1);
+		expect(showGlobalToast).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("Not sent: fix the login"), expect.objectContaining({ durationMs: 0, dismissible: true }));
+	}
 });
 
 it("moves nothing when intake cannot be turned off here", async () => {

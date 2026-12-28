@@ -15,6 +15,7 @@ import { AppSymbol } from "../AppSymbol";
 import type { AppSymbolProps } from "../AppSymbol.types";
 import { getConversationPage } from "../chat/api";
 import { ChatMarkdown } from "../chat/ChatMarkdown";
+import { InlineBanner } from "../InlineBanner";
 import { ComposerAttachmentTray } from "../chat/ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "../chat/composer-glass";
 import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_LINE_HEIGHT, COMPOSER_RADIUS } from "../chat/composerStyles";
@@ -535,7 +536,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 								>
 									{lastReply ? <ChatMarkdown text={lastReply} /> : null}
 								</ScrollView>
-								{error ? <Text style={styles.error}>{error}</Text> : null}
+								{error ? <InlineBanner tone="danger" icon="error" title={error} accessibilityRole="alert" /> : null}
 								{/* The chat's own composer: the rounded box, the field over a row
 								    with + at one corner and the round Send at the other. */}
 								<View style={styles.composer}>
@@ -550,7 +551,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 										editable={!sending}
 										accessibilityLabel={picked.kind === "worker" ? "Message this worker" : "Message the orchestrator"}
 										placeholder={picked.kind === "worker" ? "Message this worker…" : "Message the orchestrator…"}
-										placeholderTextColor={t.textFaint}
+										placeholderTextColor={t.textTertiary}
 										maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
 										{...textSelectionColors(t)}
 										style={styles.input}
@@ -740,7 +741,6 @@ const makeStyles = (t: Theme) =>
 		replyScroll: { flex: 1 },
 		// A short reply sits right under the header; a long one opens at its end.
 		replyContent: { flexGrow: 1, paddingHorizontal: gutter, paddingBottom: space.md },
-		error: { ...type.footnote, color: t.red, marginHorizontal: gutter, marginBottom: space.sm },
 		// The chat composer's pill, opened: the field on top, its controls under it.
 		composer: { marginHorizontal: space.sm, padding: space.xs, borderRadius: COMPOSER_RADIUS, borderCurve: "continuous", backgroundColor: composerGlassSupported ? "transparent" : t.bgElevated },
 		input: { fontFamily: "DMSans_400Regular", minHeight: COMPOSER_FIELD_HEIGHT, maxHeight: 132, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: COMPOSER_LINE_HEIGHT, paddingTop: space.md, paddingBottom: space.xs, paddingHorizontal: space.md, textAlignVertical: "top" },

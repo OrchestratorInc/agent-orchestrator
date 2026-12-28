@@ -20,7 +20,7 @@ If it says **No agent is ready**, install and sign in to one under **Settings â†
 
 ## Ask an agent outside Orchestrator
 
-An agent in your own terminal needs `ao` on its `PATH`. The one-line installer (`curl -fsSL https://orchestrator.inc/cli/install.sh | sh`, macOS and Linux) puts it in `~/.local/bin`; with the desktop app, link the bundled copy as [Run the CLI](/cli#run-the-cli) describes. Then point the agent at [Use Orchestrator from your coding agent](/agent-setup), or at its Markdown copy, `https://docs.orchestrator.inc/agent-setup.md`. It starts with one command:
+An agent in your own terminal needs `ao` on its `PATH`. The one-line installer (`curl -fsSL https://orchestrator.inc/cli/install.sh | sh` on macOS and Linux, or `irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex` in PowerShell on Windows) puts it in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows); with the desktop app, link the bundled copy as [Run the CLI](/cli#run-the-cli) describes. Then point the agent at [Use Orchestrator from your coding agent](/agent-setup), or at its Markdown copy, `https://docs.orchestrator.inc/agent-setup.md`. It starts with one command:
 
 ```bash
 ao setup --path <absolute-path> --json

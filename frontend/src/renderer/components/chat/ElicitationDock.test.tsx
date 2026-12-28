@@ -537,7 +537,7 @@ describe("ElicitationDock", () => {
 
 		// The hidden label keeps the accessible name; the placeholder is what shows.
 		const other = screen.getByLabelText("Other approach");
-		expect(other).toHaveAttribute("placeholder", "Other approach…");
+		expect(other).toHaveAttribute("placeholder", "Or type your own answer");
 	});
 
 	it("picks a choice with its number key and jumps to Other with 0", async () => {

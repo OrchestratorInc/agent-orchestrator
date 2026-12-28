@@ -1,12 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CloudCpClientEvent, CloudCpSessionLive, CloudCpSessionViewer } from "../../lib/cloud-cp";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { CLOUD_SETTINGS_WAIT_MS } from "../../../../../packages/shared/chat/cloud-approval";
+import { CloudCpError, type CloudCpClientEvent, type CloudCpSessionLive, type CloudCpSessionViewer } from "../../lib/cloud-cp";
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import type { ComposerLeaseState } from "../../hooks/useComposerLease";
+import { DRAFT_KEEP_MS, DRAFT_PUBLISH_MS, useReadDraft, useSharedDraft } from "../../hooks/useSharedDraft";
+import { PASTED_MARK } from "../../lib/shared-draft";
+import type { ConversationActivity, ConversationItem } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { CLOUD_SETTINGS_SHARE_RETRY_MS, CloudSessionChatSurface, fromSessionChatSettings, toSessionChatSettings, toSnapshot } from "./CloudSessionChatSurface";
 import { RemoteDraft, SharedComposerNotice } from "./SharedComposerNotice";
+import { SharedDraftReader } from "./SharedComposerStrip";
 
 const mocks = vi.hoisted(() => ({
 	live: undefined as CloudCpSessionLive | undefined,
@@ -17,6 +22,11 @@ const mocks = vi.hoisted(() => ({
 	features: [] as string[],
 	listChatModels: vi.fn(),
 	listUserAgentModels: vi.fn(),
+	me: vi.fn(),
+	decideChatApproval: vi.fn(),
+	listUserProviderConnections: async () => ({ providerConnections: [{
+		id: "login", provider: "claude-code", label: "default", validationState: "valid", updatedAt: session.updatedAt,
+	}] }),
 	resumeSession: vi.fn(),
 	acquireComposer: vi.fn(),
 	renewComposer: vi.fn(),
@@ -87,17 +97,22 @@ const lastProps = () => mocks.chatProps.mock.lastCall?.[0] as {
 	onComposerInput?: (text: string) => void;
 	composerLockedPlaceholder?: string;
 	composerNotice?: unknown;
+	canInterrupt?: boolean;
+	canAnswerRequest?: (request: ConversationActivity) => boolean;
+	snapshot: { items: ConversationItem[] };
 };
 
 describe("shared session chat", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		localStorage.clear();
 		mocks.live = undefined;
 		mocks.features = [];
 		mocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		mocks.listChatModels.mockResolvedValue({ models: [] });
 		mocks.resumeSession.mockResolvedValue(undefined);
 		mocks.sendSessionMessage.mockResolvedValue({ event: {} });
+		mocks.me.mockResolvedValue({ user: { id: "user-me" } });
 	});
 
 	it("names the author of another participant's prompt, never the viewer's own or an automation's", () => {
@@ -194,6 +209,141 @@ describe("shared session chat", () => {
 		expect(props.snapshot.settings).toMatchObject({ model: "opus", reasoningEffort: "high", executionMode: "plan" });
 		props.onChooseSettings({ model: "haiku" }, "model");
 		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	const lockProps = () => mocks.chatProps.mock.lastCall?.[0] as {
+		settingsLocked?: boolean; settingsLockedReason?: string; snapshot: { settings?: { model?: string } };
+		onSend: (text: string, attachments: unknown[], clientMessageId: string) => Promise<unknown>;
+		onChooseSettings: (next: object, picked?: string) => void;
+	};
+	const checking = "Checking what this session lets you do…";
+	const viewOnly = "You can view this session but not write to the agent";
+	const ownersOnly = "Only the person who started this session or an organization owner or admin can change this.";
+
+	it.each([
+		["a guest", { shared: true }, "member", true],
+		["a member, in someone else's session", { createdByUserId: "user-alice" }, "member", true],
+		["the session's creator", { createdByUserId: "user-me" }, "member", false],
+		["the session's creator, now a guest", { createdByUserId: "user-me", shared: true }, "member", false],
+		["an organization admin", { createdByUserId: "user-alice" }, "admin", false],
+		["an organization owner", { createdByUserId: "user-alice" }, "owner", false],
+	])("lets only those who manage the session pick its model before its live state arrives: %s", async (_, access, role, locked) => {
+		const key = `cloud-chat-settings:org-1:${session.id}:codex`;
+		localStorage.setItem(key, JSON.stringify({ model: "own-pick" }));
+		mocks.me.mockResolvedValue({ user: { id: "user-me" }, organizations: [{ id: "org-1", role }], activeOrganizationId: "org-1" });
+		renderSurface({ ...session, cloud: { ...session.cloud, ...access } });
+		await waitFor(() => expect(lockProps()?.settingsLocked).toBe(locked));
+		expect(lockProps().settingsLockedReason).toBe(locked ? checking : undefined);
+		expect(lockProps().snapshot.settings?.model).toBe(locked ? undefined : "own-pick");
+		act(() => lockProps().onChooseSettings({ model: "haiku" }, "model"));
+		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({ model: locked ? "own-pick" : "haiku" });
+		await act(async () => { await lockProps().onSend("go", [], "m-lock"); });
+		const sent = mocks.sendSessionMessage.mock.lastCall?.[2] as { model?: string; mode?: string };
+		expect([sent.model, sent.mode]).toEqual(locked ? [undefined, undefined] : ["haiku", "standard"]);
+	});
+
+	it.each([
+		["viewer", viewOnly],
+		["editor", ownersOnly],
+		["member", ownersOnly],
+	] as const)("says why a %s cannot change the model, keeps it locked on the owner's when the stream drops, and lets no viewer act on the turn", async (role, reason) => {
+		const shared = { ...session, cloud: { ...session.cloud, createdByUserId: "user-alice", shared: role !== "member" } };
+		mocks.live = liveState({}, [{ ...me, role }, alice], false, "user-me", { model: "opus" }, false);
+		mocks.listChatEvents.mockResolvedValue({ events: [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "long job", turnId: "turn-run" }, createdAt: "2026-10-22T00:00:00Z" },
+			{ sessionId: session.id, sequence: 2, type: "chat.turn_started", payload: { turnId: "turn-run", attempt: 1 }, createdAt: "2026-10-22T00:00:01Z" },
+		], hasMore: false, nextAfter: 2 });
+		const { queryClient, rerender } = renderSurface(shared);
+		await waitFor(() => expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: reason, snapshot: { turns: [{ state: "running" }] } }));
+		expect(lockProps()).toMatchObject({ onDecide: role === "viewer" ? undefined : expect.any(Function), onInterrupt: role === "viewer" ? undefined : expect.any(Function) });
+		mocks.live = undefined;
+		rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={shared} /></QueryClientProvider>);
+		expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: checking, snapshot: { settings: { model: "opus" } }, onDecide: role === "viewer" ? undefined : expect.any(Function), onInterrupt: role === "viewer" ? undefined : expect.any(Function) });
+		await act(async () => { await lockProps().onSend("go", [], "m-drop"); });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("model");
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("mode");
+	});
+
+	it("keeps a creator's settings open when the stream drops, by the identity it gave, until the server says viewer", async () => {
+		mocks.me.mockRejectedValue(new Error("offline"));
+		const own = { ...session, cloud: { ...session.cloud, createdByUserId: "server-me", shared: true } };
+		const mine = (role: "editor" | "viewer", canConfigure: boolean) => liveState({}, [{ ...me, userId: "server-me", role }, alice], false, "server-me", {}, canConfigure);
+		mocks.live = mine("editor", true);
+		const { queryClient, rerender } = renderSurface(own);
+		const show = () => rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={own} /></QueryClientProvider>);
+		await waitFor(() => expect(lockProps()?.settingsLocked).toBe(false));
+		mocks.live = undefined;
+		show();
+		expect(lockProps().settingsLocked).toBe(false);
+		mocks.live = mine("viewer", false);
+		show();
+		expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: viewOnly });
+	});
+
+	it("runs a creator's turn in their saved Plan mode before the session knows them, until they approve the plan", async () => {
+		mocks.me.mockRejectedValue(new Error("offline"));
+		mocks.decideChatApproval.mockResolvedValue({ ok: true });
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listChatModels.mockResolvedValue({ models: [{ id: "opus", displayName: "Opus", default: true }], modes: ["default", "plan"] });
+		mocks.listChatEvents.mockResolvedValue({ events: [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "outline", turnId: "turn-1", mode: "read-only" }, createdAt: "2026-10-22T00:00:00Z" },
+			{ sessionId: session.id, sequence: 2, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: "2026-10-22T00:00:01Z" },
+			{ sessionId: session.id, sequence: 3, type: "chat.approval_requested", payload: { turnId: "turn-1", requestId: "plan", summary: "Ready to code?", toolKind: "switch_mode", decisions: [{ id: "default", label: "Yes", kind: "allow_once" }] }, createdAt: "2026-10-22T00:00:02Z" },
+		], hasMore: false, nextAfter: 3 });
+		const key = `cloud-chat-settings:org-1:${session.id}:claude-code`;
+		localStorage.setItem(key, JSON.stringify({ model: "opus", executionMode: "plan" }));
+		renderSurface({ ...session, provider: "claude-code", runtimeConnected: true, cloud: { ...session.cloud, createdByUserId: "server-me" } });
+		await waitFor(() => expect(lockProps()).toMatchObject({ settingsLocked: true, snapshot: { items: expect.arrayContaining([expect.objectContaining({ requestId: "plan" })]) } }));
+		await act(async () => { await lockProps().onSend("outline more", [], "m-plan"); });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "outline more", mode: "read-only" });
+		act(() => (lockProps() as unknown as { onDecide: (requestId: string, decisionId: string) => void }).onDecide("plan", "default"));
+		await waitFor(() => expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({ model: "opus", executionMode: "agent" }));
+		await act(async () => { await lockProps().onSend("build it", [], "m-build"); });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "build it", approvalMode: "default" });
+		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["trusted", "default", "default"],
+		["trusted", "bypass-permissions", "bypass-permissions"],
+		["standard", "auto", undefined],
+	] as const)("sends a saved approval mode before the session knows the person only when it is no looser than the session's: %s, %s", async (permissionMode, pick, sent) => {
+		mocks.me.mockRejectedValue(new Error("offline"));
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", approvalMode: pick, approvalModeChosen: true }));
+		renderSurface({ ...session, provider: "claude-code", cloud: { ...session.cloud, permissionMode, createdByUserId: "server-me" } });
+		await waitFor(() => expect(lockProps()?.settingsLocked).toBe(true));
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		onTestFinished(() => { vi.useRealTimers(); });
+		await act(async () => { const sending = lockProps().onSend("go", [], "m-approval"); await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS); await sending; });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "go", ...(sent ? { approvalMode: sent } : {}) });
+	});
+
+	it.each([
+		["the creator", true, { model: "opus", approvalMode: "bypass-permissions", mode: "trusted" }],
+		["a member", false, {}],
+	])("judges a message that waited for the live state by who it turns out to be from: %s", async (_, canConfigure, sent) => {
+		mocks.me.mockRejectedValue(new Error("offline"));
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", approvalMode: "bypass-permissions", approvalModeChosen: true }));
+		const own = { ...session, provider: "claude-code", cloud: { ...session.cloud, permissionMode: "trusted" as const, createdByUserId: "server-me" } } as WorkspaceSession;
+		const { queryClient, rerender } = renderSurface(own);
+		await waitFor(() => expect(lockProps()?.settingsLocked).toBe(true));
+		let sending: Promise<unknown> | undefined;
+		await act(async () => { sending = lockProps().onSend("go", [], "m-wait"); await new Promise((resolve) => setTimeout(resolve, 100)); });
+		expect(mocks.sendSessionMessage).not.toHaveBeenCalled();
+		const you = canConfigure ? "server-me" : "server-other";
+		mocks.live = liveState({}, [{ ...me, userId: you }, alice], canConfigure, you, {}, canConfigure);
+		rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={own} /></QueryClientProvider>);
+		await act(async () => { await sending; });
+		const { composerEpoch: _epoch, ...body } = mocks.sendSessionMessage.mock.lastCall?.[2] as Record<string, unknown>;
+		expect(body).toEqual({ text: "go", ...sent });
+	});
+
+	it("shows a locked person the model the agent reports while the owner has chosen none", async () => {
+		mocks.listChatModels.mockResolvedValue({ models: [{ id: "gpt-5.4", displayName: "GPT-5.4", default: true }, { id: "gpt-5.5", displayName: "GPT-5.5" }], model: "gpt-5.5", reasoningEffort: "high" });
+		mocks.live = liveState({}, [me, alice], false, "user-me", {}, false);
+		renderSurface({ ...session, runtimeConnected: true });
+		await waitFor(() => expect(lockProps().snapshot.settings).toMatchObject({ model: "gpt-5.5", reasoningEffort: "high" }));
 	});
 
 	it("makes the owner's choice the session's, on opening it and on every change", async () => {
@@ -319,6 +469,40 @@ describe("shared session chat", () => {
 		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
+	it("lets the sender of a turn stop it and answer its async question when their message is above the loaded history", async () => {
+		const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type, payload, createdAt: new Date().toISOString(),
+		});
+		const prompts = [event(1, "chat.user_message", { text: "mine", turnId: "turn-mine", authorUserId: "user-me", authorName: "Me" })];
+		mocks.listChatEvents.mockImplementation(async (_org: string, _session: string, query: { types?: string[]; before?: number }) =>
+			query.types?.includes("chat.user_message") ? (query.before ?? 0) > 1_000
+				? { events: [event(1_000, "chat.user_message", { text: "later", turnId: "turn-later", authorUserId: "user-alice" })], hasMore: false, hasOlder: true, nextBefore: 1_000, nextAfter: 1_000 }
+				: { events: prompts, hasMore: false, hasOlder: false, nextAfter: 1 }
+				: (query.before ?? 0) > 2_000 ? { events: [
+					event(2_000, "chat.turn_started", { turnId: "turn-mine", attempt: 1 }),
+					event(2_001, "chat.input_requested", { turnId: "turn-mine", requestId: "ask-1", mode: "form", async: true, message: "Which?", schema: { type: "object", properties: {} } }),
+				], hasMore: false, hasOlder: true, nextBefore: 2_000, nextAfter: 2_001 }
+				: { events: [], hasMore: false, hasOlder: true, nextBefore: 1_999, nextAfter: 2_001 });
+		mocks.live = { ...liveState(), collaboration: { steer: "own", people: [
+			{ userId: "user-me", color: "violet", canWrite: true, typing: false }, { userId: "user-alice", color: "teal", canWrite: true, typing: false },
+		] } };
+		const guest = { ...session, cloud: { ...session.cloud, shared: true, createdByUserId: "user-alice" } };
+		mocks.live.viewers = [{ ...me, role: "editor" }, alice];
+		const view = renderSurface(guest);
+		await waitFor(() => expect(lastProps().canInterrupt).toBe(true));
+		const question = lastProps().snapshot.items.find((item): item is ConversationActivity => item.kind === "activity" && item.requestId === "ask-1")!;
+		expect(question.turnId).toBeUndefined();
+		expect(lastProps().canAnswerRequest!(question)).toBe(true);
+		view.unmount();
+		prompts[0] = event(1, "chat.user_message", { text: "theirs", turnId: "turn-mine", authorUserId: "user-alice", authorName: "Alice" });
+		mocks.listChatEvents.mockClear();
+		renderSurface(guest);
+		await waitFor(() => expect(mocks.listChatEvents.mock.calls.filter(([, , query]) => query.types?.includes("chat.user_message"))).toHaveLength(2));
+		await act(async () => { await Promise.resolve(); });
+		expect(lastProps().canInterrupt).toBe(false);
+		expect(lastProps().canAnswerRequest!(question)).toBe(false);
+	});
+
 	it("locks the chat box for a read-only participant", async () => {
 		mocks.live = liveState({}, [{ ...me, role: "viewer" }, alice]);
 		renderSurface();
@@ -341,6 +525,98 @@ describe("shared session chat", () => {
 		renderSurface();
 		await waitFor(() => expect(lastProps()).toBeDefined());
 		expect(lastProps()?.composerLockedPlaceholder).toBeUndefined();
+	});
+});
+
+describe("useSharedDraft", () => {
+	const publishSessionDraft = vi.fn<(orgId: string, sessionId: string, draft: { text: string }) => Promise<void>>();
+	const client = { publishSessionDraft } as unknown as Parameters<typeof useSharedDraft>[0]["client"];
+	const open = (sessionId: string, active = true) => renderHook((props: { sessionId: string; active?: boolean }) => useSharedDraft({ client, orgId: "org-1", active, ...props }), { initialProps: { sessionId } as { sessionId: string; active?: boolean } });
+	const sent = () => publishSessionDraft.mock.calls.map(([, sessionId, draft]) => [sessionId, draft.text]);
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		publishSessionDraft.mockReset().mockResolvedValue(undefined);
+	});
+	afterEach(() => {
+		cleanup();
+		vi.runOnlyPendingTimers();
+		vi.useRealTimers();
+	});
+
+	it("never sends one session's draft to the people of another", async () => {
+		let finish = () => {};
+		publishSessionDraft.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+		const { result, rerender } = open("draft-a");
+		await act(async () => { result.current.noteDraft("f"); result.current.noteDraft("for a"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { result.current.noteDraft("for a!"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		rerender({ sessionId: "draft-b" });
+		await act(async () => { result.current.noteDraft("f"); result.current.noteDraft("for b"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { finish(); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		expect(sent()).toEqual([["draft-a", "for a"], ["draft-b", "for b"], ["draft-a", ""]]);
+	});
+
+	it("keeps text written while alone private when someone else arrives, and shares what is typed from then on", async () => {
+		const { result, rerender } = open("draft-alone", false);
+		await act(async () => { result.current.noteDraft("s"); result.current.noteDraft("salary 90k"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		expect(sent()).toEqual([]);
+		await act(async () => { rerender({ sessionId: "draft-alone", active: true }); });
+		await act(async () => { result.current.noteDraft("salary 90k ok"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { result.current.noteDraft(""); result.current.noteDraft("salary 90k"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		expect(sent().map(([, text]) => text)).toEqual([PASTED_MARK, `${PASTED_MARK} ok`, "", PASTED_MARK]);
+	});
+
+	it("removes a deleted draft again until the server has it gone, also after the chat was closed", async () => {
+		const { result, unmount } = open("draft-c");
+		await act(async () => { result.current.noteDraft("s"); result.current.noteDraft("secret"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		publishSessionDraft.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+		await act(async () => { result.current.clear(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+		unmount();
+		await act(async () => { open("draft-c"); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+		expect(sent().map(([, text]) => text)).toEqual(["secret", "", "", ""]);
+	});
+
+	it("hides a short draft restored from before this window opened, and removes it when the chat closes", async () => {
+		const { result, unmount } = open("draft-restored");
+		await act(async () => { result.current.noteDraft("481-905"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { result.current.noteDraft("481-905 ok"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		publishSessionDraft.mockRejectedValueOnce(new Error("offline"));
+		unmount();
+		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		expect(sent().map(([, text]) => text)).toEqual([PASTED_MARK, `${PASTED_MARK} ok`, ""]);
+		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+		expect(sent().slice(3).map(([, text]) => text)).toEqual([""]);
+	});
+
+	it("stops showing a draft its writer withdrew, or that may no longer be read, though the last read text is still here", async () => {
+		const readSessionDraft = vi.fn().mockResolvedValueOnce({ draft: { userId: "user-alice", text: "salary list", cursor: 0, revision: 1 } }).mockRejectedValueOnce(new Error("offline")).mockRejectedValue(new CloudCpError("no", { status: 403 }));
+		const reader = { readSessionDraft } as unknown as Parameters<typeof useReadDraft>[0]["client"];
+		const { result } = renderHook(() => useReadDraft({ client: reader, orgId: "org-1", sessionId: "s", userId: "user-alice" }));
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		const read = result.current;
+		expect(read?.text).toBe("salary list");
+		const person = { userId: "user-alice", name: "Alice", color: "teal", canWrite: true, typing: true };
+		const view = render(<SharedDraftReader person={{ ...person, draft: "visible" }} draft={read} onBack={() => undefined} />);
+		expect(view.container.textContent).toContain("salary list");
+		view.rerender(<SharedDraftReader person={{ ...person, draft: "hidden" }} draft={read} onBack={() => undefined} />);
+		expect(view.container.textContent).not.toContain("salary list");
+		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+		expect(result.current).toBeUndefined();
+	});
+
+	it.each([["removes it", false, ""], ["leaves it to the chat opened since", true, "typed more"]])("shares nothing more of a draft closed while an update was on its way: %s", async (name, reopened, last) => {
+		const session = `draft-${name}`;
+		let finish = () => {};
+		publishSessionDraft.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+		const { result, unmount } = open(session);
+		await act(async () => { result.current.noteDraft("t"); result.current.noteDraft("typed"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { result.current.noteDraft("typed more"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		unmount();
+		if (reopened) open(session);
+		await act(async () => { finish(); await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS - 1); });
+		expect(sent()).toEqual([[session, "typed"], [session, last]]);
 	});
 });
 

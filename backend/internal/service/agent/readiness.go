@@ -61,21 +61,42 @@ func (s *Service) EnsureReadiness(ctx context.Context, agentIDs []string, purpos
 }
 
 func (s *Service) ensureReadiness(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation) (Readiness, error) {
+	items, err := s.readinessSnapshots(ctx, agentIDs, purpose, requested)
+	if err != nil {
+		return Readiness{}, err
+	}
+	return s.withReadinessUsage(ctx, items)
+}
+
+// ProbeLoginAuthentication refreshes a single harness after login without reading session history.
+func (s *Service) ProbeLoginAuthentication(ctx context.Context, agentID string) (domain.AgentAuthenticationObservation, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.AgentAuthenticationObservation{}, err
+	}
+	s.InvalidateAgentAuthentication(agentID)
+	items, err := s.readinessSnapshots(ctx, []string{agentID}, domain.AgentReadinessPurposeLaunch, readinessInvalidateAll)
+	if err != nil {
+		return domain.AgentAuthenticationObservation{}, err
+	}
+	return items[0].Authentication, nil
+}
+
+func (s *Service) readinessSnapshots(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation) ([]domain.AgentReadinessSnapshot, error) {
 	items, err := s.readiness.ensure(ctx, agentIDs, purpose, requested)
 	if err != nil {
 		var unsupported unsupportedAgentError
 		if errors.As(err, &unsupported) {
-			return Readiness{}, apierr.Invalid("UNKNOWN_AGENT_ID", "Unknown agent adapter: "+unsupported.id, map[string]any{"agentId": unsupported.id})
+			return nil, apierr.Invalid("UNKNOWN_AGENT_ID", "Unknown agent adapter: "+unsupported.id, map[string]any{"agentId": unsupported.id})
 		}
 		if !purpose.Valid() {
-			return Readiness{}, apierr.Invalid("INVALID_READINESS_PURPOSE", "Purpose must be display or launch", map[string]any{"purpose": purpose})
+			return nil, apierr.Invalid("INVALID_READINESS_PURPOSE", "Purpose must be display or launch", map[string]any{"purpose": purpose})
 		}
-		return Readiness{}, err
+		return nil, err
 	}
 	if purpose == domain.AgentReadinessPurposeLaunch && len(agentIDs) > 0 {
 		s.useInstalledOpenCode(ctx, items, requested)
 	}
-	return s.withReadinessUsage(ctx, items)
+	return items, nil
 }
 
 func (s *Service) useInstalledOpenCode(ctx context.Context, items []domain.AgentReadinessSnapshot, requested readinessInvalidation) {
@@ -185,31 +206,23 @@ func (s *Service) WarmReadiness() <-chan struct{} {
 }
 
 func (s *Service) withReadinessUsage(ctx context.Context, snapshots []domain.AgentReadinessSnapshot) (Readiness, error) {
-	if s.sessions == nil {
+	if s.sessions == nil || len(snapshots) == 0 {
 		return Readiness{Agents: snapshots}, nil
 	}
-	records, err := s.sessions.ListAllSessions(ctx)
+	harnesses := make([]domain.AgentHarness, len(snapshots))
+	for i := range snapshots {
+		harnesses[i] = domain.AgentHarness(snapshots[i].ID)
+	}
+	usageByAgent, err := s.sessions.ListHarnessSessionUsage(ctx, harnesses)
 	if err != nil {
 		return Readiness{}, errors.Errorf("list sessions for agent usage: %w", err)
 	}
-	usageByAgent := make(map[string]sessionUsage)
-	for _, record := range records {
-		if record.Harness == "" {
-			continue
-		}
-		usage := usageByAgent[string(record.Harness)]
-		usage.count++
-		if record.CreatedAt.After(usage.lastUsedAt) {
-			usage.lastUsedAt = record.CreatedAt
-		}
-		usageByAgent[string(record.Harness)] = usage
-	}
-	for i := range snapshots {
-		usage := usageByAgent[snapshots[i].ID]
-		snapshots[i].UsageCount = usage.count
-		if !usage.lastUsedAt.IsZero() {
-			lastUsedAt := usage.lastUsedAt
-			snapshots[i].LastUsedAt = &lastUsedAt
+	for i, harness := range harnesses {
+		usage := usageByAgent[harness]
+		snapshots[i].UsageCount = usage.Count
+		snapshots[i].LastUsedAt = nil
+		if !usage.LastUsedAt.IsZero() {
+			snapshots[i].LastUsedAt = &usage.LastUsedAt
 		}
 	}
 	return Readiness{Agents: snapshots}, nil
@@ -272,11 +285,6 @@ func (s *Service) FindInstalledBinary(ctx context.Context) (Info, Presence) {
 		return Info{}, search
 	}
 	return readinessInfo(snapshot), PresenceFound
-}
-
-type sessionUsage struct {
-	count      int
-	lastUsedAt time.Time
 }
 
 // Probe is the legacy projection of a targeted launch ensure. Explicit probes

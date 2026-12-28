@@ -112,13 +112,7 @@ vi.mock("./ProjectScriptsSettings", () => ({
 }));
 
 vi.mock("./ProjectInstructionsSettings", () => ({
-	ProjectInstructionsSettings: ({ projectId, onSaveState }: { projectId: string; onSaveState?: (state: { phase: string; dirty?: boolean }) => void }) => (
-		<div data-testid="project-instructions-settings">
-			{projectId}
-			<button type="button" onClick={() => onSaveState?.({ phase: "idle", dirty: true })}>Mark instructions dirty</button>
-			<button type="button" onClick={() => onSaveState?.({ phase: "saved", dirty: false })}>Mark instructions clean</button>
-		</div>
-	),
+	ProjectInstructionsSettings: ({ projectId, hostId }: { projectId: string; hostId?: string }) => <div data-testid="project-instructions-settings" data-host={hostId}>{projectId}</div>,
 }));
 
 // The dialog reads the cloud gate to decide whether the Cloud nav page exists;
@@ -321,28 +315,6 @@ describe("SettingsDialog", () => {
 		expect(screen.queryByRole("button", { name: "Workspace cleanup" })).not.toBeInTheDocument();
 	});
 
-	it("gates the local Instructions page behind Developer mode and the Project instructions flag", async () => {
-		useUiStore.setState({ developerMode: false, projectInstructions: false });
-		useUiStore.getState().openProjectSettings("proj-1", { section: "instructions" });
-		renderSettingsDialog();
-		expect(await screen.findByRole("button", { name: "Scripts" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
-
-		act(() => useUiStore.setState({ developerMode: true, projectInstructions: true }));
-		expect(await screen.findByRole("button", { name: "Instructions" })).toHaveAttribute("aria-current", "page");
-		expect(screen.getByTestId("project-instructions-settings")).toHaveTextContent("proj-1");
-
-		// Unsaved drafts stay mounted if the flag is disabled from global settings until saved/cleared.
-		await userEvent.click(screen.getByRole("button", { name: "Mark instructions dirty" }));
-		act(() => useUiStore.setState({ projectInstructions: false }));
-		expect(screen.getByTestId("project-instructions-settings")).toHaveTextContent("proj-1");
-		await userEvent.click(screen.getByRole("button", { name: "Mark instructions clean" }));
-		expect(screen.queryByTestId("project-instructions-settings")).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
-		act(() => useUiStore.setState({ developerMode: false, projectInstructions: false }));
-	});
-
 	it("does not dismiss project settings while a save is pending", async () => {
 		useUiStore.getState().openProjectSettings("proj-1");
 		renderSettingsDialog();
@@ -515,16 +487,15 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByRole("button", { name: "Start pending save" })).toBeInTheDocument();
 	});
 
-	it("does not offer local environment or workspace scripts for a remote project", async () => {
-		useUiStore.setState({ developerMode: true, projectInstructions: true });
+	it("offers Instructions but no environment or workspace scripts for a remote project", async () => {
 		useUiStore.getState().openProjectSettings("proj-1", "box-a");
 		renderSettingsDialog();
 
 		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Scripts" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
-		useUiStore.setState({ developerMode: false, projectInstructions: false });
+		await userEvent.click(screen.getByRole("button", { name: "Instructions" }));
+		expect(screen.getByTestId("project-instructions-settings")).toHaveAttribute("data-host", "box-a");
 	});
 
 	it("opens the requested global settings page", async () => {

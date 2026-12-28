@@ -5,12 +5,10 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
-
-var errCodexUsageLimitExceeded = errors.New("codex usage limit exceeded")
 
 // Account notifications have no turn or thread identifier. Keep only
 // observations received during this root turn, never a previous turn's account
@@ -46,7 +44,7 @@ func (u *usageLimitTracker) observe(n notification, rootThread string, now time.
 		if json.Unmarshal(n.Params, &p) == nil && p.ThreadID == rootThread {
 			turnID := p.Turn.ID
 			if turnID == "" {
-				turnID = turnIDFallback(n.Params)
+				turnID = codexreader.TurnIDFallback(n.Params)
 			}
 			*u = usageLimitTracker{threadID: rootThread, turnID: turnID}
 		}
@@ -158,12 +156,12 @@ func (u *usageLimitTracker) decorate(ev ports.ChatEvent, now time.Time) ports.Ch
 	if ev.ProviderConversationID != u.threadID || ev.ProviderTurnID == "" {
 		return ev
 	}
-	if ev.ProviderTurnID == u.turnID && errors.Is(ev.Err, errCodexUsageLimitExceeded) && !u.ambiguous && u.resetAt.After(now) {
+	if ev.ProviderTurnID == u.turnID && codexreader.IsUsageLimit(ev.Err) && !u.ambiguous && u.resetAt.After(now) {
 		ev.UsageLimitResetsAt = u.resetAt
 	}
 	if ev.Kind == ports.ChatEventError {
 		u.failureTurnID, u.failure, u.failureResetsAt = "", nil, time.Time{}
-		if errors.Is(ev.Err, errCodexUsageLimitExceeded) {
+		if codexreader.IsUsageLimit(ev.Err) {
 			u.failureTurnID, u.failure, u.failureResetsAt = ev.ProviderTurnID, ev.Err, ev.UsageLimitResetsAt
 		}
 	}
@@ -216,7 +214,7 @@ func (u *usageLimitTracker) threadStatus(ev ports.ChatEvent, thread string) (por
 		if ev.Err == nil {
 			return ev, nil
 		}
-		u.quotaRefused = errors.Is(ev.Err, errCodexUsageLimitExceeded)
+		u.quotaRefused = codexreader.IsUsageLimit(ev.Err)
 		switch {
 		case u.quotaRefused && u.systemErrorSent:
 			u.systemErrorSent, u.systemErrorHidden = false, true

@@ -35,7 +35,7 @@ describe("chat turn summary styling", () => {
 	});
 
 	it("folds a settled turn's work behind the Worked for row and keeps its state above the list", () => {
-		expect(source).toContain("partitionTurnItems(items, group.turn)");
+		expect(source).toContain("partitionTurnItems(items, group.turn, group.replyStart)");
 		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft, firstNewId, roomKey, room, roomItem, sentAt }), [editDraft, edits, firstNewId, openWorked, room, roomItem, roomKey, sentAt]);");
 		expect(source).toContain("extraData={rowState}");
 		expect(turnSummarySource).toContain("accessibilityState={foldable ? { expanded: open } : undefined}");

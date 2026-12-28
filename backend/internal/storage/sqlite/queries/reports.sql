@@ -160,7 +160,7 @@ WHERE session_id = sqlc.arg(session_id) AND state = sqlc.arg(state) AND delivery
 -- session awaits it until that report is delivered.
 SELECT EXISTS (
     SELECT 1 FROM sessions child
-    WHERE child.parent_session_id = sqlc.arg(session_id) AND child.kind = 'subagent' AND child.is_terminated = 0
+    WHERE child.parent_session_id = sqlc.arg(session_id) AND child.kind = 'subagent' AND child.is_terminated = 0 AND child.started_by_user = 0
       AND NOT EXISTS (
           SELECT 1 FROM reports r
           WHERE r.session_id = child.id AND r.id IN ('subagent:start:' || child.id, 'subagent:' || (

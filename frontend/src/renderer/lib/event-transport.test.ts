@@ -141,6 +141,37 @@ afterEach(() => {
 });
 
 describe("createEventTransport", () => {
+	it("refreshes only the reconnected daemon's accounts and session bindings", async () => {
+		connectedHostsMock.mockReturnValue(["box"]);
+		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box");
+		const client = new QueryClient();
+		const close = createEventTransport(client).connect();
+		const local = cdcSources()[0];
+		local.onopen?.();
+		const list = ["agent-accounts"];
+		const binding = [...list, "session", "same"];
+		const remote = [...list, "host", "box"];
+		const remoteBinding = [...remote, "session", "same"];
+		const usage = [...list, "usage", 30];
+		const cloud = ["cloud-agent-accounts", "list", "server", "user"];
+		const keys = [list, binding, remote, remoteBinding, usage, cloud];
+		const changed = () => keys.filter((queryKey) => client.getQueryState(queryKey)?.isInvalidated);
+		try {
+			for (const key of keys) client.setQueryData(key, []);
+			local.onopen?.();
+			await vi.waitFor(() => expect(changed()).toEqual([list, binding]));
+			for (const key of keys) client.setQueryData(key, []);
+			connectedHostsMock.mockReturnValue([]);
+			subscribeConnectedHostsMock.mock.calls[0][0]();
+			connectedHostsMock.mockReturnValue(["box"]);
+			subscribeConnectedHostsMock.mock.calls[0][0]();
+			await vi.waitFor(() => expect(changed()).toEqual([remote, remoteBinding]));
+		} finally {
+			close();
+			client.clear();
+		}
+	});
+
 	it("polls while probing every host, then stops after a delivered stream frame", async () => {
 		vi.useFakeTimers();
 		try {

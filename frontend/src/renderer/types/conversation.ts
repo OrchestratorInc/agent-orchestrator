@@ -1,3 +1,4 @@
+import type { TurnState, ActivityStatus, ActivityKind, SessionEndedBy, TurnStoppedBy, ConversationUsage } from "../../../../packages/shared/cloud/conversation-types";
 import type { ComposerMention, TimelineMention } from "../lib/cloud-mentions";
 import type { ChatExcerptSnapshot } from "../../shared/chat-excerpt";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
@@ -21,7 +22,7 @@ import type { PullRequestAutomation } from "../../../../packages/shared/chat/pul
 export type SessionMode = "chat" | "tui";
 
 /** One request and the agent work that followed it. */
-export type TurnState = "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed" | "cancelled";
+export type { TurnState } from "../../../../packages/shared/cloud/conversation-types";
 
 export type MessageRole = "user" | "assistant";
 
@@ -41,33 +42,14 @@ export type SenderHost = { hostId: string; sessionId: string; projectId?: string
  * question waiting on a person, an auto-review is a decision already taken for them,
  * and those are opposites.
  */
-export type ActivityKind =
-	| "command"
-	| "file_change"
-	| "plan"
-	| "reasoning"
-	| "approval"
-	| "usage"
-	| "error"
-	| "system"
-	| "mcp_tool"
-	| "auto_review"
-	| "user_input"
-	| "ao_action";
+export type { ActivityKind } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * `cancelled` means the enclosing turn stopped before the provider completed the
  * item. `recovered` means replay proved the item is historical but carried no
  * portable outcome. Both are intentionally distinct from `failed`.
  */
-export type ActivityStatus =
-	| "running"
-	| "completed"
-	| "recovered"
-	| "failed"
-	| "cancelled"
-	| "pending"
-	| "resolved";
+export type { ActivityStatus } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * Delivery state for a message AO sent. `uncertain` is deliberately not merged
@@ -139,18 +121,13 @@ export interface ConversationUsageLimit {
  * another person (with their name when the control plane sent it), or nobody
  * known (a system cleanup).
  */
-export type SessionEndedBy =
-	| { kind: "orchestrator" }
-	| { kind: "automation" }
-	| { kind: "you" }
-	| { kind: "user"; name?: string }
-	| { kind: "unknown" };
+export type { SessionEndedBy } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * Who stopped a Cloud turn with Stop: the viewer, or another person (with their
  * name when the control plane sent it).
  */
-export type TurnStoppedBy = { kind: "you" } | { kind: "user"; name?: string };
+export type { TurnStoppedBy } from "../../../../packages/shared/cloud/conversation-types";
 
 export interface ConversationTurn {
 	id: string;
@@ -485,6 +462,9 @@ export interface CommandDetail {
 
 /** ACP form/URL elicitation projected into a durable AO activity. */
 export interface UserInputDetail {
+	inputAsync?: boolean;
+	/** The turn that asked an async question, which the question itself is not grouped with. */
+	askedInTurnId?: string;
 	inputMode?: "form" | "url";
 	message?: string;
 	schema?: {
@@ -781,6 +761,8 @@ export interface SystemEventDetail {
 	revision?: number;
 	/** steer: the user's own words, delivered into a turn already running. */
 	origin?: string;
+	/** steer: user-written content AO delivered as automation. */
+	authoredByUser?: boolean;
 	/** steer: source session metadata for an AO automation steer. */
 	senderSessionId?: string;
 	senderProjectId?: string;
@@ -791,8 +773,12 @@ export interface SystemEventDetail {
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
+	/** steer: who wrote it, when that is someone else in a shared AO Cloud session. */
+	authorName?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** steer: an answer to a question, edited in the queue before it went in. */
+	answerEdited?: boolean;
 	/** steer: asked of an AO Cloud agent, which has not taken it yet. */
 	pending?: boolean;
 	/** steer: the queued Cloud message a pending steer carries, which can still be deleted. */
@@ -882,6 +868,17 @@ export function isCompaction(item: ConversationItem): boolean {
  */
 export function isSteer(item: ConversationItem): boolean {
 	return item.kind === "activity" && item.detail?.event === "steer";
+}
+
+const INPUT_ANSWER_PREFIX = "input-answer:";
+
+/** The request id of the question a message or steer answers, when AO sent it as that answer. */
+export function answeredQuestionRequestId(item: ConversationItem): string | undefined {
+	const clientMessageId = item.kind === "message"
+		? item.role === "user" ? item.clientMessageId : undefined
+		: isSteer(item) ? item.detail?.clientMessageId : undefined;
+	if (!clientMessageId?.startsWith(INPUT_ANSWER_PREFIX)) return undefined;
+	return clientMessageId.slice(INPUT_ANSWER_PREFIX.length).replace(/^retry:\d+:/, "");
 }
 
 /** Whether a timeline item is the line where a project's orchestrator became a bot (Orchestrator V2). */
@@ -1079,20 +1076,7 @@ export type ControllerState = "connecting" | "ready" | "busy" | "recovering" | "
  * needs is the fraction, not the raw figure -- a token count with no window is a
  * number with no scale.
  */
-export interface ConversationUsage {
-	contextUsed: number;
-	/** 0 when the provider would not state a window for this model. */
-	contextWindow: number;
-	/** The conversation's cumulative spend, which is a different question from
-	 *  fullness: it grows without bound while context rises and falls. */
-	inputTokens: number;
-	outputTokens: number;
-	cachedTokens: number;
-	totalTokens: number;
-	/** Cumulative provider-reported money, when the account reports it. */
-	cost?: number | null;
-	currency?: string;
-}
+export type { ConversationUsage } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * The provider answering with a model other than the one that was asked for.
@@ -1282,7 +1266,7 @@ export function providerLive(snapshot: ConversationSnapshot): boolean {
 
 /** An ask_user question: the daemon, not the turn that asked it, waits for the answer. */
 export function outlivesTurn(item: ConversationActivity): boolean {
-	return Boolean(item.requestId?.startsWith("ao-ask-"));
+	return item.detail?.inputAsync === true || Boolean(item.requestId?.startsWith("ao-ask-"));
 }
 
 /**

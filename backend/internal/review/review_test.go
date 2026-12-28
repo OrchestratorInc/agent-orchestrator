@@ -878,12 +878,12 @@ func TestTriggerRejectsChatForTerminalOnlyReviewer(t *testing.T) {
 	}
 }
 
-func TestTriggerRefusesWalledWorker(t *testing.T) {
+func TestTriggerRefusesASessionFromTheRemovedCloudSandbox(t *testing.T) {
 	worker := liveWorker()
 	worker.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/p/mer-1"
 	launcher := &fakeLauncher{}
 	eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
-	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); !errors.Is(err, ports.ErrWalledUnsupported) || launcher.spawned {
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); !errors.Is(err, ErrInvalid) || !errors.Is(err, ports.ErrCloudSandboxRemoved) || launcher.spawned {
 		t.Fatalf("err = %v spawned = %v", err, launcher.spawned)
 	}
 }

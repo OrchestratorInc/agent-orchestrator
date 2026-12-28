@@ -105,7 +105,8 @@ type switchAndContinueService interface {
 
 // ConversationsController owns the Chat routes and the explicit Stop turn route.
 type ConversationsController struct {
-	Svc ConversationService
+	Sessions *SessionsController
+	Svc      ConversationService
 	// BotMentions shares a message with the orchestrators it mentions. Nil refuses mentions.
 	BotMentions BotMentioner
 	// UserMessages counts accepted human steers for product telemetry. Nil

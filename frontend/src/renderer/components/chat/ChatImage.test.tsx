@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
@@ -39,6 +39,22 @@ describe("ChatImage copy and save", () => {
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy image", "Save image"]);
 	});
 
+	it("copies the opened remote image through the proxy from the menu and keyboard", async () => {
+		const remote = "http://host.localhost:4000/shot.png";
+		const fetchImage = vi.spyOn(globalThis, "fetch").mockImplementation(async () => pngResponse());
+		const write = vi.spyOn(aoBridge.clipboard, "writeImage").mockResolvedValue(undefined);
+		render(<ChatImage src={remote} alt="Shot" />);
+		fireEvent.click(screen.getByRole("button", { name: "Open image: Shot" }));
+		const dialog = screen.getByRole("dialog");
+		fireEvent.contextMenu(within(dialog).getByRole("img", { name: "Shot" }));
+		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy image", "Save image"]);
+		await userEvent.click(screen.getByRole("menuitem", { name: "Copy image" }));
+		await waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith(png));
+		expect(String(fetchImage.mock.calls[0]?.[0])).toBe(remote);
+		fireEvent.keyDown(dialog, { key: "c", metaKey: true });
+		await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+	});
+
 	it("copies a loopback image fetched by the renderer, not the main process", async () => {
 		const user = userEvent.setup();
 		const fetchImage = vi.spyOn(globalThis, "fetch").mockResolvedValue(pngResponse());
@@ -52,7 +68,7 @@ describe("ChatImage copy and save", () => {
 		await waitFor(() => expect(writeImage).toHaveBeenCalledExactlyOnceWith(png));
 		expect(String(fetchImage.mock.calls[0]?.[0])).toBe(url);
 		expect(mainFetch).not.toHaveBeenCalled();
-		expect(toast).not.toHaveBeenCalled();
+		expect(toast).toHaveBeenCalledWith("Copied to clipboard");
 	});
 
 	it.each([

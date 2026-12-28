@@ -560,7 +560,7 @@ func globMatches(pattern, value string, foldCase bool) bool {
 func dropDataHome(argv []string) []string {
 	out := make([]string, 0, len(argv))
 	for _, arg := range argv {
-		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && !strings.HasPrefix(arg, "OPENCODE_CLI_CONFIG_CONTENT=") && arg != "OPENCODE_DB=opencode.db" {
+		if !strings.HasPrefix(arg, "OPENCODE_DB=") && !strings.HasPrefix(arg, "OPENCODE_CLI_CONFIG_CONTENT=") {
 			out = append(out, arg)
 		}
 	}

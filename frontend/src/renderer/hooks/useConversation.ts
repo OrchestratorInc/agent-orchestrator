@@ -3489,6 +3489,7 @@ export function useConversationCommands(
 		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
 		return reorderQueuedTurns.mutateAsync(turnIds);
 	});
+	const resetSwitchAndContinueError = useLatestCallback(() => switchAndContinue.reset());
 
 	return {
 		send: sendCommand,
@@ -3548,7 +3549,7 @@ export function useConversationCommands(
 			switchAndContinue.variables?.targetSessionId === sessionId && switchAndContinue.error
 				? apiErrorMessage(switchAndContinue.error)
 				: undefined,
-		resetSwitchAndContinueError: () => switchAndContinue.reset(),
+		resetSwitchAndContinueError,
 		switchAndContinue: (
 			request: Omit<components["schemas"]["ControllersSwitchAndContinueConversationRequest"], "idempotencyKey"> & {
 				idempotencyKey?: string;
@@ -3922,10 +3923,14 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		: undefined;
 	const setOption = useLatestCallback(async (optionId: string, value: ChatConfigOptionValue) =>
 		(await mutation.mutateAsync({ optionId, value })).options);
+	const clearError = useLatestCallback(() => {
+		if (mutation.isError) mutation.reset();
+	});
 	return {
 		options: query.data ?? NO_CONFIG_OPTIONS,
 		loaded: query.data !== undefined,
 		setOption,
+		clearError,
 		pending: mutation.isPending,
 		error: mutation.error || readError ? apiErrorMessage(mutation.error ?? readError) : undefined,
 	};
