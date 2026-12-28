@@ -63,6 +63,7 @@ import {
 	memo,
 	Suspense,
 	type ClipboardEvent,
+	type ComponentProps,
 	type DragEvent,
 	type FormEvent,
 	type KeyboardEvent,
@@ -531,6 +532,8 @@ export const ChatComposer = memo(function ChatComposer({
 	artifactProjectId,
 	approval,
 	elicitation,
+	requestAnnouncement,
+	requestAnnouncementId,
 	skills = [],
 	skillsLoading = false,
 	skillsFailed = false,
@@ -560,6 +563,9 @@ export const ChatComposer = memo(function ChatComposer({
 	onQueuedDraftChange,
 	onDraftEmptyChange,
 	onDraftInput,
+	onDraftPaste,
+	onDraftCleared,
+	reader,
 	queuedDraftScope,
 	onQueuedAttachmentsChange,
 	onQueuedRetainedAttachmentsChange,
@@ -652,6 +658,10 @@ export const ChatComposer = memo(function ChatComposer({
 	approval?: ReactNode;
 	/** A provider question, docked above the composer until it is answered. */
 	elicitation?: ReactNode;
+	/** What the pending approval or question asks, read out as it arrives; its card may not take focus. */
+	requestAnnouncement?: string;
+	/** Reads the same words out again for a new request. */
+	requestAnnouncementId?: string;
 	/** A send is in flight. */
 	busy?: boolean;
 	/** The agent is mid-turn, so this message is held until the turn ends. */
@@ -777,6 +787,12 @@ export const ChatComposer = memo(function ChatComposer({
 	onDraftEmptyChange?: (empty: boolean) => void;
 	/** Every edit of the draft text or move of its caret, with the text and caret after it. */
 	onDraftInput?: (text: string, caret?: number) => void;
+	/** Text pasted into the draft, before the draft reports it. */
+	onDraftPaste?: (text: string) => void;
+	/** The box emptied itself: its message was sent or put away. */
+	onDraftCleared?: () => void;
+	/** Shown in place of the form, which stays mounted with its draft. */
+	reader?: ReactNode;
 	queuedDraftScope?: ChatDraftScope;
 	onQueuedAttachmentsChange?: (attachments: ChatDraftAttachment[]) => void;
 	onQueuedRetainedAttachmentsChange?: (attachments: ChatDraftRetainedAttachment[]) => void;
@@ -1763,6 +1779,8 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [dismissTrigger, shownTriggerKey]);
 	const markSlashPick = useTelemetrySurface("slash_menu", Boolean(menuShown && trigger?.kind === "skill"), { choice: true });
 	const markMentionPick = useTelemetrySurface("mention_menu", Boolean(menuShown && trigger?.kind === "file"), { choice: true });
+	const [blockedSendShown, setBlockedSendShown] = useState(false);
+	useEffect(() => { if (!sendBlockedReason) setBlockedSendShown(false); }, [sendBlockedReason]);
 	useTelemetrySurface("composer");
 	useEffect(() => {
 		if (sendError) uiUsage.errorShown("composer_send_failed", "inline", "composer", sendError.code);
@@ -1805,13 +1823,12 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [sendInFlight]);
 	const sendConcealed = sendInFlight && !concealExpired;
 	const nextDraftHasChanged = Boolean(durableDelivery?.draft && composerRevision.current > durableDelivery.revision + 1);
-	const sentFilesLeft = sentFiles && (optimisticSend || nextDraftHasChanged);
-	const stripConcealed = (steerInFlight && sendConcealed) || (Boolean(steerOutcomes) && sentFilesLeft);
+	const sentFilesLeft = sentFiles && (optimisticSend || nextDraftHasChanged || (!draftScope && submitting && !editingQueuedTurnId));
+	const stripConcealed = (steerInFlight && sendConcealed) || sentFilesLeft;
 	const assetOrigin = remoteHost ? assetBaseUrl : assetBaseUrl ?? getApiBaseUrl();
 	const previewSessionId = assetSessionId ?? boundarySessionId ?? "";
-	const hideStripAttachments = stripConcealed || sentFilesLeft;
 	const stripAttachments = useMemo(
-		() => (hideStripAttachments ? [] : [...visibleRetainedAttachments, ...fileAttachments.attachments]).map((file) => {
+		() => (stripConcealed ? [] : [...visibleRetainedAttachments, ...fileAttachments.attachments]).map((file) => {
 			const path = "stagedPath" in file ? file.stagedPath : "path" in file ? file.path : undefined;
 			// A cloud file's reference is no daemon path: it previews from its bytes
 			// while they are in memory, else as a file.
@@ -1822,7 +1839,7 @@ export const ChatComposer = memo(function ChatComposer({
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
 			return { file, path, preview, mediaUrl };
 		}),
-		[assetOrigin, fileAttachments.attachments, hideStripAttachments, previewSessionId, visibleRetainedAttachments],
+		[assetOrigin, fileAttachments.attachments, stripConcealed, previewSessionId, visibleRetainedAttachments],
 	);
 	// An attached artifact opens where the chat opens its own: in this session's panel,
 	// or, from another session, by its link, as an artifact link in a message does.
@@ -2088,6 +2105,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const clearEditorView = useCallback(() => {
 		cancelPendingDraftPersist();
 		editorClears.current += 1;
+		onDraftCleared?.();
 		historyBrowse.current = null;
 		textRef.current = "";
 		hasTextRef.current = false;
@@ -2103,7 +2121,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// The cleared text never reaches onEditorChange's save (textRef is already
 		// empty), so the chips saved beside it go here, or a later draft revives them.
 		if (draftScopeKey) writeDraftMentions(draftScopeKey, []);
-	}, [cancelPendingDraftPersist, draftScopeKey]);
+	}, [cancelPendingDraftPersist, draftScopeKey, onDraftCleared]);
 
 	const applyAcceptedDraftResult = useCallback(
 		(result: DraftClearResult) => {
@@ -3060,7 +3078,10 @@ export const ChatComposer = memo(function ChatComposer({
 	function submit(event?: FormEvent, forceSteer?: boolean, input?: SendInput): Promise<void> {
 		event?.preventDefault();
 		flushPendingDraftPersist();
-		if (sendBlockedReason) return Promise.resolve();
+		if (sendBlockedReason) {
+			setBlockedSendShown(Boolean(textRef.current.trim()) || hasDraft || contextOnly);
+			return Promise.resolve();
+		}
 		// Only a person's Enter or click on a new message is counted: never a held
 		// draft sent later, a repeat Enter on the message already sending, /model, /compact
 		// or saving an edit to a queued message, which sends nothing new.
@@ -4031,14 +4052,16 @@ export const ChatComposer = memo(function ChatComposer({
 	function onPaste(event: ClipboardEvent<HTMLDivElement>) {
 		const asText = plainPasteShortcut.current;
 		plainPasteShortcut.current = false;
-		if (!acceptsFiles()) return;
 		const clipboard = event.clipboardData;
+		const notePaste = () => { if (typeof clipboard?.getData === "function") onDraftPaste?.(clipboard.getData("text/plain")); };
+		if (!acceptsFiles()) return notePaste();
 		const files = clipboardFiles(clipboard);
 		const text = typeof clipboard?.getData === "function" ? clipboard.getData("text/plain") : "";
 		const taken = [...visibleRetainedAttachments, ...fileAttachments.attachments, ...pendingAttachments, ...files].map((file) => file.name);
 		const textAsFile = !asText && !holdAttachments && !historyBrowse.current && !heldSubmitRef.current && !heldDuringSubmit.current && text.length >= PASTED_TEXT_ATTACHMENT_CHARS && taken.length < MAX_ATTACHMENTS;
 		if (textAsFile) files.push(new globalThis.File([text], pastedTextFileName(text, taken), { type: "text/plain" }));
-		else if (files.length === 0) return;
+		else notePaste();
+		if (files.length === 0) return;
 		// A copy carrying both an image and text still pastes its text, unless that
 		// text becomes a file.
 		if (text === "" || textAsFile) event.preventDefault();
@@ -4078,6 +4101,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// No stopPropagation: the shell's window listener must still see the drop
 		// to reset its drag tracking. preventDefault tells it the drop is taken.
 		if (acceptDroppedFiles(Array.from(event.dataTransfer?.files ?? []))) event.preventDefault();
+		else if (typeof event.dataTransfer?.getData === "function") onDraftPaste?.(event.dataTransfer.getData("text/plain"));
 	}
 
 	/**
@@ -4186,6 +4210,7 @@ export const ChatComposer = memo(function ChatComposer({
 		draftPersistenceError ??
 		(optimisticSend ? null : deliveryRecoveryNotice) ??
 		(attachmentsRefusal && fileAttachments.attachments.length > 0 && !durableDelivery ? attachmentsRefusal : null) ??
+		(blockedSendShown ? sendBlockedReason : null) ??
 		sendError?.message ??
 		(fileAttachments.attachments.some((file) => !file.data && !file.stagedPath && !file.file)
 			? "chat.draft.filesUnavailable" : null) ??
@@ -4206,7 +4231,16 @@ export const ChatComposer = memo(function ChatComposer({
 	) : discardedUnsent ? (
 		<UnsentMessageStrip discarded onUndo={undoDiscardUnsent} />
 	) : null;
-	const elicitationEnters = useDockEntrance(elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null);
+	const elicitationKey = elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null;
+	const elicitationEnters = useDockEntrance(elicitationKey);
+	const questionHadFocus = useRef(false);
+	const attachQuestion = useCallback((dock: HTMLDivElement) => () => {
+		questionHadFocus.current = dock.contains(document.activeElement);
+	}, []);
+	useEffect(() => {
+		if (questionHadFocus.current) editor.current?.focus();
+		questionHadFocus.current = false;
+	}, [elicitationKey]);
 	const unsentEnters = useDockEntrance(unsentStrip ? (stripDelivery?.draft ? "unsent" : "discarded") : null);
 	const suggestMenuOpen = !approval && Boolean(menuShown && trigger);
 	useLayoutEffect(() => {
@@ -4249,9 +4283,10 @@ export const ChatComposer = memo(function ChatComposer({
 			placement.style.removeProperty("--composer-float-height");
 		};
 	}, []);
-	const withQueueStack = (form: ReactElement) =>
+	const withQueueStack = (form: ReactElement<ComponentProps<"form">>) =>
 		(
 			<div className="relative mx-auto flex w-full max-w-3xl flex-col" data-chat-composer-stack="">
+				{requestAnnouncement ? <span key={requestAnnouncementId} role="alert" className="sr-only">{t("chat.request.waiting", { request: requestAnnouncement })}</span> : null}
 				<div ref={floatingStackRef} className="chat-composer-floating-stack">
 					{queuedDock ? (
 						<div
@@ -4265,6 +4300,8 @@ export const ChatComposer = memo(function ChatComposer({
 					) : null}
 					{elicitation ? (
 						<div
+							key={elicitationKey}
+							ref={attachQuestion}
 							className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
 							data-testid="elicitation-composer-dock"
 							data-composer-float-card=""
@@ -4292,7 +4329,8 @@ export const ChatComposer = memo(function ChatComposer({
 					) : null}
 					{notice}
 				</div>
-				{form}
+				{reader}
+				{reader ? cloneElement(form, { hidden: true }) : form}
 				{openedFile ? <ComposerFileReader source={openedFile} onClose={() => setOpenedFile(undefined)} /> : null}
 			</div>
 		);
@@ -4486,6 +4524,7 @@ export const ChatComposer = memo(function ChatComposer({
 											imageSrc={preview}
 											file={"file" in file ? file.file : undefined}
 											mediaUrl={mediaUrl}
+											cloudPath={isCloudAttachmentReference(path) ? path : undefined}
 											removeLabel={removeLabel}
 											removeDisabled={removeDisabled}
 											removeBusy={removeBusy}

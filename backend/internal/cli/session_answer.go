@@ -135,7 +135,7 @@ func (c *commandContext) pendingRequests(cmd *cobra.Command, id string) ([]pendi
 		return pending, nil //nolint:nilerr // Its own requests are the answer.
 	}
 	for _, subagent := range subagents.Sessions {
-		if subagentState(subagent) != "needs_input" {
+		if subagent.StartedByUser || subagentState(subagent) != "needs_input" {
 			continue
 		}
 		asked, err := c.pendingRequests(cmd, subagent.ID)
@@ -152,7 +152,7 @@ func (c *commandContext) answerPending(cmd *cobra.Command, request pendingReques
 	path := "sessions/" + url.PathEscape(id) + "/conversation/"
 	requestID := url.PathEscape(request.RequestID)
 	if request.Kind == "approval" {
-		if c.fromSession != "" {
+		if c.fromSession != "" && !c.daemonHosted() {
 			return exitError{code: exitNeedsInput, err: errors.New("only the user approves what an agent does: ask them to answer it in Orchestrator")}
 		}
 		at := slices.IndexFunc(request.Detail.Decisions, func(decision pendingDecision) bool {

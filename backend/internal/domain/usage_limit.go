@@ -9,9 +9,11 @@ import (
 // ConversationUsageLimit describes a settled provider quota refusal. A missing
 // deadline means the provider did not give AO a reset time it can safely use.
 type ConversationUsageLimit struct {
-	ResetsAt    *time.Time `json:"resetsAt,omitempty"`
-	AutoResume  bool       `json:"autoResume"`
-	ResumeError string     `json:"resumeError,omitempty"`
+	ArmVersion           int64      `json:"-"`
+	RequiresVerification bool       `json:"-"`
+	ResetsAt             *time.Time `json:"resetsAt,omitempty"`
+	AutoResume           bool       `json:"autoResume"`
+	ResumeError          string     `json:"resumeError,omitempty"`
 }
 
 // LatestTurnFacts is what a session's card reads from its Chat turns: whether

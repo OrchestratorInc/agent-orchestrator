@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs } from "../lib/pr-tabs";
+import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs, tabChatTab } from "../lib/pr-tabs";
 import { panelTabId } from "../lib/dock-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionView } from "./SessionView";
@@ -84,6 +84,7 @@ const settingsState = vi.hoisted(() => ({
 	chatHarnesses: undefined as string[] | undefined,
 	computerUse: undefined as boolean | undefined,
 }));
+const tabChatsState = vi.hoisted(() => ({ chats: [] as WorkspaceSession[], open: vi.fn(), close: vi.fn(async () => undefined) }));
 const reviewGetMock = vi.hoisted(() => vi.fn());
 const chatViewPostMock = vi.hoisted(() => vi.fn());
 const inspectorVisibilityRenders = vi.hoisted(() => [] as boolean[]);
@@ -277,6 +278,7 @@ vi.mock("../lib/api-client", () => ({
 		// The move banner reads the agent's ask to move; the queued answers are for the reviews.
 		GET: vi.fn((path: string, ...args: unknown[]) =>
 			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } })
+				: path.endsWith("/move") ? Promise.resolve({ error: { code: "NO_MOVE" } })
 				: path === "/api/v1/terminal-shells" ? Promise.resolve({ data: { shells: [] }, error: undefined })
 				: path === "/api/v1/agents/readiness" ? Promise.resolve({ data: { agents: [] }, error: undefined })
 				: reviewGetMock(path, ...args)),
@@ -383,6 +385,7 @@ vi.mock("../hooks/useSettings", () => ({
 		error: undefined,
 	}),
 }));
+vi.mock("../hooks/useTabChats", () => ({ useTabChats: () => tabChatsState }));
 vi.mock("./chat/SessionChatSurface", async () => {
 	const { memo } = await vi.importActual<typeof import("react")>("react");
 	return { SessionChatSurface: memo(({
@@ -698,12 +701,14 @@ vi.mock("./BrowserPanel", () => ({
 }));
 vi.mock("./SessionFileExplorer", () => ({
 	SessionFileExplorer: ({
+		hostId,
 		isMaximized,
 		onOpenFile,
 		onSplitChange,
 		onToggleMaximized,
 		split,
 	}: {
+		hostId?: string;
 		isMaximized?: boolean;
 		onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void;
 		onSplitChange?: (split: boolean) => void;
@@ -711,6 +716,7 @@ vi.mock("./SessionFileExplorer", () => ({
 		split?: boolean;
 	}) => {
 		const topbarHost = useFilesTopbarHost();
+		if (hostId?.startsWith("cloud:")) return <CloudFilesMock isMaximized={isMaximized} onOpenFile={onOpenFile} onToggleMaximized={onToggleMaximized} />;
 		return <div>
 			{topbarHost ? createPortal(<input aria-label="files filter" />, topbarHost) : null}
 			<button type="button" onClick={() => onToggleMaximized?.(!isMaximized)}>
@@ -738,7 +744,7 @@ vi.mock("./SessionFileExplorer", () => ({
 	},
 }));
 vi.mock("./SessionFileWorkspace", () => ({
-	SessionFileWorkspace: ({ active, annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, source, split }: {
+	SessionFileWorkspace: ({ active, annotation, annotationRange, commitSha, fileKey, hostId, onDirtyChange, onSaveReady, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, source, split }: {
 		annotation: {
 			begin: (target: { path: string; scope: string; side: string; surface: string }) => void;
 			draftFor: (target: { path: string }) => string;
@@ -746,6 +752,7 @@ vi.mock("./SessionFileWorkspace", () => ({
 			targets: Array<{ path: string }>;
 		};
 		active: boolean;
+		hostId?: string;
 		initialEditing?: boolean;
 		initialLine?: number;
 		initialMode?: string;
@@ -756,9 +763,11 @@ vi.mock("./SessionFileWorkspace", () => ({
 		scope?: string;
 		source?: { kind: string };
 		split: boolean;
-	}) => {
+	} & Omit<Parameters<typeof CloudFileMock>[0], "initialMode" | "path" | "scope" | "source">) => {
+		const mainViewVisible = useMainViewVisible();
+		if (hostId?.startsWith("cloud:")) return <CloudFileMock annotationRange={annotationRange} commitSha={commitSha} fileKey={fileKey} initialMode={initialMode} onDirtyChange={onDirtyChange} onSaveReady={onSaveReady} path={path} scope={scope} source={source} />;
 		return (
-			<div data-active={String(active)} data-main-view-visible={String(useMainViewVisible())} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-source={source?.kind ?? ""} data-split={String(split)} data-testid="session-file-workspace">
+			<div data-active={String(active)} data-main-view-visible={String(mainViewVisible)} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-source={source?.kind ?? ""} data-split={String(split)} data-testid="session-file-workspace">
 				{path}
 				{initialLine != null ? <button onClick={() => onInitialLineConsumed?.(path, initialRequestKey ?? 0)} type="button">consume initial line</button> : null}
 				<button onClick={() => annotation.begin({ path, scope: scope ?? "combined", side: "file", surface: "focused" })} type="button">header feedback</button>
@@ -769,8 +778,7 @@ vi.mock("./SessionFileWorkspace", () => ({
 }));
 const cloudFileSave = vi.hoisted(() => vi.fn(async (_path?: string): Promise<true | CloudErrorCopy> => true));
 const snapshotFileSave = vi.hoisted(() => vi.fn(async (): Promise<true | CloudErrorCopy> => ({ summary: "Read-only snapshot", retryable: false })));
-vi.mock("./CloudWorkspaceDiff", () => ({
-	CloudFileContentPane: ({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) => {
+function CloudFileMock({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) {
 		const tabKey = fileKey ?? path;
 		const [dirty, setDirty] = useState(false);
 		const save = source?.kind === "snapshot" ? snapshotFileSave : cloudFileSave;
@@ -787,16 +795,17 @@ vi.mock("./CloudWorkspaceDiff", () => ({
 		useEffect(() => { onDirtyChange?.(tabKey, dirty); }, [onDirtyChange, tabKey, dirty]);
 		useEffect(() => () => onDirtyChange?.(tabKey, false), [onDirtyChange, tabKey]);
 		return <><div data-commit={commitSha ?? ""} data-mode={initialMode} data-range={annotationRange ? `${annotationRange.line}-${annotationRange.endLine}:${annotationRange.lines.map((row) => row.newNo).join(",")}` : ""} data-scope={scope ?? ""} data-source={source ? `${source.kind}:${source.view?.prNumber ?? ""}:${source.commitShas?.join(",") ?? ""}` : ""} data-testid="cloud-file-workspace">{path}</div><button onClick={() => setDirty(true)} type="button">edit cloud file</button></>;
-	},
-	CloudWorkspaceDiff: ({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void; onToggleMaximized?: (next: boolean) => void }) => (
+}
+function CloudFilesMock({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void; onToggleMaximized?: (next: boolean) => void }) {
+	return (
 		<>
 			<button onClick={() => onOpenFile?.("src/cloud.ts")} type="button">open cloud file</button>
 			<button onClick={() => onOpenFile?.("src/other.ts")} type="button">open other cloud file</button>
 			<button onClick={() => onOpenFile?.("src/cloud.ts", { mode: "file", source: { kind: "snapshot", view: { branch: "feature", expectedTipSha: "a".repeat(40) }, label: "feature" } })} type="button">open cloud snapshot</button>
 			{onToggleMaximized ? <button onClick={() => onToggleMaximized(!isMaximized)} type="button">{isMaximized ? "cloud files center" : "cloud files rail"}</button> : null}
 		</>
-	),
-}));
+	);
+}
 // What the session view tells the cloud notification reader.
 vi.mock("./CloudSessionNotificationReader", () => ({
 	CloudSessionNotificationReader: ({ conversationShown = true }: { conversationShown?: boolean }) => (
@@ -1304,6 +1313,33 @@ describe("SessionView", () => {
 		} finally {
 			resetPRTabs();
 			worker.prs = [];
+		}
+	});
+
+	it("shows a chat opened in a tab over the session's own, says when one failed, and ends only that chat once an unsaved draft is confirmed", () => {
+		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
+		tabChatsState.chats = [
+			{ ...worker, id: "tab-1", kind: undefined, mode: "chat", title: "Codex", provider: "codex" },
+			{ ...worker, id: "tab-2", kind: undefined, mode: "chat", title: "Claude Code", provider: "claude-code", provisionState: "failed" },
+		];
+		try {
+			render(<SessionView sessionId="sess-1" />);
+			const pane = document.querySelector('[data-tab-chat="tab-1"]')!;
+			expect(pane).toHaveClass("invisible");
+			act(() => activatePRTab("sess-1", tabChatTab("tab-2")));
+			expect(document.querySelector('[data-tab-chat="tab-2"]')).toHaveTextContent("Session failed to start");
+			act(() => activatePRTab("sess-1", tabChatTab("tab-1")));
+			expect(pane).not.toHaveClass("invisible");
+			act(() => setChatDraftBoundary("tab-1", "composer", "persistence-failed"));
+			fireEvent.click(screen.getByRole("button", { name: "Close Codex", hidden: true }));
+			expect(tabChatsState.close).not.toHaveBeenCalled();
+			fireEvent.click(screen.getByRole("button", { name: "Leave chat" }));
+			expect(tabChatsState.close.mock.calls).toEqual([["tab-1"]]);
+			expect(pane).toHaveClass("invisible");
+		} finally {
+			tabChatsState.chats = [];
+			setChatDraftBoundary("tab-1", "composer", undefined);
+			resetPRTabs();
 		}
 	});
 

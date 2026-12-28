@@ -198,6 +198,7 @@ var safeErrorCodes = map[string]struct{}{
 	"AGENT_AUTH_DATA_HOME_UNAVAILABLE":          {},
 	"AGENT_AUTH_TERMINAL_UNAVAILABLE":           {},
 	"AGENT_AUTH_WORKSPACE_UNAVAILABLE":          {},
+	"AGENT_CONNECT_HOME_UNAVAILABLE":            {},
 	"AUTOMATION_CREATE_FAILED":                  {},
 	"AUTOMATION_DELETE_FAILED":                  {},
 	"AUTOMATION_LIST_FAILED":                    {},
@@ -281,6 +282,7 @@ var safeErrorCodes = map[string]struct{}{
 	"APPROVAL_AUDIT_UNREADABLE":           {},
 	"APPROVAL_DECISION_FAILED":            {},
 	"APPROVAL_POLICY_UNWRITABLE":          {},
+	"ATTACHMENT_FAILED":                   {},
 	"ATTACHMENT_LEASE_FAILED":             {},
 	"AWAKE":                               {},
 	"BOT_CREATE_INCOMPLETE":               {},
@@ -305,6 +307,7 @@ var safeErrorCodes = map[string]struct{}{
 	"MOBILE_REGEN":                        {},
 	"MOBILE_REMOTE_ACCESS":                {},
 	"MOBILE_REQUIRE_DEVICE_CREDENTIALS":   {},
+	"MOBILE_VIEW_ONLY":                    {},
 	"MOBILE_SECURE_PAIRING":               {},
 	"MOBILE_TAILSCALE":                    {},
 	"MOVE_GIT_FAILED":                     {},
@@ -321,6 +324,7 @@ var safeErrorCodes = map[string]struct{}{
 	"REMOTE_HOST_ACCOUNT_TOKEN":           {},
 	"SCM_UNSUPPORTED":                     {},
 	"SESSION_DELETE_UNSUPPORTED":          {},
+	"SESSION_FOLDERS_FAILED":              {},
 	"SESSION_FORK_FAILED":                 {},
 	"SESSION_IMPORT_RESUME_FAILED":        {},
 	"SSE_UNSUPPORTED":                     {},
@@ -329,6 +333,7 @@ var safeErrorCodes = map[string]struct{}{
 	"TELEMETRY_IDENTITY_NOT_PERSISTED":    {},
 	"TRANSFER_FAILED":                     {},
 	"TRANSFER_UNAVAILABLE":                {},
+	"VIEW_ONLY_UNAVAILABLE":               {},
 }
 
 // Config configures the daemon Sentry client.

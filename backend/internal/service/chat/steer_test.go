@@ -1657,3 +1657,175 @@ func TestSteerCarriesAReplyExcerptToTheRunningTurn(t *testing.T) {
 		t.Fatalf("provider saw %d steers, want 1", got)
 	}
 }
+
+// The agent asked during its turn and goes on working: the answer joins that turn
+// rather than waiting behind it.
+func TestAnAnswerToAQuestionAskedMidTurnSteersThatTurn(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	provider.emit(ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Let me know when you're in"},
+	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+	})
+	var outcome error
+	finished := false
+	provider.fakeConversation.mu.Lock()
+	provider.inputErr = &ports.ChatInputAnswerMessage{Text: "done", FinishSend: func(err error) { outcome, finished = err, true }}
+	provider.fakeConversation.mu.Unlock()
+	response := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "done"}}
+	if err := h.svc.ResolveInput(ctx, testSession, "q1", response); err != nil {
+		t.Fatalf("ResolveInput: %v", err)
+	}
+	if !finished || outcome != nil {
+		t.Fatalf("answer delivery reported %v (finished %v)", outcome, finished)
+	}
+	steers := provider.steers()
+	if len(steers) != 1 || steers[0].turnID != "provider-turn-1" || !strings.Contains(steers[0].msg.Text, "done") {
+		t.Fatalf("steers = %+v, want the answer in the running turn", steers)
+	}
+	answer, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), ports.ChatInputAnswerPrefix+"q1")
+	if err != nil || !found {
+		t.Fatalf("answer message found=%v err=%v", found, err)
+	}
+	source, err := h.st.TurnByID(ctx, answer.TurnID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.State != domain.TurnStateCompleted {
+		t.Fatalf("answer turn state = %q, want it taken into the running turn", source.State)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	markers := steerMarkers(snapshot)
+	if len(markers) != 1 || markers[0].detail.ClientMessageID != ports.ChatInputAnswerPrefix+"q1" {
+		t.Fatalf("steer markers = %+v", markers)
+	}
+	for _, activity := range snapshot.Activities {
+		if activity.RequestID == "q1" && activity.Status != domain.ActivityStatusResolved {
+			t.Fatalf("question still open after its answer was steered: %+v", activity)
+		}
+	}
+}
+
+type fileSteerFailureStore struct {
+	*store.Store
+	failRead bool
+}
+
+func (s *fileSteerFailureStore) SteerDelivery(ctx context.Context, id, key string) (domain.ConversationSteerDelivery, bool, error) {
+	if s.failRead {
+		return domain.ConversationSteerDelivery{}, false, errors.New("injected receipt read failure")
+	}
+	return s.Store.SteerDelivery(ctx, id, key)
+}
+
+func (*fileSteerFailureStore) CompleteSteerDelivery(context.Context, string, string, string, domain.ConversationActivity, time.Time) error {
+	return errors.New("injected receipt write failure")
+}
+
+func TestSteerOrSendRetainsFilesOnlyAfterDispatch(t *testing.T) {
+	for _, failRead := range []bool{true, false} {
+		h, provider := steerHarnessWithStore(t, func(st *store.Store) chatsvc.Store {
+			return &fileSteerFailureStore{Store: st, failRead: failRead}
+		})
+		ctx := t.Context()
+		const name = "attachment-orbit.txt"
+		if err := h.st.LeaseChatAttachment(ctx, testSession, name, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		_, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{
+			Text: "Read .ao/attachments/" + name, ClientMessageID: "file-steer", UploadedFiles: true, Origin: domain.MessageOriginHuman,
+		}, false)
+		if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+			t.Fatalf("steer: %v", err)
+		}
+		if err := h.st.ReleaseChatAttachmentLeases(ctx, testSession, []string{name}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		reclaim, err := h.st.ClaimChatAttachmentLease(ctx, testSession, name, time.Now())
+		if err != nil || reclaim != failRead || (len(provider.steers()) == 0) != failRead {
+			t.Fatalf("read failed %v, provider calls %d, reclaim %v, err %v", failRead, len(provider.steers()), reclaim, err)
+		}
+	}
+}
+
+func TestSteerOrSendRejectedUploadCanBeReclaimed(t *testing.T) {
+	h, provider := steerHarness(t)
+	provider.failWith(refusedError{msg: "steer refused"})
+	const name = "attachment-rejected.txt"
+	ctx := t.Context()
+	if err := h.st.LeaseChatAttachment(ctx, testSession, name, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	msg := ports.ChatUserMessage{
+		Text: "Read .ao/attachments/" + name, ClientMessageID: "rejected-upload",
+		UploadedFiles: true, Origin: domain.MessageOriginHuman,
+	}
+	for range 2 {
+		if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatsvc.ErrProviderRefused) {
+			t.Fatalf("steer: %v", err)
+		}
+	}
+	msg.Text += " different"
+	if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatsvc.ErrSteerIdempotencyConflict) {
+		t.Fatalf("changed request: %v", err)
+	}
+	if err := h.st.ReleaseChatAttachmentLeases(ctx, testSession, []string{name}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	reclaim, err := h.st.ClaimChatAttachmentLease(ctx, testSession, name, time.Now())
+	if err != nil || !reclaim || len(provider.steers()) != 1 {
+		t.Fatalf("provider calls %d, reclaim %v, err %v", len(provider.steers()), reclaim, err)
+	}
+}
+
+func TestPromoteQueuedTurnFallsBackToStagedFile(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := t.Context()
+	const text = "Read .ao/attachments/attachment-orbit.png"
+	selected, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: text, ClientMessageID: "queued-image", Origin: domain.MessageOriginHuman,
+		Content: []ports.ChatContent{{Type: "image", Data: "aGVsbG8=", MIMEType: "image/png", StagedImage: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())
+	if err != nil || before.DeliveryContentJSON == "" {
+		t.Fatalf("queued content: %+v, %v", before, err)
+	}
+	provider.failWith(ports.ErrChatTurnNotSteerable)
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, selected.ID); !errors.Is(err, chatsvc.ErrTurnNotSteerable) {
+		t.Fatalf("promotion: %v", err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 || calls[0].msg.Text != text || len(calls[0].msg.Content) != 0 {
+		t.Fatalf("file-only provider got %+v", calls)
+	}
+	after, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())
+	if err != nil || after.DeliveryContentJSON != before.DeliveryContentJSON {
+		t.Fatalf("promotion changed queued image: %+v, %v", after, err)
+	}
+	provider.failWith(nil)
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, selected.ID); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(steerMarkers(s)) == 1 })
+	var detail struct {
+		Content         []ports.ChatContent `json:"content"`
+		Captured        bool                `json:"providerInputCaptured"`
+		ProviderContent []ports.ChatContent `json:"providerInputContent"`
+		ProviderText    string              `json:"providerInputText"`
+	}
+	if err := json.Unmarshal(steerMarkers(snapshot)[0].activity.Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Content) != 1 || !detail.Content[0].StagedImage || !detail.Captured || len(detail.ProviderContent) != 0 || detail.ProviderText != text {
+		t.Fatalf("preview and recorded input: %+v", detail)
+	}
+}

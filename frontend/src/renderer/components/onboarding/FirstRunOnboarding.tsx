@@ -66,6 +66,7 @@ import {
 } from "../../lib/onboarding-telemetry";
 import type { OnboardingMissing, OnboardingRunKind } from "../../lib/onboarding-telemetry-schema";
 import { usesPreviewWorkspaceData } from "../../lib/preview-mode";
+import { skipIntroScreens } from "../../lib/skip-intro-screens";
 import { useShell } from "../../lib/shell-context";
 import { cn } from "../../lib/utils";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
@@ -191,7 +192,7 @@ export function FirstRunOnboarding({ shellReady = true }: {
 	// frame, before the daemon or the project list can answer.
 	const [launchOpened] = useState(() => useUiStore.getState().firstRunLaunch);
 	const endFirstRunLaunch = useUiStore((state) => state.endFirstRunLaunch);
-	const [status, setStatus] = useState<"loading" | "pending" | "seen">(launchOpened ? "pending" : "loading");
+	const [status, setStatus] = useState<"loading" | "pending" | "seen">(launchOpened ? "pending" : skipIntroScreens ? "seen" : "loading");
 	const [open, setOpen] = useState(launchOpened);
 	// Whether the person has moved through the flow (or resumed it past its
 	// start on a later launch), reported by the flow itself.
@@ -218,7 +219,7 @@ export function FirstRunOnboarding({ shellReady = true }: {
 		!sharedWorkspaces.isLoading;
 
 	useEffect(() => {
-		if (launchOpened) return;
+		if (launchOpened || skipIntroScreens) return;
 		let mounted = true;
 		void aoBridge.appState.getFirstRunProjectPrompt()
 			.then((next) => { if (mounted) setStatus(next); })

@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { create } from "zustand";
 import { useTranslation } from "react-i18next";
 import { formatArtifactBatchesWithMessage } from "../../../shared/artifact-comment-batch";
 import { CLOUD_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
@@ -207,6 +208,8 @@ export function readCarriedByMessage(): Record<string, CarriedByMessage> {
 	}
 }
 
+export const useCarriedMessageVersion = create(() => 0);
+
 function writeCarriedByMessage(next: Record<string, CarriedByMessage>): void {
 	try {
 		if (Object.keys(next).length === 0) window.localStorage.removeItem(CARRIED_STORAGE_KEY);
@@ -215,6 +218,7 @@ function writeCarriedByMessage(next: Record<string, CarriedByMessage>): void {
 	} catch {
 		carriedFallback = next;
 	}
+	useCarriedMessageVersion.setState((version) => version + 1);
 }
 
 export function setCarriedByMessage(messageId: string, entry: CarriedByMessage): void {

@@ -203,7 +203,7 @@ describe("ProjectBotView", () => {
 		failedBefore.rerender(<ProjectBotView projectId="ao" hostId="h1" panelOpen={false} onPanelOpenChange={() => undefined} />);
 		expect(screen.getByRole("alert")).toHaveTextContent("socket hang up");
 		failedBefore.unmount();
-		state.hosts = [{ hostId: "h1", label: "Studio", status: "offline", unreachable: true }];
+		state.hosts = [{ hostId: "h1", label: "Studio", status: "offline", unreachable: true, wasConnected: true }];
 		state.ensure = { data: undefined, error: null, errorUpdateCount: 0 };
 		state.workspace = undefined;
 		const second = show("h1");

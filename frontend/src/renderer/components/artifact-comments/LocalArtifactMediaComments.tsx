@@ -206,6 +206,7 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 				picked={picked}
 				positionKey={positionKey}
 				selected={picked ? artifactCommentAnchorKey(picked) : shownAnchor ? artifactCommentAnchorKey(shownAnchor) : null}
+				selectedId={shown?.id ?? null}
 				src={src}
 				pinText={(anchorKey) => {
 					// The thread's number among the open threads, as the file's thread list shows it, with a + when more share the point.

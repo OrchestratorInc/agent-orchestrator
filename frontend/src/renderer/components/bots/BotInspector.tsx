@@ -1,7 +1,9 @@
 import { type ComponentProps, type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { agentAccountProviderFor } from "../../hooks/useAgentAccounts";
 import { useBrowserView } from "../../hooks/useBrowserView";
+import { CLOUD_ACCOUNT_SWITCH_HARNESSES } from "../../hooks/useCloudAgentAccounts";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -51,7 +53,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	hostId?: string;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
-	/** The setup questions are open: no panel toggle and no overview card. */
+	/** The setup questions are open or the bot is starting: no overview card. */
 	setupActive: boolean;
 	settledClosed: boolean;
 	splitRef: RefObject<HTMLDivElement | null>;
@@ -164,6 +166,11 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		useUiStore.getState().setFilesChangedOnly(uiKey, true);
 		openView("files");
 	}, [openView, uiKey]);
+	const toggleFiles = useCallback(() => {
+		const current = useUiStore.getState().inspectorSessions[uiKey];
+		if (panelOpen && current?.view === "files" && (current.filesChangedOnly ?? true)) panelOpenChange.current(false);
+		else openFiles();
+	}, [openFiles, panelOpen, uiKey]);
 	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
 	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
@@ -185,7 +192,9 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	}, [openFullscreenArtifact, openView, uiKey]);
 
 	// A card with only the bot's name says nothing: it shows once there is something to list.
-	const cardHasRows = botSessions.length > 0 || Boolean(subagents?.length) || Boolean(botRoutines?.length)
+	const accountRow = Boolean(home && !home.isTerminated
+		&& (home.cloud ? CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(home.provider) : agentAccountProviderFor(home.provider)));
+	const cardHasRows = botSessions.length > 0 || Boolean(subagents?.length) || Boolean(botRoutines?.length) || accountRow
 		|| Boolean(home && (sessionDeliverables(home).length > 0 || home.artifactFiles?.length));
 	const quickDetailsWanted = enabled && quickDetailsOpen && !setupActive && cardHasRows;
 	const quickDetailsShown = quickDetailsWanted && !panelOpen;
@@ -199,6 +208,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		enabled: true as const,
 		openSessionInPanel,
 		revealFollowUps,
+		toggleFiles,
 		fullscreenArtifact,
 		// Beside the panel toggle while the rail is closed, as on a session's page.
 		trigger: panelOpen || setupActive || !cardHasRows ? null : (
