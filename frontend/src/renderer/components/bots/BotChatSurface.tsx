@@ -69,7 +69,7 @@ export function BotSettingUp({ bot }: { bot: Pick<BotView, "name" | "color"> }) 
  * One just made in the New orchestrator pop-up keeps its mascot over all of
  * that until its chat has something to read, or its start fails.
  */
-export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed, panelOpen, onPanelOpenChange }: {
+export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed, noHomeSettingUp, panelOpen, onPanelOpenChange }: {
 	bot: BotView;
 	hostId?: string;
 	/** Beside the name in the header, such as a remote host's label. */
@@ -78,6 +78,8 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	noHome?: ReactNode;
 	/** `noHome` says why the start failed, so no loader covers it. */
 	noHomeFailed?: boolean;
+	/** `noHome` is the "Setting up…" loader. */
+	noHomeSettingUp?: boolean;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
 }) {
@@ -160,7 +162,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 		return () => window.clearTimeout(timer);
 	}, [awaitingHistory, homeSessionId]);
 	const covered = settingUp && historyWaitedOut !== homeSessionId;
-	const starting = covered || (!homeSessionId && noHome !== undefined && !noHomeFailed);
+	const starting = covered || (!homeSessionId && noHomeSettingUp === true);
 	// A panel that is already open keeps its toggle, so it can still be closed.
 	const panelToggleHidden = setupActive || (starting && !panelOpen);
 	// Reading its chat counts as using it, so it is not idle-paused under the reader.
