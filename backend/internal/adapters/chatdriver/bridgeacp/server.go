@@ -109,7 +109,7 @@ type sessionState struct {
 	NativeModel string `json:"nativeModel,omitempty"`
 	// NativeEffort is the reasoning effort the provider session was started with.
 	NativeEffort string `json:"nativeEffort,omitempty"`
-	// NativeDevice is the device id the provider session last completed a turn on.
+	// NativeDevice is this computer's device id when the provider session was last seen on a working device.
 	NativeDevice string          `json:"nativeDevice,omitempty"`
 	Transcript   []transcriptRow `json:"transcript,omitempty"`
 }
@@ -495,7 +495,7 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	}()
 
 	if a.cfg.Recipe.Device != nil {
-		turn.Device = a.cfg.Recipe.Device(turnCtx, a.cfg.Provider)
+		turn.Device = a.cfg.Recipe.Device(turnCtx, a.cfg.Provider, turn)
 	}
 	sink := &notifySink{ctx: turnCtx, conn: a.conn, sessionID: params.SessionId}
 	var runErr error
@@ -523,7 +523,7 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	if s.state.NativeID != turn.NativeID {
 		s.state.NativeModel, s.state.NativeEffort = turn.Model, turn.Effort
 	}
-	if succeeded && turn.Device != "" {
+	if turn.Device != "" && (sink.deviceReached || (succeeded && turn.NativeID == "")) {
 		s.state.NativeDevice = turn.Device
 	}
 	saveErr := a.save(s)
@@ -784,6 +784,8 @@ type notifySink struct {
 	nativeID  string
 	mintedID  string
 	failure   string
+
+	deviceReached bool
 }
 
 func (n *notifySink) send(update acpsdk.SessionUpdate) {
@@ -830,6 +832,8 @@ func (n *notifySink) NativeSession(id string) {
 		n.nativeID = id
 	}
 }
+
+func (n *notifySink) DeviceReached() { n.deviceReached = true }
 
 func (n *notifySink) Failed(message string) {
 	if n.failure == "" {

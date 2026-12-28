@@ -27,7 +27,7 @@ type Turn struct {
 	NativeModel string
 	// Effort is the reasoning effort for this turn, and NativeEffort the one the provider session was started with.
 	Effort, NativeEffort string
-	// Device is this computer's current id with the provider, and NativeDevice the one NativeID last ran on. Empty is unknown.
+	// Device is this computer's current id with the provider, and NativeDevice the one it had when NativeID was last seen on a working device. Empty is unknown.
 	Device, NativeDevice string
 	// Model is AO's durable model choice; empty keeps the provider default.
 	Model string
@@ -80,8 +80,9 @@ type Recipe struct {
 	Stop func(ctx context.Context, provider, nativeID, cwd string) error
 	// Models lists the models and efforts a running Chat can switch to, for recipes whose Build can move a conversation to them.
 	Models func(ctx context.Context, provider string) ([]ports.AgentModelInfo, error)
-	// Device returns this computer's id with a provider that sends commands to a registered device; "" is unknown.
-	Device func(ctx context.Context, provider string) string
+	// Device returns this computer's id with a provider that sends commands to a registered device; "" is unknown,
+	// or leaves this turn's prompt alone.
+	Device func(ctx context.Context, provider string, turn Turn) string
 	// RestateError returns what to show for a provider error the user can fix; "" shows the error as it is.
 	RestateError func(providerError string) string
 }
@@ -450,19 +451,34 @@ var perplexityRecipe = Recipe{
 	},
 	Stop:         perplexity.StopSession,
 	Models:       perplexity.ListModels,
-	Device:       perplexity.ConnectedDeviceID,
+	Device:       perplexityDevice,
 	RestateError: restatePerplexityError,
 }
 
-// perplexityDeviceNote moves a continued session to this computer's current device id. A session keeps sending
-// commands to the id it started on, which signing out retires; --resume refuses --device, and --fork --device here
-// still used the old id when tested on 2026.12.26. Only the agent's own device switch moves it.
-func perplexityDeviceNote(t Turn) string {
-	if t.NativeID == "" || t.Device == "" || t.Device == t.NativeDevice {
+// perplexityDevice skips the turn when the note is due but this message may answer a question, which can be a secret.
+func perplexityDevice(ctx context.Context, provider string, turn Turn) string {
+	device := perplexity.ConnectedDeviceID(ctx, provider)
+	if perplexityNoteDue(turn, device) && !perplexity.NothingPending(ctx, provider, turn.NativeID) {
 		return ""
 	}
-	return "[Agent Orchestrator] This computer is connected to Perplexity as " + t.Device + ". Signing out may have retired the device id this session used before. " +
-		"If you are not already on that device, switch to it with the folder " + t.Cwd + " before running anything. The user does not need to sign in again.\n\n"
+	return device
+}
+
+func perplexityNoteDue(t Turn, device string) bool {
+	return t.NativeID != "" && device != "" && device != t.NativeDevice
+}
+
+// perplexityDeviceNote moves a continued session off a retired device id. A session keeps sending commands to the id
+// it started on, which signing out retires; --resume refuses --device, and --fork --device here still used the old
+// id when tested on 2026.12.26. Only the agent's own device switch moves it.
+func perplexityDeviceNote(t Turn) string {
+	if !perplexityNoteDue(t, t.Device) {
+		return ""
+	}
+	return "[Agent Orchestrator] This computer is connected to Perplexity as " + t.Device + ". " +
+		"If this session runs in Cloud, or on a device that is still connected, stay there and ignore this note. " +
+		"If its device is no longer connected, switch to " + t.Device + " with the folder " + t.Cwd + " before running anything. " +
+		"If that switch is not allowed, tell the user that `perplexity device edit --switch-mode automatic` allows it.\n\n"
 }
 
 // restatePerplexityError matches the text because this failure has no documented code of its own.

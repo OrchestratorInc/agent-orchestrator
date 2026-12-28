@@ -22,6 +22,8 @@ type Sink interface {
 	ToolFinished(id string, output string, failed bool)
 	// NativeSession reports the provider's own session or thread id, which the next turn continues.
 	NativeSession(id string)
+	// DeviceReached reports that the provider ran a command on, or switched to, a working device.
+	DeviceReached()
 	// Failed reports a provider-declared turn failure.
 	Failed(message string)
 }
@@ -502,6 +504,7 @@ type perplexityEvent struct {
 		Kind     string `json:"kind"`
 		Title    string `json:"title"`
 		Status   string `json:"status"`
+		ToolName string `json:"tool_name"`
 		Markdown string `json:"markdown"`
 		Text     string `json:"text"`
 	} `json:"item"`
@@ -549,6 +552,10 @@ func (p *perplexityParser) item(event perplexityEvent) {
 			p.sink.ToolStarted(item.ID, firstNonEmpty(item.Title, "Step"), nil)
 		case "item.completed":
 			p.sink.ToolFinished(item.ID, "", item.Status == "failed")
+			// A command sent to a retired device id ends as failed.
+			if item.Status == "completed" && (item.ToolName == "device_switch" || item.ToolName == "bash") {
+				p.sink.DeviceReached()
+			}
 		}
 	case "answer_markdown":
 		// Text sent to Chat cannot be taken back, and only item.completed holds the final form.
