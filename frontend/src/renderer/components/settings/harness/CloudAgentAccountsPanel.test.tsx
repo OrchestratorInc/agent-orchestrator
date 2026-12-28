@@ -9,6 +9,7 @@ import { CloudAgentAccountsPanel } from "./CloudAgentAccountsPanel";
 
 const cloud = vi.hoisted(() => ({
 	listAgentAccounts: vi.fn(),
+	replaceAgentAccountCredential: vi.fn(),
 	getAgentAccountTokenUsage: vi.fn(),
 	makeAgentAccountDefault: vi.fn(),
 	removeAgentAccount: vi.fn(),
@@ -31,11 +32,13 @@ const account = (overrides: Partial<CloudCpAgentAccount>): CloudCpAgentAccount =
 });
 
 function renderPanel(addFirst = false, agent: "codex" | "claude-code" | "agy" = "codex") {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<QueryClientProvider client={client}>
 			<TooltipProvider><CloudAgentAccountsPanel agent={agent} addFirst={addFirst} /></TooltipProvider>
 		</QueryClientProvider>,
 	);
+	return client;
 }
 
 const row = (id: string) => document.querySelector(`[data-agent-account="${id}"]`) as HTMLElement;
@@ -184,14 +187,39 @@ describe("CloudAgentAccountsPanel", () => {
 		});
 	});
 
-	it("mounts the reauthentication panel beside its login without reusing the row key", async () => {
+	it("keeps a pending Claude sign-in and its input on the right row when accounts reorder", async () => {
 		const user = userEvent.setup();
+		const login = { agent: "claude-code", credentialType: "oauth_token" } as const;
+		const first = account({ ...login, id: "a", name: "First" });
+		const second = account({ ...login, id: "b", name: "Second" });
+		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [first, second] });
+		const save = Promise.withResolvers<never>();
+		cloud.replaceAgentAccountCredential.mockReturnValueOnce(save.promise);
 		const errors = vi.spyOn(console, "error");
 		try {
-			renderPanel();
-			await screen.findByText("work@example.com");
-			await user.click(within(row("a-2")).getByRole("button", { name: "Sign in again" }));
-			expect(await screen.findByTestId("cloud-harness-login")).toBe(row("a-2").nextElementSibling);
+			const client = renderPanel(false, "claude-code");
+			await screen.findByText("First");
+			const order = () => Array.from(document.querySelectorAll<HTMLElement>("[data-agent-account]"), (node) => node.dataset.agentAccount);
+			expect(order()).toEqual(["a", "b"]);
+			await user.click(within(row("a")).getByRole("button", { name: "Sign in again" }));
+			const panel = await screen.findByTestId("cloud-harness-login");
+			await user.click(within(panel).getByRole("button", { name: "Setup token" }));
+			const input = within(panel).getByLabelText("Setup token");
+			await user.type(input, "synthetic-token{Enter}");
+			expect(cloud.replaceAgentAccountCredential).toHaveBeenCalledWith("a", { credentialType: "oauth_token", secret: "synthetic-token" });
+			expect(input).toBeDisabled();
+
+			cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [second, first] });
+			await client.refetchQueries();
+			await waitFor(() => expect(order()).toEqual(["b", "a"]));
+			expect(screen.getByTestId("cloud-harness-login")).toBe(panel);
+			expect(row("a").nextElementSibling).toBe(panel);
+			expect(input).toHaveValue("synthetic-token");
+			expect(input).toBeDisabled();
+			save.reject(new Error("Please retry"));
+			expect(await within(panel).findByRole("alert")).toHaveTextContent("Please retry");
+			expect(input).toBeEnabled();
+			expect(cloud.replaceAgentAccountCredential).toHaveBeenCalledTimes(1);
 			expect(errors.mock.calls.flat().join(" ")).not.toMatch(/same key/i);
 		} finally {
 			errors.mockRestore();
