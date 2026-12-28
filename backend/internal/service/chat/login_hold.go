@@ -52,8 +52,13 @@ func (s *Service) ReleaseLoginHold(ctx context.Context, id domain.SessionID, con
 			return err
 		}
 		account, err := s.store.ConversationAccount(ctx, conversation.ID)
-		if err != nil || account == nil || account.ReauthRequiredAt == nil || !account.ReauthRequiredAt.Before(confirmedAt) {
+		if err != nil || account == nil {
 			return err
+		}
+		// The demand is cleared before this release runs, so a missing demand is
+		// expected; only a newer demand, recorded at or after confirmedAt, still holds.
+		if account.ReauthRequiredAt != nil && !account.ReauthRequiredAt.Before(confirmedAt) {
+			return nil
 		}
 		if err := s.activity.ApplyActivitySignal(ctx, id, ports.ActivitySignal{
 			Valid:                 true,

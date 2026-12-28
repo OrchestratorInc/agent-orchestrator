@@ -3674,6 +3674,19 @@ func TestConfirmedLoginReleasesTheSignInHold(t *testing.T) {
 		}
 	})
 
+	t.Run("releases after the demand is cleared first", func(t *testing.T) {
+		h := newHarness(t)
+		snapshot := refuse(t, h)
+		confirmedAt := snapshot.Conversation.Account.ReauthRequiredAt.Add(time.Second)
+		confirm(t, h, *snapshot.Conversation.Account.ReauthRequiredAt)
+		if err := h.svc.ReleaseLoginHold(ctx, testSession, confirmedAt); err != nil {
+			t.Fatalf("ReleaseLoginHold: %v", err)
+		}
+		if !hasActivitySignal(h.activity.snapshot(), domain.ActivityIdle, chatsvc.SignedInEvent) {
+			t.Fatal("clearing the demand before release left the chat paused on the user")
+		}
+	})
+
 	t.Run("keeps a pending approval waiting", func(t *testing.T) {
 		h := newHarness(t)
 		snapshot := refuse(t, h)
