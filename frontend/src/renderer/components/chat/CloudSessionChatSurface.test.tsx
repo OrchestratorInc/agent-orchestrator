@@ -1,3 +1,4 @@
+import { cloudConversationReplayCases } from "../../../../../packages/shared/cloud/conversation.fixtures";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference, formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { typeInLexicalEditor } from "../../test/lexical";
@@ -2151,7 +2152,15 @@ describe("CloudSessionChatSurface", () => {
 
 		it("stops reading as Thinking once an older control plane's pause notice says the sandbox is frozen", () => {
 			// The RCA's reproduction: before the fix this was a running turn and a busy controller.
-			const snapshot = toSnapshot(paused(), [...runningTurn, pauseNotice]);
+			const snapshot = toSnapshot(paused({ observedState: "stopped" }), [...runningTurn,
+				{ ...pauseNotice, sequence: 4, type: "chat.turn_capabilities", payload: { turnId: "t-1", steering: true } },
+				{ ...pauseNotice, sequence: 5, type: "chat.user_message", payload: { turnId: "t-2", text: "Next" } },
+				{ ...pauseNotice, sequence: 6, type: "chat.turn_steer_requested", payload: { turnId: "t-1", queuedTurnId: "t-2", text: "Next" } },
+				{ ...pauseNotice, sequence: 7 },
+			], undefined, { now: Date.parse(pauseNotice.createdAt) });
+			expect(snapshot.items).toContainEqual(expect.objectContaining({ kind: "message", text: "Next" }));
+			expect(snapshot.items.some((item) => item.kind === "activity" && item.detail?.event === "steer" && item.detail.pending)).toBe(false);
+			expect(snapshot.capabilities).toEqual([]);
 			expect(snapshot.controller.state).toBe("ready");
 			expect(snapshot.turns[0]).toMatchObject({ id: "t-1", state: "interrupted", completedAt: "2026-09-22T01:00:00Z" });
 			expect(snapshot.turns[0]!.stoppedBy).toBeUndefined();
@@ -2885,9 +2894,10 @@ describe("CloudSessionChatSurface", () => {
 		const edited = toSnapshot(session, [brief, {
 			sessionId: session.id, sequence: 2, type: "chat.user_message_edited", createdAt: "2026-11-13T09:01:00Z",
 			payload: { turnId: "turn-b", messageSequence: 1, text: "my own words" },
-		} as CloudCpClientEvent]).items.find((entry) => entry.kind === "message");
+		} as CloudCpClientEvent], "user-1", { editable: true }).items.find((entry) => entry.kind === "message");
 		expect(edited).toMatchObject({ text: "my own words", origin: "human" });
 		expect(edited?.kind === "message" && isOpeningBrief(edited)).toBe(false);
+		expect(edited?.kind === "message" ? edited.editAvailable : undefined).toBeUndefined();
 	});
 
 	it("names the automation behind an AO Cloud run's opening prompt", () => {
@@ -7824,7 +7834,7 @@ describe("toSnapshot agent switches", () => {
 		] as CloudCpClientEvent[];
 		const marker = toSnapshot(session, events).items.find((item) => item.kind === "activity" && item.detail?.event === "provider_switch");
 		expect(marker).toMatchObject({
-			sequence: 4,
+			id: "cloud-agent-switched-t-1", sequence: 4,
 			detail: { event: "provider_switch", sourceHarness: "codex", targetHarness: "claude-code", sourceModel: "gpt-5", targetModel: "claude-opus-4-5", targetEffort: "high" },
 		});
 	});
@@ -8195,4 +8205,42 @@ describe("Cloud side chats", () => {
 		expect(cloudMocks.listSideChats).not.toHaveBeenCalled();
 		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "/btw hello" });
 	});
+});
+
+for (const harness of ["claude-code", "codex", "opencode"] as const) {
+	for (const replay of cloudConversationReplayCases) {
+		it(`shared Cloud replay: ${harness}: ${replay.name}`, () => {
+			const snapshot = toSnapshot({ ...session, id: "shared-chat", provider: harness }, replay.events);
+			expect(snapshot.items.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [item.text] : []))).toEqual(replay.texts);
+			if ("itemCount" in replay && replay.itemCount !== undefined) expect(snapshot.items).toHaveLength(replay.itemCount);
+			if (replay.activity) {
+				const activity = snapshot.items.find((item) => item.kind === "activity" && item.providerItemId);
+				expect(activity).toMatchObject({ status: replay.activity.status });
+				if ("text" in replay.activity) expect(activity?.kind === "activity" && activity.detail?.text).toBe(replay.activity.text);
+			}
+		});
+	}
+}
+
+it("preserves valid native file details for renamed and whole-file changes", () => {
+	const event = (sequence: number, type: string, payload: unknown): CloudCpClientEvent => ({ sessionId: session.id, sequence, type, payload, createdAt: "2026-12-28T00:00:00Z" });
+	const files = [
+		{
+			path: "renamed.ts",
+			oldPath: "old.ts",
+			status: "renamed",
+			additions: 1,
+			deletions: 1,
+			oldText: "before",
+			newText: "after",
+			patch: "after",
+			wholeFile: true,
+			patchTruncated: true,
+		},
+	];
+	const snapshot = toSnapshot(session, [
+		event(1, "chat.turn_started", { turnId: "t" }),
+		event(2, "chat.activity", { turnId: "t", activity: { id: "edit", kind: "file_change", status: "completed", detail: { files } } }),
+	]);
+	expect(snapshot.items).toContainEqual(expect.objectContaining({ activityKind: "file_change", detail: expect.objectContaining({ files }) }));
 });

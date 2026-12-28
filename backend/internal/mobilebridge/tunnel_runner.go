@@ -251,8 +251,10 @@ func (t *TunnelRunner) runOnce(ctx context.Context) error {
 		line := scanner.Text()
 		t.Runtime.Line(line)
 		t.logger().Debug("cloudflared", "line", line)
-		if health != nil && health.feed(line, time.Now()) {
-			markUnserved("cloudflare kept refusing the fixed tunnel's connector")
+		if health != nil {
+			if reason := health.feed(line, time.Now()); reason != "" {
+				markUnserved("cloudflare kept refusing the fixed tunnel's connector: " + reason)
+			}
 		}
 	}
 
@@ -354,41 +356,44 @@ var (
 	connDownRe  = regexp.MustCompile(`\b(?:Connection terminated|Serve tunnel error|Unregistered tunnel connection|Retrying connection)\b`)
 )
 
-// edgeRefusedToken reports whether a line is Cloudflare's edge refusing the
+// edgeRefusalReason classifies a line from Cloudflare's edge refusing the
 // run token, because the tunnel was deleted or its token replaced: a
 // server-side registration error whose reason denies the token or cannot find
 // the tunnel. The reason's wording has varied across cloudflared releases.
-func edgeRefusedToken(line string) bool {
+func edgeRefusalReason(line string) string {
 	_, rest, ok := strings.Cut(line, "Register tunnel error from server side")
 	if !ok {
-		return false
+		return ""
 	}
 	_, reason, ok := strings.Cut(rest, ` error="`)
 	if !ok {
-		return false
+		return ""
 	}
 	reason, _, _ = strings.Cut(strings.ToLower(reason), `"`)
-	for _, sign := range []string{"unauthorized", "not found", "failed to get tunnel", "invalid tunnel secret"} {
+	for _, sign := range []string{"invalid tunnel secret", "not found", "failed to get tunnel", "unauthorized"} {
 		if strings.Contains(reason, sign) {
-			return true
+			return sign
 		}
 	}
-	return false
+	return ""
 }
 
 // feed records one output line and reports whether the edge has refused the
 // connector connectorRefusals times in a row. A new tunnel's token can be
 // refused briefly while it propagates, so one refusal is not enough.
-func (h *connectorHealth) feed(line string, now time.Time) (refused bool) {
+func (h *connectorHealth) feed(line string, now time.Time) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if edgeRefusedToken(line) {
+	if reason := edgeRefusalReason(line); reason != "" {
 		h.refused++
-		return h.refused >= connectorRefusals
+		if h.refused >= connectorRefusals {
+			return reason
+		}
+		return ""
 	}
 	m := connIndexRe.FindStringSubmatch(line)
 	if m == nil {
-		return false
+		return ""
 	}
 	switch {
 	case registeredRe.MatchString(line):
@@ -406,7 +411,7 @@ func (h *connectorHealth) feed(line string, now time.Time) (refused bool) {
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 // servedOnce reports whether a connection ever registered.
