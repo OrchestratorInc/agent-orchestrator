@@ -90,7 +90,8 @@ type Phase =
 		republish?: { inspection: CloudShareInspection; links: CloudShareLinks };
 	}
 	| { kind: "unpublished" }
-	| { kind: "error"; message: string };
+	/** unread: the file or the link list could not be read on opening, so nothing was published or changed. */
+	| { kind: "error"; message: string; unread?: boolean };
 
 const COPIED_MS = 2_000;
 /** The largest page whose files are looked for, in MiB, as the popover says it. */
@@ -154,12 +155,18 @@ const shareAvailabilityChecks = new Map<string, Promise<boolean | null>>();
  * they are off, Publish is not offered. The answer is kept for this run.
  */
 export function useShareAvailable(): boolean {
+	return useShareAvailability() === true;
+}
+
+/** useShareAvailable's answer, null when the control plane could not be reached, or undefined until it is checked. */
+function useShareAvailability(): boolean | null | undefined {
 	const { baseUrl } = useShareAccess();
-	const [available, setAvailable] = useState(() => shareAvailability.get(baseUrl) ?? false);
+	const [available, setAvailable] = useState<boolean | null | undefined>(() => shareAvailability.get(baseUrl));
 	useEffect(() => {
 		if (!baseUrl) return setAvailable(false);
 		const known = shareAvailability.get(baseUrl);
 		if (known !== undefined) return setAvailable(known);
+		setAvailable(undefined);
 		let cancelled = false;
 		let check = shareAvailabilityChecks.get(baseUrl);
 		if (!check) {
@@ -170,12 +177,16 @@ export function useShareAvailable(): boolean {
 			// An unreachable control plane is asked again next time.
 			if (result === null) shareAvailabilityChecks.delete(baseUrl);
 			else shareAvailability.set(baseUrl, result);
-			if (!cancelled) setAvailable(result === true);
+			// A link list read meanwhile already answered.
+			if (!cancelled) setAvailable(shareAvailability.get(baseUrl) ?? result);
 		});
 		return () => {
 			cancelled = true;
 		};
 	}, [baseUrl]);
+	useEffect(() => subscribeShareLinks(() => {
+		if (shareAvailability.get(baseUrl)) setAvailable(true);
+	}), [baseUrl]);
 	return available;
 }
 
@@ -242,6 +253,8 @@ function readShareLinks(scope: ShareScope): Promise<CloudShareLinks> {
 				if (shareLinksReads.get(key) === read && (!cached || cached.revision <= revision)) {
 					shareLinksCache.set(cacheKey, { links, revision, at: Date.now() });
 				}
+				// A list that answered proves the links are served, whatever an earlier check met.
+				shareAvailability.set(scope.baseUrl, true);
 				for (const listener of shareLinksListeners) listener();
 				return links;
 			})
@@ -511,7 +524,7 @@ function linkOutdated(share: Pick<CloudShareLink, "name">, inspection: CloudShar
 interface PublishedShare {
 	share?: CloudShareLink;
 	outdated: boolean;
-	/** The check for this file has answered. */
+	/** The check for this file has answered; false while it runs, signed out, or when it failed. */
 	checked?: boolean;
 }
 
@@ -530,25 +543,28 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
 	const [state, setState] = useState<PublishedShare & { fileKey: string }>({ outdated: false, fileKey: "" });
 	const fileKey = file ? JSON.stringify([file, scope.account]) : "";
 	useEffect(() => {
-		if (!file) return setState({ outdated: false, fileKey });
+		if (!file) return setState({ outdated: false, checked: false, fileKey });
 		let cancelled = false;
-		void (async (): Promise<PublishedShare> => {
+		void (async (): Promise<PublishedShare & { unreadShareId?: string }> => {
 			const inspection = await aoBridge.cloudShare.inspect(file);
-			if (!inspection.shareId) return { outdated: false };
-			const links = freshShareLinks(scope) ?? await readShareLinks(scope);
+			if (!inspection.shareId) return { outdated: false, checked: true };
+			const links = freshShareLinks(scope) ?? await readShareLinks(scope).catch(() => undefined);
+			if (!links) return { outdated: false, checked: false, unreadShareId: inspection.shareId };
 			const share = links.shares.find((candidate) => candidate.id === inspection.shareId && !candidate.revokedAt);
-			if (!share) return { outdated: false };
-			return { share, outdated: linkOutdated(share, inspection) };
+			if (!share) return { outdated: false, checked: true };
+			return { share, outdated: linkOutdated(share, inspection), checked: true };
 		})()
-			.catch((): PublishedShare => ({ outdated: false }))
-			.then((result) => {
-				if (!cancelled) setState({ ...result, fileKey });
+			.catch((): PublishedShare & { unreadShareId?: string } => ({ outdated: false, checked: false }))
+			.then(({ unreadShareId, ...result }) => {
+				if (cancelled) return;
+				// The list could not be read: a link it had for this file before still stands.
+				setState((current) => unreadShareId && current.fileKey === fileKey && current.share?.id === unreadShareId ? current : { ...result, fileKey });
 			});
 		return () => {
 			cancelled = true;
 		};
 	}, [fileKey, revision]); // eslint-disable-line react-hooks/exhaustive-deps
-	return state.fileKey === fileKey ? { share: state.share, outdated: state.outdated, checked: true } : { outdated: false, checked: false };
+	return state.fileKey === fileKey ? state : { outdated: false, checked: false };
 }
 
 /**
@@ -570,7 +586,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	iconOnly?: boolean;
 	/** The file's last change, e.g. its updatedAt: a new value checks again whether it needs Republish. */
 	revision?: string;
-	/** Whether the artifact list has the file published: the label until the button's own check answers. */
+	/** Whether the artifact list has the file published: the label until the button's own check answers, and when it cannot. */
 	published?: boolean;
 }) {
 	const { t } = useTranslation();
@@ -578,7 +594,9 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	// Checked again when the panel changes the link and when it closes.
 	const [checks, setChecks] = useState(0);
 	const recheck = useCallback(() => setChecks((count) => count + 1), []);
-	const available = useShareAvailable();
+	const availability = useShareAvailability();
+	// Unreachable is not "not served": a file with a link still says so.
+	const available = availability === true || (availability === null && published);
 	const { baseUrl, signedIn, scope } = useShareAccess();
 	// A video browsers cannot play is never published. Any other video is
 	// offered: a control plane whose video CDN is off refuses it.
@@ -594,9 +612,10 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 		setOpen(next);
 	};
 	useCloseWhenFrameFocused(open, () => onOpenChange(false));
+	const hasLink = Boolean(share) || (!checked && published);
 	const label = publishing ? t("artifacts.share.publishing")
 		: outdated ? t("artifacts.share.republish")
-		: share || (!checked && published) ? t("artifacts.share.published")
+		: hasLink ? t("artifacts.share.published")
 		: t("artifacts.share.publish");
 	const icon = publishing ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin motion-reduce:animate-none" />
 		: <Share aria-hidden="true" className="size-icon-sm" />;
@@ -611,7 +630,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 				if (dialogOverSharePopover()) event.preventDefault();
 			}}
 		>
-			{open ? <SharePanel alreadyPublished={Boolean(share) || (!checked && published)} file={file} name={name} onClose={() => onOpenChange(false)} onChanged={recheck} republishOnOpen={republishOnOpen} revision={revision} /> : null}
+			{open ? <SharePanel alreadyPublished={hasLink} file={file} name={name} onClose={() => onOpenChange(false)} onChanged={recheck} republishOnOpen={republishOnOpen} revision={revision} /> : null}
 		</PopoverContent>
 	);
 	// Not offered where the control plane does not serve share links.
@@ -947,7 +966,7 @@ function SharePanel({
 					.catch(() => undefined);
 			})
 			.catch((error: unknown) => {
-				if (!cancelled) setPhase({ kind: "error", message: errorMessage(error) });
+				if (!cancelled) setPhase({ kind: "error", message: errorMessage(error), unread: true });
 			});
 		return () => {
 			cancelled = true;
@@ -1265,14 +1284,16 @@ function SharePanel({
 	// the one it has, and choosing another access stops it.
 	const workspaceChoice = (audience: ArtifactAudience) => teamWorkspace && audience === "workspace" ? { name: workspaceName } : undefined;
 
+	const linkKnown = alreadyPublished || unpublishOnOpen;
+
 	switch (phase.kind) {
 		case "loading":
 			return <>{titled(t("artifacts.share.title.publish"))}{status(t("artifacts.share.checking"))}</>;
 		case "signin":
 			return (
 				<>
-					{heading(t("artifacts.share.signInTitle"))}
-					{status(t("artifacts.share.signInDescription"))}
+					{linkKnown ? titled(t("artifacts.share.title.published")) : heading(t("artifacts.share.signInTitle"))}
+					{status(t(linkKnown ? "artifacts.share.people.loadFailed" : "artifacts.share.signInDescription"))}
 					{footer(null, <Button onClick={signIn} size="sm" type="button" variant="primary">{t("artifacts.share.signIn")}</Button>)}
 				</>
 			);
@@ -1560,8 +1581,8 @@ function SharePanel({
 		case "error":
 			return (
 				<>
-					{titled(t("artifacts.share.title.publish"))}
-					{status(t("artifacts.share.failed", { message: phase.message }), "alert")}
+					{titled(t(phase.unread && linkKnown ? "artifacts.share.title.published" : "artifacts.share.title.publish"))}
+					{status(phase.unread && linkKnown ? t("artifacts.share.people.loadFailed") : t("artifacts.share.failed", { message: phase.message }), "alert")}
 					{footer(null, <Button onClick={() => load({ publishNow: !unpublishOnOpen })} size="sm" type="button" variant="secondary">{t("artifacts.share.retry")}</Button>)}
 				</>
 			);

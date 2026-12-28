@@ -33,9 +33,14 @@ function deletedNotificationId(event: Event): string | undefined {
 	}
 }
 
+type RemoteRemovalListener = (hostId: string, removed: RemovedNotification) => void;
+// Clears made here over REST reach the same listeners as the stream's, which a polled host never sends.
+const removalListeners = new Set<RemoteRemovalListener>();
+
 /** One stream per connected host; the existing REST query polls until a frame arrives. */
-export function connectRemoteNotificationStreams(queryClient: QueryClient, onRemoved?: (hostId: string, removed: RemovedNotification) => void): () => void {
+export function connectRemoteNotificationStreams(queryClient: QueryClient, onRemoved?: RemoteRemovalListener): () => void {
 	const connections = new Map<string, { base: string; close: () => void }>();
+	if (onRemoved) removalListeners.add(onRemoved);
 	const invalidate = (hostId: string) => {
 		void queryClient.invalidateQueries({ queryKey: remoteNotificationsQueryKey(hostId, "unread") });
 		void queryClient.invalidateQueries({ queryKey: remoteNotificationsQueryKey(hostId, "all") });
@@ -70,6 +75,7 @@ export function connectRemoteNotificationStreams(queryClient: QueryClient, onRem
 	sync();
 	return () => {
 		unsubscribe();
+		if (onRemoved) removalListeners.delete(onRemoved);
 		for (const [hostId, connection] of connections) {
 			connection.close();
 			setStreaming(hostId, false);
@@ -96,6 +102,7 @@ export async function markRemoteNotificationsRead(hostId: string, ids: string[],
 export async function clearRemoteNotifications(hostId: string, queryClient: QueryClient): Promise<void> {
 	const { error } = await clientForHost(hostId).DELETE("/api/v1/notifications");
 	if (error) throw apiErrorException(error);
+	for (const listener of removalListeners) listener(hostId, { kind: "cleared" });
 	await queryClient.invalidateQueries({ queryKey: ["remote-notifications", hostId] });
 }
 
@@ -104,6 +111,7 @@ export async function clearRemoteNotification(hostId: string, id: string, queryC
 		params: { path: { id } },
 	});
 	if (error && response.status !== 404) throw apiErrorException(error);
+	for (const listener of removalListeners) listener(hostId, { kind: "deleted", id });
 	await queryClient.invalidateQueries({ queryKey: ["remote-notifications", hostId] });
 }
 

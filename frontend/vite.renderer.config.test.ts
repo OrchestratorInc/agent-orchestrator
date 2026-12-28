@@ -8,7 +8,7 @@ import { contentSecurityPolicy, inlineScriptHashes } from "./vite.renderer.confi
 describe("packaged renderer CSP", () => {
 	it.each(["build", "serve"] as const)("allows media from the app, loopback preview and control-plane origins in %s", (mode) => {
 		expect(contentSecurityPolicy(mode).split("; ").filter((directive) => directive.startsWith("media-src")))
-			.toEqual([`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}: https://staging-api.aoagents.dev https://api.aoagents.dev https://*.orchestratorusercontent-staging.com https://*.orchestratorusercontent.com`]);
+			.toEqual([`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}: https://staging-api.aoagents.dev https://api.aoagents.dev https://*.orchestratorusercontent-staging.com https://*.orchestratorusercontent.com https://github.com https://github-production-user-asset-6210df.s3.amazonaws.com`]);
 	});
 
 	// A just-sent attachment's tile draws from the composer's object URL. Without

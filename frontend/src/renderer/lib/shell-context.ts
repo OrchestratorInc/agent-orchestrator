@@ -3,10 +3,13 @@ import type { components } from "../../api/schema";
 import type { useDaemonStatus } from "../hooks/useDaemonStatus";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 
+export type LinkedTerminal = { projectId: string; sessionId: string; open: () => void };
+
 // Shared state the persistent _shell layout owns and route content reads. The
 // daemon status effect (IPC poll + event transport) must run exactly once, so
 // it lives in the shell and is handed down here rather than re-run per route.
 export type ShellContextValue = {
+	linkedTerminal?: { current: LinkedTerminal | null };
 	daemonStatus: ReturnType<typeof useDaemonStatus>;
 	workspaceStartupState: "loading" | "ready" | "error";
 	createProject: (input: {

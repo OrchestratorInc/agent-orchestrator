@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { FileAnnotationComposer, fileAnnotationKey, isPickedTarget, type FileAnnotationModel } from "./WorkspaceDiffView";
 import { PICKED_ELEMENT_PREFIX } from "../../shared/artifact-comments";
+import { findQuoteRange } from "./artifact-comments/LocalArtifactComments";
 import { placeBeside, useArtifactOverlay, windowArtifactOverlay } from "./artifact-comments/artifact-overlay";
 
 const HIGHLIGHT_NAME = "artifact-selection";
@@ -80,9 +81,39 @@ export function ArtifactSelectionAsk({
 	const annotationRef = useRef(annotation);
 	annotationRef.current = annotation;
 	const target = annotation.targets.findLast((open) => isPickedTarget(open) && open.path === path);
-	const range = target ? ranges.get(fileAnnotationKey(target)) : undefined;
+	const kept = target ? ranges.get(fileAnnotationKey(target)) : undefined;
+	// The page a returned box was on is drawn anew, which leaves its old range empty.
+	const range = target?.restored && kept && (kept.collapsed || !kept.startContainer.isConnected) ? undefined : kept;
 	const targetRef = useRef(target);
-	targetRef.current = target;
+	targetRef.current = range ? target : undefined;
+	// A box that came back with the file opens at its text once the page has drawn it.
+	const [, placed] = useReducer((count: number) => count + 1, 0);
+	const lostKey = target?.restored && target.quote && !range ? fileAnnotationKey(target) : null;
+	const lostQuote = lostKey === null ? undefined : target?.quote;
+	useEffect(() => {
+		const container = containerRef.current;
+		if (!container || lostKey === null || !lostQuote) return;
+		let frame = 0;
+		const find = () => {
+			frame = 0;
+			for (const body of container.querySelectorAll<HTMLElement>(".markdown-body, [data-selection-feedback]")) {
+				const found = findQuoteRange(body, lostQuote);
+				if (!found) continue;
+				ranges.set(lostKey, found);
+				placed();
+				return;
+			}
+		};
+		find();
+		const observer = new MutationObserver(() => {
+			if (frame === 0) frame = window.requestAnimationFrame(find);
+		});
+		observer.observe(container, { childList: true, subtree: true });
+		return () => {
+			observer.disconnect();
+			window.cancelAnimationFrame(frame);
+		};
+	}, [containerRef, lostKey, lostQuote, ranges]);
 
 	useEffect(() => {
 		const container = containerRef.current;
@@ -101,7 +132,7 @@ export function ArtifactSelectionAsk({
 				const key = fileAnnotationKey(nextTarget);
 				ranges.set(key, next.range);
 				// Selecting the same text again keeps its open composer.
-				if (!annotationRef.current.targets.some((open) => fileAnnotationKey(open) === key)) annotationRef.current.begin(nextTarget);
+				if (!annotationRef.current.targets.some((open) => fileAnnotationKey(open) === key && !open.restored)) annotationRef.current.begin(nextTarget);
 			}, 0);
 		};
 		// Clicking away closes an empty composer; a written comment stays.
@@ -157,7 +188,7 @@ export function ArtifactSelectionAsk({
 			const key = fileAnnotationKey(nextTarget);
 			ranges.set(key, blockRange);
 			window.getSelection()?.removeAllRanges();
-			if (!annotationRef.current.targets.some((open) => fileAnnotationKey(open) === key)) annotationRef.current.begin(nextTarget);
+			if (!annotationRef.current.targets.some((open) => fileAnnotationKey(open) === key && !open.restored)) annotationRef.current.begin(nextTarget);
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			// Esc closes an open comment first (its box handles that), then leaves comment mode.

@@ -8,14 +8,39 @@ import { fileAnnotationKey, type ActiveFileAnnotationTarget, type FileAnnotation
 
 type AnnotationEntry = { target: ActiveFileAnnotationTarget; draft: string };
 
+type KeptDraft = AnnotationEntry & { open: boolean };
+
+/** Artifact comments typed but not added, by file and place, kept while the app runs. */
+const keptDrafts = new Map<string, Map<string, KeptDraft>>();
+
+function keepDraft(draftsKey: string | undefined, entry: AnnotationEntry, open: boolean): void {
+	if (draftsKey === undefined) return;
+	const drafts = keptDrafts.get(draftsKey) ?? new Map<string, KeptDraft>();
+	const key = fileAnnotationKey(entry.target);
+	if (entry.draft.trim()) drafts.set(key, { ...entry, open });
+	else drafts.delete(key);
+	if (drafts.size > 0) keptDrafts.set(draftsKey, drafts);
+	else keptDrafts.delete(draftsKey);
+}
+
+/** The boxes to bring back with a file. An element with no text cannot be found again: its draft waits for the next pick of it. */
+function openDrafts(draftsKey: string | undefined): AnnotationEntry[] {
+	if (draftsKey === undefined) return [];
+	return [...(keptDrafts.get(draftsKey)?.values() ?? [])]
+		.filter(({ open, target }) => open && target.element == null)
+		.map(({ draft, target }) => ({ draft, target: { ...target, restored: true } }));
+}
+
 type UseFileAnnotationOptions = {
+	/** Keeps written drafts under this key when a box closes unadded or its file goes. */
+	draftsKey?: string;
 	hostId?: string;
 	source?: string;
 	sendMessage?: (message: string) => Promise<void>;
 };
 
 export function useFileAnnotation(sessionId: string, options: UseFileAnnotationOptions = {}): FileAnnotationModel {
-	const { hostId, source, sendMessage } = options;
+	const { draftsKey, hostId, source, sendMessage } = options;
 	const { t } = useTranslation();
 	// The ref is the source of truth so a draft handed over on blur is already
 	// there when the click that caused the blur opens or sends a comment.
@@ -52,7 +77,9 @@ export function useFileAnnotation(sessionId: string, options: UseFileAnnotationO
 
 	useEffect(() => {
 		reset();
-	}, [hostId, sessionId, source]);
+		const open = openDrafts(draftsKey);
+		if (open.length > 0) commitEntries(open);
+	}, [draftsKey, hostId, sessionId, source]);
 	useEffect(() => clearSentTimer, []);
 
 	// A finished send leaves its boxes up for a moment; anything the user does
@@ -74,17 +101,31 @@ export function useFileAnnotation(sessionId: string, options: UseFileAnnotationO
 		const current = entriesRef.current;
 		activeKeysRef.current = new Set();
 		commitStatus("idle");
-		if (current.some((entry) => fileAnnotationKey(entry.target) === key)) {
+		const open = current.find((entry) => fileAnnotationKey(entry.target) === key);
+		if (open?.target.restored) {
+			// Picked again, it is on the file as it is now.
+			const next = { ...open, target: { ...nextTarget, source } };
+			keepDraft(draftsKey, next, true);
+			commitEntries([...current.filter((entry) => entry !== open), next]);
+			return;
+		}
+		if (open) {
+			keepDraft(draftsKey, open, false);
 			commitEntries(current.filter((entry) => fileAnnotationKey(entry.target) !== key));
 			return;
 		}
 		// Boxes left empty close, so only comments with text stay open alongside the new one.
-		commitEntries([...current.filter((entry) => entry.draft.trim()), { target: { ...nextTarget, source }, draft: "" }]);
+		const draft = draftsKey === undefined ? "" : keptDrafts.get(draftsKey)?.get(key)?.draft ?? "";
+		const next = { target: { ...nextTarget, source }, draft };
+		keepDraft(draftsKey, next, true);
+		commitEntries([...current.filter((entry) => entry.draft.trim()), next]);
 	};
 	const setDraft = (target: ActiveFileAnnotationTarget, draft: string) => {
 		const key = fileAnnotationKey(target);
 		const current = entriesRef.current;
-		if (!current.some((entry) => fileAnnotationKey(entry.target) === key && entry.draft !== draft)) return;
+		const open = current.find((entry) => fileAnnotationKey(entry.target) === key);
+		if (!open || open.draft === draft) return;
+		keepDraft(draftsKey, { ...open, draft }, true);
 		commitEntries(current.map((entry) => (fileAnnotationKey(entry.target) === key ? { ...entry, draft } : entry)));
 	};
 	const cancel = (target?: ActiveFileAnnotationTarget) => {
@@ -95,8 +136,10 @@ export function useFileAnnotation(sessionId: string, options: UseFileAnnotationO
 		if (statusRef.current === "sending") return;
 		settleSent();
 		const key = fileAnnotationKey(target);
-		const next = entriesRef.current.filter((entry) => fileAnnotationKey(entry.target) !== key);
-		if (next.length === entriesRef.current.length) return;
+		const open = entriesRef.current.find((entry) => fileAnnotationKey(entry.target) === key);
+		if (!open) return;
+		keepDraft(draftsKey, open, false);
+		const next = entriesRef.current.filter((entry) => entry !== open);
 		commitEntries(next);
 		activeKeysRef.current = new Set();
 		commitStatus("idle");
