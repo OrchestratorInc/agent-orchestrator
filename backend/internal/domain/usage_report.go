@@ -13,15 +13,16 @@ type UsageReportEvent struct {
 	CacheWriteTokens   *int64
 	CacheWrite1hTokens *int64
 	Costs              UsageEventCosts
-	Harness            AgentHarness
-	SessionID          SessionID
-	ProjectID          ProjectID
-	SessionTitle       string
+	// CacheWriteCostNanos is the cache-write part of the input cost, when known.
+	CacheWriteCostNanos *int64
+	Harness             AgentHarness
+	SessionID           SessionID
+	ProjectID           ProjectID
+	SessionTitle        string
 	// Requests is how many model responses the event adds up, for an event
 	// that sums several (an hour of Cloud usage); 0 means one.
 	Requests int64
-	// RequestInputAbove is a size every one of those responses' input was
-	// over, for long-context rates; 0 means none.
+	// RequestInputAbove is a size every response's input was over; 0 means none.
 	RequestInputAbove int64
 }
 

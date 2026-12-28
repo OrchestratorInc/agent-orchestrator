@@ -62,7 +62,7 @@ func (r *ReportReader) Report(ctx context.Context, days, offset int, timeZone st
 		}
 		events = kept
 	}
-	return r.build(report, periodOf, events), nil
+	return r.build(report, periodOf, events, r.prices()), nil
 }
 
 // window is the report's empty shell for the last days, offset whole windows
@@ -111,12 +111,15 @@ func (r *ReportReader) window(days, offset int, timeZone string) (domain.UsageRe
 	return report, periodOf, nil
 }
 
-// build fills the report's rows and sessions from the window's events.
-func (r *ReportReader) build(report domain.UsageReport, periodOf func(time.Time) string, events []domain.UsageReportEvent) domain.UsageReport {
-	var snapshot *pricing.Snapshot
-	if r.pricing != nil {
-		snapshot = r.pricing.Snapshot()
+func (r *ReportReader) prices() *pricing.Snapshot {
+	if r.pricing == nil {
+		return nil
 	}
+	return r.pricing.Snapshot()
+}
+
+// build fills the report's rows and sessions from the window's events.
+func (r *ReportReader) build(report domain.UsageReport, periodOf func(time.Time) string, events []domain.UsageReportEvent, snapshot *pricing.Snapshot) domain.UsageReport {
 	splits := costSplits(snapshot, events)
 
 	type rowKey struct {
@@ -166,6 +169,9 @@ func (r *ReportReader) build(report domain.UsageReport, periodOf func(time.Time)
 		if costs.InputCostNanos != nil && costs.CachedInputCostNanos != nil && costs.OutputCostNanos != nil {
 			input := *costs.InputCostNanos
 			writeCost := min(roundNanos(float64(input)*split.writeShare), input)
+			if event.CacheWriteCostNanos != nil {
+				writeCost = *event.CacheWriteCostNanos
+			}
 			row.InputCostNanos += input - writeCost
 			row.CacheWriteCostNanos += writeCost
 			row.CacheReadCostNanos += *costs.CachedInputCostNanos

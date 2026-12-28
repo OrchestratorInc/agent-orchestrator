@@ -26,10 +26,7 @@ func (r *ReportReader) CloudReport(days, offset int, timeZone string, hours []do
 	if err != nil {
 		return domain.UsageReport{}, err
 	}
-	var snapshot *pricing.Snapshot
-	if r.pricing != nil {
-		snapshot = r.pricing.Snapshot()
-	}
+	snapshot := r.prices()
 	events := make([]domain.UsageReportEvent, 0, len(hours))
 	for _, hour := range hours {
 		if hour.Hour.Before(report.Since) || !hour.Hour.Before(report.Until) {
@@ -41,7 +38,7 @@ func (r *ReportReader) CloudReport(days, offset int, timeZone string, hours []do
 		}
 		events = append(events, cloudEvent(snapshot, hour))
 	}
-	return r.build(report, periodOf, events), nil
+	return r.build(report, periodOf, events, snapshot), nil
 }
 
 func cloudEvent(snapshot *pricing.Snapshot, hour domain.CloudUsageHour) domain.UsageReportEvent {
@@ -75,12 +72,11 @@ func cloudEvent(snapshot *pricing.Snapshot, hour domain.CloudUsageHour) domain.U
 		OutputCostNanos: estimate.OutputNanos, EstimatedCostNanos: estimate.TotalNanos,
 		PricingVersion: estimate.PricingVersion,
 	}
+	event.CacheWriteCostNanos = estimate.CacheWriteNanos
 	return event
 }
 
-// longContextInput is the input to price a sum of requests at. Long-context
-// rates go by one request's input, which a sum is not: only the size every
-// request is known to have passed counts.
+// longContextInput stands in for one request's input, which a sum of requests cannot show.
 func longContextInput(above int64) *int64 {
 	if above <= 0 {
 		return nil

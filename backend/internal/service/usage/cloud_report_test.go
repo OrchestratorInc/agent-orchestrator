@@ -85,16 +85,20 @@ func TestCloudReportPricesOneHourCacheWritesAtTheirRate(t *testing.T) {
 		{"no more than every write", 100, 800, 0, 100},
 	} {
 		report, err := reader.CloudReport(1, 0, "UTC", []domain.CloudUsageHour{{
+			Hour: time.Date(2026, 12, 3, 13, 0, 0, 0, time.UTC), SessionID: "s-1", Harness: "claude-code",
+			Upstream: "anthropic", Model: "claude-opus-5-5", Requests: 1, InputTokens: 3000,
+		}, {
 			Hour: time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC), SessionID: "s-1", Harness: "claude-code",
-			Upstream: "anthropic", Model: "claude-opus-5-5", Requests: 1,
+			Upstream: "anthropic", Model: "claude-opus-5-5", Requests: 1, InputTokens: 500,
 			CacheCreationInputTokens: tc.write, CacheCreation1hInputTokens: tc.write1h, OutputTokens: 100,
 		}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		cost := tc.want5m*6250 + tc.want1h*10_000
-		if len(report.Rows) != 1 || report.Rows[0].CacheWriteTokens != tc.write || report.Rows[0].CacheWriteCostNanos != cost ||
-			report.Rows[0].CostNanos != cost+100*25_000 {
+		if len(report.Rows) != 2 || report.Rows[0].InputCostNanos != 3000*5000 || report.Rows[0].CacheWriteCostNanos != 0 ||
+			report.Rows[1].CacheWriteTokens != tc.write || report.Rows[1].CacheWriteCostNanos != cost ||
+			report.Rows[1].InputCostNanos != 500*5000 || report.Rows[1].CostNanos != cost+500*5000+100*25_000 {
 			t.Fatalf("%s: rows = %+v, want cache writes at %d nanos", tc.name, report.Rows, cost)
 		}
 	}
