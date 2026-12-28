@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -143,8 +144,6 @@ type SpawnConfig struct {
 	AwaitSubagent bool
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
-	// Walled runs the session inside the sandbox in its own worktree.
-	Walled bool
 	// CloudOrigin is the Cloud session that asked for this one.
 	CloudOrigin *domain.CloudOrigin
 	// BrowserTemporary opens the session's browser signed out, with its own data.
@@ -167,6 +166,12 @@ type SpawnConfig struct {
 	// is refused when the agent it launches cannot take them.
 	FastMode          bool
 	AutoCompactWindow string
+}
+
+// OpensTabChat reports a subagent start with no task or sender: a chat the user opens in a tab to type in.
+func (c SpawnConfig) OpensTabChat() bool {
+	return c.Kind == domain.KindSubagent && strings.TrimSpace(c.Prompt) == "" && len(c.Attachments) == 0 &&
+		c.SenderSessionID == "" && !c.IsolateSubagent && !c.AwaitSubagent
 }
 
 // SpawnFork describes a fork of an existing session. The source's worktree and

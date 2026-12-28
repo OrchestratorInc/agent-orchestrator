@@ -165,7 +165,7 @@ function FolderNameField({ initialName, onCancel, onSave, readOnly = false }: {
 }
 
 /** The row that names a new folder, which is made once it has a name. */
-export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { scope: FolderScope; folders: readonly ListedFolder[]; projectRef: RefObject<HTMLElement | null>; flat?: boolean }) {
+export function FolderDraftRow({ scope, folders, projectRef, detailed, flat = false }: { scope: FolderScope; folders: readonly ListedFolder[]; projectRef: RefObject<HTMLElement | null>; detailed: boolean; flat?: boolean }) {
 	const { t } = useTranslation();
 	const home = useContext(FolderHomeContext);
 	const queryClient = useQueryClient();
@@ -181,7 +181,7 @@ export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { s
 		if (useSidebarViewStore.getState().folderDraft === draft) setFolderDraft(null);
 	};
 	return (
-		<li className={cn(!flat && "sidebar-tree-item")} data-sidebar-folder="draft" data-slot="sidebar-menu-sub-item">
+		<li className={cn(!flat && "sidebar-tree-item", detailed && "my-0.5")} data-sidebar-folder="draft" data-slot="sidebar-menu-sub-item">
 			<FolderNameField
 				initialName={name}
 				readOnly={savingDraft === draft}

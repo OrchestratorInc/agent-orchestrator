@@ -263,7 +263,7 @@ function SubagentListRow({
 			<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} centered />
 			<span className="min-w-0 truncate text-foreground">{agent.title}</span>
 			<SubagentTypeLabel agent={agent} />
-			<span className="flex flex-1 items-center justify-end gap-2">
+			<span className="ml-auto flex shrink-0 items-center gap-2">
 				<StateGlyph state={agent.state} />
 				{elapsed ? <span className="shrink-0 text-caption tabular-nums text-passive">{elapsed}</span> : null}
 				<ChevronRight

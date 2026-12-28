@@ -13,6 +13,7 @@ import { isCloudAgent } from "../../../../packages/shared/cloud/agents";
 import { refreshAccountQueries } from "../lib/account-queries";
 import type { CloudCpInterfaceTransition } from "../lib/cloud-cp";
 import { LOCAL_HOST } from "../lib/hosts";
+import { midTurn } from "../lib/move-runner";
 import type { WorkspaceSession } from "../types/workspace";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -155,7 +156,7 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 	const reconciling = Boolean(settled && read?.settled !== settled) || unavailable;
 	const completedMoveUnread = settledPhase === "completed" && reconciling;
 	const currentId = unavailable ? undefined : moving || completedMoveUnread ? accountMove?.targetAccountId : savedId;
-	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
+	const working = midTurn(session);
 	const move = async (accountId: string, confirmation?: MoveRequest) => {
 		if (!shown || moving || reconciling || pending.current || accountId === currentId) return;
 		if (confirmation && confirmation !== active) return;
