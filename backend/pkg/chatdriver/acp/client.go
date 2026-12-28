@@ -1332,8 +1332,11 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 				Summary        string `json:"summary"`
 				Result         string `json:"result"`
 				IsError        bool   `json:"is_error"`
-				Status         string `json:"status"`
-				Tasks          []struct {
+				Origin         struct {
+					Kind string `json:"kind"`
+				} `json:"origin"`
+				Status string `json:"status"`
+				Tasks  []struct {
 					ID          string `json:"task_id"`
 					Kind        string `json:"task_type"`
 					RunID       string `json:"run_id"`
@@ -1348,12 +1351,15 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 		if err := json.Unmarshal(params, &work); err != nil {
 			return err
 		}
+		var resultEvent *ports.ChatEvent
 		c.mu.Lock()
 		c.workState.LastActivity = time.Now()
 		message := work.Message
 		switch payload.Message.Type {
 		case "result":
 			c.workState.Results++
+			detail, _ := json.Marshal(WorkResult{Sequence: c.workState.Results, Origin: message.Origin.Kind})
+			resultEvent = &ports.ChatEvent{Kind: "work.result", ProviderTurnID: c.activeTurn, Detail: detail}
 			c.workState.Refusal = ""
 			if message.IsError {
 				c.workState.Refusal = message.Result
@@ -1412,6 +1418,9 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 			}
 		}
 		c.mu.Unlock()
+		if resultEvent != nil {
+			c.emit(*resultEvent)
+		}
 	}
 	if !suggestion && (payload.Message.Type != "system" || (payload.Message.Subtype != "session_state_changed" && payload.Message.Subtype != "init")) {
 		if c.host != nil && c.host.WorkChanged != nil {

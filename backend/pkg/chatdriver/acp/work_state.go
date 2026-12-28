@@ -23,6 +23,11 @@ type WorkState struct {
 	Finished     []WorkTaskEnd
 }
 
+type WorkResult struct {
+	Sequence uint64 `json:"sequence"`
+	Origin   string `json:"origin"`
+}
+
 type WorkReporter interface {
 	OffersWorkModel(string) bool
 	CancelWork(context.Context, string) error

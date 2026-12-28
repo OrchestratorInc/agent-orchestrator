@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"testing"
@@ -281,5 +282,39 @@ func TestDesktopClaudeStateIgnoresExtraWorkFields(t *testing.T) {
 		}
 	default:
 		t.Fatal("missing idle state")
+	}
+}
+
+func TestHostedResultBoundaryStaysBetweenBufferedOutput(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		conv := &conversation{sessionID: "native", activeTurn: "root", events: make(chan ports.ChatEvent, 8)}
+		var observed uint64
+		if hosted {
+			conv.host = &HostOptions{WorkChanged: func(state WorkState) { observed = state.Results }}
+		}
+		conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "root", Delta: "before"})
+		if err := conv.handleClaudeSDKMessage([]byte(`{"sessionId":"native","message":{"type":"result","origin":{"kind":"human"}}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if hosted && observed != 1 {
+			t.Fatalf("work callback did not advance ahead of the buffered output: %d", observed)
+		}
+		conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: "root", Delta: "after"})
+		if e := <-conv.events; e.Delta != "before" {
+			t.Fatalf("first event=%+v", e)
+		}
+		if hosted {
+			e := <-conv.events
+			var result WorkResult
+			if e.Kind != "work.result" || e.ProviderTurnID != "root" || json.Unmarshal(e.Detail, &result) != nil || result.Sequence != 1 || result.Origin != "human" {
+				t.Fatalf("boundary=%+v result=%+v", e, result)
+			}
+		}
+		if e := <-conv.events; e.Delta != "after" {
+			t.Fatalf("last event=%+v", e)
+		}
+		if len(conv.events) != 0 {
+			t.Fatal("extra event")
+		}
 	}
 }
