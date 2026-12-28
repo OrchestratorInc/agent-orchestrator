@@ -3094,7 +3094,8 @@ export function CloudSessionChatSurface({
 			// picks are not its.
 			const picks: CloudTurnSettings = !shown || afterSwitch || settingsRef.current.key !== settingsKey ? {} : settingsRef.current.settings;
 			const unrecognised = !live && !seenMe.current.id && !accountSwitch.meUserId;
-			const selectedSettings: CloudTurnSettings = !settingsLocked ? picks : unrecognised ? { executionMode: picks.executionMode } : {};
+			const stricterApproval = shownDefaultApprovalMode && picks.approvalMode && effectiveApprovalMode(session.provider, shownDefaultApprovalMode, [picks.approvalMode]);
+			const selectedSettings: CloudTurnSettings = !settingsLocked ? picks : unrecognised ? { executionMode: picks.executionMode, approvalMode: stricterApproval } : {};
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
 			// cannot run is sent as the mode the composer shows in its place.

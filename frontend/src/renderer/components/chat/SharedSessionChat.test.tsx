@@ -291,8 +291,21 @@ describe("shared session chat", () => {
 		act(() => (lockProps() as unknown as { onDecide: (requestId: string, decisionId: string) => void }).onDecide("plan", "default"));
 		await waitFor(() => expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({ model: "opus", executionMode: "agent" }));
 		await act(async () => { await lockProps().onSend("build it", [], "m-build"); });
-		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "build it" });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "build it", approvalMode: "default" });
 		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["trusted", "default", "default"],
+		["trusted", "bypass-permissions", "bypass-permissions"],
+		["standard", "auto", undefined],
+	] as const)("sends a saved approval mode before the session knows the person only when it is no looser than the session's: %s, %s", async (permissionMode, pick, sent) => {
+		mocks.me.mockRejectedValue(new Error("offline"));
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "opus", approvalMode: pick, approvalModeChosen: true }));
+		renderSurface({ ...session, provider: "claude-code", cloud: { ...session.cloud, permissionMode, createdByUserId: "server-me" } });
+		await waitFor(() => expect(lockProps()?.settingsLocked).toBe(true));
+		await act(async () => { await lockProps().onSend("go", [], "m-approval"); });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "go", ...(sent ? { approvalMode: sent } : {}) });
 	});
 
 	it("shows a locked person the model the agent reports while the owner has chosen none", async () => {
