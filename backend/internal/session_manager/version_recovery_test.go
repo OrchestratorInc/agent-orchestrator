@@ -117,6 +117,13 @@ func TestVersionMoveRecoversStopBeforeReplacement(t *testing.T) {
 			}
 			after, _, _ := newExitedResumeManager(t, rt, agent)
 			after.store, after.lcm = store, &fakeLCM{store: base}
+			if stage == domain.VersionMoveStopping {
+				after.transitionClaims[rec.ID] = 1
+				if err := after.RetryVersionMoves(ctx); err != nil || rt.restarted != 0 || len(store.moves) != 1 {
+					t.Fatalf("recovery during claim: err=%v restarts=%d moves=%+v", err, rt.restarted, store.moves)
+				}
+				delete(after.transitionClaims, rec.ID)
+			}
 			if err := after.RetryVersionMoves(ctx); err != nil {
 				t.Fatal(err)
 			}
