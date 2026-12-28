@@ -1504,10 +1504,28 @@ export function CloudSessionChatSurface({
 	// own id is the identity provider's), the sign-in's only until either says.
 	const accountSwitch = useCloudSessionAccountSwitch(session, { readLogin: true, liveUserId: live?.canConfigure ? live.you : undefined });
 	const me = live?.you || accountSwitch.meUserId || userId;
+	const offering = useCloudOffering(Boolean(cloud), cloud?.orgId);
+	const myRole = live?.viewers.find((viewer) => viewer.userId === me)?.role;
+	// A guest's grant is per session, so their chat box opens only once the
+	// server has said which role this session gives them.
+	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
+	const managesSession = Boolean(cloud && (
+		(me && cloud.createdByUserId === me) ||
+		(!cloud.shared && offering.org?.id === cloud.orgId && (offering.org.role === "owner" || offering.org.role === "admin"))
+	));
 	// The owner sets a shared session's model and settings; everyone else sees
 	// them read-only and their turns run with them.
+	const seenMe = useRef<{ key: string; id?: string; role?: string }>({ key: "" });
+	const seenMeKey = `${userId ?? ""}:${session.id}`;
+	if (live?.you || seenMe.current.key !== seenMeKey) seenMe.current = { key: seenMeKey, id: live?.you, role: myRole };
+	const lastRole = myRole ?? seenMe.current.role;
+	const createdSession = Boolean(seenMe.current.id && cloud?.createdByUserId === seenMe.current.id);
+	const settingsLocked = live ? readOnly || !live.canConfigure : !managesSession && !createdSession && Boolean(cloud?.shared || cloud?.createdByUserId);
+	const unrecognised = !live && !seenMe.current.id && !accountSwitch.meUserId;
+	const settingsLockedReason = settingsLocked
+		? appI18n.t(myRole === "viewer" ? "chat.shared.viewOnly" : readOnly || !live ? "chat.shared.checkingAccess" : "chat.shared.settingsOwnerOnly")
+		: undefined;
 	const queryClient = useQueryClient();
-	const settingsLocked = Boolean(live && !live.canConfigure);
 	const cloudSwitch = useCloudAgentSwitch(session);
 	const sends = useCloudSends(cloud?.orgId, session.id);
 	const recentSwitch = sends.findLast((sent) => sent.agentSwitch && !sent.unanswered);
@@ -1568,12 +1586,25 @@ export function CloudSessionChatSurface({
 	};
 	const [selected, setSelected] = useState<{ key: string; settings: CloudTurnSettings }>(() => ({ key: settingsKey, settings: readSettings() }));
 	const ownSettings = selected.key === settingsKey ? selected.settings : readSettings();
-	const settings = settingsLocked && live ? fromSessionChatSettings(live.chatSettings) : ownSettings;
+	// Each session's running agent; a switch, also there and back, makes a new entry.
+	const agentsRef = useRef(new Map<string, { provider: string; before?: typeof live }>());
+	const agentBefore = agentsRef.current.get(session.id);
+	if (agentBefore?.provider !== session.provider) {
+		agentsRef.current.set(session.id, { provider: session.provider, before: agentBefore && live && Object.keys(live.chatSettings ?? {}).length ? live : undefined });
+	}
+	// Settings held from before an agent switch may still be the old agent's, so they are read again.
+	const oldAgentLive = live !== undefined && agentsRef.current.get(session.id)?.before === live;
+	const ownersSettings = useRef<{ key: string; settings?: CloudCpSessionChatSettings }>({ key: settingsKey });
+	if (live || ownersSettings.current.key !== settingsKey) ownersSettings.current = { key: settingsKey, settings: oldAgentLive ? undefined : live?.chatSettings };
+	const settings = settingsLocked ? fromSessionChatSettings(ownersSettings.current.settings) : ownSettings;
 	const [rememberedMode, setRememberedMode] = useState<{ key: string; mode?: ApprovalMode }>(() => ({ key: projectKey, mode: readRememberedApprovalMode(projectKey) }));
-	const settingsRef = useRef({ key: settingsKey, settings });
+	const openingSettings = live ? settings : ownSettings;
+	const settingsRef = useRef({ key: settingsKey, settings: openingSettings });
+	const settingsLockRef = useRef({ key: settingsKey, settingsLocked, unrecognised });
 	useLayoutEffect(() => {
-		settingsRef.current = { key: settingsKey, settings };
-	}, [settingsKey, settings]);
+		settingsRef.current = { key: settingsKey, settings: openingSettings };
+		settingsLockRef.current = { key: settingsKey, settingsLocked, unrecognised };
+	}, [settingsKey, openingSettings, settingsLocked, unrecognised]);
 	const manualSelectionRef = useRef({ key: settingsKey, version: 0 });
 	if (manualSelectionRef.current.key !== settingsKey) manualSelectionRef.current = { key: settingsKey, version: 0 };
 	// The selection version when the worker's catalog was last read. A choice
@@ -1589,14 +1620,6 @@ export function CloudSessionChatSurface({
 	const [taken, setTaken] = useState<{ live: typeof live; settings: CloudCpSessionChatSettings }>();
 	// The newest picked model or effort Cloud has not taken yet, by settings key.
 	const modelUnsavedRef = useRef(new Map<string, object>());
-	// Each session's running agent; a switch, also there and back, makes a new entry.
-	const agentsRef = useRef(new Map<string, { provider: string; before?: typeof live }>());
-	const agentBefore = agentsRef.current.get(session.id);
-	if (agentBefore?.provider !== session.provider) {
-		agentsRef.current.set(session.id, { provider: session.provider, before: agentBefore && live?.canConfigure && Object.keys(live.chatSettings ?? {}).length ? live : undefined });
-	}
-	// Settings held from before an agent switch may still be the old agent's, so they are read again.
-	const oldAgentLive = live !== undefined && agentsRef.current.get(session.id)?.before === live;
 	const cloudSettings = oldAgentLive ? undefined : taken && taken.live === live ? taken.settings : live?.chatSettings;
 	const sharingRef = useRef<Promise<unknown>>(Promise.resolve());
 	const liveStateRef = useRef({ live, settings: cloudSettings });
@@ -1672,9 +1695,9 @@ export function CloudSessionChatSurface({
 	const pickedHereRef = useRef<{ key: string; at: number; sent?: ApprovalMode }>(undefined);
 	if (pickedHereRef.current?.key !== settingsKey) pickedHereRef.current = undefined;
 	const pickedJustNow = useCallback(() => pickedHereRef.current !== undefined && Date.now() - pickedHereRef.current.at < CLOUD_SETTINGS_WAIT_MS, []);
-	const updateSettings = (picks: CloudTurnSettings) => {
-		if (settingsLocked) return;
-		const { approvalMode: mode, unsavedApproval: unsaved, ...before } = settingsRef.current.settings;
+	const updateSettings = (picks: CloudTurnSettings, evenLocked = false) => {
+		if (settingsLocked && !evenLocked) return;
+		const { approvalMode: mode, unsavedApproval: unsaved, ...before } = settingsLocked ? ownSettings : settingsRef.current.settings;
 		const picked = picks.approvalMode !== undefined && picks.approvalMode !== mode;
 		const { unsaved: unsavedApproval } = picked
 			// With the stream down, the kept mode is the one Cloud held when last read.
@@ -1685,7 +1708,7 @@ export function CloudSessionChatSurface({
 		const approvalOnly = picked && (Object.keys(picks) as (keyof CloudTurnSettings)[]).every((key) =>
 			key === "approvalMode" || key === "unsavedApproval" || picks[key] === before[key]);
 		manualSelectionRef.current.version++;
-		if (next.model && next.model !== settings.model) handPickedModel.current = { key: settingsKey, model: next.model };
+		if (next.model && next.model !== ownSettings.model) handPickedModel.current = { key: settingsKey, model: next.model };
 		settingsRef.current = { key: settingsKey, settings: next };
 		setSelected({ key: settingsKey, settings: next });
 		try {
@@ -1896,7 +1919,7 @@ export function CloudSessionChatSurface({
 		...(catalogDefaultUnknown && model.default ? { default: false } : {}),
 	})), [agyFallbackCatalog, catalogDefaultUnknown, fallbackCatalog, modelsQuery.data, session.provider]);
 	const pendingSettings: Pick<CloudTurnSettings, "model" | "reasoningEffort"> | undefined =
-		modelsQuery.data || !eventsQuery.data ? undefined
+		modelsQuery.data ? (settingsLocked ? modelsQuery.data : undefined) : !eventsQuery.data ? undefined
 			: lastChosen ?? (fallbackCatalog && { model: fallbackCatalog.models.find((model) => model.default)?.id });
 	const pendingModel = pendingSettings?.model;
 	const pendingEffort = pendingSettings?.reasoningEffort;
@@ -2150,10 +2173,6 @@ export function CloudSessionChatSurface({
 	}, [cloud?.orgId, eventsQuery.data, queryClient, session.id, session.runtimeConnected]);
 	const invalidate = () =>
 		queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", cloud?.orgId ?? "", session.id] });
-	const myRole = live?.viewers.find((viewer) => viewer.userId === me)?.role;
-	// A guest's grant is per session, so their chat box opens only once the
-	// server has said which role this session gives them.
-	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
 	const together = useSharedComposer({ client, orgId: cloud?.orgId, sessionId: session.id, me, live, canWrite: !readOnly });
 	const collaboration = together.collaboration;
 	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly && !collaboration });
@@ -2165,7 +2184,6 @@ export function CloudSessionChatSurface({
 	);
 	// Files are offered only while the control plane takes them (attachments in
 	// the session organization's offering), up to its per-file limit.
-	const offering = useCloudOffering(Boolean(cloud), cloud?.orgId);
 	const attachmentMaxBytes = offering.maxAttachmentBytes;
 	// No more than the main process carries in one request, either.
 	const cloudAttachments = useMemo(() => attachmentMaxBytes === undefined
@@ -2270,9 +2288,13 @@ export function CloudSessionChatSurface({
 			// starts on the model and effort the switch named: the old agent's
 			// picks are not its.
 			const ownEpoch = leaseRef.current.epoch;
+			const sent: CloudTurnSettings = shown && !afterSwitch && (!settingsLocked || unrecognised) ? await settingsToSend() : {};
+			// The lock may have lifted while the message waited.
+			const lock = settingsLockRef.current.key === settingsKey ? settingsLockRef.current : { settingsLocked, unrecognised };
+			const heldApproval = shownDefaultApprovalMode && sent.approvalMode && effectiveApprovalMode(session.provider, shownDefaultApprovalMode, [sent.approvalMode]);
 			const selectedSettings: CloudTurnSettings = afterSwitch
 				? { model: afterSwitch.model, reasoningEffort: afterSwitch.effort }
-				: shown ? await settingsToSend() : {};
+				: !lock.settingsLocked ? sent : lock.unrecognised ? { executionMode: sent.executionMode, approvalMode: heldApproval } : {};
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
 			// cannot run is sent as the mode the composer shows in its place.
@@ -2284,7 +2306,7 @@ export function CloudSessionChatSurface({
 			const approvalMode = afterSwitch ? afterSwitch.approvalMode
 				: picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
 			const mode = afterSwitch ? afterSwitch.mode : !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
-				? "read-only" : cloud.permissionMode;
+				? "read-only" : lock.settingsLocked ? undefined : cloud.permissionMode;
 			const composerEpoch = !shown ? undefined : settingsRef.current.key === settingsKey ? leaseRef.current.epoch : ownEpoch;
 			const fastMode = selectedSettings.fastMode && turnModel?.supportsFast;
 			const model = afterSwitch ? afterSwitch.model : modelForTurn(selectedSettings, listed.inheritedModel, fastMode);
@@ -2445,10 +2467,7 @@ export function CloudSessionChatSurface({
 		},
 		onSettled: () => void invalidate(),
 	});
-	const directsEveryTurn = Boolean(cloud && (
-		(me && cloud.createdByUserId === me) || lease.holding || collaboration?.steer === "any" ||
-		(!cloud.shared && offering.org?.id === cloud.orgId && (offering.org.role === "owner" || offering.org.role === "admin"))
-	));
+	const directsEveryTurn = managesSession || lease.holding || collaboration?.steer === "any";
 	const canCancelQueuedMessage = useCallback(
 		(message: ConversationMessage) => Boolean(message.turnId && (directsEveryTurn || ownTurns.has(message.turnId))),
 		[directsEveryTurn, ownTurns],
@@ -2875,12 +2894,12 @@ export function CloudSessionChatSurface({
 		// carries on in the mode it was approved with, and so do later turns.
 		onSuccess: (_, { key, leavesPlanFor }) => {
 			if (!leavesPlanFor || settingsRef.current.key !== key) return;
-			const current = settingsRef.current.settings;
+			const current = settingsLocked ? ownSettings : settingsRef.current.settings;
 			updateSettings({
 				...current,
 				executionMode: "agent",
 				approvalMode: sessionApprovalModes.includes(leavesPlanFor) ? leavesPlanFor : current.approvalMode,
-			});
+			}, !live);
 		},
 		onSettled: () => void invalidate(),
 	});
@@ -3624,7 +3643,7 @@ export function CloudSessionChatSurface({
 					void invalidate();
 				}
 			}}
-			onDecide={(requestId, decisionId) => decide.mutate({
+			onDecide={lastRole === "viewer" || (!lastRole && cloud?.shared) ? undefined : (requestId, decisionId) => decide.mutate({
 				requestId, decisionId, key: settingsKey,
 				leavesPlanFor: planExitApprovalMode(snapshot.items.find((item) => item.kind === "activity" && item.requestId === requestId), decisionId),
 			})}
@@ -3714,13 +3733,14 @@ export function CloudSessionChatSurface({
 			steerHint={appI18n.t("chat.together.steerHint")}
 			canAnswerRequest={collaboration ? directsRequest : undefined}
 			settingsLocked={settingsLocked}
+			settingsLockedReason={settingsLockedReason}
 			onOpenFiles={onOpenFiles}
 			onOpenFile={openFileFromChat}
 			onOpenArtifact={onOpenArtifact}
 			onOpenFileAnnotation={onOpenFileAnnotation}
 			fileAnnotationResolver={fileAnnotationResolver}
 			canInterrupt={!collaboration || directsTurn(activeTurn?.id)}
-			onInterrupt={workerTurn && (!collaboration || directsTurn(workerTurn.id)) ? () => {
+			onInterrupt={workerTurn && lastRole !== "viewer" && (!collaboration || directsTurn(workerTurn.id)) ? () => {
 				setStoppedTurnId(workerTurn.id);
 				interrupt.mutate(undefined, { onError: () => setStoppedTurnId(undefined) });
 			} : undefined}

@@ -314,6 +314,30 @@ describe("CloudSessionChatSurface", () => {
 			expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ model: codexModel });
 		});
 
+		it("keeps a guest locked to the owner's settings without carrying them across agents", async () => {
+			cloudLive.current = { ...cloudLive.current!, canConfigure: false, chatSettings: { model: codexModel, reasoningEffort: "high" } };
+			cloudMocks.setSessionChatSettings.mockReset();
+			localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:claude-code`, JSON.stringify({ model: "guest-pick" }));
+			const client = new QueryClient();
+			const surface = (provider: WorkspaceSession["provider"]) => <QueryClientProvider client={client}>
+				<CloudSessionChatSurface session={{ ...cloudSession, provider, cloud: { ...cloudSession.cloud, createdByUserId: "owner", permissionMode: "trusted" } }} />
+			</QueryClientProvider>;
+			const view = render(surface("codex"));
+			await waitFor(() => expect(chat().snapshot.settings.model).toBe(codexModel));
+			cloudMocks.listChatModels.mockResolvedValue({ models: [{ id: claudeModel, displayName: "Opus", default: true }] });
+			view.rerender(surface("claude-code"));
+			await waitFor(() => expect(chat().models.some((model: ChatModel) => model.id === claudeModel)).toBe(true));
+			expect(chat().settingsLocked).toBe(true);
+			expect(chat().snapshot.settings.model).not.toBe(codexModel);
+			expect(chat().nextMessageBlockedReason).toBeUndefined();
+			cloudLive.current = { ...cloudLive.current, chatSettings: { model: claudeModel, reasoningEffort: "medium" } };
+			view.rerender(surface("claude-code"));
+			expect(chat().snapshot.settings).toMatchObject({ model: claudeModel, reasoningEffort: "medium" });
+			await act(async () => { await chat().onSend("Continue", [], "guest"); });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "Continue" });
+			expect(cloudMocks.setSessionChatSettings).not.toHaveBeenCalled();
+		});
+
 		it.each([true, false])("blocks a stale inherited model with canConfigure=%s until the shared choice catches up", async (canConfigure) => {
 			cloudLive.current = {
 				type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "user-1",
@@ -331,7 +355,7 @@ describe("CloudSessionChatSurface", () => {
 			expect(chat().nextMessageBlockedReason).toBeUndefined();
 			expect(chat().snapshot.settings).toMatchObject({ model: codexModel, reasoningEffort: "medium" });
 			await act(async () => { await chat().onSend("Now"); });
-			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject(canConfigure ? { text: "Now" } : { text: "Now", model: codexModel, reasoningEffort: "medium" });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "Now" });
 		});
 
 		it.each([
