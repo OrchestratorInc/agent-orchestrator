@@ -55,7 +55,9 @@ func TestImportMovePlacesTheArtifacts(t *testing.T) {
 			ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, ClientRequestCommitted: true,
 		}
 		st.sessions[rec.ID] = rec
-		cfg.BeforeStart(context.Background(), rec)
+		if err := cfg.BeforeStart(context.Background(), rec); err != nil {
+			t.Error(err)
+		}
 		if body, err := os.ReadFile(filepath.Join(dir, "site", "index.html")); err != nil || string(body) != "page" {
 			t.Errorf("the agent starts without its files: %q, %v", body, err)
 		}

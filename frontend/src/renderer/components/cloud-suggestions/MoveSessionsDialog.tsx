@@ -8,6 +8,7 @@ import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
 import { canMoveToCloud } from "../../lib/cloud-suggestions/hooks";
 import { useCloudSuggestionsStore, type BatchMoveRequest } from "../../lib/cloud-suggestions/store";
 import { moveErrorText } from "../../lib/cloud-move-state";
+import { cancelText } from "../../lib/move-finish";
 import { MoveError } from "../../lib/move-session";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -43,6 +44,8 @@ interface RowState {
 	completeFailed?: boolean;
 	/** Moved, but leaving something behind it said would move (MoveResult.warnings). */
 	warned?: boolean;
+	canCancel: boolean;
+	cancelTooLate: boolean;
 }
 
 function rowStatus(move: SessionMove): RowStatus {
@@ -77,6 +80,12 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const [rows, setRows] = useState<Record<string, RowState>>({});
 	const [running, setRunning] = useState(false);
 	const [finished, setFinished] = useState(false);
+	/** How many sessions the running batch still has to start. */
+	const [waiting, setWaiting] = useState(0);
+	const [cancelling, setCancelling] = useState(false);
+	const stopped = useRef(false);
+	/** What became of the moves cancelled here, for their rows. */
+	const [cancelled, setCancelled] = useState<Record<string, ReturnType<typeof cancelText>>>({});
 	// The suggestion counts as accepted once, at the first move that lands; Try again does not count it again.
 	const accepted = useRef(false);
 
@@ -87,7 +96,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			if (previous && previous.status === state.status && previous.changes === state.changes && previous.untracked === state.untracked && previous.withheld === state.withheld &&
 				previous.artifactFiles === state.artifactFiles && previous.artifactBytes === state.artifactBytes &&
 				previous.access === state.access && previous.repos === state.repos && previous.completeFailed === state.completeFailed &&
-				previous.warned === state.warned) return current;
+				previous.warned === state.warned && previous.canCancel === state.canCancel && previous.cancelTooLate === state.cancelTooLate) return current;
 			return { ...current, [id]: state };
 		});
 	}, []);
@@ -110,8 +119,24 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	// Rows that could move when the move started: those moved or ready, never the unavailable ones.
 	const movableCount = states.filter((state) => state !== undefined && state.status !== "unavailable" && state.status !== "checking").length;
 	const accessRepos = [...new Set(states.flatMap((state) => (state?.access === "github" && state.repos ? state.repos.split("\n") : [])))];
+	const current = states.find((state) => state?.status === "moving");
+	const canCancel = !current || current.canCancel;
+	// While others wait, Cancel still keeps them here.
+	const tooLate = canCancel && waiting === 0 && current?.cancelTooLate === true;
+
+	/** Cancels the running move and starts none of the waiting ones; what moved stays moved. */
+	const cancel = async () => {
+		if (!running) return close();
+		stopped.current = true;
+		setCancelling(true);
+		const session = sessions.find((candidate) => moves.current.get(candidate.id)?.moving);
+		const ended = session && (await moves.current.get(session.id)?.cancel());
+		if (ended) setCancelled((notes) => ({ ...notes, [session.id]: cancelText(ended.move, ended.outcome) }));
+	};
 
 	const start = async () => {
+		stopped.current = false;
+		setCancelled({});
 		setRunning(true);
 		let moved = movedCount;
 		// A session that runs in Cloud but whose copy here could not be finished:
@@ -121,9 +146,11 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		// Sessions of one repository share its Cloud project: the first move
 		// creates it when Cloud has none, and the rest move into it.
 		const createdProjects = new Map<string, string>();
-		for (const session of ready) {
+		for (const [index, session] of ready.entries()) {
 			const move = moves.current.get(session.id);
+			if (stopped.current) break;
 			if (!move) continue;
+			setWaiting(ready.length - index - 1);
 			const result = await move.start({ projectId: move.repo ? createdProjects.get(move.repo) : undefined });
 			const created = result?.projectId ?? move.createdProjectId();
 			if (move.repo && created && !move.project) createdProjects.set(move.repo, created);
@@ -133,6 +160,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			if (result?.completeError || (result?.warnings?.length ?? 0) > 0) incomplete = true;
 		}
 		setRunning(false);
+		setCancelling(false);
 		setFinished(true);
 		// Only the sessions that could move count: one that was never movable
 		// (said why on its row) does not make the batch partial. One waiting on a
@@ -169,7 +197,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 					{access && !running ? <MoveCloudAccess access={access} repos={accessRepos} /> : null}
 					<ul className="flex flex-col divide-y divide-border" aria-label={t("cloudSuggest.batch.sessions")}>
 						{sessions.map((session) => (
-							<BatchMoveRow key={session.id} session={session} onState={register} />
+							<BatchMoveRow key={session.id} session={session} cancelled={cancelled[session.id]} onState={register} />
 						))}
 					</ul>
 					{!finished ? (
@@ -186,6 +214,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 							{t("cloudSuggest.batch.partial", { moved: movedCount, total: movableCount })}
 						</p>
 					) : null}
+					{tooLate ? <p role="status" className="text-sm text-settings-muted">{t("move.cancelTooLate")}</p> : null}
 				</div>
 				<div className={cn(settingsDialogFooterClass, "py-4")}>
 					{finished && ready.length === 0 ? (
@@ -194,10 +223,12 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 						</Button>
 					) : (
 						<>
-							<Button type="button" variant="secondary" onClick={close} disabled={running}>
-								{finished ? t("cloudSuggest.batch.close") : t("confirm.cancel")}
-							</Button>
-							<Button loading={running} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={checking || ready.length === 0} data-testid="move-sessions-submit">
+							{canCancel ? (
+								<Button loading={cancelling} loadingLabel={t("move.cancelling")} type="button" variant="secondary" onClick={() => void cancel()} disabled={tooLate}>
+									{finished && !running ? t("cloudSuggest.batch.close") : t("confirm.cancel")}
+								</Button>
+							) : null}
+							<Button loading={running && !cancelling} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={cancelling || checking || ready.length === 0} data-testid="move-sessions-submit">
 								{/* The title says how many; the button says what it does, as the single move does. */}
 								{failedCount > 0 ? t("move.retry") : t("move.submit")}
 							</Button>
@@ -216,7 +247,7 @@ function resolveSessions(workspaces: readonly WorkspaceSummary[] | undefined, id
 }
 
 /** One session in the batch: its branch, what it would push, and how its move went. */
-function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState: (id: string, move: SessionMove, state: RowState) => void }) {
+function BatchMoveRow({ session, cancelled, onState }: { session: WorkspaceSession; cancelled?: ReturnType<typeof cancelText>; onState: (id: string, move: SessionMove, state: RowState) => void }) {
 	const { t } = useTranslation();
 	const move = useSessionMove(session);
 	const status = rowStatus(move);
@@ -231,16 +262,19 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 	const completeFailed = Boolean(move.result?.completeError);
 	const warned = (move.result?.warnings?.length ?? 0) > 0;
 	useEffect(() => {
-		onState(session.id, move, { status, changes, untracked, withheld, artifactFiles, artifactBytes, access, repos, completeFailed, warned });
+		onState(session.id, move, { status, changes, untracked, withheld, artifactFiles, artifactBytes, access, repos, completeFailed, warned, canCancel: move.canCancel, cancelTooLate: move.cancelTooLate });
 	});
+	// Said in place of what the session would push, until it moves again.
+	const note = status === "checking" || status === "ready" ? cancelled : undefined;
 	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
 	const step = !move.step || move.step === "clone"
 		? t("move.moving")
 		: move.step === "project"
 			? t("move.step.project", { repo: move.repoName })
 			: t(`move.step.${move.step}`, { branch: move.branch });
-	const detail =
-		status === "checking"
+	const detail = note
+		? [note.title, note.body].filter(Boolean).join(" · ")
+		: status === "checking"
 			? t("move.loading")
 			: status === "unavailable"
 				// Signing in or connecting GitHub is asked for once, above the rows.
@@ -275,7 +309,7 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 				<span role="status" className="sr-only">{status === "moving" ? [step, move.progress?.announced].filter(Boolean).join(" · ") : null}</span>
 				<span
 					className={cn("block text-xs", status === "failed" ? "text-destructive" : completeFailed ? "text-warning" : "text-settings-muted")}
-					role={status === "failed" || completeFailed ? "alert" : undefined}
+					role={status === "failed" || completeFailed || note ? "alert" : undefined}
 					aria-hidden={status === "moving"}
 				>
 					{detail}

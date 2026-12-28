@@ -3870,9 +3870,12 @@ paths:
           in: query
           required: false
           description: >-
-            Deletes the session only as the copy a move to an AO daemon left:
-            the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE)
-            when the session was restarted or has activity after that export.
+            Deletes the session only while nobody used it since a move: the
+            copy a move to an AO daemon left, named by its move/export's
+            moveId, or the session a cancelled move to AO Cloud created, named
+            by the createSession Idempotency-Key. Refused (409
+            MOVE_COPY_IN_USE) when that copy was restarted, or when either has
+            activity since, and for any other session.
           schema: { type: string, format: uuid }
       responses:
         "202":
@@ -3883,8 +3886,8 @@ paths:
                 $ref: "#/components/schemas/DeleteSessionResponse"
         "409":
           description: >-
-            MOVE_COPY_IN_USE: the session was used again after the move's
-            export (moveId), so it is kept. Retrying will not delete it.
+            MOVE_COPY_IN_USE: the session was used after the move (moveId), so
+            it is kept. Retrying will not delete it.
           content:
             application/json:
               schema:
@@ -4625,6 +4628,18 @@ paths:
             An export already started (from a 202): wait on it and answer with
             its result instead of starting another.
           schema: { type: string, format: uuid }
+        - name: newMoveId
+          in: query
+          required: false
+          description: >-
+            The id for the export this call starts, chosen by the caller, so that
+            it can cancel the move (move/cancel) before this answers. Repeated
+            while that export holds the session, the call answers with it; once
+            cancelled under this id, with 409 MOVE_CANCELLED. While another move
+            holds the session, or when this id's export ended, the answer has
+            another moveId. Ignored with a moveId, and by a control plane from
+            before session.moveCancel.
+          schema: { type: string, format: uuid }
         - name: copyArtifacts
           in: query
           required: false
@@ -4710,10 +4725,13 @@ paths:
             asked, so nothing stopped, committed or pushed.
             MOVE_MULTI_REPOSITORY: the session has several repositories and
             the request did not say it carries them.
-            MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has
-            work that cannot be pushed to its origin; the message names it.
-            Every repository is checked before any is committed or pushed.
-            Other refusals of the move
+            MOVE_REPOSITORY_NOT_PUSHABLE: a repository has work that cannot be
+            pushed to its origin, such as a branch with commits on GitHub that
+            the session does not have; the message says which and why. Of
+            several, every one is checked before any is committed or pushed.
+            MOVE_CANCELLED: the move was cancelled (move/cancel).
+            details.branchMayBePushed says whether its branch may already be
+            pushed. Other refusals of the move
             (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too,
             with their code.
           content:
@@ -4811,7 +4829,9 @@ paths:
             asked, so nothing stopped, committed or pushed.
             MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not
             be confirmed stopped, so nothing was committed or pushed; trying
-            again is safe (it ends them first). Other refusals of the move
+            again is safe (it ends them first). MOVE_CANCELLED: the move was
+            cancelled (move/cancel). details.branchMayBePushed says whether its
+            branch may already be pushed. Other refusals of the move
             (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too,
             with their code.
           content:
@@ -4825,6 +4845,46 @@ paths:
             move stopped; ask again. details.branch names the branch and
             details.pushedTip the commit origin now has. Another refusal of the
             worker's answers here too, with its code.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/cancel:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: cancelSessionMove
+      tags: [Sessions]
+      description: >-
+        Cancels a move off AO Cloud: an export still running is stopped, the
+        session takes messages again, and the terminal agent the move stopped
+        starts again. The session's checkout stays as it was before the move; a
+        branch already pushed stays pushed. Safe to repeat, and to call when
+        the move already failed. Only the session's creator may cancel. Offered
+        when /me offering.features lists session.moveCancel.
+      parameters:
+        - name: moveId
+          in: query
+          required: true
+          description: >-
+            The move to cancel: its export's moveId, or the newMoveId the export
+            was asked for with. One that has not started yet never starts.
+            Another move that holds the session is left alone.
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The move is cancelled, and the session stays in AO Cloud.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionMoveCancelled"
+        "409":
+          description: >-
+            MOVE_TOO_LATE: the move finished, and the session's copy in AO
+            Cloud was deleted.
           content:
             application/json:
               schema:
@@ -10304,6 +10364,30 @@ paths:
         "415":
           description: The body's Content-Encoding is not gzip or identity (code UNSUPPORTED_CONTENT_ENCODING).
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/transport/{requestId}/cancellation:
+    parameters:
+      - $ref: "#/components/parameters/WorkerRequestId"
+    get:
+      operationId: getWorkerTransportCancellation
+      tags: [Worker Transport]
+      security:
+        - workerAuth: []
+      description: |
+        Whether a claimed command was called off, so the worker can stop it
+        early. A worker asks while a move/export runs.
+      responses:
+        "200":
+          description: Current cancellation state of the command.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerCancellationResponse"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/transport/{requestId}/fail:
     parameters:
       - $ref: "#/components/parameters/WorkerRequestId"
@@ -12056,6 +12140,19 @@ components:
         wip:
           type: boolean
           description: The tip is the commit of its uncommitted work.
+    SessionMoveCancelled:
+      type: object
+      additionalProperties: false
+      required: [branchMayBePushed, agentStopped]
+      properties:
+        branchMayBePushed:
+          type: boolean
+          description: The export may have pushed the session's branch before it stopped.
+        agentStopped:
+          type: boolean
+          description: >-
+            The terminal agent the move stopped could not be started again;
+            agent/restart starts it.
     SessionMoveExportRunning:
       type: object
       description: >-
@@ -13614,6 +13711,8 @@ components:
             repositories can move both ways
             (CreateSessionInput.repositories, getSessionStart, and
             repositories=true on move/preview and move/export),
+            session.moveCancel when a move to or off AO Cloud can be cancelled
+            (deleteSession with moveId, and cancelSessionMove),
             session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
             from its prompt, turn-continue when a message can continue the
