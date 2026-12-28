@@ -24,7 +24,7 @@ import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from ".
  */
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
-import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds, isHumanSteer } from "./background-turns";
@@ -129,6 +129,9 @@ function wireExcerpts(excerpts: readonly ChatDraftExcerptReference[] | undefined
  * request", for the turn the switch names (`resumeTurnId`).
  */
 const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.";
+
+const SWITCH_DISMISS_GUARD_MS = 500;
+const SWITCH_DISMISS_RADIUS_PX = 5;
 
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
@@ -1137,7 +1140,15 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		!newWorkDisabled &&
 		(pendingSwitch || sameAgentPendingDiff),
 	);
-	const handleSwitchAndContinue = useLatestCallback(() => {
+	const switchDismiss = useRef<{ time: number; x: number; y: number } | null>(null);
+	const handleSwitchAndContinue = useLatestCallback((event: MouseEvent<HTMLButtonElement>) => {
+		const dismissed = switchDismiss.current;
+		switchDismiss.current = null;
+		if (
+			dismissed && event.detail > 0 &&
+			event.timeStamp - dismissed.time < SWITCH_DISMISS_GUARD_MS &&
+			Math.hypot(event.clientX - dismissed.x, event.clientY - dismissed.y) <= SWITCH_DISMISS_RADIUS_PX
+		) return;
 		if (!runningTurn || pendingInteractionBlocked) return;
 		if (pendingSwitch) {
 			const submittedSwitch = pendingSwitch;
@@ -1295,7 +1306,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					<ComposerErrorNotice
 						title={t("agentSwitch.couldNotSwitch")}
 						message={commands.switchAndContinueError}
-						onDismiss={commands.resetSwitchAndContinueError}
+						onDismiss={event => {
+							switchDismiss.current = event.detail > 0
+								? { time: event.timeStamp, x: event.clientX, y: event.clientY }
+								: null;
+							commands.resetSwitchAndContinueError();
+						}}
 					/>
 				) : switchError ? (
 					<ComposerErrorNotice
