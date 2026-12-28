@@ -19,7 +19,7 @@ var (
 
 	sessionFields = map[string]any{
 		"id": textOut, "displayName": textOut, "status": textOut, "statusReadiness": textOut, "activity": textOut,
-		"kind": textOut, "harness": textOut, "mode": textOut, "model": textOut, "projectId": textOut, "branch": textOut,
+		"kind": textOut, "harness": textOut, "mode": textOut, "model": textOut, "modelPending": boolOut, "effort": textOut, "projectId": textOut, "branch": textOut,
 		"isTerminated": boolOut, "provisionState": textOut, "provisionError": textOut, "lastTurnError": textOut, "lastEventAt": textOut,
 	}
 	sessionOut = object(sessionFields)
@@ -75,7 +75,7 @@ var toolOutputs = map[string]map[string]any{
 	"automation_list":   object(map[string]any{"automations": anyOut, "nextCursor": textOut}),
 	"automation_runs":   object(map[string]any{"runs": anyOut, "nextCursor": textOut}),
 	"session_spawn":     sessionOut,
-	"subagent_start":    object(map[string]any{"id": textOut, "title": textOut, "harness": textOut, "model": textOut, "status": textOut, "next": textOut}),
+	"subagent_start":    object(map[string]any{"id": textOut, "title": textOut, "harness": textOut, "model": textOut, "modelPending": boolOut, "effort": textOut, "status": textOut, "next": textOut}),
 	"session_send":      object(map[string]any{"ok": boolOut, "sessionId": textOut, "message": textOut}),
 	"session_interrupt": object(map[string]any{"ok": boolOut}),
 	"session_stop": object(map[string]any{

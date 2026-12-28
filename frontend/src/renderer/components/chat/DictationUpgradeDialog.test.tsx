@@ -54,7 +54,7 @@ it("offers a neutral choice on first use, including profiles that dismissed the 
 	expect(await screen.findByRole("dialog")).toHaveTextContent("Choose how you dictate");
 	expect(screen.getByRole("button", { name: "Use macOS dictation" })).toBeEnabled();
 	expect(screen.getByRole("button", { name: "Use macOS dictation" })).toHaveAttribute("aria-current", "true");
-	expect(screen.getByRole("button", { name: "Use recommended model" })).toBeEnabled();
+	expect(screen.getByRole("button", { name: "Use Phonon 2.5" })).toBeEnabled();
 	expect(screen.getByRole("dialog")).toHaveTextContent("156 MB");
 	expect(start).not.toHaveBeenCalled();
 });
@@ -105,7 +105,7 @@ it("never asks for macOS access when a downloaded model is chosen", async () => 
 	api.GET.mockResolvedValue({ data: { ...installed, selected: model.id } });
 	render(<Harness />);
 	await userEvent.click(screen.getByText("Dictate"));
-	await userEvent.click(await screen.findByRole("button", { name: "Use recommended model" }));
+	await userEvent.click(await screen.findByRole("button", { name: "Use Phonon 2.5" }));
 	await waitFor(() => expect(start).toHaveBeenCalledOnce());
 	expect(authorize).not.toHaveBeenCalled();
 });
@@ -113,11 +113,11 @@ it("offers download and exploration but no native option on Windows/Linux", asyn
 	api.GET.mockResolvedValue({ data: { ...initial, selected: model.id, models: [model] } });
 	render(<Harness />);
 	await userEvent.click(screen.getByText("Dictate"));
-	expect(await screen.findByRole("button", { name: "Use recommended model" })).toBeEnabled();
-	expect(screen.getByRole("button", { name: "Use recommended model" })).toHaveAttribute("aria-current", "true");
+	expect(await screen.findByRole("button", { name: "Use Phonon 2.5" })).toBeEnabled();
+	expect(screen.getByRole("button", { name: "Use Phonon 2.5" })).toHaveAttribute("aria-current", "true");
 	expect(screen.queryByRole("button", { name: "Use macOS dictation" })).not.toBeInTheDocument();
-	await userEvent.click(screen.getByRole("button", { name: "More options" }));
-	expect(api.explore).toHaveBeenCalledWith("dictation");
+	await userEvent.click(screen.getByRole("button", { name: "Advanced models" }));
+	expect(api.explore).toHaveBeenCalledWith("dictation", { showDictationModels: true });
 	expect(start).not.toHaveBeenCalled();
 });
 it("preselects an engine that can run when the recommended one cannot", async () => {
@@ -133,8 +133,8 @@ it("preselects an engine that can run when the recommended one cannot", async ()
 	});
 	render(<Harness />);
 	await userEvent.click(screen.getByText("Dictate"));
-	expect(await screen.findByRole("button", { name: "Use more accurate model" })).toHaveAttribute("aria-current", "true");
-	expect(screen.getByRole("button", { name: "Use recommended model" })).not.toHaveAttribute("aria-current");
+	expect(await screen.findByRole("button", { name: "Use Parakeet TDT 0.6B v3" })).toHaveAttribute("aria-current", "true");
+	expect(screen.getByRole("button", { name: "Use Phonon 2.5" })).not.toHaveAttribute("aria-current");
 });
 
 it("offers no English-only engine for another language", async () => {
@@ -148,8 +148,8 @@ it("offers no English-only engine for another language", async () => {
 		});
 		render(<Harness />);
 		await userEvent.click(screen.getByText("Dictate"));
-		expect(await screen.findByRole("button", { name: "Use recommended model" })).toHaveAttribute("aria-current", "true");
-		expect(screen.queryByRole("button", { name: "Use English model" })).not.toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "Use Phonon 2.5" })).toHaveAttribute("aria-current", "true");
+		expect(screen.queryByRole("button", { name: "Use Phonon 2.5 English" })).not.toBeInTheDocument();
 	} finally {
 		setDictationLanguage(null);
 	}
@@ -166,7 +166,7 @@ it("does not start dictation when the chooser is closed while a selection is sti
 	);
 	render(<Harness />);
 	await userEvent.click(screen.getByText("Dictate"));
-	await userEvent.click(await screen.findByRole("button", { name: "Use recommended model" }));
+	await userEvent.click(await screen.findByRole("button", { name: "Use Phonon 2.5" }));
 	await userEvent.click(screen.getByRole("button", { name: "Close" }));
 	await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	reply({ data: { ...installed, selected: model.id } });
@@ -178,7 +178,7 @@ it("starts straight away with an already installed recommendation, without downl
 	render(<Harness />);
 	await userEvent.click(screen.getByText("Dictate"));
 	await screen.findByText(/Already installed/);
-	await userEvent.click(screen.getByRole("button", { name: "Use recommended model" }));
+	await userEvent.click(screen.getByRole("button", { name: "Use Phonon 2.5" }));
 	await waitFor(() => expect(start).toHaveBeenCalledOnce());
 	expect(api.POST).toHaveBeenCalledExactlyOnceWith("/api/v1/dictation", {
 		body: { action: "select", model: model.id },
@@ -188,9 +188,9 @@ it("keeps failures retryable and does not remember an unsuccessful choice", asyn
 	render(<Harness />);
 	await userEvent.click(screen.getByText("Dictate"));
 	api.POST.mockResolvedValue({ error: { message: "Download failed" } });
-	await userEvent.click(await screen.findByRole("button", { name: "Use recommended model" }));
+	await userEvent.click(await screen.findByRole("button", { name: "Use Phonon 2.5" }));
 	expect(await screen.findByRole("alert")).toHaveTextContent("Download failed");
-	expect(screen.getByRole("button", { name: "Use recommended model" })).toBeEnabled();
+	expect(screen.getByRole("button", { name: "Use Phonon 2.5" })).toBeEnabled();
 	expect(localStorage.getItem(dictationUpgradeKey)).toBeNull();
 	expect(start).not.toHaveBeenCalled();
 });
@@ -229,7 +229,7 @@ it("does not select or start in another chat after a delayed install response", 
 	);
 	const view = render(<Harness />);
 	await userEvent.click(screen.getByText("Dictate"));
-	await userEvent.click(await screen.findByRole("button", { name: "Use recommended model" }));
+	await userEvent.click(await screen.findByRole("button", { name: "Use Phonon 2.5" }));
 	view.rerender(<Harness scope="chat-b" />);
 	resolve({ data: installed });
 	await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -244,7 +244,7 @@ it("closes the chooser when a download starts, so nothing waits on it, and says 
 	const busy = { ...initial, installing: model.id, progressDone: 78, progressTotal: 156 };
 	api.POST.mockResolvedValue({ data: busy });
 	api.GET.mockResolvedValue({ data: busy });
-	await userEvent.click(await screen.findByRole("button", { name: "Use recommended model" }));
+	await userEvent.click(await screen.findByRole("button", { name: "Use Phonon 2.5" }));
 	await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	expect(api.toast).toHaveBeenCalledWith(
 		"Downloading Phonon 2.5. Dictation is ready when it finishes.",
@@ -259,7 +259,7 @@ it("selects the model when the background download finishes, says so, and does n
 	const busy = { ...initial, installing: model.id, progressDone: 78, progressTotal: 156 };
 	api.POST.mockResolvedValue({ data: busy });
 	api.GET.mockResolvedValue({ data: busy });
-	await userEvent.click(await screen.findByRole("button", { name: "Use recommended model" }));
+	await userEvent.click(await screen.findByRole("button", { name: "Use Phonon 2.5" }));
 	await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	api.GET.mockResolvedValue({ data: installed });
 	api.POST.mockResolvedValue({ data: { ...installed, selected: model.id } });
@@ -284,7 +284,7 @@ it("reports a failed background download in a toast", async () => {
 	render(<Harness />);
 	await userEvent.click(screen.getByText("Dictate"));
 	api.POST.mockResolvedValue({ data: { ...initial, installing: model.id } });
-	await userEvent.click(await screen.findByRole("button", { name: "Use recommended model" }));
+	await userEvent.click(await screen.findByRole("button", { name: "Use Phonon 2.5" }));
 	await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	api.GET.mockResolvedValue({ data: { ...initial, error: "Disk is full" } });
 	await waitFor(
@@ -306,4 +306,54 @@ it("does not open the chooser or start dictating while a download is running", a
 	await new Promise((resolve) => setTimeout(resolve, 20));
 	expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 	expect(start).not.toHaveBeenCalled();
+});
+
+const catalog = [
+	{ ...model, languages: ["en", "de"] },
+	{ ...model, id: "phonon-2.5-en", languages: ["en"] },
+	{ ...model, id: "handy-computer/parakeet-unified-en-0.6b-gguf", languages: ["en"] },
+	{ ...model, id: "handy-computer/parakeet-tdt-0.6b-v3-gguf", languages: ["en", "de"] },
+	{ ...model, id: "handy-computer/whisper-small-gguf", languages: ["en", "de", "hi"] },
+];
+it("offers Phonon, Whisper and the best overall model, and nothing else from the catalog", async () => {
+	api.GET.mockResolvedValue({ data: { ...initial, selected: "", models: catalog } });
+	render(<Harness />);
+	await userEvent.click(screen.getByText("Dictate"));
+	await screen.findByRole("dialog");
+	const offered = screen.getAllByRole("button", { name: /^Use / });
+	expect(offered.map((row) => row.getAttribute("aria-label"))).toEqual([
+		"Use Phonon 2.5 English",
+		"Use Whisper Small",
+		"Use Parakeet TDT 0.6B v3",
+	]);
+	expect(offered[0]).toHaveTextContent("Recommended");
+	expect(offered[1]).toHaveTextContent("Most languages");
+	expect(offered[2]).toHaveTextContent("Best overall");
+});
+
+it("offers the multilingual Phonon when the daemon's language replaces a cached English one", async () => {
+	setDictationLanguage("en");
+	try {
+		api.GET.mockResolvedValue({ data: { ...initial, selected: "", language: "de", languageConfigured: true, models: catalog } });
+		render(<Harness />);
+		await userEvent.click(screen.getByText("Dictate"));
+		expect(await screen.findByRole("button", { name: "Use Phonon 2.5" })).toHaveAttribute("aria-current", "true");
+		expect(screen.queryByRole("button", { name: "Use Phonon 2.5 English" })).not.toBeInTheDocument();
+	} finally {
+		setDictationLanguage(null);
+	}
+});
+
+it("recommends Whisper for a language the other picks do not speak", async () => {
+	setDictationLanguage("hi");
+	try {
+		api.GET.mockResolvedValue({ data: { ...initial, selected: "", models: catalog } });
+		render(<Harness />);
+		await userEvent.click(screen.getByText("Dictate"));
+		const whisper = await screen.findByRole("button", { name: "Use Whisper Small" });
+		expect(whisper).toHaveAttribute("aria-current", "true");
+		expect(whisper).toHaveTextContent("Recommended");
+	} finally {
+		setDictationLanguage(null);
+	}
 });

@@ -48,6 +48,8 @@ describe("planUsageBanner", () => {
 		expect(planUsageBanner(summary({ usage: full }))).toEqual({ kind: "weeklyReached" });
 		expect(planUsageBanner(summary({ usage: { ...full, weeklyUsedMinutes: 143 * 60 } }))).toEqual({ kind: "windowReached" });
 		expect(planUsageBanner(summary({ usage: { ...full, weeklyUsedMinutes: 143 * 60, windowUsedMinutes: 45 * 60 } })))
+			.toBeNull();
+		expect(planUsageBanner(summary({ usage: usage({ runningOrchestrators: 20, runningWorkers: 30, activeWorkers: 47 }) })))
 			.toEqual({ kind: "slotsFull", slots: 50 });
 	});
 

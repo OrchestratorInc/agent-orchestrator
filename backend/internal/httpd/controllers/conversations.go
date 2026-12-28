@@ -105,7 +105,8 @@ type switchAndContinueService interface {
 
 // ConversationsController owns the Chat routes and the explicit Stop turn route.
 type ConversationsController struct {
-	Svc ConversationService
+	Sessions *SessionsController
+	Svc      ConversationService
 	// BotMentions shares a message with the orchestrators it mentions. Nil refuses mentions.
 	BotMentions BotMentioner
 	// UserMessages counts accepted human steers for product telemetry. Nil
@@ -1206,6 +1207,7 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 	// Older daemons ignore this request field, so clients must negotiate support.
 	response.SupportsExcerpts = true
 	response.SupportsFileReferences = true
+	response.SupportsSteerExcerpts = true
 	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
@@ -1345,21 +1347,25 @@ func chatUserMessage(req SendConversationMessageRequest, sessionID string) (port
 			text = fmt.Sprintf("Attached %d item(s) for context", len(content))
 		}
 	}
-	excerpts := make([]ports.ChatExcerptReference, 0, len(req.Excerpts))
-	for _, excerpt := range req.Excerpts {
+	return ports.ChatUserMessage{
+		Text:            text,
+		Content:         content,
+		Excerpts:        chatExcerptReferences(req.Excerpts),
+		ClientMessageID: req.ClientMessageID,
+		Origin:          domain.MessageOriginHuman,
+		Continuation:    req.Continuation,
+	}, nil
+}
+
+func chatExcerptReferences(requests []ConversationExcerptReferenceRequest) []ports.ChatExcerptReference {
+	excerpts := make([]ports.ChatExcerptReference, 0, len(requests))
+	for _, excerpt := range requests {
 		excerpts = append(excerpts, ports.ChatExcerptReference{
 			ConversationID: excerpt.ConversationID, MessageID: excerpt.MessageID,
 			Revision: excerpt.Revision, Text: excerpt.Text, ID: excerpt.ID, Order: excerpt.Order, Snapshot: excerpt.Snapshot, Comment: excerpt.Comment,
 		})
 	}
-	return ports.ChatUserMessage{
-		Text:            text,
-		Content:         content,
-		Excerpts:        excerpts,
-		ClientMessageID: req.ClientMessageID,
-		Origin:          domain.MessageOriginHuman,
-		Continuation:    req.Continuation,
-	}, nil
+	return excerpts
 }
 
 // sendConversationMessageResponse reports an accepted send. An empty turn means
@@ -1636,6 +1642,7 @@ func writeConversationError(w http.ResponseWriter, r *http.Request, err error) {
 
 func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err error, fallbackCode, fallbackMessage string) {
 	var tooOldErr *ports.ChatAgentVersionError
+	var openCodeHistoryErr ports.OpenCodeHistoryError
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
@@ -1859,6 +1866,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			sessionsvc.ChatAgentUpdateRequiredCode, tooOldErr.Error(), sessionsvc.ChatAgentUpdateRequiredDetails(tooOldErr))
 
+	case errors.As(err, &openCodeHistoryErr):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"OPENCODE_HISTORY_NOT_MOVED", openCodeHistoryErr.Error(), nil)
+
 	case errors.Is(err, ports.ErrChatDriverUnavailable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_DRIVER_UNAVAILABLE", err.Error(), nil)
@@ -2008,6 +2019,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			SenderSessionID:   msg.SenderSessionID,
 			SenderProjectID:   msg.SenderProjectID,
 			SenderDisplayName: msg.SenderDisplayName,
+			SenderHost:        messageSenderHost(msg.SenderHost),
 			ClientMessageID:   msg.ClientMessageID,
 			Streaming:         msg.Streaming,
 			CreatedAt:         msg.CreatedAt.UTC().Format(time.RFC3339),
@@ -2465,4 +2477,11 @@ func orEarlier(turn, fallback string) string {
 		return fallback
 	}
 	return turn + " or an earlier one"
+}
+
+func messageSenderHost(host domain.SenderHost) *MessageSenderHost {
+	if host.HostID == "" {
+		return nil
+	}
+	return &MessageSenderHost{HostID: host.HostID, SessionID: host.SessionID, ProjectID: host.ProjectID}
 }

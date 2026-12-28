@@ -59,8 +59,7 @@ const (
 	// or about to be reaped.
 	SuppressedTerminated
 	// SuppressedExited means the managed pane remains available but its agent
-	// process exited. The pane may now contain an interactive shell, so writing
-	// an agent prompt would execute it as shell input.
+	// process exited, so nothing would read an agent prompt.
 	SuppressedExited
 	// SuppressedAwaitingUser means the session awaits the human — blocked on a
 	// permission decision (Deliver and Nudge), or waiting at the prompt for
@@ -242,7 +241,21 @@ func (g *Guard) DeliverWithComposerCheck(
 	composerBusy func(context.Context, domain.SessionRecord) (bool, func()),
 	after func(context.Context) error,
 ) (Outcome, error) {
-	return g.sendThenChecked(ctx, id, msg, g.refuseDeliver, composerBusy, after)
+	return g.DeliverWithReservation(ctx, id, msg, nil, composerBusy, after)
+}
+
+// DeliverWithReservation runs reserve against the admitted runtime under the
+// same input lease as the composer check and pane write. If the outcome is
+// anything other than Sent, a successful reservation can be cancelled.
+func (g *Guard) DeliverWithReservation(
+	ctx context.Context,
+	id domain.SessionID,
+	msg string,
+	reserve func(context.Context, domain.SessionRecord) error,
+	composerBusy func(context.Context, domain.SessionRecord) (bool, func()),
+	after func(context.Context) error,
+) (Outcome, error) {
+	return g.sendThenChecked(ctx, id, msg, g.refuseDeliver, reserve, composerBusy, after)
 }
 
 // DeliverUnderMutation applies the same just-in-time session safety checks as
@@ -414,10 +427,10 @@ func (g *Guard) NudgeCoordination(ctx context.Context, id domain.SessionID, msg 
 // available without scraping the terminal. Fail closed: a store error
 // suppresses the write rather than pressing Enter on an unknown state.
 func (g *Guard) send(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool)) (Outcome, error) {
-	return g.sendThenChecked(ctx, id, msg, refuse, nil, nil)
+	return g.sendThenChecked(ctx, id, msg, refuse, nil, nil, nil)
 }
 
-func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), composerBusy func(context.Context, domain.SessionRecord) (bool, func()), after func(context.Context) error) (Outcome, error) {
+func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), reserve func(context.Context, domain.SessionRecord) error, composerBusy func(context.Context, domain.SessionRecord) (bool, func()), after func(context.Context) error) (Outcome, error) {
 	g.leaseMu.RLock()
 	lease := g.lease
 	g.leaseMu.RUnlock()
@@ -429,7 +442,7 @@ func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg st
 		}
 		defer release()
 	}
-	outcome, err := g.sendAdmitted(ctx, id, msg, refuse, composerBusy)
+	outcome, err := g.sendAdmittedChecked(ctx, id, msg, refuse, reserve, composerBusy)
 	if err == nil && outcome == Sent && after != nil {
 		if afterErr := after(ctx); afterErr != nil {
 			return outcome, afterErr
