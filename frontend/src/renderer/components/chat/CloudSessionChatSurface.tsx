@@ -1101,7 +1101,7 @@ export function toSnapshot(
 	let bySequence: Map<number, CloudCpClientEvent> | undefined;
 	const ownPrompts = new Set<number>();
 	if (editable) for (const event of events) {
-		if (event.type === "chat.user_message" && eventPayload(event).authorUserId === viewerUserId) ownPrompts.add(event.sequence);
+		if (event.type === "chat.user_message" && eventPayload(event).authorUserId === viewerUserId && !(typeof eventPayload(event).senderSessionId === "string" && eventPayload(event).senderSessionId)) ownPrompts.add(event.sequence);
 	}
 	// A turn the usage enforcer cut off when it paused the session for the
 	// plan's limit no longer runs: the sandbox is frozen. A newer control plane
