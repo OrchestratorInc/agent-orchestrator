@@ -18,10 +18,7 @@ import { withMoveStateText } from "../lib/cloud-move-state";
 
 export type SessionInterfaceTransition = components["schemas"]["SessionInterfaceTransition"];
 export type SessionInterfaceTransitionStatus =
-	components["schemas"]["SessionInterfaceTransitionStatusResponse"] & {
-		endedAccountMove?: SessionInterfaceTransition;
-		retiredTransitionId?: string;
-	};
+	components["schemas"]["SessionInterfaceTransitionStatusResponse"] & { endedAccountMove?: SessionInterfaceTransition };
 export type SessionInterfaceTransitionPolicy = "drain" | "interrupt";
 export type SessionInterfaceTransitionHistoryPolicy = "strict" | "provider_history";
 export type SessionInterfaceMode = "chat" | "tui";
@@ -278,6 +275,10 @@ export function sessionInterfaceTransitionQueryKey(sessionId: string, context?: 
 	return ["session-interface-transition", sessionId] as const;
 }
 
+// A start response can arrive after several switches have already completed.
+// Remember their IDs only for the lifetime of this account's session query.
+const retiredTransitions = new WeakMap<InterfaceTransitionPollQuery, Set<string>>();
+
 export function acceptSessionTransition(
 	queryClient: QueryClient,
 	queryKey: ReturnType<typeof sessionInterfaceTransitionQueryKey>,
@@ -285,9 +286,9 @@ export function acceptSessionTransition(
 	previousId?: string,
 	signal?: AbortSignal,
 ): "preserve" | "refresh" | "reconcile" {
-	const state = queryClient.getQueryState<SessionInterfaceTransitionStatus>(queryKey);
-	// The POST may arrive after polling has already observed completion.
-	if (!state || state.data?.retiredTransitionId === transition.id) return "preserve";
+	const query = queryClient.getQueryCache().find<SessionInterfaceTransitionStatus>({ queryKey, exact: true });
+	if (!query || retiredTransitions.get(query)?.has(transition.id)) return "preserve";
+	const { state } = query;
 	const current = state.data?.transition ?? state.data?.endedAccountMove;
 	if (current?.id === transition.id) return interfaceTransitionIsActive(state.data?.transition) ? "refresh" : "preserve";
 	if (current && current.id !== previousId) return interfaceTransitionIsActive(state.data?.transition) ? "preserve" : "reconcile";
@@ -358,7 +359,6 @@ function useSessionInterfaceTransitionStatusQuery(
 					reason: transitionStatus.reason,
 					transition: toSessionInterfaceTransition(transitionStatus.transition) ?? completedTransition,
 					endedAccountMove,
-					retiredTransitionId: previous?.retiredTransitionId,
 					currentMode: sessionResponse.session.interfaceMode,
 				} as SessionInterfaceTransitionStatus & { currentMode?: SessionInterfaceMode };
 			}
@@ -615,9 +615,12 @@ export function useSessionInterfaceTransition(
 	// retire our inferred completion so a later switch elsewhere cannot replay it.
 	useEffect(() => {
 		if (!isCloud || settling || transition?.phase !== "completed" || transition.targetMode !== workspaceMode) return;
-		queryClient.setQueryData<SessionInterfaceTransitionStatus>(statusKey, (current) =>
-			current?.transition === transition ? { ...current, transition: undefined, retiredTransitionId: transition.id } : undefined,
-		);
+		const cached = queryClient.getQueryCache().find<SessionInterfaceTransitionStatus>({ queryKey: statusKey, exact: true });
+		if (cached?.state.data?.transition !== transition) return;
+		const retired = retiredTransitions.get(cached) ?? new Set<string>();
+		retired.add(transition.id);
+		retiredTransitions.set(cached, retired);
+		queryClient.setQueryData<SessionInterfaceTransitionStatus>(statusKey, { ...cached.state.data, transition: undefined });
 	}, [isCloud, queryClient, settling, statusKey, transition, workspaceMode]);
 	// A local start refusal records a durable-free error. If any client then opens
 	// a real transition, that newer durable row supersedes the stale refusal: the

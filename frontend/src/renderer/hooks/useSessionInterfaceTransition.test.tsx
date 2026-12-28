@@ -1331,11 +1331,21 @@ describe("interface transition polling through react-query", () => {
 			const completed = result.current.transition!;
 			rerender("tui");
 			await elapse(1);
-			// A later switch from another client must not replay the old loader.
-			rerender("chat");
-			expect(result.current.transition).toBeUndefined();
 			const key = sessionInterfaceTransitionQueryKey("s", { orgId: "org" }, cloudCpMock);
-			expect(acceptSessionTransition(queryClient, key, { ...completed, phase: "requested" })).toBe("preserve");
+			expect(result.current.transition).toBeUndefined();
+			// Another client finishes the reverse switch before the first POST returns.
+			const reverse = { ...completed, id: "second", sourceMode: "tui", targetMode: "chat" } as const;
+			act(() => {
+				queryClient.setQueryData(key, { supported: true, targetMode: "tui", transition: reverse });
+			});
+			await elapse(1);
+			expect(result.current.transition?.id).toBe(reverse.id);
+			rerender("chat");
+			await elapse(1);
+			expect(result.current.transition).toBeUndefined();
+			for (const ended of [reverse, completed]) {
+				expect(acceptSessionTransition(queryClient, key, { ...ended, phase: "requested" })).toBe("preserve");
+			}
 		}
 		await elapse(30_000);
 		expect(read).toHaveBeenCalledTimes(2);
