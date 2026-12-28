@@ -103,8 +103,10 @@ export function useFileAnnotation(sessionId: string, options: UseFileAnnotationO
 		commitStatus("idle");
 		const open = current.find((entry) => fileAnnotationKey(entry.target) === key);
 		if (open?.target.restored) {
-			const { restored: _restored, ...target } = open.target;
-			commitEntries([...current.filter((entry) => entry !== open), { ...open, target }]);
+			// Picked again, it is on the file as it is now.
+			const next = { ...open, target: { ...nextTarget, source } };
+			keepDraft(draftsKey, next, true);
+			commitEntries([...current.filter((entry) => entry !== open), next]);
 			return;
 		}
 		if (open) {

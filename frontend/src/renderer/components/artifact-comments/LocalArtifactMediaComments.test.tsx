@@ -21,8 +21,8 @@ const render = ((ui: ReactElement, options?: Parameters<typeof baseRender>[1]) =
 const KEY = artifactCommentsKey("sess-1", "shot.png");
 const sendMessage = vi.fn<(message: string) => Promise<void>>();
 
-function View() {
-	const queue = useArtifactCommentQueue({ name: "shot.png", path: "shot.png", sendMessage, sessionId: "sess-1" });
+function View({ version }: { version?: string }) {
+	const queue = useArtifactCommentQueue({ artifact: { version }, name: "shot.png", path: "shot.png", sendMessage, sessionId: "sess-1" });
 	return <LocalArtifactMediaComments kind="image" queue={queue} src="https://files.test/shot.png" title="shot.png" />;
 }
 
@@ -116,6 +116,18 @@ describe("LocalArtifactMediaComments", () => {
 
 		open();
 		expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+	});
+
+	it("marks a comment brought back after the image changed with the version it was written on", async () => {
+		const first = render(<TooltipProvider><View version="v1" /></TooltipProvider>);
+		fireEvent.load(screen.getByRole("img"));
+		act(() => useArtifactCommentsStore.getState().setPicking(KEY));
+		click();
+		await userEvent.type(await screen.findByRole("textbox"), "Crop this");
+		first.unmount();
+		render(<TooltipProvider><View version="v2" /></TooltipProvider>);
+		await userEvent.type(screen.getByRole("textbox"), "{Enter}");
+		expect(useArtifactCommentsStore.getState().pending[KEY]?.threads?.map((thread) => thread.stamp)).toEqual(["v1"]);
 	});
 
 	it("adds no note on a point of the image without a comment", async () => {

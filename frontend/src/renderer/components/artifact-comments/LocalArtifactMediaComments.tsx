@@ -49,7 +49,7 @@ function asThread(comment: PendingArtifactComment): ArtifactCommentThread | null
 }
 
 /** The comment typed but not added on each image or video, kept while the app runs; closed, it waits for the file's next pick. */
-const mediaDrafts = new Map<string, { anchor: ArtifactCommentAnchor; open: boolean; text: string }>();
+const mediaDrafts = new Map<string, { anchor: ArtifactCommentAnchor; open: boolean; text: string; writtenOn?: string }>();
 
 /** Comments on an unpublished image or video: a point or a box (on a video, at its moment). */
 export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigin, kind, onDraftOpenChange, onError, onStale, positionKey, queue, src, title }: {
@@ -67,7 +67,7 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 	title: string;
 }) {
 	const { t } = useTranslation();
-	const { addAt, canSend, comments, key, noFeedback, owner } = queue;
+	const { addAt, canSend, comments, key, noFeedback, owner, version } = queue;
 	const draftsKey = artifactCommentsKey(owner.sessionId, owner.path, owner.hostId);
 	const setDrawn = useContext(LocalMediaDrawnContext);
 	useLayoutEffect(() => {
@@ -80,6 +80,8 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 		return draft?.open ? draft.anchor : null;
 	});
 	const [picked, setPicked] = useState<ArtifactCommentAnchor | null>(restored);
+	// The version the open box's place was picked on: the file may be rewritten meanwhile.
+	const writtenOn = useRef(restored ? mediaDrafts.get(draftsKey)?.writtenOn : undefined);
 	// A box left open on a file that no longer takes new comments closes.
 	if (picked && noFeedback) setPicked(null);
 	const pickedRef = useRef(picked);
@@ -159,7 +161,8 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 			cardRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
 			return;
 		}
-		if (draft) mediaDrafts.set(draftsKey, { ...draft, anchor, open: true });
+		writtenOn.current = version;
+		if (draft) mediaDrafts.set(draftsKey, { ...draft, anchor, open: true, writtenOn: version });
 		setPicked(anchor);
 	};
 	const close = () => {
@@ -188,20 +191,20 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 					key={artifactCommentAnchorKey(picked)}
 					label={t("chat.annotation.commentLabel")}
 					onAdd={(text) => {
-						addAt({ kind: "media", anchor: picked }, text);
+						addAt({ kind: "media", anchor: picked }, text, "note", writtenOn.current);
 						added();
 					}}
 					onAddToChat={(text) => {
-						addAt({ kind: "media", anchor: picked }, text, "chat");
+						addAt({ kind: "media", anchor: picked }, text, "chat", writtenOn.current);
 						added();
 					}}
 					onClose={close}
 					onDraft={(text) => {
-						if (text.trim()) mediaDrafts.set(draftsKey, { anchor: picked, open: true, text });
+						if (text.trim()) mediaDrafts.set(draftsKey, { anchor: picked, open: true, text, writtenOn: writtenOn.current });
 						else mediaDrafts.delete(draftsKey);
 					}}
 					onSendInChat={(text) => {
-						addAt({ kind: "media", anchor: picked }, text, "send");
+						addAt({ kind: "media", anchor: picked }, text, "send", writtenOn.current);
 						added();
 					}}
 					sendDisabled={!canSend}

@@ -64,8 +64,8 @@ describe("useFileAnnotation", () => {
 		before.unmount();
 
 		const { result } = open();
-		act(() => result.current.begin(first));
-		expect(result.current.targets.map((target) => [target.quote, target.restored])).toEqual([["Second", true], ["First", undefined]]);
+		act(() => result.current.begin({ ...first, writtenOn: "v2" }));
+		expect(result.current.targets.map((target) => [target.quote, target.restored, target.writtenOn])).toEqual([["Second", true, undefined], ["First", undefined, "v2"]]);
 		expect(result.current.draftFor(first)).toBe("On First");
 	});
 
