@@ -200,6 +200,12 @@ func problemKind(err error) domain.AgentAccountProblemKind {
 		return domain.AgentAccountProblemSlow
 	case errors.Is(err, ports.ErrAgentBinaryNotFound), errors.Is(err, exec.ErrNotFound):
 		return domain.AgentAccountProblemCLIMissing
+	case errors.Is(err, ports.ErrAgentAccountSignInExpired):
+		return domain.AgentAccountProblemSignInExpired
+	case errors.Is(err, ports.ErrAgentAccountNoAccess):
+		return domain.AgentAccountProblemNoAccess
+	case errors.Is(err, ports.ErrAgentAccountCLIOutdated):
+		return domain.AgentAccountProblemCLIOutdated
 	}
 	// Some CLI clients pass a timeout on as text only.
 	text := strings.ToLower(err.Error())
@@ -487,6 +493,7 @@ func (s *Service) accountViews(ctx context.Context, accounts []domain.AgentAccou
 	views := make([]AccountView, 0, len(accounts))
 	for _, account := range accounts {
 		def, _ := s.defaultID(ctx, account.Provider)
+		_, launches := domain.AgentHarnessFor(account.Provider)
 		s.mu.Lock()
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
@@ -498,7 +505,7 @@ func (s *Service) accountViews(ctx context.Context, accounts []domain.AgentAccou
 		if account.Device() && listedOnlyWhenInstalled(provider) && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
 			continue
 		}
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name, Refreshing: refreshing}
+		view := AccountView{Account: account, Default: launches && def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name, Refreshing: refreshing}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
@@ -807,6 +814,9 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		if limitsErr != nil {
 			r.limitsErr = limitsErr.Error()
 			r.limitsProblem = problemKind(limitsErr)
+			if errors.Is(limitsErr, ports.ErrAgentAccountRenewalPending) {
+				r.limitsProblem = domain.AgentAccountProblemRenewalPending
+			}
 		} else {
 			r.limits = &limits
 		}
@@ -893,7 +903,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 	} else if prev != nil && !sameLogin {
 		r.limitsSeq = max(r.limitsSeq, prev.confirmedSeq)
-	} else if sameLogin && r.limitsConflict == nil && r.limitsProblem != "" {
+	} else if sameLogin && r.limitsConflict == nil && r.limitsProblem != "" && r.limitsProblem != domain.AgentAccountProblemNoAccess {
 		r.limits = prev.limits
 	}
 	if r.failedOnItsOwn() {
@@ -1296,6 +1306,9 @@ func (s *Service) SetDefault(ctx context.Context, accountID string) error {
 	account, err := s.find(ctx, accountID)
 	if err != nil {
 		return err
+	}
+	if _, launches := domain.AgentHarnessFor(account.Provider); !launches {
+		return ports.ErrAgentAccountProviderMismatch
 	}
 	if err := s.store.SetAgentAccountDefault(ctx, account.Provider, account.ID); err != nil {
 		return err

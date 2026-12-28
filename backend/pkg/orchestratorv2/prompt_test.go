@@ -10,7 +10,7 @@ func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
 	local := SystemPrompt(in)
 	in.Host = Cloud
 	cloud := SystemPrompt(in)
-	for _, localOnly := range []string{"ao subagent", "ao cloud advise", "ao pr merge", "REPOS.md", "pending_respond", "project_instructions_update", "session get|history", "review trigger|ls", "ao session claim-pr <worker-id>"} {
+	for _, localOnly := range []string{"ao subagent", "ao cloud advise", "ao pr merge", "REPOS.md", "pending_respond", "project_instructions_update", "session get|history", "review trigger|ls", "ao session claim-pr <worker-id>", "ao folder", "run `ao folder` yourself now, not a worker"} {
 		if !strings.Contains(local, localOnly) {
 			t.Errorf("local prompt lost %q", localOnly)
 		}
@@ -54,10 +54,10 @@ func TestPromptArchivesOnRequestEverywhereAndOnItsOwnOnlyWhereItCanSeeTheUsersCh
 			t.Errorf("local prompt is missing %q", want)
 		}
 	}
-	if strings.Contains(local, "kill it for being done") || strings.Contains(local, "not a reason to kill") {
+	if strings.Contains(local, "for being done") || strings.Contains(local, "not a reason to kill") {
 		t.Error("local prompt still says being done is not a reason to kill a worker")
 	}
-	if !strings.Contains(cloud, "Don't kill it for being done.") || strings.Contains(cloud, "on your own, each worker") || strings.Contains(cloud, "archive a finished one") {
+	if !strings.Contains(cloud, "Don't kill it just for being done.") || strings.Contains(cloud, "on your own, each worker") || strings.Contains(cloud, "archive a finished one") {
 		t.Error("cloud prompt archives finished workers on its own, but AO Cloud does not show the orchestrator a worker's pin or Archive on merge switch")
 	}
 	in.CloudAutoArchive = true
@@ -72,7 +72,7 @@ func TestPromptArchivesOnRequestEverywhereAndOnItsOwnOnlyWhereItCanSeeTheUsersCh
 			t.Errorf("cloud prompt with a guarded archive is missing %q", want)
 		}
 	}
-	if strings.Contains(guarded, "kill it for being done") {
+	if strings.Contains(guarded, "for being done") {
 		t.Error("cloud prompt with a guarded archive still says not to kill a worker for being done")
 	}
 	if words := len(strings.Fields(guarded)); words > 3200 {
