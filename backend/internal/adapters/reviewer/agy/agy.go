@@ -103,7 +103,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err := seedOnboardingComplete(geminiDir); err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("agy reviewer: seed first-run state: %w", err)
 	}
-	if err := seedTrustedWorkspace(env.ConfigRoot, inv.WorkspacePath); err != nil {
+	if err := seedTrustedWorkspaceDir(geminiDir, inv.WorkspacePath); err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("agy reviewer: seed workspace trust: %w", err)
 	}
 	r.seedHostAuth(env.ConfigRoot)
@@ -281,6 +281,10 @@ const trustedWorkspacesKey = "trustedWorkspaces"
 // prompt root needs no trust entry. Other settings and existing entries are
 // kept; missing, unreadable, or corrupt settings are replaced.
 func seedTrustedWorkspace(configRoot, workspacePath string) error {
+	return seedTrustedWorkspaceDir(filepath.Join(configRoot, ".gemini"), workspacePath)
+}
+
+func seedTrustedWorkspaceDir(geminiDir, workspacePath string) error {
 	workspacePath = strings.TrimSpace(workspacePath)
 	if workspacePath == "" || !filepath.IsAbs(workspacePath) {
 		return nil
@@ -289,11 +293,20 @@ func seedTrustedWorkspace(configRoot, workspacePath string) error {
 	if resolved, err := filepath.EvalSymlinks(workspacePath); err == nil && resolved != candidates[0] {
 		candidates = append(candidates, resolved)
 	}
-	dir := filepath.Join(configRoot, ".gemini", agentagy.CLIStorageDir)
+	dir := filepath.Join(geminiDir, agentagy.CLIStorageDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	path := filepath.Join(dir, "settings.json")
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		path = resolved
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	settings := map[string]json.RawMessage{}
 	if raw, err := os.ReadFile(path); err == nil {
 		if json.Unmarshal(raw, &settings) != nil || settings == nil {

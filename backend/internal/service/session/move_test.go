@@ -45,11 +45,39 @@ func (m moveStore) MarkSessionMoved(_ context.Context, id domain.SessionID, move
 	return true, nil
 }
 
+// SetSessionMoveStarted refuses a cancelled move, as the SQLite store does.
 func (m moveStore) SetSessionMoveStarted(_ context.Context, id domain.SessionID, moveID string, _ time.Time) (bool, error) {
+	if m.cancelledMoves[moveID] {
+		return false, nil
+	}
 	rec, ok := m.sessions[id]
 	rec.MoveStarted = moveID
 	m.sessions[id] = rec
 	return ok, nil
+}
+
+func (m moveStore) CancelMove(_ context.Context, moveID string, _ time.Time) error {
+	if m.cancelledMoves == nil {
+		m.cancelledMoves = map[string]bool{}
+	}
+	m.cancelledMoves[moveID] = true
+	return nil
+}
+
+func (m moveStore) CancelSessionMove(ctx context.Context, id domain.SessionID, moveID string, at time.Time) (bool, error) {
+	rec, ok := m.sessions[id]
+	if !ok || rec.MovedTo != nil {
+		return false, nil
+	}
+	if rec.MoveStarted == moveID {
+		rec.MoveStarted = ""
+		m.sessions[id] = rec
+	}
+	return true, m.CancelMove(ctx, moveID, at)
+}
+
+func (m moveStore) MoveCancelled(_ context.Context, moveID string) (bool, error) {
+	return m.cancelledMoves[moveID], nil
 }
 
 // EndSessionMoveStartedFor clears the move in progress only while it is still
@@ -655,7 +683,7 @@ func TestImportMoveReplayNeedsTheRecordedPlacement(t *testing.T) {
 
 type failingMoveNoter struct{}
 
-func (failingMoveNoter) MoveNote(context.Context, domain.SessionRecord, string, string, int) (string, error) {
+func (failingMoveNoter) MoveNote(context.Context, domain.SessionRecord, string, string, bool, int) (string, error) {
 	return "", errors.New("note failed")
 }
 

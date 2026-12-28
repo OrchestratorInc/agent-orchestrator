@@ -315,7 +315,7 @@ func (c *Claude) readLimits(ctx context.Context, bin, home string, extra ...stri
 			return domain.AgentAccountLimits{}, errors.Errorf("claude get_usage: %s", strings.TrimSpace(line.Response.Error))
 		}
 		body := line.Response.Response
-		if body.RateLimitsAvailable && body.RateLimits == nil {
+		if body.RateLimits == nil && (body.RateLimitsAvailable == nil || *body.RateLimitsAvailable) {
 			return domain.AgentAccountLimits{}, errors.New("claude could not fetch its usage limits")
 		}
 		return body.limits(time.Now().UTC()), nil
@@ -332,7 +332,7 @@ type claudeUsageWindow struct {
 }
 
 type claudeUsageBody struct {
-	RateLimitsAvailable bool `json:"rate_limits_available"`
+	RateLimitsAvailable *bool `json:"rate_limits_available"`
 	RateLimits          *struct {
 		FiveHour    *claudeUsageWindow `json:"five_hour"`
 		SevenDay    *claudeUsageWindow `json:"seven_day"`
@@ -501,7 +501,7 @@ func (c *Claude) PrepareIsolated(home, historyRoot string) error {
 		return errors.Errorf("%w: create history root: %w", ports.ErrAgentAccountUnshared, err)
 	}
 	if err := os.MkdirAll(iso, 0o700); err != nil {
-		return err
+		return errors.Errorf("%w: create isolated account folder: %w", ports.ErrAgentAccountUnshared, err)
 	}
 	keepHistory := map[string]bool{"history.jsonl": true}
 	for _, dir := range claudeHistoryDirs {
@@ -527,8 +527,35 @@ func (c *Claude) PrepareIsolated(home, historyRoot string) error {
 		}
 	}
 	l := readLedger(iso)
-	errs = append(errs, c.shareSettings(iso, l), c.shareGlobalConfigFrom(iso, home, l), l.save())
+	errs = append(errs, seedIsolatedSettings(iso, home, l), c.shareSettings(iso, l), c.shareGlobalConfigFrom(iso, home, l), l.save())
 	return errors.Join(errs...)
+}
+
+func seedIsolatedSettings(iso, home string, l *ledger) error {
+	isoPath := filepath.Join(iso, "settings.json")
+	if _, err := os.Lstat(isoPath); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	originData, err := os.ReadFile(filepath.Join(home, "settings.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := writeIfChanged(isoPath, originData); err != nil {
+		return err
+	}
+	if l.fresh {
+		originLedger := readLedger(home)
+		if wrote := originLedger.files["settings.json"]; wrote != nil {
+			l.files["settings.json"] = wrote
+		} else {
+			l.files["settings.json"] = map[string]json.RawMessage{}
+		}
+		l.fresh = false
+	}
+	return nil
 }
 
 // shareSettings shares the user's settings.json into home, key by key and
@@ -611,11 +638,14 @@ func (c *Claude) shareGlobalConfigFrom(home, accountHome string, l *ledger) erro
 	}
 	if accountHome != "" {
 		if origin, err := readObject(filepath.Join(accountHome, ".claude.json")); err == nil {
-			for _, key := range []string{"oauthAccount", "customApiKeyResponses"} {
-				if _, exists := account[key]; !exists {
-					if value, ok := origin[key]; ok {
-						account[key], changed = value, true
-					}
+			if _, exists := account["oauthAccount"]; !exists {
+				if value, ok := origin["oauthAccount"]; ok {
+					account["oauthAccount"], changed = value, true
+				}
+			}
+			if originResp, ok := origin["customApiKeyResponses"]; ok {
+				if merged, didChange := mergeApprovedAPIKeys(account["customApiKeyResponses"], originResp); didChange {
+					account["customApiKeyResponses"], changed = merged, true
 				}
 			}
 		}
@@ -627,6 +657,42 @@ func (c *Claude) shareGlobalConfigFrom(home, accountHome string, l *ledger) erro
 		return nil
 	}
 	return writeObject(path, account)
+}
+
+func mergeApprovedAPIKeys(current, origin json.RawMessage) (json.RawMessage, bool) {
+	if len(current) == 0 {
+		return origin, true
+	}
+	var dst, src struct {
+		Approved []string `json:"approved"`
+		Rejected []string `json:"rejected"`
+	}
+	if json.Unmarshal(origin, &src) != nil {
+		return nil, false
+	}
+	_ = json.Unmarshal(current, &dst)
+	changed := false
+	for _, key := range src.Approved {
+		if slices.Contains(dst.Rejected, key) {
+			dst.Rejected = slices.DeleteFunc(dst.Rejected, func(s string) bool { return s == key })
+			changed = true
+		}
+		if !slices.Contains(dst.Approved, key) {
+			dst.Approved = append(dst.Approved, key)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil, false
+	}
+	if dst.Rejected == nil {
+		dst.Rejected = []string{}
+	}
+	raw, err := json.Marshal(dst)
+	if err != nil {
+		return nil, false
+	}
+	return raw, true
 }
 
 // claudeApprovedKeyChars is how much of a key Claude Code keeps to remember

@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitydispatch"
+	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/fx/herdr"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/container/dockerreap"
@@ -311,7 +312,7 @@ type sessionLifecycle interface {
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
 	SetCanvasEnabled(enabled func(context.Context) bool)
 	SetClaudeInChrome(mode func(context.Context) domain.ClaudeInChromeMode, enabled func(domain.ClaudeInChromeMode, map[string]string, string) bool)
-	SetClaudeHistory(root string, enabled func(context.Context) bool)
+	SetClaudeHistory(root string, enabled func(context.Context) bool, applyAutoMemory func(env map[string]string, projectPath, workspacePath string))
 	RefreshClaudeInChrome(ctx context.Context)
 	ClaudeInChromeProgress() domain.ClaudeInChromeProgress
 	RetryVersionMoves(ctx context.Context) error
@@ -330,11 +331,12 @@ type sessionLifecycle interface {
 	WaitAgentSwitchWorkers(ctx context.Context) error
 	StopAgentsForQuit(ctx context.Context) error
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	KillMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (bool, error)
 	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 	StopTUITurn(ctx context.Context, id domain.SessionID) error
 	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
 	SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error
-	SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error
+	SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error
 	// SetShellTerminalCloser late-binds Kill/Cleanup to close a session's
 	// scoped shell terminals before its worktree is torn down. shellterm.Service
 	// is built after Session Manager during boot (see startShellTerminals), so
@@ -484,6 +486,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	// Guard the typed nil some tests pass, so reads list files by path instead.
 	if artifactVersions != nil {
 		deps.ArtifactTracker = artifactVersions
+		mgr.SetArtifactScanner(artifactVersions)
 	}
 	sessionSvc := sessionsvc.NewWithDeps(deps)
 	mgr.SetBranchStateRecorder(sessionSvc)
@@ -509,9 +512,11 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 			reviewcore.WithRunFilePath(cfg.RunFilePath),
 			reviewcore.WithAgentAuth(reviewerAgentAuth{readiness: agentReadiness}),
 			reviewcore.WithAccountEnv(reviewerAccounts),
+			reviewcore.WithClaudeAutoMemory(claudecodeagent.ApplyAutoMemoryEnv),
 			reviewcore.WithReviewerChat(reviewerChat)),
 
-		ChatRecoveryDone: reviewerRecoveryDone,
+		InstalledReviewer: installedReviewer(agentReadiness),
+		ChatRecoveryDone:  reviewerRecoveryDone,
 		// The reaper's first pass settles runs a previous daemon left active.
 		AwaitBootPass: true,
 	})
@@ -539,7 +544,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 }
 
 // runtimeMessageSender is the narrow part of the concrete runtime needed by
-// ao send. Both tmux.Runtime and conpty.Runtime implement this via SendMessage.
+// ao send. conpty.Runtime implements this via SendMessage.
 type runtimeMessageSender interface {
 	SendMessage(ctx context.Context, handle ports.RuntimeHandle, message string) error
 }
@@ -739,6 +744,23 @@ func (a agentRegistry) Agent(harness domain.AgentHarness) (ports.Agent, bool) {
 	return agent, ok
 }
 
+func installedReviewer(readiness ports.AgentReadinessProvider) func(context.Context, domain.ReviewerHarness, bool) domain.ReviewerHarness {
+	return func(ctx context.Context, harness domain.ReviewerHarness, saved bool) domain.ReviewerHarness {
+		agent := domain.AgentHarness(harness)
+		if readiness == nil || domain.OtherOpenCode(agent) == "" {
+			return harness
+		}
+		if saved {
+			agent = ports.SavedOpenCode(ctx, readiness, agent)
+		}
+		snapshot, err := readiness.EnsureAgentReadiness(ctx, string(agent), domain.AgentReadinessPurposeLaunch)
+		if err != nil || snapshot.ID == "" {
+			return harness
+		}
+		return domain.ReviewerHarness(snapshot.ID)
+	}
+}
+
 type reviewerAgentAuth struct {
 	readiness ports.AgentReadinessProvider
 }
@@ -848,6 +870,8 @@ var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
 var _ sessionmanager.ChatLaunchRestarter = chatLauncher{}
 var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
 var _ sessionmanager.ChatSettler = chatLauncher{}
+var _ sessionmanager.ChatMover = chatLauncher{}
+var _ sessionmanager.ChatSendHolder = chatLauncher{}
 var _ interface {
 	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)
 	ArmChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
@@ -947,7 +971,7 @@ func (c chatLauncher) RunBackgroundTask(ctx context.Context, harness domain.Agen
 	return c.svc.RunBackgroundTask(ctx, harness, cfg, prompt, content...)
 }
 
-func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
+func (c chatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	return c.svc.StartChatTurn(ctx, id, text, sender)
 }
 
@@ -959,11 +983,15 @@ func (c chatLauncher) RelaySessionChatTurnState(ctx context.Context, id domain.S
 	return c.svc.RelaySessionChatTurnState(ctx, id, text, clientMessageID, options)
 }
 
-func (c chatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
+func (c chatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	turn, err := c.svc.QueueUserMessage(ctx, id, ports.ChatUserMessage{
 		Text:               text,
-		SenderSessionID:    string(sender),
+		Content:            sender.Content,
+		SenderSessionID:    string(sender.SessionID),
+		SenderDisplayName:  sender.AutomationName,
+		ClientMessageID:    string(sender.AutomationRunID),
 		SpawnOpeningPrompt: true,
+		AuthoredByUser:     sender.UserTask,
 		// The opening prompt is the user's own task brief, whatever carries it.
 		Origin: domain.MessageOriginHuman,
 	})
@@ -983,6 +1011,29 @@ func (c chatLauncher) OpenChats() []domain.SessionID {
 
 func (c chatLauncher) ChatSettled(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.ChatSettled(ctx, id)
+}
+
+func (c chatLauncher) ChatMidTurn(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.ChatMidTurn(ctx, id)
+}
+
+func (c chatLauncher) HoldChatForMove(ctx context.Context, id domain.SessionID, stopTurn bool, keep func([]domain.SessionTransferMessage) error) error {
+	err := c.svc.HoldChatForMove(ctx, id, stopTurn, keep)
+	switch {
+	case errors.Is(err, chatsvc.ErrTurnRunning), errors.Is(err, chatsvc.ErrControllerHandoff) && !stopTurn:
+		return sessionmanager.ErrTransferAgentBusy
+	case errors.Is(err, chatsvc.ErrControllerHandoff):
+		return sessionmanager.ErrInterfaceTransitionInProgress
+	}
+	return err
+}
+
+func (c chatLauncher) HasChatMessage(ctx context.Context, id domain.SessionID, clientMessageID string) (bool, error) {
+	return c.svc.HasChatMessage(ctx, id, clientMessageID)
+}
+
+func (c chatLauncher) NoteUnsentForMove(ctx context.Context, id domain.SessionID, key string, message domain.SessionTransferMessage) error {
+	return c.svc.NoteUnsentForMove(ctx, id, key, message)
 }
 
 func (c chatLauncher) HasLiveChatController(id domain.SessionID) bool {
@@ -1010,6 +1061,8 @@ func (c chatLauncher) RestartForLaunchChange(ctx context.Context, id domain.Sess
 }
 
 func (c chatLauncher) HasChatView(id domain.SessionID) bool { return c.svc.HasChatView(id) }
+
+func (c chatLauncher) HoldSends(id domain.SessionID) func() { return c.svc.HoldSends(id) }
 
 func (c chatLauncher) SaveConversationModel(ctx context.Context, id domain.SessionID, model, effort string) error {
 	return c.svc.SaveConversationModel(ctx, id, model, effort)

@@ -232,6 +232,7 @@ if (typeof window !== "undefined") {
 	document.elementFromPoint = (() => null) as typeof document.elementFromPoint;
 
 	window.ao = {
+		wrapped: { stats: async () => null, prefetch: () => undefined },
 		triage: { launch: async () => ({ ok: true }) },
 		awake: {
 			pushes: false,
@@ -246,6 +247,7 @@ if (typeof window !== "undefined") {
 		},
 		app: {
 			getVersion: async () => "0.0.0-test",
+			flushStorage: () => undefined,
 			chooseDirectory: async () => null,
 			chooseDirectories: async () => [],
 			chooseZipFile: async () => null,
@@ -362,6 +364,12 @@ if (typeof window !== "undefined") {
 			removeGrant: async () => undefined,
 			onProgress: () => () => undefined,
 		},
+		cloudMove: {
+			uploadArtifacts: async () => ({ left: [] }),
+			downloadArtifacts: async () => ({ files: [], left: [] }),
+			cancelArtifacts: () => undefined,
+			onArtifactsProgress: () => () => undefined,
+		},
 		cloudArtifact: {
 			fetch: async () => new Uint8Array(),
 			fetchShared: async () => ({ bytes: new Uint8Array(), name: "", contentType: "" }),
@@ -369,6 +377,7 @@ if (typeof window !== "undefined") {
 			onFrameNavigated: () => () => undefined,
 		},
 		artifactSnapshot: {
+			paint: async () => null,
 			request: async () => false,
 		},
 		daemon: {
@@ -605,7 +614,7 @@ if (typeof window !== "undefined") {
 		},
 		tray: {
 			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
+			onOpenOrchestrator: () => () => undefined,
 		},
 		appState: {
 			firstRunLaunch: () => false,
@@ -664,6 +673,7 @@ if (typeof window !== "undefined") {
 		remotes: {
 			list: async () => [],
 			syncAccountHosts: async () => undefined,
+			rename: async () => false,
 			linkAccountHost: async () => undefined,
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,

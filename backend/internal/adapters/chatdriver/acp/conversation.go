@@ -111,8 +111,10 @@ type conversation struct {
 	suppressSessionModes bool
 	// probeConfig, when set, collects config-option updates for a discovery
 	// probe; guarded by mu. See probe_settle.go.
-	probeConfig          *probeConfigRecorder
-	backgroundObserved   backgroundtasks.Tracker
+	probeConfig        *probeConfigRecorder
+	backgroundObserved backgroundtasks.Tracker
+	// Async tasks first seen in the current history replay, not while they ran.
+	replayedAsyncTasks   map[string]bool
 	conn                 *acpsdk.ClientSideConnection
 	legacyWire           *legacyACPTransport
 	proc                 *process
@@ -2341,6 +2343,25 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 	// AO busy after accepting session/cancel so a restart cannot start a second
 	// root prompt while the first one is still executing downstream.
 	return nil
+}
+
+// WaitTurnIdle waits until the active or prepared ACP prompt releases ownership.
+func (c *conversation) WaitTurnIdle(ctx context.Context) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		c.mu.Lock()
+		idle := c.closed || (c.activeTurn == "" && c.prepared == nil)
+		c.mu.Unlock()
+		if idle {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 // turnInterruptedLocked reports whether session/cancel was sent for turnID.

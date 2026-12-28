@@ -124,7 +124,7 @@ func (m *Manager) preflightAccountTarget(
 	if err != nil {
 		return err
 	}
-	if rec.Metadata.ClaudeHistoryDir != "" && rec.Harness == domain.HarnessClaudeCode && strings.TrimSpace(env["CLAUDE_CONFIG_DIR"]) == "" {
+	if rec.Metadata.ClaudeHistoryDir != "" && rec.Harness == domain.HarnessClaudeCode && transition.TargetAccountID == domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude) {
 		return errors.Errorf("%w: isolated history is currently limited to saved accounts", ErrNativeConversationMissing)
 	}
 	config := restoredAgentConfig(rec, project.Config)

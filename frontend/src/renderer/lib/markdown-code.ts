@@ -1,7 +1,7 @@
 /**
  * A Markdown text's code, as [start, end) offsets: fenced blocks and inline
  * code spans. Text inside code is shown as written: an attachment link there is
- * an example, not a file, and HTML there is not cleaned up.
+ * an example, not a file.
  *
  * A fence is a line that starts, after any indent, with three or more
  * backticks or tildes (a backtick fence's line has no other backtick); it runs
@@ -95,15 +95,4 @@ function runLength(text: string, start: number, c: string): number {
 	let n = 0;
 	while (text[start + n] === c) n++;
 	return n;
-}
-
-/** The text with fn applied to each stretch outside code; code is left exactly as written. */
-export function mapOutsideMarkdownCode(text: string, fn: (prose: string) => string): string {
-	let out = "";
-	let last = 0;
-	for (const [start, end] of markdownCodeRanges(text)) {
-		out += fn(text.slice(last, start)) + text.slice(start, end);
-		last = end;
-	}
-	return out + fn(text.slice(last));
 }

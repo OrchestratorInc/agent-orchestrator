@@ -36,8 +36,11 @@ import { reachIsLoading } from "../../../lib/machineConnection";
 import { useExperiment } from "../../../lib/experiments/store";
 import { useOrchestratorModes } from "../../../lib/orchestratorMode";
 import { ORCHESTRATOR_V2_EXPERIMENT } from "../../../lib/orchestrator/useOrchestratorPresentation";
-import { orchestratorListSections, type OrchestratorListRow as OrchestratorEntry } from "../../../lib/orchestrator/orchestratorList";
+import { orchestratorListSections, orchestratorRows, type OrchestratorListRow as OrchestratorEntry } from "../../../lib/orchestrator/orchestratorList";
 import { OrchestratorListRow } from "../../../lib/orchestrator/OrchestratorListRow";
+import { useCloudReadMarks } from "../../../lib/orchestrator/unreadReplies";
+import { useLatestMessages } from "../../../lib/orchestrator/useLatestMessages";
+import { useCloudOrchestratorOffer } from "../../../lib/orchestrator/useOrchestratorPlaces";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
@@ -77,18 +80,19 @@ export default function ProjectsScreen() {
 	const cloudReady = Boolean(cloud) && cloudProjectsLoaded;
 	const cloudPending = !cloud && (cloudStatus === "loading" || cloudStatus === "connecting");
 	// Signed in to Cloud with its first list not in yet: still loading, not
-	// "No projects". A first read that failed says so, with Retry: projects
-	// aren't polled, so nothing else would read them again.
+	// "No projects". A first read that failed says so, with Retry.
 	const cloudLoading = Boolean(cloud) && !cloudProjectsLoaded && !cloudProjectsError;
 	const cloudFailed = Boolean(cloud) && !cloudProjectsLoaded && Boolean(cloudProjectsError);
 	useFocusEffect(useCallback(() => watchCloud(), [watchCloud]));
+	useFocusEffect(useCallback(() => { void refreshCloudProjects(); }, [refreshCloudProjects]));
 	// A project goes on a connected machine, from one of its folders or a
 	// clone, or in Orchestrator Cloud; the sheet offers whichever can be made.
 	const canCreateLocalProject = useMemo(() => connectedSpawnHosts(hostStates).length > 0, [hostStates]);
 	// On an Orchestrator V2 machine a new project is a new orchestrator.
 	const orchestratorsOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
 	const modeOf = useOrchestratorModes();
-	const newOrchestrator = orchestratorsOn && hostStates.some((host) => host.connection === "open" && modeOf(host.hostId) === "v2");
+	const cloudOrchestrators = useCloudOrchestratorOffer();
+	const newOrchestrator = orchestratorsOn && (cloudOrchestrators || hostStates.some((host) => host.connection === "open" && modeOf(host.hostId) === "v2"));
 	const newProject = useCallback(() => router.push(newOrchestrator ? "/orchestrator/new" : "/cloud/new-project"), [newOrchestrator, router]);
 	// With no machine connected the sheet can only make a cloud project, so it says so.
 	const newProjectLabel = newOrchestrator ? "New orchestrator" : canCreateLocalProject ? "New project" : "New cloud project";
@@ -128,17 +132,19 @@ export default function ProjectsScreen() {
 		() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data),
 		[cloud, hostStates],
 	);
+	const latestMessages = useLatestMessages(useMemo(() => (orchestratorsOn ? orchestratorRows(rows, modeOf) : []), [modeOf, orchestratorsOn, rows]));
+	const cloudReadMarks = useCloudReadMarks();
 	const items = useMemo((): ListItem[] => {
 		const plain = (list: readonly HostedProjectRow[]) => list.map((row): ListItem => ({ kind: "project", key: hostedProjectKey(row.project), row }));
 		if (!orchestratorsOn) return plain(rows);
-		const { orchestrators, projects } = orchestratorListSections(rows, (hostId) => modeOf(hostId));
+		const { orchestrators, projects } = orchestratorListSections(rows, modeOf, latestMessages, cloudReadMarks);
 		if (orchestrators.length === 0) return plain(rows);
 		return [
 			{ kind: "header", key: "header:orchestrators", label: "Orchestrators", count: orchestrators.length },
 			...orchestrators.map((entry): ListItem => ({ kind: "orchestrator", key: `orchestrator:${hostedProjectKey(entry.row.project)}`, entry })),
 			...(projects.length > 0 ? [{ kind: "header", key: "header:projects", label: "Projects", count: projects.length } as ListItem, ...plain(projects)] : []),
 		];
-	}, [modeOf, orchestratorsOn, rows]);
+	}, [cloudReadMarks, latestMessages, modeOf, orchestratorsOn, rows]);
 	// Projects people in other organizations shared with this person, after
 	// the person's own, as the desktop lists them below its own projects.
 	const { entries: sharedEntries } = useSharedProjects();

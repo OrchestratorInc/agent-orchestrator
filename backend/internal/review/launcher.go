@@ -15,13 +15,13 @@ import (
 	"sync"
 	"time"
 
-	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
+	"github.com/aoagents/agent-orchestrator/backend/internal/review/terminal"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -163,11 +163,10 @@ type ReviewerChatController interface {
 	StopReviewChat(context.Context, string) error
 }
 
-const reviewerChatHandlePrefix = "review-chat:"
+const reviewerChatHandlePrefix = domain.ReviewerChatHandlePrefix
 
 // reviewerRuntime is the runtime surface the launcher needs: create a pane,
-// inject a message into a running pane, and probe liveness. The tmux runtime
-// satisfies it.
+// inject a message into a running pane, and probe liveness.
 type reviewerRuntime interface {
 	Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error)
 	Destroy(ctx context.Context, handle ports.RuntimeHandle) error
@@ -205,7 +204,8 @@ type agentLauncher struct {
 	// session under review, so the reviewer runs under the same login the
 	// worker does rather than the daemon's device login. Nil on a build with
 	// no account providers (self-hosted), where device login is all there is.
-	accountEnv ReviewerAccountEnv
+	accountEnv       ReviewerAccountEnv
+	claudeAutoMemory func(env map[string]string, projectPath, workspacePath string)
 }
 
 // ReviewerAccountEnv reads a worker session's agent-account launch environment
@@ -276,6 +276,14 @@ func WithExecutable(executable func() (string, error)) LauncherOption {
 func WithAccountEnv(accounts ReviewerAccountEnv) LauncherOption {
 	return func(l *agentLauncher) {
 		l.accountEnv = accounts
+	}
+}
+
+// WithClaudeAutoMemory wires the callback that preserves shared Claude
+// auto-memory when a reviewer runs under an isolated history directory.
+func WithClaudeAutoMemory(apply func(env map[string]string, projectPath, workspacePath string)) LauncherOption {
+	return func(l *agentLauncher) {
+		l.claudeAutoMemory = apply
 	}
 }
 
@@ -704,7 +712,6 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		if resolveErr != nil {
 			return LaunchResult{}, errors.Errorf("resolve Orchestrator executable: %w", resolveErr)
 		}
-		env[sessionmanager.EnvSupervisedProcess] = "1"
 		supervisorArgv := []string{executable, "agent-process", "supervise", "--session", handleID}
 		if reviewID := strings.TrimSpace(spec.ReviewSessionID); reviewID != "" {
 			supervisorArgv = append(supervisorArgv, "--activity-review", reviewID)
@@ -1211,11 +1218,6 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // the raw ring's completed lines; runtimes without a rendered view fall back
 // to raw output.
 func (l *agentLauncher) readinessOutput(ctx context.Context, handle ports.RuntimeHandle, lines int, rendered, requireRendered bool) (string, error) {
-	if requireRendered {
-		if reader, ok := l.runtime.(ports.StyledTerminalViewportReader); ok {
-			return reader.GetStyledViewport(ctx, handle, lines)
-		}
-	}
 	if rendered {
 		if reader, ok := l.runtime.(ports.StyledTerminalOutputReader); ok {
 			output, err := reader.GetStyledOutput(ctx, handle, lines)
@@ -1323,16 +1325,8 @@ func (l *agentLauncher) workerAccountEnv(ctx context.Context, spec LaunchSpec) (
 	if err != nil {
 		return nil, errors.Errorf("read worker account for %s reviewer: %w", spec.Harness, err)
 	}
-	if spec.ClaudeHistoryDir != "" && spec.Harness == domain.ReviewerClaudeCode && strings.TrimSpace(env["CLAUDE_CONFIG_DIR"]) != "" {
-		deviceHome := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
-		if deviceHome == "" {
-			if home, homeErr := os.UserHomeDir(); homeErr == nil && home != "" {
-				deviceHome = filepath.Join(home, ".claude")
-			}
-		}
-		if dir := claudecodeagent.ResolveAutoMemoryDir(deviceHome, env["CLAUDE_CONFIG_DIR"], spec.ProjectPath, spec.WorkspacePath); dir != "" {
-			env[claudecodeagent.AutoMemoryDirEnv] = dir
-		}
+	if spec.ClaudeHistoryDir != "" && spec.Harness == domain.ReviewerClaudeCode && strings.TrimSpace(env["CLAUDE_CONFIG_DIR"]) != "" && l.claudeAutoMemory != nil {
+		l.claudeAutoMemory(env, spec.ProjectPath, spec.WorkspacePath)
 	}
 	return env, nil
 }
@@ -1438,27 +1432,7 @@ func (l *agentLauncher) Alive(ctx context.Context, handleID, launchID string) (b
 	if reviewID, ok := reviewerChatID(handleID); ok && l.chat != nil {
 		return l.chat.ReviewChatAlive(reviewID), nil
 	}
-	if strings.TrimSpace(launchID) != "" {
-		handle := ports.RuntimeHandle{ID: handleID}
-		ref := ports.SupervisedProcessRef{
-			SessionID: domain.SessionID(handleID),
-			LaunchID:  launchID,
-		}
-		tracked, err := l.runtime.HasSupervisedProcessRecord(ctx, handle)
-		if err != nil {
-			return false, err
-		}
-		if !tracked {
-			if probe, ok := l.runtime.(interface {
-				IsUnsupervisedReviewerAlive(context.Context, ports.RuntimeHandle) (bool, error)
-			}); ok {
-				return probe.IsUnsupervisedReviewerAlive(ctx, handle)
-			}
-			return l.runtime.IsChildAlive(ctx, handle)
-		}
-		return l.runtime.IsExactSupervisedProcessAlive(ctx, handle, ref)
-	}
-	return l.runtime.IsChildAlive(ctx, ports.RuntimeHandle{ID: handleID})
+	return terminal.Alive(ctx, l.runtime, handleID, launchID)
 }
 
 func (l *agentLauncher) Reusable(harness domain.ReviewerHarness) bool {

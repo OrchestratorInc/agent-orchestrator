@@ -2,13 +2,11 @@ package sessionmanager
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
-	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 type claudeHistoryAccountSupport interface {
@@ -22,17 +20,20 @@ type claudeHistoryDirStore interface {
 	SetSessionClaudeHistoryDir(ctx context.Context, id domain.SessionID, dir string, now time.Time) (bool, error)
 }
 
-func (m *Manager) SetClaudeHistory(root string, enabled func(context.Context) bool) {
+// SetClaudeHistory configures the isolated history root, opt-in toggle, and
+// auto-memory env callback for new saved-account Claude Code sessions.
+func (m *Manager) SetClaudeHistory(root string, enabled func(context.Context) bool, applyAutoMemory func(env map[string]string, projectPath, workspacePath string)) {
 	m.claudeHistoryMu.Lock()
 	defer m.claudeHistoryMu.Unlock()
 	m.claudeHistoryRoot = strings.TrimSpace(root)
 	m.isolateClaudeHistory = enabled
+	m.claudeAutoMemory = applyAutoMemory
 }
 
-func (m *Manager) claudeHistorySettings() (string, func(context.Context) bool) {
+func (m *Manager) claudeHistorySettings() (string, func(context.Context) bool, func(env map[string]string, projectPath, workspacePath string)) {
 	m.claudeHistoryMu.Lock()
 	defer m.claudeHistoryMu.Unlock()
-	return m.claudeHistoryRoot, m.isolateClaudeHistory
+	return m.claudeHistoryRoot, m.isolateClaudeHistory, m.claudeAutoMemory
 }
 
 func (m *Manager) assignClaudeHistoryDir(ctx context.Context, rec *domain.SessionRecord, forkSource domain.SessionID) error {
@@ -53,7 +54,7 @@ func (m *Manager) assignClaudeHistoryDir(ctx context.Context, rec *domain.Sessio
 			dir = strings.TrimSpace(source.Metadata.ClaudeHistoryDir)
 		}
 	} else {
-		root, enabled := m.claudeHistorySettings()
+		root, enabled, _ := m.claudeHistorySettings()
 		if root == "" || enabled == nil || !enabled(ctx) {
 			return nil
 		}
@@ -65,6 +66,15 @@ func (m *Manager) assignClaudeHistoryDir(ctx context.Context, rec *domain.Sessio
 	}
 	if dir == "" {
 		return nil
+	}
+	if forkSource != "" {
+		saved, err := support.IsSavedClaudeAccount(ctx, rec.ID)
+		if err != nil {
+			return err
+		}
+		if !saved {
+			return errors.Errorf("%w: isolated history is currently limited to saved accounts", ErrNativeConversationMissing)
+		}
 	}
 	if err := support.PrepareClaudeHistory(ctx, rec.ID, dir); err != nil {
 		return err
@@ -90,30 +100,34 @@ func (m *Manager) sessionClaudeHistoryDir(ctx context.Context, id domain.Session
 	return strings.TrimSpace(rec.Metadata.ClaudeHistoryDir)
 }
 
-func (m *Manager) applyClaudeAutoMemoryEnv(ctx context.Context, id domain.SessionID, projectID domain.ProjectID, historyDir string, env map[string]string) {
-	if historyDir == "" || env == nil {
+func (m *Manager) refreshClaudeAutoMemoryForWorkspace(ctx context.Context, rec domain.SessionRecord, workspacePath string, env map[string]string) {
+	if rec.Harness != "" && rec.Harness != domain.HarnessClaudeCode {
 		return
 	}
-	deviceHome := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
-	if deviceHome == "" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			deviceHome = filepath.Join(home, ".claude")
-		}
+	historyDir := strings.TrimSpace(rec.Metadata.ClaudeHistoryDir)
+	if historyDir == "" {
+		historyDir = m.sessionClaudeHistoryDir(ctx, rec.ID, rec.Harness)
 	}
-	var projectPath, workspacePath string
+	m.applyClaudeAutoMemoryEnv(ctx, rec.ID, rec.ProjectID, workspacePath, historyDir, env)
+}
+
+func (m *Manager) applyClaudeAutoMemoryEnv(ctx context.Context, id domain.SessionID, projectID domain.ProjectID, workspacePath, historyDir string, env map[string]string) {
+	_, _, applyAutoMemory := m.claudeHistorySettings()
+	if historyDir == "" || env == nil || applyAutoMemory == nil {
+		return
+	}
+	var projectPath string
 	if m.store != nil {
 		if projectID != "" {
 			if proj, found, err := m.store.GetProject(ctx, string(projectID)); err == nil && found {
 				projectPath = proj.Path
 			}
 		}
-		if id != "" {
+		if workspacePath == "" && id != "" {
 			if rec, found, err := m.store.GetSession(ctx, id); err == nil && found {
 				workspacePath = rec.Metadata.WorkspacePath
 			}
 		}
 	}
-	if dir := claudecodeagent.ResolveAutoMemoryDir(deviceHome, env["CLAUDE_CONFIG_DIR"], projectPath, workspacePath); dir != "" {
-		env[claudecodeagent.AutoMemoryDirEnv] = dir
-	}
+	applyAutoMemory(env, projectPath, workspacePath)
 }

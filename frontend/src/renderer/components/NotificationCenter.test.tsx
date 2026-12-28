@@ -148,7 +148,7 @@ function cloudNotificationsResult(items: CloudCpNotification[]) {
 
 const emptyCloudResult = cloudNotificationsResult([]);
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock, useParams: () => paramsMock() }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock, useParams: () => paramsMock(), useSearch: () => ({}) }));
 
 vi.mock("../hooks/useNotificationsQuery", () => ({
 	useClearAllNotificationsMutation: () => ({ isPending: false, mutateAsync: clearAllMock }),
@@ -169,6 +169,9 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => workspaceQueryMock(),
 	useRemoteWorkspaces: () => ({ data: [], failedHostIds: [], loadedProjectHostIds: [], loadedSessionHostIds: [], refetch: vi.fn() }),
 	workspaceQueryKey: ["workspaces"],
+	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
+	cloudSessionsQueryKey: ["cloud-sessions"],
+	cachedRemoteWorkspaces: () => undefined,
 }));
 
 vi.mock("../lib/notifications", async (importOriginal) => ({
@@ -286,61 +289,58 @@ beforeEach(() => {
 	vi.spyOn(window, "open").mockImplementation(() => null);
 });
 
-// The runtime tells the transport which session the user is actually watching.
-// Being on the session route is not enough: the pane shows one terminal at a
-// time, so a shell or reviewer tab hides the agent while the URL is unchanged.
+// The runtime tells the transport which session is open, so only that one stays quiet while AO has focus.
 describe("NotificationRuntime", () => {
-	function renderRuntime() {
+	function renderRuntime(seed?: (queryClient: QueryClient) => void) {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		seed?.(queryClient);
 		render(
 			<QueryClientProvider client={queryClient}>
 				<NotificationRuntime />
 			</QueryClientProvider>,
 		);
-		return connectMock.mock.calls[0][1] as () => string | undefined;
+		return connectMock.mock.calls[0][1] as (sessionId: string) => boolean;
 	}
 
-	it("reports the session while its agent terminal is the one on screen", () => {
+	it("counts the session whose page is open, whichever tab shows, and no other", () => {
 		paramsMock.mockReturnValue({ sessionId: "sess-1" });
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-
-		expect(renderRuntime()()).toBe("sess-1");
-	});
-
-	it.each(["shell", "reviewer"] as const)("reports nothing while a %s terminal covers the agent", (kind) => {
-		paramsMock.mockReturnValue({ sessionId: "sess-1" });
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": kind } });
-
-		expect(renderRuntime()()).toBeUndefined();
-	});
-
-	it("reports nothing while Settings covers the session", () => {
-		paramsMock.mockReturnValue({ sessionId: "sess-1" });
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" }, settingsModal: { scope: "global" } as never });
-
-		expect(renderRuntime()()).toBeUndefined();
-		useUiStore.setState({ settingsModal: null });
-	});
-
-	it("reports nothing off a session route", () => {
-		paramsMock.mockReturnValue({});
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-
-		expect(renderRuntime()()).toBeUndefined();
-	});
-
-	// The transport connects once and outlives navigation, so the getter has to
-	// read live state rather than close over the value it was created with.
-	it("tracks tab switches without reconnecting the stream", () => {
-		paramsMock.mockReturnValue({ sessionId: "sess-1" });
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-		const getVisibleAgentSessionId = renderRuntime();
-
 		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "shell" } });
-		expect(getVisibleAgentSessionId()).toBeUndefined();
+		const isSessionOpen = renderRuntime();
 
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-		expect(getVisibleAgentSessionId()).toBe("sess-1");
+		expect(isSessionOpen("sess-1")).toBe(true);
+		expect(isSessionOpen("sess-2")).toBe(false);
+	});
+
+	it("counts nothing while Settings covers the session, or off a session route", () => {
+		paramsMock.mockReturnValue({ sessionId: "sess-1" });
+		useUiStore.setState({ settingsModal: { scope: "global" } as never });
+		expect(renderRuntime()("sess-1")).toBe(false);
+		useUiStore.setState({ settingsModal: null });
+
+		connectMock.mockReset();
+		paramsMock.mockReturnValue({});
+		expect(renderRuntime()("sess-1")).toBe(false);
+	});
+
+	it("counts an orchestrator's own sessions on its page, not its workers", () => {
+		paramsMock.mockReturnValue({ orchestratorId: "proj-1" });
+		const isSessionOpen = renderRuntime((queryClient) => queryClient.setQueryData(["workspaces"], [{
+			id: "proj-1",
+			sessions: [{ id: "orch-1", kind: "orchestrator" }, { id: "sess-1", kind: "worker" }],
+		}]));
+
+		expect(isSessionOpen("orch-1")).toBe(true);
+		expect(isSessionOpen("sess-1")).toBe(false);
+	});
+
+	it("reads the current route without reconnecting the stream", () => {
+		paramsMock.mockReturnValue({ sessionId: "sess-1" });
+		const isSessionOpen = renderRuntime();
+
+		useUiStore.setState({ settingsModal: { scope: "global" } as never });
+		expect(isSessionOpen("sess-1")).toBe(false);
+		useUiStore.setState({ settingsModal: null });
+		expect(isSessionOpen("sess-1")).toBe(true);
 		expect(connectMock).toHaveBeenCalledTimes(1);
 	});
 });
@@ -803,6 +803,7 @@ describe("NotificationCenter", () => {
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },
+			state: { inputNotification: { sessionId: "sess-1", nonce: expect.any(String) } },
 		});
 	});
 
@@ -898,6 +899,7 @@ describe("NotificationCenter", () => {
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },
+			state: { inputNotification: { sessionId: "sess-1", nonce: expect.any(String) } },
 		});
 	});
 
@@ -1648,16 +1650,16 @@ it.each([false, true])("shows a cloud on the row of a Cloud-started session only
 	useUiStore.setState({ developerMode: revamp, notificationsRevamp: revamp });
 	const message = (id: string, sessionId: string, title: string) => ({ ...allNotifications[0], id, sessionId, target: { kind: "session", sessionId }, title, type: "orchestrator_message" }) as NotificationDTO;
 	const page = notificationQueryResult("all");
-	page.data.pages[0]!.notifications = [message("cloud", "sess-1", "A Cloud agent started Checkout"), message("told", "sess-2", "Acme needs your input")];
+	page.data.pages[0]!.notifications = [message("cloud", "sess-1", "Nightly triage started Checkout from Cloud"), message("told", "sess-2", "Acme needs your input")];
 	notificationQueryMock.mockReturnValue(page);
 	workspaceQueryMock.mockReturnValue({ ...workspaceQueryMock(), data: [{ id: "proj-1", name: "acme/app", sessions: [
-		{ id: "sess-1", isTerminated: true, status: "terminated", title: "Checkout", cloudOrigin: { sessionId: "c1", name: "n", projectName: "acme", walled: true } },
+		{ id: "sess-1", isTerminated: true, status: "terminated", title: "Checkout", cloudOrigin: { sessionId: "c1", name: "n", projectName: "acme" } },
 		{ id: "sess-2", isTerminated: false, status: "working", title: "Orchestrator" },
 	] }] });
 	renderNotificationCenter();
 	await clickOpen();
 
-	const cloud = rowOf("A Cloud agent started Checkout").querySelector(".icon-cloud-filled");
+	const cloud = rowOf("Nightly triage started Checkout from Cloud").querySelector(".icon-cloud-filled");
 	expect(cloud).toHaveAttribute("aria-hidden", "true");
 	expect(cloud?.parentElement).toHaveClass("text-muted-foreground");
 	expect(rowOf("Acme needs your input").querySelector(".icon-cloud-filled")).toBeNull();

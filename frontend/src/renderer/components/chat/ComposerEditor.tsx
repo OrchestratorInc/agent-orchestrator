@@ -143,7 +143,7 @@ export type ComposerEditorHandle = {
 	/** Inserts a file reference chip at the caret (or the end) that sends `wire`. */
 	insertReference(path: string, display: string, wire: string): void;
 	/** Inserts a session or pull request chip at the caret (or the end), as the `@` menu would. */
-	insertChip(reference: ComposerReference): void;
+	insertChip(reference: ComposerReference | ComposerMention): void;
 	/** Types text at the caret (or the end), as if the person had: `@` opens the mention menu. */
 	insertText(text: string): void;
 	/**
@@ -230,7 +230,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 				hoverPreview={() => <PullRequestHoverCard url={href} onBrowserOpen={chatBrowserOpen} />}
 				target="_blank"
 				rel="noreferrer noopener"
-				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 select-none")}
+				className={cn(PULL_REQUEST_CHIP_CLASS, "select-none")}
 			>
 				<PullRequestChipContent href={href} number={pullRequest.number} />
 			</AppLink>
@@ -521,7 +521,7 @@ function $insertComposerReference(path: string, display: string, wire: string): 
 	selection.insertNodes([new ComposerTokenNode("file", path, display, wire), $createTextNode(" ")]);
 }
 
-function $insertComposerChip(reference: ComposerReference): void {
+function $insertComposerChip(reference: ComposerReference | ComposerMention): void {
 	let selection = $getSelection();
 	if (!$isRangeSelection(selection)) {
 		$getRoot().selectEnd();
@@ -1968,13 +1968,20 @@ function FadingPlaceholder({ text }: { text: string }) {
 		const timer = setTimeout(() => setShown(text), PLACEHOLDER_FADE_MS);
 		return () => clearTimeout(timer);
 	}, [text, shown]);
+	const lead = shown.split(", ")[0];
+	const short = lead && lead !== shown ? lead : undefined;
 	return (
 		<span
 			data-slot="composer-placeholder"
 			className="transition-opacity ease-out motion-reduce:transition-none"
 			style={{ opacity: text === shown ? 1 : 0, transitionDuration: `${PLACEHOLDER_FADE_MS}ms` }}
 		>
-			{shown}
+			{short ? (
+				<>
+					<span data-placeholder-full="">{shown}</span>
+					<span data-placeholder-short="">{short}</span>
+				</>
+			) : shown}
 		</span>
 	);
 }
@@ -2077,12 +2084,13 @@ export const ComposerEditor = memo(forwardRef<
 	savedMentionsRef.current = savedMentions;
 	const readSavedMentions = useCallback(() => savedMentionsRef.current?.() ?? [], []);
 	const flushPendingSnapshotRef = useRef<() => void>(() => {});
+	const compositionEndedAtRef = useRef(0);
 
 	const restingHeight = compact ? "min-h-9" : "min-h-14";
 	const composerText = cn("px-[7px] text-body! leading-6", compact ? "py-1" : "pb-1");
 	const placeholderNode = useCallback(
 		() => (
-			<div aria-hidden="true" className={cn(
+			<div aria-hidden="true" data-composer-placeholder="" className={cn(
 				composerText,
 				"text-muted-foreground",
 				suggestion
@@ -2105,7 +2113,8 @@ export const ComposerEditor = memo(forwardRef<
 	return (
 		<LexicalComposer initialConfig={initialConfig}>
 			<ComposerImages.Provider value={images}>
-			<div className={cn("relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
+			<div className="composer-field-frame">
+			<div className={cn("composer-field relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
 				<PlainTextPlugin
 					placeholder={placeholderNode}
 					contentEditable={
@@ -2123,7 +2132,10 @@ export const ComposerEditor = memo(forwardRef<
 							}
 							aria-autocomplete={suggestion ? "both" : "list"}
 							onCompositionStart={() => onCompositionChange(true)}
-							onCompositionEnd={() => onCompositionChange(false)}
+							onCompositionEnd={(event) => {
+								compositionEndedAtRef.current = event.nativeEvent.timeStamp;
+								onCompositionChange(false);
+							}}
 							onBlur={() => {
 								flushPendingSnapshotRef.current();
 								onBlur?.();
@@ -2133,6 +2145,11 @@ export const ComposerEditor = memo(forwardRef<
 								if (FLUSH_BEFORE_KEYS.has(event.key)) flushPendingSnapshotRef.current();
 							}}
 							onKeyDown={(event) => {
+								// IBus Hangul ends the composition first, then delivers the Escape that ended it as a plain key.
+								if (event.key === "Escape" && (event.nativeEvent.isComposing || event.keyCode === 229 || event.nativeEvent.timeStamp <= compositionEndedAtRef.current)) {
+									event.stopPropagation();
+									return;
+								}
 								if (!event.metaKey && !event.ctrlKey && !event.altKey && (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete")) {
 									markComposerTyping();
 								}
@@ -2178,6 +2195,7 @@ export const ComposerEditor = memo(forwardRef<
 					onComplete={onComplete}
 					onEnter={onEnter}
 				/>
+			</div>
 			</div>
 			</ComposerImages.Provider>
 		</LexicalComposer>

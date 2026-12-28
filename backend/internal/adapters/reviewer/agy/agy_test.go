@@ -618,6 +618,39 @@ func TestSeedTrustedWorkspaceScopeAndInvalidInput(t *testing.T) {
 	}
 }
 
+func TestSeedTrustedWorkspaceDirPreservesSettingsSymlink(t *testing.T) {
+	accountHome := t.TempDir()
+	deviceSettings := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(deviceSettings, []byte(`{"permissions":{"allow":["Read"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(accountHome, "antigravity-cli")
+	if err := os.MkdirAll(linkDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(linkDir, "settings.json")
+	if err := os.Symlink(deviceSettings, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	workspace := filepath.Join(t.TempDir(), "worker")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedTrustedWorkspaceDir(accountHome, workspace); err != nil {
+		t.Fatalf("seedTrustedWorkspaceDir: %v", err)
+	}
+	info, err := os.Lstat(linkPath)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("settings.json symlink was replaced: info=%v err=%v", info, err)
+	}
+	if dest, err := os.Readlink(linkPath); err != nil || dest != deviceSettings {
+		t.Fatalf("symlink target = %q (%v), want %q", dest, err, deviceSettings)
+	}
+	if got := readTrusted(t, deviceSettings); !slices.Contains(got, workspace) {
+		t.Fatalf("target trustedWorkspaces = %#v, want %q", got, workspace)
+	}
+}
+
 func readTrusted(t *testing.T, path string) []string {
 	t.Helper()
 	raw, err := os.ReadFile(path)

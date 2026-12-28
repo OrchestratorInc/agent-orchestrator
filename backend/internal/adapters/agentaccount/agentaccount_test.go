@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -498,4 +499,67 @@ func TestClaudePrepareIsolatedSplitsHistoryAndKeepsOriginalAccountIntact(t *test
 	if env["CLAUDE_CONFIG_DIR"] != iso || env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] != home {
 		t.Fatalf("IsolatedLaunchEnv = %v, want config=%q secure=%q", env, iso, home)
 	}
+}
+
+func TestClaudePrepareIsolatedEdgeCases(t *testing.T) {
+	t.Run("wraps isolated folder creation error as unshared", func(t *testing.T) {
+		device, home, historyRoot := t.TempDir(), filepath.Join(t.TempDir(), "acct-1"), filepath.Join(t.TempDir(), "claude-history")
+		write(t, filepath.Join(historyRoot, "accounts"), "not-a-dir")
+		c := &Claude{DeviceHome: device, DeviceConfig: filepath.Join(t.TempDir(), ".claude.json")}
+		if err := c.PrepareIsolated(home, historyRoot); !errors.Is(err, ports.ErrAgentAccountUnshared) {
+			t.Fatalf("err = %v, want ErrAgentAccountUnshared", err)
+		}
+	})
+
+	t.Run("preserves saved account settings and refreshes approved api keys", func(t *testing.T) {
+		device, home, historyRoot := t.TempDir(), filepath.Join(t.TempDir(), "acct-1"), filepath.Join(t.TempDir(), "claude-history")
+		config := filepath.Join(t.TempDir(), ".claude.json")
+		write(t, filepath.Join(device, "settings.json"), `{"model":"opus","verbose":false}`)
+		write(t, config, `{"mcpServers":{"m":{"command":"x"}}}`)
+		c := &Claude{DeviceHome: device, DeviceConfig: config}
+		if err := c.Prepare(home); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(home, "settings.json"), `{"model":"haiku","verbose":false,"autoMemoryDirectory":"/custom-memory"}`)
+		write(t, filepath.Join(home, ".claude.json"), `{"customApiKeyResponses":{"approved":["k1"],"rejected":["k2"]}}`)
+		if err := c.PrepareIsolated(home, historyRoot); err != nil {
+			t.Fatal(err)
+		}
+		iso := isolatedHome(home, historyRoot)
+		settingsData, err := os.ReadFile(filepath.Join(iso, "settings.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings map[string]any
+		if err := json.Unmarshal(settingsData, &settings); err != nil {
+			t.Fatal(err)
+		}
+		if settings["model"] != "haiku" || settings["autoMemoryDirectory"] != "/custom-memory" {
+			t.Fatalf("isolated settings = %s, want account model and autoMemoryDirectory preserved", settingsData)
+		}
+
+		// A later key replacement approves k2 in the original account; isolated prepare refreshes it.
+		if err := c.ApproveAPIKey(home, "k2"); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.PrepareIsolated(home, historyRoot); err != nil {
+			t.Fatal(err)
+		}
+		globalData, err := os.ReadFile(filepath.Join(iso, ".claude.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var global struct {
+			Responses struct {
+				Approved []string `json:"approved"`
+				Rejected []string `json:"rejected"`
+			} `json:"customApiKeyResponses"`
+		}
+		if err := json.Unmarshal(globalData, &global); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(global.Responses.Approved, "k1") || !slices.Contains(global.Responses.Approved, "k2") || slices.Contains(global.Responses.Rejected, "k2") {
+			t.Fatalf("isolated customApiKeyResponses = %+v, want k1 and k2 approved and k2 removed from rejected", global.Responses)
+		}
+	})
 }

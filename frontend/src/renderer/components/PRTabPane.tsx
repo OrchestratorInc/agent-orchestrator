@@ -11,12 +11,12 @@ import { prefetchPRReview } from "../hooks/usePRReview";
 import { usePRStack } from "../hooks/usePRStack";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { formatTimeCompact } from "../lib/format-time";
+import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { prBrowserUrl, prCanMerge, prChecksUrl, prCommitCount, prDetailsStatus, prDetailsStatusMessage, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prNounKeys, prReviewers, prSummaryBlockReason, samePRUrl, sessionPRDisplaySummaries, type PRDetailsStatus, type PRReviewer } from "../lib/pr-display";
 import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import { notePRTabSection, type PRTabSection } from "../lib/pr-tabs";
 import { sessionUiKey } from "../lib/hosts";
 import { useDiffViewOptions } from "../lib/diff-view-options";
-import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { GitHubIcon } from "./GitHubIcon";
@@ -338,9 +338,8 @@ function PRAuthor({ pr }: { pr: SessionPRSummary }) {
 function usePrefetchPRFiles({ enabled, hostId, pr, sessionId }: { enabled: boolean; hostId?: string; pr: SessionPRSummary | undefined; sessionId: string }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const prView = usePRViewEnabled();
 	const viewOptions = useDiffViewOptions();
-	const ignoreWhitespace = prView && viewOptions.ignoreWhitespace;
+	const ignoreWhitespace = viewOptions.ignoreWhitespace;
 	const errorMessage = t("files.error.loadWorkspace");
 	const headSha = pr?.headSha;
 	const number = pr?.number;
@@ -438,6 +437,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const hasFiles = !session.cloud;
 	const shownSection: PRTabSection = !hasFiles && section === "files" ? "summary" : section;
 	const filesShown = shownSection === "files";
+	const onScreen = useMainViewVisible() && (sidebar || active);
 	const [filesOpened, setFilesOpened] = useState(filesShown);
 	useEffect(() => {
 		if (filesShown) setFilesOpened(true);
@@ -585,10 +585,14 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 					</div>
 					<div className={cn("min-w-0", shownSection === "summary" ? "flex flex-1 flex-col" : null, filesShown ? null : sidebar ? "py-4" : "py-5")} ref={bodyRef}>
 						<TabsContent className="flex min-w-0 flex-1 flex-col data-[state=inactive]:hidden" forceMount value="summary">
-							<PRDescriptionBody detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} pr={pr} />
+							<MainViewVisibleContext.Provider value={onScreen && shownSection === "summary"}>
+								<PRDescriptionBody detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} pr={pr} />
+							</MainViewVisibleContext.Provider>
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
-							<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onViewInDiff={viewInDiff} pr={pr} session={session} />
+							<MainViewVisibleContext.Provider value={onScreen && shownSection === "comments"}>
+								<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onViewInDiff={viewInDiff} pr={pr} session={session} />
+							</MainViewVisibleContext.Provider>
 						</TabsContent>
 						{hasFiles ? (
 							<TabsContent className="flex h-(--pr-files-height) min-h-0 min-w-0 flex-col data-[state=inactive]:hidden" forceMount value="files">

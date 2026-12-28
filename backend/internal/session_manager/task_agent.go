@@ -208,12 +208,6 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 		if err := m.agentAccounts.BindSession(ctx, id, spawn.Harness, spawn.AgentAccountID); err != nil {
 			return errors.Join(err, m.stopTaskAgent(ctx, prep))
 		}
-		prepRec := prep.record
-		prepRec.Harness = spawn.Harness
-		if err := m.assignClaudeHistoryDir(ctx, &prepRec, ""); err != nil {
-			return errors.Join(err, m.stopTaskAgent(ctx, prep))
-		}
-		prep.record.Metadata.ClaudeHistoryDir = prepRec.Metadata.ClaudeHistoryDir
 	}
 	m.reserveArtifactDir(id)
 	_, systemPrompt, _, err := m.spawnTexts(ctx, spawn, id)
@@ -247,6 +241,12 @@ func (m *Manager) startTaskAgent(ctx context.Context, prep *taskPreparation, cfg
 		return err
 	}
 	rec.Harness = spawn.Harness
+	if m.agentAccounts != nil {
+		if err := m.assignClaudeHistoryDir(ctx, &rec, ""); err != nil {
+			return errors.Join(err, m.stopTaskAgent(ctx, prep))
+		}
+		prep.record.Metadata.ClaudeHistoryDir = rec.Metadata.ClaudeHistoryDir
+	}
 	if err := m.store.UpdateSession(ctx, rec); err != nil {
 		return err
 	}
@@ -338,6 +338,7 @@ func (m *Manager) stopTaskAgent(ctx context.Context, prep *taskPreparation) erro
 	prep.agentBoundDefault = false
 	prep.agentDefaultRevision = 0
 	prep.systemPromptFile = ""
+	prep.record.Metadata.ClaudeHistoryDir = ""
 	return nil
 }
 

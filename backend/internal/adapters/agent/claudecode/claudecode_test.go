@@ -2057,4 +2057,10 @@ func TestResolveAutoMemoryDirRespectsUserSettings(t *testing.T) {
 	if got := ResolveAutoMemoryDir(device, cfg, proj, ws); got != "" {
 		t.Fatalf("malformed settings should suppress override, got %q", got)
 	}
+	t.Setenv("CLAUDE_CONFIG_DIR", device)
+	env := map[string]string{"CLAUDE_CONFIG_DIR": cfg, AutoMemoryDirEnv: want}
+	ApplyAutoMemoryEnv(env, proj, ws)
+	if _, exists := env[AutoMemoryDirEnv]; exists {
+		t.Fatalf("ApplyAutoMemoryEnv left stale %s=%q", AutoMemoryDirEnv, env[AutoMemoryDirEnv])
+	}
 }

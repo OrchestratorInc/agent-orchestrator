@@ -6,6 +6,9 @@ import { fileManagerName } from "./ArtifactActionsMenu";
 import { formatBytes } from "./ReadOnlyFileView";
 import { Button } from "./ui/button";
 
+/** Past this many names, the folder itself tells more. */
+const MAX_NAMED_FILES = 100;
+
 /** What a move left behind, with Cloud's reason, and a way to the artifact files it left here. `host` names the remote computer that has them instead. */
 export function MoveWarnings({ sessionId, host, warnings }: { sessionId: string; host?: string; warnings?: MoveWarning[] }) {
 	const { t } = useTranslation();
@@ -17,10 +20,17 @@ export function MoveWarnings({ sessionId, host, warnings }: { sessionId: string;
 				{warnings.map((warning) => (
 					<li key={warning.kind}>
 						{warning.kind === "artifacts"
-							? t(host ? "move.warnArtifactsOnHost" : "move.warnArtifacts", { count: warning.files, size: formatBytes(warning.bytes), host })
+							? warning.files === 0
+								? t("move.warnArtifactsUnknown")
+								: t(host ? "move.warnArtifactsOnHost" : "move.warnArtifacts", { count: warning.files, size: formatBytes(warning.bytes), host })
 							: warning.kind === "interface"
 								? t("move.warnInterface", { agent: agentLabel(warning.reason) })
 								: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
+						{warning.kind === "artifacts" && warning.paths?.length ? (
+							<ul className="settings-thin-scrollbar mt-0.5 flex max-h-16 flex-wrap gap-x-2 overflow-y-auto text-caption text-settings-muted" aria-label={t("move.artifacts")}>
+								{warning.paths.slice(0, MAX_NAMED_FILES).map((file) => <li key={file} className="break-all">{file}</li>)}
+							</ul>
+						) : null}
 					</li>
 				))}
 			</ul>

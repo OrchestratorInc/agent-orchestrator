@@ -27,6 +27,8 @@ type moveFixture struct {
 	mu         sync.Mutex
 	calls      []string
 	activity   domain.ActivityState
+	midTurn    bool
+	queued     []domain.SessionTransferMessage
 	archive    string
 	prepareErr error
 
@@ -146,6 +148,12 @@ func (f *moveFixture) Get(context.Context, domain.SessionID) (domain.Session, er
 	return domain.Session{Harness: domain.HarnessClaudeCode, Activity: domain.Activity{State: f.activity}}, nil
 }
 
+func (f *moveFixture) MidTurnForMove(context.Context, domain.SessionID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.midTurn, nil
+}
+
 func (f *moveFixture) PrepareTransfer(_ context.Context, id domain.SessionID, transferID, _ string, dest domain.SessionTransferDestination, _ bool) (domain.SessionTransfer, error) {
 	if f.prepareErr != nil {
 		return domain.SessionTransfer{}, transferError(f.prepareErr)
@@ -155,7 +163,7 @@ func (f *moveFixture) PrepareTransfer(_ context.Context, id domain.SessionID, tr
 	} else {
 		f.note("prepare " + dest.HostID + " " + string(dest.ProjectID))
 	}
-	return domain.SessionTransfer{TransferID: transferID, Source: domain.SessionTransferSource{SessionID: id}, Branch: "ao/web-1", HeadSHA: "abc", Archive: &domain.SessionTransferArchive{Size: 23}}, nil
+	return domain.SessionTransfer{TransferID: transferID, Source: domain.SessionTransferSource{SessionID: id}, Branch: "ao/web-1", HeadSHA: "abc", Archive: &domain.SessionTransferArchive{Size: 23}, QueuedMessages: f.queued}, nil
 }
 
 func (f *moveFixture) TransferArchivePath(domain.SessionID, string) (string, error) {
@@ -354,7 +362,7 @@ func TestHostMoveKeepsSourceStoppedWhenCopyRecoveryIsUnconfirmed(t *testing.T) {
 
 func TestHostMoveAfterTheTurnWaitsAndCanBeCancelled(t *testing.T) {
 	f := newMoveFixture(t)
-	f.activity = domain.ActivityActive
+	f.midTurn = true
 	done := make(chan HostMoveStatus)
 	go func() { done <- f.run(HostMoveRequest{AfterTurn: true}) }()
 	time.Sleep(20 * time.Millisecond)
@@ -362,14 +370,14 @@ func TestHostMoveAfterTheTurnWaitsAndCanBeCancelled(t *testing.T) {
 		t.Fatalf("moved during the turn: %q", f.calls)
 	}
 	f.mu.Lock()
-	f.activity = domain.ActivityIdle
+	f.midTurn = false
 	f.mu.Unlock()
 	if st := <-done; st.State != "done" {
 		t.Fatalf("status = %+v", st)
 	}
 
 	f = newMoveFixture(t)
-	f.activity = domain.ActivityActive
+	f.midTurn = true
 	run := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting"}}
 	finished := make(chan struct{})
 	go func() {
@@ -388,13 +396,13 @@ type cancelOnIdleRead struct {
 	cancel func()
 }
 
-func (s *cancelOnIdleRead) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
-	sess, err := s.moveFixture.Get(ctx, id)
+func (s *cancelOnIdleRead) MidTurnForMove(ctx context.Context, id domain.SessionID) (bool, error) {
+	busy, err := s.moveFixture.MidTurnForMove(ctx, id)
 	if s.cancel != nil {
 		s.cancel()
 		s.cancel = nil
 	}
-	return sess, err
+	return busy, err
 }
 
 func TestHostMoveHonorsCancellationDuringIdleRead(t *testing.T) {
@@ -404,7 +412,7 @@ func TestHostMoveHonorsCancellationDuringIdleRead(t *testing.T) {
 	run := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting"}}
 	svc.hostMoves.Store(id, run)
 	source := &cancelOnIdleRead{moveFixture: f, cancel: func() {
-		if err := svc.CancelHostMove(t.Context(), id); err != nil {
+		if err := svc.CancelHostMove(t.Context(), id, ""); err != nil {
 			t.Fatal(err)
 		}
 	}}
@@ -412,5 +420,54 @@ func TestHostMoveHonorsCancellationDuringIdleRead(t *testing.T) {
 	runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), id, in, run)
 	if st := run.get(); st.State != "failed" || st.Code != "MOVE_CANCELLED" || len(f.calls) != 0 || f.receives != 0 {
 		t.Fatalf("state = %s, code = %s, calls = %q, receives = %d", st.State, st.Code, f.calls, f.receives)
+	}
+}
+
+func TestHostMoveJoinsAMoveToTheSameComputerAndNamesTheOtherOne(t *testing.T) {
+	f := newMoveFixture(t)
+	f.midTurn = true
+	f.queued = []domain.SessionTransferMessage{{Text: "please keep this"}}
+	host := hostcall.Host{HostID: "host-b", Label: "MacBook B", URL: f.server.URL, Token: "tok"}
+	in := HostMoveRequest{AfterTurn: true, Destination: host, ProjectID: "web-b", TransferID: "tr0123456789"}
+	run := &hostMoveRun{cancel: make(chan struct{}), stopTurn: make(chan struct{}), status: HostMoveStatus{
+		State: "waiting", TransferID: in.TransferID, Destination: domain.SessionTransferDestination{HostID: "host-b", Label: "MacBook B", ProjectID: "web-b"},
+	}}
+	finished := make(chan struct{})
+	go func() {
+		runHostMove(context.Background(), f, slog.New(slog.DiscardHandler), "web-1", in, run)
+		close(finished)
+	}()
+
+	if st, running, err := run.join(HostMoveRequest{AfterTurn: true, Destination: host, ProjectID: "web-b"}); err != nil || !running || st.State != "waiting" || st.TransferID != in.TransferID {
+		t.Fatalf("same computer: status = %+v, running = %v, err = %v", st, running, err)
+	}
+	_, running, err := run.join(HostMoveRequest{Destination: hostcall.Host{HostID: "host-c", Label: "Mini"}, ProjectID: "web-c", StopTurn: true})
+	if !running || apiCode(err) != "SESSION_MOVING" || !strings.Contains(err.Error(), "MacBook B") {
+		t.Fatalf("other computer: running = %v, err = %v", running, err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if st := run.get(); st.State != "waiting" {
+		t.Fatalf("a refused request changed the move: %+v", st)
+	}
+	for range 2 {
+		if _, _, err := run.join(HostMoveRequest{StopTurn: true, Destination: host, ProjectID: "web-b"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-finished
+	svc := &Service{}
+	svc.hostMoves.Store(domain.SessionID("web-1"), &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting", TransferID: "trreplacement"}})
+	if err := svc.CancelHostMove(t.Context(), "web-1", in.TransferID); apiCode(err) != "NO_MOVE" {
+		t.Fatalf("cancelling an ended move: %v", err)
+	}
+	if st, _ := svc.HostMove("web-1"); st.State != "waiting" {
+		t.Fatalf("cancelled the move that replaced it: %+v", st)
+	}
+	st := run.get()
+	if st.State != "done" || f.receives != 1 {
+		t.Fatalf("status = %+v, receives = %d", st, f.receives)
+	}
+	if !strings.Contains(strings.Join(st.Warnings, "\n"), "please keep this") {
+		t.Fatalf("an older destination dropped a queued message silently: %q", st.Warnings)
 	}
 }

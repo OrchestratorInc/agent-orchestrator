@@ -11,7 +11,7 @@
 //
 // Claude Code starts an interactive session by default (no -p/--print), which
 // is exactly what AO wants: a live agent the user can attach to in the
-// browser terminal or via `tmux attach`. The initial task prompt is passed
+// terminal. The initial task prompt is passed
 // as the positional argument; the orchestrator system prompt (if any) is
 // appended to Claude's default system prompt so its built-in coding
 // instructions are preserved.
@@ -209,14 +209,33 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	})
 }
 
-// claudeLaunchSettingsArgs passes a session's launch choices to Claude Code as
-// settings: Ultracode, and the token count at which it compacts on its own.
-// They share one --settings flag with the auto-mode dialog guard (see
-// autoDefaultNudgeGuardArgs) and the bypass-permissions dialog guard.
+// AutoMemoryDirEnv carries the shared auto-memory directory override into a
+// Claude Code launch when isolated history redirects CLAUDE_CONFIG_DIR.
 const AutoMemoryDirEnv = "AO_CLAUDE_AUTO_MEMORY_DIR"
 
 var claudeProjectKeyNonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
 
+// ApplyAutoMemoryEnv sets AutoMemoryDirEnv when env targets another config
+// folder and no Claude settings file already configures autoMemoryDirectory.
+func ApplyAutoMemoryEnv(env map[string]string, projectPath, workspacePath string) {
+	if env == nil {
+		return
+	}
+	deviceHome := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	if deviceHome == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			deviceHome = filepath.Join(home, ".claude")
+		}
+	}
+	if dir := ResolveAutoMemoryDir(deviceHome, env["CLAUDE_CONFIG_DIR"], projectPath, workspacePath); dir != "" {
+		env[AutoMemoryDirEnv] = dir
+	} else {
+		delete(env, AutoMemoryDirEnv)
+	}
+}
+
+// ResolveAutoMemoryDir returns deviceHome's project memory directory unless a
+// user, account, project, or workspace settings file already sets one.
 func ResolveAutoMemoryDir(deviceHome, configDir, projectPath, workspacePath string) string {
 	deviceHome = strings.TrimSpace(deviceHome)
 	if deviceHome == "" {
@@ -273,6 +292,10 @@ func setsAutoMemoryDirectory(path string) bool {
 	return !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
+// claudeLaunchSettingsArgs passes a session's launch choices to Claude Code as
+// settings: Ultracode, and the token count at which it compacts on its own.
+// They share one --settings flag with the auto-mode dialog guard (see
+// autoDefaultNudgeGuardArgs) and the bypass-permissions dialog guard.
 func claudeLaunchSettingsArgs(options domain.AgentLaunchOptions, policy agentruntime.PermissionPolicy, env map[string]string) []string {
 	settings := autoDefaultNudgeGuardSettings(policy)
 	if settings == nil {
@@ -885,6 +908,9 @@ func ensureClaudeLaunchConfigForOS(configPath, workspacePath string, markAutoDef
 
 	root := map[string]any{}
 	data, err := os.ReadFile(configPath)
+	for retry := newClaudeConfigRetry(); retry.again(err); {
+		data, err = os.ReadFile(configPath)
+	}
 	switch {
 	case err == nil:
 		if len(bytes.TrimSpace(data)) == 0 {
@@ -957,7 +983,11 @@ func ensureClaudeLaunchConfigForOS(configPath, workspacePath string, markAutoDef
 	if err := tmp.Close(); err != nil {
 		return errors.Errorf("claude-code: close temp config: %w", err)
 	}
-	if err := os.Rename(tmpName, configPath); err != nil {
+	err = os.Rename(tmpName, configPath)
+	for retry := newClaudeConfigRetry(); retry.again(err); {
+		err = os.Rename(tmpName, configPath)
+	}
+	if err != nil {
 		return errors.Errorf("claude-code: replace config: %w", err)
 	}
 	return nil

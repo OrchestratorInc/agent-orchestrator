@@ -1,6 +1,7 @@
 package project
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -18,6 +19,9 @@ type SetIdentityInput struct {
 	Name      *string `json:"name,omitempty"`
 	Color     *string `json:"color,omitempty"`
 	Objective *string `json:"objective,omitempty"`
+	// ObjectiveTemplate, sent with an objective, names the ready objective it is: the orchestrator takes that template's
+	// rules, PR watch and routines. An unknown template is ignored.
+	ObjectiveTemplate *string `json:"objectiveTemplate,omitempty"`
 	// ObjectiveRules replaces the rules the orchestrator follows for its objective. Changing the objective clears them.
 	ObjectiveRules *string `json:"objectiveRules,omitempty"`
 	// MorningBrief changes only the objective-managed daily brief.
@@ -38,7 +42,9 @@ type IdentityView struct {
 	Name           string `json:"name"`
 	Color          string `json:"color"`
 	Objective      string `json:"objective,omitempty"`
-	ObjectiveRules string `json:"objectiveRules,omitempty"`
+	// ObjectiveTemplate is the ready objective it was made from, empty for one the user wrote.
+	ObjectiveTemplate string `json:"objectiveTemplate,omitempty"`
+	ObjectiveRules    string `json:"objectiveRules,omitempty"`
 	// PRWatch is true when the orchestrator has the PR watch tool.
 	PRWatch bool `json:"prWatch,omitempty"`
 	// PRWatchLimit is how many different PRs it may watch at once.
@@ -75,6 +81,9 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 	}
 	if in.Objective != nil {
 		identity.SetObjective(strings.TrimSpace(*in.Objective))
+		if in.ObjectiveTemplate != nil {
+			identity.SetObjectiveTemplate(strings.TrimSpace(*in.ObjectiveTemplate))
+		}
 	}
 	if in.ObjectiveRules != nil {
 		identity.ObjectiveRules = strings.TrimSpace(*in.ObjectiveRules)
@@ -165,39 +174,6 @@ func orchestratorNameTaken(projects []domain.ProjectRecord, exclude, name string
 	return nil
 }
 
-// defaultIdentityColors gives each orchestrator without a chosen color its own,
-// in registration order: first the palette colors none chose, then the palette
-// again from the start.
-func defaultIdentityColors(ordered []domain.ProjectRecord) map[string]string {
-	chosen := map[string]bool{}
-	for _, row := range ordered {
-		if identity := row.Config.Identity; identity != nil && identity.Color != "" {
-			base, _, _ := strings.Cut(identity.Color, ".")
-			chosen[base] = true
-		}
-	}
-	var free []string
-	for _, color := range domain.OrchestratorDefaultColors {
-		if !chosen[color] {
-			free = append(free, color)
-		}
-	}
-	out := make(map[string]string, len(ordered))
-	next := 0
-	for _, row := range ordered {
-		if identity := row.Config.Identity; identity != nil && identity.Color != "" {
-			continue
-		}
-		if next < len(free) {
-			out[row.ID] = free[next]
-		} else {
-			out[row.ID] = domain.OrchestratorDefaultColors[(next-len(free))%len(domain.OrchestratorDefaultColors)]
-		}
-		next++
-	}
-	return out
-}
-
 // Identity is one active project's orchestrator as List and Get report it.
 func (m *Service) Identity(ctx context.Context, id domain.ProjectID) (IdentityView, bool, error) {
 	projects, err := m.store.ListProjects(ctx)
@@ -231,11 +207,11 @@ func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].RegisteredAt.Before(ordered[j].RegisteredAt) })
 	names := domain.OrchestratorNames(rows)
 	out := make(map[string]IdentityView, len(rows))
-	defaults := defaultIdentityColors(ordered)
+	unsaved := domain.NewOrchestratorDefaultColors(rows)
 	for _, row := range ordered {
-		view := IdentityView{OrchestratorID: row.OrchestratorID, Name: names[row.ID], Color: defaults[row.ID]}
+		view := IdentityView{OrchestratorID: row.OrchestratorID, Name: names[row.ID], Color: cmp.Or(row.DefaultColor, unsaved[row.ID])}
 		if stored := row.Config.Identity; stored != nil {
-			view.Objective, view.ObjectiveRules, view.PRWatch, view.SetUp = stored.Objective, stored.ObjectiveRules, stored.PRWatch, stored.SetUp
+			view.Objective, view.ObjectiveTemplate, view.ObjectiveRules, view.PRWatch, view.SetUp = stored.Objective, stored.ObjectiveTemplate, stored.ObjectiveRules, stored.PRWatch, stored.SetUp
 			if stored.PRWatch {
 				view.PRWatchLimit = stored.PRWatchMax()
 			}
