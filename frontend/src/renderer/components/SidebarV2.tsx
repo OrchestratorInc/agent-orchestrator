@@ -169,6 +169,7 @@ import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { liftSidebarBot, liftSidebarSession } from "../lib/reference-drag";
 import { focusShownSessionPane } from "../lib/session-pane-target";
 import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
+import { prefetchWrapped } from "./wrapped/prefetch";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
 // sidebar toggle + history arrows above this surface. Windows hangs the sidebar
@@ -1214,6 +1215,9 @@ export const SidebarV2 = memo(function SidebarV2({
 								icon={<WandSparkles aria-hidden="true" />}
 								label="Wrapped"
 								onClick={selection.goWrapped}
+								onFocus={prefetchWrapped}
+								onPointerDown={prefetchWrapped}
+								onPointerEnter={prefetchWrapped}
 								tooltip={isCollapsed ? "Wrapped" : undefined}
 								trailing="2026"
 							/>
@@ -1277,6 +1281,9 @@ export const SidebarV2 = memo(function SidebarV2({
 								icon={<WandSparkles aria-hidden="true" />}
 								label="Wrapped"
 								onClick={selection.goWrapped}
+								onFocus={prefetchWrapped}
+								onPointerDown={prefetchWrapped}
+								onPointerEnter={prefetchWrapped}
 								trailing="2026"
 							/>
 						</SidebarMenuItem>
