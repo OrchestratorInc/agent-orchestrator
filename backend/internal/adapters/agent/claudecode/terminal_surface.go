@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -16,10 +17,25 @@ const claudeTerminalSurfaceLookbackLines = 12
 // It is not human input and must not fail an interface switch.
 var claudeComposerChromeLabels = []string{"Claude Code"}
 
+// claudeGreyHint matches the example Claude Code 2.1.358 paints into an empty composer: grey, where older versions
+// used dim. Typed text has the terminal's own color, so it never matches.
+var claudeGreyHint = regexp.MustCompile(`(?m)(❯[ \x{00a0}]*)\x1b\[38;2;(\d+);(\d+);(\d+)m(Try "[^"\n]*"\x1b\[(?:0|39)?m\s*)$`)
+
+func dimClaudeGreyHint(output string) string {
+	return claudeGreyHint.ReplaceAllStringFunc(output, func(row string) string {
+		m := claudeGreyHint.FindStringSubmatch(row)
+		if m[2] != m[3] || m[3] != m[4] {
+			return row
+		}
+		return m[1] + "\x1b[2m" + m[5]
+	})
+}
+
 // InspectTerminalSurface reports independent work and composer facts from
 // Claude Code's current TUI. Claude may keep its composer visible while a turn
 // is active, so an empty composer never overrides an active footer marker.
 func (p *Plugin) InspectTerminalSurface(output string) ports.TerminalSurfaceObservation {
+	output = dimClaudeGreyHint(output)
 	composer := terminalui.LastBorderedPromptComposerState(output, "❯", claudeComposerChromeLabels...)
 	if composer == terminalui.ComposerUnknown {
 		composer = terminalui.LastPromptComposerState(output, "❯", claudeComposerChromeLabels...)
