@@ -6772,7 +6772,7 @@ for (const harness of ["claude-code", "codex", "opencode"] as const) {
 		it(`shared Cloud replay: ${harness}: ${replay.name}`, () => {
 			const snapshot = toSnapshot({ ...session, id: "shared-chat", provider: harness }, replay.events);
 			expect(snapshot.items.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [item.text] : []))).toEqual(replay.texts);
-			if (replay.itemCount !== undefined) expect(snapshot.items).toHaveLength(replay.itemCount);
+			if ("itemCount" in replay && replay.itemCount !== undefined) expect(snapshot.items).toHaveLength(replay.itemCount);
 			if (replay.activity) {
 				const activity = snapshot.items.find((item) => item.kind === "activity" && item.providerItemId);
 				expect(activity).toMatchObject({ status: replay.activity.status });
