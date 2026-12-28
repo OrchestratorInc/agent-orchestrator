@@ -149,8 +149,6 @@
 		},
 		{
 			"files": [
-				"src/renderer/components/ArtifactFindScope.tsx",
-				"src/renderer/components/FindBar.tsx",
 				"src/renderer/components/InspectorInfoRow.tsx",
 				"src/renderer/components/PRActions.tsx",
 				"src/renderer/components/PRCardDetails.tsx",

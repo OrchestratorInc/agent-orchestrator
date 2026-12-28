@@ -38,6 +38,7 @@ import { cachedRemoteOrchestrator, workspaceQueryKeyForHost } from "../../hooks/
 import { relayToRemoteBots, remoteRelay, type RemoteBotTarget } from "../../lib/remote-bot-mentions";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
 import { useChatMessageFocus, useChatNavigationRequest } from "../../hooks/useChatMessageFocus";
+import { clearChatItemFocus, useChatItemFocus } from "../../lib/chat-item-focus";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { forgetLaunchSettings, forgetOpeningStart, LaunchSettingsBar, launchSettingsFor, openingStartFor } from "./LaunchSettingsBar";
@@ -741,6 +742,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const annotationNavigation = useChatNavigationRequest<{ id: string; text: string; snapshot?: import("../../../shared/chat-excerpt").ChatExcerptSnapshot; messageId?: string; revision?: number; activitySequence?: number }>(uiSessionId);
 	const navigateToAnnotation = annotationNavigation.navigate;
 	useChatMessageFocus(uiSessionId, undefined, Boolean(snapshot), navigateToAnnotation);
+	const itemFocus = useChatItemFocus(uiSessionId);
+	const focusMessage = useMemo(() => (itemFocus ? { messageId: itemFocus.itemId, key: itemFocus.nonce } : undefined), [itemFocus]);
+	const onFocusMessageDone = useCallback((key: string | number) => clearChatItemFocus(uiSessionId, Number(key)), [uiSessionId]);
 	// A search result hands its matched message over out-of-band (see
 	// session-search-reveal): the search view navigates, and this surface takes
 	// the target and holds it until the chat shows the conversation the daemon
@@ -1143,6 +1147,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	);
 	const handleSwitchAndContinue = useLatestCallback(() => {
 		if (!runningTurn || pendingInteractionBlocked) return;
+		configOptions.clearError();
 		if (pendingSwitch) {
 			const submittedSwitch = pendingSwitch;
 			const submittedReconciledSeq = reconciledSeqRef.current;
@@ -1417,6 +1422,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				checkingSideChatAvailability={sideEnabled && !sideChats.activeId && (!snapshot || snapshot.capabilities === undefined)}
 				annotationNavigationRequest={annotationNavigation.request}
 				onAnnotationNavigationHandled={annotationNavigation.handled}
+				focusMessage={conversationShown ? focusMessage : undefined}
+				onFocusMessageDone={onFocusMessageDone}
 				findRequest={findNavigation.request}
 				onFindRequestHandled={findNavigation.handled}
 				key={uiSessionId}

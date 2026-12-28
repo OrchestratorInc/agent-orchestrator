@@ -420,7 +420,7 @@ function cardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean })
 	const queued = prMergeQueueEntry(pr);
 	let primary: PRCardStatus;
 	if (pr.state === "merged") {
-		primary = cardStatus("lifecycle", "pr.card.merged", "success");
+		primary = cardStatus("lifecycle", "pr.card.merged", "merged");
 	} else if (pr.state === "closed") {
 		primary = cardStatus("lifecycle", "pr.card.closed", "passive");
 	} else if (queued) {
