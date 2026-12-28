@@ -7335,9 +7335,8 @@ AssertionError: expected refusal telemetry to match
 });
 
 describe("what this device sends, from the keypress", () => {
-	const sentAt = new Date().toISOString();
 	const at = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent =>
-		({ sessionId: session.id, sequence, type, payload, createdAt: sentAt });
+		({ sessionId: session.id, sequence, type, payload, createdAt: new Date().toISOString() });
 	const message = (sequence: number, turnId: string, text: string, more = {}) => at(sequence, "chat.user_message", { turnId, text, authorUserId: "user-1", ...more });
 	const idle = [message(1, "turn-0", "Set up"), at(2, "chat.turn_started", { turnId: "turn-0" }), at(3, "chat.turn_completed", { turnId: "turn-0" })];
 	const busy = [message(1, "turn-1", "Refactor"), at(2, "chat.turn_started", { turnId: "turn-1" }), at(3, "chat.turn_capabilities", { turnId: "turn-1", steering: true })];
@@ -7426,7 +7425,7 @@ describe("what this device sends, from the keypress", () => {
 
 	it("wakes a paused session with a message that shows as the request being worked on, not as queued", () => {
 		const paused = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", desiredState: "paused", observedState: "stopped" } } as WorkspaceSession;
-		const log = withCloudSends(idle, [{ clientMessageId: "client-1", kind: "message", payload: { text: "Go on" }, createdAt: sentAt, after: 3, wakes: true }], "user-1");
+		const log = withCloudSends(idle, [{ clientMessageId: "client-1", kind: "message", payload: { text: "Go on" }, createdAt: new Date().toISOString(), after: 3, wakes: true }], "user-1");
 		expect(toSnapshot(paused, log.events, "user-1", log).turns.at(-1)).toMatchObject({ state: "running", unclaimed: true });
 		expect(toSnapshot(paused, log.events, "user-1", { sentIds: log.sentIds }).turns.at(-1)?.state).toBe("queued");
 	});
@@ -7490,12 +7489,13 @@ describe("what this device sends, from the keypress", () => {
 	it("takes a steer the agent refused, or that its turn outran, out of the turn and says why", async () => {
 		const { deliver } = await mount(busy);
 		const requested = { turnId: "turn-1", text: "Keep the names", clientMessageId: "client-1" };
-		await deliver(at(4, "chat.turn_steer_requested", requested));
+		const event = at(4, "chat.turn_steer_requested", requested);
+		await deliver(event);
 		expect(steers()).toHaveLength(1);
 		await deliver(at(5, "chat.turn_steer_failed", { ...requested, error: "The turn ended." }), at(6, "chat.turn_interrupted", { turnId: "turn-1" }));
 		expect(steers()).toEqual([]);
 		expect(props().steerOutcomes.get("client-1")).toEqual({ state: "failed", reason: "The turn ended." });
-		const answered = cloudSteerOutcomes([at(4, "chat.turn_steer_requested", requested)], Date.parse(sentAt) + QUEUED_STEER_STALE_MS);
+		const answered = cloudSteerOutcomes([event], Date.parse(event.createdAt) + QUEUED_STEER_STALE_MS);
 		expect(answered.get("client-1")).toEqual({ state: "failed", reason: "chat.draft.steerNoAnswer" });
 	});
 
