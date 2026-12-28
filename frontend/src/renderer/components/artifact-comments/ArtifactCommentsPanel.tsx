@@ -101,7 +101,7 @@ function AuthorRow({ children, comment, viewer }: { children?: ReactNode; commen
 			<Avatar author={comment.author} name={name} self={comment.author?.id === viewer.userId} />
 			<span className="min-w-0 truncate font-semibold text-foreground">{name}</span>
 			<span className="shrink-0 text-muted-foreground tabular-nums">· {formatTimeTerse(comment.createdAt)}</span>
-			<span className="flex-1" />
+			<span className="-ml-1.5 flex-1" />
 			{children}
 		</div>
 	);
@@ -342,7 +342,7 @@ export function ThreadView({ comments, readOnly = false, thread, viewer }: {
 					{t("artifactComments.resolvedBy", { name: authorLabel(thread.resolvedBy) })}
 				</span>
 			) : sentTime ? (
-				<span className="flex min-w-0 shrink items-center gap-1 text-caption text-muted-foreground" data-testid="artifact-comments-sent">
+				<span className="flex min-w-0 shrink-[3] items-center gap-1 text-caption text-muted-foreground" data-testid="artifact-comments-sent">
 					<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0" />
 					<span className="truncate">{t("artifactComments.sentAt", { time: sentTime })}</span>
 				</span>

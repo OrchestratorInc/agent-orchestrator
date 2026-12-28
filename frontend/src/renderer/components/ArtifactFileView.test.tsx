@@ -392,7 +392,7 @@ describe("ArtifactFileView", () => {
 		const view = (noFeedback: boolean) => (
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
-					<ArtifactFileView artifactName="notes.txt" feedbackRequestKey={1} noFeedback={noFeedback} path="notes.txt" rawUrl={RAW_URL} sessionId="sess-1" />
+					<ArtifactFileView artifactName="notes.txt" feedbackRequestKey={1} noFeedback={noFeedback} path="notes.txt" rawUrl={RAW_URL} sessionId="sess-closing" />
 				</TooltipProvider>
 			</QueryClientProvider>
 		);
