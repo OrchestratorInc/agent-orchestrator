@@ -23,7 +23,7 @@ index 78865ea..630df92 100644
        val context = appContext.currentActivity
          ?: appContext.reactContext
 diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt
-index e8a3c29..bbe14cd 100644
+index e8a3c29..7a537f7 100644
 --- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt
 +++ b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/HostView.kt
 @@ -4,7 +4,10 @@ package expo.modules.ui
@@ -37,7 +37,7 @@ index e8a3c29..bbe14cd 100644
  import androidx.compose.foundation.isSystemInDarkTheme
  import androidx.compose.foundation.layout.WindowInsets
  import androidx.compose.foundation.layout.displayCutout
-@@ -51,6 +54,10 @@ import expo.modules.kotlin.views.ComposableScope
+@@ -51,9 +54,14 @@ import expo.modules.kotlin.views.ComposableScope
  import expo.modules.kotlin.views.ComposeProps
  import expo.modules.kotlin.views.ExpoComposeView
  import expo.modules.kotlin.views.OptimizedComposeProps
@@ -48,7 +48,21 @@ index e8a3c29..bbe14cd 100644
  import expo.modules.ui.colors.isDynamicColorSupported
  import expo.modules.ui.colors.seedColorScheme
  import expo.modules.ui.colors.withOverrides
-@@ -180,6 +187,110 @@ internal class HostView(context: Context, appContext: AppContext) :
++import kotlin.math.abs
+ 
+ internal enum class ExpoLayoutDirection(val value: String) : Enumerable {
+   LeftToRight("leftToRight"),
+@@ -127,6 +135,9 @@ internal class HostView(context: Context, appContext: AppContext) :
+   private val onLayoutContent by EventDispatcher<LayoutContentEvent>()
+   private var lastDispatchedContentSize: IntSize? = null
+   private var lastFitContentsStyleSize: Pair<Double?, Double?>? = null
++  private var expectedStyleSize: Pair<Double?, Double?>? = null
++  private var sizeCheckAttempt = 0
++  private val sizeCheck = Runnable { recoverLostSize() }
+   private var isMeasuringToFitContents = false
+   private var pendingFitContentsLayout: Pair<IntSize, Density>? = null
+ 
+@@ -180,6 +191,116 @@ internal class HostView(context: Context, appContext: AppContext) :
      return handled
    }
  
@@ -103,8 +117,14 @@ index e8a3c29..bbe14cd 100644
 +    }
 +  }
 +
++  override fun onAttachedToWindow() {
++    super.onAttachedToWindow()
++    scheduleSizeCheck()
++  }
++
 +  override fun onDetachedFromWindow() {
 +    super.onDetachedFromWindow()
++    removeCallbacks(sizeCheck)
 +    // Back on a window, the content takes its insets afresh.
 +    lastInsets = null
 +    heldInsetsAnimations.clear()
@@ -159,7 +179,7 @@ index e8a3c29..bbe14cd 100644
    @Composable
    override fun ComposableScope.Content() {
      val context = LocalContext.current
-@@ -196,7 +307,15 @@ internal class HostView(context: Context, appContext: AppContext) :
+@@ -196,7 +317,15 @@ internal class HostView(context: Context, appContext: AppContext) :
      val baseColorScheme = seededScheme
        ?: props.colorScheme.value?.toColorScheme(context)
        ?: ExpoColorScheme.defaultColorScheme(context, isSystemInDarkTheme())
@@ -176,7 +196,7 @@ index e8a3c29..bbe14cd 100644
      val layoutDirection = props.layoutDirection.value.toLayoutDirection()
  
      // Material3's `MaterialTheme` does not provide `LocalContentColor` — only `Surface` does — so
-@@ -206,7 +325,7 @@ internal class HostView(context: Context, appContext: AppContext) :
+@@ -206,7 +335,7 @@ internal class HostView(context: Context, appContext: AppContext) :
        LocalLayoutDirection provides layoutDirection,
        LocalContentColor provides colorScheme.onSurface
      ) {
@@ -185,6 +205,93 @@ index e8a3c29..bbe14cd 100644
          MaybeMatchContentsLayout {
            Children(this@Content)
          }
+@@ -380,7 +509,7 @@ internal class HostView(context: Context, appContext: AppContext) :
+         } else {
+           null
+         }
+-        shadowNodeProxy.setStyleSize(styleWidth, styleHeight)
++        sendStyleSize(styleWidth, styleHeight)
+       }
+ 
+       // `onSizeChanged` runs inside the Compose measure pass. Emitting the event here reaches
+@@ -393,6 +522,57 @@ internal class HostView(context: Context, appContext: AppContext) :
+     }
+   }
+ 
++  private fun sendStyleSize(width: Double?, height: Double?) {
++    expectedStyleSize = width to height
++    shadowNodeProxy.setStyleSize(width, height)
++    scheduleSizeCheck()
++  }
++
++  private fun scheduleSizeCheck() {
++    sizeCheckAttempt = 0
++    removeCallbacks(sizeCheck)
++    if (isAttachedToWindow) {
++      postDelayed(sizeCheck, SIZE_CHECK_DELAYS_MS[0])
++    }
++  }
++
++  // Bounded, because a frame that a style limits also differs from the content size.
++  private fun recoverLostSize() {
++    if (!isAttachedToWindow || !sizesToContents()) {
++      return
++    }
++    val expected = expectedStyleSize
++    val isMeasured = expected != null && lastDispatchedContentSize?.let { it.width > 0 && it.height > 0 } == true
++    if (isMeasured && isFrameSize(expected.first, width) && isFrameSize(expected.second, height)) {
++      return
++    }
++    sizeCheckAttempt++
++    SIZE_CHECK_DELAYS_MS.getOrNull(sizeCheckAttempt)?.let { postDelayed(sizeCheck, it) }
++    if (isMeasured) {
++      shadowNodeProxy.setStyleSize(expected.first, expected.second)
++    } else {
++      remeasureContents()
++    }
++  }
++
++  private fun sizesToContents(): Boolean {
++    return fitsContents() ||
++      props.matchContentsHorizontal.value == true ||
++      props.matchContentsVertical.value == true
++  }
++
++  private fun isFrameSize(sizeDp: Double?, framePx: Int): Boolean {
++    return sizeDp == null || abs(sizeDp * resources.displayMetrics.density - framePx) <= 1.5
++  }
++
++  private fun remeasureContents() {
++    val composeView = findComposeView()
++    composeView.getChildAt(0)?.forceLayout()
++    composeView.forceLayout()
++    forceLayout()
++    measureAndLayout()
++  }
++
+   private fun fitsContents(): Boolean {
+     return props.useViewportSizeMeasurement.value != true &&
+       (props.fitContentsHorizontal.value == true || props.fitContentsVertical.value == true)
+@@ -475,7 +655,7 @@ internal class HostView(context: Context, appContext: AppContext) :
+     if (styleSize != lastFitContentsStyleSize) {
+       lastFitContentsStyleSize = styleSize
+       // Applied before the next draw, so the host does not show at the old size first.
+-      shadowNodeProxy.setStyleSize(styleWidth, styleHeight)
++      sendStyleSize(styleWidth, styleHeight)
+     }
+   }
+ 
+@@ -540,6 +720,10 @@ internal class HostView(context: Context, appContext: AppContext) :
+     }
+     throw IllegalStateException("No ComposeView found in HostView")
+   }
++
++  private companion object {
++    val SIZE_CHECK_DELAYS_MS = longArrayOf(100, 300, 900)
++  }
+ }
+ 
+ @OptimizedRecord
 diff --git a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ModifierRegistry.kt b/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ModifierRegistry.kt
 index 06f0d59..341bfbb 100644
 --- a/node_modules/@expo/ui/android/src/main/java/expo/modules/ui/ModifierRegistry.kt
