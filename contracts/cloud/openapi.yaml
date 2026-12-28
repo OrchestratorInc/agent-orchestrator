@@ -412,7 +412,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy, grok]
+          enum: [claude-code, codex, cursor, opencode, agy, grok, perplexity]
     put:
       operationId: putUserAgentConnection
       tags: [Providers]
@@ -499,7 +499,8 @@ paths:
       tags: [Providers]
       description: >-
         The authenticated user's coding-agent accounts: every login or key
-        they saved for Claude Code, Codex, Cursor, opencode, agy and Grok. Present only
+        they saved for Claude Code, Codex, Cursor, opencode, agy and Grok, and the
+        opt-in to signing in to Perplexity in each session. Present only
         on a control plane whose CurrentAccount reports agentAccounts.
       responses:
         "200":
@@ -1612,7 +1613,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy, grok]
+          enum: [claude-code, codex, cursor, opencode, agy, grok, perplexity]
     get:
       operationId: listUserAgentModels
       x-ao-key-level: read
@@ -2191,14 +2192,15 @@ paths:
         does not declare agy support, an empty reviewers array preserves an
         existing agy reviewer instead of removing it.
 
-        For the same client, if a stored worker or orchestrator uses agy and
-        the patch sends that role as claude-code with its stored model unchanged,
-        the server preserves the agy agent while applying the remaining
+        If a stored worker or orchestrator uses an agent the client does not
+        declare (agy or perplexity) and the patch sends that role as
+        claude-code with its stored model unchanged, the server preserves the
+        stored agent while applying the remaining
         agentConfig fields and other settings. Changing the model together with
         that fallback agent is rejected with HTTP 422 validation_error. Choices of
         agents other than claude-code, null worker or orchestrator roles, and a
-        nonempty reviewers array apply as supplied. Projects without agy roles
-        and clients that declare agy support follow the normal merge rules.
+        nonempty reviewers array apply as supplied. Projects whose roles use only
+        agents the client declares follow the normal merge rules.
       requestBody:
         required: true
         content:
@@ -15541,10 +15543,7 @@ components:
             a control plane that does not count it.
     CloudAgentHarness:
       type: string
-      description: >-
-        grok is Grok Unified (v2). A control plane that runs it lists grok in
-        CurrentAccount chatHarnesses; a client offers Grok only then.
-      enum: [claude-code, codex, cursor, opencode, agy, grok]
+      enum: [claude-code, codex, cursor, opencode, agy, grok, perplexity]
     ProjectAgentConfig:
       type: object
       additionalProperties: false
@@ -26709,7 +26708,7 @@ components:
               type: boolean
     ProviderName:
       type: string
-      enum: [daytona, claude-code, codex, cursor, opencode, agy, grok, github, coder, nodeops]
+      enum: [daytona, claude-code, codex, cursor, opencode, agy, grok, perplexity, github, coder, nodeops]
     ProviderPublicConfig:
       type: object
       additionalProperties: false
@@ -26722,7 +26721,7 @@ components:
           enum: [us, eu]
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, personal_access_token, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+          enum: [oauth_token, api_key, access_token, auth_json, personal_access_token, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, session_sign_in]
         baseUrl:
           type: string
           format: uri
@@ -26746,16 +26745,22 @@ components:
     PutAgentProviderConnectionInput:
       type: object
       additionalProperties: false
-      required: [credentialType, secret]
+      description: >-
+        session_sign_in stores no login: the person opted in to signing in
+        inside each session, in its terminal, where that session's sandbox
+        keeps the login until the session is deleted. It is Perplexity's only
+        type, and only Perplexity accepts it.
+      required: [credentialType]
       properties:
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, session_sign_in]
         secret:
           type: string
           minLength: 1
           maxLength: 65536
           writeOnly: true
+          description: The login or key. Required for every credentialType except session_sign_in, which takes none.
     WorkerCredentialResponse:
       type: object
       additionalProperties: false
@@ -26807,7 +26812,7 @@ components:
           $ref: "#/components/schemas/CloudAgentAccountColor"
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, session_sign_in]
         isDefault:
           type: boolean
           description: New sessions of the agent run on it.
@@ -26897,7 +26902,7 @@ components:
     AddAgentAccountInput:
       type: object
       additionalProperties: false
-      required: [agent, credentialType, secret]
+      required: [agent, credentialType]
       properties:
         agent:
           $ref: "#/components/schemas/CloudAgentHarness"
@@ -26906,12 +26911,13 @@ components:
           maxLength: 80
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, session_sign_in]
         secret:
           type: string
           minLength: 1
           maxLength: 65536
           writeOnly: true
+          description: The login or key. Required for every credentialType except session_sign_in, which takes none.
     RenameAgentAccountInput:
       type: object
       additionalProperties: false
