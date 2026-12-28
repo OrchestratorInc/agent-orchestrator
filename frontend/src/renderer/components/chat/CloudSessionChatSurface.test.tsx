@@ -1426,7 +1426,7 @@ describe("CloudSessionChatSurface", () => {
 
 		it("stops reading as Thinking once an older control plane's pause notice says the sandbox is frozen", () => {
 			// The RCA's reproduction: before the fix this was a running turn and a busy controller.
-			const snapshot = toSnapshot(paused(), [...runningTurn,
+			const snapshot = toSnapshot(paused({ observedState: "stopped" }), [...runningTurn,
 				{ ...pauseNotice, sequence: 4, type: "chat.turn_capabilities", payload: { turnId: "t-1", steering: true } },
 				{ ...pauseNotice, sequence: 5, type: "chat.user_message", payload: { turnId: "t-2", text: "Next" } },
 				{ ...pauseNotice, sequence: 6, type: "chat.turn_steer_requested", payload: { turnId: "t-1", queuedTurnId: "t-2", text: "Next" } },
