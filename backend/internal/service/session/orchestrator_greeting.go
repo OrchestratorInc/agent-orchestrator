@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -99,7 +98,7 @@ func (s *Service) greetMovedOrchestrator(ctx context.Context, project domain.Pro
 	if s.leftV2(ctx, project.ID) {
 		return
 	}
-	if sess.Activity.State == domain.ActivityExited || s.userResumesOf(sess.ID).Load() > 0 {
+	if sess.Activity.State == domain.ActivityExited || s.userResuming(sess.ID) {
 		go s.wakeMovedOrchestrator(context.WithoutCancel(ctx), project, sess)
 		return
 	}
@@ -108,10 +107,22 @@ func (s *Service) greetMovedOrchestrator(ctx context.Context, project domain.Pro
 	}
 }
 
-func (s *Service) userResumesOf(id domain.SessionID) *atomic.Int32 {
-	stored, _ := s.userResumes.LoadOrStore(id, new(atomic.Int32))
-	resumes, _ := stored.(*atomic.Int32)
-	return resumes
+func (s *Service) countUserResume(id domain.SessionID, change int) {
+	s.userResumesMu.Lock()
+	defer s.userResumesMu.Unlock()
+	if s.userResumes == nil {
+		s.userResumes = map[domain.SessionID]int{}
+	}
+	s.userResumes[id] += change
+	if s.userResumes[id] == 0 {
+		delete(s.userResumes, id)
+	}
+}
+
+func (s *Service) userResuming(id domain.SessionID) bool {
+	s.userResumesMu.Lock()
+	defer s.userResumesMu.Unlock()
+	return s.userResumes[id] > 0
 }
 
 // wakeMovedOrchestrator greets once a sleeping agent, as after an app restart, is awake, whoever wakes it: the
@@ -120,7 +131,7 @@ func (s *Service) wakeMovedOrchestrator(ctx context.Context, project domain.Proj
 	bg, cancel := context.WithTimeout(ctx, orchestratorGreetingBudget)
 	defer cancel()
 	_, err := s.manager.ResumeAgentWithMode(bg, sess.ID)
-	for errors.Is(err, sessionmanager.ErrResumeInProgress) || errors.Is(err, sessionmanager.ErrAgentNotExited) && s.userResumesOf(sess.ID).Load() > 0 {
+	for errors.Is(err, sessionmanager.ErrResumeInProgress) || errors.Is(err, sessionmanager.ErrAgentNotExited) && s.userResuming(sess.ID) {
 		select {
 		case <-bg.Done():
 			err = bg.Err()
