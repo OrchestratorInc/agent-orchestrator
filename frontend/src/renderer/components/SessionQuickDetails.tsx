@@ -526,11 +526,12 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</Pressable>
 			) : null}
 
-			{/* The chat fills the inner div once it has its connectors; until then the skeleton stands in for the row. */}
+			{/* The chat fills the inner div once it has its connectors; until then the skeleton stands in for the row
+			    (styles.css hides it once the row is there). A bot's card holds no room: its chat may never fill the row. */}
 			{connectorsRef ? (
 				<div data-quick-details-connectors-slot="">
-					<div ref={connectorsRef} className="peer" />
-					<QuickRowSkeleton className="hidden peer-empty:block" />
+					<div ref={connectorsRef} />
+					{heading ? null : <QuickRowSkeleton />}
 				</div>
 			) : null}
 
