@@ -93,7 +93,7 @@ other words. It returns at once. On a yes, Orchestrator saves the objective
 with a daily check, and PR watch if you offered it. A no or a skip saves nothing.
 
 ```
-ao orchestrator suggest-objective --objective "<text>" [--pr-watch]
+ao orchestrator suggest-objective --objective "<text>" [--pr-watch] [--json]
 ```
 
 ---

@@ -153,6 +153,7 @@ type suggestObjectiveRequest struct {
 }
 
 func newOrchestratorSuggestObjectiveCommand(ctx *commandContext) *cobra.Command {
+	var asJSON bool
 	var req suggestObjectiveRequest
 	cmd := &cobra.Command{
 		Use:   "suggest-objective --objective <text> [--pr-watch]",
@@ -171,12 +172,16 @@ func newOrchestratorSuggestObjectiveCommand(ctx *commandContext) *cobra.Command 
 			if err := ctx.postJSON(cmd.Context(), "sessions/"+url.PathEscape(sessionID)+"/conversation/objective-suggestion", req, nil); err != nil {
 				return err
 			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), map[string]string{"status": "asked", "objective": req.Objective})
+			}
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), "The user sees the question in your chat. Carry on with your work; do not ask it again. If they answer yes or with other words, that comes as their message.")
 			return err
 		},
 	}
 	cmd.Flags().StringVar(&req.Objective, "objective", "", "The objective, one short sentence in the user's terms")
 	cmd.Flags().BoolVar(&req.PRWatch, "pr-watch", false, "Offer to watch pull requests for it")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
