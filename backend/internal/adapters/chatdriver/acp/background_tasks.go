@@ -374,13 +374,31 @@ func (c *conversation) observeAsyncTaskNotification(raw json.RawMessage) bool {
 		var startPtr *time.Time
 		if !c.historyReplayActive() {
 			startPtr = &now
+		} else if _, tracked := c.backgroundObserved.Get(update.ID); !tracked {
+			c.mu.Lock()
+			if c.replayedAsyncTasks == nil {
+				c.replayedAsyncTasks = make(map[string]bool)
+			}
+			c.replayedAsyncTasks[update.ID] = true
+			c.mu.Unlock()
 		}
 		c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: update.ID, RunID: update.ToolCallID, Kind: update.TaskType, Description: description, State: "running", StartedAt: startPtr}, now)
 		c.observedTaskStarted()
 	case "async_task_state_update":
 		switch update.State {
-		case "running", "paused", "completed", "failed", "stopped":
+		case "running", "paused":
 			c.backgroundObserved.Finish(update.ID, update.State, now)
+		case "completed", "failed", "stopped":
+			// Replayed history does not say when the task ended, so it cannot be listed as just finished.
+			c.mu.Lock()
+			replayed := c.replayedAsyncTasks[update.ID]
+			delete(c.replayedAsyncTasks, update.ID)
+			c.mu.Unlock()
+			if replayed && c.historyReplayActive() {
+				c.backgroundObserved.SettleUnlisted(update.ID)
+			} else {
+				c.backgroundObserved.Finish(update.ID, update.State, now)
+			}
 		}
 	}
 	return true
