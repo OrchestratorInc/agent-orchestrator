@@ -228,6 +228,26 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 	return files, nil
 }
 
+// PendingDir holds the files an archive moved aside to delete, relative to the
+// data directory, each archive's in a directory named <session ID>-<digits>.
+const PendingDir = "artifacts-pending"
+
+// HasPendingFiles reports whether an archive of the session left files in
+// PendingDir, as one interrupted partway does.
+func HasPendingFiles(dataDir string, id domain.SessionID) (bool, error) {
+	entries, err := os.ReadDir(filepath.Join(dataDir, PendingDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+		stamp, ok := strings.CutPrefix(entry.Name(), string(id)+"-")
+		return ok && stamp != "" && strings.Trim(stamp, "0123456789") == ""
+	}), nil
+}
+
 // HasUnlistedFiles is HasFiles for files List leaves out too, such as a .git
 // directory's, but not for OS metadata or version history.
 func HasUnlistedFiles(ctx context.Context, dir string) (bool, error) {

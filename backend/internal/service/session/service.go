@@ -1774,7 +1774,9 @@ type archivedSessionLister interface {
 // kept, the way DeleteKeepingArtifacts keeps them: artifacts are deleted only
 // when the person deletes them. A session left with only files the lists leave
 // out, such as a .git directory, stays archived: the delete would take them,
-// and nothing would show them once it is gone. The store leaves out sessions with shared history, which the delete
+// and nothing would show them once it is gone. So does one with files an
+// interrupted archive set aside, whose saved versions the delete would take
+// before the files are recovered. The store leaves out sessions with shared history, which the delete
 // always refuses. A session the delete refuses for now (an operation running)
 // or that is already gone is left for a later pass.
 func (s *Service) DeleteExpired(ctx context.Context, days int) error {
@@ -1795,8 +1797,8 @@ func (s *Service) DeleteExpired(ctx context.Context, days int) error {
 		if sess.ArchivedAt.After(cutoff) {
 			continue
 		}
-		onlyUnlisted, err := s.holdsOnlyUnlistedFiles(ctx, sess.ID)
-		if onlyUnlisted {
+		held, err := s.heldFromExpiry(ctx, sess.ID)
+		if held {
 			continue
 		}
 		if err == nil {
@@ -1811,7 +1813,10 @@ func (s *Service) DeleteExpired(ctx context.Context, days int) error {
 	return errors.Join(errs...)
 }
 
-func (s *Service) holdsOnlyUnlistedFiles(ctx context.Context, id domain.SessionID) (bool, error) {
+func (s *Service) heldFromExpiry(ctx context.Context, id domain.SessionID) (bool, error) {
+	if pending, err := sessionartifacts.HasPendingFiles(s.dataDir, id); err != nil || pending {
+		return pending, err
+	}
 	dir := sessionartifacts.Dir(s.dataDir, id)
 	if listed, err := sessionartifacts.HasFiles(ctx, dir); err != nil || listed {
 		return false, err

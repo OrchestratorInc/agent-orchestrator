@@ -27,7 +27,7 @@ const trashDir = "artifacts-trash"
 // directory, until it deletes them or puts them back. No daemon version
 // empties it, so a file it could not put back is never removed by a later
 // delete.
-const pendingDir = "artifacts-pending"
+const pendingDir = sessionartifacts.PendingDir
 
 // DeleteSession deletes a session's artifact files, version history included,
 // and its artifact rows, and leaves an empty artifact directory behind so a
