@@ -1219,12 +1219,15 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		return nil, errors.New("invalid approval choices")
 	}
 
+	offered := make(map[string]json.RawMessage, len(decisions))
+	for _, option := range decisions {
+		offered[option.ID] = option.Raw
+	}
 	if tool == nil && len(req.NativeParams) > 0 {
 		original, _, _, _ := parseApproval(req.Method, req.NativeParams)
-		for i := range decisions {
+		for i, option := range decisions {
 			if i < len(original) {
-				decisions[i].Raw = original[i].Raw
-				decisions[i].ID = original[i].ID
+				offered[option.ID] = original[i].Raw
 			}
 		}
 	}
@@ -1238,9 +1241,9 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		if err != nil {
 			return nil, err
 		}
-		for _, offered := range decisions {
-			if offered.ID == id {
-				decision := ports.ChatDecision{ID: id, Raw: offered.Raw}
+		for _, option := range decisions {
+			if option.ID == id {
+				decision := ports.ChatDecision{ID: id, Raw: offered[id]}
 				if tool != nil {
 					return tool.reply(decision), nil
 				}
@@ -1248,11 +1251,6 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 			}
 		}
 		return nil, ports.ErrChatDecisionNotOffered
-	}
-
-	offered := make(map[string]json.RawMessage, len(decisions))
-	for _, option := range decisions {
-		offered[option.ID] = option.Raw
 	}
 
 	ch := make(chan ports.ChatDecision, 1)

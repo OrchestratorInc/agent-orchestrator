@@ -262,7 +262,7 @@ func (c *conn) readLoop(r io.Reader) {
 		}
 		original := line
 		if c.filterFrame != nil {
-			line = c.filterFrame(line)
+			line = c.filterFrame(append(json.RawMessage(nil), line...))
 		}
 
 		var f frame

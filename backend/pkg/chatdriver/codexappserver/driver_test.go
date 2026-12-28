@@ -2,6 +2,7 @@ package codexappserver
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -3016,4 +3017,83 @@ func TestHostedResumeAllowsLongRestoreWithoutHistoryPayload(t *testing.T) {
 		}
 		_ = result.conversation.Close()
 	})
+}
+
+func TestHostedApprovalKeepsNativeEncodingPrivate(t *testing.T) {
+	for _, delivery := range []string{"callback", "event"} {
+		for _, choice := range []string{`{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["echo","NATIVE-SECRET"]}}`, `"allow_NATIVE-SECRET"`} {
+			t.Run(delivery+choice, func(t *testing.T) {
+				d, srv := newTestDriver(t)
+				seen := make(chan []ports.ChatDecisionOption, 1)
+				d.host = &HostOptions{FilterFrame: func(raw json.RawMessage) json.RawMessage {
+					return []byte(strings.ReplaceAll(string(raw), "NATIVE-SECRET", "[REDACTED]"))
+				}}
+				if delivery == "callback" {
+					d.host.Decide = func(_ context.Context, request ApprovalRequest) (string, error) {
+						seen <- request.Decisions
+						return request.Decisions[0].ID, nil
+					}
+				}
+				conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conv.Close()
+				srv.push(`{"id":901,"method":"item/commandExecution/requestApproval","params":{"threadId":"thread-1","turnId":"turn-1","command":"echo","availableDecisions":[` + choice + `]}}`)
+				if delivery == "event" {
+					event := nextEvent(t, conv.Events(), ports.ChatEventApprovalRequested)
+					seen <- event.Decisions
+					if err := conv.ResolveRequest(t.Context(), event.RequestID, ports.ChatDecision{ID: event.Decisions[0].ID}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				select {
+				case choices := <-seen:
+					for _, option := range choices {
+						if strings.Contains(string(option.Raw), "NATIVE-SECRET") {
+							t.Fatalf("native Raw exposed in filtered %s: %s", delivery, option.Raw)
+						}
+					}
+					encoded, _ := json.Marshal(choices)
+					if strings.Contains(string(encoded), "NATIVE-SECRET") {
+						t.Fatalf("native encoding exposed in filtered %s: %s", delivery, encoded)
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("approval missing")
+				}
+				reply := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == "901" && f.Method == "" })
+				var result struct {
+					Decision json.RawMessage `json:"decision"`
+				}
+				if json.Unmarshal(reply.Result, &result) != nil || string(result.Decision) != choice {
+					t.Fatalf("native reply=%s", reply.Result)
+				}
+			})
+		}
+	}
+}
+
+func TestInPlaceFrameFilterPreservesNativeChoice(t *testing.T) {
+	d, srv := newTestDriver(t)
+	d.host = &HostOptions{FilterFrame: func(raw json.RawMessage) json.RawMessage {
+		needle := []byte("NATIVE-SECRET")
+		for at := bytes.Index(raw, needle); at >= 0; at = bytes.Index(raw, needle) {
+			copy(raw[at:at+len(needle)], bytes.Repeat([]byte("*"), len(needle)))
+		}
+		return raw
+	}, Decide: func(_ context.Context, request ApprovalRequest) (string, error) { return request.Decisions[0].ID, nil }}
+	conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	choice := `{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["echo","NATIVE-SECRET"]}}`
+	srv.push(`{"id":902,"method":"item/commandExecution/requestApproval","params":{"threadId":"thread-1","turnId":"turn-1","command":"echo","availableDecisions":[` + choice + `]}}`)
+	reply := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == "902" && f.Method == "" })
+	var result struct {
+		Decision json.RawMessage `json:"decision"`
+	}
+	if json.Unmarshal(reply.Result, &result) != nil || string(result.Decision) != choice {
+		t.Fatalf("in-place filter changed native reply: %s", reply.Result)
+	}
 }
