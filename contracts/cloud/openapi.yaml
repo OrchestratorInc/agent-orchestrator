@@ -24716,7 +24716,10 @@ components:
             attempt:
               type: integer
               minimum: 0
-              description: 0 for a turn stopped while still queued, before the agent started on it.
+              description: >-
+                0 for a turn stopped while still queued, before the agent
+                started on it, and for every turn a `/rollback` discarded,
+                even one that ran (reason deleted).
             reason:
               type: string
               enum: [deleted, interface_switch, session_ended, steered, plan_limit]
