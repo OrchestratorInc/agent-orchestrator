@@ -33583,6 +33583,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         timeoutSeconds:
           description: 'Watch only: wake the orchestrator if it has not fired this
@@ -34760,6 +34761,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         fireMode:
           enum:
