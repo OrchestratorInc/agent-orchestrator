@@ -714,6 +714,16 @@ describe("Last request header", () => {
 		expect(lines()).toEqual([newest("Yes, the changelog too")]);
 	});
 
+	it("leaves out messages from another person or another machine's agent", () => {
+		render(<ChatWorkspace snapshot={snapshotOf([
+			message("first", 0, "turn-0", "user", "human", "Hi"),
+			message("mine", 1, "turn-1", "user", "human", "Plan the uploader work"),
+			{ ...message("theirs", 2, "turn-2", "user", "human", "Rename it first"), authorName: "Sam" },
+			{ ...message("remote", 3, "turn-3", "user", "human", "Remote guidance"), senderHost: { hostId: "host-1", sessionId: "remote-1" } },
+		])} />);
+		expect(lines()).toEqual(["You: Hi", newest("Plan the uploader work")]);
+	});
+
 	it("shows only the user's messages before the agent has replied", () => {
 		render(<ChatWorkspace snapshot={snapshotOf([
 			message("hi", 1, "turn-1", "user", "human", "Hi"),
