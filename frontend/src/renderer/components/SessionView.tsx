@@ -3374,7 +3374,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				if (!sessionPaneFits(anchor, tab, side)) {
 					throw new PaneCommandError("NO_ROOM", `A pane there would be under ${MIN_PANE_PX}px. Close or remove a pane, or split the other way (--side).`);
 				}
-				if (tabChatsById.has(id) && paneDraftRisks(tab).length > 0) throw unsavedPaneDraft(tab);
+				if (stripTabChats.some((chat) => chat.id === id) && paneDraftRisks(tab).length > 0) throw unsavedPaneDraft(tab);
 				const [departing] = departingUnsafePanes(splitSessionPaneBeside(groups, anchor, tab, side));
 				if (departing) throw unsavedPaneDraft(departing);
 				const under = sessionPaneId(anchor) ? selectedTabKey : anchor;
