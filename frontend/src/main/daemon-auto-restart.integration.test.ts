@@ -7,6 +7,7 @@ import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { daemonExitWasUngraceful, planDaemonAutoRestart } from "./daemon-auto-restart";
 import { keepDaemonAlive } from "./daemon-owner";
+import { requestDesktopShutdown } from "./desktop-shutdown";
 import { createListenPortScanner, parseRunFile } from "../shared/daemon-discovery";
 import { resolveDaemonFromPort, resolveDaemonFromRunFile, type DaemonProbe, type DaemonProber } from "../shared/daemon-attach";
 import { daemonExitReason } from "../shared/daemon-exit-reason";
@@ -19,7 +20,7 @@ import { browserDaemonOwnershipDecision, browserRuntimeRecoveryDecision, keepAli
 const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
 const functions = new Set([
 	"setDaemonStatus", "readDaemonRunFile", "dataDirRecordedPid", "processLiveness", "daemonConflict", "daemonIdentityError", "inspectExistingDaemon",
-	"gracefullyReplaceDaemonForBrowser",
+	"gracefullyReplaceDaemonForBrowser", "shutdownDaemonForDesktopQuit",
 	"startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
 	"scheduleDaemonAutoRestart", "daemonAutoRestartMarkerMatches", "stopDaemon", "reportDaemonRestartFailure", "startDaemonForRestart", "restartDaemon",
 	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit", "shouldPreserveAgentsOnQuit",
@@ -127,7 +128,8 @@ function setup(platform: "linux" | "win32" = "linux", launchSource = "dev") {
 		planDaemonAutoRestart, daemonExitWasUngraceful, disposeBrowserRuntimeLink: vi.fn(), captureSideChatState: async () => undefined,
 		desktopQuit: { handleBeforeQuit: () => false }, exitFeedbackGate: { intercept: () => false }, chatDraftFlushGate: { intercept: () => false }, chatDraftRisks: [], chatDraftQuitConfirmed: false, browserCleanupComplete: true,
 		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() }, launchTiming: { mark: vi.fn() },
-		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit,
+		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, desktopAgentShutdownAccepted: false,
+		requestDesktopShutdown, quitShutdown: shutdownDaemonForDesktopQuit,
 		browserQuitCleanupPromise: null, sideLaunchState: undefined,
 		disposeAllBrowserViewHosts: async () => undefined,
 		remoteRegistry: { closeAll: async () => undefined }, cloudAgentProxy: { close: async () => undefined }, cloudDesktopProxy: { close: async () => undefined },
@@ -140,11 +142,14 @@ function setup(platform: "linux" | "win32" = "linux", launchSource = "dev") {
 	vm.runInContext(controller, context);
 	const inspectRunFile = vm.runInContext("inspectExistingDaemon", context);
 	const retire = vm.runInContext("gracefullyReplaceDaemonForBrowser", context);
+	const shutdown = vm.runInContext("shutdownDaemonForDesktopQuit", context);
+	vm.runInContext("shutdownDaemonForDesktopQuit = quitShutdown", context);
 	vm.runInContext("gracefullyReplaceDaemonForBrowser = replace", context);
 	vm.runInContext("inspectExistingDaemon = inspect", context);
 	return {
 		useShutdownRequest() {
 			replace.mockImplementation(retire);
+			shutdownDaemonForDesktopQuit.mockImplementation(shutdown);
 		},
 		useDiscovery() {
 			inspect.mockImplementation(inspectRunFile);
@@ -521,7 +526,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		expect(h.spawn.mock.calls[0][2].env.AO_OWNER).toBe("app");
 	});
 
-	it.each([false, true])("uses the retiring daemon's keepAlive=%s when only the lock identifies it", async (keepAlive) => {
+	it.each([false, true])("uses the retiring daemon's keepAlive=%s through update quit when only the lock identifies it", async (keepAlive) => {
 		const h = setup();
 		h.useShutdownRequest();
 		h.env.AO_KEEP_DAEMON = keepAlive ? "0" : "1";
@@ -532,6 +537,32 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		await h.start();
 		expect(JSON.parse(h.fetch.mock.calls[0][1].body as string)).toEqual({ expectedPid: 73 });
 		expect(h.spawn.mock.calls[0][2].env.AO_OWNER).toBe(keepAlive ? "persistent" : "app");
+
+		h.setMarker(JSON.stringify({
+			pid: h.children[0].pid, port: 3001, startedAt: new Date().toISOString(),
+			appRunId: "test-app", owner: keepAlive ? "persistent" : "app",
+		}));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status().state).toBe("ready");
+		h.fetch.mockReset();
+		h.setUpdateRestart(true);
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		const requests = h.fetch.mock.calls.filter(([url]) => url.endsWith("/shutdown"));
+		expect(requests.map(([, init]) => JSON.parse(init.body as string))).toEqual(
+			keepAlive ? [] : [{ stopAgents: false, appRunId: "test-app", expectedPid: h.children[0].pid }],
+		);
+	});
+
+	it("keeps a legacy daemon persistent when neither the marker nor the shutdown reply gives its lifetime", async () => {
+		const h = setup();
+		h.useShutdownRequest();
+		h.setMarker(new Error("missing"));
+		h.setLockPid(73);
+		h.direct.mockResolvedValue({ state: "ready", pid: 73, port: 3001 });
+		h.fetch.mockResolvedValue(Response.json({ pid: 73, status: "shutting_down" }, { status: 202 }));
+		await h.start();
+		expect(h.spawn.mock.calls[0][2].env.AO_OWNER).toBe("persistent");
 	});
 
 	it.each([

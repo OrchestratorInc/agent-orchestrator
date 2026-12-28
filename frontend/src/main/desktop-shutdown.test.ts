@@ -24,7 +24,15 @@ describe("desktop daemon shutdown", () => {
 		const options = setup();
 		options.preserveAgents.mockReturnValue(true);
 		expect(await requestDesktopShutdown(options)).toBe(true);
-		expect(options.requestShutdown).toHaveBeenCalledWith(3002, { stopAgents: false, appRunId: "run-1" });
+		expect(options.requestShutdown).toHaveBeenCalledWith(3002, { stopAgents: false, appRunId: "run-1", expectedPid: 123 });
+	});
+
+	it.each([0, 456])("skips a planned shutdown when the owned run file has a missing or changed PID (%i)", async (pid) => {
+		const options = setup();
+		options.preserveAgents.mockReturnValue(true);
+		options.readRunInfo.mockResolvedValue({ pid, port: 3002, startedAtMs: 0, owner: "app", appRunId: "run-1" });
+		expect(await requestDesktopShutdown(options)).toBe(false);
+		expect(options.requestShutdown).not.toHaveBeenCalled();
 	});
 
 	it("leaves keep-alive daemons alone", async () => {

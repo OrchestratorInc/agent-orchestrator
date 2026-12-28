@@ -2694,7 +2694,9 @@ async function gracefullyReplaceDaemonForBrowser(status: DaemonStatus): Promise<
 	});
 	if (!response.ok) throw new Error(`daemon shutdown returned HTTP ${response.status}`);
 	const reply = await response.json().catch(() => null);
-	const keepAlive = reply?.pid === status.pid && typeof reply.keepAlive === "boolean" ? reply.keepAlive : undefined;
+	// Older daemons return just their PID. Preserve the headless default unless
+	// the identified daemon explicitly reports an app-owned lifetime.
+	const keepAlive = reply?.pid === status.pid ? reply.keepAlive !== false : undefined;
 
 	const deadline = Date.now() + 8_000;
 	while (Date.now() < deadline) {
@@ -3569,7 +3571,7 @@ function shouldPreserveAgentsOnQuit(): boolean {
 
 async function shutdownDaemonForDesktopQuit(): Promise<void> {
 	const accepted = await requestDesktopShutdown({
-		keepAlive: keepDaemonAlive(process.env),
+		keepAlive: daemonProcess ? daemonProcessKeepAlive : keepDaemonAlive(process.env),
 		appRunId,
 		status: daemonStatus,
 		preserveAgents: shouldPreserveAgentsOnQuit,
