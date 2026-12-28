@@ -12,6 +12,7 @@ import { chipAlignOverrideMessage, inlineBaselineAlignMessage } from "./rules/no
 import { declares, packageOf } from "./rules/no-undeclared-package.mjs";
 import { findUnscopedHasVariants } from "./rules/no-unscoped-has.mjs";
 import { uppercaseMessage } from "./rules/no-uppercase-labels.mjs";
+import { checkRowActionClasses, NAV_ROW_BUTTON_MESSAGE, SIDEBAR_ICON_ACTION_MESSAGE } from "./rules/require-concentric-row-action.mjs";
 import { suppressionMessage } from "./rules/require-suppression-reason.mjs";
 
 const check = (rule, token) => rule({ token, ...parseClass(token) });
@@ -101,6 +102,44 @@ describe("ao/no-misaligned-inline-chip", () => {
 	});
 });
 
+describe("ao/require-concentric-row-action", () => {
+	it.each([
+		{ size: "icon-xs", alwaysTokens: [] },
+		{ size: "icon-xs", alwaysTokens: ["shrink-0"] },
+		{ size: "icon-xs", alwaysTokens: ["hover:sidebar-icon-action"] },
+		{ size: "none", alwaysTokens: ["size-5"] },
+		{ size: "none", alwaysTokens: ["size-6!"] },
+		{ size: "none", alwaysTokens: ["size-control-sm"] },
+	])("reports compact sidebar button without sidebar-icon-action (%j)", ({ size, alwaysTokens }) => {
+		expect(checkRowActionClasses({ alwaysTokens, isSidebar: true, size })).toBe(SIDEBAR_ICON_ACTION_MESSAGE);
+	});
+	it.each([
+		{ size: "icon-xs", alwaysTokens: ["sidebar-icon-action", "[&_svg]:size-icon-sm"] },
+		{ size: "none", alwaysTokens: ["size-5", "sidebar-icon-action"] },
+		{ size: "icon-sm", alwaysTokens: ["relative"] },
+		{ size: "none", alwaysTokens: ["size-control-board", "rounded-lg"] },
+		{ size: "none", alwaysTokens: ["size-7.5"] },
+	])("leaves valid sidebar button alone (%j)", ({ size, alwaysTokens }) => {
+		expect(checkRowActionClasses({ alwaysTokens, isSidebar: true, size })).toBeNull();
+	});
+	it("reports a Button inside a NavRowHighlight row without a concentric radius", () => {
+		expect(checkRowActionClasses({ alwaysTokens: [], inNavRow: true, size: "icon-xs" })).toBe(NAV_ROW_BUTTON_MESSAGE);
+		expect(checkRowActionClasses({ alwaysTokens: ["rounded-lg"], inNavRow: true, size: "sm" })).toBe(NAV_ROW_BUTTON_MESSAGE);
+	});
+	it.each([
+		{ alwaysTokens: ["sidebar-icon-action"] },
+		{ alwaysTokens: ["notification-row-clear"] },
+		{ alwaysTokens: ["rounded-sm"] },
+		{ alwaysTokens: ["rounded-md"] },
+		{ alwaysTokens: ["rounded-(--radius-control-nested)"] },
+		{ alwaysTokens: ["rounded-[calc(var(--radius-control)-4px)]"] },
+		{ alwaysTokens: [], variant: "link" },
+		{ alwaysTokens: [], shape: "pill" },
+	])("accepts concentric or exempt NavRowHighlight Button (%j)", (options) => {
+		expect(checkRowActionClasses({ inNavRow: true, size: "icon-xs", ...options })).toBeNull();
+	});
+});
+
 describe("ao/require-suppression-reason", () => {
 	it.each([" oxlint-disable-next-line shadcn/no-restyle", " oxlint-disable ao/no-raw-button --  ", " @ts-expect-error", " @ts-ignore: ", " eslint-disable-next-line ao/no-raw-button", " eslint-disable", " eslint-disable-next-line eslint/no-restricted-imports", " eslint-disable-line react-hooks/exhaustive-deps, shadcn/no-restyle"])("reports %j", (comment) => {
 		expect(suppressionMessage(comment)).not.toBeNull();
@@ -157,6 +196,7 @@ describe("the plugin under Oxlint", () => {
 					"ao/no-raw-button": "error",
 					"ao/no-undeclared-package": "error",
 					"ao/no-unscoped-has": "error",
+					"ao/require-concentric-row-action": "error",
 					"ao/require-suppression-reason": "error",
 				},
 			}),
@@ -174,9 +214,14 @@ describe("the plugin under Oxlint", () => {
 				'const load = () => [import("ws"), require("ws")];',
 				'import legacy = require("ws");',
 				'import type legacyTypes = require("ws");',
+				"const ROW_ACTION_CLASS = \"sidebar-icon-action [&_svg]:size-icon-sm\";",
 				"export function Fixture() {",
 				"\treturn (",
 				'\t\t<div className="hover:scale-105 bg-linear-to-b duration-150 uppercase [body:has([data-open])_&]:hidden">',
+				'\t\t\t<div className={NAV_ROW_HIGHLIGHT_HOST_CLASS}><NavRowHighlight /><Button size="icon-xs" variant="quiet" /><Button className={ROW_ACTION_CLASS} size="icon-xs" variant="quiet" /></div>',
+				'\t\t\t<Button data-telemetry-id="sidebar.folder_menu" size="icon-xs" variant="quiet" />',
+				'\t\t\t<Button className={cond ? "sidebar-icon-action" : ""} data-telemetry-id="sidebar.folder_menu" size="icon-xs" variant="quiet" />',
+				'\t\t\t<Button className={cond ? "sidebar-icon-action text-foreground" : "sidebar-icon-action text-muted-foreground"} data-telemetry-id="sidebar.folder_menu" size="icon-xs" variant="quiet" />',
 				'\t\t\t<span className="inline-flex h-5 items-baseline align-middle leading-5" />',
 				'\t\t\t<span className={`inline-flex items-baseline ${cond ? "align-middle" : ""}`} />',
 				'\t\t\t<span className={cn(["items-baseline", "align-middle"])} />',
@@ -221,6 +266,9 @@ describe("the plugin under Oxlint", () => {
 			"ao(no-undeclared-package)",
 			"ao(no-unscoped-has)",
 			"ao(no-uppercase-labels)",
+			"ao(require-concentric-row-action)",
+			"ao(require-concentric-row-action)",
+			"ao(require-concentric-row-action)",
 			"ao(require-suppression-reason)",
 			"ao(require-suppression-reason)",
 		]);
