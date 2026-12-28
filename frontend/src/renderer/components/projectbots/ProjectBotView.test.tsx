@@ -179,13 +179,15 @@ describe("ProjectBotView", () => {
 		expect(setBot).toHaveBeenCalledWith({ setUp: true });
 	});
 
-	it("puts a self-hosted machine in V2 as its orchestrator opens, and still shows a listed chat meanwhile", () => {
-		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ id: "ao-orchestrator-1", kind: "orchestrator", mode: "chat", isTerminated: false }], identity: bot };
+	it("puts a self-hosted machine in V2 before its first orchestrator starts, but not to open one already in Chat", () => {
 		state.hosts = [{ hostId: "box", label: "Box", status: "connected" }];
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
 		show("box");
 		expect(ensureSwitches).toHaveBeenLastCalledWith(true);
-		expect(screen.getByText("chat ao-orchestrator-1")).toBeInTheDocument();
 		show();
+		expect(ensureSwitches).toHaveBeenLastCalledWith(false);
+		state.workspace = { ...state.workspace, sessions: [{ id: "ao-orchestrator-1", kind: "orchestrator", mode: "chat", isTerminated: false }] };
+		show("box");
 		expect(ensureSwitches).toHaveBeenLastCalledWith(false);
 	});
 
