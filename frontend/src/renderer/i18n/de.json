@@ -3895,7 +3895,7 @@
 	"settings.cloudSkills.removeConfirm": "Entfernen",
 	"settings.cloudSkills.removeFailed": "{{name}} konnte nicht entfernt werden. Versuche es erneut.",
 	"settings.sessionRetention.label": "Archivierte Sitzungen löschen",
-	"settings.sessionRetention.description": "Archivierte Sitzungen mit bereinigtem Worktree werden nach dieser Zeit endgültig gelöscht. Branches, Pull Requests und Nutzungssummen bleiben erhalten. Ihre Artefakte bleiben auf der Seite Artefakte. Sie können nicht bearbeitet werden, und Kommentare dazu gehen an keinen Agenten.",
+	"settings.sessionRetention.description": "Archivierte Sitzungen mit bereinigtem Worktree werden nach dieser Zeit endgültig gelöscht. Branches, Pull Requests und Nutzungssummen bleiben erhalten. Ihre Artefakte bleiben auf der Seite Artefakte. Sie können nicht bearbeitet werden, und Kommentare dazu gehen an keinen Agenten. Von jedem bleibt nur die letzte Version erhalten. Frühere Versionen werden gelöscht.",
 	"settings.sessionRetention.never": "Nie",
 	"settings.sessionRetention.afterDays": "Nach {{days}} Tagen",
 	"chat.versionSwitch.chip": "Update bereit",

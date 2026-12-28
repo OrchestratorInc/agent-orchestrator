@@ -2696,7 +2696,7 @@
 	"settings.cloudSkills.removeConfirm": "Remove",
 	"settings.cloudSkills.removeFailed": "Couldn't remove {{name}}. Try again.",
 	"settings.sessionRetention.label": "Delete archived sessions",
-	"settings.sessionRetention.description": "Archived sessions whose worktree is cleaned up are deleted for good after this long. Branches, pull requests and usage totals are kept. Their artifacts stay on the Artifacts page, where they can't be edited and comments on them don't go to an agent.",
+	"settings.sessionRetention.description": "Archived sessions whose worktree is cleaned up are deleted for good after this long. Branches, pull requests and usage totals are kept. Their artifacts stay on the Artifacts page, where they can't be edited and comments on them don't go to an agent. Only the final version of each is kept. Earlier versions are deleted.",
 	"settings.sessionRetention.never": "Never",
 	"settings.sessionRetention.afterDays": "After {{days}} days",
 	"chat.versionSwitch.chip": "Update ready",
