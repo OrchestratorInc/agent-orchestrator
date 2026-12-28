@@ -639,6 +639,80 @@ func TestVerifySteeredCISendsOneFollowUpWhenUnpushedAndSkipsWhenPushed(t *testin
 			t.Fatalf("disabled AutoInjectCI should skip follow-up, got %q", msg.sent()[before:])
 		}
 	})
+
+	t.Run("superseded failure snapshot skips follow-up when check clears on same commit", func(t *testing.T) {
+		m, st, msg := newManager()
+		m.SetChatQueue(&fakeSteerChatQueue{steered: true})
+		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "sha-1" }
+		rec := working("mer-1")
+		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
+		rec.Metadata.WorkspacePath = "/tmp/wt"
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1", CI: domain.CIFailing, HeadSHA: "c1", SourceBranch: "feat/x"}}
+		st.checks["pr1"] = []domain.PullRequestCheck{
+			{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, URL: "https://ci/build-1", LogTail: "boom"},
+		}
+		o := ports.PRObservation{
+			Fetched: true, URL: "pr1", CI: domain.CIFailing,
+			Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, URL: "https://ci/build-1", LogTail: "boom"}},
+		}
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+		m.ciSteer.mu.Lock()
+		var clientID string
+		for id := range m.ciSteer.pending {
+			clientID = id
+		}
+		m.ciSteer.mu.Unlock()
+		st.checks["pr1"] = []domain.PullRequestCheck{
+			{Name: "build", CommitHash: "c1", Status: domain.PRCheckPassed, URL: "https://ci/build-2"},
+			{Name: "lint", CommitHash: "c1", Status: domain.PRCheckFailed, URL: "https://ci/lint-1", LogTail: "lint err"},
+		}
+		rec.Activity.State = domain.ActivityIdle
+		st.sessions["mer-1"] = rec
+		before := len(msg.sent())
+		m.VerifySteeredCI(ctx, "mer-1", []string{clientID})
+		if len(msg.sent()) != before {
+			t.Fatalf("superseded failure snapshot should skip follow-up, got %q", msg.sent()[before:])
+		}
+	})
+
+	t.Run("unchanged failing check on same commit stays eligible for follow-up", func(t *testing.T) {
+		m, st, msg := newManager()
+		m.SetChatQueue(&fakeSteerChatQueue{steered: true})
+		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "sha-1" }
+		rec := working("mer-1")
+		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
+		rec.Metadata.WorkspacePath = "/tmp/wt"
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1", CI: domain.CIFailing, HeadSHA: "c1", SourceBranch: "feat/x"}}
+		st.checks["pr1"] = []domain.PullRequestCheck{
+			{Name: "unit", CommitHash: "c1", Status: domain.PRCheckPassed, URL: "https://ci/unit-1"},
+			{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, URL: "https://ci/build-1", LogTail: "boom"},
+		}
+		o := ports.PRObservation{
+			Fetched: true, URL: "pr1", CI: domain.CIFailing,
+			Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, URL: "https://ci/build-1", LogTail: "boom"}},
+		}
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+		m.ciSteer.mu.Lock()
+		var clientID string
+		for id := range m.ciSteer.pending {
+			clientID = id
+		}
+		m.ciSteer.mu.Unlock()
+		rec.Activity.State = domain.ActivityIdle
+		st.sessions["mer-1"] = rec
+		before := len(msg.sent())
+		m.VerifySteeredCI(ctx, "mer-1", []string{clientID})
+		got := msg.sent()[before:]
+		if len(got) != 1 || !strings.Contains(got[0], "Follow-up:") || !strings.Contains(got[0], "boom") {
+			t.Fatalf("unchanged failure follow-up = %q, want one CI follow-up", got)
+		}
+	})
 }
 
 func TestChatCIUncertainSteerErrorKeepsSnapshotAndReArmsWithoutSnapshot(t *testing.T) {

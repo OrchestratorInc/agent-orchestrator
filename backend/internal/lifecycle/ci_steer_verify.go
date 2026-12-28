@@ -234,6 +234,106 @@ func (m *Manager) commitCISteerFallback(key, sigTag string) {
 	m.ciSteer.retried[retryKey] = now
 }
 
+type ciCheckStore interface {
+	ListChecks(ctx context.Context, prURL string) ([]domain.PullRequestCheck, error)
+}
+
+type ciSigCheck struct {
+	name       string
+	commitHash string
+	url        string
+}
+
+func parseCISignatureChecks(sig string) ([]ciSigCheck, bool) {
+	if sig == "" {
+		return nil, false
+	}
+	parts := strings.Split(sig, "\x01")
+	out := make([]ciSigCheck, 0, len(parts))
+	for _, part := range parts {
+		fields := strings.SplitN(part, "\x00", 5)
+		if len(fields) != 5 {
+			return nil, false
+		}
+		out = append(out, ciSigCheck{
+			name:       fields[0],
+			commitHash: fields[1],
+			url:        fields[3],
+		})
+	}
+	return out, len(out) > 0
+}
+
+func ciSnapshotMatchesChecks(snapSig, prHeadSHA string, checks []domain.PullRequestCheck) bool {
+	snapChecks, structured := parseCISignatureChecks(snapSig)
+	headSHA := prHeadSHA
+	if headSHA == "" && structured {
+		for _, sc := range snapChecks {
+			if sc.commitHash != "" {
+				headSHA = sc.commitHash
+				break
+			}
+		}
+	}
+	headChecks := make([]domain.PullRequestCheck, 0, len(checks))
+	for _, ch := range checks {
+		if headSHA != "" && ch.CommitHash != "" && ch.CommitHash != headSHA {
+			continue
+		}
+		headChecks = append(headChecks, ch)
+	}
+	if len(headChecks) == 0 {
+		return true
+	}
+	failed := make([]domain.PullRequestCheck, 0, len(headChecks))
+	for _, ch := range headChecks {
+		if ch.Status == domain.PRCheckFailed {
+			failed = append(failed, ch)
+		}
+	}
+	if len(failed) == 0 {
+		return false
+	}
+	if !structured {
+		return true
+	}
+	if len(snapChecks) != len(failed) {
+		return false
+	}
+	used := make([]bool, len(failed))
+	for _, sc := range snapChecks {
+		matched := false
+		for i, ch := range failed {
+			if used[i] || ch.Name != sc.name || ch.URL != sc.url {
+				continue
+			}
+			if sc.commitHash != "" && ch.CommitHash != "" && ch.CommitHash != sc.commitHash {
+				continue
+			}
+			used[i] = true
+			matched = true
+			break
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Manager) ciSnapshotSupersededBySeen(ctx context.Context, prURL, key, sig string) (bool, error) {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	if prURL != "" && !m.react.loaded[prURL] {
+		if err := m.loadPRSignaturesLocked(ctx, prURL); err != nil {
+			return false, err
+		}
+		m.react.loaded[prURL] = true
+	}
+	seen, ok := m.react.seen[key]
+	return ok && seen != sig, nil
+}
+
 // VerifySteeredCI checks after a steered turn finishes whether a push landed; if CI is still failing and nothing was pushed, it sends one follow-up turn.
 func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clientMessageIDs []string) {
 	if m.guard == nil || len(clientMessageIDs) == 0 {
@@ -283,6 +383,24 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 		}
 		if !found || !pr.AutoInjectCI {
 			continue
+		}
+		superseded, seenErr := m.ciSnapshotSupersededBySeen(ctx, snap.prURL, snap.key, snap.sig)
+		if seenErr != nil {
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
+			continue
+		}
+		if superseded {
+			continue
+		}
+		if checkStore, ok := m.store.(ciCheckStore); ok {
+			checks, checkErr := checkStore.ListChecks(ctx, snap.prURL)
+			if checkErr != nil {
+				_ = m.QueuedNudgeDropped(ctx, id, item.id)
+				continue
+			}
+			if !ciSnapshotMatchesChecks(snap.sig, pr.HeadSHA, checks) {
+				continue
+			}
 		}
 		currentSHA := m.readRemoteSHA(ctx, workspace, snap.sourceBranch)
 		if currentSHA == "" || currentSHA != snap.preRemoteSHA {
