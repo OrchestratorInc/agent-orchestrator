@@ -359,6 +359,7 @@ export interface ConversationMessage {
 	clientMessageId?: string;
 	/** Where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
 	slackPlace?: string;
+	answerEdited?: boolean;
 	/** Files a cloud message carries, read back from the control plane. */
 	cloudAttachments?: CloudAttachment[];
 	createdAt: string;

@@ -32,7 +32,19 @@ export function excerptRenderedText(root: HTMLElement): { text: string; entries:
 		for (const child of node.childNodes) walk(child);
 		if (BLOCKS.has(node.tagName)) newline();
 	}
-	walk(root);
+	if (root.hasAttribute("data-history-form")) {
+		let separator = "";
+		for (const part of root.querySelectorAll<HTMLElement>("[data-history-prompt], [data-history-value]")) {
+			const prompt = part.hasAttribute("data-history-prompt");
+			if (text) text += prompt ? "\n" : separator;
+			const fragment = excerptRenderedText(part);
+			const offset = text.length;
+			for (const entry of fragment.entries) entries.push({ node: entry.node, start: offset + entry.start, end: offset + entry.end });
+			text += fragment.text.slice(0, fragment.entries.at(-1)?.end ?? 0);
+			separator = prompt ? " " : "; ";
+		}
+		newline();
+	} else walk(root);
 	return { text, entries };
 }
 

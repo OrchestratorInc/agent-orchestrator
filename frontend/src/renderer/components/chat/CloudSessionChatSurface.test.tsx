@@ -6653,7 +6653,7 @@ AssertionError: expected refusal telemetry to match
 			base(3, "chat.user_message", { turnId: "answer", clientMessageId, text: "pg" }),
 			{ ...form[2]!, sequence: 4 }];
 		expect(toSnapshot(session, accepted).items.find((item) => item.turnId === "answer"))
-			.toMatchObject({ clientMessageId, revision: 0 });
+			.toMatchObject({ clientMessageId, revision: 1, answerEdited: false });
 		const deleted = toSnapshot(session, [...accepted,
 			base(5, "chat.turn_interrupted", { turnId: "answer", reason: "deleted" }),
 		] as CloudCpClientEvent[]);

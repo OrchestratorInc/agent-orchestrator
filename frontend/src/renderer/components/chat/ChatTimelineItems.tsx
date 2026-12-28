@@ -2102,7 +2102,7 @@ export function HumanMessage({
 	compactGapAbove = joinedAbove,
 	joinedBelow = false,
 }: {
-	answer?: ReactNode;
+	answer?: { body: ReactNode; grouped: boolean };
 	message: ConversationMessage;
 	/** The staged paths are relative to this session's workspace. */
 	sessionId: string;
@@ -2213,7 +2213,7 @@ export function HumanMessage({
 		<div
 			className={cn("group/message relative flex flex-col items-end gap-1", !bubbleChat && compactGapAbove && "-mt-1.5")}
 			data-bubble-user={besideBubble ? "" : undefined}
-			{...humanMessageSource(!queued && !editing ? message : undefined)}
+			{...humanMessageSource(!queued && !editing && !answer?.grouped ? message : undefined)}
 			data-chat-focus-id={message.id}
 		>
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
@@ -2253,7 +2253,7 @@ export function HumanMessage({
 						return onEdit(message.turnId, text);
 					}}
 				/>
-			) : answer ?? (
+			) : answer?.body ?? (
 				<>
 					{/* Attachments sit above the text they came with, outside its bubble and fold. */}
 					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} />

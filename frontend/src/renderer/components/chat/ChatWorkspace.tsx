@@ -4208,7 +4208,7 @@ function readableItems(snapshot: ConversationSnapshot) {
 				return true;
 			}
 			if (item.turnId && (hidden ??= hiddenTimelineTurnIds(snapshot)).has(item.turnId)) return true;
-			const edited = item.kind === "message" ? item.revision > 0 : item.detail?.answerEdited;
+			const edited = item.kind === "message" ? item.answerEdited ?? item.revision > 0 : item.detail?.answerEdited;
 			if (edited) return true;
 			const response = question.inputResponse;
 			const answered = (question.status === "resolved" || question.status === "completed") && response?.action === "accept"
@@ -9453,7 +9453,7 @@ const TimelineItem = memo(function TimelineItem({
 	const wrapCompactGap = !bubbleChat && Boolean(userCompactGapAbove) && hasCommentMarkers && item.sequence !== undefined;
 	// An edit opened before the chat turned to bubbles waits, draft kept, until it turns back.
 	const editingMessage = (message: ConversationMessage) => !bubbleChat && Boolean(message.turnId && messageEdit?.turnId === message.turnId);
-	function renderHuman(item: ConversationMessage, answer?: ReactNode) {
+	function renderHuman(item: ConversationMessage, answer?: ComponentProps<typeof HumanMessage>["answer"]) {
 		const editAvailable = Boolean(
 			!bubbleChat && item.editAvailable && item.turnId && editableTurns.has(item.turnId) && onEditHumanMessage,
 		);

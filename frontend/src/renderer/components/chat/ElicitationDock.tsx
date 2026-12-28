@@ -151,12 +151,21 @@ function AnswerTarget({ item, children }: { item?: ConversationItem; children: R
 	);
 }
 
+function HistorySection({ source, className, children }: { source?: ConversationMessage; className: string; children: ReactNode }) {
+	const history = (
+		<section aria-label="Agent question history" className={className} data-chat-message-body={source ? "" : undefined} data-history-form={source ? "" : undefined}>
+			{children}
+		</section>
+	);
+	return source ? <div {...humanMessageSource(source)}>{history}</div> : history;
+}
+
 export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, renderHuman }: {
 	activity: ConversationActivity;
 	harness?: string;
 	sessionId?: string;
 	apiBaseUrl?: string | null;
-	renderHuman?: (message: ConversationMessage, answer: ReactNode) => ReactNode;
+	renderHuman?: (message: ConversationMessage, answer: ComponentPropsWithoutRef<typeof HumanMessage>["answer"]) => ReactNode;
 }) {
 	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
@@ -203,10 +212,11 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 	const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups
 		? groups.flatMap((group) => (group[0] ? [{ key: group[0][0], prompt: questionFormPrompt(form, group[0], activity.detail?.message), fields: group, labelled: false }] : []))
 		: [{ key: "question", prompt: message, fields: properties, labelled: properties.length > 1 }];
+	const grouped = delivered?.kind === "message" && asked.length > 1 ? delivered : undefined;
 	const firstAnswer = delivered && asked.find(({ fields }) => givenAnswers(fields, content).length > 0);
 	if (bubbles) {
 		return (
-			<section aria-label="Agent question history" className="flex min-w-0 flex-col gap-2.5">
+			<HistorySection source={grouped} className="flex min-w-0 flex-col gap-2.5">
 				{asked.map((question, index) => {
 					const answers = showsAnswers ? givenAnswers(question.fields, content) : [];
 					const target = question.key === firstAnswer?.key ? delivered : undefined;
@@ -214,7 +224,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 						<Fragment key={question.key}>
 							{/* Each reads as a message, so each carries Copy on hover, as a reply's bubble does. */}
 							<div className="group/part flex min-w-0 items-center gap-1">
-								<div data-history-question="" className={REPLY_BUBBLE_CLASS}>
+								<div data-history-question="" data-history-prompt="" className={REPLY_BUBBLE_CLASS}>
 									<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words" />
 									{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap break-words" /> : null}
 									{!form && activity.detail?.inputMode === "url" && activity.detail.url ? <RequestedUrl url={activity.detail.url} /> : null}
@@ -227,7 +237,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 								</div>
 							</div>
 							{answers.length > 0 ? (
-								<div className="group/part flex items-center justify-end gap-1" data-history-answer="" data-chat-focus-id={target?.id} {...humanMessageSource(target?.kind === "message" ? target : undefined)}>
+								<div className="group/part flex items-center justify-end gap-1" data-history-answer="" data-chat-focus-id={target?.id} {...humanMessageSource(!grouped && target?.kind === "message" ? target : undefined)}>
 									{/* The answer's own time is not recorded, so it shows Copy alone. */}
 									<div className={HISTORY_ACTIONS_CLASS} data-bubble-actions="">
 										<div className="size-7 shrink-0">
@@ -236,7 +246,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 									</div>
 									<div className={cn(humanBubbleClass(), "whitespace-pre-wrap")} data-chat-message-body={target?.kind === "message" ? "" : undefined}>
 										{answers.map(([name, property]) => (
-											<p key={name}>{question.labelled ? `${propertyLabel([name, property])}: ` : ""}{answerText(property, content?.[name])}</p>
+											<p key={name} data-history-value="">{question.labelled ? `${propertyLabel([name, property])}: ` : ""}{answerText(property, content?.[name])}</p>
 										))}
 									</div>
 								</div>
@@ -250,11 +260,11 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 					);
 				})}
 				{answeredFrom ? <p className="self-end px-1 text-xs text-muted-foreground">{answeredFrom}</p> : null}
-			</section>
+			</HistorySection>
 		);
 	}
 
-	const showReplies = (!location || delivered || (location.kind === "cancelled" && location.item.revision > 0)) && givenAnswers(properties, content).length > 0;
+	const showReplies = (!location || delivered || (location.kind === "cancelled" && (location.item.answerEdited ?? location.item.revision > 0))) && givenAnswers(properties, content).length > 0;
 	const authorName = delivered?.kind === "message" ? delivered.authorName : delivered?.detail?.authorName;
 	const ending = (
 		<p data-history-ending="" className="text-caption text-muted-foreground">
@@ -262,14 +272,14 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 		</p>
 	);
 	return (
-		<section aria-label="Agent question history" className="min-w-0 space-y-5 wrap-anywhere">
+		<HistorySection source={grouped} className="min-w-0 space-y-5 wrap-anywhere">
 			{asked.map(({ key, prompt, fields }) => {
 				const answers = givenAnswers(fields, content);
 				const target = key === firstAnswer?.key ? delivered : undefined;
 				const bubble = (focusId?: string) => (
 					<div data-history-answer="" data-chat-focus-id={focusId} data-chat-message-body="" className={cn(humanBubbleClass(), "ml-auto space-y-1 whitespace-pre-wrap")}>
 						{form || (!schema && fields.length === 1) ? answers.map(([name, property]) => (
-							<p key={name}>{answerText(property, content?.[name])}</p>
+							<p key={name} data-history-value="">{answerText(property, content?.[name])}</p>
 						)) : (
 							<dl className="space-y-2">
 								{answers.map(([name, property]) => (
@@ -282,10 +292,10 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 						)}
 					</div>
 				);
-				const interactive = target?.kind === "message" ? renderHuman?.(target, bubble()) : null;
+				const interactive = target?.kind === "message" ? renderHuman?.(target, { body: bubble(), grouped: Boolean(grouped) }) : null;
 				return (
 					<div key={key} data-history-question="" className="space-y-3">
-						<ChatMarkdown safeOrigin text={prompt} className="whitespace-pre-wrap" />
+						<div data-history-prompt=""><ChatMarkdown safeOrigin text={prompt} className="whitespace-pre-wrap" /></div>
 						{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap" /> : null}
 						{!form && activity.detail?.inputMode === "url" && activity.detail.url ? (
 							<p className="break-all text-muted-foreground">{activity.detail.url}</p>
@@ -293,7 +303,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 						{showReplies && answers.length > 0 ? interactive ?? (
 							<AnswerTarget item={target}>
 								{showAuthors && authorName ? <div data-chat-message-author="" className="text-right text-caption text-muted-foreground">{authorName}</div> : null}
-								{target?.kind === "message" ? <div {...humanMessageSource(target)}>{bubble(target.id)}</div> : bubble(target?.id)}
+								{!grouped && target?.kind === "message" ? <div {...humanMessageSource(target)}>{bubble(target.id)}</div> : bubble(target?.id)}
 							</AnswerTarget>
 						) : showReplies ? ending : null}
 					</div>
@@ -309,7 +319,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 				</div>
 			) : null}
 			{answeredFrom ? <p className="px-1.5 pb-1 text-muted-foreground">{answeredFrom}</p> : null}
-		</section>
+		</HistorySection>
 	);
 }
 

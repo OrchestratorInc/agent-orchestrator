@@ -1245,7 +1245,7 @@ export function toSnapshot(
 			if (item.origin !== "automation" && sentId) item.clientMessageId = sentId;
 			if (answer) {
 				item.clientMessageId = answer.clientMessageId;
-				if (!answer.edited) item.revision = 0;
+				item.answerEdited = answer.edited;
 			} else if (!orchestrator && item.clientMessageId?.startsWith(INPUT_ANSWER_PREFIX)) delete item.clientMessageId;
 			if (item.turnId?.startsWith(LOCAL_TURN_PREFIX)) {
 				item.id = item.turnId;
