@@ -122,7 +122,7 @@ function PullRequestClaimants({ url, claimantsOf }: { url: string; claimantsOf: 
 	return (
 		<div className="mt-1 flex min-w-0 flex-col border-t border-border pt-2" data-pr-preview-sessions="">
 			<span className="pb-1 text-caption leading-4 text-passive">{t("shell.sessions")}</span>
-			<div className="-mx-1.5 flex max-h-52 min-w-0 flex-col overflow-y-auto overscroll-contain px-1.5">
+			<div className="-mx-1.5 flex max-h-52 min-w-0 flex-col overflow-y-auto px-1.5">
 				{sessions.map((session) => {
 					const cloud = Boolean(session.cloud);
 					const hostLabel = session.hostId && !cloud ? (labelForHost(session.hostId) ?? session.hostId) : undefined;
@@ -232,7 +232,7 @@ export function PullRequestHoverCard({ url, onBrowserOpen }: { url: string; onBr
 	const pageQuery = useLinkPreview(url, unreadable);
 	if (unreadable) return <LinkPreviewHoverCard url={url} query={pageQuery} onBrowserOpen={onBrowserOpen} />;
 	return (
-		<HoverCardContent collisionPadding={8} className="w-80">
+		<HoverCardContent collisionPadding={8} className="max-h-(--radix-hover-card-content-available-height) w-80 overflow-y-auto overscroll-contain">
 			{query.data ? (
 				<PullRequestCard url={url} preview={query.data} onBrowserOpen={onBrowserOpen} />
 			) : (
