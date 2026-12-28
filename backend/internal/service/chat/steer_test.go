@@ -1221,6 +1221,123 @@ func TestPromoteQueuedTurnWithNothingRunningNeedsNoSteering(t *testing.T) {
 	}
 }
 
+type releaseHookStore struct {
+	*store.Store
+	mu         sync.Mutex
+	onReleased func()
+}
+
+func (s *releaseHookStore) ReleaseConversationQueue(ctx context.Context, conversationID string) error {
+	if err := s.Store.ReleaseConversationQueue(ctx, conversationID); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	hook := s.onReleased
+	s.onReleased = nil
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return nil
+}
+
+func TestPromoteQueuedTurnFencesConcurrentFailureBetweenReleaseAndClaim(t *testing.T) {
+	const usageLimitErr = "You've hit your usage limit."
+	for _, tc := range []struct {
+		name       string
+		promote    bool
+		wantFailed bool
+	}{
+		{name: "unpromoted held message stays exempt", promote: false, wantFailed: true},
+		{name: "promoted message stays fenced between release and claim", promote: true, wantFailed: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hookStore *releaseHookStore
+			h, provider := steerHarnessWithStore(t, func(st *store.Store) chatsvc.Store {
+				hookStore = &releaseHookStore{Store: st}
+				return hookStore
+			})
+			ctx := context.Background()
+			queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+				Text: "queued behind failure", ClientMessageID: "queued-held", Origin: domain.MessageOriginHuman,
+			})
+			if err != nil {
+				t.Fatalf("queue: %v", err)
+			}
+			now := h.now()
+			provider.emit(ports.ChatEvent{
+				Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1",
+				TurnState: domain.TurnStateFailed, Err: errors.New(usageLimitErr),
+				UsageLimitResetsAt: now.Add(time.Hour),
+			})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				if turnStateByText(t, s)["do the long thing"] != domain.TurnStateFailed {
+					return false
+				}
+				sess, ok, err := h.st.GetSession(ctx, testSession)
+				return err == nil && ok && sess.Activity.State == domain.ActivityIdle
+			})
+			if held, err := h.st.ConversationQueueHeld(ctx, h.ctrl.ConversationID(), now.Add(time.Minute)); err != nil || !held {
+				t.Fatalf("expected held queue: held=%v err=%v", held, err)
+			}
+			if _, err := h.st.CreateAutomation(ctx, domain.Automation{
+				ID: "automation-promote", ProjectID: testProject, DisplayName: "Daily", Prompt: "Review",
+				Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true,
+				NextRunAt: now.Add(24 * time.Hour), CreatedAt: now, UpdatedAt: now,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			runID := domain.AutomationRunID("run-promote")
+			if _, _, err := h.st.CreateAutomationRun(ctx, domain.AutomationRun{
+				ID: runID, AutomationID: "automation-promote", ScheduledFor: now,
+				Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok, err := h.st.ClaimNextAutomationRun(ctx, now, now.Add(time.Minute)); err != nil || !ok {
+				t.Fatalf("claim ok=%v err=%v", ok, err)
+			}
+			if ok, err := h.st.MarkAutomationRunRunning(ctx, runID, testSession, now); err != nil || !ok {
+				t.Fatalf("mark running ok=%v err=%v", ok, err)
+			}
+			if !tc.promote {
+				_, failed, err := h.st.FailAutomationRunIfTurnFailed(ctx, runID, testSession, false, now.Add(time.Minute), nil)
+				if err != nil {
+					t.Fatalf("FailAutomationRunIfTurnFailed: %v", err)
+				}
+				if failed != tc.wantFailed {
+					t.Fatalf("failed=%v, want %v", failed, tc.wantFailed)
+				}
+				return
+			}
+			var (
+				called     bool
+				hookFailed bool
+				hookErr    error
+			)
+			hookStore.mu.Lock()
+			hookStore.onReleased = func() {
+				called = true
+				_, hookFailed, hookErr = h.st.FailAutomationRunIfTurnFailed(ctx, runID, testSession, false, now.Add(time.Minute), nil)
+			}
+			hookStore.mu.Unlock()
+			if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); err != nil {
+				t.Fatalf("PromoteQueuedTurn: %v", err)
+			}
+			if !called || hookErr != nil || hookFailed != tc.wantFailed {
+				t.Fatalf("hook called=%v failed=%v err=%v, want called=true failed=%v err=nil", called, hookFailed, hookErr, tc.wantFailed)
+			}
+			run, ok, err := h.st.GetAutomationRun(ctx, runID)
+			if err != nil || !ok || run.Status != domain.AutomationRunRunning {
+				t.Fatalf("run=%+v ok=%v err=%v, want still running", run, ok, err)
+			}
+			if got := provider.sentTexts(); len(got) != 2 || got[1] != "queued behind failure" {
+				t.Fatalf("provider received %v, want promoted message dispatched", got)
+			}
+		})
+	}
+}
+
 // A provider refusal has not delivered anything, so the exact selected message
 // must return to its original queue position instead of being lost or failed.
 func TestPromoteQueuedTurnRefusalRestoresItsQueuePosition(t *testing.T) {

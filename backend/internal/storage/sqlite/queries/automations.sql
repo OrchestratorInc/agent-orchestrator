@@ -450,16 +450,8 @@ WHERE automation_runs.id = sqlc.arg(run_id)
                   AND active.rolled_back_at IS NULL
                   AND EXISTS (
                       SELECT 1 FROM conversation_turns settled
-                      WHERE settled.id = (
-                          SELECT latest.id FROM conversation_turns latest
-                          WHERE latest.conversation_id = t.conversation_id
-                            AND latest.promoted_to_turn_id IS NULL
-                            AND latest.rolled_back_at IS NULL
-                            AND latest.state NOT IN ('queued', 'cancelled')
-                            AND latest.branch_id = c.active_branch_id
-                          ORDER BY latest.requested_at DESC, latest.rowid DESC
-                          LIMIT 1
-                      )
+                      WHERE settled.id = sqlc.arg(lineage_settled_turn_id)
+                        AND settled.conversation_id = t.conversation_id
                         AND settled.state = 'failed'
                         AND (
                             (
@@ -467,8 +459,8 @@ WHERE automation_runs.id = sqlc.arg(run_id)
                                 AND EXISTS (
                                     SELECT 1 FROM conversation_turns hold
                                     WHERE hold.id = c.queue_held_turn_id
+                                      AND hold.id = sqlc.arg(lineage_hold_turn_id)
                                       AND hold.rolled_back_at IS NULL
-                                      AND hold.branch_id = c.active_branch_id
                                       AND (
                                           hold.usage_limit_auto_resume = 1
                                           OR hold.usage_limit_resets_at IS NULL

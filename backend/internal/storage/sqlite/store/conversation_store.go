@@ -3402,6 +3402,42 @@ func (s *Store) ReleaseQueuedTurnPromotion(
 	return nil
 }
 
+// StartReservedQueuedTurn moves an already-reserved queued turn into running
+// right before dispatch, matching ClaimQueuedBatch without dropping the fence.
+func (s *Store) StartReservedQueuedTurn(
+	ctx context.Context,
+	conversationID, turnID string,
+	engaged bool,
+	now time.Time,
+) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err := s.inTx(ctx, "start reserved queued turn", func(q *gen.Queries) error {
+		if _, err := q.SelectReservedConversationTurnForPromotion(ctx,
+			gen.SelectReservedConversationTurnForPromotionParams{ID: turnID, ConversationID: conversationID}); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+			}
+			return err
+		}
+		if engaged {
+			if err := q.RecordConversationEngaged(ctx, gen.RecordConversationEngagedParams{
+				EngagedAt: timeToNullTime(now.UTC()), ConversationID: conversationID,
+			}); err != nil {
+				return err
+			}
+		}
+		rows, err := q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: turnID})
+		return expectBatchRow("dispatch reserved queued turn", turnID, rows, err)
+	})
+	if err != nil {
+		_, _ = s.qw.ReleaseQueuedConversationTurnPromotion(context.WithoutCancel(ctx),
+			gen.ReleaseQueuedConversationTurnPromotionParams{ID: turnID, ConversationID: conversationID})
+		return errors.Errorf("start reserved queued turn %s: %w", turnID, err)
+	}
+	return nil
+}
+
 // CompleteQueuedTurnPromotion records the visible steer and retires its queued
 // source together, so snapshots can never show both copies or neither copy.
 func (s *Store) CompleteQueuedTurnPromotion(

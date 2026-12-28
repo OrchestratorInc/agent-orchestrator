@@ -585,3 +585,124 @@ func TestFailAutomationRunIfTurnFailed(t *testing.T) {
 		})
 	}
 }
+
+func TestFailAutomationRunIfTurnFailedFollowsBranchLineage(t *testing.T) {
+	const usageLimitErr = "You've hit your usage limit."
+	seed := func(t *testing.T) (context.Context, *sqlite.Store, domain.SessionRecord, domain.ConversationRecord, domain.AutomationRunID) {
+		t.Helper()
+		ctx := context.Background()
+		s, session, conv := seededChatConversation(t)
+		session.Kind, session.Activity.State = domain.KindWorker, domain.ActivityIdle
+		if err := s.UpdateSession(ctx, session); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateAutomation(ctx, domain.Automation{
+			ID: "automation-lineage", ProjectID: session.ProjectID, DisplayName: "Daily", Prompt: "Review",
+			Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true,
+			NextRunAt: testNow.Add(24 * time.Hour), CreatedAt: testNow, UpdatedAt: testNow,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		runID := domain.AutomationRunID("run-lineage")
+		if _, _, err := s.CreateAutomationRun(ctx, domain.AutomationRun{
+			ID: runID, AutomationID: "automation-lineage", ScheduledFor: testNow,
+			Status: domain.AutomationRunPending, CreatedAt: testNow, UpdatedAt: testNow,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := s.ClaimNextAutomationRun(ctx, testNow, testNow.Add(time.Minute)); err != nil || !ok {
+			t.Fatalf("claim ok=%v err=%v", ok, err)
+		}
+		if ok, err := s.MarkAutomationRunRunning(ctx, runID, session.ID, testNow); err != nil || !ok {
+			t.Fatalf("mark running ok=%v err=%v", ok, err)
+		}
+		return ctx, s, session, conv, runID
+	}
+
+	t.Run("ancestor hold exempts queued message", func(t *testing.T) {
+		ctx, s, session, conv, runID := seed(t)
+		rootBranch := conv.ActiveBranchID
+		if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+			domain.ConversationMessage{ID: "msg-a", Origin: domain.MessageOriginHuman, Text: "Do work", ClientMessageID: string(runID)},
+			"turn-a", testNow); err != nil || !created {
+			t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+		}
+		if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, usageLimitErr, testNow); err != nil {
+			t.Fatal(err)
+		}
+		if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+			domain.ConversationMessage{ID: "msg-auto", Origin: domain.MessageOriginAutomation, Text: "Held followup"},
+			"turn-auto", testNow.Add(time.Second)); err != nil || !created {
+			t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+		}
+		child := domain.ConversationBranch{
+			ID: "branch-child", ConversationID: conv.ID, SessionID: session.ID,
+			ProviderConversationID: "thread-child", ParentBranchID: rootBranch,
+			ForkAfterTurnID: "turn-a", ForkAfterSequence: 2,
+		}
+		if err := s.CreateConversationBranch(ctx, child, testNow); err != nil {
+			t.Fatal(err)
+		}
+		activateTestBranch(t, s, session, conv, child.ID, child.ProviderConversationID, "generation-child")
+		if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
+			t.Fatalf("expected ancestor hold to remain active: held=%v err=%v", held, err)
+		}
+		gotMsg, failed, err := s.FailAutomationRunIfTurnFailed(ctx, runID, session.ID, false, testNow.Add(time.Minute), nil)
+		if err != nil {
+			t.Fatalf("FailAutomationRunIfTurnFailed: %v", err)
+		}
+		if !failed || gotMsg != usageLimitErr {
+			t.Fatalf("got failed=%v msg=%q, want failed=true msg=%q", failed, gotMsg, usageLimitErr)
+		}
+	})
+
+	t.Run("off-lineage sibling hold keeps queued message fenced", func(t *testing.T) {
+		ctx, s, session, conv, runID := seed(t)
+		rootBranch := conv.ActiveBranchID
+		appendBranchPrompt(t, s, session, conv, "generation-root", "seed", "Seed")
+		if err := s.SettleTurnByID(ctx, "turn-seed", domain.TurnStateCompleted, "", testNow); err != nil {
+			t.Fatal(err)
+		}
+		branchA := domain.ConversationBranch{
+			ID: "branch-a", ConversationID: conv.ID, SessionID: session.ID,
+			ProviderConversationID: "thread-a", ParentBranchID: rootBranch,
+			ForkAfterTurnID: "turn-seed", ForkAfterSequence: 1,
+		}
+		branchB := domain.ConversationBranch{
+			ID: "branch-b", ConversationID: conv.ID, SessionID: session.ID,
+			ProviderConversationID: "thread-b", ParentBranchID: rootBranch,
+			ForkAfterTurnID: "turn-seed", ForkAfterSequence: 1,
+		}
+		if err := s.CreateConversationBranch(ctx, branchA, testNow); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateConversationBranch(ctx, branchB, testNow); err != nil {
+			t.Fatal(err)
+		}
+		activateTestBranch(t, s, session, conv, branchA.ID, branchA.ProviderConversationID, "generation-a")
+		appendBranchPrompt(t, s, session, conv, "generation-a", "hold", "Rate limited on A")
+		if err := s.SettleTurnByID(ctx, "turn-hold", domain.TurnStateFailed, usageLimitErr, testNow.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		activateTestBranch(t, s, session, conv, branchB.ID, branchB.ProviderConversationID, "generation-b")
+		appendBranchPrompt(t, s, session, conv, "generation-b", "local", "Failed on B")
+		if err := s.SettleTurnByID(ctx, "turn-local", domain.TurnStateFailed, "500 on B", testNow.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-b",
+			domain.ConversationMessage{ID: "msg-queued", Origin: domain.MessageOriginAutomation, Text: "Queued on B"},
+			"turn-queued", testNow.Add(3*time.Second)); err != nil || !created {
+			t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+		}
+		if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || held {
+			t.Fatalf("expected off-lineage hold to be ignored: held=%v err=%v", held, err)
+		}
+		_, failed, err := s.FailAutomationRunIfTurnFailed(ctx, runID, session.ID, false, testNow.Add(time.Minute), nil)
+		if err != nil {
+			t.Fatalf("FailAutomationRunIfTurnFailed: %v", err)
+		}
+		if failed {
+			t.Fatal("off-lineage hold must not exempt queued message")
+		}
+	})
+}

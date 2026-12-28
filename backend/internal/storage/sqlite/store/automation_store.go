@@ -529,31 +529,66 @@ func (s *Store) CompleteAutomationRun(ctx context.Context, id domain.AutomationR
 func (s *Store) FailAutomationRunIfTurnFailed(ctx context.Context, runID domain.AutomationRunID, sessionID domain.SessionID, turnOnly bool, now time.Time, format func(string) string) (string, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	turn, err := s.qw.GetAutomationSessionFailedTurn(ctx, gen.GetAutomationSessionFailedTurnParams{
-		RunID: string(runID), TurnOnly: turnOnly, SessionID: sessionID,
+	var (
+		message string
+		failed  bool
+	)
+	err := s.inTx(ctx, "fail automation run if turn failed", func(q *gen.Queries) error {
+		turn, err := q.GetAutomationSessionFailedTurn(ctx, gen.GetAutomationSessionFailedTurnParams{
+			RunID: string(runID), TurnOnly: turnOnly, SessionID: sessionID,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return errors.Errorf("read automation session failed turn %s: %w", sessionID, err)
+		}
+		turnRow, err := q.SelectConversationTurnByID(ctx, turn.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return errors.Errorf("read conversation turn %s: %w", turn.ID, err)
+		}
+		var lineageSettledID, lineageHoldID string
+		latest, err := q.SelectLatestSettledConversationTurn(ctx, turnRow.ConversationID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return errors.Errorf("read latest settled turn %s: %w", turnRow.ConversationID, err)
+		}
+		if err == nil && latest.State == domain.TurnStateFailed {
+			lineageSettledID = latest.ID
+		}
+		hold, err := q.SelectConversationQueueHoldTurn(ctx, turnRow.ConversationID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return errors.Errorf("read queue hold turn %s: %w", turnRow.ConversationID, err)
+		}
+		if err == nil {
+			lineageHoldID = hold.ID
+		}
+		message = turn.ErrorMessage
+		if format != nil {
+			message = format(message)
+		}
+		rows, err := q.FailAutomationRunIfSessionTurnFailed(ctx, gen.FailAutomationRunIfSessionTurnFailedParams{
+			Now:                  timePtrToNullTime(&now),
+			ErrorMessage:         nullableString(message),
+			RunID:                runID,
+			SessionID:            &sessionID,
+			TurnID:               turn.ID,
+			TurnOnly:             turnOnly,
+			LineageSettledTurnID: lineageSettledID,
+			LineageHoldTurnID:    lineageHoldID,
+		})
+		if err != nil {
+			return errors.Errorf("fail automation run %s on failed turn: %w", runID, err)
+		}
+		failed = rows > 0
+		return nil
 	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
 	if err != nil {
-		return "", false, errors.Errorf("read automation session failed turn %s: %w", sessionID, err)
+		return "", false, err
 	}
-	message := turn.ErrorMessage
-	if format != nil {
-		message = format(message)
-	}
-	rows, err := s.qw.FailAutomationRunIfSessionTurnFailed(ctx, gen.FailAutomationRunIfSessionTurnFailedParams{
-		Now:          timePtrToNullTime(&now),
-		ErrorMessage: nullableString(message),
-		RunID:        runID,
-		SessionID:    &sessionID,
-		TurnID:       turn.ID,
-		TurnOnly:     turnOnly,
-	})
-	if err != nil {
-		return "", false, errors.Errorf("fail automation run %s on failed turn: %w", runID, err)
-	}
-	if rows == 0 {
+	if !failed {
 		return "", false, nil
 	}
 	return message, true, nil

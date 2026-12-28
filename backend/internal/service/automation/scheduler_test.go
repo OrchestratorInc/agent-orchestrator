@@ -1058,3 +1058,92 @@ func TestFormatTurnFailureMessage(t *testing.T) {
 		})
 	}
 }
+
+type failingReadSchedulerStore struct {
+	*schedulerMemoryStore
+	getAutomationErr error
+	getProjectErr    error
+}
+
+func (f *failingReadSchedulerStore) GetAutomation(ctx context.Context, id domain.AutomationID) (domain.Automation, bool, error) {
+	if f.getAutomationErr != nil {
+		return domain.Automation{}, false, f.getAutomationErr
+	}
+	return f.schedulerMemoryStore.GetAutomation(ctx, id)
+}
+
+func (f *failingReadSchedulerStore) GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error) {
+	if f.getProjectErr != nil {
+		return domain.ProjectRecord{}, false, f.getProjectErr
+	}
+	return f.schedulerMemoryStore.GetProject(ctx, id)
+}
+
+func TestExitedManualWorkerSettlesDespiteDefinitionOrProjectReadFailure(t *testing.T) {
+	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+	readErr := errors.New("settings read failed")
+
+	for _, tc := range []struct {
+		name             string
+		manual           bool
+		continued        bool
+		getAutomationErr error
+		getProjectErr    error
+		resumePending    bool
+		viaCloseEnded    bool
+		wantStatus       domain.AutomationRunStatus
+		wantMsg          string
+		wantErr          bool
+	}{
+		{name: "tick settles exited manual worker when definition read fails", manual: true, getAutomationErr: readErr, wantStatus: domain.AutomationRunFailed, wantMsg: exitedBeforeDoneMessage, wantErr: true},
+		{name: "tick settles exited manual worker when project read fails", manual: true, continued: true, getProjectErr: readErr, wantStatus: domain.AutomationRunFailed, wantMsg: exitedBeforeDoneMessage, wantErr: true},
+		{name: "closeEndedRun settles exited manual worker when definition read fails", manual: true, getAutomationErr: readErr, viaCloseEnded: true, wantStatus: domain.AutomationRunFailed, wantMsg: exitedBeforeDoneMessage},
+		{name: "closeEndedRun settles exited manual worker when project read fails", manual: true, continued: true, getProjectErr: readErr, viaCloseEnded: true, wantStatus: domain.AutomationRunFailed, wantMsg: exitedBeforeDoneMessage},
+		{name: "resume pending still fences exited manual worker on definition read error", manual: true, getAutomationErr: readErr, resumePending: true, wantStatus: domain.AutomationRunRunning},
+		{name: "resume pending still fences closeEndedRun on definition read error", manual: true, getAutomationErr: readErr, resumePending: true, viaCloseEnded: true, wantStatus: domain.AutomationRunRunning},
+		{name: "scheduled exited worker waits on definition read error", manual: false, getAutomationErr: readErr, wantStatus: domain.AutomationRunRunning, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := newSchedulerStore()
+			sid := domain.SessionID("worker-1")
+			runID := domain.AutomationRunID("run-1")
+			base.automations["automation-1"] = domain.Automation{
+				ID: "automation-1", ProjectID: "scheduled", Kind: domain.KindWorker,
+				ContinueSession: tc.continued, Enabled: true, NextRunAt: now.Add(time.Hour),
+			}
+			run := domain.AutomationRun{
+				ID: runID, AutomationID: "automation-1", ScheduledFor: now.Add(-time.Minute),
+				SessionID: &sid, Status: domain.AutomationRunRunning, Manual: tc.manual,
+			}
+			base.runs[runID] = run
+			base.sessions[sid] = domain.SessionRecord{
+				ID: sid, Kind: domain.KindWorker, Mode: domain.SessionModeChat,
+				Activity: domain.Activity{State: domain.ActivityExited}, AutomationRunID: &runID,
+			}
+			store := &failingReadSchedulerStore{
+				schedulerMemoryStore: base,
+				getAutomationErr:     tc.getAutomationErr,
+				getProjectErr:        tc.getProjectErr,
+			}
+			spawner := &recordingSpawner{store: base}
+			if tc.resumePending {
+				spawner.resumePending = map[domain.SessionID]bool{sid: true}
+			}
+			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+
+			var err error
+			if tc.viaCloseEnded {
+				err = svc.closeEndedRun(context.Background(), run, now)
+			} else {
+				err = svc.Tick(context.Background(), now)
+			}
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr = %v", err, tc.wantErr)
+			}
+			got := base.runs[runID]
+			if got.Status != tc.wantStatus || got.ErrorMessage != tc.wantMsg {
+				t.Fatalf("run = %s %q, want %s %q", got.Status, got.ErrorMessage, tc.wantStatus, tc.wantMsg)
+			}
+		})
+	}
+}

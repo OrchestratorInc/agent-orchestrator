@@ -378,56 +378,62 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 				problems = append(problems, err)
 			}
 		}
+		if !session.IsTerminated && run.Manual && session.Activity.State == domain.ActivityExited && s.spawner != nil && s.spawner.ResumeAfterQuitPending(session.ID) {
+			continue
+		}
 		var definition domain.Automation
 		var haveDefinition bool
 		var keep bool
+		var haveKeep bool
 		if !session.IsTerminated && (session.Activity.State == domain.ActivityIdle || session.Activity.State == domain.ActivityExited) {
 			var found bool
 			definition, found, err = s.store.GetAutomation(ctx, run.AutomationID)
 			if err != nil {
 				problems = append(problems, err)
-				continue
-			}
-			if !found {
-				continue
-			}
-			haveDefinition = true
-			keep, err = s.continuable(ctx, definition, session)
-			if err != nil {
-				problems = append(problems, err)
-				continue
-			}
-			if session.Activity.State == domain.ActivityIdle && (session.Kind == domain.KindWorker || (run.Manual && keep)) {
-				ready, readyErr := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
-				if readyErr != nil {
-					problems = append(problems, readyErr)
-					continue
+			} else if found {
+				haveDefinition = true
+				keep, err = s.continuable(ctx, definition, session)
+				if err != nil {
+					problems = append(problems, err)
+				} else {
+					haveKeep = true
 				}
-				if ready && (keep || ownerChanged(definition, session)) {
-					if _, err := store.CompleteAutomationRun(ctx, run.ID, now); err != nil {
-						problems = append(problems, err)
-					}
-					continue
-				}
-				if ready && s.spawner != nil {
-					// Keep the active run's non-overlap fence until its controller
-					// is closed. A failed kill must never release the next run.
-					if _, err := s.spawner.RequestAutomationKill(ctx, session.ID, definition.OwnerID); err != nil {
-						problems = append(problems, errors.Errorf("close finished automation session %s: %w", session.ID, err))
+			}
+			if haveDefinition && haveKeep {
+				if session.Activity.State == domain.ActivityIdle && (session.Kind == domain.KindWorker || (run.Manual && keep)) {
+					ready, readyErr := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
+					if readyErr != nil {
+						problems = append(problems, readyErr)
 						continue
 					}
-					session.IsTerminated = true
+					if ready && (keep || ownerChanged(definition, session)) {
+						if _, err := store.CompleteAutomationRun(ctx, run.ID, now); err != nil {
+							problems = append(problems, err)
+						}
+						continue
+					}
+					if ready && s.spawner != nil {
+						// Keep the active run's non-overlap fence until its controller
+						// is closed. A failed kill must never release the next run.
+						if _, err := s.spawner.RequestAutomationKill(ctx, session.ID, definition.OwnerID); err != nil {
+							problems = append(problems, errors.Errorf("close finished automation session %s: %w", session.ID, err))
+							continue
+						}
+						session.IsTerminated = true
+					}
 				}
-			}
-			if !session.IsTerminated {
-				failed, failErr := s.failRunOnTerminalTurn(ctx, store, run, session, keep, now)
-				if failErr != nil {
-					problems = append(problems, failErr)
-					continue
+				if !session.IsTerminated {
+					failed, failErr := s.failRunOnTerminalTurn(ctx, store, run, session, keep, now)
+					if failErr != nil {
+						problems = append(problems, failErr)
+						continue
+					}
+					if failed {
+						continue
+					}
 				}
-				if failed {
-					continue
-				}
+			} else if !(run.Manual && session.Kind == domain.KindWorker && session.Activity.State == domain.ActivityExited) {
+				continue
 			}
 		}
 		if session.IsTerminated {
@@ -443,9 +449,6 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			continue
 		}
 		if run.Manual && session.Activity.State == domain.ActivityExited {
-			if s.spawner != nil && s.spawner.ResumeAfterQuitPending(session.ID) {
-				continue
-			}
 			if err := s.failExitedManualRun(ctx, store, run, session, now); err != nil {
 				problems = append(problems, err)
 			}

@@ -598,20 +598,21 @@ func (s *Service) closeEndedRun(ctx context.Context, run domain.AutomationRun, n
 		if s.spawner != nil && s.spawner.ResumeAfterQuitPending(session.ID) {
 			return nil
 		}
+		var readErr error
 		if definition, ok, defErr := s.store.GetAutomation(ctx, run.AutomationID); defErr != nil {
-			return defErr
+			readErr = defErr
 		} else if ok {
 			keep, keepErr := s.continuable(ctx, definition, session)
 			if keepErr != nil {
-				return keepErr
-			}
-			if failed, failErr := s.failRunOnTerminalTurn(ctx, store, run, session, keep, now); failErr != nil || failed {
+				readErr = keepErr
+			} else if failed, failErr := s.failRunOnTerminalTurn(ctx, store, run, session, keep, now); failErr != nil || failed {
 				return failErr
 			}
 		}
-		if run.Manual && session.Activity.State == domain.ActivityExited {
-			err = s.failExitedManualRun(ctx, store, run, session, now)
+		if run.Manual && session.Activity.State == domain.ActivityExited && (session.Kind == domain.KindWorker || readErr == nil) {
+			return s.failExitedManualRun(ctx, store, run, session, now)
 		}
+		return readErr
 	}
 	return err
 }

@@ -416,6 +416,10 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	}, nil
 }
 
+type reservedQueuedTurnStarter interface {
+	StartReservedQueuedTurn(ctx context.Context, conversationID, turnID string, engaged bool, now time.Time) error
+}
+
 // startQueueLocked sends the next queued turn when no turn is running, so there
 // is nothing to steer into. The queue then waits only because nothing started it:
 // a failed turn holds it, or nothing has been sent since. It starts the queue the
@@ -444,7 +448,8 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 	}
 	// A drain skips a message it cannot send and starts the next one. The user chose
 	// this one, so check it while the queue is still held.
-	if _, err := c.queuedBatchInput(ctx, []domain.QueuedTurn{next}, nil); err != nil {
+	msg, err := c.queuedBatchInput(ctx, []domain.QueuedTurn{next}, nil)
+	if err != nil {
 		if _, invalid := invalidBatchTurn(err); !invalid {
 			return PromoteQueuedTurnResult{}, err
 		}
@@ -452,6 +457,34 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 			return PromoteQueuedTurnResult{}, settleErr
 		}
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
+	}
+	c.mu.Lock()
+	deferred := c.stopCleanups > 0 || c.pauseDrainForSwitch || len(c.queueStops) > 0 || c.endpointRefreshInFlight
+	c.mu.Unlock()
+	deferred = deferred || next.ProviderSwitchJSON != "" || c.needsEndpointRefresh()
+	if starter, ok := c.store.(reservedQueuedTurnStarter); ok && !deferred {
+		now := c.now()
+		if _, err := c.store.ReserveQueuedTurnForPromotion(ctx, c.conversation.ID, turnID, now); err != nil {
+			return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
+		}
+		release := func() {
+			if releaseErr := c.store.ReleaseQueuedTurnPromotion(context.WithoutCancel(ctx), c.conversation.ID, turnID); releaseErr != nil {
+				c.log.Error("failed to release queued turn promotion", "turn", turnID, "error", releaseErr)
+			}
+		}
+		if err := releaseHeldQueue(ctx, c.store, c.conversation.ID); err != nil {
+			release()
+			return PromoteQueuedTurnResult{}, errors.Errorf("release held queue: %w", err)
+		}
+		engaged := domain.UserSentMessage(next.Origin, next.SenderSessionID, next.AuthoredByUser)
+		if err := starter.StartReservedQueuedTurn(ctx, c.conversation.ID, turnID, engaged, now); err != nil {
+			return PromoteQueuedTurnResult{}, err
+		}
+		sent, err := c.dispatch(ctx, turnID, msg, now, true, nil, queuedClientIDs([]domain.QueuedTurn{next}))
+		if err != nil {
+			return PromoteQueuedTurnResult{}, err
+		}
+		return PromoteQueuedTurnResult{SourceTurnID: turnID, ProviderTurnID: sent.ProviderTurnID}, nil
 	}
 	if err := releaseHeldQueue(ctx, c.store, c.conversation.ID); err != nil {
 		return PromoteQueuedTurnResult{}, errors.Errorf("release held queue: %w", err)
