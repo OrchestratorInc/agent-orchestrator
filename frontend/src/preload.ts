@@ -1,3 +1,4 @@
+import type { WrappedStats } from "./shared/wrapped";
 import type { GitHubIssueArtifact, GitHubIssueArtifactResult, GitHubIssueChoice } from "./shared/github-issue-artifact";
 import type { TriageResult } from "./main/triage-launch";
 import type { VaultListResult } from "./main/browser-vault-ipc";
@@ -28,11 +29,11 @@ import type {
 } from "./main/browser-view-host";
 import type { UserBrowser } from "./main/user-browser";
 import {
-	TRAY_OPEN_SESSION_CHANNEL,
+	TRAY_OPEN_ORCHESTRATOR_CHANNEL,
 	TRAY_RENDERER_READY_CHANNEL,
 	TRAY_SET_ATTENTION_STATE_CHANNEL,
 	type TrayAttentionState,
-	type TrayOpenSessionTarget,
+	type TrayOpenOrchestratorTarget,
 } from "./shared/tray";
 import type { DaemonStatus } from "./shared/daemon-status";
 import type { AgentLoginRequest, AgentLoginResponse } from "./main/agent-login-ipc";
@@ -331,6 +332,10 @@ const sideBySide = (() => {
 })();
 
 const api = {
+	wrapped: {
+		stats: () => ipcRenderer.invoke("wrapped:stats") as Promise<WrappedStats | null>,
+		prefetch: () => ipcRenderer.send("wrapped:prefetch"),
+	},
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
 	},
@@ -340,6 +345,8 @@ const api = {
 	},
 	app: {
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
+		/** Writes localStorage to disk now; Chromium does so only seconds later. */
+		flushStorage: () => ipcRenderer.send("app:flushStorage"),
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
 		chooseDirectories: (title: string) => ipcRenderer.invoke("app:chooseDirectories", title) as Promise<string[]>,
 		chooseZipFile: (title: string) => ipcRenderer.invoke("app:chooseZipFile", title) as Promise<string | null>,
@@ -647,8 +654,8 @@ const api = {
 		save: (input: { name: string; bytes: Uint8Array }) => ipcRenderer.invoke("chatImage:save", input) as Promise<boolean>,
 	},
 	// Cached artifact preview images, rendered once in a hidden window (main/artifact-snapshots.ts).
-	// Cards load them from the snapshot scheme; this only asks for a missing one.
 	artifactSnapshot: {
+		paint: (job: unknown, userId: string) => ipcRenderer.invoke("artifactSnapshot:paint", job, userId) as Promise<Uint8Array | null>,
 		/** Renders a missing preview; true once it is cached. */
 		request: (job: unknown) => ipcRenderer.invoke("artifactSnapshot:request", job) as Promise<boolean>,
 	},
@@ -693,6 +700,7 @@ const api = {
 	cloudMove: {
 		uploadArtifacts: (input: MoveArtifactsUpload) => moveArtifacts<MoveArtifactsUploaded>("cloudMove:uploadArtifacts", input),
 		downloadArtifacts: (input: MoveArtifactsDownload) => moveArtifacts<MoveArtifactsDownloaded>("cloudMove:downloadArtifacts", input),
+		cancelArtifacts: (requestId: string) => ipcRenderer.send("cloudMove:cancelArtifacts", requestId),
 		onArtifactsProgress: (listener: (progress: MoveArtifactsProgress) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, progress: MoveArtifactsProgress) => listener(progress);
 			ipcRenderer.on("cloudMove:artifactsProgress", wrapped);
@@ -1123,12 +1131,12 @@ const api = {
 	},
 	tray: {
 		setAttentionState: (state: TrayAttentionState) => ipcRenderer.send(TRAY_SET_ATTENTION_STATE_CHANNEL, state),
-			onOpenSession: (listener: (target: TrayOpenSessionTarget) => void) => {
-				const wrapped = (_event: Electron.IpcRendererEvent, target: TrayOpenSessionTarget) => listener(target);
-				ipcRenderer.on(TRAY_OPEN_SESSION_CHANNEL, wrapped);
+			onOpenOrchestrator: (listener: (target: TrayOpenOrchestratorTarget) => void) => {
+				const wrapped = (_event: Electron.IpcRendererEvent, target: TrayOpenOrchestratorTarget) => listener(target);
+				ipcRenderer.on(TRAY_OPEN_ORCHESTRATOR_CHANNEL, wrapped);
 				ipcRenderer.send(TRAY_RENDERER_READY_CHANNEL);
 			return () => {
-				ipcRenderer.off(TRAY_OPEN_SESSION_CHANNEL, wrapped);
+				ipcRenderer.off(TRAY_OPEN_ORCHESTRATOR_CHANNEL, wrapped);
 			};
 		},
 	},
@@ -1242,7 +1250,7 @@ const api = {
 		update: (url: string, changes: { label?: string; url?: string; password?: string }) =>
 			ipcRenderer.invoke("remotes:update", url, changes) as Promise<RemoteHealth>,
 		remove: (url: string) => ipcRenderer.invoke("remotes:remove", url) as Promise<void>,
-		connect: (url: string, hostId?: string) => ipcRenderer.invoke("remotes:connect", url, hostId) as Promise<ConnectedHostView>,
+		connect: (url: string, hostId?: string) => ipcRenderer.invoke("remotes:connect", url, hostId, true) as Promise<ConnectedHostView | { failure: string }>,
 		disconnect: (url: string) => ipcRenderer.invoke("remotes:disconnect", url) as Promise<void>,
 		hostUpdate: (url: string) => ipcRenderer.invoke("remotes:hostUpdate", url) as Promise<HostUpdateView | null>,
 		checkHostUpdate: (url: string) => ipcRenderer.invoke("remotes:checkHostUpdate", url) as Promise<string>,
@@ -1282,11 +1290,12 @@ const api = {
 		finishPaneSplit: (sessionId: string, requestId: string, opened: boolean) =>
 			ipcRenderer.invoke("cloud:finishPaneSplit", sessionId, requestId, opened) as Promise<void>,
 		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
-		signOut: (account?: string) => ipcRenderer.invoke("cloud:signOut", account) as Promise<boolean | undefined>,
+		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
 		providerAuthAvailable: (provider: string) => ipcRenderer.invoke("cloud:providerAuthAvailable", provider) as Promise<boolean>,
 		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
 		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
 			ipcRenderer.invoke("cloud:connectProviderAuth", input) as Promise<
+				| { accountId: string }
 				| string
 				| { secret: string; refreshToken?: string; expiresIn?: number; refreshTokenExpiresIn?: number }
 				| void

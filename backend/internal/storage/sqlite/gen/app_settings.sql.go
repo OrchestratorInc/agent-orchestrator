@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default, background_ci FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -43,6 +43,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.OrchestratorNeedsYouNotifications,
 		&i.OrchestratorRoutineNotifications,
 		&i.StandaloneDefault,
+		&i.BackgroundCI,
 	)
 	return i, err
 }
@@ -100,6 +101,20 @@ type SetArchiveOnMergeParams struct {
 
 func (q *Queries) SetArchiveOnMerge(ctx context.Context, arg SetArchiveOnMergeParams) error {
 	_, err := q.db.ExecContext(ctx, setArchiveOnMerge, arg.ArchiveOnMerge, arg.UpdatedAt)
+	return err
+}
+
+const setBackgroundCI = `-- name: SetBackgroundCI :exec
+UPDATE app_settings SET background_ci = ?, updated_at = ? WHERE id = 1
+`
+
+type SetBackgroundCIParams struct {
+	BackgroundCI bool
+	UpdatedAt    time.Time
+}
+
+func (q *Queries) SetBackgroundCI(ctx context.Context, arg SetBackgroundCIParams) error {
+	_, err := q.db.ExecContext(ctx, setBackgroundCI, arg.BackgroundCI, arg.UpdatedAt)
 	return err
 }
 

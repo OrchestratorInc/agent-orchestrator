@@ -111,8 +111,10 @@ type conversation struct {
 	suppressSessionModes bool
 	// probeConfig, when set, collects config-option updates for a discovery
 	// probe; guarded by mu. See probe_settle.go.
-	probeConfig          *probeConfigRecorder
-	backgroundObserved   backgroundtasks.Tracker
+	probeConfig        *probeConfigRecorder
+	backgroundObserved backgroundtasks.Tracker
+	// Async tasks first seen in the current history replay, not while they ran.
+	replayedAsyncTasks   map[string]bool
 	conn                 *acpsdk.ClientSideConnection
 	legacyWire           *legacyACPTransport
 	proc                 *process

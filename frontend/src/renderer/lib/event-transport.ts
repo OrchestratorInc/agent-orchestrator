@@ -3,6 +3,7 @@ import { aoBridge } from "./bridge";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
+import { agentAccountsQueryKeyFor, refreshAccountQueries } from "./account-queries";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionFoldersQueryKey } from "../hooks/useSessionFolders";
@@ -111,6 +112,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 	return {
 		connect() {
 			let healthAttempt = 0;
+			let connectedOnce = false;
 			let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 			let conversationRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 			const pendingConversationSessions = new Set<string>();
@@ -273,6 +275,14 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					})
 					.then(settled, settled);
 			};
+			const refreshAccounts = (hostId?: string) => {
+				const queryKey = agentAccountsQueryKeyFor(hostId);
+				if (!queryClient.getQueryCache().find({ queryKey, exact: false })) return;
+				void refreshAccountQueries(queryClient, {
+					queryKey,
+					predicate: (query) => query.queryKey.length === queryKey.length || query.queryKey[queryKey.length] === "session",
+				});
+			};
 			const refreshRemote = (hostId: string, reconnect = false) => {
 				const connection = remoteSources.get(hostId);
 				if (connection) {
@@ -344,6 +354,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				if (remoteSources.get(hostId)?.base === base) return;
 				const connection: RemoteConnection = { base, lastRefreshAt: Number.NEGATIVE_INFINITY, lastEventFlushAt: Number.NEGATIVE_INFINITY, failures: 0 };
 				remoteSources.set(hostId, connection);
+				refreshAccounts(hostId);
 				refreshRemote(hostId, true);
 				connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
 				const openStream = () => { connection.close = probeRemoteSse(
@@ -399,6 +410,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection) return;
+						if (connection.failures > 0) refreshAccounts(hostId);
 						connection.failures = 0;
 						if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 						connection.pollTimer = undefined;
@@ -879,6 +891,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						opened = true;
 						healthAttempt += 1;
 						retries = 0;
+						if (connectedOnce || getEventsConnectionState() === "disconnected") {
+							refreshAccounts();
+							void queryClient.invalidateQueries({ queryKey: ["agent-readiness"], exact: true });
+						}
+						connectedOnce = true;
 						setEventsConnectionState("connected");
 						// Events emitted during the gap were lost; refetch once on (re)open.
 						refreshWorkspaces();

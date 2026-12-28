@@ -230,7 +230,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 				hoverPreview={() => <PullRequestHoverCard url={href} onBrowserOpen={chatBrowserOpen} />}
 				target="_blank"
 				rel="noreferrer noopener"
-				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 select-none")}
+				className={cn(PULL_REQUEST_CHIP_CLASS, "select-none")}
 			>
 				<PullRequestChipContent href={href} number={pullRequest.number} />
 			</AppLink>

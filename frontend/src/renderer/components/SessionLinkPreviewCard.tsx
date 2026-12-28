@@ -32,6 +32,7 @@ const prToneClasses = {
 	neutral: { dot: "bg-status-idle", text: "text-muted-foreground" },
 	passive: { dot: "bg-status-idle", text: "text-muted-foreground" },
 	success: { dot: "bg-status-ready", text: "text-status-ready" },
+	merged: { dot: "bg-status-merged", text: "text-status-merged" },
 	review: { dot: "bg-status-in-review", text: "text-status-in-review" },
 	warning: { dot: "bg-status-needs-you", text: "text-status-needs-you" },
 	error: { dot: "bg-destructive", text: "text-destructive" },

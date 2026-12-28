@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { Pressable, StyleSheet, TextInput, View, type TextInputInstance } from "react-native";
 import { AppSymbol } from "../AppSymbol";
+import { InlineBanner } from "../InlineBanner";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import { Spinner } from "../Spinner";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
-import { iconSize, space, stateOpacity, type } from "../tokens";
+import { iconSize, space, stateOpacity } from "../tokens";
 import { ComposerGlass } from "./composer-glass";
 import { COMPOSER_RADIUS, composerStyleRules } from "./composerStyles";
 import { withEditedBody } from "./messageAttachments";
@@ -116,7 +117,7 @@ export function InlineMessageEditor({
 	// place you write a message, just moved up to the prompt it replaces.
 	return <View style={styles.editor}>
 		<ComposerGlass radius={COMPOSER_RADIUS} />
-		{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+		{error ? <InlineBanner inComposer tone="danger" icon="error" title={error} /> : null}
 		<View style={styles.composerRow}>
 			<TextInput
 				ref={field}
@@ -130,7 +131,7 @@ export function InlineMessageEditor({
 				autoFocus
 				scrollEnabled
 				placeholder="Message the agent"
-				placeholderTextColor={t.textFaint}
+				placeholderTextColor={t.textTertiary}
 				{...textSelectionColors(t)}
 				style={[styles.input, styles.field]}
 			/>
@@ -167,6 +168,5 @@ const makeStyles = (t: Theme) => {
 		// Clipped so an Android ripple keeps to the round control.
 		stop: { ...composer.stop, overflow: "hidden" },
 		send: { ...composer.send, overflow: "hidden" },
-		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.md, paddingTop: space.sm },
 	});
 };

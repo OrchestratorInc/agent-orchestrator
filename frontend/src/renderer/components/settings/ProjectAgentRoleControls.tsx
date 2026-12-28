@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Switch } from "../ui/switch";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
@@ -9,7 +9,7 @@ import { agentLabel } from "../../lib/agent-options";
 import { cloudModelVerdict, listsLocalModelsForCloud } from "../../lib/cloud-model-catalog";
 import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../hooks/useCloudModelCatalog";
 import { LOCAL_HOST } from "../../lib/hosts";
-import { TaskModelSelection } from "../TaskModelControls";
+import { TaskModelSelection, type AgentChoice } from "../TaskModelControls";
 import type { AgentSwitchProps } from "../chat/AgentSwitchPicker";
 import { AgentModelCombobox } from "./AgentModelCombobox";
 import { EffortPicker } from "./EffortPicker";
@@ -44,6 +44,11 @@ export function AgentModelField({
 	agentSwitch,
 	pinCatalogDefaults = false,
 	pinnedNote,
+	onChoice,
+	onClearEffort,
+	pickerExtras,
+	onPickerOpenChange,
+	mark,
 }: {
 	role: "worker" | "orchestrator" | "reviewer" | "default";
 	variant?: "settings" | "task";
@@ -86,6 +91,12 @@ export function AgentModelField({
 	pinCatalogDefaults?: boolean;
 	/** The note on a saved model the catalog does not list; defaults to the project wording. */
 	pinnedNote?: string;
+	/** The task variant's picks, each taken whole in place of the change callbacks. */
+	onChoice?: (choice: AgentChoice) => void;
+	onClearEffort?: () => void;
+	pickerExtras?: ReactNode;
+	onPickerOpenChange?: (open: boolean) => void;
+	mark?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -104,6 +115,9 @@ export function AgentModelField({
 	// Cloud is the field's only source (a Cloud project, and not an agent Cloud
 	// lists nothing for that this computer's list stands in for).
 	const cloudSourced = Boolean(cloudOrgId) && !localWanted;
+	const [fallbackOrg, setFallbackOrg] = useState<string>();
+	const fallback = cloudOrgId && (cloud.loading ? fallbackOrg === cloudOrgId : !cloudSourced) ? cloudOrgId : undefined;
+	if (fallbackOrg !== fallback) setFallbackOrg(fallback);
 	const catalogFetching = cloudSourced ? cloud.loading : query.isFetching && !catalog;
 	// Without Cloud's list the field says so, offers to read it again, and keeps
 	// manual entry; it never lists this computer's models in its place.
@@ -144,12 +158,13 @@ export function AgentModelField({
 			<TaskModelSelection id="automation-model" fetching={query.isFetching} agentId={agentId} agentLabel={agentId} projectId={projectId}
 				catalog={catalog ? { ...catalog, models: offeredModels } : undefined}
 				value={model} mode={mode} effort={effort}
-				disabled={agentId === "" || (query.isFetching && !catalog)}
+				disabled={agentSwitch?.disabled || agentId === "" || (query.isFetching && !catalog)}
 				onModelChange={onModelChange} onModeChange={onModeChange} onEffortChange={onEffortChange} onEffortReset={onEffortReset}
 				onValidityChange={onValidityChange}
 				agentSwitch={agentSwitch ?? { projectId, hostId, agents: [], onPendingChange: () => {} }}
 				warning={warning}
 				onRetry={cloudGapWarning ? readCloudAgain : undefined}
+				onChoice={onChoice} onClearEffort={onClearEffort} pickerExtras={pickerExtras} onPickerOpenChange={onPickerOpenChange} mark={mark}
 			/>
 		);
 	}
@@ -263,6 +278,7 @@ export function AgentModelField({
 	return (
 		<>
 			<AgentModelCombobox
+				key={!cloudOrgId ? "local" : fallback ? "cloud-fallback" : "cloud"}
 				hostId={hostId}
 				aria-label={label}
 				value={model}

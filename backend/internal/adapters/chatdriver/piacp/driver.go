@@ -1,8 +1,7 @@
 // Package piacp binds AO's Pi harness to a user-installed pi-acp adapter.
 //
 // AO does not package or download pi-acp. The adapter embeds Pi itself, while
-// the existing Pi plugin remains the canonical auth probe. Both processes read
-// the same PI_CODING_AGENT_DIR, provider credentials, and project resources.
+// the existing Pi plugin remains the canonical auth probe.
 package piacp
 
 import (
@@ -24,6 +23,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -45,7 +45,23 @@ type binaryResolver func(context.Context) (string, error)
 // AgentInterfaceHandoff: pi-acp's durable id is not yet proven identical to the
 // terminal adapter's continuation id across both implementations.
 func New(plugin piPlugin, log *slog.Logger) ports.ChatDriver {
-	return acpdriver.New(buildConfig(plugin, ResolveBinary, log), log)
+	newDriver := func() *acpdriver.Driver {
+		return acpdriver.New(buildConfig(plugin, ResolveBinary, log), log)
+	}
+	return &piDriver{Driver: newDriver(), newDriver: newDriver}
+}
+
+type piDriver struct {
+	*acpdriver.Driver
+	newDriver func() *acpdriver.Driver
+}
+
+func (d *piDriver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	if cfg.Ephemeral {
+		// Keep transcript lookups and token totals alive only for this helper.
+		return d.newDriver().Start(ctx, cfg)
+	}
+	return d.Driver.Start(ctx, cfg)
 }
 
 func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpdriver.Config {
@@ -104,6 +120,12 @@ func buildConfig(plugin piPlugin, resolve binaryResolver, log *slog.Logger) acpd
 				return acpdriver.Launch{}, errors.Errorf("pi-acp requires an absolute Orchestrator data directory, got %q", cfg.DataDir)
 			}
 			env := cloneEnv(cfg.Env)
+			if cfg.Ephemeral {
+				env["PI_CODING_AGENT_DIR"], err = nativeconfig.PiBackgroundDir(ctx, cfg.WorkspacePath, env)
+				if err != nil {
+					return acpdriver.Launch{}, err
+				}
+			}
 			agentDirs.add(env)
 			// pi-acp 0.17 uses a long-running daemon. A session-private socket
 			// prevents one project's first-start environment (notably
@@ -303,6 +325,9 @@ var modelsPreload []byte
 // session's prompts, which are removed when the session ends.
 func preloadCurrentModels(cfg acpdriver.LaunchConfig, binary string, env map[string]string) error {
 	dir := filepath.Join(cfg.DataDir, "prompts", string(cfg.SessionID), "pi-acp-models")
+	if cfg.Ephemeral {
+		dir = filepath.Join(env["PI_CODING_AGENT_DIR"], "pi-acp-models")
+	}
 	// Earlier builds left the merged list, keys and all, beside the socket.
 	_ = os.Remove(filepath.Join(cfg.DataDir, "pi-acp", string(cfg.SessionID), "models.json"))
 	script := filepath.Join(dir, "models-preload.mjs")

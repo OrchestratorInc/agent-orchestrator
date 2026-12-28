@@ -15,11 +15,21 @@ translatedFrom: 282b3a04bf68
 <span id="install-the-cli-only" />
 ## CLI だけをインストールする
 
-macOS と Linux（arm64 / x64）では、デスクトップアプリなしで `ao` とそのデーモンだけをインストールできます。インストーラーは最新リリースのホストパッケージをダウンロードし、SHA-256 を確認して `~/.ao/host` に置き、`~/.local/bin/ao` を書き込みます。`sudo` は不要です。
+macOS、Linux、Windows（arm64 / x64）では、デスクトップアプリなしで `ao` とそのデーモンだけをインストールできます。インストーラーは最新リリースのホストパッケージをダウンロードし、SHA-256 を確認して `~/.ao/host` に置き、`ao` のランチャー（macOS と Linux は `~/.local/bin/ao`、Windows は `%USERPROFILE%\.local\bin\ao.cmd`）を書き込みます。`sudo` も管理者権限も不要です。
+
+macOS と Linux では:
 
 ```bash
 curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ```
+
+Windows では、PowerShell で:
+
+```powershell
+irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex
+```
+
+Windows のインストーラーは `ao.cmd` を置いたフォルダーをユーザーの `PATH` に追加し、新しいターミナルを開くよう案内します。追加しない場合は `-NoPath` を指定します。
 
 続けてリポジトリで `ao setup` を実行します。`ao update` で更新できます。オプションは[英語版](https://docs.orchestrator.inc/installation#install-the-cli-only)を参照してください。
 

@@ -1899,7 +1899,8 @@ func TestForcedProviderSwitchStopsASendStuckInTheProvider(t *testing.T) {
 }
 
 func checkForcedHandoff(t *testing.T, target domain.AgentHarness, reset bool) {
-	t.Cleanup(chatsvc.SetForcedHandoffInterruptLimit(50 * time.Millisecond))
+	restoreLimit := chatsvc.SetForcedHandoffInterruptLimit(50 * time.Millisecond)
+	t.Cleanup(restoreLimit)
 	h, _, _ := newEditHarness(t, false)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -1907,6 +1908,7 @@ func checkForcedHandoff(t *testing.T, target domain.AgentHarness, reset bool) {
 	h.conv.closeStarted = make(chan struct{})
 	released := h.conv.closeStarted
 	h.conv.onSend = func(string) { <-released }
+	h.conv.onClose = restoreLimit
 	h.conv.mu.Unlock()
 	sent := make(chan error, 1)
 	go func() {
@@ -2721,7 +2723,7 @@ func TestRetryOfADeliveredMessageDoesNotSwitchBack(t *testing.T) {
 	}
 }
 
-func TestProviderSwitchRefusesAnUnknownAgentAndSession(t *testing.T) {
+func TestProviderSwitchRefusesAnUnknownAgentOrSessionAndTheRemovedSandbox(t *testing.T) {
 	h, _, _ := newEditHarness(t, false)
 	ctx := context.Background()
 	var refusal *domain.ProviderSwitchError
@@ -2732,6 +2734,18 @@ func TestProviderSwitchRefusesAnUnknownAgentAndSession(t *testing.T) {
 	err = h.svc.SwitchProvider(ctx, "no-such-session", domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, IdempotencyKey: "missing"})
 	if !errors.Is(err, ports.ErrSessionNotFound) {
 		t.Fatalf("unknown session = %v, want ErrSessionNotFound", err)
+	}
+	rec, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/p/p-1"
+	if err := h.st.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	err = h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, IdempotencyKey: "sandbox"})
+	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), ports.ErrCloudSandboxRemoved.Error()) {
+		t.Fatalf("session from the removed Cloud sandbox = %v, want it refused", err)
 	}
 }
 

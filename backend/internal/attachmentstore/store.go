@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"hash/fnv"
 	"io"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -68,6 +70,9 @@ type Store struct {
 	dataDir string
 	// ponytail: fixed stripes bound memory; use keyed locks if unrelated uploads contend.
 	projectionLocks [64]sync.Mutex
+	deliveryLocks   sync.Map // [session, delivery handle] -> completion channel
+	spaceMu         sync.Mutex
+	reserved        int64
 }
 
 func (s *Store) projectionLock(id domain.SessionID) *sync.Mutex {
@@ -903,4 +908,38 @@ func (r contextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.reader.Read(p)
+}
+
+// ValidDisplayName mirrors stagedReference in messageAttachments.ts.
+// An unsuitable label must not prevent the generated path from being used.
+func ValidDisplayName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\") &&
+		strings.IndexFunc(name, unicode.IsControl) < 0 &&
+		strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }) != ""
+}
+
+// AppendReferences adds the workspace paths used by chat and opening prompts.
+// An agent has no composer to remember original file names. Include only
+// the basename as a quoted label, separate from the path the agent opens.
+func AppendReferences(prompt string, refs []string, names ...string) string {
+	if len(refs) == 0 {
+		return prompt
+	}
+	var b strings.Builder
+	b.WriteString(prompt)
+	if strings.TrimSpace(prompt) != "" {
+		b.WriteString("\n\n")
+	}
+	b.WriteString("Attached files (read these files in the workspace for context):")
+	for i, ref := range refs {
+		b.WriteString("\n- ")
+		b.WriteString(ref)
+		if i < len(names) && ValidDisplayName(names[i]) {
+			label, _ := json.Marshal(names[i])
+			b.WriteString(" (name ")
+			b.Write(label)
+			b.WriteByte(')')
+		}
+	}
+	return b.String()
 }

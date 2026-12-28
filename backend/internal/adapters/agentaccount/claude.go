@@ -289,7 +289,7 @@ func (c *Claude) readLimits(ctx context.Context, bin, home string, extra ...stri
 			return domain.AgentAccountLimits{}, errors.Errorf("claude get_usage: %s", strings.TrimSpace(line.Response.Error))
 		}
 		body := line.Response.Response
-		if body.RateLimitsAvailable && body.RateLimits == nil {
+		if body.RateLimits == nil && (body.RateLimitsAvailable == nil || *body.RateLimitsAvailable) {
 			return domain.AgentAccountLimits{}, errors.New("claude could not fetch its usage limits")
 		}
 		return body.limits(time.Now().UTC()), nil
@@ -306,7 +306,7 @@ type claudeUsageWindow struct {
 }
 
 type claudeUsageBody struct {
-	RateLimitsAvailable bool `json:"rate_limits_available"`
+	RateLimitsAvailable *bool `json:"rate_limits_available"`
 	RateLimits          *struct {
 		FiveHour    *claudeUsageWindow `json:"five_hour"`
 		SevenDay    *claudeUsageWindow `json:"seven_day"`
