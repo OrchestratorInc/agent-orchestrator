@@ -143,7 +143,6 @@ function mobileItem(item: ConversationItem, session: CloudSession, events: reado
 	}
 	const detail = item.detail;
 	if (!detail) return item;
-	if (item.activityKind === "user_input") delete detail.askedInTurnId;
 	if (item.activityKind === "system") {
 		if (detail.event === "steer" && detail.pending) return undefined;
 		if (detail.event === "steer") {
@@ -196,6 +195,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	const items: ConversationItem[] = [];
 	for (const item of projected.items) {
 		const shown = mobileItem(item as ConversationItem, session, events);
+		if (shown?.kind === "activity" && shown.activityKind === "user_input" && shown.detail) delete shown.detail.askedInTurnId;
 		if (shown?.kind === "activity" && shown.activityKind === "approval" && shown.status === "pending" && shown.turnId && recovered.has(shown.turnId)) {
 			shown.status = "cancelled";
 			shown.revision++;
