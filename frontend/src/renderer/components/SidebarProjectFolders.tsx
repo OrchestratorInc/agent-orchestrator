@@ -20,6 +20,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dro
 import { Pressable } from "./ui/pressable";
 
 const MAX_FOLDER_NAME_LENGTH = 80;
+const FOLDER_TOGGLE_REPEAT_MS = 800;
 
 /** Marks the row a dragged session would land in. */
 export function DropOutline() {
@@ -219,6 +220,7 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 	const setFolderCollapsed = useSidebarViewStore((state) => state.setFolderCollapsed);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const refocusRef = useRef(false);
+	const lastToggleRef = useRef<{ at: number; collapsedBefore: boolean; nameClickAfterPause: boolean } | null>(null);
 	useEffect(() => {
 		if (editing || !refocusRef.current) return;
 		refocusRef.current = false;
@@ -277,13 +279,21 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 						className="relative z-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 pr-2 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring [&_svg]:size-icon-sm"
 						data-telemetry-id="sidebar.folder_toggle"
 						onClick={(event) => {
-							if (event.detail > 1) return;
+							const onName = event.target instanceof Element && event.target.closest("[data-folder-name]") !== null;
+							const last = lastToggleRef.current;
+							if (event.detail === 2 && onName && last?.nameClickAfterPause) {
+								lastToggleRef.current = null;
+								setFolderCollapsed(folder.id, last.collapsedBefore);
+								beginRename();
+								return;
+							}
+							const at = event.timeStamp;
+							lastToggleRef.current = {
+								at,
+								collapsedBefore: folder.collapsed,
+								nameClickAfterPause: event.detail === 1 && onName && (!last || at - last.at > FOLDER_TOGGLE_REPEAT_MS),
+							};
 							setFolderCollapsed(folder.id, !folder.collapsed);
-						}}
-						onDoubleClick={() => {
-							// The double click's first click toggled the folder.
-							setFolderCollapsed(folder.id, !folder.collapsed);
-							beginRename();
 						}}
 						onKeyDown={(event) => {
 							if (event.key !== "F2") return;
@@ -294,9 +304,9 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 						type="button"
 					>
 						<Icon aria-hidden="true" className="shrink-0" />
-						<span className="min-w-0 flex-1 truncate">{folder.name}</span>
+						<span className="min-w-0 truncate" data-folder-name="">{folder.name}</span>
 						{folder.collapsed ? (
-							<span className="inline-flex shrink-0 items-center group-hover/folder:invisible" data-folder-summary="">
+							<span className="ml-auto inline-flex shrink-0 items-center group-hover/folder:invisible" data-folder-summary="">
 								{signal ? <SessionStatusDot indicator={signal.indicator} session={signal.session} /> : null}
 								<span className="text-caption tabular-nums text-muted-foreground">{count}</span>
 							</span>

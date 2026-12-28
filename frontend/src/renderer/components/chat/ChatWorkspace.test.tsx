@@ -2305,6 +2305,32 @@ describe("ChatWorkspace timeline", () => {
 		expect(onSend).toHaveBeenCalledTimes(1);
 	});
 
+	it.each([
+		["a wake's tell", { kind: "activity", id: "answer", turnId: "wake", sequence: 1, revision: 2, activityKind: "system", status: "completed", summary: "Dark mode is done.", createdAt: "2026-08-11T10:01:00Z", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Dark mode is done." } } }],
+		["a reply with a wake tag", { kind: "message", id: "answer", turnId: "wake", sequence: 1, revision: 2, role: "assistant", origin: "provider", text: "[now] Dark mode is done.", streaming: false, createdAt: "2026-08-11T10:01:00Z" }],
+	] as [string, ConversationSnapshot["items"][number]][])("replies and reacts to %s", async (name, item) => {
+		const at = "2026-08-11T10:01:00Z";
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty, sessionId: `reply-${name}`, latestSequence: 1, items: [item],
+			turns: [{ id: "wake", state: "completed", requestedAt: at, startedAt: at, completedAt: at }],
+		};
+		const onSend = vi.fn();
+		render(
+			<ChatBotIdentity.Provider value={{ name: "Atlas", face: null }}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} sessionRole="orchestrator" orchestratorV2 wakeTurnIds={new Set()} excerptsEnabled onSend={onSend} />
+				</BubbleReplies.Provider>
+			</ChatBotIdentity.Provider>,
+		);
+		const row = within(screen.getByText("Dark mode is done.").closest<HTMLElement>("[data-bubble-row]")!);
+		await userEvent.click(row.getByRole("button", { name: "Reply" }));
+		const target = expect.objectContaining({ messageId: "answer", revision: 2, text: "Dark mode is done." });
+		expect(readChatSessionDraft(snapshot.sessionId).composer.excerpts).toEqual([target]);
+		await userEvent.click(row.getByRole("button", { name: "Add reaction" }));
+		await userEvent.click(await screen.findByRole("button", { name: "👍" }));
+		expect(onSend).toHaveBeenCalledWith("👍", undefined, expect.any(String), [target]);
+	});
+
 	it("keeps a saved bot reaction on the original bubble when worker reports follow the emoji", async () => {
 		const turnId = "reaction-history";
 		const createdAt = "2026-08-11T10:01:00Z";
@@ -2787,6 +2813,37 @@ describe("ChatWorkspace timeline", () => {
 		// A chat without bubbles keeps the form above the composer.
 		draw(false);
 		expect(screen.queryByTestId("bot-question-card")).toBeNull();
+	});
+
+	it("announces a pending local ask_user once its own turn ends and keeps the alert through later turns", () => {
+		const at = "2026-08-11T10:01:00Z";
+		const asked: ConversationTurn = { id: "asked", state: "running", requestedAt: at, startedAt: at };
+		const done: ConversationTurn = { ...asked, state: "completed", completedAt: at };
+		const later = { ...asked, id: "later" };
+		const question: ConversationActivity = {
+			kind: "activity", id: "area", turnId: asked.id, sequence: 1, revision: 0, createdAt: at,
+			activityKind: "user_input", status: "pending", requestId: "ao-ask-area", summary: "Which area?",
+			detail: { inputMode: "form", message: "Which area?", schema: { type: "object", properties: { question_0: { type: "string", enum: ["Docs", "Tests"] } } } },
+		};
+		const draw = (...turns: ConversationTurn[]) => (
+			<LiveWorkingMarkOverride.Provider value={<span />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={{ ...chatFixtureEmpty, latestSequence: 1, turns, items: [question] }} onResolveInput={vi.fn()} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>
+		);
+		const view = render(draw(asked));
+		expect(screen.getByRole("radio", { name: "Tests" })).toBeEnabled();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("status", { name: "Thinking" })).toBeVisible();
+
+		view.rerender(draw(done));
+		const alert = screen.getByRole("alert");
+		expect(alert).toHaveTextContent("Which area?");
+		view.rerender(draw(done, later));
+		expect(screen.getByRole("alert")).toBe(alert);
+		view.rerender(draw(done, { ...later, state: "completed", completedAt: at }));
+		expect(screen.getByRole("alert")).toBe(alert);
 	});
 
 	it.each([["bubbles", true], ["plain", false]])("keeps an ask_user question answerable after the turn that asked it ended (%s)", (_name, bubbles) => {

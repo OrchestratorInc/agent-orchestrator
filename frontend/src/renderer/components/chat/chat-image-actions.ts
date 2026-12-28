@@ -32,12 +32,12 @@ async function loadChatImage(url: string): Promise<ImageBytes> {
 		return aoBridge.chatImage.fetch(resolved.toString());
 	}
 	const response = await fetch(resolved);
-	if (!response.ok) throw new Error(`Image request failed (${response.status})`);
-	if (loopback && Number(response.headers.get("content-length")) > MAX_CHAT_IMAGE_BYTES) throw new Error("Image is too large");
+	if (!response.ok) throw new AoError("CHAT_IMAGE_FETCH_FAILED", `Image request failed (${response.status})`);
+	if (loopback && Number(response.headers.get("content-length")) > MAX_CHAT_IMAGE_BYTES) throw new AoError("CHAT_IMAGE_TOO_LARGE", "Image is too large");
 	const blob = await response.blob();
 	const mimeType = blob.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-	if (loopback && !mimeType.startsWith("image/")) throw new Error("Not an image");
-	if (loopback && blob.size > MAX_CHAT_IMAGE_BYTES) throw new Error("Image is too large");
+	if (loopback && !mimeType.startsWith("image/")) throw new AoError("CHAT_IMAGE_INVALID_TYPE", "Not an image");
+	if (loopback && blob.size > MAX_CHAT_IMAGE_BYTES) throw new AoError("CHAT_IMAGE_TOO_LARGE", "Image is too large");
 	return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType };
 }
 
@@ -53,10 +53,10 @@ async function toPng({ bytes, mimeType }: ImageBytes): Promise<Uint8Array> {
 		canvas.width = image.naturalWidth;
 		canvas.height = image.naturalHeight;
 		const context = canvas.getContext("2d");
-		if (!context) throw new Error("Canvas is unavailable");
+		if (!context) throw new AoError("CHAT_IMAGE_CANVAS_UNAVAILABLE", "Canvas is unavailable");
 		context.drawImage(image, 0, 0);
 		const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-		if (!png) throw new Error("Could not encode image");
+		if (!png) throw new AoError("CHAT_IMAGE_ENCODE_FAILED", "Could not encode image");
 		return new Uint8Array(await png.arrayBuffer());
 	} finally {
 		URL.revokeObjectURL(objectUrl);
@@ -78,11 +78,12 @@ export function chatImageSaveName(url: string, label: string, mimeType: string):
 	}
 	if (/\.[A-Za-z0-9]{2,5}$/.test(fromUrl)) return fromUrl;
 	const stem = (fromUrl || label).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim() || "image";
-	return `${stem}.${extension}`;
+	return stem.toLowerCase().endsWith(`.${extension}`) ? stem : `${stem}.${extension}`;
 }
 
-export async function copyChatImage(url: string): Promise<void> {
-	await aoBridge.clipboard.writeImage(await toPng(await loadChatImage(url)));
+export async function copyChatImage(url: string, isCurrent: () => boolean = () => true): Promise<void> {
+	const png = await toPng(await loadChatImage(url));
+	if (isCurrent()) await aoBridge.clipboard.writeImage(png);
 }
 
 const CLOUD_ARTIFACT_FILES_ROUTE = "/api/cloud/v1/artifact-files/";
@@ -168,7 +169,8 @@ export async function saveArtifactMedia(url: string, label: string, cors: boolea
 }
 
 /** Resolves false when the user cancels the save dialog. */
-export async function saveChatImage(url: string, label: string): Promise<boolean> {
+export async function saveChatImage(url: string, label: string | { fileName: string }): Promise<boolean> {
 	const image = await loadChatImage(url);
-	return aoBridge.chatImage.save({ name: chatImageSaveName(url, label, image.mimeType), bytes: image.bytes });
+	const name = typeof label === "string" ? chatImageSaveName(url, label, image.mimeType) : label.fileName;
+	return aoBridge.chatImage.save({ name, bytes: image.bytes });
 }

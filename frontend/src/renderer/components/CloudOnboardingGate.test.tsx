@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cloudAgentAccountLimitsQueryKey, cloudAgentAccountsQueryKey } from "../hooks/useCloudAgentAccounts";
+import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
+import { providerConnectionsKey } from "../hooks/useProviderConnections";
+import { cloudAgentAccountLimitsQueryKey, cloudAgentAccountsListKey } from "../hooks/useCloudAgentAccounts";
 import { cloudChatEventsKey, cloudChatHistoryKey } from "../lib/cloud-chat-history";
 import { CloudOnboardingGate } from "./CloudOnboardingGate";
 
@@ -38,13 +40,24 @@ describe("CloudOnboardingGate", () => {
 
 	it("drops the person's Cloud coding-agent accounts and their plan-usage readings on sign-out", () => {
 		const queryClient = new QueryClient();
-		queryClient.setQueryData(cloudAgentAccountsQueryKey, [{ id: "account-1" }]);
+		const identity = { baseUrl: "https://cloud.test", userId: "user-1" };
+		const local = sessionInterfaceTransitionQueryKey("same");
+		const cloud = sessionInterfaceTransitionQueryKey("same", { orgId: "org" }, identity);
+		const accounts = cloudAgentAccountsListKey(identity.baseUrl, identity.userId);
+		const connections = providerConnectionsKey(identity.baseUrl, identity.userId);
+		queryClient.setQueryData(local, { transition: { targetAccountId: "local" } });
+		queryClient.setQueryData(cloud, { transition: { targetAccountId: "account-1" } });
+		queryClient.setQueryData(connections, [{ id: "connection-1" }]);
+		queryClient.setQueryData(accounts, [{ id: "account-1" }]);
 		queryClient.setQueryData(cloudAgentAccountLimitsQueryKey("https://cloud.test", "user-1"), [{ accountId: "account-1" }]);
 		const view = render(<QueryClientProvider client={queryClient}><CloudOnboardingGate /></QueryClientProvider>);
-		expect(queryClient.getQueryData(cloudAgentAccountsQueryKey)).toBeDefined();
+		expect(queryClient.getQueryData(accounts)).toBeDefined();
 		state.status = "unauthenticated";
 		view.rerender(<QueryClientProvider client={queryClient}><CloudOnboardingGate /></QueryClientProvider>);
-		expect(queryClient.getQueryData(cloudAgentAccountsQueryKey)).toBeUndefined();
+		expect(queryClient.getQueryData(accounts)).toBeUndefined();
+		expect(queryClient.getQueryData(connections)).toBeUndefined();
+		expect(queryClient.getQueryData(cloud)).toBeUndefined();
+		expect(queryClient.getQueryData(local)).toBeDefined();
 		expect(queryClient.getQueryData(cloudAgentAccountLimitsQueryKey("https://cloud.test", "user-1"))).toBeUndefined();
 	});
 });

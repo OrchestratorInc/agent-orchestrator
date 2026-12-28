@@ -42,6 +42,7 @@ const h = vi.hoisted(() => ({
 	offering: { ready: false, loaded: false, org: undefined as { id: string } | undefined, features: [] as string[], maxAttachmentBytes: undefined as number | undefined },
 	workspaces: [] as Array<Record<string, unknown>>,
 	remoteWorkspaces: [] as Array<Record<string, unknown>>,
+	remoteHostWorkspaceQuery: vi.fn(),
 	preparedSessionId: "",
 	autoCompact: undefined as { value?: "200k" | "1m" | "off"; beforeStart?: boolean; onChange: (value?: "200k" | "1m" | "off") => void } | undefined,
 }));
@@ -114,15 +115,19 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
 	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
 	useRemoteWorkspaces: () => ({ data: h.remoteWorkspaces }),
+	useRemoteHostWorkspacesQuery: (_hostId: string, options: { enabled?: boolean }) => {
+		h.remoteHostWorkspaceQuery(options);
+		return { data: h.remoteWorkspaces };
+	},
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
 
 const draftScope = { sessionId: "new-chat:local", incarnation: "new-chat:local" };
 
-function renderPage() {
+function renderPage(hostId?: string) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	let mount = 0;
-	const page = (projectId: string) => <QueryClientProvider client={queryClient}><NewChatPage key={mount} projectId={projectId} /></QueryClientProvider>;
+	const page = (projectId: string) => <QueryClientProvider client={queryClient}><NewChatPage key={mount} projectId={projectId} hostId={hostId} /></QueryClientProvider>;
 	const { rerender } = render(page("proj-1"));
 	return Object.assign(queryClient, {
 		showProject: (projectId: string) => rerender(page(projectId)),
@@ -163,11 +168,19 @@ beforeEach(() => {
 	h.offering = { ready: false, loaded: false, org: undefined, features: [], maxAttachmentBytes: undefined };
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
 	h.remoteWorkspaces = [];
+	h.remoteHostWorkspaceQuery.mockReset();
 	h.preparedSessionId = "";
 	window.localStorage.clear();
 });
 
 describe("NewChatPage", () => {
+	it("loads remote workspace metadata on a direct host visit", () => {
+		h.remoteWorkspaces = [{ id: "proj-1", name: "Project", kind: "project", path: "C:\\work\\repo", sessions: [] }];
+		renderPage("studio");
+		expect(h.remoteHostWorkspaceQuery).toHaveBeenCalledWith({ enabled: true, subscribed: true });
+		expect(h.workspace?.filePathsCaseInsensitive).toBe(true);
+	});
+
 	it("uses a commands hint for Cloud tasks and leaves the local skills hint unchanged", () => {
 		h.isCloudProject = true;
 		const page = renderPage();

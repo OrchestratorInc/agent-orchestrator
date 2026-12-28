@@ -98,6 +98,7 @@ function deviceTimeZone(): string | undefined {
 
 export type CloudClientOptions = {
 	baseUrl: string;
+	appVersion?: string;
 	/** The Orchestrator account access token. Fetched fresh for every request; null means signed out. */
 	getToken: () => Promise<string | null>;
 	fetch?: typeof fetch;
@@ -222,6 +223,8 @@ async function errorFromResponse(response: Response): Promise<CloudError> {
  * unknown field.
  */
 export function createCloudClient(options: CloudClientOptions) {
+	const clientHeaders: Record<string, string> = options.appVersion && options.appVersion.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(options.appVersion)
+		? { "X-AO-Client": `mobile/${options.appVersion}` } : {};
 	const baseUrl = options.baseUrl.replace(/\/+$/, "");
 	// Unset, lib/request.ts sends with the global fetch.
 	const doFetch: typeof fetch | undefined = options.fetch;
@@ -247,7 +250,7 @@ export function createCloudClient(options: CloudClientOptions) {
 	// Bounded by lib/request.ts, reading the answer included when `read` reads it.
 	async function send<T = Response>(method: string, path: string, init: SendOptions = {}, read?: (response: Response) => Promise<T>): Promise<T> {
 		const token = await bearer();
-		const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+		const headers: Record<string, string> = { ...clientHeaders, Authorization: `Bearer ${token}`, Accept: "application/json" };
 		if (init.body !== undefined) headers["Content-Type"] = "application/json";
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
 		if (init.timeZone) headers["X-AO-Timezone"] = init.timeZone;
@@ -474,7 +477,7 @@ export function createCloudClient(options: CloudClientOptions) {
 				// accepted stream's body then runs until `signal` aborts.
 				return await request(url, {
 					method: "GET",
-					headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
+					headers: { ...clientHeaders, Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
 					signal: input.signal,
 					timeoutMs: STREAM_OPEN_TIMEOUT_MS,
 					stream: true,
@@ -507,7 +510,7 @@ export function createCloudClient(options: CloudClientOptions) {
 				// The answer, refusal or attachment, is read inside the upload's deadline.
 				return await request(url, {
 					method: "POST",
-					headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": input.contentType || "application/octet-stream", [ARTIFACT_SHA256_HEADER]: input.sha256 },
+					headers: { ...clientHeaders, Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": input.contentType || "application/octet-stream", [ARTIFACT_SHA256_HEADER]: input.sha256 },
 					body: input.bytes as unknown as BodyInit,
 					signal: input.signal,
 					timeoutMs: uploadTimeoutMs(input.bytes.byteLength),
@@ -530,7 +533,7 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** Where an attachment's bytes download from, with the header that reads them. */
 		attachmentRequest: async (orgId: string, sessionId: string, attachmentId: string): Promise<{ url: string; headers: Record<string, string> }> => ({
 			url: buildUrl(baseUrl, `${session(orgId, sessionId)}/attachments/${seg(attachmentId)}`),
-			headers: { Authorization: `Bearer ${await bearer()}` },
+			headers: { ...clientHeaders, Authorization: `Bearer ${await bearer()}` },
 		}),
 		/** Retitles the session for every viewer; a viewer's own request is refused. */
 		renameSession: (orgId: string, sessionId: string, displayName: string) =>

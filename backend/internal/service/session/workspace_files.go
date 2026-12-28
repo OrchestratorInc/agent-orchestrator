@@ -2082,22 +2082,22 @@ var workspaceEmptyTrees sync.Map
 // workspaceEmptyTree names the empty tree in root's object format (SHA-1 or
 // SHA-256). hash-object without -w computes the name and writes nothing; git
 // resolves the empty tree without it existing in the object store.
-func workspaceEmptyTree(ctx context.Context, root string) (string, bool) {
+func workspaceEmptyTree(ctx context.Context, root string) (string, error) {
 	if cached, ok := workspaceEmptyTrees.Load(root); ok {
 		if tree, ok := cached.(string); ok {
-			return tree, true
+			return tree, nil
 		}
 	}
 	out, err := gitWorkspaceOutput(ctx, root, "hash-object", "-t", "tree", os.DevNull)
 	if err != nil {
-		return "", false
+		return "", err
 	}
 	tree := strings.TrimSpace(out)
 	if tree == "" {
-		return "", false
+		return "", errors.New("git hash-object named no empty tree")
 	}
 	workspaceEmptyTrees.Store(root, tree)
-	return tree, true
+	return tree, nil
 }
 
 // headRevOrEmptyTree is the "before" side of the uncommitted scope: HEAD, or
@@ -2108,7 +2108,7 @@ func headRevOrEmptyTree(ctx context.Context, root string) string {
 	if _, ok := gitRevision(ctx, root, "HEAD"); ok {
 		return "HEAD"
 	}
-	if tree, ok := workspaceEmptyTree(ctx, root); ok {
+	if tree, err := workspaceEmptyTree(ctx, root); err == nil {
 		return tree
 	}
 	return "HEAD"
