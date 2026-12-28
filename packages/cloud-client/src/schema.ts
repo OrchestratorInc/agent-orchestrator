@@ -18218,7 +18218,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description SESSION_MOVING: the session's work is moving to another machine. While a move's export is in flight, and after it answered, AO Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart): the session takes no messages, its worker claims no queued turn, its terminal agent is not started again and its interface does not switch. */
+            /** @description WORKER_UNAVAILABLE: switching between Chat and Terminal requires a connected worker. The switch did not start and queued messages are unchanged. Try again once the session connects. INTERFACE_TRANSITION_IN_PROGRESS: another switch is still running or recovering. Wait for it to finish before starting a new one. SESSION_MOVING: the session's work is moving to another machine. While a move's export is in flight, and after it answered, AO Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart): the session takes no messages, its worker claims no queued turn, its terminal agent is not started again and its interface does not switch. */
             409: {
                 headers: {
                     [name: string]: unknown;
