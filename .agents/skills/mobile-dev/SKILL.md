@@ -38,8 +38,8 @@ Run `ao device status`. Test one iOS and one Android device, taking the first th
 | 2 | A connected phone that `ao device status` lists | Same |
 | 3 | A connected phone that isn't listed: the person tests by hand | Same |
 
+- A platform shows `unavailable`, so nothing is installed for it: read [connected-phones.md](references/connected-phones.md) and offer the person their own phone first, with its steps. A phone replaces the simulator or emulator, not the build tools: Android still needs the Android SDK and a JDK, an iPhone still needs Xcode. Offer a simulator or emulator as the other choice, say what each choice downloads, and install nothing until they answer.
 - `DEVICES_DISABLED`: first ask the person to open this session's **Device tab** and press **Set up tools**. They can then watch and tap the same device you use.
-- Nothing installed for a platform: ask the person to connect their phone by cable, with the steps in [connected-phones.md](references/connected-phones.md). Offer installing a simulator or emulator as the other choice; it is many GB, so wait for their answer.
 - No `ao` command: follow [without-orchestrator.md](references/without-orchestrator.md).
 - Nothing for one platform: carry on with the other and write "Not tested on <platform>" in the pull request. iOS builds need a Mac.
 - Nothing for either: keep working on the code and tests, tell the person you can't show them the change, and wait. Open a pull request without captures only if they choose that after being told.

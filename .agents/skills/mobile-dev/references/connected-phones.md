@@ -4,6 +4,17 @@ For people without a simulator or emulator, and for gestures, haptics, camera or
 
 Give the person only the steps for their phone, then wait for them to say it's connected.
 
+## What this computer still needs
+
+A phone replaces the simulator or emulator, not the tools that build the app. Say what is missing and about how big it is, and install it only after the person says yes.
+
+| Phone | Needs here | Size |
+| --- | --- | --- |
+| Android | The Android SDK and a JDK | About 3 GB, and the first build adds about 4 GB of Gradle cache. An emulator would add a few GB more. |
+| iPhone | A Mac with Xcode, signed in with the person's Apple ID (a free one works) | Xcode is the large download either way, so a simulator is often less work than an iPhone. |
+
+With only `adb` installed, `ao device status` already lists a connected Android phone.
+
 ## Get the phone ready
 
 **Android**
@@ -12,6 +23,8 @@ Give the person only the steps for their phone, then wait for them to say it's c
 3. Connect the cable and accept the prompt on the phone.
 
 `adb devices` must list it as `device`. `unauthorized` means the prompt is still waiting.
+
+No cable: the person can press **Pair over Wi-Fi** in the Device tab and scan its code from Developer options > Wireless debugging.
 
 **iPhone** (needs a Mac with Xcode)
 1. Connect the cable and tap Trust This Computer.
