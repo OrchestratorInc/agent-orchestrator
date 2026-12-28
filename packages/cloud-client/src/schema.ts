@@ -2457,6 +2457,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Cancels a move off AO Cloud: an export still running is stopped, the session takes messages again, and the terminal agent the move stopped starts again. The session's checkout stays as it was before the move; a branch already pushed stays pushed. Safe to repeat, and to call when the move already failed. Only the session's creator may cancel. Offered when /me offering.features lists session.moveCancel. */
+        post: operations["cancelSessionMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/transcript-imports/{importId}": {
         parameters: {
             query?: never;
@@ -5484,6 +5504,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/worker/transport/{requestId}/cancellation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["WorkerRequestId"];
+            };
+            cookie?: never;
+        };
+        /** @description Whether a claimed command was called off, so the worker can stop it
+         *     early. A worker asks while a move/export runs.
+         *      */
+        get: operations["getWorkerTransportCancellation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/worker/transport/{requestId}/fail": {
         parameters: {
             query?: never;
@@ -6204,6 +6245,12 @@ export interface components {
             tip?: string;
             /** @description The tip is the commit of its uncommitted work. */
             wip?: boolean;
+        };
+        SessionMoveCancelled: {
+            /** @description The export may have pushed the session's branch before it stopped. */
+            branchMayBePushed: boolean;
+            /** @description The terminal agent the move stopped could not be started again; agent/restart starts it. */
+            agentStopped: boolean;
         };
         /** @description An export AO Cloud's worker is still on. Ask again with its moveId (GET .../move/export/{moveId}, or POST .../move/export?moveId=) for its result; do not start another move. */
         SessionMoveExportRunning: {
@@ -7049,7 +7096,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), goals when a goal can be planned into steps that run as workers (createGoal), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), goals when a goal can be planned into steps that run as workers (createGoal), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.moveCancel when a move to or off AO Cloud can be cancelled (deleteSession with moveId, and cancelSessionMove), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -17687,7 +17734,7 @@ export interface operations {
             query?: {
                 /** @description Also delete the session's artifact files. A restored session comes back without them. A service key needs manage for this; operate ends the session only. */
                 deleteArtifacts?: boolean;
-                /** @description Deletes the session only as the copy a move to an AO daemon left: the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE) when the session was restarted or has activity after that export. */
+                /** @description Deletes the session only while nobody used it since a move: the copy a move to an AO daemon left, named by its move/export's moveId, or the session a cancelled move to AO Cloud created, named by the createSession Idempotency-Key. Refused (409 MOVE_COPY_IN_USE) when that copy was restarted, or when either has activity since, and for any other session. */
                 moveId?: string;
             };
             header?: never;
@@ -17708,7 +17755,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeleteSessionResponse"];
                 };
             };
-            /** @description MOVE_COPY_IN_USE: the session was used again after the move's export (moveId), so it is kept. Retrying will not delete it. */
+            /** @description MOVE_COPY_IN_USE: the session was used after the move (moveId), so it is kept. Retrying will not delete it. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18378,6 +18425,8 @@ export interface operations {
             query?: {
                 /** @description An export already started (from a 202): wait on it and answer with its result instead of starting another. */
                 moveId?: string;
+                /** @description The id for the export this call starts, chosen by the caller, so that it can cancel the move (move/cancel) before this answers. Repeated while that export holds the session, the call answers with it; once cancelled under this id, with 409 MOVE_CANCELLED. While another move holds the session, or when this id's export ended, the answer has another moveId. Ignored with a moveId, and by a control plane from before session.moveCancel. */
+                newMoveId?: string;
                 /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
                 copyArtifacts?: boolean;
                 /** @description true when the caller carries every repository of the session (SessionMoveExport.manifest.repositories). Without it a session of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them never moves only one. A session of one repository answers the same either way. Send it only when /me offering.features lists session.repositories. */
@@ -18416,7 +18465,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionMoveExportRunning"];
                 };
             };
-            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's machine has, such as a stash, commits on another branch, a linked worktree or a changed submodule; the message names the repository and the work. MOVE_LOOSE_FILES: the session has files outside its repositories that the caller did not say the person saw; details.looseFiles lists them, as move/preview does. Both are refused before anything is committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). MOVE_TURNS_QUEUED: messages are still queued for the session in AO Cloud; let them run or remove them, then move. INTERFACE_TRANSITION_IN_PROGRESS: an interface or agent switch is in progress for the session; try again once it finishes. These two are refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_MULTI_REPOSITORY: the session has several repositories and the request did not say it carries them. MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has work that cannot be pushed to its origin; the message names it. Every repository is checked before any is committed or pushed. Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
+            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_LOCAL_ONLY_WORK: the move would lose work only the session's machine has, such as a stash, commits on another branch, a linked worktree or a changed submodule; the message names the repository and the work. MOVE_LOOSE_FILES: the session has files outside its repositories that the caller did not say the person saw; details.looseFiles lists them, as move/preview does. Both are refused before anything is committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). MOVE_TURNS_QUEUED: messages are still queued for the session in AO Cloud; let them run or remove them, then move. INTERFACE_TRANSITION_IN_PROGRESS: an interface or agent switch is in progress for the session; try again once it finishes. These two are refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_MULTI_REPOSITORY: the session has several repositories and the request did not say it carries them. MOVE_REPOSITORY_NOT_PUSHABLE: a repository has work that cannot be pushed to its origin, such as a branch with commits on GitHub that the session does not have; the message says which and why. Of several, every one is checked before any is committed or pushed. MOVE_CANCELLED: the move was cancelled (move/cancel). details.branchMayBePushed says whether its branch may already be pushed. Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18486,7 +18535,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionMoveExportRunning"];
                 };
             };
-            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
+            /** @description MOVE_WORKER_TOO_OLD: the session's worker is too old to move it; restarting the session updates it. Refused before the worker is asked, so nothing stopped, committed or pushed. MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not be confirmed stopped, so nothing was committed or pushed; trying again is safe (it ends them first). MOVE_CANCELLED: the move was cancelled (move/cancel). details.branchMayBePushed says whether its branch may already be pushed. Other refusals of the move (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too, with their code. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18506,6 +18555,42 @@ export interface operations {
             };
             /** @description MOVE_EXPORT_TIMED_OUT: the export can no longer finish. details.branchMayBePushed says whether its branch may already be pushed (only when a worker took it); details.moveId names it. Try again with a new export, which reuses a pushed WIP commit, or restart the agent to stay in AO Cloud. */
             504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelSessionMove: {
+        parameters: {
+            query: {
+                /** @description The move to cancel: its export's moveId, or the newMoveId the export was asked for with. One that has not started yet never starts. Another move that holds the session is left alone. */
+                moveId: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The move is cancelled, and the session stays in AO Cloud. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionMoveCancelled"];
+                };
+            };
+            /** @description MOVE_TOO_LATE: the move finished, and the session's copy in AO Cloud was deleted. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23671,6 +23756,31 @@ export interface operations {
             413: components["responses"]["Error"];
             /** @description The body's Content-Encoding is not gzip or identity (code UNSUPPORTED_CONTENT_ENCODING). */
             415: components["responses"]["Error"];
+        };
+    };
+    getWorkerTransportCancellation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: components["parameters"]["WorkerRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current cancellation state of the command. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerCancellationResponse"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            404: components["responses"]["Error"];
         };
     };
     failWorkerTransport: {
