@@ -98,7 +98,7 @@ import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
 import type { ResponseQuoteRequest } from "../chat/responseQuotes";
 import { useExperiment } from "../experiments/store";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
-import { newestReplyAt } from "../orchestrator/latestMessage";
+import { latestShownMessage } from "../orchestrator/latestMessage";
 import { markCloudRepliesRead, readUntilOf } from "../orchestrator/unreadReplies";
 import { useMarkChatRead } from "../chat/useMarkChatRead";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
@@ -345,7 +345,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const visit = useReadingVisit(orchestratorFace && snapshot ? `cloud.${sessionId}` : undefined, onScreen && foreground && current === "chat", snapshot?.latestSequence);
 	useEffect(() => { if (readingId && shownReplyAt) void markCloudRepliesRead(readingId, shownReplyAt); }, [readingId, shownReplyAt]);
 	// Cloud keeps the mark for the person's other devices.
-	const newestReply = useMemo(() => (orchestratorFace && snapshot ? newestReplyAt(snapshot) : undefined), [orchestratorFace, snapshot]);
+	const newestReply = useMemo(() => {
+		const newest = orchestratorFace && snapshot ? Math.max(0, ...(latestShownMessage(snapshot, true)?.replies ?? [])) : 0;
+		return newest ? new Date(newest).toISOString() : undefined;
+	}, [orchestratorFace, snapshot]);
 	const reportRead = useCallback(async (id: string, upTo: string) => {
 		if (!ownOrgId) return;
 		// An older control plane has no read marks: nothing to try again.

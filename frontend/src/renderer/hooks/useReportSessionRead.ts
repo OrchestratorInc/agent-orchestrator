@@ -69,13 +69,12 @@ export function useReportSessionRead(session: WorkspaceSession | undefined, host
 	}, [hostId, id, replyAt, retry, seen, start]);
 }
 
-/** Marks the shown replies of a Cloud chat read for the person's other devices. A shared one's list has no mark to clear. */
-export function useReportCloudSessionRead(session: WorkspaceSession, replyTimes?: readonly number[]): void {
+/** Marks a Cloud chat read up to the newest reply it shows, for the person's other devices. A shared one's list has no mark to clear. */
+export function useReportCloudSessionRead(session: WorkspaceSession, newest: number): void {
 	const seen = useSeen();
 	const orgId = session.cloud && !session.cloud.shared ? session.cloud.orgId : undefined;
-	const { client, ready } = useCloudCp(orgId !== undefined);
+	const { client, ready } = useCloudCp(orgId !== undefined, { bindAccount: true });
 	const { retry, start } = useSendOnce();
-	const newest = Math.max(0, ...(replyTimes ?? []));
 	const unread = newest > (Date.parse(session.readAt ?? "") || 0);
 	useEffect(() => {
 		if (!seen || !ready || !orgId || !unread) return;

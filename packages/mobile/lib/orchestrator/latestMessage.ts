@@ -43,11 +43,6 @@ function messageOf(item: ConversationItem, harness: string | undefined): ShownMe
 	return attached ? { text: "", at, attachmentsOnly: true } : undefined;
 }
 
-/** When the newest reply in a chat was said. */
-export function newestReplyAt(snapshot: ConversationSnapshot): string | undefined {
-	return snapshot.items.findLast((item) => messageOf(item, snapshot.harness)?.reply)?.createdAt;
-}
-
 export function latestShownMessage(snapshot: ConversationSnapshot, v2: boolean, truncated = false): LatestMessage | undefined {
 	const items = v2 ? orchestratorV2Items(snapshot.items, snapshot.turns) : snapshot.items;
 	let newest: { sequence: number; message: ShownMessage } | undefined;

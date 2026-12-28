@@ -2,7 +2,7 @@ import { type CSSProperties, type DragEvent, type ReactNode, memo, useContext } 
 import { ChatPROwners, useChatPROwners } from "../../hooks/usePullRequestPreview";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../../hooks/useHostConnection";
-import { useReportCloudSessionRead, useReportSessionRead } from "../../hooks/useReportSessionRead";
+import { useReportSessionRead } from "../../hooks/useReportSessionRead";
 import { botChatItems } from "../../lib/bot-chat";
 import { botBubbleColorVar } from "../../lib/bot-palette";
 import { botFaceKey, useShareBotFace } from "../../stores/bot-face-store";
@@ -67,7 +67,6 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 	const { baseUrl: hostBase } = useHostConnection(hostId);
 	useMarkBotChatRead(home, assistantMessageTimes);
 	useReportSessionRead(home, hostId);
-	useReportCloudSessionRead(home, assistantMessageTimes);
 	// What a bot's chat changes in a session chat, local or Cloud alike.
 	const chat = {
 		itemFilter: botChatItems,
@@ -108,7 +107,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 						<ChatPROwners.Provider value={chatPROwners}>
 						{home.cloud ? (
 							// An orchestrator in Orchestrator Cloud: the Cloud chat, changed the same way.
-							<CloudSessionChatSurface key={home.id} session={home} {...chat} arrival={arrival} onOpenLinkInBrowser={onOpenLinkInBrowser} />
+							<CloudSessionChatSurface key={home.id} session={home} {...chat} reportsRead arrival={arrival} onOpenLinkInBrowser={onOpenLinkInBrowser} />
 						) : (
 							<SessionChatSurface
 								key={home.id}

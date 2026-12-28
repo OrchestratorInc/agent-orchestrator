@@ -170,21 +170,21 @@ describe("useReportCloudSessionRead", () => {
 	});
 
 	it("tells Cloud each newer reply once, and nothing already read on another device", async () => {
-		const { rerender } = renderHook(({ home, times }) => useReportCloudSessionRead(home, times), { initialProps: { home: session({ readAt: "2026-12-15T10:00:00Z" }), times: [reply] } });
+		const { rerender } = renderHook(({ home, newest }) => useReportCloudSessionRead(home, newest), { initialProps: { home: session({ readAt: "2026-12-15T10:00:00Z" }), newest: reply } });
 		await settle();
 		expect(cloud.client.markSessionRead).not.toHaveBeenCalled();
-		rerender({ home: session({ readAt: "2026-12-15T10:00:00Z" }), times: [reply, reply + 1000] });
-		rerender({ home: session({ readAt: "2026-12-15T10:00:00Z" }), times: [reply, reply + 1000] });
+		rerender({ home: session({ readAt: "2026-12-15T10:00:00Z" }), newest: reply + 1000 });
+		rerender({ home: session({ readAt: "2026-12-15T10:00:00Z" }), newest: reply + 1000 });
 		expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(1);
 		expect(cloud.client.markSessionRead).toHaveBeenCalledWith("org", "c1", "2026-12-15T10:00:01.000Z");
 	});
 
 	it("marks nothing while the window is not in front, or for a chat shared by another organization", async () => {
 		bridge.attended = false;
-		renderHook(() => useReportCloudSessionRead(session(), [reply]));
+		renderHook(() => useReportCloudSessionRead(session(), reply));
 		await settle();
 		bridge.attended = true;
-		renderHook(() => useReportCloudSessionRead(session({ cloud: { orgId: "org", shared: true } } as Partial<WorkspaceSession>), [reply]));
+		renderHook(() => useReportCloudSessionRead(session({ cloud: { orgId: "org", shared: true } } as Partial<WorkspaceSession>), reply));
 		await settle();
 		expect(cloud.client.markSessionRead).not.toHaveBeenCalled();
 	});
@@ -195,7 +195,7 @@ describe("useReportCloudSessionRead", () => {
 			cloud.client.markSessionRead
 				.mockRejectedValueOnce(new CloudCpError("busy", { status: 503 }))
 				.mockRejectedValueOnce(new CloudCpError("not found", { status: 404 }));
-			renderHook(() => useReportCloudSessionRead(session(), [reply]));
+			renderHook(() => useReportCloudSessionRead(session(), reply));
 			await settle();
 			await act(() => vi.advanceTimersByTimeAsync(10_000));
 			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
