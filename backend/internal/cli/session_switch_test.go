@@ -557,6 +557,13 @@ func TestSessionSwitchResume(t *testing.T) {
 		t.Fatalf("another agent: calls = %+v out = %q err = %v", calls, out, err)
 	}
 
+	calls, out, err = run(t, 0, "", func(c *switchCommandCalls) {
+		c.switchBody = `{"status":"ok","message":{"turnId":"turn-2","state":"queued"}}`
+	}, "codex", "--resume", "-m", "Mind the schema.", "--json")
+	if err != nil || strings.Contains(out, `"resumed"`) || len(calls.sends) != 1 {
+		t.Fatalf("another agent with the request queued: calls = %+v out = %q err = %v", calls, out, err)
+	}
+
 	for _, answer := range []string{`{"status":"ok"}`, `{"status":"ok","message":{"state":"unconfirmed"}}`} {
 		calls, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.switchBody = answer }, "codex", "--resume", "-m", "Mind the schema.")
 		if err == nil || !strings.Contains(err.Error(), "the resume of its request is unconfirmed") || len(calls.sends) != 0 {

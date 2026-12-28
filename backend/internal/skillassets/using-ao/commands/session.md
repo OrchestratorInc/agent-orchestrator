@@ -421,7 +421,9 @@ the new settings.
 `--resume` is for a worker stopped at its usage limit. The new agent gets the
 stopped request in its handoff note and carries on with it, and messages queued
 behind it are kept. A `-m` message is sent after it as a request of its own, once
-the switch has resumed the stopped one. `--resume` does not go with `--force` or
+the switch has resumed the stopped one. If the new agent queued the stopped
+request, the command says so and `--json` leaves out `resumed`: it runs when its
+turn comes. `--resume` does not go with `--force` or
 `--from`. With no agent or setting named, it runs the stopped request again
 where the session is. That is refused while the session is moving: rerun it once
 the move ends.

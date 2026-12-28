@@ -80,11 +80,11 @@ is sent to the old account, whoever sent them; if the move fails they stay
 queued there. A session with no request stopped at a limit is refused with
 `CHAT_USAGE_LIMIT_NOT_HELD` and is not moved.
 
-The resume is for that request on that account only. If a later switch moves
-the session first, it is refused with `CHAT_RESUME_MOVED`: check
+The resume is for that request on that account and agent only. If a later switch
+moves the session first, it is refused with `CHAT_RESUME_MOVED`: check
 `ao account show <session-id>` and the chat before you resume it.
 `CHAT_RESUME_QUEUED` means the request waits in the queue to run again and was
-not sent yet.
+not sent yet: run the command again to send it.
 
 If the move worked and the resume did not, run the same command again: it does
 not move the session twice. If the command exits `4`, do not run it again: the

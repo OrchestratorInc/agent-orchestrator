@@ -14656,6 +14656,7 @@ export interface components {
         };
         StartSessionInterfaceTransitionResponse: {
             ok: boolean;
+            resumeHarness?: string;
             resumeTurnId?: string;
             sessionId: string;
             transition: components["schemas"]["SessionInterfaceTransition"];

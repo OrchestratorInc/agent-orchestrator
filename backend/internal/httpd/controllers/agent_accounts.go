@@ -359,6 +359,7 @@ func (c *AgentAccountsController) switchSession(w http.ResponseWriter, r *http.R
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, StartSessionInterfaceTransitionResponse{
 		OK: true, SessionID: transition.SessionID, Transition: sessionInterfaceTransitionView(transition), ResumeTurnID: transition.ResumeTurnID,
+		ResumeHarness: transition.ResumeHarness,
 	})
 }
 

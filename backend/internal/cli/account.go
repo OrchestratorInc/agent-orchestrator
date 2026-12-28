@@ -71,8 +71,9 @@ type switchSessionAccountResponse struct {
 	SessionID  string            `json:"sessionId"`
 	Transition accountTransition `json:"transition"`
 	// ResumeTurnID is the request --resume runs again.
-	ResumeTurnID string `json:"resumeTurnId,omitempty"`
-	Resumed      bool   `json:"resumed,omitempty"`
+	ResumeTurnID  string `json:"resumeTurnId,omitempty"`
+	ResumeHarness string `json:"resumeHarness,omitempty"`
+	Resumed       bool   `json:"resumed,omitempty"`
 }
 
 type sessionTransitionStatus struct {
@@ -363,7 +364,7 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 				line = fmt.Sprintf("moved %s to %s", sessionID, accountID)
 			}
 			if resume && err == nil {
-				if err = ctx.resumeUsageLimit(cmd.Context(), sessionID, usageLimitResume{TurnID: res.ResumeTurnID, AccountID: accountID}); err != nil {
+				if err = ctx.resumeUsageLimit(cmd.Context(), sessionID, usageLimitResume{TurnID: res.ResumeTurnID, AccountID: accountID, Harness: res.ResumeHarness}); err != nil {
 					err = fmt.Errorf("%s, but %w", line, err)
 				} else {
 					res.Resumed = true

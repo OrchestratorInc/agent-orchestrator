@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,10 +69,53 @@ func (s *Service) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionI
 
 func resumeLocked(ctx context.Context, controller *Controller, turnID string) (domain.ConversationTurn, error) {
 	turn, err := controller.retryTurnLocked(ctx, turnID, nil, LimitResolvedRetried)
-	if err == nil && turn.State == domain.TurnStateQueued {
-		err = ErrResumeQueued
+	if err != nil {
+		return turn, err
 	}
-	return turn, err
+	switch turn.State {
+	case domain.TurnStateQueued:
+		return controller.sendQueuedRetryLocked(ctx, turnID, turn)
+	case domain.TurnStateCancelled:
+		return turn, ErrNoUsageLimitedTurn
+	}
+	return turn, nil
+}
+
+// sendQueuedRetryLocked sends a recorded retry that never left the queue, ahead
+// of the messages the stopped request still holds there.
+func (c *Controller) sendQueuedRetryLocked(ctx context.Context, sourceID string, retry domain.ConversationTurn) (domain.ConversationTurn, error) {
+	if c.busy() {
+		return retry, errors.Join(ErrResumeQueued, ErrTurnRunning)
+	}
+	if err := c.sendBlocked(ctx); err != nil {
+		return retry, errors.Join(ErrResumeQueued, err)
+	}
+	source, err := c.store.TurnByID(ctx, sourceID)
+	if err != nil {
+		return retry, err
+	}
+	queued, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
+	if err != nil && !errors.Is(err, domain.ErrNoQueuedTurn) {
+		return retry, err
+	}
+	at := slices.IndexFunc(queued, func(turn domain.QueuedTurn) bool { return turn.TurnID == retry.ID })
+	if at < 0 {
+		return retry, ErrResumeQueued
+	}
+	msg, err := c.queuedBatchInput(ctx, queued[at:at+1], nil)
+	if err != nil {
+		return retry, errors.Join(ErrResumeQueued, err)
+	}
+	msg.AuthoredByUser = queued[at].AuthoredByUser
+	sent, err := c.dispatch(ctx, retry.ID, msg, c.now(), false, nil, nil)
+	if err == nil {
+		c.reportLimitResolved(source, LimitResolvedRetried)
+		return sent, nil
+	}
+	if current, readErr := c.store.TurnByID(ctx, retry.ID); readErr == nil && current.State == domain.TurnStateQueued {
+		err = errors.Join(ErrResumeQueued, err)
+	}
+	return sent, err
 }
 
 // DrainQueuedOnAccount is DrainQueued, refused once a move takes the session off accountID.
@@ -220,14 +264,19 @@ func latestLimitedTurn(ctx context.Context, turns Store, conversationID string) 
 	return latest, true, nil
 }
 
-// ResumePending reports whether the usage-limited turnID still waits to run again.
+// ResumePending reports whether the usage-limited turnID still waits to run
+// again, also when its retry is recorded but was never sent.
 func (s *Service) ResumePending(ctx context.Context, id domain.SessionID, turnID string) (bool, error) {
 	turn, limited, err := s.limitedTurn(ctx, id)
 	if err != nil || !limited || turn.ID != turnID {
 		return false, err
 	}
-	_, retried, err := s.store.RetryTurnIDForSource(ctx, turn.ConversationID, turnID)
-	return err == nil && !retried, err
+	retryID, retried, err := s.store.RetryTurnIDForSource(ctx, turn.ConversationID, turnID)
+	if err != nil || !retried {
+		return err == nil, err
+	}
+	retry, err := s.store.TurnByID(ctx, retryID)
+	return err == nil && retry.State == domain.TurnStateQueued, err
 }
 
 // QueueWaitsForResume reports whether the chat's queue waits behind a request a

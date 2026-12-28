@@ -4638,7 +4638,7 @@ func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Ti
 		// turn's hold moves on with the chat, even if the desktop quits meanwhile.
 		return nil
 	}
-	if quitStop {
+	if quitStop && !moveKeptQueue {
 		_, err := c.store.CleanupOwnedControllerWorkForQuit(ctx, c.sessionID, c.conversation.ID, c.generation, now)
 		return err
 	}

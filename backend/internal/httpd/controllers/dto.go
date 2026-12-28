@@ -1633,6 +1633,9 @@ type StartSessionInterfaceTransitionResponse struct {
 	// ResumeTurnID is the usage-limited turn an account move that asked for
 	// resumeUsageLimit resumes: name it when resuming.
 	ResumeTurnID string `json:"resumeTurnId,omitempty"`
+	// ResumeHarness is the agent that turn belongs to. Name it too: two agents
+	// can share an account.
+	ResumeHarness domain.AgentHarness `json:"resumeHarness,omitempty"`
 }
 
 // CancelSessionInterfaceTransitionResponse acknowledges cancellation.

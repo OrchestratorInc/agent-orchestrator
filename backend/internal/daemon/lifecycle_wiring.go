@@ -1116,9 +1116,13 @@ func (c chatLauncher) ResumePending(ctx context.Context, id domain.SessionID, tu
 	return c.svc.ResumePending(ctx, id, turnID)
 }
 
-// ResumeUsageLimitedTurn runs that request again, on accountID only.
-func (c chatLauncher) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, turnID, accountID string) error {
-	_, err := c.svc.ResumeUsageLimitedTurn(ctx, id, chatsvc.UsageLimitResume{TurnID: turnID, AccountID: accountID})
+// ResumeUsageLimitedTurn runs that request again, on accountID and harness only.
+func (c chatLauncher) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, turnID, accountID string, harness domain.AgentHarness) error {
+	_, err := c.svc.ResumeUsageLimitedTurn(ctx, id, chatsvc.UsageLimitResume{TurnID: turnID, AccountID: accountID, Harness: harness})
+	return accountChanged(err)
+}
+
+func accountChanged(err error) error {
 	if errors.Is(err, chatsvc.ErrResumeMoved) {
 		return errors.Join(err, ports.ErrAgentAccountChanged)
 	}
@@ -1127,7 +1131,7 @@ func (c chatLauncher) ResumeUsageLimitedTurn(ctx context.Context, id domain.Sess
 
 // DrainChatQueueOnAccount is DrainChatQueue unless the session has left accountID.
 func (c chatLauncher) DrainChatQueueOnAccount(ctx context.Context, id domain.SessionID, accountID string) error {
-	return c.svc.DrainQueuedOnAccount(ctx, id, accountID)
+	return accountChanged(c.svc.DrainQueuedOnAccount(ctx, id, accountID))
 }
 
 // RecordInterfaceTransitionBoundary shows a degraded handoff's boundary notice

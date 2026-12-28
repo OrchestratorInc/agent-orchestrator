@@ -462,8 +462,12 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 		}
 		return switched, fmt.Errorf("switched %s to %s, but the resume of its request is unconfirmed. Check the chat before resuming it or sending it again", id, agent)
 	}
-	switched.Resumed = true
-	if _, err := fmt.Fprintf(out, "resumed the usage-limited request of %s\n", id); err != nil {
+	line := "resumed the usage-limited request of " + id
+	switched.Resumed = result.Message == nil || result.Message.State != "queued"
+	if !switched.Resumed {
+		line = fmt.Sprintf("the usage-limited request of %s waits in the queue on %s and has not started yet", id, agent)
+	}
+	if _, err := fmt.Fprintln(out, line); err != nil {
 		return switched, err
 	}
 	return c.finishSwitch(ctx, out, switched, opts.message)

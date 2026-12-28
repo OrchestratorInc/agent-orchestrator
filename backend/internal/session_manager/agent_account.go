@@ -39,7 +39,7 @@ func (m *Manager) StartAccountTransition(
 type accountMoveResumer interface {
 	UsageLimitedTurnID(context.Context, domain.SessionID) (string, error)
 	ResumePending(ctx context.Context, id domain.SessionID, turnID string) (bool, error)
-	ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, turnID, accountID string) error
+	ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, turnID, accountID string, harness domain.AgentHarness) error
 	DrainChatQueueOnAccount(ctx context.Context, id domain.SessionID, accountID string) error
 }
 
@@ -132,7 +132,9 @@ func (m *Manager) startAccountTransition(
 	if !created {
 		return transition, ErrInterfaceTransitionInProgress
 	}
-	transition.ResumeTurnID = resumeTurnID
+	if resume {
+		transition.ResumeTurnID, transition.ResumeHarness = resumeTurnID, rec.Harness
+	}
 	if err := m.launchInterfaceTransition(ctx, transition); err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
@@ -339,6 +341,7 @@ func (m *Manager) deliverQueuedOnceResumed(transition domain.SessionInterfaceTra
 	grace := accountMoveResumeGrace
 	resumeAt := time.Now().Add(grace)
 	giveUp := resumeAt.Add(3 * grace)
+	var drainAt time.Time
 	settled := func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), interfaceTransitionStepLimit)
 		defer cancel()
@@ -360,14 +363,19 @@ func (m *Manager) deliverQueuedOnceResumed(transition domain.SessionInterfaceTra
 			if time.Now().Before(resumeAt) {
 				return false
 			}
-			if err := chat.ResumeUsageLimitedTurn(ctx, transition.SessionID, transition.ResumeTurnID, transition.TargetAccountID); err != nil {
+			if err := chat.ResumeUsageLimitedTurn(ctx, transition.SessionID, transition.ResumeTurnID, transition.TargetAccountID, transition.ResumeHarness); err != nil {
 				m.logger.Warn("account transition: usage-limited request not resumed", "sessionID", transition.SessionID, "transition", transition.ID, "error", err)
 				resumeAt = time.Now().Add(grace)
 				return errors.Is(err, ports.ErrAgentAccountChanged)
 			}
 		}
+		if time.Now().Before(drainAt) {
+			return false
+		}
 		if err := chat.DrainChatQueueOnAccount(ctx, transition.SessionID, transition.TargetAccountID); err != nil {
 			m.logger.Warn("account transition: queued messages not delivered", "sessionID", transition.SessionID, "transition", transition.ID, "error", err)
+			drainAt = time.Now().Add(grace)
+			return errors.Is(err, ports.ErrAgentAccountChanged)
 		}
 		return true
 	}

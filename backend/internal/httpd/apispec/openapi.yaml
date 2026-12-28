@@ -41655,6 +41655,8 @@ components:
       properties:
         ok:
           type: boolean
+        resumeHarness:
+          type: string
         resumeTurnId:
           type: string
         sessionId:
