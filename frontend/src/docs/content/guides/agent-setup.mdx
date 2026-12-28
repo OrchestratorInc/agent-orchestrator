@@ -40,7 +40,9 @@ Confirm the working directory is the intended repository.
 On Windows use the desktop app’s bundled ao.exe by its full path.
 Run ao setup --path . --json.
 Stop if project.path differs or I need to sign in.
-Once ready, run the README heading example with one worker and report the answer.
+Check that README.md exists on the worker’s base branch, usually the remote default.
+With no remote, check the local default branch. If the file is missing, tell me.
+Otherwise, run the heading example with one worker and report the answer.
 Do not edit files, commit, push or open a pull request.
 ```
 

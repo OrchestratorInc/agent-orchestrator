@@ -1,7 +1,7 @@
 ---
 title: 快速开始
 description: 在桌面应用中向编程代理询问本地仓库的内容，并核对回答。
-translatedFrom: e6a773f1684b
+translatedFrom: 8a0153793c8b
 ---
 
 先[安装桌面应用](/installation)并[登录编程代理](/installation#install-and-sign-in-to-an-external-agent)。完成本练习无需创建拉取请求。
@@ -11,7 +11,9 @@ translatedFrom: e6a773f1684b
 <span id="pick-a-safe-first-task" />
 ## 选择一个稳妥的首个任务
 
-选择一个可以与代理共享的 Git 仓库。打开默认分支中已提交的 `README.md`，找出第一个标题。稍后请代理引用这个标题，方便你核对回答。如果文件名不同，请相应修改提示词。
+选择一个可以与代理共享的 Git 仓库。在 **worker 的基准分支**（通常是远程仓库的默认分支）上查看 `README.md` 的第一个标题。如果文件仅存在于本地提交中，基于远程分支创建的 worker 就看不到它。
+
+如果没有远程仓库，请查看项目的本地默认分支。如果没有该文件，请在这个分支上选择另一个带标题的文件，并相应修改提示词中的文件名。无需推送任何内容。
 
 <span id="run-the-first-session" />
 ## 运行第一个会话
@@ -48,7 +50,7 @@ translatedFrom: e6a773f1684b
 
 如果项目编排器的对话已经打开，也可以直接在那里提问。编排器会决定是否委派给 worker。在选定的对话中只发送一次提示词。
 
-通过 **New orchestrator** 创建的项目会在仓库的上一级目录启动会话。在读取标题和修改文件的两条提示词中，请将 `my-repo` 替换为会话的 `REPOS.md` 中列出的目标文件夹名称。如果会话从仓库内部启动，只需写 `README.md`。
+发送前，请[在 worker 的基准分支上确认该文件存在](#pick-a-safe-first-task)。通过 **New orchestrator** 创建的项目会在仓库的上一级目录启动会话。在读取标题和修改文件的两条提示词中，请将 `my-repo` 替换为会话的 `REPOS.md` 中列出的目标文件夹名称。如果会话从仓库内部启动，只需写 `README.md`。
 
 ```text title="Prompt"
 请原样引用 my-repo/README.md 中的第一个标题。不要编辑文件、提交、推送或创建 PR。

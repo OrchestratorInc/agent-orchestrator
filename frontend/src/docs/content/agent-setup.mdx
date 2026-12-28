@@ -11,7 +11,7 @@ For the desktop walkthrough, see [Quickstart](/quickstart). Read this page as Ma
 
 ## Start here
 
-Use a local Git repository with a committed `README.md` on its default branch. The example asks for a heading you can verify without requesting edits or a pull request. If the person already specified a task, use their brief and scope instead.
+For the heading example, check that `README.md` exists on the worker’s base branch, usually the remote’s default branch. A local-only commit won’t be visible from that remote branch. With no remote, check the project’s local default branch. If needed, use another file with a heading on that branch. If the person already specified a task, use their brief and scope instead.
 
 1. **Find the CLI.** The [desktop app bundles it](/installation#where-the-ao-command-is). On macOS or Linux, run `ao version`. If needed, [locate the bundled command](#find-ao) or [install the CLI only](/installation#install-the-cli-only) on a machine without the app.
 
@@ -172,7 +172,7 @@ ao project set-config PROJECT_ID --default-branch main
 ao spawn --project PROJECT_ID --kind orchestrator --name "Orchestrator"
 ```
 
-Or start a single worker with a task. `--name` is required and is what the sidebar shows; each worker gets its own worktree and branch:
+To start a single worker, [check the README on its base branch](#start-here) first. Each worker gets its own worktree and branch. The required `--name` appears in the sidebar.
 
 ```bash
 ao spawn --project PROJECT_ID --name "Check README" --agent AGENT_ID --prompt "Quote the first heading in README.md. Do not edit files, commit, push or open a PR."

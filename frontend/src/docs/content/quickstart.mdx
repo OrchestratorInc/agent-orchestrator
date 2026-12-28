@@ -9,7 +9,9 @@ Working from a terminal? Follow the [CLI walkthrough](/agent-setup#start-here). 
 
 ## Pick a safe first task
 
-Choose a Git repository you can share with your agent. Find a heading in a committed `README.md` on its default branch. You’ll ask the agent to quote the first heading so you can check its answer. If the file has a different name, change the prompt to match.
+Choose a Git repository you can share with your agent. Check the first heading in `README.md` on the **worker’s base branch**, usually the remote’s default branch. A file added only in a local commit won’t appear in a worker based on the remote branch.
+
+If the repository has no remote, check the project’s local default branch. If the file is missing, choose a file with a heading on that branch and adjust the prompts. You don’t need to push anything.
 
 ## Run the first session
 
@@ -45,7 +47,7 @@ For one worker, choose **New task** from the project menu. Check the project and
 
 If you’re already in the project’s orchestrator chat, you can send the prompt there instead. The orchestrator decides whether to delegate. Send the prompt once, in the chat you chose.
 
-With **New orchestrator**, sessions start one level above the repositories. In both prompts, replace `my-repo` with the intended folder listed in the session’s `REPOS.md`. If the session starts inside the repository itself, use just `README.md`.
+[Check the file on the worker’s base branch](#pick-a-safe-first-task) before sending the prompt. With **New orchestrator**, sessions start one level above the repositories. In both prompts, replace `my-repo` with the intended folder listed in the session’s `REPOS.md`. If the session starts inside the repository itself, use just `README.md`.
 
 ```text title="Prompt"
 Quote the first heading in my-repo/README.md. Do not edit files, commit, push or open a PR.
