@@ -6,6 +6,7 @@ import { AccountBadge } from "./AccountBadge";
 import { accountLetters } from "../lib/account-identity";
 import { agentAccountChoiceOption, agentAccountLabelById, agentAccountProviderFor, agentAccountUsable, oneRowPerLogin, useAgentAccountActions, useAgentAccounts, useSessionAgentAccounts } from "../hooks/useAgentAccounts";
 import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts, useCloudSessionAgentAccount } from "../hooks/useCloudAgentAccounts";
+import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { type SessionInterfaceContext, type SessionInterfaceTransition, type SessionInterfaceTransitionStatus, acceptSessionTransition, interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
@@ -287,13 +288,14 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLogin = false, liveUserId }: { readLogin?: boolean; liveUserId?: string } = {}) {
 	const { t } = useTranslation();
 	const { agentAccounts, isError: offeringError, isLoading: offeringLoading } = useCloudOffering();
+	const { loading: cloudStarting } = useCloudCp(Boolean(session.cloud));
 	const meUserId = useCloudMeUserId(Boolean(session.cloud));
 	const orgId = session.cloud?.orgId;
 	const creator = session.cloud?.createdByUserId;
 	const loginUserId = meUserId || liveUserId;
 	const privateAgent = Boolean(orgId && !session.cloud?.shared && isCloudAgent(session.provider));
 	const ownerPending = privateAgent && !session.isTerminated && !meUserId && !offeringError;
-	const ownerLoading = ownerPending && offeringLoading && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
+	const ownerLoading = ownerPending && (cloudStarting || offeringLoading) && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
 	const ownLogin = Boolean(privateAgent && loginUserId &&
 		(creator === loginUserId || (meUserId && !agentAccounts && !creator)));
 	const ownsAccounts = ownLogin && agentAccounts && !session.isTerminated;

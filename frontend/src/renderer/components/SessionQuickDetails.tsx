@@ -530,7 +530,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{connectorsRef ? (
 				<div data-quick-details-connectors-slot="">
 					<div ref={connectorsRef} className="peer" />
-					<QuickRowSkeleton className="hidden peer-empty:flex" />
+					<QuickRowSkeleton className="hidden peer-empty:block" />
 				</div>
 			) : null}
 
