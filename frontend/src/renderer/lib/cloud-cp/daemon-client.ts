@@ -6,6 +6,7 @@ import { cloudWorkerStartingEnd, isCloudWorkerStarting, noteCloudWorkerAnswered,
 import { queryClient } from "../query-client";
 import { withApiErrorOwnership } from "../reported-errors";
 import { errorFromResponse, PLAN_REFUSAL_CODES, VIEW_PREPARING_CODE, VIEW_PREPARING_RETRIES, waitForPreparingView } from "./client";
+import type { CloudCpError } from "./errors";
 import { cloudCpFetch, handlePlanRefusal } from "./renderer-client";
 
 type DaemonClient = ReturnType<typeof createClient<paths>>;
@@ -34,16 +35,23 @@ async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files
 	const sessionId = session && area === "workspace" ? decodeURIComponent(session) : undefined;
 	const waits = sessionId !== undefined && method !== "PUT";
 	for (let preparing = 0; ; ) {
-		const canUseAnswer = waits ? await cloudWorkerStartingEnd(orgId, sessionId, signal, reader) : undefined;
-		const response = await cloudCpFetch(request.clone());
-		if (response.ok) {
-			if (canUseAnswer && !canUseAnswer()) continue;
+		const finishRead = waits ? await cloudWorkerStartingEnd(orgId, sessionId, signal, reader) : undefined;
+		let response: Response;
+		let error: CloudCpError | undefined;
+		let current: boolean;
+		try {
+			response = await cloudCpFetch(request.clone());
+			if (!response.ok) error = await errorFromResponse(response.clone());
+		} finally {
+			current = finishRead?.() ?? true;
+		}
+		if (!error) {
+			if (!current) continue;
 			if (sessionId) noteCloudWorkerAnswered(orgId, sessionId);
 			return response;
 		}
-		const error = await errorFromResponse(response.clone());
 		if (sessionId && isCloudWorkerStarting(error)) {
-			if (canUseAnswer && !canUseAnswer()) continue;
+			if (!current) continue;
 			if (noteCloudWorkerStarting(orgId, sessionId, error) && waits) continue;
 		}
 		if (error.code === VIEW_PREPARING_CODE && preparing++ < VIEW_PREPARING_RETRIES) {

@@ -118,6 +118,45 @@ describe("a Cloud organization as a session host", () => {
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
 	});
 
+	it.each([
+		answer(200, { path: "old", entries: [] }),
+		answer(504, { code: "WORKER_TIMEOUT" }),
+	])("drops a previous worker's %s even after the replacement is ready", async (late) => {
+		vi.useFakeTimers();
+		const previous = Promise.withResolvers<ReturnType<typeof answer>>();
+		request.mockReturnValueOnce(previous.promise).mockResolvedValueOnce(answer(200, { path: "current", entries: [] }));
+		const files = tree("files");
+		await vi.advanceTimersByTimeAsync(1);
+		const event = { sessionId: "ses_1", payload: {}, createdAt: new Date().toISOString() };
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { ...event, type: "worker.connected", sequence: 2 });
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { ...event, type: "agent.ready", sequence: 3 });
+		previous.resolve(late);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+		expect((await files).data?.path).toBe("current");
+		expect(request).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps a successful manifest when the same worker's parallel tree timed out", async () => {
+		vi.useFakeTimers();
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
+		const manifest = Promise.withResolvers<ReturnType<typeof answer>>();
+		request.mockReturnValueOnce(manifest.promise)
+			.mockResolvedValueOnce(answer(504, { code: "WORKER_TIMEOUT" }, { "retry-after": "30" }))
+			.mockResolvedValueOnce(answer(200, { path: "src", entries: [] }));
+		const changes = clientForSessionHost(HOST, "files").GET("/api/v1/sessions/{sessionId}/workspace/manifest", { params: { path: { sessionId: "ses_1" } } });
+		await vi.advanceTimersByTimeAsync(1);
+		const files = tree("files");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(true);
+		manifest.resolve(answer(200, { sessionId: "ses_1", files: [] }));
+		await vi.advanceTimersByTimeAsync(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+		expect((await changes).data?.sessionId).toBe("ses_1");
+		expect((await files).data?.path).toBe("src");
+		expect(request).toHaveBeenCalledTimes(3);
+	});
+
 	it("does not hold back a save, and sends nothing for a read dropped while waiting", async () => {
 		vi.useFakeTimers();
 		request.mockResolvedValue(answer(503, { error: "unavailable", code: "WORKER_STARTING", message: "Starting." }, { "retry-after": "5" }));

@@ -168,7 +168,15 @@ export function subscribeCloudWorkerStarting(listener: () => void): () => void {
 	return () => { listeners.delete(listener); };
 }
 
-/** A reply sent before a new startup window cannot clear that window. */
+// Track only in-flight reads. A connection change invalidates their replies
+// even after the replacement is ready. A sibling timeout keeps the same worker.
+const pendingReads = new Set<{ key: string }>();
+
+function invalidateWorkerReads(key: string) {
+	for (const read of pendingReads) if (read.key === key) pendingReads.delete(read);
+}
+
+/** Waits for permission to send. Call the returned function on completion to release the read and check whether its worker is still current. */
 export function cloudWorkerStartingEnd(orgId: string, sessionId: string, signal: AbortSignal, reader?: "files"): Promise<() => boolean> {
 	return new Promise((resolve, reject) => {
 		const settle = () => {
@@ -179,12 +187,9 @@ export function cloudWorkerStartingEnd(orgId: string, sessionId: string, signal:
 				reject(signal.reason);
 				return;
 			}
-			const key = keyOf(orgId, sessionId);
-			const sent = entries.get(key);
-			resolve(() => {
-				const current = entries.get(key);
-				return !current || current === sent;
-			});
+			const read = { key: keyOf(orgId, sessionId) };
+			pendingReads.add(read);
+			resolve(() => pendingReads.delete(read));
 		};
 		const unsubscribe = subscribeCloudWorkerStarting(settle);
 		signal.addEventListener("abort", settle);
@@ -261,6 +266,7 @@ export function recordCloudWorkspaceStartupEvent(orgId: string, sessionId: strin
 	if (event.type !== "worker.connected" && event.type !== "worker.ready") return;
 	const at = Date.parse(event.createdAt);
 	if (!Number.isFinite(at) || now - at > FRESH_CONNECT_MS) return;
+	invalidateWorkerReads(keyOf(orgId, sessionId));
 	// A connect starts a new worker's backoff, without stretching one already running.
 	if (cloudWorkerStartingWait(orgId, sessionId)) return;
 	setEntry(keyOf(orgId, sessionId), { attempts: 0, timeouts: 0 }, FIRST_WAIT_MS, now);
@@ -268,6 +274,7 @@ export function recordCloudWorkspaceStartupEvent(orgId: string, sessionId: strin
 
 /** Forgets a session's backoff, as when its worker went away: the next worker starts afresh. */
 export function forgetCloudWorkerStarting(orgId: string, sessionId: string): void {
+	invalidateWorkerReads(keyOf(orgId, sessionId));
 	noteCloudWorkerAnswered(orgId, sessionId);
 }
 
@@ -275,5 +282,6 @@ export function forgetCloudWorkerStarting(orgId: string, sessionId: string): voi
 export function resetCloudWorkerStartingForTests(): void {
 	for (const entry of entries.values()) if (entry.timer) clearTimeout(entry.timer);
 	entries.clear();
+	pendingReads.clear();
 	notify();
 }
