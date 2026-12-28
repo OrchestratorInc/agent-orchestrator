@@ -82,6 +82,7 @@ type autoSpawnStreak struct {
 	code     string
 	message  string
 	count    int
+	inFlight int
 	failedAt time.Time // the last failure that counted
 	firstAt  time.Time // the first failure that counted in this streak
 	settings string    // the project's agent settings when the streak began
@@ -161,6 +162,7 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 		}
 		streak.probing, streak.pausedAt = true, now
 	}
+	streak.inFlight++
 	return &autoSpawnAttempt{key: key, state: streak, automatic: true, priorPause: priorPause}, nil
 }
 
@@ -193,10 +195,11 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	if streak != attempt.state {
 		return false
 	}
+	streak.inFlight--
 	if code == "WORKER_LIMIT_REACHED" {
 		if !attempt.priorPause.IsZero() {
 			streak.probing, streak.pausedAt = false, attempt.priorPause
-		} else if streak.count == 0 {
+		} else if streak.count == 0 && streak.inFlight == 0 {
 			delete(b.streaks, attempt.key)
 		}
 		return false

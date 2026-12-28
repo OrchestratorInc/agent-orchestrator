@@ -363,6 +363,18 @@ func TestAutoSpawnPauseShowsOnlyReadableMessages(t *testing.T) {
 	}
 }
 
+func TestWorkerLimitKeepsConcurrentLaunchFailures(t *testing.T) {
+	svc, st, _, _ := newBreakerService(t)
+	for range autoSpawnFailureLimit {
+		launch := openBreakerAttempt(t, svc, intakeStart)
+		svc.settleAutoSpawn(openBreakerAttempt(t, svc, intakeStart), false, &domain.WorkerLimitError{Limit: 1})
+		svc.settleAutoSpawn(launch, false, sessionmanager.ErrUnsupportedModel)
+	}
+	if pauses := svc.AutoSpawnPauses(t.Context(), st.projects["mer"]); len(pauses) != 1 || pauses[0].ErrorCode != "UNSUPPORTED_MODEL" {
+		t.Fatalf("capacity refusals lost concurrent launch failures: %+v", pauses)
+	}
+}
+
 func TestWorkerLimitDoesNotPauseAutomaticStarts(t *testing.T) {
 	svc, _, fc, _ := newBreakerService(t)
 	fc.spawnErr = fmt.Errorf("spawn: %w: %w", sessionmanager.ErrSpawnCreate, &domain.WorkerLimitError{Limit: 2})

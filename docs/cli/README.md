@@ -979,12 +979,19 @@ opt-in authenticated listener; see [network boundaries](../architecture.md#multi
 ### Limit new local workers
 
 For example, start the daemon with `AO_MAX_CONCURRENT_SESSIONS=3 ao serve --foreground`.
-For an installed service, set the variable when running `ao service install`.
-The limit takes effect when the daemon starts. Changing a connected client’s
-environment has no effect.
+The limit takes effect when a daemon starts. An installed service can watch an
+existing daemon without changing its limit. To start with the new setting,
+quit the desktop app, stop the existing daemon with `ao stop`, then run
+`AO_MAX_CONCURRENT_SESSIONS=3 ao service install`. Set the same variable in
+the desktop app’s launch environment if it can start a replacement daemon.
+
 At capacity, new workers get `409 WORKER_LIMIT_REACHED` before a session or
-worktree is created. The request is not queued. Retry after a worker is archived.
+worktree is created. Direct requests are not queued. Retry after a worker is archived.
+Scheduled runs keep their normal retry policy. A newer occurrence can supersede
+a pending one, which appears as failed in run history.
 With a limit, Start Task prepares the worktree and agent only on submission.
+If you leave a send running in the background and it fails, Restore message
+recovers the text. Attach its files again before retrying.
 
 Starting, idle and hibernated workers count. A failed start releases its slot
 and keeps its existing recovery options. Orchestrators, subagents and imported

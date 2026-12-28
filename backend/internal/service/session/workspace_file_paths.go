@@ -47,7 +47,17 @@ func (s *Service) taskBaseFiles(ctx context.Context, project domain.ProjectRecor
 		if !filepath.IsAbs(root) || repo.GitStatus.WithDefault() != domain.GitStatusReady {
 			continue
 		}
-		project.Config.DefaultBranch = repo.DefaultBranch
+		branch := strings.TrimSpace(repo.DefaultBranch)
+		if remote, _, ok := strings.Cut(branch, "/"); ok && remote != "refs" {
+			remotes, err := gitWorkspaceOutput(ctx, root, "remote")
+			if err != nil {
+				return WorkspaceFilePaths{}, err
+			}
+			if slices.Contains(strings.Fields(remotes), remote) {
+				branch = "refs/remotes/" + branch
+			}
+		}
+		project.Config.DefaultBranch = branch
 		_, _, sha := viewDefaultBranch(ctx, root, project, true)
 		if sha == "" {
 			continue
