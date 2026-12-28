@@ -4,10 +4,11 @@ import { useTranslation } from "react-i18next";
 import { useArtifactCommentQueue, useQueuedArtifactAnnotation, type ArtifactIdentity } from "../hooks/useArtifactCommentQueue";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import type { ArtifactMenuActions } from "../lib/artifact-menu";
-import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
 import { LocalArtifactPageComments } from "./artifact-comments/LocalArtifactPageComments";
+import { SharedPageSelections } from "./SharedArtifactSelection";
 import { cancelFileAnnotations, FileAnnotationComposer } from "./WorkspaceDiffView";
 
 /** The framed page is in another origin, so feedback is on the whole file, not a selection in it. */
@@ -50,7 +51,7 @@ export function ArtifactPageFeedback({
 	sessionId: string;
 }) {
 	const { t } = useTranslation();
-	const boxes = useFileAnnotation(sessionId, { hostId, source: name, sendMessage });
+	const boxes = useFileAnnotation(sessionId, { draftsKey: artifactCommentsKey(sessionId, path, hostId), hostId, source: name, sendMessage });
 	// The page's comments, on its elements or the whole file, are threads on it (on its link once published).
 	const queue = useArtifactCommentQueue({ artifact, canSend, hostId, name, noFeedback, onSent, path, publishedSlug, sendMessage, sessionId });
 	const annotation = useQueuedArtifactAnnotation(boxes, queue);
@@ -82,6 +83,7 @@ export function ArtifactPageFeedback({
 			{target && !noFeedback ? <div data-artifact-comment-ui=""><FileAnnotationComposer annotation={annotation} target={target} /></div> : null}
 			<div className="relative min-h-0 flex-1 overflow-hidden" ref={pageRef}>{children}</div>
 			<LocalArtifactPageComments annotation={annotation} path={path} queue={queue} wrapperRef={pageRef} />
+			<SharedPageSelections path={path} wrapperRef={pageRef} />
 			<LocalUnplacedNote elementsDrawn queue={queue} />
 			<LocalArtifactThreadsFooter key={queue.key} queue={queue} />
 		</div>

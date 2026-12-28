@@ -11,13 +11,17 @@ The `ao` CLI talks to the local Orchestrator daemon. The desktop app runs that d
 
 There are two ways to get `ao`:
 
-- **CLI only.** The one-line installer downloads the headless host package for macOS or Linux (arm64 or x64) from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host` and writes `~/.local/bin/ao`. It needs no `sudo` and installs no desktop app. Run it again to update; add `--nightly` for the newest nightly or `--version X.Y.Z` for one release.
+- **CLI only.** The one-line installer downloads the headless host package for macOS, Linux or Windows (arm64 or x64) from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host` and writes the `ao` launcher (`~/.local/bin/ao`, or `ao.cmd` in `%USERPROFILE%\.local\bin` on Windows). It needs no `sudo` or administrator rights and installs no desktop app. Run it again to update; add `--nightly` for the newest nightly or `--version X.Y.Z` for one release.
 
   ```bash
   curl -fsSL https://orchestrator.inc/cli/install.sh | sh
   ```
 
-  Put `~/.local/bin` on your `PATH` if it isn't already (the installer prints the line to add), or set `AO_INSTALL_BIN_DIR` to write `ao` somewhere else. `ao update` updates this install later.
+  ```powershell
+  irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex
+  ```
+
+  Put `~/.local/bin` on your `PATH` if it isn't already (the installer prints the line to add), or set `AO_INSTALL_BIN_DIR` to write `ao` somewhere else. On Windows the installer adds its folder to your user `PATH` itself, and `-NoPath` leaves `PATH` alone. `ao update` updates this install later.
 
 - **With the desktop app.** The app bundles `ao` and links it onto your `PATH` on first launch when it can (see below). Until it is linked, run it by its full path. On macOS:
 
@@ -121,7 +125,7 @@ Keeps `ao serve` running across logins and reboots, as a user service that never
 | --- | --- |
 | macOS | launchd user agent `~/Library/LaunchAgents/dev.agent-orchestrator.serve.plist` |
 | Linux | systemd user unit `~/.config/systemd/user/agent-orchestrator-serve.service` |
-| Windows | Not supported yet. Run `ao serve` from a logon task instead. |
+| Windows | Task Scheduler task `agent-orchestrator-serve` (a custom `AO_DATA_DIR` or `AO_RUN_FILE` adds a suffix), which runs `%LOCALAPPDATA%\ao\service\agent-orchestrator-serve.cmd` at logon |
 
 The service runs `ao serve --foreground` with the `PATH`, `AO_DATA_DIR`, `AO_RUN_FILE`, `AO_PORT`, `DO_NOT_TRACK`, and `AO_TELEMETRY_*` values of the shell you install from, so the daemon finds the same agents and tools. Run `ao service install` again after changing them. A custom `AO_DATA_DIR` or `AO_RUN_FILE` gets its own service name, so it never replaces your main one. The service restarts the daemon if it crashes; `ao stop` stops it until the service next starts (next login; with Linux lingering, next reboot). When a daemon is already running for the same data directory (for example, the desktop app's), the service watches it instead of starting a second one, and starts its own if that daemon crashes or quits with the app. Because the service cannot tell `ao stop` from the app quitting, stopping the desktop app's own daemon also makes the service start one; run `ao service uninstall` first to keep Orchestrator stopped. `install` and `uninstall` only touch a file that `ao service install` wrote. If the self-hosted host setup script already installed its own service (`dev.aoagents.self-hosted` / `ao-self-hosted.service`) for the same data directory, `install` refuses and prints how to remove it, since that service already keeps the daemon running.
 
@@ -129,13 +133,13 @@ The service runs `ao serve --foreground` with the `PATH`, `AO_DATA_DIR`, `AO_RUN
 
 ### `ao update`
 
-Updates an `ao` that was installed without the desktop app, on macOS or Linux:
+Updates an `ao` that was installed without the desktop app, on macOS, Linux or Windows:
 
 ```bash
 ao update
 ```
 
-It runs the CLI installer again, which downloads the newest release (the newest nightly when your `ao` is a nightly), checks it, and switches `ao` to it. It keeps your channel: a nightly install stays on nightly. To move back to stable or pin a release, run the installer yourself with no option or with `--version X.Y.Z`. In `~/.ao/host/releases` the installer keeps the new release, the previous one, any release still running and any release a launchd or systemd service file names, and deletes older ones. When it can't tell which release the running daemon uses, it deletes none. To roll back, reinstall with `--version`. A running daemon keeps its version until you restart it; the installer prints how. If you installed with `AO_INSTALL_BIN_DIR`, set it again for the update. On a [self-hosted host](/configuration/remote-access), it runs the same upgrade as the **Update** button in **Settings → Remote hosts** instead, which also restarts the service. An `ao` that comes with the desktop app updates with the app, so there `ao update` exits 1 and tells you to update the app.
+It runs the CLI installer again (`install.sh`, or `install.ps1` on Windows), which downloads the newest release (the newest nightly when your `ao` is a nightly), checks it, and switches `ao` to it. It keeps your channel: a nightly install stays on nightly. To move back to stable or pin a release, run the installer yourself with no option or with `--version X.Y.Z` (`-Version` on Windows). In `~/.ao/host/releases` the installer keeps the new release, the previous one, any release still running and any release a launchd or systemd service file names, and deletes older ones. When it can't tell which release the running daemon uses, it deletes none. To roll back, reinstall with `--version`. A running daemon keeps its version until you restart it; the installer prints how. If you installed with `AO_INSTALL_BIN_DIR`, set it again for the update. On a [self-hosted host](/configuration/remote-access), it runs the same upgrade as the **Update** button in **Settings → Remote hosts** instead, which also restarts the service. An `ao` that comes with the desktop app updates with the app, so there `ao update` exits 1 and tells you to update the app.
 
 ### `ao setup`
 
@@ -507,7 +511,7 @@ Sign in to your Orchestrator account, run commands on any of its machines, and l
 | `AO_PERMISSION_MODE` | unset | The session's permission mode. |
 | `AO_TOKEN` | unset | The agent token the CLI presents. The caller is then held to that token's limit. |
 
-All current Orchestrator application state stays under `~/.ao` unless `AO_DATA_DIR` or `AO_RUN_FILE` overrides it. The one file outside it is the service definition that `ao service install` writes, which holds no state.
+All current Orchestrator application state stays under `~/.ao` unless `AO_DATA_DIR` or `AO_RUN_FILE` overrides it. The only files outside it hold no state: the service definition that `ao service install` writes, and on Windows the `ao.cmd` launcher, the user `PATH` entry that finds it and the task's definition files under `%LOCALAPPDATA%\ao\service`.
 
 ## Report a problem
 

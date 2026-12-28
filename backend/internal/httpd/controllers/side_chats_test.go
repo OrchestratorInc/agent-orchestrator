@@ -33,6 +33,16 @@ type sideHTTPService struct {
 	snapshot  *domain.SideSnapshot
 	before    time.Time
 	limit     int
+	resolved  []string
+}
+
+func (s *sideHTTPService) ResolveSideApproval(_ context.Context, _ domain.SessionID, _, requestID, _ string) error {
+	s.resolved = append(s.resolved, requestID)
+	return nil
+}
+func (s *sideHTTPService) ResolveSideInput(_ context.Context, _ domain.SessionID, _, requestID string, _ ports.ChatInputResponse) error {
+	s.resolved = append(s.resolved, requestID)
+	return nil
 }
 
 func (s *sideHTTPService) ListIndependentSideChats(context.Context, domain.SessionID) ([]domain.SideConversation, error) {
@@ -250,5 +260,23 @@ func TestSideChatHTTPDisplayOmitsFrozenTurnsWithoutMutatingDelivery(t *testing.T
 				}
 			}
 		})
+	}
+}
+
+func TestSideChatResolveDecodesEscapedACPRequestID(t *testing.T) {
+	svc := &sideHTTPService{Service: chatsvc.New(chatsvc.Options{})}
+	handler := sideHTTPRouter(svc)
+	for path, body := range map[string]string{
+		"approvals": `{"decisionId":"allow-once"}`,
+		"inputs":    `{"action":"decline"}`,
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/session/conversation/side-chats/side/"+path+"/acp-request%3Ahost%3A1/resolve", strings.NewReader(body)))
+		if response.Code != http.StatusNoContent {
+			t.Fatalf("%s status = %d, body = %s", path, response.Code, response.Body)
+		}
+	}
+	if !reflect.DeepEqual(svc.resolved, []string{"acp-request:host:1", "acp-request:host:1"}) {
+		t.Fatalf("resolved = %q", svc.resolved)
 	}
 }

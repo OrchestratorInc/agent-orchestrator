@@ -29,9 +29,12 @@ import {
 	usePressureState,
 	sampleHistoryLength,
 	cpuSampleOf,
+	gpuSampleOf,
 	useCPUHistory,
+	useGPUHistory,
 	useSessionMemory,
 	type CPUSample,
+	type GPUSample,
 	type AppMemoryReading,
 	type ReviewerMemoryReading,
 	type SessionMemoryReading,
@@ -236,7 +239,7 @@ export function MachineSection({ titleAction }: { titleAction?: ReactNode }) {
  * Each column's width, padding and alignment, in one place: the header and
  * every row take their classes from here, so the columns line up.
  */
-const columnWidth = { type: "w-28", pid: "w-20", cpu: "w-20", memory: "w-24", share: "w-24" } as const;
+const columnWidth = { type: "w-28", pid: "w-20", cpu: "w-20", gpu: "w-20", memory: "w-24", share: "w-24" } as const;
 const cell = {
 	name: "pl-(--settings-row-inset) pr-3 text-left",
 	// One step in from the parent's title, as far as the title sits from its chevron.
@@ -246,6 +249,7 @@ const cell = {
 	// right-aligned, they ended under the sort arrow instead of the word.
 	pid: "px-3 text-left",
 	cpu: "px-3 text-left",
+	gpu: "px-3 text-left",
 	memory: "px-3 text-left",
 	share: "pl-3 pr-(--settings-row-inset) text-left",
 } as const;
@@ -254,8 +258,8 @@ const cell = {
  * and the line under it. */
 const topLine = "py-2.5 align-top leading-5";
 
-/** Every full-width row (group label, spacer, step heading) spans all six. */
-const columnCount = 6;
+/** Every full-width row (group label, spacer, step heading) spans all seven. */
+const columnCount = 7;
 
 /**
  * Sessions by CPU alone: memory plays no part. Sessions with exactly the same
@@ -270,6 +274,23 @@ function cpuOrder<T extends { id: string; session: WorkspaceSession; reading: Se
 			a.session.title.localeCompare(b.session.title) ||
 			a.id.localeCompare(b.id),
 	);
+}
+
+function gpuOrder<T extends { id: string; session: WorkspaceSession; reading: SessionMemoryReading }>(rows: T[], ascending: boolean): T[] {
+	const direction = ascending ? 1 : -1;
+	return [...rows].sort(
+		(a, b) =>
+			direction * (a.reading.gpuPercent - b.reading.gpuPercent) ||
+			direction * (a.reading.gpuMemoryBytes - b.reading.gpuMemoryBytes) ||
+			a.session.title.localeCompare(b.session.title) ||
+			a.id.localeCompare(b.id),
+	);
+}
+
+function gpuCellText(reading: SessionMemoryReading): string {
+	if (reading.gpuMeasured) return formatCPU(reading.gpuPercent);
+	if (reading.gpuMemoryBytes > 0) return formatMemory(reading.gpuMemoryBytes);
+	return "—";
 }
 
 /**
@@ -329,15 +350,16 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 	// is not listed, never shown as 0 MB.
 	const orderRef = useRef<string[]>([]);
 	// Sessions only: AO's own row stays pinned below them whatever the order.
-	const [sort, setSort] = useState<{ by: "memory" | "cpu"; ascending: boolean }>({ by: "memory", ascending: false });
+	const [sort, setSort] = useState<{ by: "memory" | "cpu" | "gpu"; ascending: boolean }>({ by: "memory", ascending: false });
 	// Clicking the active column flips its direction; another column starts largest first.
-	const sortBy = (by: "memory" | "cpu") => setSort((current) => ({ by, ascending: current.by === by ? !current.ascending : false }));
+	const sortBy = (by: "memory" | "cpu" | "gpu") => setSort((current) => ({ by, ascending: current.by === by ? !current.ascending : false }));
 	const live = useMemo(() => {
 		const rows = sessions
 			.map((session) => ({ id: session.id, session, reading: readings?.get(session.id) }))
 			.filter((row): row is { id: string; session: WorkspaceSession; reading: SessionMemoryReading } => row.reading !== undefined)
 			.map((row) => ({ ...row, rssBytes: row.reading.rssBytes }));
 		if (sort.by === "cpu") return cpuOrder(rows, sort.ascending);
+		if (sort.by === "gpu") return gpuOrder(rows, sort.ascending);
 		const largestFirst = stableResourceOrder(orderRef.current, rows);
 		orderRef.current = largestFirst.map((row) => row.id);
 		return sort.ascending ? [...largestFirst].reverse() : largestFirst;
@@ -383,6 +405,7 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 				<col className={columnWidth.type} />
 				<col className={columnWidth.pid} />
 				<col className={columnWidth.cpu} />
+				<col className={columnWidth.gpu} />
 				<col className={columnWidth.memory} />
 				<col className={columnWidth.share} />
 			</colgroup>
@@ -397,6 +420,7 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 					<th className={cn("pb-2 pt-3 font-medium", cell.type)} scope="col">{t("shell.memoryColumnType")}</th>
 					<th className={cn("pb-2 pt-3 font-medium", cell.pid)} scope="col">{t("shell.memoryColumnPid")}</th>
 					<SortHeader active={sort.by === "cpu"} ascending={sort.ascending} className={cell.cpu} label={t("shell.memoryColumnCpu")} onSort={() => sortBy("cpu")} sortable={live.length > 1} />
+					<SortHeader active={sort.by === "gpu"} ascending={sort.ascending} className={cell.gpu} label={t("shell.memoryColumnGpu")} onSort={() => sortBy("gpu")} sortable={live.length > 1} />
 					{/* Memory next to Share: the bar is the memory figure drawn. */}
 					<SortHeader active={sort.by === "memory"} ascending={sort.ascending} className={cell.memory} label={t("shell.memoryColumnRss")} onSort={() => sortBy("memory")} sortable={live.length > 1} />
 					<th className={cn("pb-2 pt-3 font-medium", cell.share)} scope="col">{t("shell.memoryColumnShare")}</th>
@@ -496,6 +520,7 @@ export function DiagnosticsBody({ projectId, scroller, underToolbar }: { project
 					titleAction={<CopyReportButton value={() => diagnosticsReport({ app: appMemory?.app, system: appMemory?.system }, rows, t, sessionTitles(workspaces))} />}
 				/>
 				<CpuSection />
+				<GpuSection />
 			</div>
 			{/* One block with the sessions, so the zero-height bar adds no section gap. */}
 			<div className="flex w-full flex-col">
@@ -521,6 +546,11 @@ export function DiagnosticsBody({ projectId, scroller, underToolbar }: { project
 					{appMemory?.system ? (
 						<span>
 							{t("shell.memoryColumnCpu")} <span className="text-settings-label">{formatCPU(appMemory.system.cpuPercent)}</span>
+						</span>
+					) : null}
+					{appMemory?.system?.gpuSupported ? (
+						<span>
+							{t("shell.memoryColumnGpu")} <span className="text-settings-label">{formatCPU(appMemory.system.gpuPercent)}</span>
 						</span>
 					) : null}
 				</div>
@@ -734,6 +764,7 @@ function SessionRow({
 				<td className={cn("whitespace-nowrap text-xs tabular-nums text-settings-muted", topLine, cell.cpu)}>
 					{formatCPU(reading.cpuPercent)}
 				</td>
+				<td className={cn("whitespace-nowrap text-xs tabular-nums text-settings-muted", topLine, cell.gpu)}>{gpuCellText(reading)}</td>
 				<MemoryCell bytes={reading.rssBytes} tone={chip} />
 				<ShareCell bytes={reading.rssBytes} maxBytes={maxBytes} tone={chip} />
 			</tr>
@@ -808,7 +839,8 @@ export function sessionReport(
 	const cost = formatEstimatedCost(usage?.estimatedCost);
 	const tokens = usage?.processedTokens != null ? formatTokenCount(usage.processedTokens) : undefined;
 	if (cost || tokens) lines.push(`Usage    ${[cost, tokens].filter(Boolean).join(" · ")}`);
-	lines.push(`Memory   ${formatMemory(reading.rssBytes)} · CPU ${formatCPU(reading.cpuPercent)} · ${reading.sampledAt}`);
+	const gpu = reading.gpuMeasured ? ` · GPU ${formatCPU(reading.gpuPercent)}` : reading.gpuMemoryBytes > 0 ? ` · GPU ${formatMemory(reading.gpuMemoryBytes)}` : "";
+	lines.push(`Memory   ${formatMemory(reading.rssBytes)} · CPU ${formatCPU(reading.cpuPercent)}${gpu} · ${reading.sampledAt}`);
 
 	const tree = processTree(reading.processes);
 	if (tree.length > 0) {
@@ -819,7 +851,8 @@ export function sessionReport(
 		tree.forEach(({ process }, i) => {
 			const category = categories.get(process.pid);
 			const type = category ? `  ${t(`shell.memoryCategory.${category}`)}` : "";
-			lines.push(`  ${names[i].padEnd(width)}  ${formatMemory(process.rssBytes).padStart(8)}  ${formatCPU(process.cpuPercent).padStart(4)}${type}`);
+			const gpu = process.gpuMeasured ? `  GPU ${formatCPU(process.gpuPercent)}` : process.gpuMemoryBytes > 0 ? `  GPU ${formatMemory(process.gpuMemoryBytes)}` : "";
+			lines.push(`  ${names[i].padEnd(width)}  ${formatMemory(process.rssBytes).padStart(8)}  ${formatCPU(process.cpuPercent).padStart(4)}${gpu}${type}`);
 		});
 	}
 	const recent = reading.activity?.recent ?? [];
@@ -873,6 +906,12 @@ export function diagnosticsReport(
 		// A negative load average is Windows' "not applicable" sentinel, never a real reading.
 		const load = system.load1 >= 0 ? ` · load ${system.load1.toFixed(2)}` : "";
 		lines.push(`CPU      ${formatCPU(system.cpuPercent)} of ${system.cpuCount} cores · Orchestrator ${formatCPU(Math.min(100, (app?.cpuPercent ?? 0) / Math.max(1, system.cpuCount)))}${load}`);
+		if (system.gpuSupported) {
+			const device = system.gpuName ? ` · ${system.gpuName}` : "";
+			const memory = system.gpuTotalBytes > 0 ? ` · ${formatMemory(system.gpuUsedBytes)} of ${formatMemory(system.gpuTotalBytes)}` : system.gpuUsedBytes > 0 ? ` · ${formatMemory(system.gpuUsedBytes)}` : "";
+			const ao = app?.gpuMeasured ? ` · Orchestrator ${formatCPU(app.gpuPercent)}` : "";
+			lines.push(`GPU      ${formatCPU(system.gpuPercent)}${device}${memory}${ao}`);
+		}
 		if (system.swapBytesPerSec > 0) lines.push(`Swapping ${formatMemory(system.swapBytesPerSec)}/s`);
 	}
 	lines.push(`Sessions ${rows.length}`);
@@ -883,7 +922,10 @@ export function diagnosticsReport(
  * the same way the window's do: each reviewer pane, then the daemon and app. */
 function aoReport(app: AppMemoryReading | undefined, titles: Map<string, string>, t: TFunction): string[] {
 	if (!app) return [];
-	const line = (label: string, reading: SessionMemoryReading) => `${label}\nMemory   ${formatMemory(reading.rssBytes)} · CPU ${formatCPU(reading.cpuPercent)}\n`;
+	const line = (label: string, reading: SessionMemoryReading) => {
+		const gpu = reading.gpuMeasured ? ` · GPU ${formatCPU(reading.gpuPercent)}` : reading.gpuMemoryBytes > 0 ? ` · GPU ${formatMemory(reading.gpuMemoryBytes)}` : "";
+		return `${label}\nMemory   ${formatMemory(reading.rssBytes)} · CPU ${formatCPU(reading.cpuPercent)}${gpu}\n`;
+	};
 	const reviewers = [...(app.reviewers ?? [])].sort((a, b) => b.memory.rssBytes - a.memory.rssBytes);
 	return [
 		...reviewers.map((reviewer) => line(`${reviewerLabel(reviewer, titles, t)} · ${reviewer.harness}`, reviewer.memory)),
@@ -916,6 +958,7 @@ function RecentSteps({ steps }: { steps: SessionStepReading[] }) {
 						<td className={cn("whitespace-nowrap py-1 tabular-nums text-passive", cell.cpu)}>
 							{duration !== undefined && duration >= 1000 ? formatDuration(duration) : "·"}
 						</td>
+						<td />
 						<td />
 						<td />
 					</tr>
@@ -962,6 +1005,7 @@ function FixedRow({ isExpanded, label, maxBytes, onToggle, own = false, reading,
 				</td>
 				<td className={cell.pid} />
 				<td className={cn("whitespace-nowrap text-xs tabular-nums text-settings-muted", topLine, cell.cpu)}>{formatCPU(reading.cpuPercent)}</td>
+				<td className={cn("whitespace-nowrap text-xs tabular-nums text-settings-muted", topLine, cell.gpu)}>{gpuCellText(reading)}</td>
 				<MemoryCell bytes={reading.rssBytes} tone="neutral" />
 				<ShareCell bytes={reading.rssBytes} maxBytes={maxBytes} tone="neutral" />
 			</tr>
@@ -1043,6 +1087,9 @@ function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; p
 					<td className={cn("whitespace-nowrap py-1 tabular-nums text-passive", cell.cpu)}>
 						{showAll ? null : other.cpu >= 1 ? formatCPU(other.cpu) : "·"}
 					</td>
+					<td className={cn("whitespace-nowrap py-1 tabular-nums text-passive", cell.gpu)}>
+						{showAll ? null : other.gpuMeasured ? (other.gpu >= 1 ? formatCPU(other.gpu) : "·") : other.gpuBytes > 0 ? formatMemory(other.gpuBytes) : "—"}
+					</td>
 					<td className={cn("whitespace-nowrap py-1 tabular-nums text-settings-muted", cell.memory)}>{showAll ? null : formatMemory(other.bytes)}</td>
 					{showAll ? <td /> : <ShareCell bytes={other.bytes} maxBytes={maxBytes} />}
 				</tr>
@@ -1074,6 +1121,9 @@ function ProcessRow({ maxBytes, row }: { maxBytes: number; row: ProcessListRow }
 				</CopyControl>
 			</td>
 			<td className={cn("whitespace-nowrap py-1 tabular-nums text-passive", cell.cpu)}>{row.cpu >= 1 ? formatCPU(row.cpu) : "·"}</td>
+			<td className={cn("whitespace-nowrap py-1 tabular-nums text-passive", cell.gpu)}>
+				{row.gpuMeasured ? (row.gpu >= 1 ? formatCPU(row.gpu) : "·") : row.gpuBytes > 0 ? formatMemory(row.gpuBytes) : "—"}
+			</td>
 			<td className={cn("whitespace-nowrap py-1 tabular-nums text-settings-muted", cell.memory)}>{formatMemory(row.bytes)}</td>
 			<ShareCell bytes={row.bytes} maxBytes={maxBytes} />
 		</tr>
@@ -1182,30 +1232,65 @@ function graphX0(count: number): number {
 }
 
 /** The graph's top: the first of 10, 25, 50 and 100% that clears every
- * sample, so a quiet machine still draws a shape. */
-export function graphCeiling(values: number[]): number {
-	const peak = Math.max(0, ...values);
-	return [10, 25, 50].find((step) => peak <= step) ?? 100;
+ * sample, so a quiet machine still draws a shape. Above 100% (a multi-GPU
+ * machine sums device shares) it rounds up to the next hundred. */
+export function graphCeiling(values: readonly (number | undefined)[]): number {
+	const peak = Math.max(0, ...values.filter((v): v is number => v !== undefined));
+	return [10, 25, 50, 100].find((step) => peak <= step) ?? Math.ceil(peak / 100) * 100;
 }
 
-/** Each sample as an "x,y" point in graph units, `ceiling` at the top. */
-function graphPoints(values: number[], ceiling: number): string[] {
+/** Each sample as an "x,y" point in graph units, `ceiling` at the top. A missing sample is null: a gap, not a zero. */
+function graphPoints(values: readonly (number | undefined)[], ceiling: number): (string | null)[] {
 	const step = graphWidth / (sampleHistoryLength - 1);
 	const x0 = graphX0(values.length);
-	return values.map((v, i) => `${(x0 + i * step).toFixed(1)},${(graphHeight - (Math.min(ceiling, Math.max(0, v)) / ceiling) * graphHeight).toFixed(1)}`);
+	return values.map((v, i) =>
+		v === undefined ? null : `${(x0 + i * step).toFixed(1)},${(graphHeight - (Math.min(ceiling, Math.max(0, v)) / ceiling) * graphHeight).toFixed(1)}`,
+	);
 }
 
-/** An SVG path along the samples, newest on the right. */
-export function linePath(values: number[], ceiling = 100): string {
+/** An SVG path along the samples, newest on the right, breaking at missing samples. A lone sample is a dot (with round caps). */
+export function linePath(values: readonly (number | undefined)[], ceiling = 100): string {
 	if (values.length === 0) return "";
-	const points = graphPoints(values, ceiling);
-	return points.length > 1 ? `M${points[0]} L${points.slice(1).join(" L")}` : `M${points[0]}`;
+	const runs: string[] = [];
+	let run: string[] = [];
+	const flush = () => {
+		if (run.length === 1) runs.push(`M${run[0]} L${run[0]}`);
+		else if (run.length > 1) runs.push(`M${run.join(" L")}`);
+		run = [];
+	};
+	for (const point of graphPoints(values, ceiling)) {
+		if (point === null) flush();
+		else run.push(point);
+	}
+	flush();
+	return runs.join(" ");
 }
 
-/** The same samples closed down to the baseline: the area under a line. */
-function areaPoints(values: number[], ceiling: number): string {
-	if (values.length < 2) return "";
-	return [...graphPoints(values, ceiling), `${graphWidth},${graphHeight}`, `${graphX0(values.length).toFixed(1)},${graphHeight}`].join(" ");
+/** The same samples closed down to the baseline: one polygon per uninterrupted run. */
+function areaRuns(values: readonly (number | undefined)[], ceiling: number): string[] {
+	if (values.length < 2) return [];
+	const step = graphWidth / (sampleHistoryLength - 1);
+	const x0 = graphX0(values.length);
+	const points = graphPoints(values, ceiling);
+	const polys: string[] = [];
+	let run: string[] = [];
+	let runStart = 0;
+	const flush = (endIndex: number) => {
+		if (run.length > 1) {
+			polys.push([...run, `${(x0 + endIndex * step).toFixed(1)},${graphHeight}`, `${(x0 + runStart * step).toFixed(1)},${graphHeight}`].join(" "));
+		}
+		run = [];
+	};
+	points.forEach((point, i) => {
+		if (point === null) {
+			flush(i - 1);
+			return;
+		}
+		if (run.length === 0) runStart = i;
+		run.push(point);
+	});
+	flush(points.length - 1);
+	return polys;
 }
 
 /**
@@ -1213,6 +1298,59 @@ function areaPoints(values: number[], ceiling: number): string {
  * is, and AO's share of it. No per-core detail — the number that matters is
  * whether the machine has room left.
  */
+/** The GPU, where the platform reports one: its size on the heading line, then the graphs. */
+export function GpuSection() {
+	const { t } = useTranslation();
+	const appMemory = useAppMemory().data;
+	const system = appMemory?.system;
+	const gpuHistory = useGPUHistory();
+	const current = gpuSampleOf(system, appMemory?.app) ?? gpuHistory.at(-1);
+	if (!system?.gpuSupported || !current) return null;
+	const device = [
+		system.gpuName,
+		system.gpuTotalBytes > 0 ? `${formatMemory(system.gpuUsedBytes)} / ${formatMemory(system.gpuTotalBytes)}` : system.gpuUsedBytes > 0 ? formatMemory(system.gpuUsedBytes) : undefined,
+	].filter(Boolean).join(" · ");
+	return (
+		<SettingsSection
+			title={t("shell.gpuBarTitle")}
+			testId="session-gpu-graph"
+			action={device ? <span className="text-xs tabular-nums text-settings-muted">{device}</span> : undefined}
+		>
+			<GpuGraphs current={current} history={gpuHistory} />
+		</SettingsSection>
+	);
+}
+
+function GpuGraphs({ current, history }: { current: GPUSample; history: GPUSample[] }) {
+	const { t } = useTranslation();
+	return (
+		<div className="grid gap-3 sm:grid-cols-2">
+			<CpuGraph
+				fill="fill-success/15"
+				stroke="stroke-success/80"
+				testId="session-gpu-machine"
+				title={t("shell.gpuGraphMachine")}
+				value={current.host}
+				values={history.map((s) => s.host)}
+			/>
+			{current.ao !== undefined ? (
+				<CpuGraph
+					fill="fill-accent-strong/10"
+					stroke="stroke-accent-strong"
+					testId="session-gpu-ao"
+					title={t("shell.gpuGraphAO")}
+					value={current.ao}
+					values={history.map((s) => s.ao)}
+				/>
+			) : (
+				<MetricCard testId="session-gpu-ao" title={t("shell.gpuGraphAO")} value="—">
+					<p className="flex h-16 items-center text-xs text-settings-muted">{t("shell.gpuUnmeasured")}</p>
+				</MetricCard>
+			)}
+		</div>
+	);
+}
+
 function CpuGraphs({ current, history }: { current: CPUSample; history: CPUSample[] }) {
 	const { t } = useTranslation();
 	return (
@@ -1238,7 +1376,7 @@ function CpuGraphs({ current, history }: { current: CPUSample; history: CPUSampl
 }
 
 /** One line over the samples, newest on the right, its area filled. */
-function CpuGraph({ fill, stroke, testId, title, value, values }: { fill: string; stroke: string; testId: string; title: string; value: number; values: number[] }) {
+function CpuGraph({ fill, stroke, testId, title, value, values }: { fill: string; stroke: string; testId: string; title: string; value: number; values: readonly (number | undefined)[] }) {
 	// The figure in the corner counts too: it can be a reading the history has not taken yet.
 	const ceiling = graphCeiling([...values, value]);
 	return (
@@ -1248,8 +1386,10 @@ function CpuGraph({ fill, stroke, testId, title, value, values }: { fill: string
 					{[0, graphHeight / 2].map((y) => (
 						<line className="stroke-foreground/[0.06]" key={y} strokeWidth={1} vectorEffect="non-scaling-stroke" x1={0} x2={graphWidth} y1={y} y2={y} />
 					))}
-					<polygon className={fill} points={areaPoints(values, ceiling)} />
-					<path className={cn("fill-none", stroke)} d={linePath(values, ceiling)} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+					{areaRuns(values, ceiling).map((points, i) => (
+						<polygon className={fill} key={i} points={points} />
+					))}
+					<path className={cn("fill-none", stroke)} d={linePath(values, ceiling)} strokeLinecap="round" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
 				</svg>
 				{/* The top line's value, so a graph that fills its card at 10% never reads as a pegged CPU. */}
 				<span className="absolute left-0 top-0 -translate-y-1/2 bg-(--color-bg-secondary) pr-1.5 text-caption leading-none tabular-nums text-passive" data-testid="session-cpu-ceiling">

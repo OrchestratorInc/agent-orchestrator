@@ -111,6 +111,11 @@ type Store interface {
 	RecordRepositoryRename(ctx context.Context, r domain.RepositoryRename) error
 }
 
+// viewerLoginRecorder is optional so focused store fakes need not have it.
+type viewerLoginRecorder interface {
+	RecordSCMViewerLogin(ctx context.Context, scope, login string) error
+}
+
 // Lifecycle is the provider-neutral lifecycle notification sink.
 type Lifecycle interface {
 	ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error
@@ -313,6 +318,8 @@ type Observer struct {
 	// poll's identity pass; guarded by viewersMu.
 	viewersMu sync.Mutex
 	viewers   map[string]string
+	// savedViewers is what the store already holds; only the poll touches it.
+	savedViewers map[string]string
 	// forcedReviews holds PR URLs whose metadata and review threads the next
 	// poll fetches regardless of guards and review cadence. Each request is
 	// consumed by exactly one poll, whatever its outcome.
@@ -1003,7 +1010,17 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 }
 
 // rememberViewer records the login provider key ik's credentials act as.
-func (o *Observer) rememberViewer(ik, login string) {
+func (o *Observer) rememberViewer(ctx context.Context, ik, login string) {
+	if recorder, ok := o.store.(viewerLoginRecorder); ok && o.savedViewers[ik] != login {
+		if err := recorder.RecordSCMViewerLogin(ctx, ik, login); err != nil {
+			o.logger.Warn("scm observer: save viewer login failed", "scope", ik, "err", err)
+		} else {
+			if o.savedViewers == nil {
+				o.savedViewers = map[string]string{}
+			}
+			o.savedViewers[ik] = login
+		}
+	}
 	o.viewersMu.Lock()
 	defer o.viewersMu.Unlock()
 	if o.viewers == nil {
@@ -1991,7 +2008,7 @@ func (o *Observer) resolveIdentities(ctx context.Context, sessionRepos []session
 		}
 		id.Login = strings.TrimSpace(id.Login)
 		if id.Login != "" {
-			o.rememberViewer(ik, id.Login)
+			o.rememberViewer(ctx, ik, id.Login)
 		}
 		if !id.Human || id.Login == "" {
 			continue
