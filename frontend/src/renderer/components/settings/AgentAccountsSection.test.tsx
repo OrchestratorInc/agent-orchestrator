@@ -354,7 +354,7 @@ it("keeps a late remote refresh and an open edit dialog off the Local row with t
 	const get = vi.fn().mockImplementation((path: string, options: { params: { query: { refresh?: boolean } } }) => {
 		if (path.endsWith("usage")) return Promise.resolve({ data: { usage: [{ accountId: device.id, inputTokens: 4000, outputTokens: 0 }] } });
 		if (options.params.query.refresh) return late.promise;
-		return Promise.resolve({ data: { accounts: [{ ...device, email: "remote@example.test" }] } });
+		return Promise.resolve({ data: { accounts: [{ ...device, name: "Work", email: "remote@example.test" }] } });
 	});
 	const original = hostClients.clientForSessionHost;
 	const host = vi.spyOn(hostClients, "clientForSessionHost").mockImplementation((id) => id === "remote" ? { ...original(), GET: get } : original(id));
@@ -363,7 +363,8 @@ it("keeps a late remote refresh and an open edit dialog off the Local row with t
 		const panel = (hostId?: string) => <QueryClientProvider client={client}><TooltipProvider><AgentAccountsPanel provider="claude" hostId={hostId} /></TooltipProvider></QueryClientProvider>;
 		const { rerender } = render(panel("remote"));
 		const user = userEvent.setup();
-		await screen.findByText("remote@example.test");
+		await screen.findByText("Work · remote@example.test");
+		expect(await findCliLoginRow()).toHaveAccessibleName("Work · remote@example.test");
 		await screen.findByText(/4K tokens/);
 		await user.click(screen.getByRole("button", { name: "Edit" }));
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -832,10 +833,11 @@ it("gives two accounts whose emails start alike different letters", async () => 
 });
 
 it("shows an account's name before its email, with a badge once there are two accounts", async () => {
-	renderForEdit([device, { ...saved, name: "Cristian Account", color: "teal" }]);
+	renderForEdit([device, { ...saved, name: "Work", email: "work@example.test", color: "teal" }]);
 	const row = await rowOf("acct-b");
-	expect(row).toHaveTextContent("Cristian Account · b@example.com");
-	expect(within(row).getByRole("img", { name: "Cristian Account" })).toHaveTextContent("CA");
+	expect(within(row).getByText("Work · work@example.test")).toBeInTheDocument();
+	expect(row).toHaveAccessibleName("WO · Work · work@example.test");
+	expect(within(row).getByRole("img", { name: "Work" })).toHaveTextContent("WO");
 });
 
 it("saves a new name and color with PATCH and refreshes the accounts", async () => {

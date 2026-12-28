@@ -107,7 +107,7 @@ describe("CloudAgentAccountsPanel", () => {
 		const login = { agent, credentialType: "oauth_token" } as const;
 		const time = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [
-			account({ ...login, isDefault: true, name: "Team", email: "team@example.test" }),
+			account({ ...login, isDefault: true, name: "Work", email: "work@example.test" }),
 			account({ ...login, id: "a-2" }),
 			account({ ...login, id: "a-3", validatedAt: time(1) }),
 		] });
@@ -120,8 +120,10 @@ describe("CloudAgentAccountsPanel", () => {
 		const initial = { agentAccountLimits: [old, current, { ...current, accountId: "a-3" }] };
 		cloud.listAgentAccountLimits.mockResolvedValue(initial);
 		renderPanel(false, agent);
-		await screen.findByText("Team");
-		expect(await within(row("a-1")).findByText(/team@example.test · 3K tokens/)).toBeInTheDocument();
+		await screen.findByText("Work · work@example.test");
+		expect(row("a-1")).toHaveAccessibleName("WO · Work · work@example.test");
+		expect(await within(row("a-1")).findByText(/^3K tokens/)).toBeInTheDocument();
+		expect(within(row("a-1")).getAllByText(/work@example\.test/)).toHaveLength(1);
 		expect(within(row("a-1")).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
 		expect(row("a-2")).toHaveTextContent("Email unavailable");
 		expect(row("a-2")).toHaveTextContent("Usage last reported 8 hours ago");
@@ -145,6 +147,25 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(await screen.findByText("New usage readings received.")).toHaveAttribute("role", "status");
 		expect(within(row("a-2")).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "7");
 		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("shows an email once and keeps each Claude login's own fallback when identity is missing", async () => {
+		const login = { agent: "claude-code", credentialType: "oauth_token" } as const;
+		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [
+			account({ ...login, id: "equal", name: "same@example.test", email: "same@example.test" }),
+			account({ ...login, id: "email", email: "only@example.test" }),
+			account({ ...login, id: "named", name: "Studio" }),
+			account({ ...login, id: "unknown" }),
+		] });
+		renderPanel(false, login.agent);
+		await screen.findByText("only@example.test");
+		expect(within(row("equal")).getByText("same@example.test")).toBeInTheDocument();
+		expect(within(row("named")).getByText("Studio")).toBeInTheDocument();
+		expect(within(row("unknown")).getByText("Claude Code login")).toBeInTheDocument();
+		for (const id of ["named", "unknown"]) {
+			expect(row(id)).toHaveTextContent("Email unavailable");
+			expect(row(id)).not.toHaveTextContent("@");
+		}
 	});
 
 	it("keeps measured Codex zeroes across token renewal and drops only the unqualified empty bucket", async () => {
@@ -257,8 +278,8 @@ describe("CloudAgentAccountsPanel", () => {
 		await screen.findByText("work@example.com");
 		expect(within(row("a-1")).getByText("Pro plan")).toBeInTheDocument();
 		expect(within(row("a-1")).getByText("Default for new tasks")).toBeInTheDocument();
-		expect(within(row("a-2")).getByText("Personal")).toBeInTheDocument();
-		expect(within(row("a-2")).getByText("me@example.com")).toBeInTheDocument();
+		expect(within(row("a-2")).getByText("Personal · me@example.com")).toBeInTheDocument();
+		expect(row("a-2")).toHaveAccessibleName("PE · Personal · me@example.com");
 		expect(within(row("a-3")).getByText("Codex API key")).toBeInTheDocument();
 		expect(within(row("a-3")).getByText("Logged in without a subscription")).toBeInTheDocument();
 		expect(within(row("a-4")).getByText("The login was revoked.")).toBeInTheDocument();

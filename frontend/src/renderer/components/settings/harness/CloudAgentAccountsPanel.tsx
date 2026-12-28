@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cloudAgentAccountName, hasCloudPlanLimits, isCloudSubscriptionAccount, useCloudAccountTokens, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
 import { agentLabel } from "../../../lib/agent-options";
+import { accountNameWithEmail } from "../../../lib/account-identity";
 import { useCloudCp } from "../../../hooks/useCloudCp";
 import { cloudReadingFor, cloudRefreshMessage, cloudWindowLabel, CloudReadingStatusLine, isCloudLimitAgent, SessionUsageHint } from "../../usage/CloudUsageLimits";
 import { formatPlanName, LimitMeters } from "../AgentAccountsSection";
@@ -41,7 +42,8 @@ function CloudAccounts({ agent, addFirst = false, withdrawn = false, endpoint = 
 	const operation = useAccountOperation();
 	const rows = (accounts.data ?? []).filter((account) => account.agent === agent);
 	const identities = rows.map(({ color, ...account }) => ({ ...account, provider: agent, color: color || undefined, canColor: color !== undefined }));
-	const badges = accountBadges(identities, agent, (account) => cloudAgentAccountName(account, t));
+	const label = (account: (typeof rows)[number]) => accountNameWithEmail(account) || cloudAgentAccountName(account, t);
+	const badges = accountBadges(identities, agent, label);
 	const usage = useCloudAccountTokens(rows.length > 0 && agent !== "cursor");
 	const tokens = new Map(usage.data?.filter((item) => item.agent === agent && item.total.requests > 0 && !item.total.requestsWithoutUsage)
 		.map((item) => [item.accountId, item.total.totalTokens]));
@@ -82,12 +84,11 @@ function CloudAccounts({ agent, addFirst = false, withdrawn = false, endpoint = 
 			const reading = cloudReadingFor(account, readings.get(account.id));
 			const showUsage = showLimits && !invalid && hasCloudPlanLimits(account);
 			return {
-				account, label: cloudAgentAccountName(account, t), isDefault: account.isDefault,
+				account, label: label(account), isDefault: account.isDefault,
 				canColor: account.canColor, usable: account.validationState === "valid",
 				signIn: !withdrawn && (invalid || isCloudSubscriptionAccount(account)) ? { start: () => setLogin(account.id) } : undefined,
 				tokens: tokens.get(account.id),
 				meta: [
-					account.name && account.name !== account.email ? account.email : null,
 					plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
 					invalid ? t("settings.agentAccounts.signedOut") : account.validationState === "pending" ? t("settings.harness.checkingLogin")
 						: !hasCloudPlanLimits(account) ? t("settings.agentAccounts.noSubscription") : null,
