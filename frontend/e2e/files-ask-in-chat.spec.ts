@@ -548,6 +548,7 @@ test.describe("Add to chat from highlighted code", () => {
 		const { inspector, composer, sentToChat } = await openChatSession(page);
 		await selectText(page, row(page, REVIEW, 2), row(page, REVIEW, 4));
 		await expect(askButton(page)).toBeVisible();
+		await expect(askButton(page).getByRole("button", { name: "Add to chat" })).toBeEnabled();
 		await page.keyboard.press("Escape");
 		await expect(askButton(page)).toBeHidden();
 
