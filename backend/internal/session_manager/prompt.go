@@ -745,6 +745,19 @@ func v2WorkerSubagentsPrompt(chat, usersOwn bool) string {
 	return text[:i] + "Only the orchestrator starts other workers: when work needs its own branch and pull request, say so in a --blocked report."
 }
 
+func subagentRole(tabChat, isolated bool) string {
+	if tabChat {
+		return tabChatPrompt
+	}
+	return subagentPrompt(isolated)
+}
+
+const tabChatPrompt = "## Your Chat\n\n" +
+	"The user opened this chat in a tab beside another agent's session. You work for the user directly: do what they ask here and answer them here. " +
+	"Nothing you write is sent to that session.\n\n" +
+	"You share that session's folder and branch, and its agent may be editing them: change only what the user asks for. " +
+	"Do not commit, push or open pull requests unless the user asks."
+
 func subagentPrompt(isolated bool) string {
 	folder := "Other agents may be editing this folder: change only what the task needs. " +
 		"Do not commit, push or open pull requests unless the task says to."

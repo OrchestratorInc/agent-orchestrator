@@ -755,6 +755,17 @@ func (s *Service) sessionWorkspaceRecord(ctx context.Context, id domain.SessionI
 	// Renewed before the path check: the page polls while the worktree is
 	// still being created, and that wait must not use up its lifetime.
 	s.renewTaskPreparation(rec)
+	for seen := map[domain.SessionID]bool{}; rec.BorrowsWorkspace() && rec.ParentSessionID != "" && !seen[rec.ID]; {
+		seen[rec.ID] = true
+		parent, found, err := s.store.GetSession(ctx, rec.ParentSessionID)
+		if err != nil {
+			return domain.SessionRecord{}, errors.Errorf("get %s: %w", rec.ParentSessionID, err)
+		}
+		if !found {
+			break
+		}
+		rec = parent
+	}
 	if strings.TrimSpace(rec.Metadata.WorkspacePath) == "" {
 		return domain.SessionRecord{}, apierr.NotFound("SESSION_WORKSPACE_NOT_FOUND", "Session workspace not found")
 	}

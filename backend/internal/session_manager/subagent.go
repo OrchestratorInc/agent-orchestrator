@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/box"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -36,7 +37,8 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if m.chat == nil {
 		return fail(errors.Errorf("%w: chat mode is not available in this build", ports.ErrChatUnsupported))
 	}
-	if strings.TrimSpace(cfg.Prompt) == "" {
+	tabChat := opensTabChat(ctx, cfg)
+	if strings.TrimSpace(cfg.Prompt) == "" && !tabChat {
 		return fail(errors.Errorf("%w: it needs a task", ErrSubagentInvalid))
 	}
 	if cfg.RequestedMode == domain.SessionModeTUI || cfg.Fork != nil || cfg.Transfer != nil || cfg.TaskPreparation != "" || cfg.AutomationRunID != nil {
@@ -79,7 +81,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if err != nil {
 		return fail(err)
 	}
-	if settings.PlanMode {
+	if settings.PlanMode && !tabChat {
 		return fail(errors.Errorf("%w: this session is in plan mode", ErrSubagentInvalid))
 	}
 	if cfg.Harness == "" {
@@ -135,12 +137,12 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if err := m.preflightChat(ctx, cfg.Harness, cfg.AgentConfig.Permissions, env); err != nil {
 		return fail(agentlaunch.RedactError(err, project.Config.Env))
 	}
-	if strings.TrimSpace(cfg.DisplayName) == "" {
+	if strings.TrimSpace(cfg.DisplayName) == "" && !tabChat {
 		cfg.DisplayName = subagentName(cfg.Prompt)
 	}
 
 	seed := m.seedRecord(cfg, project.Config, m.clock())
-	seed.ParentSessionID = parent.ID
+	seed.ParentSessionID, seed.StartedByUser = parent.ID, tabChat
 	seed.BrowserTemporary = cfg.BrowserTemporary || parent.BrowserTemporary
 	seed.ProvisionState = domain.SessionProvisionProvisioning
 	seed.Metadata.Permissions = cfg.AgentConfig.Permissions
@@ -164,13 +166,15 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 			return rollback(ErrSpawnAgentAccount, err)
 		}
 	}
-	systemPrompt, err := m.subagentSystemPrompt(ctx, project, cfg.ProjectID, id, cfg.IsolateSubagent)
+	systemPrompt, err := m.subagentSystemPrompt(ctx, project, cfg.ProjectID, id, subagentRole(tabChat, cfg.IsolateSubagent))
 	if err != nil {
 		return rollback(ErrSpawnPrompt, err)
 	}
 	m.markFreshSessionStatusReady(id)
-	if _, err := m.chat.QueueChatPrompt(ctx, id, cfg.Prompt, ports.PromptSender{SessionID: cfg.SenderSessionID}); err != nil {
-		return rollback(ErrSpawnDeliverPrompt, err)
+	if !tabChat {
+		if _, err := m.chat.QueueChatPrompt(ctx, id, cfg.Prompt, ports.PromptSender{SessionID: cfg.SenderSessionID}); err != nil {
+			return rollback(ErrSpawnDeliverPrompt, err)
+		}
 	}
 	if rec, err = m.setProvisionState(ctx, id, domain.SessionProvisionProvisioning, ""); err != nil {
 		return rollback(ErrSpawnCreate, err)
@@ -197,6 +201,12 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		}
 	})
 	return rec, len(cfg.Prompt), len(systemPrompt), nil
+}
+
+// opensTabChat reports a subagent start with no task from outside any session: a chat the user opens to type in.
+func opensTabChat(ctx context.Context, cfg ports.SpawnConfig) bool {
+	return cfg.Kind == domain.KindSubagent && strings.TrimSpace(cfg.Prompt) == "" && len(cfg.Attachments) == 0 &&
+		cfg.SenderSessionID == "" && caller.From(ctx) == "" && !cfg.IsolateSubagent && !cfg.AwaitSubagent
 }
 
 func (m *Manager) registerAsyncChatStart(id domain.SessionID, cancel context.CancelFunc) (done func(), ok bool) {
@@ -712,12 +722,12 @@ func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling 
 	return "", errors.Errorf("%w: %s has no permission mode as strict as %q", ErrSpawnPermissionExceedsPolicy, harness, ceiling)
 }
 
-func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.ProjectRecord, projectID domain.ProjectID, id domain.SessionID, isolated bool) (string, error) {
+func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.ProjectRecord, projectID domain.ProjectID, id domain.SessionID, role string) (string, error) {
 	words := func(text string, _ ...string) string { return text }
 	if projectID != "" && m.orchestratorMode(ctx) == domain.OrchestratorModeV2 {
 		words = v2Wording
 	}
-	sections := []string{subagentPrompt(isolated), "## Git\n\n" + worktreeRule}
+	sections := []string{role, "## Git\n\n" + worktreeRule}
 	rules, err := buildProjectRules(projectRulesConfig{
 		ProjectPath: project.Path, Rules: project.Config.AgentRules,
 		RulesFile: project.Config.AgentRulesFile, RulesFileField: "agentRulesFile",

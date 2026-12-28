@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs } from "../lib/pr-tabs";
+import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs, tabChatTab } from "../lib/pr-tabs";
 import { panelTabId } from "../lib/dock-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionView } from "./SessionView";
@@ -84,6 +84,7 @@ const settingsState = vi.hoisted(() => ({
 	chatHarnesses: undefined as string[] | undefined,
 	computerUse: undefined as boolean | undefined,
 }));
+const tabChatsState = vi.hoisted(() => ({ chats: [] as WorkspaceSession[], open: vi.fn(), close: vi.fn(async () => undefined) }));
 const reviewGetMock = vi.hoisted(() => vi.fn());
 const chatViewPostMock = vi.hoisted(() => vi.fn());
 const inspectorVisibilityRenders = vi.hoisted(() => [] as boolean[]);
@@ -384,6 +385,7 @@ vi.mock("../hooks/useSettings", () => ({
 		error: undefined,
 	}),
 }));
+vi.mock("../hooks/useTabChats", () => ({ useTabChats: () => tabChatsState }));
 vi.mock("./chat/SessionChatSurface", async () => {
 	const { memo } = await vi.importActual<typeof import("react")>("react");
 	return { SessionChatSurface: memo(({
@@ -1311,6 +1313,24 @@ describe("SessionView", () => {
 		} finally {
 			resetPRTabs();
 			worker.prs = [];
+		}
+	});
+
+	it("shows a chat opened in a tab over the session's own, and closing the tab ends only that chat", () => {
+		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
+		tabChatsState.chats = [{ ...worker, id: "tab-1", kind: "subagent", mode: "chat", title: "Codex", provider: "codex" }];
+		try {
+			render(<SessionView sessionId="sess-1" />);
+			const pane = document.querySelector('[data-tab-chat="tab-1"]')!;
+			expect(pane).toHaveClass("invisible");
+			act(() => activatePRTab("sess-1", tabChatTab("tab-1")));
+			expect(pane).not.toHaveClass("invisible");
+			fireEvent.click(screen.getByRole("button", { name: "Close Codex", hidden: true }));
+			expect(tabChatsState.close.mock.calls).toEqual([["tab-1"]]);
+			expect(pane).toHaveClass("invisible");
+		} finally {
+			tabChatsState.chats = [];
+			resetPRTabs();
 		}
 	});
 
