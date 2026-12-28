@@ -922,3 +922,34 @@ func TestConvertedOrchestratorAsksForTodaysFocus(t *testing.T) {
 		})
 	}
 }
+
+// Another computer may still be in V1 when the user answers its project's setup; the question waits for V2.
+func TestFirstFocusQuestionWaitsForV2(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{
+		Name: "Ops", SetUp: true, V2Marked: true, FirstFocus: domain.FirstFocusAsk}}}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	store := &firstFocusStore{&orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}, make(chan struct{}, 4)}
+	c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)}
+	mode := domain.OrchestratorModeV1
+	svc := &Service{manager: c, store: store}
+	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return mode })
+	if _, err := svc.EnsureChatOrchestrator(t.Context(), "mer", EnsureChatInput{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case note := <-c.notes:
+		t.Fatalf("asked in V1: %v", note)
+	case <-time.After(100 * time.Millisecond):
+	}
+	mode = domain.OrchestratorModeV2
+	svc.AskPendingFirstFocus(t.Context())
+	select {
+	case note := <-c.notes:
+		if !strings.Contains(note[0], "What would you like me to focus on today?") {
+			t.Fatalf("note = %q", note[0])
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the question was lost")
+	}
+}

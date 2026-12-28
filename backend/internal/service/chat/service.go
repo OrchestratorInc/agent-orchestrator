@@ -1567,6 +1567,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
 		controller.restoreAskQuestions(liveRows.Activities)
+		s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
@@ -1598,6 +1599,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			existing = ConversationRows{}
 		} else {
 			controller.restoreAskQuestions(existing.Activities)
+			s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 			existing, err = s.nativeReplayRows(ctx, activeBranch, existing)
 			if err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)

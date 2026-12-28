@@ -2,11 +2,15 @@ package chat_test
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -114,5 +118,63 @@ func TestSuggestedObjectiveStaysOpenWhenSavingFails(t *testing.T) {
 	f.acceptErr = nil
 	if err := h.ctrl.ResolveInput(t.Context(), id, yes); !errors.As(err, &told) || f.saved != "Keep CI green." {
 		t.Fatalf("second yes = %v, saved %q", err, f.saved)
+	}
+}
+
+// A card left open across a daemon restart, as an update of the user's or another computer makes, still saves on yes.
+func TestSuggestedObjectiveIsSavedAfterADaemonRestart(t *testing.T) {
+	const objective = `Keep "main" green.`
+	for _, prWatch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("prWatch=%v", prWatch), func(t *testing.T) {
+			st := openStore(t)
+			ctx := t.Context()
+			record, _, err := st.GetSession(ctx, testSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record.Kind = domain.KindOrchestrator
+			if err := st.UpdateSession(ctx, record); err != nil {
+				t.Fatal(err)
+			}
+			f := &fakeSuggestions{}
+			var ids atomic.Int32
+			start := func(conv ports.ChatConversation, providerConversationID string) (*chatsvc.Service, *chatsvc.Controller) {
+				svc := chatsvc.New(chatsvc.Options{
+					Store: st, Reader: fullSnapshotReader(st), Sessions: st, Activity: &recordingActivity{}, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+					Log: slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("objective-%d", ids.Add(1)) },
+				})
+				svc.SetObjectiveSuggestions(f)
+				t.Cleanup(func() { svc.StopAll(context.Background()) })
+				controller, err := svc.Start(ctx, chatsvc.StartConfig{
+					SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+					WorkspacePath: t.TempDir(), ProviderConversationID: providerConversationID,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return svc, controller
+			}
+			provider := newFakeConversation()
+			first, controller := start(provider, "")
+			if err := first.SuggestObjective(ctx, testSession, objective, prWatch); err != nil {
+				t.Fatal(err)
+			}
+			card := awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 }).Activities[0]
+			first.StopAll(ctx)
+			if record, _, err = st.GetSession(ctx, testSession); err != nil {
+				t.Fatal(err)
+			}
+			record.Metadata.ProviderConversationID = provider.ProviderConversationID()
+			if err := st.UpdateSession(ctx, record); err != nil {
+				t.Fatal(err)
+			}
+
+			_, controller = start(&liveReconnectedConversation{&nativeHistoryConversation{fakeConversation: newFakeConversation()}}, provider.ProviderConversationID())
+			yes := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Yes, make it your objective"}}
+			var told *ports.ChatInputAnswerMessage
+			if err := controller.ResolveInput(ctx, card.RequestID, yes); !errors.As(err, &told) || f.saved != objective || f.prWatch != prWatch {
+				t.Fatalf("yes after the restart = %v, suggestions %+v", err, f)
+			}
+		})
 	}
 }

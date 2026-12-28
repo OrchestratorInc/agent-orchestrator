@@ -45,7 +45,7 @@ func (s *Service) AskQuestions(ctx context.Context, id domain.SessionID, questio
 // the agent as the user's next message.
 func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Question, wait time.Duration) (askuser.Response, error) {
 	question := &askQuestion{questions: questions, answered: make(chan askuser.Response, 1), waiting: true}
-	requestID, err := c.showQuestion(ctx, question)
+	requestID, err := c.showQuestion(ctx, askRequestPrefix, question)
 	if err != nil {
 		return askuser.Response{}, err
 	}
@@ -91,13 +91,13 @@ func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivit
 }
 
 // showQuestion draws question as a pending question in the chat and returns its request id.
-func (c *Controller) showQuestion(ctx context.Context, question *askQuestion) (string, error) {
+func (c *Controller) showQuestion(ctx context.Context, idPrefix string, question *askQuestion) (string, error) {
 	questions, err := askuser.Validate(question.questions)
 	if err != nil {
 		return "", err
 	}
 	question.questions = questions
-	requestID := askRequestPrefix + c.newID()
+	requestID := idPrefix + c.newID()
 	message, schema := askuser.Form(questions)
 	c.mu.Lock()
 	if c.state == ports.ChatControllerStopped {

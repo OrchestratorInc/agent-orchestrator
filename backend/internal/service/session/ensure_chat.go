@@ -179,6 +179,12 @@ func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.Proje
 	if err != nil {
 		return
 	}
+	if project.Config.Identity != nil && project.Config.Identity.V2Marked {
+		if asksFirstFocus(project) {
+			s.GreetSetUpOrchestrator(ctx, projectID)
+		}
+		return
+	}
 	if empty, due := s.writeOrchestratorV2Marker(ctx, project, sess); due {
 		s.greetMovedOrchestrator(ctx, project, sess, empty)
 	}

@@ -183,6 +183,29 @@ func (s *Service) GreetSetUpOrchestrator(ctx context.Context, projectID domain.P
 	s.greetMovedOrchestrator(ctx, project, home, conversation.LatestSequence == 0)
 }
 
+// AskPendingFirstFocus has converted orchestrators set up while this daemon was still in V1, as another computer's may be
+// for a moment, ask their first question once it turns to V2.
+func (s *Service) AskPendingFirstFocus(ctx context.Context) {
+	lister, ok := s.store.(interface {
+		ListProjects(ctx context.Context) ([]domain.ProjectRecord, error)
+	})
+	if !ok {
+		return
+	}
+	projects, err := lister.ListProjects(ctx)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("orchestrator mode: list projects for their first question", "err", err)
+		}
+		return
+	}
+	for _, project := range projects {
+		if asksFirstFocus(project) {
+			s.GreetSetUpOrchestrator(ctx, domain.ProjectID(project.ID))
+		}
+	}
+}
+
 // greetOrchestrator sends one hidden note per start. Retries share its id,
 // while a restored conversation must not deduplicate a later start.
 func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectRecord, sess domain.Session, first bool) {
