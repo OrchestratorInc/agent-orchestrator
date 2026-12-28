@@ -325,6 +325,11 @@ describe("the plugin under Oxlint", () => {
 			["obj-unresolved-suffix-bad.tsx", 1, 'export const C = ({ cond }) => <Button className={`${cn({ "sidebar-icon-action": true, [cond]: true })}-invalid`} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
 			["cond-literal-ws-bad.tsx", 1, 'export const C = ({ name }) => <Button data-telemetry-id="sidebar.a" size={name === "a b" ? "icon-xs" : "icon-sm"} variant={name === "a  b" ? "link" : "quiet"} />;'],
 			["cond-stateful-call-bad.tsx", 1, 'export const C = ({ next }) => <Button data-telemetry-id="sidebar.a" size={next() ? "icon-xs" : "icon-sm"} variant={next() ? "link" : "quiet"} />;'],
+			["let-reassigned-bad.tsx", 1, 'export function A({ ok }) { if (ok) { let c = "sidebar-icon-action"; c = ""; return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; } return null; }'],
+			["var-reassigned-redecl-bad.tsx", 1, 'export function A() { var c = "sidebar-icon-action"; c = ""; var c; return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
+			["cond-full-and-important-ok.tsx", 0, 'export const C = ({ cond }) => <div><NavRowHighlight /><Button className={cond ? "rounded-full rounded-sm!" : "rounded-sm"} size="icon-xs" variant="quiet" /></div>;'],
+			["id-bound-cond-size-bad.tsx", 1, 'export function A({ cond }) { const size = cond ? "icon-xs" : "icon-sm"; return <Button data-telemetry-id="sidebar.a" size={size} variant="quiet" />; }'],
+			["id-bound-literal-size-bad.tsx", 1, 'export function A() { const size = "icon-xs"; return <Button data-telemetry-id="sidebar.a" size={size} variant="quiet" />; }'],
 		];
 		for (const [name, , source] of cases) writeFileSync(join(dir, name), `${source}\n`);
 		const run = spawnSync(
@@ -332,7 +337,9 @@ describe("the plugin under Oxlint", () => {
 			[join(frontend, "node_modules/oxlint/bin/oxlint"), "--format=json", ...cases.map(([name]) => name)],
 			{ cwd: dir, encoding: "utf8" },
 		);
-		const diagnostics = JSON.parse(run.stdout).diagnostics.filter((diagnostic) => diagnostic.code === "ao(require-concentric-row-action)");
+		const allDiagnostics = JSON.parse(run.stdout).diagnostics;
+		expect(allDiagnostics.filter((diagnostic) => diagnostic.code !== "ao(require-concentric-row-action)")).toEqual([]);
+		const diagnostics = allDiagnostics.filter((diagnostic) => diagnostic.code === "ao(require-concentric-row-action)");
 		const counts = new Map();
 		for (const diagnostic of diagnostics) {
 			const file = basename(diagnostic.filename);

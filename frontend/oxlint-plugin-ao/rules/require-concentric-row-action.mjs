@@ -256,6 +256,7 @@ function recordDeclarationInScope(declaration, scope, conditional = false) {
 			if (isVar && targetScope.bindings.has(name)) {
 				const prevInit = targetScope.bindings.get(name);
 				const sameStatic =
+					!targetScope.reassigned.has(name) &&
 					prevInit !== null &&
 					nextInit !== null &&
 					prevInit.type === "Literal" &&
@@ -263,13 +264,25 @@ function recordDeclarationInScope(declaration, scope, conditional = false) {
 					typeof prevInit.value === "string" &&
 					prevInit.value === nextInit.value;
 				if (!sameStatic) targetScope.bindings.set(name, null);
-			} else {
+			} else if (!targetScope.reassigned.has(name)) {
 				targetScope.bindings.set(name, nextInit);
 			}
 		} else {
 			const names = [];
 			collectPatternNames(declarator.id, names);
 			for (const name of names) targetScope.bindings.set(name, null);
+		}
+	}
+}
+
+function invalidateWrittenNames(pattern, scope) {
+	const names = [];
+	collectPatternNames(pattern, names);
+	for (const name of names) {
+		const bound = lookupBinding(scope, name);
+		if (bound.found) {
+			bound.scope.bindings.set(name, null);
+			bound.scope.reassigned.add(name);
 		}
 	}
 }
@@ -494,6 +507,12 @@ function mergeConditionalRadiusChannel(targetChannel, consequentChannel, alterna
 	}
 }
 
+function effectiveNormalChannel(branch) {
+	const imp = branch.importantRadius;
+	if (imp.kind !== "none" && !imp.condNonNested && !imp.condControl) return emptyRadiusChannel();
+	return branch.normalRadius;
+}
+
 function branchGuaranteesNestedRadius(branch) {
 	const controlIsNested = hasUnconditionalClass(branch.always, "notification-row-clear");
 	const importantOutcome = resolveChannelOutcome(branch.importantRadius, controlIsNested);
@@ -607,7 +626,11 @@ function collectClasses(node, scope, seen = new Set(), { allowObject = false, tr
 			for (const token of consequent.always) {
 				if (alternate.always.has(token)) result.always.add(token);
 			}
-			mergeConditionalRadiusChannel(result.normalRadius, consequent.normalRadius, alternate.normalRadius);
+			mergeConditionalRadiusChannel(
+				result.normalRadius,
+				effectiveNormalChannel(consequent),
+				effectiveNormalChannel(alternate),
+			);
 			mergeConditionalRadiusChannel(result.importantRadius, consequent.importantRadius, alternate.importantRadius);
 			if (
 				result.importantRadius.kind !== "nested" &&
@@ -674,7 +697,7 @@ function stableConditionKey(node) {
 	return null;
 }
 
-function collectAttrBranches(node, scope, conditions = new Map(), out = []) {
+function collectAttrBranches(node, scope, conditions = new Map(), out = [], seen = new Set()) {
 	if (!node) {
 		out.push({ value: null, conditions });
 		return out;
@@ -685,7 +708,21 @@ function collectAttrBranches(node, scope, conditions = new Map(), out = []) {
 		return out;
 	}
 	if (node.type === "JSXExpressionContainer") {
-		return collectAttrBranches(node.expression, scope, conditions, out);
+		return collectAttrBranches(node.expression, scope, conditions, out, seen);
+	}
+	if (node.type === "Identifier") {
+		const bound = lookupBinding(scope, node.name);
+		if (bound.found && bound.init) {
+			const key = `${bound.scope.id}:${node.name}`;
+			if (!seen.has(key)) {
+				seen.add(key);
+				collectAttrBranches(bound.init, bound.scope, conditions, out, seen);
+				seen.delete(key);
+				return out;
+			}
+		}
+		out.push({ value: null, conditions });
+		return out;
 	}
 	if (node.type === "ConditionalExpression") {
 		const key = stableConditionKey(node.test);
@@ -695,8 +732,8 @@ function collectAttrBranches(node, scope, conditions = new Map(), out = []) {
 			trueConds.set(key, true);
 			falseConds.set(key, false);
 		}
-		collectAttrBranches(node.consequent, scope, trueConds, out);
-		collectAttrBranches(node.alternate, scope, falseConds, out);
+		collectAttrBranches(node.consequent, scope, trueConds, out, seen);
+		collectAttrBranches(node.alternate, scope, falseConds, out, seen);
 		return out;
 	}
 	out.push({ value: null, conditions });
@@ -773,7 +810,7 @@ export default {
 			conditionalDepthStack[conditionalDepthStack.length - 1] -= 1;
 		};
 		const pushScope = (isVarScope = false) => {
-			currentScope = { id: nextScopeId++, bindings: new Map(), parent: currentScope, isVarScope };
+			currentScope = { id: nextScopeId++, bindings: new Map(), reassigned: new Set(), parent: currentScope, isVarScope };
 			return currentScope;
 		};
 		const popScope = () => {
@@ -869,6 +906,12 @@ export default {
 			"SwitchStatement:exit"() {
 				popScope();
 				exitConditional();
+			},
+			AssignmentExpression(node) {
+				invalidateWrittenNames(node.left, currentScope);
+			},
+			UpdateExpression(node) {
+				invalidateWrittenNames(node.argument, currentScope);
 			},
 			JSXElement(node) {
 				const opening = node.openingElement;
