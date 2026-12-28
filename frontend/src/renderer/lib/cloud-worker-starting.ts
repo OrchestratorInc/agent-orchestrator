@@ -42,6 +42,10 @@ function startingAnswer(error: unknown): StartingAnswer | undefined {
 	return undefined;
 }
 
+export function isCloudWorkerTimeout(error: unknown): boolean {
+	return startingAnswer(error) === "timeout";
+}
+
 /** Whether an answer can mean the worker is still starting (see startingAnswer). */
 export function isCloudWorkerStarting(error: unknown): error is CloudCpError {
 	return startingAnswer(error) !== undefined;
@@ -141,9 +145,32 @@ export function noteCloudWorkerStarting(orgId: string, sessionId: string, error?
 	return waits;
 }
 
+const treeRetries = new Set<{ key: string; resume: () => void }>();
+
+export function waitForCloudTreeRetry(orgId: string, sessionId: string, signal: AbortSignal, delay: number): Promise<void> {
+	signal.throwIfAborted();
+	return new Promise((resolve) => {
+		const retry = { key: keyOf(orgId, sessionId), resume };
+		const timer = setTimeout(resume, delay);
+		function resume() {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", resume);
+			treeRetries.delete(retry);
+			resolve();
+		}
+		treeRetries.add(retry);
+		signal.addEventListener("abort", resume, { once: true });
+	});
+}
+
+function resumeTreeRetries(key: string) {
+	for (const retry of treeRetries) if (retry.key === key) retry.resume();
+}
+
 /** The session's worker answered (or its workspace reported ready): its reads go ahead. */
 export function noteCloudWorkerAnswered(orgId: string, sessionId: string): void {
 	const key = keyOf(orgId, sessionId);
+	resumeTreeRetries(key);
 	const entry = entries.get(key);
 	if (!entry) return;
 	if (entry.timer) clearTimeout(entry.timer);
@@ -278,6 +305,7 @@ export function recordCloudWorkspaceStartupEvent(orgId: string, sessionId: strin
 		return;
 	}
 	invalidateWorkerReads(key);
+	resumeTreeRetries(key);
 	// A connect starts a new worker's backoff, without stretching one already running.
 	if (cloudWorkerStartingWait(orgId, sessionId)) return;
 	setEntry(key, { attempts: 0, timeouts: 0 }, FIRST_WAIT_MS, now);
@@ -293,6 +321,7 @@ export function forgetCloudWorkerStarting(orgId: string, sessionId: string): voi
 export function resetCloudWorkerStartingForTests(): void {
 	for (const entry of entries.values()) if (entry.timer) clearTimeout(entry.timer);
 	entries.clear();
+	for (const retry of treeRetries) retry.resume();
 	pendingReads.clear();
 	recentStartup.clear();
 	notify();

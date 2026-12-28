@@ -438,6 +438,7 @@ function WorkspaceFileTree({
 					expandAll={normalizedFilter.length > 0}
 					flushTop={flushTop}
 					id={`workspace-files-${sessionId}`}
+					onBrowseDirectory={onBrowseDirectory}
 					onDirectoryExpanded={normalizedFilter ? undefined : loadChildren}
 					onPrefetchPath={onPrefetchPath}
 					onSelectPath={onSelectPath}
@@ -511,6 +512,7 @@ function PierreTreeSurface({
 	expandAll,
 	flushTop,
 	id,
+	onBrowseDirectory,
 	onDirectoryExpanded,
 	onPrefetchPath,
 	onSelectPath,
@@ -520,6 +522,7 @@ function PierreTreeSurface({
 	expandAll: boolean;
 	flushTop: boolean;
 	id: string;
+	onBrowseDirectory?: () => void;
 	onDirectoryExpanded?: (path: string, open: boolean) => void;
 	onPrefetchPath?: (node: TreeNode) => void;
 	onSelectPath: (node: TreeNode) => void;
@@ -582,7 +585,14 @@ function PierreTreeSurface({
 				.map((row) => row.path);
 		model.resetPaths({ preparedInput, initialExpandedPaths: expandedPaths });
 		model.setGitStatus(gitStatus);
-	}, [entries, expandAll, gitStatus, model, preparedInput]);
+		if (!expandAll || !onBrowseDirectory) return;
+		let visible = model.getVisibleCount();
+		return model.subscribe(() => {
+			const previous = visible;
+			visible = model.getVisibleCount();
+			if (visible > previous) onBrowseDirectory();
+		});
+	}, [entries, expandAll, gitStatus, model, onBrowseDirectory, preparedInput]);
 
 	useEffect(() => {
 		const loadExpandedDirectories = () => {

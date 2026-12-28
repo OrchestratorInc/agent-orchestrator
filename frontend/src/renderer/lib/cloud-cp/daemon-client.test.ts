@@ -172,7 +172,7 @@ describe("a Cloud organization as a session host", () => {
 		expect(useUiStore.getState().globalToasts).toHaveLength(0);
 	});
 
-	it("keeps a successful manifest when the same worker's parallel tree timed out", async () => {
+	it("retries a timed-out Files tree without extending the connect wait or blocking the manifest", async () => {
 		vi.useFakeTimers();
 		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
 		const manifest = Promise.withResolvers<ReturnType<typeof answer>>();
@@ -184,6 +184,9 @@ describe("a Cloud organization as a session host", () => {
 		const files = tree("files");
 		await vi.advanceTimersByTimeAsync(1);
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(true);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+		expect(request).toHaveBeenCalledTimes(2);
 		manifest.resolve(answer(200, { sessionId: "ses_1", files: [] }));
 		await vi.advanceTimersByTimeAsync(1);
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
@@ -209,10 +212,10 @@ describe("a Cloud organization as a session host", () => {
 		expect(request).toHaveBeenCalledTimes(1);
 	});
 
-	it("reports a worker that keeps timing out", async () => {
+	it.each([undefined, "files"] as const)("reports a worker that keeps timing out for reader %s", async (reader) => {
 		vi.useFakeTimers();
 		request.mockResolvedValue(answer(504, { error: "timeout", code: "WORKER_TIMEOUT", message: "Timed out." }));
-		const read = tree();
+		const read = tree(reader);
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect((await read).error).toMatchObject({ code: "WORKER_TIMEOUT" });
 		expect(request).toHaveBeenCalledTimes(4);

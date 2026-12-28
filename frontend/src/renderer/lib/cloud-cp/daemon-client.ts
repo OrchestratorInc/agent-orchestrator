@@ -2,7 +2,10 @@ import createClient from "openapi-fetch";
 import type { paths } from "../../../api/schema";
 import { settingsQueryKey, type Settings } from "../../hooks/useSettings";
 import { appI18n } from "../../i18n";
-import { cloudWorkerStartingEnd, isCloudWorkerStarting, noteCloudWorkerAnswered, noteCloudWorkerStarting } from "../cloud-worker-starting";
+import {
+	cloudWorkerStartingDelay, cloudWorkerStartingEnd, isCloudWorkerStarting, isCloudWorkerTimeout,
+	MAX_STARTING_TIMEOUTS, noteCloudWorkerAnswered, noteCloudWorkerStarting, waitForCloudTreeRetry,
+} from "../cloud-worker-starting";
 import { queryClient } from "../query-client";
 import { withApiErrorOwnership } from "../reported-errors";
 import { errorFromResponse, PLAN_REFUSAL_CODES, VIEW_PREPARING_CODE, VIEW_PREPARING_RETRIES, waitForPreparingView } from "./client";
@@ -32,10 +35,12 @@ export function cloudDaemonClient(orgId: string, reader?: "files"): DaemonClient
 
 async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files"): Promise<Response> {
 	const { method, signal } = request;
-	const [, session, area] = /\/sessions\/([^/]+)\/([^/?]+)/.exec(new URL(request.url).pathname) ?? [];
+	const { pathname } = new URL(request.url);
+	const [, session, area] = /\/sessions\/([^/]+)\/([^/?]+)/.exec(pathname) ?? [];
 	const sessionId = session && area === "workspace" ? decodeURIComponent(session) : undefined;
 	const waits = sessionId !== undefined && method !== "PUT";
-	for (let preparing = 0, replacements = 0; ; ) {
+	const filesTree = reader === "files" && method === "GET" && pathname.endsWith("/workspace/tree");
+	for (let preparing = 0, replacements = 0, treeTimeouts = 0; ; ) {
 		const finishRead = waits ? await cloudWorkerStartingEnd(orgId, sessionId, signal, reader) : undefined;
 		let response: Response;
 		let error: CloudCpError | undefined;
@@ -54,6 +59,11 @@ async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files
 		if (!error) {
 			if (sessionId) noteCloudWorkerAnswered(orgId, sessionId);
 			return response;
+		}
+		if (filesTree && sessionId && isCloudWorkerTimeout(error)) {
+			if (++treeTimeouts > MAX_STARTING_TIMEOUTS) return response;
+			await waitForCloudTreeRetry(orgId, sessionId, signal, cloudWorkerStartingDelay(treeTimeouts, error));
+			continue;
 		}
 		if (sessionId && isCloudWorkerStarting(error) && noteCloudWorkerStarting(orgId, sessionId, error) && waits) continue;
 		if (error.code === VIEW_PREPARING_CODE && preparing++ < VIEW_PREPARING_RETRIES) {
