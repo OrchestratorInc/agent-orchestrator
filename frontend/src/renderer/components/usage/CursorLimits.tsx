@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
 import { agentLabel } from "../../lib/agent-options";
@@ -21,36 +20,33 @@ export function CursorLimitsNote({ className }: { className?: string }) {
 	);
 }
 
-function CursorLimitsSection({ children }: { children?: ReactNode }) {
+function CursorLimitsSection({ id, heading: Heading, meta }: { id: string; heading: "h2" | "h3"; meta?: string }) {
 	return (
-		<section aria-labelledby="usage-limits-cursor" className="mt-10 flex flex-col gap-4 first:mt-0">
+		<section aria-labelledby={id} className="flex flex-col gap-4">
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-				<h2 id="usage-limits-cursor" className="inline-flex items-center gap-2 text-control font-medium text-foreground">
+				<Heading id={id} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
 					<AgentAvatar provider="cursor" decorative className="size-4" />
 					{agentLabel("cursor")}
-				</h2>
-				{children}
+				</Heading>
+				{meta ? <span className="text-xs text-muted-foreground">{meta}</span> : null}
 			</div>
 			<CursorLimitsNote />
 		</section>
 	);
 }
 
+export function useCursorSignedIn(enabled: boolean): boolean {
+	const cursor = useAgentReadinessQuery(enabled, undefined, { followFirstChecks: true }).data?.agents.find((agent) => agent.id === "cursor");
+	return cursor?.installation.state === "installed" && (cursor.authentication.state === "authorized" || cursor.authentication.state === "configured");
+}
+
 export function LocalCursorLimits() {
-	const cursor = useAgentReadinessQuery(true, undefined, { followFirstChecks: true }).data?.agents.find((agent) => agent.id === "cursor");
-	const signedIn = cursor?.installation.state === "installed" && (cursor.authentication.state === "authorized" || cursor.authentication.state === "configured");
-	return signedIn ? <CursorLimitsSection /> : null;
+	return <CursorLimitsSection id="usage-limits-cursor" heading="h2" />;
 }
 
 export function CloudCursorLimits({ accounts }: { accounts: readonly CloudCpAgentAccount[] }) {
 	const { t } = useTranslation();
-	const cursorAccounts = accounts.filter((account) => account.agent === "cursor");
-	if (cursorAccounts.length === 0) return null;
-	const signedOut = cursorAccounts.every((account) => account.validationState === "invalid");
-	const meta = [t("usage.limits.accounts", { count: cursorAccounts.length }), signedOut ? t("usage.limits.signedOut") : null].filter(Boolean).join(" · ");
-	return (
-		<CursorLimitsSection>
-			<span className="text-xs text-muted-foreground">{meta}</span>
-		</CursorLimitsSection>
-	);
+	const signedOut = accounts.every((account) => account.validationState === "invalid");
+	const meta = [t("usage.limits.accounts", { count: accounts.length }), signedOut ? t("usage.limits.signedOut") : null].filter(Boolean).join(" · ");
+	return <CursorLimitsSection id="usage-cloud-limits-cursor" heading="h3" meta={meta} />;
 }
