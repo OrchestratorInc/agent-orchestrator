@@ -263,7 +263,7 @@ describe("WorkerListRow", () => {
 			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
 		};
 		act(() => {
-			renderer = create(<WorkerListRow session={session} projectName="Agent Orchestrator" unreachable isRenaming={false} nowBucket={1} {...handlers} />);
+			renderer = create(<WorkerListRow session={session} projectName="Agent Orchestrator" issue={{ kind: "unreachable", machine: "Mac" }} isRenaming={false} nowBucket={1} {...handlers} />);
 		});
 		const dimmed = renderer.root.findAll((node) => Array.isArray(node.props.style) && node.props.style.some((value: { opacity?: number } | false) => value && value.opacity === 0.5));
 		// The whole row dims as one, lead and lines together.
@@ -347,6 +347,20 @@ describe("worker board haptics", () => {
 		expect(Alert.alert).toHaveBeenCalledTimes(1);
 		expect(fired()).toEqual([haptics.warning]);
 		expect(vi.mocked(haptics.warning)).toHaveBeenCalledTimes(1);
+		act(() => renderer.unmount());
+	});
+
+	// It used to end in an unhandled rejection: the row stayed and nothing said why.
+	it("says why an archive failed", async () => {
+		const { Alert } = await import("react-native");
+		vi.mocked(Alert.alert).mockClear();
+		boardStore.kill.mockReset().mockRejectedValueOnce(new Error("Studio didn't answer"));
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(<WorkerBoardList sessions={[session]} contentBottomInset={0} refreshing={false} onRefresh={vi.fn()} />); });
+		act(() => renderer.root.findByType("RowInteraction" as never).props.onAction("delete"));
+		const buttons = vi.mocked(Alert.alert).mock.calls[0][2]!;
+		await act(async () => { buttons.find((button) => button.style === "destructive")!.onPress!(); });
+		expect(vi.mocked(Alert.alert).mock.calls[1]).toEqual(["Couldn't archive this session", "Studio didn't answer"]);
 		act(() => renderer.unmount());
 	});
 });
@@ -533,14 +547,15 @@ describe("archived workers", () => {
 
 	// Desktop disables Restore while the machine is disconnected: the request
 	// could not reach it, and the failure would only say so after a timeout.
-	it("disables Restore while the session's machine is offline", () => {
+	it("disables Restore while the session's machine can't be reached", () => {
 		boardStore.restore.mockReset();
+		const answering = (hostId: string) => ({ hostId, name: hostId, connection: "open", loading: false, error: null, errorStatus: null, lastSyncAt: 0 });
 		const other = { ...archivedB, hostId: "dev", hostName: "Dev" };
 		let renderer!: ReactTestRenderer;
-		const scoped = (hostStates: { hostId: string; connection: string }[]) => (
+		const scoped = (hostStates: object[]) => (
 			<appContext.Provider value={{ currentHostId: "host-1", notificationsUnread: 0, hostStates } as never}>{board([archivedA, other])}</appContext.Provider>
 		);
-		act(() => { renderer = create(scoped([{ hostId: "mac", connection: "closed" }, { hostId: "dev", connection: "open" }])); });
+		act(() => { renderer = create(scoped([{ ...answering("mac"), connection: "closed", error: "rejected the password", errorStatus: 401 }, answering("dev")])); });
 		const [offline, online] = restoreButtons(renderer);
 		expect(offline.props.disabled).toBe(true);
 		expect(offline.props.accessibilityHint).toBe("Unavailable while this machine is offline.");
@@ -548,20 +563,8 @@ describe("archived workers", () => {
 		act(() => { offline.props.onPress(); });
 		expect(boardStore.restore).not.toHaveBeenCalled();
 		// Reconnecting brings it back.
-		act(() => { renderer.update(scoped([{ hostId: "mac", connection: "open" }, { hostId: "dev", connection: "open" }])); });
+		act(() => { renderer.update(scoped([answering("mac"), answering("dev")])); });
 		expect(restoreButtons(renderer).map((button) => button.props.disabled)).toEqual([false, false]);
-		act(() => renderer.unmount());
-	});
-
-	it("uses the board's own connection for a row without a host id", () => {
-		const scopedSession = { ...session, id: "scoped", isTerminated: true, status: "terminated" };
-		let renderer!: ReactTestRenderer;
-		act(() => {
-			renderer = create(
-				<appContext.Provider value={{ currentHostId: "host-1", notificationsUnread: 0, connection: "connecting" } as never}>{board([scopedSession])}</appContext.Provider>,
-			);
-		});
-		expect(restoreButtons(renderer)[0].props.disabled).toBe(true);
 		act(() => renderer.unmount());
 	});
 

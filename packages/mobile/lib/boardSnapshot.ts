@@ -6,7 +6,7 @@ import type { ArchiveSummary, DashboardSession, DashboardStats, OrchestratorLink
 // the app in the background (cheaper ones often do) used to bring it back to
 // an empty board and a loader until it had reconnected and fetched the list
 // again, which on a slow network takes a while. Now the last board shows at
-// once, under the freshness line's "updated … ago", and the first poll
+// once, under its heading's "As of … ago", and the first poll
 // replaces it. Every other paired machine's is kept too (see otherHosts): one
 // that is off at launch still shows its last rows, under its dot.
 

@@ -836,7 +836,6 @@ describe("Chat whose machine is down", () => {
 			await mount();
 			expect(machineState.hostIds.at(-1)).toBe("host-1");
 			expect(composer().props.machineState).toEqual({ kind: "unreachable", text: "Can't reach machine-1" });
-			expect(find("FreshnessLine")).toHaveLength(0);
 			fixtures.conversation.refresh.mockClear();
 			await act(async () => { (composer().props.onRetryMachine as () => void)(); });
 			expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");

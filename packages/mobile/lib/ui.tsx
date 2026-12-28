@@ -193,6 +193,7 @@ export function ListSectionHeader({
 	onToggle,
 	icon,
 	bare = false,
+	trailing,
 }: {
 	label: string;
 	count?: number;
@@ -202,6 +203,8 @@ export function ListSectionHeader({
 	icon?: AppSymbolProps["name"];
 	/** Quiet: no rule after the label, and its glyph a step fainter (the board's). The label keeps its contrast. */
 	bare?: boolean;
+	/** What sits at a bare heading's far end, outside its press: the list's age. */
+	trailing?: ReactNode;
 }) {
 	const t = useTheme();
 	const s = useThemedStyles(makeStyles);
@@ -224,14 +227,7 @@ export function ListSectionHeader({
 		</>
 	);
 
-	if (!onToggle) {
-		return (
-			<View accessible accessibilityRole="header" accessibilityLabel={count === undefined ? label : `${label}, ${count}`} style={[s.listSectionHeader, bare && s.listSectionBare]}>
-				{body}
-			</View>
-		);
-	}
-	return (
+	const header = onToggle ? (
 		<Pressable
 			accessibilityRole="button"
 			accessibilityState={{ expanded: open }}
@@ -242,6 +238,17 @@ export function ListSectionHeader({
 		>
 			{body}
 		</Pressable>
+	) : (
+		<View accessible accessibilityRole="header" accessibilityLabel={count === undefined ? label : `${label}, ${count}`} style={[s.listSectionHeader, bare && s.listSectionBare]}>
+			{body}
+		</View>
+	);
+	if (!trailing) return header;
+	return (
+		<View>
+			{header}
+			<View pointerEvents="box-none" style={s.listSectionTrailing}>{trailing}</View>
+		</View>
 	);
 }
 
@@ -569,6 +576,8 @@ const makeStyles = (t: Theme) =>
 		// No opacity on the whole header: at 60% the small label fell to about
 		// 2.5:1 on the light background. The glyph and count carry the quiet.
 		listSectionBare: { gap: space.xs },
+		// Laid over the heading's end, level with its label, so it never changes the heading's height.
+		listSectionTrailing: { position: "absolute", top: 0, right: 0, bottom: 0, maxWidth: "70%", justifyContent: "flex-end", paddingRight: space.lg, paddingBottom: space.hair },
 		// A header that folds its section is a button: the whole row, at least the
 		// platform's touch target tall (the plain header is 43). The extra goes
 		// above the label, so the label keeps its gap to the rows it heads.

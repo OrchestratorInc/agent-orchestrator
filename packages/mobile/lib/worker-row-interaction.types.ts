@@ -26,6 +26,8 @@ export type WorkerRowInteractionProps = {
 	 * live in one tested place rather than in three platform components.
 	 */
 	actions: WorkerAction[];
+	/** What the actions that need the session's machine wait for, over them in the menu. */
+	menuNote?: string;
 	onAction(id: WorkerActionId): void;
 	onSwipeOpen(id: string, close: () => void): void;
 	onSwipeClose(id: string): void;
@@ -35,5 +37,5 @@ export type WorkerRowInteractionProps = {
 /** The pressable row inside the swipe container, with each platform's own long-press menu. */
 export type WorkerRowContextMenuProps = Pick<
 	WorkerRowInteractionProps,
-	"children" | "onPress" | "actions" | "onAction" | "accessibilityLabel" | "accessibilityHint"
+	"children" | "onPress" | "actions" | "menuNote" | "onAction" | "accessibilityLabel" | "accessibilityHint"
 > & { style: StyleProp<ViewStyle> };

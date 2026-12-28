@@ -19,8 +19,7 @@ import type { OrchestratorProjectRow } from "../../../lib/orchestratorView";
 import { ProjectCard } from "../../../lib/project-card";
 import { refreshControlColors } from "../../../lib/refreshControlColors";
 import { Spinner } from "../../../lib/Spinner";
-import { FreshnessLine } from "../../../lib/FreshnessLine";
-import { useMachineFreshness } from "../../../lib/useMachineFreshness";
+import { useMachineFreshness, useMachineIssues } from "../../../lib/useMachineFreshness";
 import { useApp } from "../../../lib/store";
 import { UnpairedState } from "../../../lib/UnpairedState";
 import type { Theme } from "../../../lib/theme";
@@ -65,9 +64,11 @@ export default function ProjectsScreen() {
 		cloud,
 		notificationsUnread,
 		refreshAll,
+		refreshHost,
 	} = useApp();
 	// Each card's machine dot. Changes only when some machine's state does.
 	const freshness = useMachineFreshness();
+	const issues = useMachineIssues();
 	const { status: cloudStatus, notificationsUnread: cloudUnread, watch: watchCloud, projectsLoaded: cloudProjectsLoaded, projectsError: cloudProjectsError, refreshProjects: refreshCloudProjects, client: cloudClient, org: cloudOrg } = useCloud();
 	// A Free organization runs no cloud agents, so a new cloud project could never run anything.
 	const cloudPlan = useCloudPlan(cloudClient, cloud ? cloudOrg?.id : undefined);
@@ -101,17 +102,11 @@ export default function ProjectsScreen() {
 	// Retry never drives the pull spinner: see useRefreshActions.
 	const { refreshing, onRefresh, retrying, retry } = useRefreshActions(refreshAll);
 	const unpaired = !configured && hostStates.length === 0 && !cloud && !cloudPending;
-	// The title's accessory: under the large title on iOS, pinned under the bar
-	// on Android, where the bar's frost washed out a line placed in the page.
-	// It speaks for the one machine when every project is on it; with several
-	// machines, each card's machine wears its own dot.
-	const freshnessLine = unpaired ? null : <FreshnessLine hostId={!cloud && hostStates.length === 1 ? hostStates[0].hostId : undefined} onRetry={retry} />;
 	// On iOS, New project sits at the end of the page's own title line, so
 	// the bar keeps the board's items as they are. Android's large title is the
 	// bar's own, on the row its actions sit on, so there it is the bar's "+".
 	const largeTitle = useInlineLargeTitle(boardTitle("(projects)"), {
 		action: canCreateCloudProject || canCreateLocalProject ? <TitleActionButton icon="add" accessibilityLabel={newProjectLabel} onPress={newProject} testID="new-project-title" /> : undefined,
-		accessory: freshnessLine,
 	});
 	const tabBar = useTabBarFrost();
 	const listRef = useRef<FlatList<ListItem>>(null);
@@ -190,24 +185,30 @@ export default function ProjectsScreen() {
 		if (!hostId) return;
 		router.push({ pathname: "/project/[id]", params: { id: row.project.id, hostId } });
 	}, [router]);
+	const retryMachine = useCallback(
+		async (row: OrchestratorProjectRow) => { if ("hostId" in row.project && typeof row.project.hostId === "string") await refreshHost(row.project.hostId); },
+		[refreshHost],
+	);
 	const openEntry = useCallback((entry: OrchestratorEntry) => openOrchestrator(entry.row), [openOrchestrator]);
 	const openDetails = useCallback((entry: OrchestratorEntry) => {
 		router.push({ pathname: "/orchestrator/[projectId]", params: { projectId: entry.row.project.id, hostId: entry.row.project.hostId } });
 	}, [router]);
 	const renderItem = useCallback(({ item }: { item: ListItem }) => {
 		if (item.kind === "header") return <ListSectionHeader label={item.label} count={item.count} />;
-		if (item.kind === "orchestrator") return <OrchestratorListRow entry={item.entry} showMachine={showMachine} busy={busyProjects.has(hostedProjectKey(item.entry.row.project))} freshness={showMachine ? freshness.get(item.entry.row.project.hostId) : undefined} onOpen={openEntry} onLongPress={openDetails} />;
+		if (item.kind === "orchestrator") return <OrchestratorListRow entry={item.entry} showMachine={showMachine} busy={busyProjects.has(hostedProjectKey(item.entry.row.project))} freshness={showMachine ? freshness.get(item.entry.row.project.hostId) : undefined} issue={issues.get(item.entry.row.project.hostId)} onOpen={openEntry} onLongPress={openDetails} />;
 		return (
 			<ProjectCard
 				row={item.row}
 				busy={busyProjects.has(hostedProjectKey(item.row.project))}
 				showMachine={showMachine}
 				freshness={showMachine ? freshness.get(item.row.project.hostId) : undefined}
+				issue={issues.get(item.row.project.hostId)}
 				onOpenProject={openProject}
 				onOrchestrator={openOrchestrator}
+				onRetry={retryMachine}
 			/>
 		);
-	}, [busyProjects, freshness, openDetails, openEntry, openOrchestrator, openProject, showMachine]);
+	}, [busyProjects, freshness, issues, openDetails, openEntry, openOrchestrator, openProject, retryMachine, showMachine]);
 
 	if (unpaired) {
 		return (
@@ -228,7 +229,6 @@ export default function ProjectsScreen() {
 			{(fleetLoading || cloudPending || cloudLoading) && allProjects.length === 0 && !cloudReady ? (
 				<TabPageScroll>
 					{largeTitle.header}
-					{largeTitle.accessory}
 					<View style={styles.center}>
 						<Spinner color={t.accent} accessibilityLabel="Loading projects" />
 					</View>
@@ -245,7 +245,7 @@ export default function ProjectsScreen() {
 					// Android's tab bar is clear and the list runs on under it.
 					contentContainerStyle={{ flexGrow: 1, paddingBottom: space.xxl + tabBar.inset }}
 					refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={largeTitle.topInset} {...refreshControlColors(t)} />}
-					ListHeaderComponent={<>{largeTitle.header}{largeTitle.accessory}</>}
+					ListHeaderComponent={largeTitle.header ?? undefined}
 					ListFooterComponent={sharedSection}
 					onScroll={largeTitle.onScroll}
 					scrollEventThrottle={largeTitle.onScroll ? 16 : undefined}

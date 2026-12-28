@@ -89,7 +89,7 @@ describe("useLargeTitle", () => {
 		fixtures.platform = "ios";
 		const onScroll = vi.fn();
 		const result = renderHook(onScroll);
-		expect(result.current).toEqual({ header: null, edge: null, onScroll, topInset: 0, accessory: null });
+		expect(result.current).toEqual({ header: null, edge: null, onScroll, topInset: 0 });
 		expect(fixtures.setOptions).not.toHaveBeenCalled();
 	});
 
@@ -128,86 +128,6 @@ describe("useLargeTitle", () => {
 	});
 });
 
-describe("the title's accessory", () => {
-	function renderWith(accessory: React.ReactNode): { current: Result } {
-		const ref = { current: undefined as unknown as Result };
-		function Probe() {
-			ref.current = useLargeTitle("Workers", undefined, { accessory, backdrop: "frost" });
-			return null;
-		}
-		act(() => { renderer = create(<Probe />); });
-		return ref;
-	}
-	// The edge draws the frost and the pinned box side by side, so it is mounted under one host.
-	const mountEdge = (edge: React.ReactElement) => mount(createElement("Edge", null, edge));
-	const pinnedBox = (edge: React.ReactElement) => mountEdge(edge).root.find((node) => (node.type as unknown) === "View" && node.props.pointerEvents === "box-none");
-
-	// In the page it sat in the frost's fade and read washed out; pinned under
-	// the bar it draws over the frost. The frost keeps to the bar: grown to back
-	// the line, its fade moved down onto the page's first row.
-	it("pins it under the Android bar, over the frost, and grows the inset by its height", () => {
-		const hook = renderWith("Can't reach Lab");
-		const pinned = pinnedBox(hook.current.edge!);
-		expect(pinned.props.style).toContainEqual({ top: 80 });
-		expect(pinned.props.pointerEvents).toBe("box-none");
-		expect([pinned.props.children].flat()).toContain("Can't reach Lab");
-		expect(hook.current.accessory).toBeNull();
-		expect(hook.current.topInset).toBe(80);
-
-		// Its twin in the header makes room for it in the same layout pass.
-		const header = mount(hook.current.header!);
-		const twin = header.root.find((node) => (node.type as unknown) === "View" && typeof node.props.onLayout === "function");
-		act(() => twin.props.onLayout({ nativeEvent: { layout: { height: 24.4 } } }));
-		expect(hook.current.topInset).toBe(104);
-
-		const edge = mountEdge(hook.current.edge!);
-		const frosts = edge.root.findAllByType("Frost" as never);
-		const bar = frosts.find((frost) => JSON.stringify(frost.props.stops) === JSON.stringify([[0, 80]]))!;
-		expect(bar.props.style).toContainEqual({ height: 80 + 32 });
-		// The line's own backing: its height plus a short seam, so rows scrolling
-		// under it don't show through its text.
-		const backing = frosts.find((frost) => frost !== bar)!;
-		expect(backing.props.stops).toEqual([[0, 24], [1, 16]]);
-		expect(backing.props.style).toContainEqual({ height: 24 + 16 });
-
-		// Drawing nothing (a live machine) measures 0, and the page closes up.
-		const remeasured = mount(hook.current.header!).root.find((node) => (node.type as unknown) === "View" && typeof node.props.onLayout === "function");
-		act(() => remeasured.props.onLayout({ nativeEvent: { layout: { height: 0 } } }));
-		expect(hook.current.topInset).toBe(80);
-	});
-
-	// TalkBack reads overlays after a full-screen list, so the pinned line is a
-	// picture; its invisible twin, first in the list's header right under the
-	// bar, is what TalkBack reaches, before the rows.
-	it("leaves TalkBack to the line's invisible twin in the header", () => {
-		const hook = renderWith("Can't reach Lab");
-		const pinned = pinnedBox(hook.current.edge!);
-		expect(pinned.props).toMatchObject({ collapsable: false, accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" });
-		const header = mount(hook.current.header!);
-		const [spacer, twin] = header.root.findByType("View" as never).children as ReturnType<typeof header.root.findByType>[];
-		expect(spacer.props.style).toEqual({ height: 80 });
-		expect(twin.props.style).toEqual({ opacity: 0.01 });
-		expect(twin.props.collapsable).toBe(false);
-		expect(twin.props.importantForAccessibility).toBeUndefined();
-		expect([twin.props.children].flat()).toContain("Can't reach Lab");
-	});
-
-	it("leaves the inset alone with no accessory", () => {
-		const hook = renderWith(null);
-		expect(hook.current.topInset).toBe(80);
-		expect(mountEdge(hook.current.edge!).root.findAll((node) => node.props.pointerEvents === "box-none")).toHaveLength(0);
-		expect(mount(hook.current.header!).root.findAll((node) => typeof node.props.onLayout === "function")).toHaveLength(0);
-	});
-
-	it("hands it back to the page on iOS, where it goes under the large title", () => {
-		fixtures.platform = "ios";
-		const hook = renderWith("Can't reach Lab");
-		expect(hook.current.accessory).toBe("Can't reach Lab");
-		expect(hook.current.edge).toBeNull();
-		expect(hook.current.topInset).toBe(0);
-	});
-});
-
 describe("a solid bar", () => {
 	const flat = (style: unknown) => Object.assign({}, ...[style].flat(Infinity as 1));
 	const mountEdge = (edge: React.ReactElement) => mount(createElement("Edge", null, edge));
@@ -242,24 +162,6 @@ describe("a solid bar", () => {
 		for (const y of [-40, 0, 4, 10, 40, 10, 0]) result.current.onScroll!(scrollTo(y));
 		expect(fixtures.writes).toEqual(["seam:1", "title:1", "title:0", "seam:0"]);
 		expect(onScroll).toHaveBeenCalledTimes(7);
-	});
-
-	it("backs the pinned line with the page's colour and puts the seam under it", () => {
-		const ref = { current: undefined as unknown as Result };
-		function Probe() {
-			ref.current = useLargeTitle("Workers", undefined, { accessory: "Can't reach Lab", backdrop: "solid" });
-			return null;
-		}
-		act(() => { renderer = create(<Probe />); });
-		const twin = mount(ref.current.header!).root.find((node) => (node.type as unknown) === "View" && typeof node.props.onLayout === "function");
-		act(() => twin.props.onLayout({ nativeEvent: { layout: { height: 24 } } }));
-		expect(ref.current.topInset).toBe(104);
-		const edge = mountEdge(ref.current.edge!);
-		const pinned = edge.root.find((node) => (node.type as unknown) === "View" && node.props.pointerEvents === "box-none");
-		const backing = pinned.find((node) => (node.type as unknown) === "View" && flat(node.props.style).backgroundColor === "#bgBase");
-		expect(flat(backing.props.style)).toMatchObject({ height: 24 });
-		expect(flat(edge.root.findByType("AnimatedView" as never).props.style)).toMatchObject({ top: 104, height: 16 });
-		expect(edge.root.findAllByType("Frost" as never)).toHaveLength(1);
 	});
 
 	it("draws nothing on iOS", () => {

@@ -7,6 +7,7 @@ import {
 	workerAccessibilityActions,
 	workerActionNamed,
 	workerActionSymbols,
+	workerActionsDuring,
 	workerContextActions,
 	type WorkerActionId,
 	type WorkerActionState,
@@ -145,5 +146,24 @@ describe("workerActionSymbols", () => {
 	// checks its files).
 	it.each(ALL_ACTIONS)("draws %s's Material Symbol from the shared drawable registry", (id) => {
 		expect(materialDrawableNames).toContain(workerActionSymbols[id].android);
+	});
+});
+
+describe("workerActionsDuring", () => {
+	const actions = workerContextActions(state({ hasPr: true }));
+	const available = (kind: "reconnecting" | "unreachable" | "offline") => workerActionsDuring(actions, { kind, machine: "Studio" }).filter((action) => !action.disabled).map((action) => action.id);
+
+	it("keeps only what this phone can do alone while the machine is down", () => {
+		expect(available("unreachable")).toEqual(["open", "openPr"]);
+		expect(available("offline")).toEqual(["open", "openPr"]);
+	});
+
+	// These wait for the machine and then run (see the store's actionConfig).
+	it("blocks nothing while the machine reconnects", () => {
+		expect(available("reconnecting")).toEqual(actions.map((action) => action.id));
+	});
+
+	it("leaves disabled actions out of the screen reader's list", () => {
+		expect(workerAccessibilityActions(workerActionsDuring(actions, { kind: "unreachable", machine: "Studio" })).map((action) => action.name)).toEqual(["openPr"]);
 	});
 });

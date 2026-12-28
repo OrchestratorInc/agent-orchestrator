@@ -5,9 +5,9 @@ import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type
 import { useLargeTitle } from "../../../lib/largeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
-import { FreshnessLine } from "../../../lib/FreshnessLine";
+import { ListAge } from "../../../lib/ListAge";
 import { useMachineOrder } from "../../../lib/machineOrder";
-import { useMachineFreshness } from "../../../lib/useMachineFreshness";
+import { useMachineFreshness, useMachineIssues } from "../../../lib/useMachineFreshness";
 import { useApp } from "../../../lib/store";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "../../../lib/cloud/mapping";
@@ -101,6 +101,7 @@ export default function FleetScreen() {
 	const environmentsKey = JSON.stringify([...hostStates, ...(cloud ? [cloud] : [])].map((host) => [host.hostId, host.name, host.appearance.symbol]));
 	// Each machine's dot on its chip. Changes only when some machine's state does.
 	const freshness = useMachineFreshness();
+	const issues = useMachineIssues();
 	const machinesByName = useMemo(
 		() => sortWorkerEnvironments([...hostStates, ...(cloud ? [cloud] : [])].map((host) => ({ id: host.hostId, name: host.name, appearance: host.appearance, freshness: freshness.get(host.hostId) }))),
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- environmentsKey and freshness cover every field read here
@@ -327,23 +328,13 @@ export default function FleetScreen() {
 				: selectedLink === "unreachable" ? "unreachable"
 					: selectedLink === "phone-offline" ? "phone_offline"
 						: null);
-	// The one machine every row is on, when it is a paired machine: the line under
-	// the title speaks for it, since a dot on every row would say the same thing.
-	// With several machines on the board their chips and rows carry the dots.
-	// A project filter puts every row on its machine even with All machines chosen;
-	// a Cloud project matches no paired machine and leaves the line to the phone.
+	// The one machine every row is on, when it is a paired machine: the first
+	// heading says how old its rows are. With several machines on the board their
+	// chips and rows say it. A project filter puts every row on its machine even
+	// with All machines chosen; a Cloud project matches no paired machine.
 	const projectHostId = hostStates.some((host) => host.hostId === filteredProject?.hostId) ? filteredProject?.hostId : undefined;
-	const lineHostId = selectedHost?.hostId ?? projectHostId ?? (!cloudSelected && !cloud && hostStates.length === 1 ? hostStates[0].hostId : undefined);
-
-	// Above the rows rather than inside ListEmptyComponent (on iOS in the list's
-	// header, under the large title), because the case the line exists
-	// for is a populated board whose machine has stopped answering. An empty board's
-	// own state says why it is empty, so there the line keeps to the phone being
-	// offline (no host), which a project or idle empty state would not mention; the
-	// machine's own empty state already says that too, so it takes no line at all.
-	const freshnessLine = boardEmpty && emptyView === "machine"
-		? null
-		: <FreshnessLine hostId={boardEmpty ? undefined : lineHostId} onRetry={retry} />;
+	const ageHostId = selectedHost?.hostId ?? projectHostId ?? (!cloudSelected && !cloud && hostStates.length === 1 ? hostStates[0].hostId : undefined);
+	const listAge = useMemo(() => <ListAge hostId={ageHostId} onRetry={retry} />, [ageHostId, retry]);
 	// Experiment: with the orchestrator strip up, the strip is the page's
 	// header and the board has no title at rest ("Workers" over the squares read
 	// as if orchestrators were workers; the tab bar already names the page). The
@@ -389,10 +380,7 @@ export default function FleetScreen() {
 			headerTitle: stripShown && !pastStrip && !searchOpen ? emptyTitle : undefined,
 		});
 	}, [navigation, pastStrip, stripShown, searchOpen]);
-	// The title's accessory: under the large title on iOS, pinned under the bar
-	// on Android.
 	const largeTitle = useLargeTitle(boardTitle("(workers)"), onBoardScroll, {
-		accessory: unpaired ? null : freshnessLine,
 		resetKey: boardIdentityKey,
 		titleAtRest: !stripShown,
 		// Android's list runs under the bar from offset 0, so the strip is under
@@ -400,8 +388,8 @@ export default function FleetScreen() {
 		...(stripShown && stripEnd > 0 ? { collapseAt: Math.max(0, stripEnd - barHeight) } : null),
 	});
 	// The open search's field is pinned at the top of the list's visible part: under
-	// the clear glass bar on iOS 26 and later, under the bar and its pinned line on
-	// Android. Its spacer rests there in the list, ahead of the freshness line.
+	// the clear glass bar on iOS 26 and later, under the bar on
+	// Android. Its spacer rests there in the list.
 	const searchPinTop = Platform.OS === "ios" ? (SYSTEM_GLASS_HEADER ? headerOverlap : 0) : largeTitle.topInset;
 	// The expired-session banner shows on the unpaired board too: an account
 	// that only used Cloud has no machine left to keep the board paired.
@@ -409,7 +397,6 @@ export default function FleetScreen() {
 		<>
 			{largeTitle.header}
 			<WorkerSearchSpacer search={search} onShown={revealSearch} />
-			{largeTitle.accessory}
 			<AccountExpiredBanner />
 			{showsEnvironmentFilter(environments) ? (
 				<WorkerEnvironmentFilter
@@ -425,6 +412,7 @@ export default function FleetScreen() {
 					busyProjects={busyProjects}
 					selectedProjectKey={projectPicked ? workerProjectId : undefined}
 					scope={`${workerEnvironmentId}\n${workerProjectId}`}
+					issues={issues}
 					onOpen={openOrchestrator}
 				/>
 			</View>
@@ -450,6 +438,7 @@ export default function FleetScreen() {
 				extraProjects={sharedProjects}
 				archiveSources={archiveSources}
 				archiveFooter
+				listAge={listAge}
 				identityKey={boardIdentityKey}
 				showMachine={!boardMachine}
 				listRef={listRef}
@@ -528,7 +517,7 @@ export default function FleetScreen() {
 
 			{/* After the list, never before it (see the board's own note on the large
 			    title), pinned where its spacer rests at the top of the list. Under the
-			    bars' edge, which on Android holds the pinned freshness line and Retry. */}
+			    bars' edge. */}
 			<WorkerSearchBackdrop search={search} top={searchPinTop} />
 			{/* Over the rows and under what floats: the bars' frost. */}
 			{largeTitle.edge}

@@ -11,7 +11,7 @@ import type { ServerConfig } from "./config";
 // can wait for that check instead of failing.
 const state = vi.hoisted(() => ({
 	onState: undefined as ((value: string) => void) | undefined,
-	resolve: vi.fn(), sessions: vi.fn(), notifications: vi.fn(),
+	resolve: vi.fn(), sessions: vi.fn(), notifications: vi.fn(), pin: vi.fn(async () => {}),
 }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {} } }));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
@@ -22,7 +22,7 @@ vi.mock("expo-network", () => ({
 	getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true, type: "WIFI" }),
 	addNetworkStateListener: () => ({ remove: () => {} }),
 }));
-vi.mock("./api", () => ({ ApiError: class extends Error {}, getSessions: state.sessions, getNotifications: state.notifications }));
+vi.mock("./api", () => ({ ApiError: class extends Error {}, getSessions: state.sessions, getNotifications: state.notifications, pinSession: state.pin }));
 vi.mock("./resolveConfig", () => ({ resolveActiveConfig: state.resolve, runtimeResolveDeps: () => ({}) }));
 vi.mock("./race", () => ({ IncompatibleHostVersionError: class extends Error {} }));
 vi.mock("./connectRuntime", () => ({ endpointStillAnswers: async () => false, rejectedEndpointNeedsRace: () => false }));
@@ -41,6 +41,8 @@ vi.mock("./chat/conversationEvents", () => ({ useConversationEventTransport: () 
 vi.mock("./otherHosts", async (importOriginal) => ({ ...(await importOriginal<typeof import("./otherHosts")>()), useOtherHosts: () => ({ snapshots: {}, refreshHost: vi.fn() }) }));
 
 import { environmentStatus } from "./environmentView";
+import { MachineUnreachableError } from "./machineConnection";
+import { HELD_WAIT_MS } from "./heldBackend";
 import { AppProvider, useApp } from "./store";
 
 const lan: ServerConfig = { hostId: "a", host: "192.168.1.20", httpPort: "3011", muxPort: "3011", password: "secret", endpointKind: "lan" };
@@ -130,4 +132,38 @@ it("fails a wait once the machine's check settles without an answer", async () =
 	await flush();
 	expect(failure).toBeInstanceOf(Error);
 	expect(status()).toBe("Offline");
+});
+
+it("holds an action taken while the machine reconnects, and runs it once it answers", async () => {
+	await act(async () => { renderer = create(<AppProvider><Probe /></AppProvider>); });
+	await flush();
+	await act(async () => { state.onState!("background"); });
+	const race = deferred<ServerConfig>();
+	state.resolve.mockReturnValueOnce(race.promise);
+	await act(async () => { state.onState!("active"); });
+	await flush();
+
+	let done = false;
+	void app.setWorkerPinned("w-1", true).then(() => { done = true; });
+	await flush();
+	expect(state.pin).not.toHaveBeenCalled();
+	await act(async () => { race.resolve(tunnel); });
+	await flush();
+	expect(state.pin).toHaveBeenCalledExactlyOnceWith(tunnel, "w-1");
+	expect(done).toBe(true);
+});
+
+it("fails a held action by the machine's name when it never answers", async () => {
+	await act(async () => { renderer = create(<AppProvider><Probe /></AppProvider>); });
+	await flush();
+	await act(async () => { state.onState!("background"); });
+	state.resolve.mockReturnValue(new Promise(() => {}));
+	await act(async () => { state.onState!("active"); });
+	await flush();
+
+	let failure: unknown;
+	void app.setWorkerPinned("w-1", true).catch((cause: unknown) => { failure = cause; });
+	await act(async () => { await vi.advanceTimersByTimeAsync(HELD_WAIT_MS + 1); });
+	expect(failure).toBeInstanceOf(MachineUnreachableError);
+	expect(state.pin).not.toHaveBeenCalled();
 });

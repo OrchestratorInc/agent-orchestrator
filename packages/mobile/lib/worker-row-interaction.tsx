@@ -71,6 +71,7 @@ export function WorkerRowInteraction({
 	accessibilityHint,
 	onPress,
 	actions,
+	menuNote,
 	onAction,
 	onSwipeOpen,
 	onSwipeClose,
@@ -94,7 +95,7 @@ export function WorkerRowInteraction({
 	const dragOrigin = useSharedValue(0);
 	const rowWidth = useSharedValue(0);
 	const armed = useSharedValue(false);
-	const canFullSwipe = enabled && swipeable && actions.some((action) => action.id === FULL_SWIPE_ACTION);
+	const canFullSwipe = enabled && swipeable && actions.some((action) => action.id === FULL_SWIPE_ACTION && !action.disabled);
 
 	// What the UI thread tells the row, read on the JS thread so a settle that
 	// began before a new render reports to the board's current handlers.
@@ -214,6 +215,7 @@ export function WorkerRowInteraction({
 						<WorkerRowContextMenu
 							onPress={onPress}
 							actions={actions}
+							menuNote={menuNote}
 							onAction={runAction}
 							accessibilityLabel={accessibilityLabel}
 							accessibilityHint={accessibilityHint}

@@ -2,7 +2,7 @@ import { useIsFocused } from "expo-router";
 import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { FreshnessDot } from "../FreshnessDot";
-import { freshnessAccessibilityLabel, freshnessTone, type MachineFreshness } from "../machineFreshness";
+import { freshnessAccessibilityLabel, freshnessTone, machineBlocks, machineIssueTitle, type MachineFreshness, type MachineIssue } from "../machineFreshness";
 import { relativeTime } from "../notificationView";
 import { spokenAge } from "../workerRowPullRequest";
 import { Spinner } from "../Spinner";
@@ -20,13 +20,15 @@ const FACE = 40;
  * One orchestrator in the Projects tab, as a messaging app lists a contact:
  * its face, its name, the last thing said, and when, or what it is doing.
  */
-export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, showMachine, busy = false, freshness, onOpen, onLongPress }: {
+export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, showMachine, busy = false, freshness, issue, onOpen, onLongPress }: {
 	entry: Entry;
 	showMachine: boolean;
 	/** Its chat is being opened. */
 	busy?: boolean;
 	/** Its machine's freshness, for the dot beside the machine's name. */
 	freshness?: MachineFreshness;
+	/** What stops its machine: its state is then the last one heard. */
+	issue?: MachineIssue;
 	onOpen(entry: Entry): void;
 	onLongPress?(entry: Entry): void;
 }) {
@@ -34,10 +36,10 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 	const focused = useIsFocused();
 	const styles = useThemedStyles(makeStyles);
 	const time = entry.at ? relativeTime(entry.at) : "";
-	const working = entry.state === "working";
+	const working = entry.state === "working" && !issue;
 	const needsYou = entry.state === "needs-you";
 	const machine = showMachine ? entry.row.project.hostName : undefined;
-	const label = [entry.name, machine && `on ${machine}`, machine && freshnessAccessibilityLabel(freshness), entry.unread ? `${entry.unread} unread` : undefined, working ? "Working" : needsYou ? "Needs you" : undefined, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
+	const label = [entry.name, machine && `on ${machine}`, issue ? machineIssueTitle(issue) : machine && freshnessAccessibilityLabel(freshness), entry.unread ? `${entry.unread} unread` : undefined, working ? "Working" : needsYou ? "Needs you" : undefined, entry.preview.replace(/[.。]+$/, ""), time && `Updated ${spokenAge(time)}`].filter(Boolean).join(". ");
 	return (
 		<Pressable
 			testID={`orchestrator-row-${entry.row.project.id}`}
@@ -52,11 +54,11 @@ export const OrchestratorListRow = memo(function OrchestratorListRow({ entry, sh
 			style={({ pressed }) => [styles.row, pressed && styles.pressed]}
 		>
 			<View style={[styles.face, entry.state === "off" && styles.faceOff]}>
-				<WorkingOrchestratorFace look={entry.look} character={entry.character} size={FACE} working={focused && entry.state === "working"} />
+				<WorkingOrchestratorFace look={entry.look} character={entry.character} size={FACE} working={focused && working} />
 				{working ? <View testID="orchestrator-row-dot" style={styles.dot} /> : null}
 				{needsYou ? <View style={styles.question}><QuestionMark size={23} halo={t.bgBase} testID="orchestrator-row-question" /></View> : null}
 			</View>
-			<View style={styles.body}>
+			<View style={[styles.body, machineBlocks(issue) && styles.lastKnown]}>
 				<View style={styles.line}>
 					<Text style={[styles.name, entry.unread && styles.strong]} numberOfLines={1}>{entry.name}</Text>
 					{machine ? <View style={styles.machineLine}><FreshnessDot tone={freshnessTone(freshness)} testID="orchestrator-row-freshness" /><Text style={styles.machine} numberOfLines={1}>{machine}</Text></View> : null}
@@ -81,6 +83,7 @@ const makeStyles = (t: Theme) =>
 		pressed: { backgroundColor: t.bgElevated },
 		face: { width: FACE, height: FACE },
 		faceOff: { opacity: 0.5 },
+		lastKnown: { opacity: 0.55 },
 		dot: { position: "absolute", right: -1, bottom: -1, width: 11, height: 11, borderRadius: 5.5, borderWidth: 2, borderColor: t.bgBase, backgroundColor: t.green },
 		question: { position: "absolute", top: -7, right: -9 },
 		body: { flex: 1, minWidth: 0, gap: 2 },

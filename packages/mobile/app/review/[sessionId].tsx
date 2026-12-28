@@ -28,6 +28,7 @@ import { sentScope } from "../../lib/reviewSent";
 import { fileRoute } from "../../lib/files/navigation";
 import { SegmentedChoice } from "../../lib/files/SegmentedChoice";
 import { PRHeader } from "../../lib/PRHeader";
+import { useMachineIssue } from "../../lib/chat/useComposerMachineState";
 import { useMergeMethod } from "../../lib/prMergeMethod";
 import { prNextStep } from "../../lib/prNextStep";
 import { PRNextStepDock } from "../../lib/PRNextStepDock";
@@ -74,6 +75,7 @@ function ReviewDetailContent() {
 	const { sessionId, prUrl, prNumber, hostId: routeHostId } = useLocalSearchParams<{ sessionId: string; prUrl?: string; prNumber?: string; hostId?: string }>();
 	const getAppState = useAppSnapshot();
 	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const issue = useMachineIssue(currentHostId);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud worker.
 	const { backend, signedOut } = useReviewBackend();
 	// A guest in a shared Cloud session reads the review and asks the owner to merge; the rest is the owner's.
@@ -584,6 +586,8 @@ function ReviewDetailContent() {
 			merged={pr.state === "merged"}
 			busy={stateChanging ? "state" : mutation === "dequeue" ? "dequeue" : undefined}
 			disabled={Boolean(pageMutation)}
+			issue={issue}
+			onRetry={async () => { if (currentHostId) await getAppState().refreshHost(currentHostId); }}
 			error={mergeError || undefined}
 			onMerge={runMerge}
 			onAccessibilityMerge={confirmMerge}

@@ -16,6 +16,8 @@ vi.mock("react-native", async () => {
 		View: host("View"),
 	};
 });
+vi.mock("./haptics", () => ({ haptics: { tap: vi.fn() } }));
+vi.mock("./chat/ShimmerText", () => ({ ShimmerText: "ShimmerText" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path", Rect: "Rect" }));
 vi.mock("./icons", async () => {
 	const React = await import("react");
