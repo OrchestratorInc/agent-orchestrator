@@ -94,12 +94,18 @@ If the move worked and the resume did not, run the same command again: it does
 not move the session twice. If the command exits `4`, do not run it again: the
 move goes on, and the daemon tries to resume the request itself about 15 seconds
 after it completes. If the agent cannot take the request, the daemon tries for
-about 45 seconds more, then leaves it and the queue waiting. It does not
-remember this across a restart, and a message sent during the move can then run
-first. So check `ao account show <session-id>` and the
-chat, and run the command again if the request is still stopped. `--json` prints `resumed`
-once the request runs again. `--resume` does not go with `--stop-turn`, nor with
-your own session.
+about 45 seconds more, then leaves it and the queue waiting. Check
+`ao account show <session-id>` and the chat, and run the command again if the
+request is still stopped. `--json` prints `resumed` once the request runs again.
+`--resume` does not go with `--stop-turn`, nor with your own session.
+
+If the daemon or the app restarts before that resume, the request and the queue
+are kept, and the daemon resumes the request within about 30 seconds of the
+agent running again. If the restart interrupted the move itself, run the command
+again. The daemon never sends a request twice: if it stopped while sending it, it
+cannot tell whether the agent got it, so check the chat and send it again if it
+is missing. Ending the session cancels the resume and the queue. Stopping its
+agent yourself cancels only the resume: run the command again to resume it.
 
 Without `--resume` the stopped request stays stopped. If it came from an
 orchestrator or another agent, the messages queued behind it run on the new

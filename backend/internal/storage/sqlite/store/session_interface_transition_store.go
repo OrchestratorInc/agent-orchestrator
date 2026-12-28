@@ -40,6 +40,8 @@ func (s *Store) CreateSessionInterfaceTransition(
 		UpdatedAt:            rec.UpdatedAt,
 		SourceAccountID:      rec.SourceAccountID,
 		TargetAccountID:      rec.TargetAccountID,
+		ResumeTurnID:         rec.ResumeTurnID,
+		ResumeHarness:        string(rec.ResumeHarness),
 	})
 	if err == nil {
 		return transitionRowToDomain(row), true, nil
@@ -180,6 +182,30 @@ func (s *Store) ListDeliverableSessionInterfaceTransitions(ctx context.Context) 
 		out = append(out, transitionRowToDomain(row))
 	}
 	return out, nil
+}
+
+// ListSessionInterfaceTransitionsAwaitingResume returns the account moves whose
+// stopped request still has to be resumed.
+func (s *Store) ListSessionInterfaceTransitionsAwaitingResume(ctx context.Context) ([]domain.SessionInterfaceTransition, error) {
+	rows, err := s.qr.ListSessionInterfaceTransitionsAwaitingResume(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list account moves awaiting a resume: %w", err)
+	}
+	out := make([]domain.SessionInterfaceTransition, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, transitionRowToDomain(row))
+	}
+	return out, nil
+}
+
+// FinishSessionInterfaceTransitionResume records that nothing is left to resume for the move.
+func (s *Store) FinishSessionInterfaceTransitionResume(ctx context.Context, id string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.FinishSessionInterfaceTransitionResume(ctx, id); err != nil {
+		return errors.Errorf("finish the resume of interface transition %s: %w", id, err)
+	}
+	return nil
 }
 
 // AdvanceSessionInterfaceTransition compare-and-swaps one phase. A false result
@@ -559,37 +585,42 @@ func transitionRowToDomain(row any) domain.SessionInterfaceTransition {
 		return transitionDomain(r.ID, r.SessionID, r.SourceMode, r.TargetMode, r.Policy,
 			r.HistoryPolicy, r.Phase, r.NativeConversationID, r.DegradedKind,
 			r.ErrorCode, r.ErrorDetail, r.CreatedAt, r.UpdatedAt, r.CompletedAt,
-			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID)
+			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID, r.ResumeTurnID, r.ResumeHarness)
 	case gen.GetSessionInterfaceTransitionRow:
 		return transitionDomain(r.ID, r.SessionID, r.SourceMode, r.TargetMode, r.Policy,
 			r.HistoryPolicy, r.Phase, r.NativeConversationID, r.DegradedKind,
 			r.ErrorCode, r.ErrorDetail, r.CreatedAt, r.UpdatedAt, r.CompletedAt,
-			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID)
+			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID, r.ResumeTurnID, r.ResumeHarness)
 	case gen.GetActiveSessionInterfaceTransitionRow:
 		return transitionDomain(r.ID, r.SessionID, r.SourceMode, r.TargetMode, r.Policy,
 			r.HistoryPolicy, r.Phase, r.NativeConversationID, r.DegradedKind,
 			r.ErrorCode, r.ErrorDetail, r.CreatedAt, r.UpdatedAt, r.CompletedAt,
-			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID)
+			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID, r.ResumeTurnID, r.ResumeHarness)
 	case gen.GetLatestSessionInterfaceTransitionRow:
 		return transitionDomain(r.ID, r.SessionID, r.SourceMode, r.TargetMode, r.Policy,
 			r.HistoryPolicy, r.Phase, r.NativeConversationID, r.DegradedKind,
 			r.ErrorCode, r.ErrorDetail, r.CreatedAt, r.UpdatedAt, r.CompletedAt,
-			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID)
+			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID, r.ResumeTurnID, r.ResumeHarness)
 	case gen.ListActiveSessionInterfaceTransitionsRow:
 		return transitionDomain(r.ID, r.SessionID, r.SourceMode, r.TargetMode, r.Policy,
 			r.HistoryPolicy, r.Phase, r.NativeConversationID, r.DegradedKind,
 			r.ErrorCode, r.ErrorDetail, r.CreatedAt, r.UpdatedAt, r.CompletedAt,
-			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID)
+			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID, r.ResumeTurnID, r.ResumeHarness)
 	case gen.ListDeliverableSessionInterfaceTransitionsRow:
 		return transitionDomain(r.ID, r.SessionID, r.SourceMode, r.TargetMode, r.Policy,
 			r.HistoryPolicy, r.Phase, r.NativeConversationID, r.DegradedKind,
 			r.ErrorCode, r.ErrorDetail, r.CreatedAt, r.UpdatedAt, r.CompletedAt,
-			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID)
+			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID, r.ResumeTurnID, r.ResumeHarness)
+	case gen.ListSessionInterfaceTransitionsAwaitingResumeRow:
+		return transitionDomain(r.ID, r.SessionID, r.SourceMode, r.TargetMode, r.Policy,
+			r.HistoryPolicy, r.Phase, r.NativeConversationID, r.DegradedKind,
+			r.ErrorCode, r.ErrorDetail, r.CreatedAt, r.UpdatedAt, r.CompletedAt,
+			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID, r.ResumeTurnID, r.ResumeHarness)
 	case gen.AcknowledgeSessionInterfaceTransitionNoticeRow:
 		return transitionDomain(r.ID, r.SessionID, r.SourceMode, r.TargetMode, r.Policy,
 			r.HistoryPolicy, r.Phase, r.NativeConversationID, r.DegradedKind,
 			r.ErrorCode, r.ErrorDetail, r.CreatedAt, r.UpdatedAt, r.CompletedAt,
-			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID)
+			r.NoticeAcknowledgedAt, r.SourceAccountID, r.TargetAccountID, r.ResumeTurnID, r.ResumeHarness)
 	}
 	panic("unrecognized session interface transition row")
 }
@@ -602,7 +633,7 @@ func transitionDomain(
 	phase domain.SessionInterfaceTransitionPhase,
 	nativeConversationID, degradedKind, errorCode, errorDetail string,
 	createdAt, updatedAt time.Time, completedAt, noticeAcknowledgedAt sql.NullTime,
-	sourceAccountID, targetAccountID string,
+	sourceAccountID, targetAccountID, resumeTurnID, resumeHarness string,
 ) domain.SessionInterfaceTransition {
 	return domain.SessionInterfaceTransition{
 		ID: id, SessionID: sessionID,
@@ -611,6 +642,7 @@ func transitionDomain(
 		NativeConversationID: nativeConversationID,
 		DegradedKind:         degradedKind,
 		SourceAccountID:      sourceAccountID, TargetAccountID: targetAccountID,
+		ResumeTurnID: resumeTurnID, ResumeHarness: domain.AgentHarness(resumeHarness),
 		ErrorCode: errorCode, ErrorDetail: errorDetail,
 		CreatedAt: createdAt, UpdatedAt: updatedAt,
 		CompletedAt:          nullTimeToTime(completedAt),

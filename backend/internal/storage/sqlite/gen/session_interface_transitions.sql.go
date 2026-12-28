@@ -25,7 +25,7 @@ WHERE id = ?2
 RETURNING id, session_id, source_mode, target_mode, policy, phase,
           native_conversation_id, degraded_kind, error_code, error_detail,
           created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id
+       source_account_id, target_account_id, resume_turn_id, resume_harness
 `
 
 type AcknowledgeSessionInterfaceTransitionNoticeParams struct {
@@ -52,6 +52,8 @@ type AcknowledgeSessionInterfaceTransitionNoticeRow struct {
 	HistoryPolicy        domain.SessionInterfaceTransitionHistoryPolicy
 	SourceAccountID      string
 	TargetAccountID      string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 func (q *Queries) AcknowledgeSessionInterfaceTransitionNotice(ctx context.Context, arg AcknowledgeSessionInterfaceTransitionNoticeParams) (AcknowledgeSessionInterfaceTransitionNoticeRow, error) {
@@ -75,6 +77,8 @@ func (q *Queries) AcknowledgeSessionInterfaceTransitionNotice(ctx context.Contex
 		&i.HistoryPolicy,
 		&i.SourceAccountID,
 		&i.TargetAccountID,
+		&i.ResumeTurnID,
+		&i.ResumeHarness,
 	)
 	return i, err
 }
@@ -114,6 +118,32 @@ func (q *Queries) AdvanceSessionInterfaceTransition(ctx context.Context, arg Adv
 	return result.RowsAffected()
 }
 
+const conversationAwaitsMoveResume = `-- name: ConversationAwaitsMoveResume :one
+SELECT EXISTS (
+    SELECT 1
+    FROM conversations
+    JOIN sessions ON sessions.id = conversations.current_session_id
+    JOIN session_interface_transitions AS move ON move.id = (
+        SELECT latest.id
+        FROM session_interface_transitions AS latest
+        WHERE latest.session_id = sessions.id
+        ORDER BY latest.created_at DESC, latest.rowid DESC
+        LIMIT 1
+    )
+    WHERE conversations.id = ?1
+      AND move.resume_turn_id <> ''
+      AND move.resume_harness = sessions.harness
+      AND move.phase NOT IN ('failed', 'cancelled')
+)
+`
+
+func (q *Queries) ConversationAwaitsMoveResume(ctx context.Context, conversationID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, conversationAwaitsMoveResume, conversationID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const enqueueSessionInterfaceTransitionMessage = `-- name: EnqueueSessionInterfaceTransitionMessage :exec
 INSERT INTO session_interface_transition_messages (
     transition_id, client_message_id, message, created_at, sender_session_id, authored_by_user, sender_name,
@@ -151,11 +181,22 @@ func (q *Queries) EnqueueSessionInterfaceTransitionMessage(ctx context.Context, 
 	return err
 }
 
+const finishSessionInterfaceTransitionResume = `-- name: FinishSessionInterfaceTransitionResume :exec
+UPDATE session_interface_transitions
+SET resume_turn_id = '', resume_harness = ''
+WHERE id = ?
+`
+
+func (q *Queries) FinishSessionInterfaceTransitionResume(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, finishSessionInterfaceTransitionResume, id)
+	return err
+}
+
 const getActiveSessionInterfaceTransition = `-- name: GetActiveSessionInterfaceTransition :one
 SELECT id, session_id, source_mode, target_mode, policy, phase,
        native_conversation_id, degraded_kind, error_code, error_detail,
        created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id
+       source_account_id, target_account_id, resume_turn_id, resume_harness
 FROM session_interface_transitions
 WHERE session_id = ?
   AND phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required')
@@ -181,6 +222,8 @@ type GetActiveSessionInterfaceTransitionRow struct {
 	HistoryPolicy        domain.SessionInterfaceTransitionHistoryPolicy
 	SourceAccountID      string
 	TargetAccountID      string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 func (q *Queries) GetActiveSessionInterfaceTransition(ctx context.Context, sessionID domain.SessionID) (GetActiveSessionInterfaceTransitionRow, error) {
@@ -204,6 +247,8 @@ func (q *Queries) GetActiveSessionInterfaceTransition(ctx context.Context, sessi
 		&i.HistoryPolicy,
 		&i.SourceAccountID,
 		&i.TargetAccountID,
+		&i.ResumeTurnID,
+		&i.ResumeHarness,
 	)
 	return i, err
 }
@@ -212,7 +257,7 @@ const getLatestSessionInterfaceTransition = `-- name: GetLatestSessionInterfaceT
 SELECT id, session_id, source_mode, target_mode, policy, phase,
        native_conversation_id, degraded_kind, error_code, error_detail,
        created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id
+       source_account_id, target_account_id, resume_turn_id, resume_harness
 FROM session_interface_transitions
 WHERE session_id = ?
 ORDER BY created_at DESC, rowid DESC
@@ -237,6 +282,8 @@ type GetLatestSessionInterfaceTransitionRow struct {
 	HistoryPolicy        domain.SessionInterfaceTransitionHistoryPolicy
 	SourceAccountID      string
 	TargetAccountID      string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 // Tests and injected clocks can assign multiple sagas the same timestamp.
@@ -263,6 +310,8 @@ func (q *Queries) GetLatestSessionInterfaceTransition(ctx context.Context, sessi
 		&i.HistoryPolicy,
 		&i.SourceAccountID,
 		&i.TargetAccountID,
+		&i.ResumeTurnID,
+		&i.ResumeHarness,
 	)
 	return i, err
 }
@@ -271,7 +320,7 @@ const getSessionInterfaceTransition = `-- name: GetSessionInterfaceTransition :o
 SELECT id, session_id, source_mode, target_mode, policy, phase,
        native_conversation_id, degraded_kind, error_code, error_detail,
        created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id
+       source_account_id, target_account_id, resume_turn_id, resume_harness
 FROM session_interface_transitions
 WHERE id = ?
 `
@@ -294,6 +343,8 @@ type GetSessionInterfaceTransitionRow struct {
 	HistoryPolicy        domain.SessionInterfaceTransitionHistoryPolicy
 	SourceAccountID      string
 	TargetAccountID      string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 func (q *Queries) GetSessionInterfaceTransition(ctx context.Context, id string) (GetSessionInterfaceTransitionRow, error) {
@@ -317,6 +368,8 @@ func (q *Queries) GetSessionInterfaceTransition(ctx context.Context, id string) 
 		&i.HistoryPolicy,
 		&i.SourceAccountID,
 		&i.TargetAccountID,
+		&i.ResumeTurnID,
+		&i.ResumeHarness,
 	)
 	return i, err
 }
@@ -326,12 +379,12 @@ INSERT INTO session_interface_transitions (
     id, session_id, source_mode, target_mode, policy, history_policy, phase,
     native_conversation_id, degraded_kind, error_code, error_detail,
     created_at, updated_at, completed_at, notice_acknowledged_at,
-    source_account_id, target_account_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, NULL, NULL, ?, ?)
+    source_account_id, target_account_id, resume_turn_id, resume_harness
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, NULL, NULL, ?, ?, ?, ?)
 RETURNING id, session_id, source_mode, target_mode, policy, phase,
           native_conversation_id, degraded_kind, error_code, error_detail,
           created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id
+       source_account_id, target_account_id, resume_turn_id, resume_harness
 `
 
 type InsertSessionInterfaceTransitionParams struct {
@@ -348,6 +401,8 @@ type InsertSessionInterfaceTransitionParams struct {
 	UpdatedAt            time.Time
 	SourceAccountID      string
 	TargetAccountID      string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 type InsertSessionInterfaceTransitionRow struct {
@@ -368,6 +423,8 @@ type InsertSessionInterfaceTransitionRow struct {
 	HistoryPolicy        domain.SessionInterfaceTransitionHistoryPolicy
 	SourceAccountID      string
 	TargetAccountID      string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 func (q *Queries) InsertSessionInterfaceTransition(ctx context.Context, arg InsertSessionInterfaceTransitionParams) (InsertSessionInterfaceTransitionRow, error) {
@@ -385,6 +442,8 @@ func (q *Queries) InsertSessionInterfaceTransition(ctx context.Context, arg Inse
 		arg.UpdatedAt,
 		arg.SourceAccountID,
 		arg.TargetAccountID,
+		arg.ResumeTurnID,
+		arg.ResumeHarness,
 	)
 	var i InsertSessionInterfaceTransitionRow
 	err := row.Scan(
@@ -405,6 +464,8 @@ func (q *Queries) InsertSessionInterfaceTransition(ctx context.Context, arg Inse
 		&i.HistoryPolicy,
 		&i.SourceAccountID,
 		&i.TargetAccountID,
+		&i.ResumeTurnID,
+		&i.ResumeHarness,
 	)
 	return i, err
 }
@@ -413,7 +474,7 @@ const listActiveSessionInterfaceTransitions = `-- name: ListActiveSessionInterfa
 SELECT id, session_id, source_mode, target_mode, policy, phase,
        native_conversation_id, degraded_kind, error_code, error_detail,
        created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
-       source_account_id, target_account_id
+       source_account_id, target_account_id, resume_turn_id, resume_harness
 FROM session_interface_transitions
 WHERE phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required')
 ORDER BY created_at
@@ -437,6 +498,8 @@ type ListActiveSessionInterfaceTransitionsRow struct {
 	HistoryPolicy        domain.SessionInterfaceTransitionHistoryPolicy
 	SourceAccountID      string
 	TargetAccountID      string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 func (q *Queries) ListActiveSessionInterfaceTransitions(ctx context.Context) ([]ListActiveSessionInterfaceTransitionsRow, error) {
@@ -466,6 +529,8 @@ func (q *Queries) ListActiveSessionInterfaceTransitions(ctx context.Context) ([]
 			&i.HistoryPolicy,
 			&i.SourceAccountID,
 			&i.TargetAccountID,
+			&i.ResumeTurnID,
+			&i.ResumeHarness,
 		); err != nil {
 			return nil, err
 		}
@@ -484,7 +549,7 @@ const listDeliverableSessionInterfaceTransitions = `-- name: ListDeliverableSess
 SELECT t.id, t.session_id, t.source_mode, t.target_mode, t.policy, t.phase,
        t.native_conversation_id, t.degraded_kind, t.error_code, t.error_detail,
        t.created_at, t.updated_at, t.completed_at, t.notice_acknowledged_at, t.history_policy,
-       t.source_account_id, t.target_account_id
+       t.source_account_id, t.target_account_id, t.resume_turn_id, t.resume_harness
 FROM session_interface_transitions AS t
 WHERE t.phase IN ('completed', 'failed', 'cancelled', 'recovery_required')
   AND EXISTS (
@@ -513,6 +578,8 @@ type ListDeliverableSessionInterfaceTransitionsRow struct {
 	HistoryPolicy        domain.SessionInterfaceTransitionHistoryPolicy
 	SourceAccountID      string
 	TargetAccountID      string
+	ResumeTurnID         string
+	ResumeHarness        string
 }
 
 func (q *Queries) ListDeliverableSessionInterfaceTransitions(ctx context.Context) ([]ListDeliverableSessionInterfaceTransitionsRow, error) {
@@ -542,6 +609,8 @@ func (q *Queries) ListDeliverableSessionInterfaceTransitions(ctx context.Context
 			&i.HistoryPolicy,
 			&i.SourceAccountID,
 			&i.TargetAccountID,
+			&i.ResumeTurnID,
+			&i.ResumeHarness,
 		); err != nil {
 			return nil, err
 		}
@@ -601,6 +670,81 @@ func (q *Queries) ListPendingSessionInterfaceTransitionMessages(ctx context.Cont
 			&i.SenderHostID,
 			&i.SenderHostSessionID,
 			&i.SenderHostProjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionInterfaceTransitionsAwaitingResume = `-- name: ListSessionInterfaceTransitionsAwaitingResume :many
+SELECT id, session_id, source_mode, target_mode, policy, phase,
+       native_conversation_id, degraded_kind, error_code, error_detail,
+       created_at, updated_at, completed_at, notice_acknowledged_at, history_policy,
+       source_account_id, target_account_id, resume_turn_id, resume_harness
+FROM session_interface_transitions
+WHERE resume_turn_id <> ''
+ORDER BY created_at, rowid
+`
+
+type ListSessionInterfaceTransitionsAwaitingResumeRow struct {
+	ID                   string
+	SessionID            domain.SessionID
+	SourceMode           domain.SessionMode
+	TargetMode           domain.SessionMode
+	Policy               domain.SessionInterfaceTransitionPolicy
+	Phase                domain.SessionInterfaceTransitionPhase
+	NativeConversationID string
+	DegradedKind         string
+	ErrorCode            string
+	ErrorDetail          string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	CompletedAt          sql.NullTime
+	NoticeAcknowledgedAt sql.NullTime
+	HistoryPolicy        domain.SessionInterfaceTransitionHistoryPolicy
+	SourceAccountID      string
+	TargetAccountID      string
+	ResumeTurnID         string
+	ResumeHarness        string
+}
+
+func (q *Queries) ListSessionInterfaceTransitionsAwaitingResume(ctx context.Context) ([]ListSessionInterfaceTransitionsAwaitingResumeRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionInterfaceTransitionsAwaitingResume)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSessionInterfaceTransitionsAwaitingResumeRow{}
+	for rows.Next() {
+		var i ListSessionInterfaceTransitionsAwaitingResumeRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.SourceMode,
+			&i.TargetMode,
+			&i.Policy,
+			&i.Phase,
+			&i.NativeConversationID,
+			&i.DegradedKind,
+			&i.ErrorCode,
+			&i.ErrorDetail,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CompletedAt,
+			&i.NoticeAcknowledgedAt,
+			&i.HistoryPolicy,
+			&i.SourceAccountID,
+			&i.TargetAccountID,
+			&i.ResumeTurnID,
+			&i.ResumeHarness,
 		); err != nil {
 			return nil, err
 		}

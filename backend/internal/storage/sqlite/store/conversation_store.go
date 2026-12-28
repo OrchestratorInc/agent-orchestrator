@@ -2156,7 +2156,7 @@ func terminalActivityStatus(state domain.TurnState) domain.ActivityStatus {
 func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionID, resumedConversationID string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
-	heldConversationID, err := heldQueueForSettlement(ctx, q, resumedConversationID, now)
+	heldConversationID, err := heldQueueForSettlement(ctx, q, session, resumedConversationID, now)
 	if err != nil {
 		return err
 	}
@@ -2183,15 +2183,43 @@ func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionI
 
 // The failure records the hold. Inferring one from history here would undo a
 // release or inherit the previous provider's failure after a switch.
-func heldQueueForSettlement(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (string, error) {
+func heldQueueForSettlement(ctx context.Context, q *gen.Queries, session domain.SessionID, conversationID string, now time.Time) (string, error) {
 	if conversationID == "" {
 		return "", nil
 	}
 	held, err := conversationQueueHeld(ctx, q, conversationID, now)
-	if !held {
+	if err == nil && !held {
+		held, err = queueWaitsForAccountMove(ctx, q, session, conversationID, true)
+	}
+	if err != nil || !held {
 		return "", err
 	}
 	return conversationID, nil
+}
+
+// queueWaitsForAccountMove reports a queue that the session's latest account move
+// keeps behind a request a usage limit stopped, once it has ended only with
+// afterMove. Failing that queue would hide the request from every later resume.
+func queueWaitsForAccountMove(ctx context.Context, q *gen.Queries, session domain.SessionID, conversationID string, afterMove bool) (bool, error) {
+	latestMove, err := q.GetLatestSessionInterfaceTransition(ctx, session)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("read latest account move of %s: %w", session, err)
+	}
+	if move := transitionRowToDomain(latestMove); !move.AccountMove() || (!move.Active() && !afterMove) {
+		return false, nil
+	}
+	row, err := q.SelectLatestAutoResumeConversationTurn(ctx, conversationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("read latest request of %s: %w", conversationID, err)
+	}
+	latest := turnToDomain(row)
+	return latest.State == domain.TurnStateFailed && latest.UsageLimit != nil && latest.RolledBackAt == nil, nil
 }
 
 // SettleStrandedActivities settles rows on finished turns and child runs or idle
@@ -2260,15 +2288,15 @@ func (s *Store) CleanupOwnedControllerWork(
 	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, keepHeldQueue, false, false)
 }
 
-// CleanupOwnedControllerWorkKeepingQueue is CleanupOwnedControllerWork for a
-// controller whose chat moves on with its queue, held or not.
-func (s *Store) CleanupOwnedControllerWorkKeepingQueue(
+// CleanupOwnedControllerWorkAfterExit is CleanupOwnedControllerWork for an agent
+// stopped while its session stays: a queue an account move left waiting is kept.
+func (s *Store) CleanupOwnedControllerWorkAfterExit(
 	ctx context.Context,
 	session domain.SessionID,
 	conversationID, generation string,
 	now time.Time,
 ) (owned bool, err error) {
-	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, true, true, false)
+	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, false, true, false)
 }
 
 // CleanupOwnedControllerWorkForQuit settles owned work during an explicit
@@ -2280,7 +2308,7 @@ func (s *Store) CleanupOwnedControllerWorkForQuit(
 	conversationID, generation string,
 	now time.Time,
 ) (owned bool, err error) {
-	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, false, false, true)
+	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, false, true, true)
 }
 
 func (s *Store) cleanupOwnedControllerWorkWithMode(
@@ -2288,10 +2316,10 @@ func (s *Store) cleanupOwnedControllerWorkWithMode(
 	session domain.SessionID,
 	conversationID, generation string,
 	now time.Time,
-	keepHeldQueue, keepWholeQueue, interruptOnQuit bool,
+	keepHeldQueue, keepMovedQueue, interruptOnQuit bool,
 ) (owned bool, err error) {
 	if q, ok := ctx.Value(conversationProjectionTxKey{}).(*gen.Queries); ok && q != nil {
-		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, now, keepHeldQueue, keepWholeQueue, interruptOnQuit)
+		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, now, keepHeldQueue, keepMovedQueue, interruptOnQuit)
 	}
 
 	s.writeMu.Lock()
@@ -2300,7 +2328,7 @@ func (s *Store) cleanupOwnedControllerWorkWithMode(
 	err = s.inTx(ctx, "clean up owned Chat controller work", func(q *gen.Queries) error {
 		var cleanupErr error
 		owned, cleanupErr = cleanupOwnedControllerWork(
-			ctx, q, session, conversationID, generation, now, keepHeldQueue, keepWholeQueue, interruptOnQuit)
+			ctx, q, session, conversationID, generation, now, keepHeldQueue, keepMovedQueue, interruptOnQuit)
 		return cleanupErr
 	})
 	return owned, err
@@ -2312,7 +2340,7 @@ func cleanupOwnedControllerWork(
 	session domain.SessionID,
 	conversationID, generation string,
 	now time.Time,
-	keepHeldQueue, keepWholeQueue, interruptOnQuit bool,
+	keepHeldQueue, keepMovedQueue, interruptOnQuit bool,
 ) (bool, error) {
 	owner, err := q.GetSession(ctx, session)
 	if err != nil {
@@ -2344,7 +2372,19 @@ func cleanupOwnedControllerWork(
 			return false, errors.Errorf("settle detached subagent activities in %s: %w", conversationID, err)
 		}
 	}
-	if interruptOnQuit {
+	var heldConversationID string
+	if currentOwner && keepHeldQueue {
+		heldConversationID, err = heldQueueForSettlement(ctx, q, session, conversationID, now)
+	} else if currentOwner {
+		var waits bool
+		if waits, err = queueWaitsForAccountMove(ctx, q, session, conversationID, keepMovedQueue); waits {
+			heldConversationID = conversationID
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	if interruptOnQuit && heldConversationID == "" {
 		if err := q.InterruptStoppedControllerTurns(ctx,
 			gen.InterruptStoppedControllerTurnsParams{
 				CompletedAt:        sql.NullTime{Time: now, Valid: true},
@@ -2353,15 +2393,6 @@ func cleanupOwnedControllerWork(
 			return false, errors.Errorf("interrupt stopped turns for %s: %w", session, err)
 		}
 	} else {
-		var heldConversationID string
-		if keepWholeQueue && currentOwner {
-			heldConversationID = conversationID
-		} else if keepHeldQueue && currentOwner {
-			heldConversationID, err = heldQueueForSettlement(ctx, q, conversationID, now)
-			if err != nil {
-				return false, err
-			}
-		}
 		if err := returnSessionHeldSteers(ctx, q, session, now); err != nil {
 			return false, err
 		}
@@ -3129,12 +3160,18 @@ func (s *Store) ReleaseQueuedComposerSwitch(ctx context.Context, conversationID,
 	})
 }
 
-// ConversationQueueHeld reports whether a usage limit that has not reset holds the conversation's queue.
+// ConversationQueueHeld reports whether the conversation's queue waits for a usage
+// limit that has not reset, or for the resume its account move was asked for.
 func (s *Store) ConversationQueueHeld(ctx context.Context, conversationID string, now time.Time) (bool, error) {
 	return conversationQueueHeld(ctx, s.conversationReader(ctx), conversationID, now)
 }
 
 func conversationQueueHeld(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (bool, error) {
+	if resuming, err := q.ConversationAwaitsMoveResume(ctx, conversationID); err != nil {
+		return false, errors.Errorf("read pending resume of %s: %w", conversationID, err)
+	} else if resuming {
+		return true, nil
+	}
 	row, err := q.SelectConversationQueueHoldTurn(ctx, conversationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil

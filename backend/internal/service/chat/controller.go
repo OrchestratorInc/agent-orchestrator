@@ -96,8 +96,8 @@ type Store interface {
 	SettleTurnByID(ctx context.Context, turnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleOrphanedTurns(ctx context.Context, session domain.SessionID, resumedConversationID string, now time.Time) error
 	SettleUnboundRunningTurn(ctx context.Context, conversationID string, session domain.SessionID, turnID string, now time.Time) error
-	CleanupOwnedControllerWorkKeepingQueue(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (owned bool, err error)
 	CleanupOwnedControllerWork(ctx context.Context, session domain.SessionID, conversationID, generation string, keepHeldQueue bool, now time.Time) (bool, error)
+	CleanupOwnedControllerWorkAfterExit(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
 	CleanupOwnedControllerWorkForQuit(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
 	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
@@ -395,9 +395,6 @@ type Controller struct {
 	handoff controllerHandoff
 	// handoffAccountMove is set while the armed handoff moves the chat to another account.
 	handoffAccountMove bool
-	// moveKeptQueue is set once an account move leaves queued messages for the
-	// chat's next controller, so this one's end does not fail them.
-	moveKeptQueue bool
 	// handoffInterrupted is the provider turn an interrupt-policy handoff
 	// stopped, so the move can say on that exact turn why it ended.
 	handoffInterrupted string
@@ -430,7 +427,9 @@ type Controller struct {
 	explicitClose          bool
 	terminating            bool
 	quitStop               bool
-	failedWorkOnStop       bool
+	// agentExit is set when only the agent stops and its session stays.
+	agentExit        bool
+	failedWorkOnStop bool
 
 	// account, threadState and mcpServers are merged here before being written,
 	// because the provider reports each of them in pieces: account/updated carries
@@ -3372,9 +3371,6 @@ func (c *Controller) BeginHandoff(
 			case policy == domain.SessionInterfaceTransitionDrain:
 				kept, err := c.moveKeepsQueue(ctx)
 				if err == nil && kept {
-					c.mu.Lock()
-					c.moveKeptQueue = true
-					c.mu.Unlock()
 					c.sendMu.Unlock()
 					return nil
 				}
@@ -3625,7 +3621,6 @@ func (c *Controller) AbortHandoff() {
 	c.branchHandoffDone = nil
 	c.handoff = controllerHandoffNone
 	c.handoffAccountMove = false
-	c.moveKeptQueue = false
 	c.keepQueuedThroughHandoff = false
 	c.mu.Unlock()
 	if branchHandoffDone != nil {
@@ -4636,22 +4631,22 @@ func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Ti
 	keepQueued := c.keepQueuedThroughHandoff
 	quitStop := c.quitStop
 	keepHeldQueue := !c.terminating
-	moveKeptQueue := c.moveKeptQueue
+	agentExit := c.terminating && c.agentExit
 	c.mu.Unlock()
 	if keepQueued {
 		// An idle provider switch admitted nothing running; what is queued behind a failed
 		// turn's hold moves on with the chat, even if the desktop quits meanwhile.
 		return nil
 	}
-	if quitStop && !moveKeptQueue {
+	if quitStop {
 		_, err := c.store.CleanupOwnedControllerWorkForQuit(ctx, c.sessionID, c.conversation.ID, c.generation, now)
 		return err
 	}
 	hadRunningWork := c.hasUnexpectedRunningWorkOnStop(ctx)
 	var owned bool
 	var err error
-	if moveKeptQueue {
-		owned, err = c.store.CleanupOwnedControllerWorkKeepingQueue(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+	if agentExit {
+		owned, err = c.store.CleanupOwnedControllerWorkAfterExit(ctx, c.sessionID, c.conversation.ID, c.generation, now)
 	} else {
 		owned, err = c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, keepHeldQueue, now)
 	}

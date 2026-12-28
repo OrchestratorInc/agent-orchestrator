@@ -51,12 +51,13 @@ func (a *fakeHandoffAccounts) HandoffTarget(_ context.Context, _ domain.SessionI
 }
 
 type fakeHandoffMover struct {
-	st       *sqlite.Store
-	now      func() time.Time
-	provider domain.AgentAccountProvider
-	mu       sync.Mutex
-	started  []domain.SessionInterfaceTransition
-	err      error
+	resumeTurnID string
+	st           *sqlite.Store
+	now          func() time.Time
+	provider     domain.AgentAccountProvider
+	mu           sync.Mutex
+	started      []domain.SessionInterfaceTransition
+	err          error
 }
 
 func (m *fakeHandoffMover) StartAccountTransition(ctx context.Context, id domain.SessionID, accountID string, policy domain.SessionInterfaceTransitionPolicy) (domain.SessionInterfaceTransition, error) {
@@ -74,6 +75,7 @@ func (m *fakeHandoffMover) StartAccountTransition(ctx context.Context, id domain
 		ID: uuid.NewString(), SessionID: id, SourceMode: domain.SessionModeChat, TargetMode: domain.SessionModeChat,
 		Policy: policy, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict, Phase: domain.SessionInterfaceTransitionRequested,
 		SourceAccountID: source, TargetAccountID: accountID, CreatedAt: now, UpdatedAt: now,
+		ResumeTurnID: m.resumeTurnID, ResumeHarness: domain.HarnessClaudeCode,
 	})
 	if err != nil {
 		return domain.SessionInterfaceTransition{}, err
@@ -628,6 +630,78 @@ func TestAccountMoveKeepsTheQueueBehindALimitedRequestOffTheOldAccount(t *testin
 			}
 			if waits, err := hh.svc.QueueWaitsForResume(ctx, testSession, before.Add(-72*time.Hour)); err != nil || waits {
 				t.Fatalf("a message sent during the move waits = %v, %v", waits, err)
+			}
+		})
+	}
+}
+
+// Failing the queue would make it the latest request, and the stopped one could
+// never be resumed.
+func TestAStopAfterAnAccountMoveKeepsTheRequestAndItsQueue(t *testing.T) {
+	restart := func(ctx context.Context, hh *handoffHarness, conversationID string) error {
+		return hh.st.SettleOrphanedTurns(ctx, testSession, conversationID, hh.now())
+	}
+	for _, tc := range []struct {
+		name    string
+		resumes bool
+		stop    func(context.Context, *handoffHarness, string) error
+		want    domain.TurnState
+	}{
+		{"the daemon restarts", true, restart, domain.TurnStateQueued},
+		{"the daemon restarts, without a resume", false, restart, domain.TurnStateQueued},
+		{"the app quits", true, func(ctx context.Context, hh *handoffHarness, _ string) error {
+			return hh.svc.TerminateAll(ctx)
+		}, domain.TurnStateQueued},
+		{"the agent stops", true, func(ctx context.Context, hh *handoffHarness, _ string) error {
+			return hh.svc.ExitChat(ctx, testSession)
+		}, domain.TurnStateQueued},
+		{"the session ends", true, func(ctx context.Context, hh *handoffHarness, _ string) error {
+			return hh.svc.StopChat(ctx, testSession)
+		}, domain.TurnStateFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			send := func(text string) domain.ConversationTurn {
+				turn, err := hh.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, ClientMessageID: text, Origin: domain.MessageOriginAutomation})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return turn
+			}
+			first := send("finish this task")
+			send("queued note")
+			hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: first.ProviderTurnID,
+				TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+			failedTurnSnapshot(t, hh.harness, first.ID)
+			if tc.resumes {
+				hh.mover.resumeTurnID = first.ID
+			}
+			if _, err := hh.mover.StartAccountTransition(ctx, testSession, handoffTarget, domain.SessionInterfaceTransitionDrain); err != nil {
+				t.Fatal(err)
+			}
+			hh.mover.finish(t, domain.SessionInterfaceTransitionCompleted)
+			if tc.resumes {
+				send("later note")
+				if got := hh.conv.sentTexts(); len(got) != 1 {
+					t.Fatalf("the agent received %v ahead of the request the move resumes", got)
+				}
+			}
+
+			if err := tc.stop(ctx, hh, first.ConversationID); err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := hh.st.LoadConversationSnapshot(ctx, first.ConversationID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := turnStateByText(t, snapshot)["queued note"]; got != tc.want {
+				t.Fatalf("the queued message is %s, want %s", got, tc.want)
+			}
+			turn, err := hh.svc.UsageLimitedTurn(ctx, testSession)
+			if resumable := err == nil && turn.ID == first.ID; resumable != (tc.want == domain.TurnStateQueued) {
+				t.Fatalf("the stopped request can be resumed = %v, %v", resumable, err)
 			}
 		})
 	}

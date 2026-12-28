@@ -115,7 +115,7 @@ type SessionInterfaceTransition struct {
 	SourceAccountID string `json:"sourceAccountId,omitempty"`
 	TargetAccountID string `json:"targetAccountId,omitempty"`
 	// ResumeTurnID is the usage-limited turn an account move's caller resumes on
-	// the new account. It is not stored: a restarted daemon forgets it.
+	// the new account. It is cleared once nothing is left to resume.
 	ResumeTurnID string `json:"-"`
 	// ResumeHarness is the agent that turn is resumed on: two agents can share an account.
 	ResumeHarness AgentHarness `json:"-"`

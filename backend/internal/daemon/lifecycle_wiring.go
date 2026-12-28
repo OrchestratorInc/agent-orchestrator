@@ -1153,6 +1153,11 @@ func (c chatLauncher) AbortChatHandoff(id domain.SessionID) {
 	c.svc.AbortChatHandoff(id)
 }
 
+// ExitChat stops the chat's agent and keeps its session.
+func (c chatLauncher) ExitChat(ctx context.Context, id domain.SessionID) error {
+	return c.svc.ExitChat(ctx, id)
+}
+
 func (c chatLauncher) StopChat(ctx context.Context, id domain.SessionID) error {
 	return c.svc.StopChat(ctx, id)
 }

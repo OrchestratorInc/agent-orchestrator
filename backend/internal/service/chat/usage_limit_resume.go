@@ -134,7 +134,8 @@ func (c *Controller) sendQueuedRetryLocked(ctx context.Context, sourceID string,
 	return sent, err
 }
 
-// DrainQueuedOnAccount is DrainQueued, refused once a move takes the session off accountID.
+// DrainQueuedOnAccount is DrainQueued, refused once a move takes the session off
+// accountID. A request that failed, or may not have arrived, keeps the queue waiting.
 func (s *Service) DrainQueuedOnAccount(ctx context.Context, id domain.SessionID, accountID string) error {
 	controller, err := s.Controller(id)
 	if err != nil {
@@ -144,6 +145,15 @@ func (s *Service) DrainQueuedOnAccount(ctx context.Context, id domain.SessionID,
 	defer controller.sendMu.Unlock()
 	if err := s.stayedOnAccountLocked(ctx, controller, accountID); err != nil {
 		return err
+	}
+	if store, ok := s.store.(usageLimitStore); ok {
+		latest, err := store.LatestAutoResumeTurn(ctx, controller.conversation.ID)
+		if err != nil && !errors.Is(err, domain.ErrNoConversationTurn) {
+			return err
+		}
+		if err == nil && latest.State == domain.TurnStateFailed {
+			return nil
+		}
 	}
 	return controller.drainLockedWithLimit(ctx, true, 1)
 }

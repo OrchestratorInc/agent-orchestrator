@@ -245,6 +245,27 @@ func (s *transitionStore) ListActiveSessionInterfaceTransitions(context.Context)
 	return out, nil
 }
 
+func (s *transitionStore) ListSessionInterfaceTransitionsAwaitingResume(context.Context) ([]domain.SessionInterfaceTransition, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []domain.SessionInterfaceTransition
+	for _, rec := range s.transitions {
+		if rec.ResumeTurnID != "" {
+			out = append(out, rec)
+		}
+	}
+	return out, nil
+}
+
+func (s *transitionStore) FinishSessionInterfaceTransitionResume(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.transitions[id]
+	rec.ResumeTurnID, rec.ResumeHarness = "", ""
+	s.transitions[id] = rec
+	return nil
+}
+
 func (s *transitionStore) ListDeliverableSessionInterfaceTransitions(context.Context) ([]domain.SessionInterfaceTransition, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

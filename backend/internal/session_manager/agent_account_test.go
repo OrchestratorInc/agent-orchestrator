@@ -946,6 +946,7 @@ type limitedQueueChat struct {
 	*transitionChat
 	mu      sync.Mutex
 	limited bool
+	stopped bool
 	// readErr fails the reads of the limit; resumeErr fails a resume.
 	readErr, resumeErr error
 	drainErrs          []error
@@ -960,6 +961,8 @@ func (c *limitedQueueChat) set(change func()) {
 	defer c.mu.Unlock()
 	change()
 }
+
+func (c *limitedQueueChat) HasLiveChatController(domain.SessionID) bool { return !c.stopped }
 
 func (c *limitedQueueChat) QueueWaitsForResume(_ context.Context, _ domain.SessionID, since time.Time) (bool, error) {
 	c.mu.Lock()
@@ -1280,6 +1283,84 @@ func TestAMessageSentDuringAnAccountMoveWaitsForTheResume(t *testing.T) {
 	})
 	if err := manager.deliverAllTransitionMessages(t.Context()); err != nil || len(inner.relayIDs) != 2 {
 		t.Fatalf("sent %v, %v; want both messages after the resume", inner.relayIDs, err)
+	}
+}
+
+// The move's row is all a restarted daemon has: it names the request, the
+// account and the agent.
+func TestARestartedDaemonFinishesTheAccountMovesResume(t *testing.T) {
+	grace := accountMoveResumeGrace
+	accountMoveResumeGrace = 200 * time.Millisecond
+	t.Cleanup(func() { accountMoveResumeGrace = grace })
+	resumed := []string{"turn-limited on acct-b as claude-code"}
+	for _, tc := range []struct {
+		name      string
+		phase     domain.SessionInterfaceTransitionPhase
+		stopped   bool
+		change    func(*Manager, *transitionStore) error
+		resumeErr error
+		want      []string
+		sends     int
+	}{
+		{name: "after a completed move", phase: domain.SessionInterfaceTransitionCompleted, want: resumed, sends: 1},
+		{name: "after a move whose completion was not recorded", phase: domain.SessionInterfaceTransitionRecovery, want: resumed, sends: 1},
+		{name: "after a failed move", phase: domain.SessionInterfaceTransitionFailed, sends: 1},
+		{name: "not on another account", phase: domain.SessionInterfaceTransitionRecovery, resumeErr: ports.ErrAgentAccountChanged, want: resumed, sends: 1},
+		{name: "not while its agent is stopped", phase: domain.SessionInterfaceTransitionCompleted, stopped: true},
+		{name: "not once the session ended", phase: domain.SessionInterfaceTransitionCompleted, change: func(_ *Manager, store *transitionStore) error {
+			rec := store.sessions["session-1"]
+			rec.IsTerminated = true
+			store.sessions["session-1"] = rec
+			return nil
+		}},
+		{name: "not once it was taken back", phase: domain.SessionInterfaceTransitionCompleted, change: func(manager *Manager, _ *transitionStore) error {
+			return manager.dropAccountMoveResume(t.Context(), "session-1")
+		}, sends: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, store, _, inner, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+			chat := &limitedQueueChat{transitionChat: inner, limited: true, stopped: tc.stopped, resumeErr: tc.resumeErr}
+			manager.chat = chat
+			at := manager.clock().Add(-time.Minute)
+			move := domain.SessionInterfaceTransition{ID: "move", SessionID: "session-1", Phase: tc.phase,
+				SourceMode: domain.SessionModeChat, TargetMode: domain.SessionModeChat, SourceAccountID: "device-claude", TargetAccountID: "acct-b",
+				ResumeTurnID: "turn-limited", ResumeHarness: domain.HarnessClaudeCode, CreatedAt: at, UpdatedAt: at, CompletedAt: at}
+			store.transitions[move.ID] = move
+			if err := store.EnqueueSessionInterfaceTransitionMessage(t.Context(), move.ID, "during", "one more thing", at, ports.MessageDeliveryOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.change != nil {
+				if err := tc.change(manager, store); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 3 {
+				_ = manager.deliverAllTransitionMessages(t.Context())
+			}
+			if tc.stopped {
+				time.Sleep(5 * accountMoveResumeGrace)
+				if awaiting, err := store.ListSessionInterfaceTransitionsAwaitingResume(t.Context()); err != nil || len(awaiting) != 1 {
+					t.Fatalf("awaiting = %v, %v; want the resume kept for when the agent starts", awaiting, err)
+				}
+			} else {
+				awaitCondition(t, func() bool {
+					awaiting, err := store.ListSessionInterfaceTransitionsAwaitingResume(t.Context())
+					return err == nil && len(awaiting) == 0
+				})
+			}
+			if tc.sends > 0 {
+				awaitCondition(t, func() bool {
+					pending, err := store.ListPendingSessionInterfaceTransitionMessages(t.Context(), move.ID)
+					return err == nil && len(pending) == 0
+				})
+			}
+			time.Sleep(2 * accountMoveResumeGrace)
+			chat.set(func() {
+				if !slices.Equal(chat.resumed, tc.want) || len(inner.relayIDs) != tc.sends {
+					t.Fatalf("resumed %v and sent %d messages, want %v and %d", chat.resumed, len(inner.relayIDs), tc.want, tc.sends)
+				}
+			})
+		})
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,8 @@ type interfaceTransitionStore interface {
 	EnqueueSessionInterfaceTransitionMessage(context.Context, string, string, string, time.Time, ports.MessageDeliveryOptions) error
 	ListPendingSessionInterfaceTransitionMessages(context.Context, string) ([]domain.SessionInterfaceTransitionMessage, error)
 	MarkSessionInterfaceTransitionMessageDelivered(context.Context, int64, time.Time) error
+	ListSessionInterfaceTransitionsAwaitingResume(context.Context) ([]domain.SessionInterfaceTransition, error)
+	FinishSessionInterfaceTransitionResume(context.Context, string) error
 }
 
 type chatHandoffLauncher interface {
@@ -348,12 +351,6 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 	run := &interfaceTransitionRun{cancel: cancel, done: make(chan struct{})}
 	m.transitionMu.Lock()
 	m.transitions[transition.SessionID] = run
-	if transition.ResumeTurnID != "" {
-		if m.resumingMoves == nil {
-			m.resumingMoves = map[string]domain.SessionID{}
-		}
-		m.resumingMoves[transition.ID] = transition.SessionID
-	}
 	m.transitionMu.Unlock()
 	go m.runInterfaceTransition(runCtx, transition, run)
 	return nil
@@ -1790,8 +1787,11 @@ func (m *Manager) deliverTransitionMessages(
 		}
 		boundaryErr = m.deliverTransitionBoundary(ctx, store, transition, message)
 	}
-	if len(messages) == 0 || m.resumesFirst(transition.SessionID) {
+	if len(messages) == 0 {
 		return nil
+	}
+	if first, err := resumesFirst(ctx, store, transition.SessionID); err != nil || first {
+		return err
 	}
 	rec, err := m.waitForTransitionDeliveryReady(ctx, transition.SessionID, time.Time{})
 	if err != nil {
@@ -1811,8 +1811,8 @@ func (m *Manager) deliverTransitionMessages(
 	// error that leaves the message pending in this durable outbox for the next
 	// delivery attempt, so nothing is lost or concatenated.
 	for _, message := range messages {
-		if m.resumesFirst(transition.SessionID) {
-			return nil
+		if first, err := resumesFirst(ctx, store, transition.SessionID); err != nil || first {
+			return err
 		}
 		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, SenderName: message.SenderName, SenderHost: message.SenderHost, InteractionAt: message.CreatedAt}); err != nil {
 			return errors.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, err)
@@ -1941,13 +1941,6 @@ func (m *Manager) queueDuringInterfaceTransition(
 // happy path. The immediate attempt makes rollback/cancellation responsive;
 // the daemon-lifetime worker retains responsibility after any transient error.
 func (m *Manager) settleTransitionMessages(transition domain.SessionInterfaceTransition) {
-	defer m.wakeTransitionMessageDispatcher()
-	resumed := func() {
-		m.transitionMu.Lock()
-		defer m.transitionMu.Unlock()
-		delete(m.resumingMoves, transition.ID)
-	}
-	defer resumed()
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
 		m.logger.Error("interface transition: store does not support queued messages", "transitionID", transition.ID)
@@ -1959,15 +1952,16 @@ func (m *Manager) settleTransitionMessages(transition domain.SessionInterfaceTra
 	if err != nil {
 		m.logger.Error("interface transition: read terminal state for queued messages",
 			"transitionID", transition.ID, "error", err)
+		m.wakeTransitionMessageDispatcher()
 		return
 	}
+	if ok && current.Phase.Terminal() && current.ResumeTurnID != "" && !m.finishAccountMoveResume(store, current) {
+		return
+	}
+	defer m.wakeTransitionMessageDispatcher()
 	if !ok || !current.Phase.Terminal() {
 		return
 	}
-	if transition.ResumeTurnID != "" && current.Phase == domain.SessionInterfaceTransitionCompleted {
-		m.deliverQueuedOnceResumed(transition)
-	}
-	resumed()
 	if err := m.deliverTransitionMessages(context.Background(), current); err != nil {
 		m.logger.Error("interface transition: queued-message delivery deferred",
 			"transitionID", transition.ID, "error", err)
@@ -1976,21 +1970,24 @@ func (m *Manager) settleTransitionMessages(transition domain.SessionInterfaceTra
 }
 
 // resumesFirst holds messages sent during a move until its stopped request resumed.
-func (m *Manager) resumesFirst(id domain.SessionID) bool {
-	m.transitionMu.Lock()
-	defer m.transitionMu.Unlock()
-	for _, session := range m.resumingMoves {
-		if session == id {
-			return true
-		}
-	}
-	return false
+func resumesFirst(ctx context.Context, store interfaceTransitionStore, id domain.SessionID) (bool, error) {
+	awaiting, err := store.ListSessionInterfaceTransitionsAwaitingResume(ctx)
+	return slices.ContainsFunc(awaiting, func(move domain.SessionInterfaceTransition) bool { return move.SessionID == id }), err
 }
 
 func (m *Manager) deliverAllTransitionMessages(ctx context.Context) error {
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
 		return nil
+	}
+	awaiting, err := store.ListSessionInterfaceTransitionsAwaitingResume(ctx)
+	if err != nil {
+		return err
+	}
+	for _, transition := range awaiting {
+		if transition.Phase.Terminal() {
+			go m.settleTransitionMessages(transition)
+		}
 	}
 	transitions, err := store.ListDeliverableSessionInterfaceTransitions(ctx)
 	if err != nil {
