@@ -1683,7 +1683,9 @@ export function CloudSessionChatSurface({
 				const held = shown ? liveStateRef.current : undefined;
 				// The save before it got no answer: what Cloud holds is read again first.
 				if (!held?.live && unanswered(failed)) throw failed;
-				const saved = approvalOnly && !modelUnsavedRef.current.has(settingsKey) && held?.settings && Object.keys(held.settings).length > 0 ? held.settings : undefined;
+				if (approvalOnly && modelBlocked && !held?.live) return;
+				const saved = approvalOnly && modelBlocked ? held?.settings ?? {}
+					: approvalOnly && !modelUnsavedRef.current.has(settingsKey) && held?.settings && Object.keys(held.settings).length > 0 ? held.settings : undefined;
 				const { models: listed, pendingModel: pending, inheritedModel } = shown ? listedModelsRef.current : listedAtPick;
 				const model = cloudCatalogModel(listed, next.model ?? inheritedModel ?? pending) ?? listed.find((item) => item.default);
 				const fastMode = next.fastMode && model?.supportsFast;
@@ -2179,16 +2181,18 @@ export function CloudSessionChatSurface({
 		try { writeCloudTurnSettings(settingsKey, { ...next, approvalMode: readCloudTurnSettings(settingsKey).approvalMode, unsavedApproval: next.unsavedApproval }); } catch { /* keep the mounted choice */ }
 	}, [switching, settingsLocked, lastSwitch, lastChosen, modelsQuery.isSuccess, session.provider, awaitingAgyCatalog, catalogQuery.dataUpdatedAt, eventsSettled, history?.hasOlder, history?.loadingOlder, history?.recentPending, modelsQuery.dataUpdatedAt, oldestSequence, settingsKey]);
 	const verifyingNative = Boolean(hasNativeCatalog && settings.model && readSeenNativeSettings(nativeKey)?.model === settings.model &&
+		(workspaceReady || lastSwitch?.sourceModel === settings.model) &&
 		(!eventsSettled || !modelsQuery.isFetchedAfterMount || !modelsQuery.isSuccess || awaitingAgyCatalog));
+	const modelBlocked = verifyingNative || Boolean(unavailablePick);
 	useEffect(() => {
-		if (switching || verifyingNative || unavailablePick || modelsQuery.failureReason instanceof CloudAgentChanged || !liveCanConfigure || oldAgentLive || !historyRead || settingsRef.current.key !== settingsKey) return;
-		const seeds = liveSettingsEmpty && seededSettingsRef.current !== settingsKey && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0;
-		seededSettingsRef.current = settingsKey;
+		if (switching || modelsQuery.failureReason instanceof CloudAgentChanged || !liveCanConfigure || oldAgentLive || !historyRead || settingsRef.current.key !== settingsKey) return;
+		const seeds = !modelBlocked && liveSettingsEmpty && seededSettingsRef.current !== settingsKey && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0;
+		if (!modelBlocked) seededSettingsRef.current = settingsKey;
 		if (seeds) shareSettingsNow(settingsRef.current.settings);
 		if (seeds || !approvalUnsaved || sharing) return;
 		const retry = setTimeout(() => shareSettingsNow({ ...settingsRef.current.settings, approvalOnly: true }), shareFailed ? CLOUD_SETTINGS_SHARE_RETRY_MS : 0);
 		return () => clearTimeout(retry);
-	}, [switching, verifyingNative, unavailablePick, modelsQuery.failureReason, approvalUnsaved, historyRead, liveCanConfigure, oldAgentLive, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
+	}, [switching, modelBlocked, modelsQuery.failureReason, approvalUnsaved, historyRead, liveCanConfigure, oldAgentLive, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
 	// A waking session's worker connects in these events, polled every second,
 	// before the sessions list's slower poll says so: refresh the session then,
 	// so Chat stops waiting for a worker that is already back.
@@ -2299,7 +2303,13 @@ export function CloudSessionChatSurface({
 			sentBefore = sentApprovalRef.current;
 			return closedRef.current || settled();
 		});
-		if (agentsRef.current.get(session.id) !== agent) throw new AoError(AGENT_SWITCH_FAILED, appI18n.t("agentSwitch.switchFailed"));
+		const current = agentsRef.current.get(session.id);
+		if (current !== agent) {
+			const changed = current && current.provider !== session.provider
+				? appI18n.t("agentSwitch.switchedFromTo", { from: agentLabel(session.provider), to: agentLabel(current.provider) })
+				: appI18n.t("agentSwitch.switched");
+			throw new AoError(AGENT_SWITCH_FAILED, `${changed}. ${appI18n.t("chat.draft.sendFailed")}`);
+		}
 		if (!shown()) return { ...before, approvalMode: unreadCloudApproval(session.provider, { mode: before.approvalMode, unsaved: before.unsavedApproval }, sentBefore) };
 		const problem = guardForSend().deliveryProblem;
 		if (problem) throw new AoError("validation_error", problem);

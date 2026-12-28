@@ -5320,11 +5320,11 @@ describe("CloudSessionChatSurface", () => {
 			reconnectEvents.mockReset();
 		});
 		const savedModes = () => cloudMocks.setSessionChatSettings.mock.calls.map(([, , settings]) => settings.approvalMode);
-		async function open(first?: CloudCpSessionLive) {
+		async function open(first?: CloudCpSessionLive, runtimeConnected = true) {
 			cloudLive.current = first;
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 			const draw = (provider = "claude-code", id = session.id) => <QueryClientProvider client={queryClient}>
-				<CloudSessionChatSurface session={{ ...session, id, provider: provider as "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+				<CloudSessionChatSurface session={{ ...session, id, runtimeConnected, provider: provider as "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
 			</QueryClientProvider>;
 			const view = render(draw());
 			await waitFor(() => expect(chat()?.onSend).toBeTypeOf("function"));
@@ -5335,6 +5335,51 @@ describe("CloudSessionChatSurface", () => {
 				await act(async () => { view.rerender(draw(provider, id)); });
 			} };
 		}
+
+		it("retries a stricter mode when reopening a paused chat without replacing Cloud's model", async () => {
+			keep({ model: "sonnet", approvalMode: "accept-edits", unsavedApproval: { replaces: ["bypass-permissions"] } });
+			localStorage.setItem("cloud-chat-native:org-1:session-1:claude-code", JSON.stringify({ model: "sonnet" }));
+			await open(live({ model: "opus", reasoningEffort: "high", approvalMode: "bypass-permissions" }), false);
+			expect(shown()).toBe("accept-edits");
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, {
+				model: "opus", reasoningEffort: "high", approvalMode: "accept-edits",
+			}));
+			await waitFor(() => expect(kept()).not.toHaveProperty("unsavedApproval"));
+			expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
+		});
+
+		it("seeds a paused chat's settings from the owner's kept mode and last native model", async () => {
+			keep({ model: "sonnet", approvalMode: "accept-edits" });
+			localStorage.setItem("cloud-chat-native:org-1:session-1:claude-code", JSON.stringify({ model: "sonnet" }));
+			await open(live({}), false);
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, {
+				model: "sonnet", approvalMode: "accept-edits",
+			}));
+		});
+
+		it("saves only the stricter mode while a paused chat still has the previous agent's model", async () => {
+			keep({ model: "gpt-6.3-astra", approvalMode: "accept-edits", unsavedApproval: { replaces: [] } });
+			localStorage.setItem("cloud-chat-native:org-1:session-1:claude-code", JSON.stringify({ model: "gpt-6.3-astra" }));
+			cloudMocks.listChatEvents.mockResolvedValue({ events: [{ sessionId: session.id, sequence: 10, type: "chat.agent_switched",
+				payload: { sourceHarness: "codex", sourceModel: "gpt-6.3-astra", targetHarness: "claude-code" }, createdAt: session.updatedAt }], hasMore: false, nextAfter: 10 });
+			await open(live({}), false);
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, { approvalMode: "accept-edits" }));
+			expect(kept().model).toBe("gpt-6.3-astra");
+		});
+
+		it("saves a stricter mode even when the local model cannot be sent", async () => {
+			keep({ model: "retired", approvalMode: "accept-edits", unsavedApproval: { replaces: ["bypass-permissions"] } });
+			cloudMocks.listChatModels.mockResolvedValue({ models: [{ id: "opus", displayName: "Opus", default: true }] });
+			const view = await open();
+			await waitFor(() => expect(chat().commandError).toContain("retired"));
+			await view.show(live({ model: "opus", approvalMode: "bypass-permissions" }));
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledWith("org-1", session.id, {
+				model: "opus", approvalMode: "accept-edits",
+			}));
+			expect(kept().model).toBe("retired");
+			await expect(chat().onSend("stay put")).rejects.toThrow("retired");
+			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+		});
 
 		it("shows and sends the mode picked on another device", async () => {
 			await open(live({ approvalMode: "accept-edits" }));
@@ -5845,6 +5890,7 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(chat().busy).toBe(true));
 			await view.show(live({}), "codex");
 			await act(async () => { await refusal; });
+			await waitFor(() => expect(chat().commandError).toMatch(/Switched from Claude Code to Codex.*Message not sent/));
 			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 		});
 
