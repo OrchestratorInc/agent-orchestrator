@@ -1427,7 +1427,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		const snapshot = queryClient.getQueryState(workspaceQueryKey);
 		const initial = coldStartDaemon.current;
 		coldStartDaemon.current = undefined;
-		if (initial?.state === "ready" && initial.port === daemonStatus.port && initial.pid === daemonStatus.pid && snapshot?.status === "success") {
+		if (initial?.state === "ready" && initial.port === daemonStatus.port && initial.pid === getApiDaemonStatus().pid && snapshot?.status === "success") {
 			setWorkspaceStartupState("ready");
 			return;
 		}
@@ -1445,7 +1445,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		return () => {
 			active = false;
 		};
-	}, [daemonStatus.pid, daemonStatus.port, daemonStatus.state, queryClient]);
+	}, [daemonStatus.port, daemonStatus.state, queryClient]);
 
 	// The first confirmed fetch may fail transiently even though the daemon is
 	// ready. React Query keeps polling and the event transport may invalidate
