@@ -1,9 +1,9 @@
 import { agentLabel } from "./agent-options";
 import type { AgentInfo } from "./agent-select-options";
 import type { CloudCpProviderConnection } from "./cloud-cp";
-import { CLOUD_AGENTS, offeredCloudAgents } from "../../../../packages/shared/cloud/agents";
+import { CLOUD_AGENTS, cloudAgentOffered } from "../../../../packages/shared/cloud/agents";
 
-export { cloudAgentOffered, offeredCloudAgents as offeredCloudAgentProviders } from "../../../../packages/shared/cloud/agents";
+export { cloudAgentOffered };
 
 /** The agents AO cloud offers: the ones with a cloud login on the Harness
  * settings page. Each must be accepted by the control plane's
@@ -11,7 +11,16 @@ export { cloudAgentOffered, offeredCloudAgents as offeredCloudAgentProviders } f
  * local's full AGENT_OPTIONS list, cloud has no "install" step, so any
  * unlisted agent would just be a dead end. One list with the phone
  * (packages/shared/cloud/agents.ts), so an agent added there is offered by both. */
-export const CLOUD_AGENT_PROVIDERS = CLOUD_AGENTS;
+export const CLOUD_AGENT_PROVIDERS = [...CLOUD_AGENTS, "perplexity"] as const;
+
+/** Perplexity's login cannot be stored: the person approves it in each session's terminal. */
+export const SESSION_SIGN_IN_AGENT = "perplexity";
+export const SESSION_SIGN_IN_CREDENTIAL = "session_sign_in";
+export const SESSION_SIGN_IN_FEATURE = "session-sign-in";
+
+export function offeredCloudAgentProviders(chatHarnesses: readonly string[] | undefined): (typeof CLOUD_AGENT_PROVIDERS)[number][] {
+	return CLOUD_AGENT_PROVIDERS.filter((agent) => cloudAgentOffered(agent, chatHarnesses));
+}
 
 /** The cloud harnesses the model warmer loads ahead of time: those whose CLI the
  * control plane pins, so it keeps a model list for them. OpenCode has none yet,
@@ -87,7 +96,7 @@ export function cloudAgentInfos(
 	endpointReady?: ReadonlySet<string>,
 	chatHarnesses?: readonly string[],
 ): AgentInfo[] {
-	return offeredCloudAgents(chatHarnesses).map((id) => {
+	return offeredCloudAgentProviders(chatHarnesses).filter((id) => id !== SESSION_SIGN_IN_AGENT || isCloudHarnessConnected(connections, id)).map((id) => {
 		const authorized = isCloudHarnessConnected(connections, id) || Boolean(endpointReady?.has(id));
 		return {
 			id,

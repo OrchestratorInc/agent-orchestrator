@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRendererCloudCpClient } from "../hooks/useCloudCp";
 import type { CloudCpAgentProvider, CloudCpProviderConnection } from "./cloud-cp";
-import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered } from "./cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, SESSION_SIGN_IN_AGENT } from "./cloud-agents";
 import { selectActiveOrganization } from "./cloud-offering";
 import { settingsQueryKey, type Settings } from "../hooks/useSettings";
 import { seedCreatedFreestyleSession } from "../hooks/useWorkspaceQuery";
@@ -26,7 +26,7 @@ import { cloudDefaultInterfaceMode, createCloudSession } from "./cloud-session-c
 const ORCHESTRATOR_PREFERRED_HARNESSES: readonly string[] = ["codex"];
 const CLOUD_ORCHESTRATOR_HARNESS_PRIORITY: readonly CloudCpAgentProvider[] = [
 	...ORCHESTRATOR_PREFERRED_HARNESSES,
-	...CLOUD_AGENT_PROVIDERS.filter((provider) => !ORCHESTRATOR_PREFERRED_HARNESSES.includes(provider)),
+	...CLOUD_AGENT_PROVIDERS.filter((provider) => provider !== SESSION_SIGN_IN_AGENT && !ORCHESTRATOR_PREFERRED_HARNESSES.includes(provider)),
 ] as readonly CloudCpAgentProvider[];
 
 function connectedProviders(

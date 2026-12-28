@@ -14394,10 +14394,12 @@ components:
             reclaimed (compactChat), automations when cloud automations can
             be scheduled (createAutomation), automations.call when they can
             also run when called (trigger call, callAutomation), service-keys when members make
-            API keys (createServiceKey), secrets when projects and people keep write-only
-            secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns
-            when a person can run a command the agent wrote on a session's
-            computer (runSessionCommand), orchestrator-on-coder when a project
+            API keys (createServiceKey), session-sign-in when an agent account
+            may be session_sign_in, so Perplexity can be offered, secrets when
+            projects and people keep write-only secrets for Cloud sessions
+            (listProjectSecrets, listMySecrets), session.commandRuns when a
+            person can run a command the agent wrote on a session's computer
+            (runSessionCommand), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own

@@ -751,6 +751,8 @@
 	"cloudCredential.apiKeyHelp": "Crie uma chave em <link/> e cole aqui.",
 	"cloudCredential.chatgptLoginDescription": "Entre no navegador com a conta do ChatGPT que tem sua assinatura do Codex.",
 	"cloudCredential.googleLoginDescription": "Entre no navegador com a conta do Google que você usa com o Antigravity.",
+	"cloudCredential.sessionSignIn": "Entrar em cada sessão",
+	"cloudCredential.sessionSignInDescription": "{{agent}} pede que você aprove o login no terminal de cada sessão na nuvem. Qualquer pessoa que possa usar a sessão pode usar esse login.",
 	"cloudCredential.googleLoginUnavailable": "O login no Antigravity não está disponível nesta versão.",
 	"cloudCredential.chatgptLoginUnavailable": "Uma janela do navegador será aberta para que você entre com a conta do ChatGPT que tem sua assinatura do Codex. Nenhum token de acesso é colado ou exibido.",
 	"cloudCredential.failed": "Não foi possível conectar a credencial. Tente novamente.",

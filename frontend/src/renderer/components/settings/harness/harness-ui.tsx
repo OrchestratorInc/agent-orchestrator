@@ -100,7 +100,7 @@ export function closeLoginMethodOnEscape(event: KeyboardEvent<HTMLElement>, clos
 export function LoginMethodRow({ icon: MethodIcon, label, open, trailing, error = false, hint, secondary = false, busy = false, endIcon: EndIcon = ExternalLink, disabled, onClick }: {
 	icon: typeof ExternalLink; label: string; open?: boolean;
 	trailing?: string; error?: boolean; hint?: string;
-	secondary?: boolean; busy?: boolean; endIcon?: typeof ExternalLink; disabled?: boolean; onClick: () => void;
+	secondary?: boolean; busy?: boolean; endIcon?: typeof ExternalLink | null; disabled?: boolean; onClick: () => void;
 }) {
 	const hintId = useId();
 	const description = trailing || hint;
@@ -110,6 +110,6 @@ export function LoginMethodRow({ icon: MethodIcon, label, open, trailing, error 
 		{description ? <span id={hintId} className={trailing ? cn("shrink-0 truncate text-xs leading-4", error ? "text-error" : "text-settings-muted") : "sr-only"}>{description}</span> : null}
 		{busy ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
 			: open !== undefined ? <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />
-			: <EndIcon className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" />}
+			: EndIcon ? <EndIcon className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" /> : null}
 	</Pressable>;
 }
