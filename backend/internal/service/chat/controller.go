@@ -2103,7 +2103,7 @@ func (c *Controller) sendLocked(
 func (c *Controller) RetryTurn(ctx context.Context, turnID string) (domain.ConversationTurn, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	return c.retryTurnLocked(ctx, turnID, false, LimitResolvedRetried)
+	return c.retryTurnLocked(ctx, turnID, nil, LimitResolvedRetried)
 }
 
 // sendBlocked is why the provider cannot take a prompt now, such as a rollback
@@ -2148,7 +2148,7 @@ func (c *Controller) finishRecordedRollback(ctx context.Context, err error) bool
 	return true
 }
 
-func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoResume bool, resolution string) (domain.ConversationTurn, error) {
+func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVersion *int64, resolution string) (domain.ConversationTurn, error) {
 	if c.handoffActive() || c.endpointRefreshActive() {
 		return domain.ConversationTurn{}, ErrControllerHandoff
 	}
@@ -2242,12 +2242,12 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoRes
 		AuthoredByUser:      prompt.AuthoredByUser,
 	}
 	var created bool
-	if autoResume {
+	if armVersion != nil {
 		store, ok := c.store.(usageLimitStore)
 		if !ok {
 			return domain.ConversationTurn{}, ErrUsageLimitAutoResumeInvalid
 		}
-		created, err = store.AppendAutoResumeRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, retryMessage, newTurnID, turnID, now)
+		created, err = store.AppendAutoResumeRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, retryMessage, newTurnID, turnID, *armVersion, now)
 	} else if c.reviewID == "" {
 		created, err = c.store.AppendRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, retryMessage, newTurnID, turnID, now)
 	} else {
