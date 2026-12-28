@@ -142,6 +142,29 @@ async function testCancelledTrustedClick(): Promise<void> {
 	}
 }
 
+async function testVisibilityCheckInSkippedContainer(): Promise<void> {
+	const window = new BrowserWindow({ show: false });
+	try {
+		await window.loadURL(`data:text/html,${encodeURIComponent(`<!doctype html>
+			<style>.container{container-type:inline-size;display:inline-block;content-visibility:auto}</style>
+			<body><script>
+			const children = [0, 1, 2].map(() => {
+				const container = document.createElement("span");
+				container.className = "container";
+				document.body.append(container);
+				return container.appendChild(document.createElement("span"));
+			});
+			children.forEach(child => child.checkVisibility());
+			document.body.style.fontSize = "14px";
+			window.visibility = children.map(child => child.checkVisibility());
+		</script>`)}`);
+		assert.deepEqual(await window.webContents.executeJavaScript("window.visibility"), [true, true, true]);
+		process.stdout.write("visibility checks inside skipped size containers keep the page alive\n");
+	} finally {
+		window.destroy();
+	}
+}
+
 async function run(): Promise<void> {
 	await app.whenReady();
 	const fixture = await readFile(fixturePath, "utf8");
@@ -232,6 +255,7 @@ async function run(): Promise<void> {
 
 	const window = new BrowserWindow({ show: true, width: 800, height: 600 });
 	await testCancelledTrustedClick();
+	await testVisibilityCheckInSkippedContainer();
 	// Initialize the owning window before attaching a WebContentsView. On
 	// Windows and Xvfb, a never-navigated BrowserWindow can leave the child
 	// renderer unscheduled even though the native view is marked visible.
@@ -396,6 +420,7 @@ async function run(): Promise<void> {
 					throw new Error(`unexpected integration action: ${action}`);
 			}
 		},
+		reconcileTargets: () => undefined,
 		closeSession: async () => undefined,
 		dispose: async () => undefined,
 	} as unknown as AgentBrowserRuntime;
@@ -509,6 +534,17 @@ async function run(): Promise<void> {
 		const opener = activeWebContents();
 		await opener.executeJavaScript("guardEnabled = false");
 		await opener.loadURL(`http://127.0.0.1:${address.port}/destination`);
+		const ensure = ipcHandlers.get("browser:ensure");
+		const openTab = ipcHandlers.get("browser:openTab");
+		const selectTab = ipcHandlers.get("browser:selectTab");
+		const getTabs = ipcHandlers.get("browser:getTabs");
+		assert.ok(ensure && openTab && selectTab && getTabs);
+		const sender = { sender: shellWebContents };
+		const { viewId } = await ensure(sender, "integration-session") as { viewId: string };
+		const { activeTabId: openerTabId } = getTabs(sender, viewId) as BrowserTabsState;
+		const { activeTabId: unrelatedTabId } = await openTab(sender, { viewId, url: dragURL }) as BrowserTabsState;
+		assert.notEqual(unrelatedTabId, openerTabId);
+		await selectTab(sender, { viewId, tabId: openerTabId });
 		const popupURL = `http://localhost:${address.port}/popup`;
 		async function deadline<T>(pending: Promise<T>): Promise<T> {
 			let timer: ReturnType<typeof setTimeout> | undefined;
@@ -542,8 +578,9 @@ async function run(): Promise<void> {
 			assert.equal(popup.session, opener.session, "popup must share its opener's browser profile");
 			assert.deepEqual(await popup.executeJavaScript("({require: typeof require, process: typeof process})"),
 				{require: "undefined", process: "undefined"});
-			const tabs = await host.execute("integration-session", "tabs") as BrowserTabsState;
-			assert.equal(tabs.tabs.length, 2);
+			const tabs = getTabs(sender, viewId) as BrowserTabsState;
+			assert.equal(tabs.tabs.length, 3);
+			assert.equal(tabs.activeTabId, tabs.tabs[2].id, "the popup must be the active tab");
 			const closed = new Promise<void>(resolve => popup.once("destroyed", () => resolve()));
 			await opener.executeJavaScript(`
 				window.authComplete = new Promise(resolve => addEventListener('message', event => {
@@ -564,12 +601,13 @@ async function run(): Promise<void> {
 					checkClosed();
 				})
 			`)), true);
-			const remaining = await host.execute("integration-session", "tabs") as BrowserTabsState;
-			assert.equal(remaining.tabs.length, 1, "self-closed guest must leave AO's tab registry");
-			assert.equal(remaining.activeTabId, remaining.tabs[0].id);
+			const remaining = getTabs(sender, viewId) as BrowserTabsState;
+			assert.deepEqual(remaining.tabs.map(tab => tab.id), [openerTabId, unrelatedTabId],
+				"self-closed guest must leave AO's tab registry");
+			assert.equal(remaining.activeTabId, openerTabId, "an active popup must return to its opener on self-close");
 		}
 		assert.equal(await opener.executeJavaScript("window.open('file:///etc/passwd') === null", true), true);
-		assert.equal((await host.execute("integration-session", "tabs") as BrowserTabsState).tabs.length, 1);
+		assert.equal((getTabs(sender, viewId) as BrowserTabsState).tabs.length, 2);
 		process.stdout.write("browser popup handle, cross-origin messaging, shared browser profile and self-close integration passed\n");
 
 		host.destroyAll();

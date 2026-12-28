@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const token = { value: "token-1" as string | null };
-vi.mock("electron", () => ({ ipcMain: {} }));
+vi.mock("electron", () => ({ app: { getVersion: () => "0.16.2" }, ipcMain: {} }));
 vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn(async () => token.value) }));
 
 import { createCloudCpProxy } from "./cloud-cp-proxy";

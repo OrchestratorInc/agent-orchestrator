@@ -937,33 +937,48 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
-	observe := func(state domain.Mergeability) {
+	observe := func(state domain.Mergeability, providerMergeable, providerMergeState string) {
 		t.Helper()
 		if err := stack.LCM.ApplySCMObservation(ctx, rec.ID, ports.SCMObservation{
-			Fetched:      true,
-			PR:           ports.SCMPRObservation{URL: prURL, Number: 1},
+			Fetched: true,
+			PR: ports.SCMPRObservation{
+				URL:                      prURL,
+				Number:                   1,
+				ProviderMergeable:        providerMergeable,
+				ProviderMergeStateStatus: providerMergeState,
+			},
 			Mergeability: ports.SCMMergeabilityObservation{State: string(state), Conflict: state == domain.MergeConflicting},
 		}); err != nil {
 			t.Fatalf("ApplySCMObservation(%s): %v", state, err)
 		}
 	}
 
-	observe(domain.MergeMergeable)
-	observe(domain.MergeConflicting)
+	observe(domain.MergeMergeable, "", "")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
 	if len(messenger.msgs) != 1 {
 		t.Fatalf("first conflict should nudge once, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
-	observe(domain.MergeConflicting)
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
 	if len(messenger.msgs) != 1 {
 		t.Fatalf("an unchanged conflict must stay deduplicated, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
-	observe(domain.MergeMergeable)
-	observe(domain.MergeConflicting)
+	observe(domain.MergeMergeable, "", "")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
 	if len(messenger.msgs) != 2 {
 		t.Fatalf("a conflict returning after the PR went mergeable should nudge again, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
 	if messenger.msgs[1].id != rec.ID || !strings.Contains(messenger.msgs[1].msg, "merge conflicts") {
 		t.Fatalf("second nudge is not the merge-conflict nudge for this session: %+v", messenger.msgs[1])
+	}
+	observe(domain.MergeBlocked, "UNKNOWN", "BLOCKED")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
+	if len(messenger.msgs) != 2 {
+		t.Fatalf("blocked with UNKNOWN mergeability must not re-arm, got %d: %v", len(messenger.msgs), messenger.msgs)
+	}
+	observe(domain.MergeBlocked, "MERGEABLE", "BLOCKED")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
+	if len(messenger.msgs) != 3 {
+		t.Fatalf("a conflict returning after blocked+MERGEABLE should nudge again, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
 
 	// A daemon restart rebuilds the lifecycle manager with empty in-memory dedup

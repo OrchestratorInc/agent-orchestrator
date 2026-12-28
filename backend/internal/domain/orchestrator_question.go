@@ -12,7 +12,9 @@ import (
 const askClosers = `[*_)\]"'”’` + "`" + `」』）】》〉»›]*`
 
 var (
-	markdownLink = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
+	markdownLink = regexp.MustCompile(`!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)`)
+	starEmphasis = regexp.MustCompile(`(^|[^\w*])\*([^*\s](?:[^*]*[^*\s])?)\*([^\w*]|$)`)
+	lowEmphasis  = regexp.MustCompile(`(^|\W)_([^_\s](?:[^_]*[^_\s])?)_(\W|$)`)
 	lineMarker   = regexp.MustCompile(`^(?:#{1,6}|[-*+>]|\d+[.)])\s+`)
 	listItem     = regexp.MustCompile(`^(?:[-*+]|\d+[.)])\s+`)
 	listIntro    = regexp.MustCompile(`[:：][*_]*$`)
@@ -51,9 +53,26 @@ func NotificationLine(reply string) string {
 	return line
 }
 
+// PlainText is Markdown as plain text on one line, as a notification shows it.
+func PlainText(text string) string {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); !strings.HasPrefix(line, "```") {
+			lines = append(lines, plainLine(line))
+		}
+	}
+	return strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
+}
+
 func plainLine(line string) string {
-	line = markdownLink.ReplaceAllString(lineMarker.ReplaceAllString(line, ""), "$1")
-	return strings.NewReplacer("**", "", "__", "", "`", "").Replace(line)
+	parts := strings.Split(markdownLink.ReplaceAllString(lineMarker.ReplaceAllString(line, ""), "$1"), "`")
+	for i, part := range parts {
+		if i%2 == 0 || i == len(parts)-1 {
+			part = strings.NewReplacer("**", "", "__", "").Replace(part)
+			parts[i] = lowEmphasis.ReplaceAllString(starEmphasis.ReplaceAllString(part, "$1$2$3"), "$1$2$3")
+		}
+	}
+	return strings.Join(parts, "")
 }
 
 // introducedList is the list that last ends, on one line after the line that introduces it, or "" when last is not a

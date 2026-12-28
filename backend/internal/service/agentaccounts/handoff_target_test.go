@@ -80,3 +80,44 @@ func TestHandoffTargetPicksMostVerifiedRoomForTheModel(t *testing.T) {
 		t.Fatalf("a move during the probes: target %q, err %v", got, err)
 	}
 }
+
+func TestHandoffTargetSkipsSameLogin(t *testing.T) {
+	deviceID := domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude)
+	store := &memStore{
+		accounts: []domain.AgentAccount{
+			{ID: "same-org", Provider: domain.AgentAccountProviderClaude, Home: "/same-org", Email: "a@example.com"},
+			{ID: "other-org", Provider: domain.AgentAccountProviderClaude, Home: "/other-org", Email: "a@example.com"},
+		},
+		defaults: map[domain.AgentAccountProvider]string{},
+		bindings: map[domain.SessionID]string{"session": deviceID},
+	}
+	provider := &handoffLimitsProvider{
+		fakeClaude: &fakeClaude{
+			signedInAs: map[string]string{
+				"":           "a@example.com",
+				"/same-org":  "a@example.com",
+				"/other-org": "a@example.com",
+			},
+			orgOf: map[string]string{
+				"":           "org-1",
+				"/same-org":  "org-1",
+				"/other-org": "org-2",
+			},
+			failing: map[string]bool{},
+		},
+		used: map[string]float64{"": 100, "/same-org": 10, "/other-org": 40},
+	}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	ctx := context.Background()
+
+	got, err := svc.HandoffTarget(ctx, "session", domain.HarnessClaudeCode, "claude-sonnet-5")
+	if err != nil || got != "other-org" {
+		t.Fatalf("HandoffTarget = %q, %v; want other-org (skipping same-org duplicate of CLI login)", got, err)
+	}
+
+	provider.used["/other-org"] = 100
+	got, err = svc.HandoffTarget(ctx, "session", domain.HarnessClaudeCode, "claude-sonnet-5")
+	if err != nil || got != "" {
+		t.Fatalf("HandoffTarget with only same-login duplicate having room = %q, %v; want none", got, err)
+	}
+}
