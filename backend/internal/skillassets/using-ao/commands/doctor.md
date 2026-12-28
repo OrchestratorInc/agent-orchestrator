@@ -15,6 +15,7 @@ ao doctor [flags]
 | Flag | Meaning | Default / Required |
 |---|---|---|
 | `--json` | Output health checks as JSON | - |
+| `-v, --verbose` | List every agent harness, including the ones that are not installed | - |
 
 ## Examples
 

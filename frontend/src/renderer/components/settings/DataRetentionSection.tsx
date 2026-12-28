@@ -87,8 +87,9 @@ function DataRetentionSectionInner() {
 		setSaving(true);
 		setNotice(null);
 		try {
-			const preview = await retention.preview(days);
-			if (preview.sessionsToDelete > 0) {
+			// Where retention removes nothing yet, no content goes now either.
+			const preview = data.enforced === false ? null : await retention.preview(days);
+			if (preview && preview.sessionsToDelete > 0) {
 				setConfirmError(null);
 				setPending({ days, sessions: preview.sessionsToDelete });
 				return;
@@ -154,6 +155,7 @@ function DataRetentionSectionInner() {
 		if (notice?.kind === "error") note = { text: notice.message, role: "alert" };
 		else if (!online) note = { text: t("settings.dataRetention.offline"), role: "alert" };
 		else if (notice?.kind === "saved") note = { text: t("settings.dataRetention.saved"), role: "status" };
+		else if (data.enforced === false) note = { text: t("settings.dataRetention.notEnforced"), role: "status" };
 	}
 
 	return (

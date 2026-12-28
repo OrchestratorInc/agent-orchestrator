@@ -130,13 +130,15 @@ type terminateThenFail struct {
 	terminate bool
 }
 
-func (k terminateThenFail) Kill(_ context.Context, id domain.SessionID) (bool, error) {
+func (terminateThenFail) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
+func (k terminateThenFail) KillMerged(_ context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
 	if k.terminate {
 		rec := k.st.sessions[id]
 		rec.IsTerminated = true
 		k.st.sessions[id] = rec
 	}
-	return false, errors.New("cleanup failed")
+	return k.terminate, errors.New("cleanup failed")
 }
 
 func TestMergeTeardownReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
@@ -147,7 +149,7 @@ func TestMergeTeardownReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
 		st.sessions["mer-1"] = rec
 		m.SetCompletionTerminator(terminateThenFail{st: st, terminate: terminate})
 
-		if err := m.terminateCompletedSession(ctx, "mer-1"); err == nil {
+		if err := m.terminateCompletedSession(ctx, "mer-1", domain.SessionControllerOwner{}); err == nil {
 			t.Fatal("teardown error was swallowed")
 		}
 		ended := endedEvents(sink)
@@ -161,7 +163,7 @@ func TestMergeTeardownReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
 			t.Fatalf("ended = %#v, want one pr_opened outcome", ended)
 		}
 		// The poller retries a failed teardown; the end is reported only once.
-		_ = m.terminateCompletedSession(ctx, "mer-1")
+		_ = m.terminateCompletedSession(ctx, "mer-1", domain.SessionControllerOwner{})
 		if got := len(endedEvents(sink)); got != 1 {
 			t.Fatalf("ended events after retry = %d, want 1", got)
 		}

@@ -13,8 +13,9 @@ export type { WorkerFilterMenuOptions } from "./worker-filter-menu";
 
 /**
  * The Workers filter on Android: Compose's dropdown, drawn as the new task's
- * selectors are, listing the projects. Machines are not in it: the board's row
- * of machine chips is the one place to choose one. Not `Stack.Toolbar.Menu`: that paints its menus in the
+ * selectors are, with Search over the projects (where there is more than one).
+ * Machines are not in it: the board's row of machine chips is the one place to
+ * choose one. Not `Stack.Toolbar.Menu`: that paints its menus in the
  * header's colour, and the board's header is clear, so the menu and its
  * submenu came up see-through, one over the other.
  *
@@ -30,6 +31,7 @@ function WorkerFilterMenu({
 	projects,
 	selectedProjectId,
 	onSelectProject,
+	onSearch,
 	badgeColor,
 }: WorkerFilterMenuOptions) {
 	const t = useTheme();
@@ -70,7 +72,13 @@ function WorkerFilterMenu({
 				</IconButton>
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Items>
-				{workerProjectOptions(projects, selectedEnvironmentId).map((project) => (
+				<MenuRow
+					label="Search"
+					icon={materialDrawable("search")}
+					selected={false}
+					onClick={() => { close(); onSearch(); }}
+				/>
+				{projects.length > 1 ? workerProjectOptions(projects, selectedEnvironmentId).map((project) => (
 					<MenuRow
 						key={project.id}
 						label={project.label}
@@ -78,7 +86,7 @@ function WorkerFilterMenu({
 						selected={project.id === selectedProjectId}
 						onClick={() => choose(selectedProjectId, onSelectProject)(project.id)}
 					/>
-				))}
+				)) : null}
 			</DropdownMenu.Items>
 		</DropdownMenu>
 	);

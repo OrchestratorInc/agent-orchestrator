@@ -2,6 +2,7 @@ package controllers_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -9,7 +10,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/go-chi/chi/v5"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
@@ -287,6 +292,71 @@ func TestReviewsListIncludesReviewStates(t *testing.T) {
 	}
 	if strings.Contains(string(body), `"items"`) || strings.Contains(string(body), `"reviewItems"`) || strings.Contains(string(body), `"reviewRuns"`) {
 		t.Fatalf("body contains deprecated review item aliases: %s", body)
+	}
+}
+
+type fakeAutoReviewInspector struct {
+	decision autoreview.Decision
+	ok       bool
+	err      error
+}
+
+func (f fakeAutoReviewInspector) InspectSession(context.Context, domain.SessionID) (autoreview.Decision, bool, error) {
+	return f.decision, f.ok, f.err
+}
+
+func TestReviewsListIncludesAutoReviewDecision(t *testing.T) {
+	evaluatedAt := time.Date(2026, 8, 5, 12, 0, 0, 123456789, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		decision autoreview.Decision
+	}{
+		{
+			name: "policy skip",
+			decision: autoreview.Decision{
+				Code:        "not_idle",
+				Reason:      "Waiting for worker to become idle",
+				IsError:     false,
+				EvaluatedAt: evaluatedAt,
+			},
+		},
+		{
+			name: "trigger failure",
+			decision: autoreview.Decision{
+				Code:        "trigger_failed",
+				Reason:      "Automatic review failed to start: binary missing",
+				IsError:     true,
+				EvaluatedAt: evaluatedAt,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := &controllers.ReviewsController{
+				Svc:        &fakeReviewService{},
+				AutoReview: fakeAutoReviewInspector{decision: tc.decision, ok: true},
+			}
+			r := chi.NewRouter()
+			ctrl.Register(r)
+			srv := httptest.NewServer(r)
+			t.Cleanup(srv.Close)
+
+			body, status, headers := doRequest(t, srv, "GET", "/sessions/mer-1/reviews", "")
+			assertJSON(t, headers)
+			if status != http.StatusOK {
+				t.Fatalf("status = %d body=%s", status, body)
+			}
+			var got controllers.ListReviewsResponse
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if got.AutoReviewDecision == nil ||
+				got.AutoReviewDecision.Code != tc.decision.Code ||
+				got.AutoReviewDecision.Reason != tc.decision.Reason ||
+				got.AutoReviewDecision.IsError != tc.decision.IsError ||
+				got.AutoReviewDecision.EvaluatedAt != "2026-08-05T12:00:00.123456789Z" {
+				t.Fatalf("autoReviewDecision = %+v, want %+v", got.AutoReviewDecision, tc.decision)
+			}
+		})
 	}
 }
 

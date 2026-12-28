@@ -5,8 +5,8 @@ import { installFakeAgent } from "../support/fake-bridge";
  * A long local chat served by a fake daemon that pages like the real one: the
  * live page holds the newest 30 messages with their activities, older pages 200.
  * A send is accepted as a running turn, then a reply streams in with a CDC event
- * per chunk, as a provider would write it. The send itself, the glide that moves
- * the prompt up, and the first streamed chunks are what the benchmark measures.
+ * per chunk, as a provider would write it. The send itself, the scroll that places
+ * the prompt, and the first streamed chunks are what the benchmark measures.
  */
 export const sendSessionId = "send-bench";
 const conversationId = "conversation-send-bench";

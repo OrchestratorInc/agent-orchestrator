@@ -34,6 +34,7 @@ import { additionalReposProblemMessage, CloudAdditionalReposEditor } from "./Clo
 import { useMountedRef, useReportBusy } from "./CloudProjectSetup";
 import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
+import { InstructionsEditor, type InstructionsDraft } from "./ProjectInstructionsSettings";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SettingsSaveFooter as SaveFooter } from "./settings/SettingsSaveFooter";
 import { Input } from "./ui/input";
@@ -56,14 +57,15 @@ import {
 	type CreatedFolderRepository,
 } from "../lib/cloud-folder-upload";
 
-type LoadedProps = { project: CloudCpProject; readOnly: boolean; onSaveState?: (state: ProjectSettingsSaveState) => void };
+type LoadedProps = { project: CloudCpProject; readOnly: boolean; onSaveState?: (state: ProjectSettingsSaveState) => void; refreshError?: string; onRetryRefresh: () => void };
 
 /** Loads a Cloud project for one of its settings pages, with the same loading and error states as Scripts. */
-function CloudProjectSettingsPage({ projectId, cloudOrgId, onSaveState, children }: {
+function CloudProjectSettingsPage({ projectId, cloudOrgId, onSaveState, children, keepDraftOnError = false }: {
 	projectId: string;
 	cloudOrgId: string;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	children: (props: LoadedProps) => ReactNode;
+	keepDraftOnError?: boolean;
 }) {
 	const { t } = useTranslation();
 	const { client, ready, baseUrl } = useCloudCp();
@@ -78,8 +80,9 @@ function CloudProjectSettingsPage({ projectId, cloudOrgId, onSaveState, children
 	});
 	if (!ready) return <p role="alert" className="text-sm text-error">{t("settings.cloudProject.signIn")}</p>;
 	if (query.isLoading) return <p className="text-sm text-settings-muted">{t("settings.project.loading")}</p>;
-	if (query.isError || !query.data) return <p role="alert" className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p>;
-	return <>{children({ project: query.data, readOnly, onSaveState })}</>;
+	const refreshError = query.isError ? query.error instanceof Error ? query.error.message : t("settings.project.loadFailed") : undefined;
+	if ((query.isError && !keepDraftOnError) || !query.data) return <p role="alert" className="text-sm text-error">{refreshError ?? t("settings.project.loadFailed")}</p>;
+	return <>{children({ project: query.data, readOnly, onSaveState, refreshError, onRetryRefresh: () => { void query.refetch(); } })}</>;
 }
 
 /**
@@ -488,8 +491,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 					aria-invalid={nameInvalid || problem !== undefined || undefined}
 					onChange={(event) => { setPending({ ...pending, name: event.target.value }); setError(null); }}
 				/>
-				<Button type="button" variant="secondary" size="sm" disabled={disabled || busy || nameInvalid || problem !== undefined} onClick={() => void upload()}>
-					{busy ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : null}
+				<Button loading={busy} type="button" variant="secondary" size="sm" disabled={disabled || nameInvalid || problem !== undefined} onClick={() => void upload()}>
 					{phase === "creating"
 						? t("cloudWorkspace.creatingRepository", { defaultValue: "Creating repository" })
 						: phase === "uploading"
@@ -532,44 +534,27 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
  * (agentRules) and to the orchestrator's (orchestratorRules).
  */
 export function CloudProjectInstructionsSettings(props: { projectId: string; cloudOrgId: string; onSaveState?: (state: ProjectSettingsSaveState) => void }) {
-	return <CloudProjectSettingsPage {...props}>{(loaded) => <InstructionsForm key={`${props.cloudOrgId}/${props.projectId}`} {...loaded} />}</CloudProjectSettingsPage>;
+	return <CloudProjectSettingsPage {...props} keepDraftOnError>{(loaded) => <InstructionsForm key={`${props.cloudOrgId}/${props.projectId}`} {...loaded} />}</CloudProjectSettingsPage>;
 }
 
-function InstructionsForm({ project, readOnly, onSaveState }: LoadedProps) {
+function InstructionsForm({ project, readOnly, onSaveState, refreshError, onRetryRefresh }: LoadedProps) {
 	const { t } = useTranslation();
-	const [agentRules, setAgentRules] = useState(() => projectConfigText(project.config, "agentRules"));
-	const [orchestratorRules, setOrchestratorRules] = useState(() => projectConfigText(project.config, "orchestratorRules"));
-	const [saved, setSaved] = useState(() => ({ agentRules: projectConfigText(project.config, "agentRules"), orchestratorRules: projectConfigText(project.config, "orchestratorRules") }));
-	const dirty = agentRules !== saved.agentRules || orchestratorRules !== saved.orchestratorRules;
-	const tooLong = utf8Bytes(agentRules) > MAX_PROJECT_RULES_BYTES || utf8Bytes(orchestratorRules) > MAX_PROJECT_RULES_BYTES;
-	const { mutation, edited } = useSettingsPageSave(project, dirty, tooLong, onSaveState);
-	const locked = readOnly || mutation.isPending;
-	const submit = () => {
-		if (tooLong) return;
+	const { client, baseUrl } = useCloudCp();
+	const queryClient = useQueryClient();
+	const draft = (project: CloudCpProject): InstructionsDraft => ({ agentRules: projectConfigText(project.config, "agentRules"), orchestratorRules: projectConfigText(project.config, "orchestratorRules") });
+	const save = async (values: InstructionsDraft, baseline: InstructionsDraft) => {
 		const config: NonNullable<CloudCpProjectSettingsRequest["config"]> = {};
-		if (agentRules !== saved.agentRules) config.agentRules = agentRules;
-		if (orchestratorRules !== saved.orchestratorRules) config.orchestratorRules = orchestratorRules;
-		mutation.mutate({ config }, { onSuccess: () => setSaved({ agentRules, orchestratorRules }) });
+		if (values.agentRules !== baseline.agentRules) config.agentRules = values.agentRules;
+		if (values.orchestratorRules !== baseline.orchestratorRules) config.orchestratorRules = values.orchestratorRules;
+		const response = await client.updateProjectSettings(project.orgId, project.id, { config });
+		const queryKey = cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id);
+		await queryClient.cancelQueries({ queryKey, exact: true });
+		queryClient.setQueryData(queryKey, response.project);
+		return draft(response.project);
 	};
-	const box = (id: string, label: string, hint: string, value: string, onChange: (next: string) => void) => (
-		<Field label={label} htmlFor={id} hint={<>
-			<p>{hint}</p>
-			{utf8Bytes(value) > MAX_PROJECT_RULES_BYTES ? <p role="alert" className="text-error">{t("settings.cloudProject.instructionsTooLong", { defaultValue: "Instructions must be at most 16 KB." })}</p> : null}
-		</>}>
-			<textarea className="settings-field-control min-h-40 w-full px-4 py-3 text-sm" disabled={locked} id={id} value={value}
-				onChange={(event) => { onChange(event.target.value); edited(); }} />
-		</Field>
-	);
-	return <form id="project-settings-form" className="flex min-h-full shrink-0 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-		{readOnly ? <p role="note" className="text-xs text-settings-label">{t("settings.cloudProject.instructionsAdminOnly", { defaultValue: "Only organization owners and admins can change a project's instructions." })}</p> : null}
-		{box("cloudProjectAgentRules", t("settings.cloudProject.workerInstructions", { defaultValue: "Worker instructions" }),
-			t("settings.cloudProject.workerInstructionsHint", { defaultValue: "Added to every worker's prompt." }),
-			agentRules, setAgentRules)}
-		{box("cloudProjectOrchestratorRules", t("settings.cloudProject.orchestratorInstructions", { defaultValue: "Orchestrator instructions" }),
-			t("settings.cloudProject.orchestratorInstructionsHint", { defaultValue: "Added to the orchestrator's prompt." }),
-			orchestratorRules, setOrchestratorRules)}
-		<div className="flex-1" />
-		<SaveFooter dirty={dirty} disabled={locked || tooLong}
-			error={mutation.isError ? mutation.error instanceof Error ? mutation.error.message : t("settings.project.saveFailed") : undefined} />
-	</form>;
+	return <InstructionsEditor initial={draft(project)} persist={save} onSaveState={onSaveState}
+		refreshError={refreshError} onRetryRefresh={onRetryRefresh}
+		readOnlyMessage={readOnly ? t("settings.cloudProject.instructionsAdminOnly") : undefined}
+		validate={(value) => utf8Bytes(value) > MAX_PROJECT_RULES_BYTES ? t("settings.cloudProject.instructionsTooLong") : undefined}
+		onSaved={() => { void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }); }} />;
 }

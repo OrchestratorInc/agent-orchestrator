@@ -40,20 +40,20 @@ describe("chat selection actions", () => {
 		act(() => button.focus());
 		window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(props.selection.range);
 		const hint = () => screen.getByRole("tooltip").textContent;
-		// The keys sit beside the label as muted glyphs, as on every shortcut
-		// tooltip, and are spelled out in hidden text for screen readers.
-		expect(hint()).toBe(isMac ? "Add to chat (Command + L)⌘L" : "Add to chat (Ctrl + L)CtrlL");
+		// The button says Add to chat; its tooltip is the keys alone, as muted glyphs
+		// spelled out in hidden text for screen readers.
+		expect(hint()).toBe(isMac ? "Command + L⌘L" : "Ctrl + LCtrlL");
 		const primary = { ctrlKey: !isMac, metaKey: isMac };
 		await act(async () => { expect(fireEvent.keyDown(viewport, { key: "l", ...primary })).toBe(false); });
 		expect(props.onAdd).toHaveBeenCalledTimes(1);
 		act(() => useKeybindingsStore.setState({ overrides: { "add-selection-to-chat": [{ key: "j", ctrl: !isMac, meta: isMac, shift: true, alt: true }] } }));
-		expect(hint()).toBe(isMac ? "Add to chat (Option + Shift + Command + J)⌥⇧⌘J" : "Add to chat (Ctrl + Alt + Shift + J)CtrlAltShiftJ");
+		expect(hint()).toBe(isMac ? "Option + Shift + Command + J⌥⇧⌘J" : "Ctrl + Alt + Shift + JCtrlAltShiftJ");
 		expect(fireEvent.keyDown(viewport, { key: "l", ...primary })).toBe(true);
 		expect(fireEvent.keyDown(viewport, { key: "j", ...primary, shiftKey: true, altKey: true, isComposing: true })).toBe(true);
 		await act(async () => { expect(fireEvent.keyDown(viewport, { key: "j", ...primary, shiftKey: true, altKey: true })).toBe(false); });
 		expect(props.onAdd).toHaveBeenCalledTimes(2);
 		act(() => useKeybindingsStore.setState({ overrides: { "add-selection-to-chat": [] } }));
-		expect(hint()).toBe("Add to chat");
+		expect(screen.queryByRole("tooltip")).toBeNull();
 		expect(fireEvent.keyDown(viewport, { key: "l", ...primary })).toBe(true);
 		expect(fireEvent.keyDown(viewport, { key: "j", ...primary, shiftKey: true, altKey: true })).toBe(true);
 		act(() => useKeybindingsStore.setState({ overrides: {} }));
@@ -80,6 +80,10 @@ describe("chat selection actions", () => {
 		const user = userEvent.setup();
 		await user.tab(); await user.tab(); await user.keyboard(key);
 		expect(props.onAdd).toHaveBeenCalledExactlyOnceWith("");
+	});
+	it("shows the selected text it adds as a quote above the comment", () => {
+		render(<ChatSelectionActions {...setup()} />);
+		expect(document.querySelector("[data-chat-selection-actions] blockquote")).toHaveTextContent("exact selected text");
 	});
 	it("adds the selection with the comment typed inline", async () => {
 		const props = setup(); render(<ChatSelectionActions {...props} />);

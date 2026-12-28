@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { List, Text, VStack } from "@expo/ui/swift-ui";
 import {
 	accessibilityElement,
@@ -15,6 +14,7 @@ import {
 import { StyleSheet } from "react-native";
 import { useTheme, useThemeState } from "../ThemeProvider";
 import { queuedCommentLabel, type QueuedCommentsProps } from "./QueuedComments.types";
+import { ScreenHost } from "../native-host";
 
 export type { QueuedCommentsProps } from "./QueuedComments.types";
 
@@ -27,7 +27,7 @@ export function QueuedComments({ comments, onRemove, disabled = false }: QueuedC
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	return (
-		<Host colorScheme={scheme} style={styles.fill}>
+		<ScreenHost colorScheme={scheme} style={styles.fill}>
 			<List modifiers={[listStyle("plain"), scrollContentBackground("hidden")]}>
 				<List.ForEach
 					onDelete={(indices) => {
@@ -53,7 +53,7 @@ export function QueuedComments({ comments, onRemove, disabled = false }: QueuedC
 					))}
 				</List.ForEach>
 			</List>
-		</Host>
+		</ScreenHost>
 	);
 }
 
