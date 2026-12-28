@@ -4642,6 +4642,12 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	);
 }
 
+function inlineToolImageData(data: unknown): data is string {
+	if (typeof data !== "string") return false;
+	if (/^(?!data:)[a-z][a-z0-9+.-]*:/i.test(data) || /^(?:\.{1,2}|~)[/\\]/.test(data)) return false;
+	return !/\.[a-z0-9]{1,10}(?:[?#].*)?$/i.test(data);
+}
+
 function splitToolImages(value: unknown) {
 	const images: { src?: string; mime?: string; bytes?: number }[] = [];
 
@@ -4657,8 +4663,8 @@ function splitToolImages(value: unknown) {
 		const record = block as Record<string, unknown>;
 		const source = record.source && typeof record.source === "object" ? record.source as Record<string, unknown> : undefined;
 		const imageSource = typeof source?.media_type === "string" && /^image\//i.test(source.media_type)
-			&& (typeof source.data === "string" || (record.type === "image" && source.data == null && record.data == null));
-		const imageBlock = record.type === "image" && (typeof record.data === "string"
+			&& (inlineToolImageData(source.data) || (record.type === "image" && source.type === "base64" && source.data == null));
+		const imageBlock = record.type === "image" && (inlineToolImageData(record.data)
 			|| (record.data == null && (imageSource || typeof record.mimeType === "string" || typeof record.bytes === "number")));
 		let rest: Record<string, unknown> | undefined;
 		if (imageBlock || imageSource) {

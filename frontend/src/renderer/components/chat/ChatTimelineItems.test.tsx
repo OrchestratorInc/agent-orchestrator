@@ -1324,7 +1324,11 @@ describe("MCP tool rows", () => {
 		const data = "iVBORw0KGgo=";
 		const source = { type: "sensor", data: "camera" };
 		const asset = { type: "image", data: { width: 1024, height: 768, caption: "sample" } };
-		const structuredContent = { preview: { type: "image", mimeType: "image/png", data, source }, asset };
+		const references = [
+			{ type: "image", data: "https://cdn.example.com/photo.jpg" },
+			{ type: "image", mimeType: "image/png", data: "screenshots/chart.png" },
+		];
+		const structuredContent = { preview: { type: "image", mimeType: "image/png", data, source }, asset, references };
 		const result = { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }, { type: "text", text: "Summary" }] };
 		const { container } = render(
 			<ActivityRow activity={{ ...base, id: "capture", status: "completed", summary: "Capture", detail: { result } }} />,
@@ -1333,7 +1337,7 @@ describe("MCP tool rows", () => {
 		expect(screen.getByRole("img")).toHaveAttribute("src", `data:image/png;base64,${data}`);
 		expect(container.textContent).not.toContain(data);
 		const kept = JSON.parse(container.querySelector("pre code")!.textContent!);
-		expect(kept.structuredContent).toEqual({ preview: { source }, asset });
+		expect(kept.structuredContent).toEqual({ preview: { source }, asset, references });
 		expect(JSON.parse(kept.content[0].text)).toEqual(kept.structuredContent);
 		expect(kept.content[1]).toEqual({ type: "text", text: "Summary" });
 	});
