@@ -423,12 +423,18 @@ func (m *Manager) parkIdleOrchestrator(ctx context.Context, rec domain.SessionRe
 // A surviving terminal can contain an unsent draft, a prompt accepted
 // without a hook or a running command even when the last poll said idle.
 func (m *Manager) startupTerminalIdle(ctx context.Context, rec domain.SessionRecord, agent ports.Agent) bool {
-	if inspector, ok := agent.(ports.TerminalSurfaceInspector); ok && !m.terminalSurfaceIdle(ctx, rec, inspector) {
-		return false
-	}
-	if detector, ok := agent.(ports.ContinuousTerminalActivityDetector); ok && detector.ContinuouslyDetectTerminalActivity() {
+	if inspector, ok := agent.(ports.TerminalSurfaceInspector); ok {
+		if !m.terminalSurfaceIdle(ctx, rec, inspector) {
+			return false
+		}
+	} else {
+		detector, continuous := agent.(ports.ContinuousTerminalActivityDetector)
+		composer, checksDraft := agent.(ports.EmptyComposerDetector)
+		if !continuous || !detector.ContinuouslyDetectTerminalActivity() || !checksDraft {
+			return false
+		}
 		output, err := m.terminalActivityOutput(ctx, detector, runtimeHandle(rec.Metadata), interfaceTransitionOutputLines)
-		if err != nil {
+		if err != nil || !composer.ComposerIsEmpty(output) {
 			return false
 		}
 		if state, known := detector.DetectTerminalActivity(output); !known || state != domain.ActivityIdle {

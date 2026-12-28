@@ -416,6 +416,8 @@ func TestStartupDuplicateOrchestrators(t *testing.T) {
 			m, st, rt, ws := newLifecycleManager()
 			m.dataDir = t.TempDir()
 			m.store = &startupConversationStore{st, tc.owner, tc.readErr}
+			m.agents = singleAgent{agent: startupSurfaceAgent{}}
+			m.runtime = startupSurfaceRuntime{workloadRuntime{fakeRuntime: rt}, idleTerminalOutput}
 			launcher := &recordingLauncher{live: true}
 			m.chat = launcher
 			rt.aliveByHandle = map[string]bool{"pane": true}
@@ -603,13 +605,15 @@ func TestStartupPreservesOrchestratorThatBecameActive(t *testing.T) {
 
 type startupTerminalAgent struct{ fakeAgent }
 
+func (startupTerminalAgent) ComposerIsEmpty(output string) bool { return output == "ready" }
+
 func (startupTerminalAgent) ContinuouslyDetectTerminalActivity() bool { return true }
 
 func (startupTerminalAgent) DetectTerminalActivity(output string) (domain.ActivityState, bool) {
 	switch output {
 	case "working":
 		return domain.ActivityActive, true
-	case "ready":
+	case "ready", "draft":
 		return domain.ActivityIdle, true
 	default:
 		return "", false
@@ -617,7 +621,7 @@ func (startupTerminalAgent) DetectTerminalActivity(output string) (domain.Activi
 }
 
 func TestStartupChecksLiveActivityForContinuouslyObservedTerminals(t *testing.T) {
-	for _, output := range []string{"working", "unknown", "ready"} {
+	for _, output := range []string{"working", "unknown", "draft", "ready"} {
 		t.Run(output, func(t *testing.T) {
 			m, st, rt, _ := newLifecycleManager()
 			m.dataDir = t.TempDir()
@@ -664,6 +668,7 @@ func TestStartupPreservesTerminalDraftsAndCommands(t *testing.T) {
 		{name: "busy", screen: activeTerminalOutput},
 		{name: "ambiguous", screen: ambiguousTerminalOutput},
 		{name: "shell running", screen: idleTerminalOutput, commands: 1},
+		{name: "no composer detector", screen: "unsupported"},
 		{name: "unknown workload", screen: idleTerminalOutput, err: errors.New("unavailable")},
 		{name: "empty and idle", screen: idleTerminalOutput, park: true},
 	} {
@@ -671,6 +676,9 @@ func TestStartupPreservesTerminalDraftsAndCommands(t *testing.T) {
 			m, st, rt, _ := newLifecycleManager()
 			m.dataDir = t.TempDir()
 			m.agents = singleAgent{agent: startupSurfaceAgent{}}
+			if tc.screen == "unsupported" {
+				m.agents = singleAgent{agent: supervisedLaunchAgent{}}
+			}
 			rec := mkLive("mer-1")
 			rec.Kind = domain.KindOrchestrator
 			rec.Metadata.RuntimeLaunchID = "launch"
