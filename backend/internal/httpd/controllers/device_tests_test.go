@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -148,6 +149,8 @@ func TestDeviceTestControllerFirstRunWithBuildProvisioning(t *testing.T) {
 	buildDir := t.TempDir()
 	android := &devicetest.AndroidPlatform{BuildDir: buildDir}
 	runner := devicetest.NewRunner(android, nil)
+	srvURL, _ := url.Parse(artifactServer.URL)
+	runner.TrustedArtifactHost = srvURL.Host
 	handler := deviceTestRouter(runner)
 
 	body := `{"requestId":"00000000-0000-0000-0000-000000000104","platform":"android","buildRef":"pr-99-abc","buildDigest":"` + digest + `","buildURL":"` + artifactServer.URL + `/builds/pr-99-abc.apk","testPlan":"com.example.test/InstrumentationTestRunner","deviceId":"serial-FIRST"}`
@@ -200,6 +203,8 @@ func TestDeviceTestControllerFirstRunDigestMismatch(t *testing.T) {
 	buildDir := t.TempDir()
 	android := &devicetest.AndroidPlatform{BuildDir: buildDir}
 	runner := devicetest.NewRunner(android, nil)
+	srvURL2, _ := url.Parse(artifactServer.URL)
+	runner.TrustedArtifactHost = srvURL2.Host
 	handler := deviceTestRouter(runner)
 
 	body := `{"requestId":"00000000-0000-0000-0000-000000000105","platform":"android","buildRef":"bad-ref","buildDigest":"` + wrongDigest + `","buildURL":"` + artifactServer.URL + `/builds/bad-ref.apk","testPlan":"com.test/runner","deviceId":"serial-X"}`

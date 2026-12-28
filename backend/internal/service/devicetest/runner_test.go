@@ -530,6 +530,11 @@ func TestParseXCResultUnrelatedPassRequestedSkipped(t *testing.T) {
 	}
 }
 
+func testHost(srvURL string) string {
+	u, _ := url.Parse(srvURL)
+	return u.Host
+}
+
 func TestBuildProvisioningFromURL(t *testing.T) {
 	apkContent := []byte("fake-apk-content-for-test")
 	digest := digestOf(apkContent)
@@ -541,6 +546,7 @@ func TestBuildProvisioningFromURL(t *testing.T) {
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
 	runner := NewRunner(android, nil)
+	runner.TrustedArtifactHost = testHost(srv.URL)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID:   "00000000-0000-0000-0000-00000000000d",
@@ -634,6 +640,7 @@ func TestBuildDigestMismatchRejected(t *testing.T) {
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
 	runner := NewRunner(android, nil)
+	runner.TrustedArtifactHost = testHost(srv.URL)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID:   "00000000-0000-0000-0000-000000000010",
@@ -689,6 +696,7 @@ func TestBuildURLRedactedInErrors(t *testing.T) {
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
 	runner := NewRunner(android, nil)
+	runner.TrustedArtifactHost = testHost(srv.URL)
 
 	signedURL := srv.URL + "/builds/secret.apk?token=supersecret&sig=abc123"
 	_, err := runner.StartTest(context.Background(), StartRequest{
@@ -717,6 +725,7 @@ func TestBuildURLSchemeRejected(t *testing.T) {
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
 	runner := NewRunner(android, nil)
+	runner.TrustedArtifactHost = "artifacts.example.com"
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID: "00000000-0000-0000-0000-000000000013",
@@ -770,6 +779,7 @@ func TestNestedArtifactPathWithOpaqueLocalName(t *testing.T) {
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
 	runner := NewRunner(android, nil)
+	runner.TrustedArtifactHost = testHost(srv.URL)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID:   "00000000-0000-0000-0000-000000000020",
@@ -808,6 +818,7 @@ func TestBuildURLRedirectToDifferentHostRejected(t *testing.T) {
 	buildDir := t.TempDir()
 	android := &AndroidPlatform{BuildDir: buildDir}
 	runner := NewRunner(android, nil)
+	runner.TrustedArtifactHost = testHost(srv.URL)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
 		RequestID: "00000000-0000-0000-0000-000000000021",
@@ -820,8 +831,8 @@ func TestBuildURLRedirectToDifferentHostRejected(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for redirect to different host")
 	}
-	if !strings.Contains(err.Error(), "redirect to different host") {
-		t.Fatalf("error = %q, want redirect to different host", err.Error())
+	if !strings.Contains(err.Error(), "redirect to untrusted host") {
+		t.Fatalf("error = %q, want redirect to untrusted host", err.Error())
 	}
 }
 
@@ -880,6 +891,64 @@ func TestTrustedArtifactOriginAllowed(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("trusted origin should be allowed: %v", err)
+	}
+}
+
+func TestEscapedS3ObjectKeyPreserved(t *testing.T) {
+	apkContent := []byte("escaped-key-artifact")
+	digest := digestOf(apkContent)
+	var gotRequestURI string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotRequestURI = r.RequestURI
+		w.Write(apkContent)
+	}))
+	defer srv.Close()
+
+	srvURL, _ := url.Parse(srv.URL)
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+	runner.TrustedArtifactHost = srvURL.Host
+
+	escapedPath := "/orgs/org-1/sessions/sess%2Fone/artifacts/build.apk"
+	fullURL := srv.URL + escapedPath + "?X-Amz-Signature=sig123&X-Amz-Credential=cred"
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   "00000000-0000-0000-0000-000000000042",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		BuildDigest: digest,
+		BuildURL:    fullURL,
+		TestPlan:    "com.test/runner",
+	})
+	if err != nil {
+		t.Fatalf("escaped key URL should work: %v", err)
+	}
+	wantURI := escapedPath + "?X-Amz-Signature=sig123&X-Amz-Credential=cred"
+	if gotRequestURI != wantURI {
+		t.Fatalf("outgoing RequestURI = %q, want %q", gotRequestURI, wantURI)
+	}
+}
+
+func TestAbsentTrustedArtifactHostRejectsDownload(t *testing.T) {
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-000000000043",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		BuildURL:  "https://s3.amazonaws.com/bucket/app.apk",
+		TestPlan:  "com.test/runner",
+	})
+	if err == nil {
+		t.Fatal("expected error when TrustedArtifactHost is not configured")
+	}
+	if !strings.Contains(err.Error(), "no trusted artifact host configured") {
+		t.Fatalf("error = %q, want trusted artifact host not configured", err.Error())
 	}
 }
 

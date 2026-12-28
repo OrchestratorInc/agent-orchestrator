@@ -93,8 +93,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
-	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/devicetest"
+	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
@@ -1772,6 +1772,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		&devicetest.AndroidPlatform{BuildDir: filepath.Join(cfg.DataDir, "device-test-builds")},
 		&devicetest.IOSPhysicalPlatform{BuildDir: filepath.Join(cfg.DataDir, "device-test-builds")},
 	)
+	deviceTestRunner.TrustedArtifactHost = cfg.DeviceTestArtifactHost
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		OrchestratorMode:     settingsSvc.OrchestratorMode,
 		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,

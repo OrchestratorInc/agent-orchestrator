@@ -272,7 +272,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 			if next.URL.Scheme != "https" && next.URL.Scheme != "http" {
 				return fmt.Errorf("redirect to disallowed scheme %q", next.URL.Scheme)
 			}
-			if trustedHost != "" && next.URL.Host != trustedHost {
+			if next.URL.Host != trustedHost {
 				return fmt.Errorf("redirect to untrusted host %q (trusted: %q)", next.URL.Host, trustedHost)
 			}
 			origin := via[0].URL.Host
@@ -353,6 +353,9 @@ func verifyDigest(path, expected string) error {
 }
 
 func validateBuildURL(rawURL, trustedHost string) (string, error) {
+	if trustedHost == "" {
+		return "", errors.New("no trusted artifact host configured; cannot download build artifacts")
+	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return "", fmt.Errorf("invalid build URL: %w", err)
@@ -363,10 +366,16 @@ func validateBuildURL(rawURL, trustedHost string) (string, error) {
 	if u.Host == "" {
 		return "", errors.New("build URL must have a host")
 	}
-	if trustedHost != "" && u.Host != trustedHost {
+	if u.Host != trustedHost {
 		return "", fmt.Errorf("build URL host %q is not the trusted artifact origin %q", u.Host, trustedHost)
 	}
-	clean := &url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawQuery: u.RawQuery}
+	clean := &url.URL{
+		Scheme:   u.Scheme,
+		Host:     u.Host,
+		Path:     u.Path,
+		RawPath:  u.RawPath,
+		RawQuery: u.RawQuery,
+	}
 	return clean.String(), nil
 }
 
