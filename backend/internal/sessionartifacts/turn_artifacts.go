@@ -27,8 +27,8 @@ var turnIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 type turnArtifacts struct {
 	// Files maps each artifact's path to the sha256 of its content.
 	Files map[string]string `json:"files"`
-	// Registered is the paths registered then; nil in a list from before it
-	// was kept.
+	// Registered is the paths registered then; nil where they are not known,
+	// as in a list from before they were kept.
 	Registered []string `json:"registered"`
 	// KeptAt orders the lists, for keeping only the latest.
 	KeptAt time.Time `json:"keptAt"`
@@ -68,12 +68,13 @@ func readTurnArtifacts(dir, turnID string) (turnArtifacts, bool, error) {
 }
 
 // WriteTurnArtifacts records files as the artifacts turnID started with, and
-// registered as the paths registered then, at keptAt.
+// registered as the paths registered then, at keptAt. A nil registered means
+// they are not known.
 func WriteTurnArtifacts(dir, turnID string, files map[string]string, registered []string, keptAt time.Time) error {
 	if !turnIDPattern.MatchString(turnID) {
 		return errors.Errorf("bad turn id %q", turnID)
 	}
-	data, err := json.Marshal(turnArtifacts{Files: files, Registered: append([]string{}, registered...), KeptAt: keptAt.UTC()})
+	data, err := json.Marshal(turnArtifacts{Files: files, Registered: registered, KeptAt: keptAt.UTC()})
 	if err != nil {
 		return err
 	}
