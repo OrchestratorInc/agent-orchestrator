@@ -770,6 +770,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 	const verifyAuthWorkflow = useCallback(async (workflow: AuthTerminalWorkflow, attempts: number, options: { clearedKeyName?: string; reasonOverride?: string } = {}) => {
 		if (!mountedRef.current) return;
+		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== workflow.phase) return;
 		authWorkflowRef.current = { ...workflow, phase: "verifying", reason: undefined, overrideKey: undefined };
 		setAuthWorkflow(authWorkflowRef.current);
 		const current = () => mountedRef.current && authWorkflowRef.current?.terminal.handleId === workflow.terminal.handleId;
@@ -858,10 +859,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							: t("settings.harness.loginUnknown"),
 		} : current);
 	}, [agentAuthPlans, checkAuth, cliAccountId, hostId, queryClient, readinessKey, shellKey, t, verifyCliAuth]);
-	const finishAuth = useCallback(async (workflow: AuthTerminalWorkflow) => {
-		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== workflow.phase) return;
-		await verifyAuthWorkflow(workflow, AUTH_VERIFY_ATTEMPTS);
-	}, [verifyAuthWorkflow]);
+	const finishAuth = useCallback((workflow: AuthTerminalWorkflow) =>
+		verifyAuthWorkflow(workflow, AUTH_VERIFY_ATTEMPTS), [verifyAuthWorkflow]);
 
 	const clearOverrideAndRecheck = useCallback(async (workflow: AuthTerminalWorkflow) => {
 		const key = workflow.overrideKey;
