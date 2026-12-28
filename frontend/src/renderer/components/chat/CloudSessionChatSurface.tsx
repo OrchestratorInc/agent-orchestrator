@@ -51,7 +51,7 @@ import { SendsDirectly } from "./chatBubble";
 import { refreshAccountQueries } from "../../lib/account-queries";
 import { cloudAgentAccountsListKey, cloudSessionAccountKey } from "../../hooks/useCloudAgentAccounts";
 import { providerConnectionsKey, useProviderConnections } from "../../hooks/useProviderConnections";
-import type { CloudCpClientEvent, CloudCpSessionChatSettings } from "../../lib/cloud-cp";
+import type { CloudCpChatModelsResponse, CloudCpClientEvent, CloudCpSessionChatSettings } from "../../lib/cloud-cp";
 import { cloudChatStartingInPlace, cloudSessionFacts, cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, type CloudStartupProblem } from "../../lib/cloud-lifecycle";
 import { PLAN_REFUSAL_CODES } from "../../lib/cloud-cp/client";
 import { FREE_CLOUD_USED_CODE } from "../../lib/cloud-free";
@@ -1773,15 +1773,31 @@ export function CloudSessionChatSurface({
 	const workspaceReady = useCloudWorkspaceReady(session);
 	const liveRef = useRef({ connected: workerConnected, terminated: session.isTerminated === true });
 	liveRef.current = { connected: workerConnected, terminated: session.isTerminated === true };
+	const { agentAccounts, ownLogin, bound } = accountSwitch;
+	const providerConnections = useProviderConnections(ownLogin);
+	const connection = providerConnections.data?.find((item) =>
+		item.provider === session.provider && item.label === "default" && item.validationState === "valid");
+	const matchesDefault = !agentAccounts ||
+		(bound?.isDefault && bound.validationState === "valid" && bound.id === connection?.id && bound.updatedAt === connection.updatedAt);
+	const identityConfirmed = Boolean(accountSwitch.meUserId) && ownLogin;
+	const allowFallback = ready && identityConfirmed && !session.isTerminated && !accountMoving &&
+		!accountSwitch.moving && providerConnections.isSuccess && providerConnections.fetchStatus === "idle" &&
+		Boolean(connection?.id && connection.updatedAt && matchesDefault);
+	const hasWorkerModels = session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy";
+	const modelsBlocked = accountMoving || accountSwitch.moving || accountSwitch.bindingPending || accountSwitch.accountsPending;
+	const generation = modelsBlocked || !ready || session.isTerminated ? null : session.terminalGeneration ?? "";
+	const modelScope = useMemo(() => [
+		"cloud-chat-models", baseUrl, userId, cloud?.orgId ?? "", session.id, session.provider,
+		accountSwitch.bindingId ?? "", accountSwitch.boundAt ?? "", bound?.updatedAt ?? "", Boolean(cloud?.shared),
+	] as const, [baseUrl, userId, cloud?.orgId, session.id, session.provider, accountSwitch.bindingId, accountSwitch.boundAt, bound?.updatedAt, cloud?.shared]);
 	const modelsQuery = useQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),
 		// so it is not asked. Keying on the worker generation reloads the
 		// catalog for each new worker, including the one a restore starts,
 		// instead of keeping an answer from a worker that is gone. An agent
 		// switch keeps the worker generation, so the agent keys it too.
-		queryKey: ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
-		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true &&
-			(session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy")),
+		queryKey: [...modelScope, generation],
+		enabled: Boolean(cloud && workspaceReady && hasWorkerModels && generation !== null),
 		// The TUI may change its native model while Chat is unmounted.
 		staleTime: 0,
 		refetchOnMount: "always",
@@ -1811,7 +1827,7 @@ export function CloudSessionChatSurface({
 			// The worker listed the account's own models, which the control plane
 			// keeps as the account's Cloud list: every New Task and settings picker
 			// for this agent reads it again now rather than on its next refresh.
-			if (catalog.accountListed && userId) {
+			if (!signal.aborted && catalog.accountListed && userId) {
 				void invalidateCloudModelCatalogs(queryClient, { baseUrl, userId, orgId: cloud!.orgId, agent: session.provider });
 			}
 			return { ...catalog, selectionVersionAtFetch, sequenceAtFetch };
@@ -1887,23 +1903,28 @@ export function CloudSessionChatSurface({
 		if (recentPending && !olderInFlight) loadOlder(true);
 	}, [loadOlder, olderInFlight, recentPending]);
 	const onLoadOlder = useCallback(() => loadOlder(), [loadOlder]);
-	const { agentAccounts, ownLogin, bound } = accountSwitch;
-	const providerConnections = useProviderConnections(ownLogin);
-	const connection = providerConnections.data?.find((item) =>
-		item.provider === session.provider && item.label === "default" && item.validationState === "valid");
-	const matchesDefault = !agentAccounts ||
-		(bound?.isDefault && bound.validationState === "valid" && bound.id === connection?.id && bound.updatedAt === connection.updatedAt);
-	const identityConfirmed = Boolean(accountSwitch.meUserId) && ownLogin;
-	const allowFallback = ready && identityConfirmed && !session.isTerminated && !accountMoving &&
-		!accountSwitch.moving && providerConnections.isSuccess && providerConnections.fetchStatus === "idle" &&
-		Boolean(connection?.id && connection.updatedAt && matchesDefault);
+	const canResumeCatalog = ready && identityConfirmed && !session.isTerminated && !modelsBlocked &&
+		bound?.validationState === "valid" && Boolean(bound.updatedAt) && (!bound.isDefault || allowFallback);
+	const resumeCatalog = useMemo(() => {
+		if (!canResumeCatalog || !modelsQuery.isPending) return;
+		const previous = queryClient.getQueryCache().findAll({ queryKey: modelScope })
+			.map((query) => query.state)
+			.filter((state) => state.status !== "pending")
+			.sort((a, b) => Math.max(b.dataUpdatedAt, b.errorUpdatedAt) - Math.max(a.dataUpdatedAt, a.errorUpdatedAt))[0];
+		if (previous?.status !== "success" || previous.isInvalidated) return;
+		const catalog = previous.data as CloudCpChatModelsResponse;
+		if (!catalog.accountListed || !catalog.sessionOnlyMarked) return;
+		const models = catalog.models.filter((model) => !model.sessionOnly);
+		return models.length ? { models } : undefined;
+	}, [canResumeCatalog, modelsQuery.isPending, queryClient, modelScope]);
 	const catalogQuery = useQuery({
 		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: cloud?.orgId ?? "", agent: session.provider, connection }),
-		enabled: allowFallback && (!modelsQuery.data || session.provider === "agy"),
+		enabled: allowFallback && ((!modelsQuery.data && !resumeCatalog) || session.provider === "agy"),
 		refetchInterval: false,
 		refetchOnWindowFocus: false,
 	});
-	const fallbackCatalog = allowFallback ? catalogQuery.data : undefined;
+	const fallbackCatalog: CloudCpChatModelsResponse | undefined = resumeCatalog ??
+		(allowFallback && catalogQuery.data?.source !== "release" ? catalogQuery.data : undefined);
 	// A turn sent without a pick runs the session's own model: the last one its
 	// messages were sent with, else the agent's default (lastChosenChatSettings).
 	// While the catalog stands in for the worker's list, the composer names that
@@ -1916,7 +1937,7 @@ export function CloudSessionChatSurface({
 	// With no model named, the default is the control plane's catalog's, once it
 	// has answered (or failed): the device's own may differ.
 	const catalogDefaultUnknown = !modelsQuery.data &&
-		(!eventsQuery.data || (!lastChosen && allowFallback && catalogQuery.isPending && catalogQuery.fetchStatus !== "idle"));
+		(!eventsQuery.data || (!lastChosen && !resumeCatalog && allowFallback && catalogQuery.isPending && catalogQuery.fetchStatus !== "idle"));
 	// Named from the session's own list, as New Task names Cloud's catalog: Claude's
 	// "haiku" is the model its description names, which this worker's CLI runs.
 	const agyFallbackCatalog = session.provider === "agy" && modelsQuery.data && !modelsQuery.data.accountListed && (fallbackCatalog?.models.length ?? 0) > 0;
@@ -3116,7 +3137,10 @@ export function CloudSessionChatSurface({
 	const agentSwitchAllowed = cloudSwitch.available && !readOnly;
 	// The account the session runs on sits in the picker's bottom row, as a local chat's does.
 	const account = readOnly || newWorkDisabled || accountSwitch.loading ? undefined : accountSwitch.choice;
+	const modelsPending = hasWorkerModels && !session.isTerminated && !startStopped && !listedModels.length &&
+		(modelsBlocked || !workspaceReady || modelsQuery.isPending);
 	const agentSwitch = useMemo<AgentSwitchProps>(() => ({
+		modelsPending,
 		projectId: session.workspaceId,
 		cloudOrgId: cloud?.orgId,
 		agents: agentSwitchAllowed ? cloudSwitch.agents : [{ id: session.provider, label: agentLabel(session.provider) }],
@@ -3127,7 +3151,7 @@ export function CloudSessionChatSurface({
 		harnessView: "cloud",
 		pendingPermissionModes: sessionApprovalModes,
 		account,
-	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
+	}), [modelsPending, account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
 	const pickerModels = useMemo(() => [
 		...listedModels,
 		...(fallbackCatalog ? unavailableCloudModels(session.provider, fallbackCatalog) : [])
