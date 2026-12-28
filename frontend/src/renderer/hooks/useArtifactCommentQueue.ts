@@ -61,7 +61,7 @@ export type PublishedThreads = {
 };
 
 /** The comment threads on one artifact, kept here or, once published, on its link; `comments` is each open thread's place and first comment. */
-export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessages = true, hostId, name, noFeedback = false, onSent, path, publishedSlug = null, sendMessage, sessionId }: {
+export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessages = true, hostId, name, noFeedback = false, onSent, path, publishedSlug = null, publishedWithoutComments = false, sendMessage, sessionId }: {
 	/** Who the file is beyond its path: its identity, which a rename keeps, and its version. */
 	artifact?: ArtifactIdentity;
 	/** The session takes messages: unset for an archived or deleted one, whose comments stay here. */
@@ -75,6 +75,8 @@ export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessage
 	path: string;
 	/** The file's published link: its threads are the link's, for everyone it is shared with. */
 	publishedSlug?: string | null;
+	/** The file is published on a link that takes no comments, as a PDF's: its threads stay on this computer. */
+	publishedWithoutComments?: boolean;
 	/** A cloud session's send; unset, the daemon's. */
 	sendMessage?: SessionMessageSender;
 	sessionId: string;
@@ -352,7 +354,7 @@ export function useArtifactCommentQueue({ artifact, canSend: sessionTakesMessage
 		void setStatus(threadId, resolved ? "resolved" : "open").catch(() => useUiStore.getState().showGlobalToast(t("artifactComments.actionFailed"), undefined, "error"));
 	}, [key, ownIds, publishedSlug, setStatus, t]);
 
-	return { key, owner, comments, threads, add, addAt, canSend, checkedLines, noFeedback, send, published, setResolved, version: stamp };
+	return { key, owner, comments, threads, add, addAt, canSend, checkedLines, noFeedback, send, published, publishedWithoutComments, setResolved, version: stamp };
 }
 
 export type ArtifactCommentQueue = ReturnType<typeof useArtifactCommentQueue>;

@@ -519,6 +519,7 @@ function ArtifactViewerBody({
 	noFeedback = false,
 	publishedFile,
 	publishedSlug = null,
+	publishedWithoutComments = false,
 	save,
 	sendMessage,
 	sessionId,
@@ -554,6 +555,8 @@ function ArtifactViewerBody({
 	noFeedback?: boolean;
 	/** The file's published link, whose threads its comments are. */
 	publishedSlug?: string | null;
+	/** The file is published on a link that takes no comments. */
+	publishedWithoutComments?: boolean;
 	/** The file as the Publish button names it. */
 	publishedFile: PublishedFile;
 	/** Sends feedback to a cloud session's worker. */
@@ -610,6 +613,7 @@ function ArtifactViewerBody({
 						canSend={canSend}
 						noFeedback={noFeedback}
 						publishedSlug={publishedSlug}
+						publishedWithoutComments={publishedWithoutComments}
 						commentsElsewhere={showingPage}
 						save={save}
 						sendMessage={sendMessage}
@@ -1274,6 +1278,7 @@ export function SessionArtifactsView({
 							noFeedback={noFeedback}
 							publishedFile={publishedFile}
 							publishedSlug={commentsSlug}
+							publishedWithoutComments={shareOwner && !commentsKind && Boolean(publishedUrl)}
 							save={cloud && owner && !archived ? saveCloudArtifact : undefined}
 							sendMessage={cloud ? sendCloudFeedback : undefined}
 							sessionId={session.id}

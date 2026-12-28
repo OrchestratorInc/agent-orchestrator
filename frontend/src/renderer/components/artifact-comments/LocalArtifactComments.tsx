@@ -120,7 +120,7 @@ export function ShownLocalNote({ className, comment, queue }: { className?: stri
 	const threadId = comment.id;
 	const local = queue.threads.find((thread) => thread.id === threadId);
 	// A published file's thread still only on this computer is this computer's own.
-	const onlyHere = Boolean(queue.published?.onlyHere.has(threadId));
+	const onlyHere = queue.publishedWithoutComments || Boolean(queue.published?.onlyHere.has(threadId));
 	const published = onlyHere ? null : queue.published;
 	const you = t("artifactComments.you");
 	const thread = useMemo(() => (published ? published.thread(threadId) ?? null : local ? localThreadAsShared(local, you) : null), [local, published, threadId, you]);
