@@ -27,18 +27,23 @@ type RequestPolicy interface {
 }
 
 type HostOptions struct {
-	Binary            string
-	StartProcess      func(context.Context, string, string, []string) (chatdriver.Transport, error)
-	FilterFrame       func(json.RawMessage) json.RawMessage
-	MaxFrameBytes     int
-	PrepareConnection func(context.Context, *Connection) error
-	ResolveModel      func(context.Context, *Connection, string) (string, error)
-	Decide            func(context.Context, ApprovalRequest) (string, error)
-	Ask               func(context.Context, chatdriver.InputRequest) (chatdriver.InputResponse, error)
-	Policy            RequestPolicy
-	Refused           func(context.Context, string, string) string
-	ResumeTimeout     time.Duration
-	ReliableEvents    bool
+	ChildRequestsBypassPolicy bool
+	RestrictConnectors        bool
+	TurnWritableRoots         bool
+	RecoverMissedCompletions  bool
+	ExcludeResumeHistory      bool
+	Binary                    string
+	StartProcess              func(context.Context, string, string, []string) (chatdriver.Transport, error)
+	FilterFrame               func(json.RawMessage) json.RawMessage
+	MaxFrameBytes             int
+	PrepareConnection         func(context.Context, *Connection) error
+	ResolveModel              func(context.Context, *Connection, string) (string, error)
+	Decide                    func(context.Context, ApprovalRequest) (string, error)
+	Ask                       func(context.Context, chatdriver.InputRequest) (chatdriver.InputResponse, error)
+	Policy                    RequestPolicy
+	Refused                   func(context.Context, string, string) string
+	ResumeTimeout             time.Duration
+	ReliableEvents            bool
 }
 
 type hostBinary string

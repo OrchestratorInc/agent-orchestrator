@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
 )
 
 // These fixtures use the native account/rateLimits/updated and TurnError shapes
@@ -335,5 +337,35 @@ func assertCodexQuotaReset(t *testing.T, ev ports.ChatEvent, reset int64) {
 	}
 	if ev.UsageLimitResetsAt.IsZero() != (reset == 0) || (reset != 0 && ev.UsageLimitResetsAt.Unix() != reset) {
 		t.Fatalf("quota reset = %v, want Unix %d", ev.UsageLimitResetsAt, reset)
+	}
+}
+
+func TestHostedCodexObjectErrorsLeaveDesktopClassificationUnchanged(t *testing.T) {
+	for _, code := range []string{"unauthorized", "usageLimitExceeded", "rateLimitExceeded", "contextWindowExceeded", "sessionBudgetExceeded", "httpConnectionFailed"} {
+		for _, object := range []bool{false, true} {
+			for _, message := range []string{"", "provider refused"} {
+				encoded, _ := json.Marshal(code)
+				if object {
+					encoded = []byte(`{"` + code + `":{}}`)
+				}
+				info := codexproto.CodexErrorInfo(encoded)
+				native := codexproto.TurnError{Message: message, CodexErrorInfo: &info}
+				desktop := codexreader.ProviderFailure(native)
+				raw, _ := json.Marshal(native)
+				streamed := codexreader.Normalize(codexreader.Notification{DecodeObjectErrors: true, Method: "turn/completed", Params: json.RawMessage(`{"threadId":"thread","turn":{"id":"turn","status":"failed","error":` + string(raw) + `}}`)})
+				hosted := (TurnStatus{Status: "failed", Error: &native}).Failure().(*TurnEndedError)
+				for _, view := range []struct {
+					name       string
+					err        error
+					structured bool
+				}{{"desktop", desktop, !object}, {"hosted", hosted.Cause, true}, {"hosted notification", streamed[0].Err, true}} {
+					auth := view.structured && code == "unauthorized"
+					quota := view.structured && code == "usageLimitExceeded"
+					if errors.Is(view.err, ports.ErrChatAuthRequired) != auth || codexreader.IsUsageLimit(view.err) != quota || (view.err == nil) != (message == "" && !auth && !quota) {
+						t.Fatalf("%s code=%s object=%v message=%q error=%v", view.name, code, object, message, view.err)
+					}
+				}
+			}
+		}
 	}
 }

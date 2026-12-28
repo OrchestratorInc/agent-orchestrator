@@ -2959,6 +2959,7 @@ func TestHostedApprovalRedactsDisplayAndPreservesNativeChoice(t *testing.T) {
 
 func TestMissedCompletionRecoversOnlyTheExactTurn(t *testing.T) {
 	d, srv := newTestDriver(t)
+	d.host = &HostOptions{RecoverMissedCompletions: true}
 	srv.reply("thread/turns/list", `{"data":[{"id":"older","status":"completed"},{"id":"turn-1","status":"failed","error":{"message":"provider stream ended"}}]}`)
 	conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
 	if err != nil {
@@ -3032,7 +3033,7 @@ func TestHostedResumeAllowsLongRestoreWithoutHistoryPayload(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		driver, server := newTestDriver(t)
 		defer server.fromClient.Close()
-		driver.host = &HostOptions{ResumeTimeout: 10 * time.Minute}
+		driver.host = &HostOptions{ResumeTimeout: 10 * time.Minute, ExcludeResumeHistory: true}
 		server.mu.Lock()
 		delete(server.responses, "thread/resume")
 		server.mu.Unlock()
@@ -3136,5 +3137,84 @@ func TestInPlaceFrameFilterPreservesNativeChoice(t *testing.T) {
 	}
 	if json.Unmarshal(reply.Result, &result) != nil || string(result.Decision) != choice {
 		t.Fatalf("in-place filter changed native reply: %s", reply.Result)
+	}
+}
+
+func TestDesktopCodexKeepsMainHostBoundaries(t *testing.T) {
+	for _, name := range []string{"child command", "child patch", "connector", "connector configuration", "turn roots", "status polling", "resume payload", "workspace"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fixture, server := newTestDriver(t)
+				defer server.fromClient.Close()
+				driver := New(fixture.plugin, fixture.log)
+				driver.spawn, driver.versionProbe, driver.persistent = fixture.spawn, fixture.versionProbe, false
+				noFileEdits := name == "child command" || name == "child patch" || name == "connector" || name == "connector configuration"
+				var opened ports.ChatConversation
+				var err error
+				if name == "resume payload" {
+					opened, err = driver.Resume(t.Context(), ports.ChatResumeConfig{WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+				} else {
+					opened, err = driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws", NoFileEdits: noFileEdits, Permissions: ports.PermissionModeBypassPermissions, AdditionalDirectories: []string{"/tmp/other"}})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer opened.Close()
+				conv := opened.(*conversation)
+				switch name {
+				case "child command", "child patch", "connector":
+					method := "item/commandExecution/requestApproval"
+					params := `{"threadId":"child","turnId":"turn-1","itemId":"call","command":"git push","cwd":"/tmp/ws"}`
+					want := `{"decision":"decline"}`
+					if name == "child patch" {
+						method, params = "item/fileChange/requestApproval", `{"threadId":"child","turnId":"turn-1","itemId":"call"}`
+					}
+					if name == "connector" {
+						method, params = "mcpServer/elicitation/request", `{"serverName":"github","threadId":"thread-1","message":"Allow?","_meta":{"codex_approval_kind":"mcp_tool_call"},"requestedSchema":{"type":"object","properties":{}}}`
+						want = `{"action":"accept","content":{}}`
+					}
+					result, err := conv.handleServerRequest(t.Context(), serverRequest{ID: json.RawMessage(`7`), Method: method, Params: json.RawMessage(params)})
+					raw, _ := json.Marshal(result)
+					if err != nil || string(raw) != want {
+						t.Fatalf("reply=%s error=%v want=%s", raw, err, want)
+					}
+				case "connector configuration":
+					request := server.awaitFrame(func(f frame) bool { return f.Method == "thread/start" })
+					var params struct{ Config map[string]any }
+					_ = json.Unmarshal(request.Params, &params)
+					if params.Config["apps"] != nil {
+						t.Fatalf("desktop connector overrides=%s", request.Params)
+					}
+				case "turn roots", "status polling":
+					if _, err := opened.SendTurn(t.Context(), ports.ChatUserMessage{Text: "work", Settings: ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}}); err != nil {
+						t.Fatal(err)
+					}
+					if name == "turn roots" {
+						request := server.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+						var params struct{ SandboxPolicy map[string]any }
+						_ = json.Unmarshal(request.Params, &params)
+						if !reflect.DeepEqual(params.SandboxPolicy, map[string]any{"type": "workspaceWrite"}) {
+							t.Fatalf("desktop turn sandbox=%s", request.Params)
+						}
+					} else {
+						time.Sleep(3 * time.Second)
+						if server.sentMethod("thread/turns/list") || server.sentMethod("thread/read") {
+							t.Fatal("desktop turn started recovery polling")
+						}
+					}
+				case "resume payload":
+					request := server.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+					var params map[string]any
+					_ = json.Unmarshal(request.Params, &params)
+					if _, exists := params["excludeTurns"]; exists {
+						t.Fatalf("desktop resume excludes history=%s", request.Params)
+					}
+				case "workspace":
+					if conv.workspace != "" {
+						t.Fatalf("desktop nonpersistent workspace=%q", conv.workspace)
+					}
+				}
+			})
+		})
 	}
 }

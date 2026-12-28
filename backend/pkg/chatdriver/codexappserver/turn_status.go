@@ -40,8 +40,14 @@ func (t TurnStatus) Failure() error {
 	}
 	failure := &TurnEndedError{Status: t.Status}
 	if t.Error != nil {
-		failure.Cause = codexreader.ProviderFailure(*t.Error)
-		failure.Code = codexreader.ErrorCode(t.Error.CodexErrorInfo)
+		native := *t.Error
+		failure.Code = codexreader.ErrorCode(native.CodexErrorInfo)
+		if failure.Code != "" {
+			raw, _ := json.Marshal(failure.Code)
+			info := codexproto.CodexErrorInfo(raw)
+			native.CodexErrorInfo = &info
+		}
+		failure.Cause = codexreader.ProviderFailure(native)
 	}
 	return failure
 }

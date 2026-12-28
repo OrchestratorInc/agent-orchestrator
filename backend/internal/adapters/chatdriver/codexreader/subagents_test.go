@@ -128,10 +128,16 @@ func TestNestedLaunchStepsWaitForTheirChainToReachTheRoot(t *testing.T) {
 	if len(out) != 1 || out[0].ProviderTurnID != "grandchild-turn" {
 		t.Fatalf("grandchild step after placement = %+v", out)
 	}
-	for _, kind := range []ports.ChatEventKind{ports.ChatEventMessageDelta, ports.ChatEventCommandOutputDelta} {
-		for _, event := range r.Route("thread-1", "grandchild-1", ports.ChatEvent{Kind: kind, ProviderTurnID: "grandchild-turn", ProviderItemID: "stream", Delta: "chunk"}) {
-			if decodeDetail(t, event).ParentProviderItemID != "call-inner" {
-				t.Fatalf("child stream lost its launch: %+v", event)
+	for _, linked := range []bool{false, true} {
+		r.LinkAllEvents = linked
+		for _, kind := range []ports.ChatEventKind{ports.ChatEventMessageDelta, ports.ChatEventCommandOutputDelta, ports.ChatEventTurnCompleted} {
+			for _, event := range r.Route("thread-1", "grandchild-1", ports.ChatEvent{Kind: kind, ProviderTurnID: "grandchild-turn", ProviderItemID: "stream", Delta: "chunk"}) {
+				if event.Kind == ports.ChatEventActivityStarted || event.Kind == ports.ChatEventActivityCompleted {
+					continue
+				}
+				if linked && decodeDetail(t, event).ParentProviderItemID != "call-inner" || !linked && len(event.Detail) != 0 {
+					t.Fatalf("child stream link mode=%v event=%+v", linked, event)
+				}
 			}
 		}
 	}

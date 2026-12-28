@@ -48,7 +48,7 @@ func TestUserInputProtocolRoundTrip(t *testing.T) {
 	if ev.RequestID != "0" || ev.ProviderTurnID != "turn-1" || ev.ActivityKind != domain.ActivityKindUserInput || ev.Input == nil {
 		t.Fatalf("input event = %#v", ev)
 	}
-	if ev.Summary != "Which direction should we take?" || ev.Input.Message != ev.Summary || len(ev.Decisions) != 0 {
+	if ev.Text != "" || ev.Summary != "Which direction should we take?" || ev.Input.Message != ev.Summary || len(ev.Decisions) != 0 {
 		t.Fatalf("input event = %#v", ev)
 	}
 	properties := ev.Input.Schema["properties"].(map[string]any)
@@ -631,11 +631,16 @@ func TestUserInputOtherPreservesOptionAndNote(t *testing.T) {
 }
 
 func TestAsyncQuestionRetriesUntilAnswerQueued(t *testing.T) {
-	c := &conversation{events: make(chan ports.ChatEvent, 2)}
-	event, ok := c.parkAsyncQuestion(notification{
+	c := &conversation{host: &HostOptions{}, events: make(chan ports.ChatEvent, 2)}
+	question := notification{
 		Method: codexproto.MethodItemCompleted,
 		Params: json.RawMessage(`{"item":{"type":"agentMessage","id":"q1","text":"Context. Start review?","questions":[{"title":"Start review?","options":["Start review","CI only"]}]}}`),
-	}, "")
+	}
+	event, ok := c.parkAsyncQuestion(question, "")
+	desktop := &conversation{events: make(chan ports.ChatEvent, 2)}
+	if original, accepted := desktop.parkAsyncQuestion(question, ""); !accepted || original.Text != "" {
+		t.Fatalf("desktop question text changed: %+v", original)
+	}
 	if !ok || event.Text != "Context. Start review?" || !reflect.DeepEqual(event.Input.Schema["required"], []string{"question_0"}) {
 		t.Fatalf("expected a required choice: %+v", event.Input)
 	}

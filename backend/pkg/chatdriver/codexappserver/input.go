@@ -117,10 +117,14 @@ func (c *conversation) requestUserInput(ctx context.Context, req serverRequest) 
 	}
 	c.pendingInputs[requestID] = parked
 	c.mu.Unlock()
+	questionText := ""
+	if c.host != nil {
+		questionText = form.Text()
+	}
 	c.emit(ports.ChatEvent{
 		Kind: ports.ChatEventInputRequested, RequestID: requestID, ProviderItemID: requestID,
 		ProviderTurnID: parked.Params.TurnID, ActivityKind: domain.ActivityKindUserInput,
-		ActivityStatus: domain.ActivityStatusPending, Summary: form.Input.Message, Text: form.Text(), Input: &form.Input,
+		ActivityStatus: domain.ActivityStatusPending, Summary: form.Input.Message, Text: questionText, Input: &form.Input,
 	})
 	var deadline <-chan time.Time
 	if wait, ok := inputDeadline(parked.Params); ok {
@@ -252,10 +256,14 @@ func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports
 	}
 	c.asyncQuestions[id] = &asyncQuestion{parked: newParkedInput(form)}
 	c.mu.Unlock()
+	questionText := ""
+	if c.host != nil {
+		questionText = form.Text()
+	}
 	return ports.ChatEvent{
 		Kind: ports.ChatEventInputRequested, RequestID: id, ProviderItemID: id,
 		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
-		Summary: form.Input.Message, Text: form.Text(), Input: &form.Input,
+		Summary: form.Input.Message, Text: questionText, Input: &form.Input,
 	}, true
 }
 

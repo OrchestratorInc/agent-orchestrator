@@ -7946,73 +7946,108 @@ func TestACPFinishedCompactionSettlesWhenTheAgentWritesOn(t *testing.T) {
 // An agent that reports compaction as reply text (Qwen) gets the same row: the
 // recognized chunks never reach the reply, and the agent's own figures win.
 func TestACPCompactionMessageDrivesTheRowInsteadOfTheReply(t *testing.T) {
-	agent := &fakeAgent{}
-	driver := New(Config{
-		Harness:      domain.HarnessQwen,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		CompactionMessage: func(text string, _ map[string]any) (CompactionReport, bool) {
-			switch text {
-			case "Compressing context...":
-				return CompactionReport{Status: "started"}, true
-			case "Context compressed (48231 -> 9874).":
-				return CompactionReport{Status: "completed", TokensBefore: 48231, TokensAfter: 9874}, true
+	setProviderCycleWaits(t, time.Millisecond, time.Minute)
+	for _, hosted := range []bool{false, true} {
+		agent := &fakeAgent{}
+		driver := New(Config{
+			Harness:      domain.HarnessQwen,
+			Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+			Probe:        func(context.Context) error { return nil },
+			Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+			CompactionMessage: func(text string, _ map[string]any) (CompactionReport, bool) {
+				switch text {
+				case "Compressing context...":
+					return CompactionReport{Status: "started"}, true
+				case "Context compressed (48231 -> 9874).":
+					return CompactionReport{Status: "completed", TokensBefore: 48231, TokensAfter: 9874}, true
+				}
+				return CompactionReport{}, false
+			},
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if hosted {
+			driver.host = &HostOptions{}
+		}
+		spawn := fakeSpawn(agent)
+		driver.useTestProcess(func(launch Launch, workdir string) (*process, error) {
+			proc, err := spawn(launch, workdir)
+			if proc != nil {
+				proc.host = driver.host
 			}
-			return CompactionReport{}, false
-		},
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeSpawn(agent))
-	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	t.Cleanup(func() { _ = opened.Close() })
-	_ = nextEvent(t, opened.Events()) // controller.ready
+			return proc, err
+		})
+		opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		t.Cleanup(func() { _ = opened.Close() })
+		_ = nextEvent(t, opened.Events()) // controller.ready
 
-	agent.mu.Lock()
-	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
-		for _, text := range []string{"Compressing context...", "Context compressed (48231 -> 9874).", "Done."} {
-			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: acpsdk.SessionUpdate{
-				AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{Content: acpsdk.TextBlock(text)},
-			}})
+		agent.mu.Lock()
+		agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+			for _, text := range []string{"Compressing context...", "Context compressed (48231 -> 9874).", "Done."} {
+				_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: acpsdk.SessionUpdate{
+					AgentMessageChunk: &acpsdk.SessionUpdateAgentMessageChunk{Content: acpsdk.TextBlock(text)},
+				}})
+			}
+			return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
 		}
-		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
-	}
-	agent.mu.Unlock()
-	ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "/compress"})
-	if err != nil {
-		t.Fatalf("SendTurn: %v", err)
-	}
-	if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
-		t.Fatalf("StartDeferredTurn: %v", err)
-	}
+		agent.mu.Unlock()
+		ref, err := opened.SendTurn(context.Background(), ports.ChatUserMessage{Text: "/compress"})
+		if err != nil {
+			t.Fatalf("SendTurn: %v", err)
+		}
+		if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+			t.Fatalf("StartDeferredTurn: %v", err)
+		}
 
-	reply := ""
-	result := compactionTurnResult{rows: map[string]bool{}}
-	for {
-		ev := nextEvent(t, opened.Events())
-		if ev.Kind == ports.ChatEventMessageDelta {
-			reply += ev.Delta
+		reply := ""
+		result := compactionTurnResult{rows: map[string]bool{}}
+		for {
+			ev := nextEvent(t, opened.Events())
+			if ev.Kind == ports.ChatEventMessageDelta {
+				reply += ev.Delta
+			}
+			if ev.Kind == ports.ChatEventCompacted {
+				result.rows[ev.ProviderItemID] = true
+				result.last = ev
+				result.running = result.running || ev.ActivityStatus == domain.ActivityStatusRunning
+			}
+			if ev.Kind == ports.ChatEventTurnCompleted {
+				break
+			}
 		}
-		if ev.Kind == ports.ChatEventCompacted {
-			result.rows[ev.ProviderItemID] = true
-			result.last = ev
-			result.running = result.running || ev.ActivityStatus == domain.ActivityStatusRunning
+		if reply != "Done." {
+			t.Fatalf("reply = %q, want only the text that is not a compaction report", reply)
 		}
-		if ev.Kind == ports.ChatEventTurnCompleted {
-			break
+		if !result.running || len(result.rows) != 1 || result.last.ActivityStatus == domain.ActivityStatusRunning {
+			t.Fatalf("compaction = running %v, %d rows, last %q; want one row that ran and settled",
+				result.running, len(result.rows), result.last.ActivityStatus)
 		}
-	}
-	if reply != "Done." {
-		t.Fatalf("reply = %q, want only the text that is not a compaction report", reply)
-	}
-	if !result.running || len(result.rows) != 1 || result.last.ActivityStatus == domain.ActivityStatusRunning {
-		t.Fatalf("compaction = running %v, %d rows, last %q; want one row that ran and settled",
-			result.running, len(result.rows), result.last.ActivityStatus)
-	}
-	if !strings.Contains(string(result.last.Detail), `"tokensReclaimed":38357`) {
-		t.Fatalf("detail = %s, want Qwen's own figures", result.last.Detail)
+		if !strings.Contains(string(result.last.Detail), `"tokensReclaimed":38357`) {
+			t.Fatalf("detail = %s, want Qwen's own figures", result.last.Detail)
+		}
+
+		for _, text := range []string{"Compressing context...", "Context compressed (48231 -> 9874)."} {
+			if err := agent.conn.SessionUpdate(context.Background(), acpsdk.SessionNotification{SessionId: acpsdk.SessionId(opened.ProviderConversationID()), Update: acpsdk.UpdateAgentMessageText(text)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := agent.conn.SessionUpdate(context.Background(), acpsdk.SessionNotification{SessionId: acpsdk.SessionId(opened.ProviderConversationID()), Update: usageUpdate()}); err != nil {
+			t.Fatal(err)
+		}
+		outside := collectUntil(t, opened.Events(), isProviderState(domain.ThreadStatusIdle))
+		var compacted bool
+		outsideReply := ""
+		for _, event := range outside {
+			compacted = compacted || event.Kind == ports.ChatEventCompacted
+			if event.Kind == ports.ChatEventMessageDelta {
+				outsideReply += event.Delta
+			}
+		}
+		if compacted != hosted || strings.Contains(outsideReply, "Compressing context...") == hosted {
+			t.Fatalf("outside turn hosted=%v compacted=%v reply=%q", hosted, compacted, outsideReply)
+		}
+
 	}
 }
 
@@ -9952,5 +9987,124 @@ func TestHostedModelAliasesLeaveDesktopChoicesUnchanged(t *testing.T) {
 	}}}
 	if got, ok := hosted.resolveModelChoice(choices, "fable"); !ok || got != "native-model" {
 		t.Fatal("host model callback ignored")
+	}
+}
+
+type cancelWriteGate struct {
+	io.WriteCloser
+	entered, release chan struct{}
+	failure          error
+	once             sync.Once
+}
+
+func (g *cancelWriteGate) Write(raw []byte) (int, error) {
+	var failure error
+	if bytes.Contains(raw, []byte(`"session/cancel"`)) {
+		first := false
+		g.once.Do(func() {
+			first = true
+			close(g.entered)
+			<-g.release
+			failure = g.failure
+		})
+		if !first && g.failure == nil {
+			return len(raw), nil
+		}
+	}
+	if failure != nil {
+		return 0, failure
+	}
+	return g.WriteCloser.Write(raw)
+}
+
+func TestHostedIdlePromptAbandonKeepsOwnershipUntilCancelIsWritten(t *testing.T) {
+	for _, failWrite := range []bool{false, true} {
+		t.Run(strconv.FormatBool(failWrite), func(t *testing.T) {
+			promptReceived, cancelReceived := make(chan struct{}, 1), make(chan struct{}, 1)
+			completePrompt, responseSent := make(chan struct{}), make(chan error, 1)
+			finishProvider := sync.OnceFunc(func() { close(completePrompt) })
+			defer finishProvider()
+			gate := &cancelWriteGate{entered: make(chan struct{}), release: make(chan struct{})}
+			releaseWrite := sync.OnceFunc(func() { close(gate.release) })
+			defer releaseWrite()
+			if failWrite {
+				gate.failure = errors.New("cancel write failed")
+			}
+			driver := New(Config{Harness: domain.HarnessOpenCode, Probe: func(context.Context) error { return nil }, Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil }}, slog.New(slog.DiscardHandler))
+			spawn := delayedCancelSpawn(promptReceived, cancelReceived, completePrompt, responseSent)
+			driver.useTestProcess(func(launch Launch, dir string) (*process, error) {
+				proc, err := spawn(launch, dir)
+				if proc != nil {
+					gate.WriteCloser, proc.stdin = proc.stdin, gate
+				}
+				return proc, err
+			})
+			opened, err := driver.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				releaseWrite()
+				finishProvider()
+				_ = opened.Close()
+			}()
+			conv := opened.(*conversation)
+			ref, err := opened.SendTurn(t.Context(), ports.ChatUserMessage{Text: "wait"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+				t.Fatal(err)
+			}
+			<-promptReceived
+			conv.mu.Lock()
+			conv.workState.Idles++
+			turnCtx := conv.turnCtx
+			conv.mu.Unlock()
+			done := make(chan error, 1)
+			go func() { done <- conv.AbandonIdlePrompt(t.Context(), ref.ProviderTurnID) }()
+			<-gate.entered
+			if err := turnCtx.Err(); err != nil {
+				t.Fatalf("local prompt cancelled before cancel write: %v", err)
+			}
+			quiet := time.After(50 * time.Millisecond)
+		wait:
+			for {
+				select {
+				case event := <-opened.Events():
+					if event.Kind == ports.ChatEventTurnCompleted {
+						t.Fatal("idle prompt released ownership before cancel was written")
+					}
+				case <-quiet:
+					break wait
+				}
+			}
+			releaseWrite()
+			if err := <-done; (err != nil) != failWrite {
+				t.Fatalf("cancel error=%v failed write=%v", err, failWrite)
+			}
+			if failWrite {
+				conv.mu.Lock()
+				active := conv.activeTurn
+				conv.mu.Unlock()
+				if active != ref.ProviderTurnID || turnCtx.Err() != nil {
+					t.Fatal("failed cancel released the old turn")
+				}
+				if err := conv.Interrupt(t.Context(), ref.ProviderTurnID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finishProvider()
+			for {
+				event := nextEvent(t, opened.Events())
+				if event.Kind == ports.ChatEventTurnCompleted {
+					if event.TurnState != domain.TurnStateInterrupted {
+						t.Fatalf("state=%s", event.TurnState)
+					}
+					break
+				}
+			}
+			finishProvider()
+		})
 	}
 }

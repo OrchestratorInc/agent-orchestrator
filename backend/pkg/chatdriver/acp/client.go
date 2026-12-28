@@ -1294,32 +1294,11 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	var payload struct {
 		SessionID string `json:"sessionId"`
 		Message   struct {
-			Type           string             `json:"type"`
-			Subtype        string             `json:"subtype"`
-			State          string             `json:"state"`
-			MCPServers     []claudeToolServer `json:"mcp_servers"`
-			Suggestion     string             `json:"suggestion"`
-			TaskID         string             `json:"task_id"`
-			TaskType       string             `json:"task_type"`
-			Subagent       string             `json:"subagent_type"`
-			Ambient        bool               `json:"ambient"`
-			SkipTranscript bool               `json:"skip_transcript"`
-			RunID          string             `json:"run_id"`
-			Description    string             `json:"description"`
-			Summary        string             `json:"summary"`
-			Result         string             `json:"result"`
-			IsError        bool               `json:"is_error"`
-			Status         string             `json:"status"`
-			Tasks          []struct {
-				ID          string `json:"task_id"`
-				Kind        string `json:"task_type"`
-				RunID       string `json:"run_id"`
-				Description string `json:"description"`
-				Ambient     bool   `json:"ambient"`
-			} `json:"tasks"`
-			Patch struct {
-				Status string `json:"status"`
-			} `json:"patch"`
+			Type       string             `json:"type"`
+			Subtype    string             `json:"subtype"`
+			State      string             `json:"state"`
+			MCPServers []claudeToolServer `json:"mcp_servers"`
+			Suggestion string             `json:"suggestion"`
 		} `json:"message"`
 		Meta map[string]any `json:"_meta"`
 	}
@@ -1341,10 +1320,38 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 		return nil
 	}
 	if c.host != nil && c.host.WorkChanged != nil {
+		var work struct {
+			Message struct {
+				TaskID         string `json:"task_id"`
+				TaskType       string `json:"task_type"`
+				Subagent       string `json:"subagent_type"`
+				Ambient        bool   `json:"ambient"`
+				SkipTranscript bool   `json:"skip_transcript"`
+				RunID          string `json:"run_id"`
+				Description    string `json:"description"`
+				Summary        string `json:"summary"`
+				Result         string `json:"result"`
+				IsError        bool   `json:"is_error"`
+				Status         string `json:"status"`
+				Tasks          []struct {
+					ID          string `json:"task_id"`
+					Kind        string `json:"task_type"`
+					RunID       string `json:"run_id"`
+					Description string `json:"description"`
+					Ambient     bool   `json:"ambient"`
+				} `json:"tasks"`
+				Patch struct {
+					Status string `json:"status"`
+				} `json:"patch"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal(params, &work); err != nil {
+			return err
+		}
 		c.mu.Lock()
 		c.workState.LastActivity = time.Now()
-		message := payload.Message
-		switch message.Type {
+		message := work.Message
+		switch payload.Message.Type {
 		case "result":
 			c.workState.Results++
 			c.workState.Refusal = ""
@@ -1352,11 +1359,11 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 				c.workState.Refusal = message.Result
 			}
 		case "system":
-			switch message.Subtype {
+			switch payload.Message.Subtype {
 			case "session_state_changed":
-				if message.State == "running" {
+				if payload.Message.State == "running" {
 					c.workState.Running = true
-				} else if message.State == "idle" {
+				} else if payload.Message.State == "idle" {
 					c.workState.Running = false
 					c.workState.Idles++
 					c.workState.IdleAt = time.Now()
@@ -1545,9 +1552,13 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			// already says so.
 			break
 		}
-		if itemTurn != "" && c.compactionMessage != nil && parentToolUseID(update.AgentMessageChunk.Meta) == "" && (c.harness != domain.HarnessClaudeCode || update.AgentMessageChunk.MessageId == nil) {
+		compactionTurn := turnID
+		if c.host != nil {
+			compactionTurn = itemTurn
+		}
+		if compactionTurn != "" && c.compactionMessage != nil && parentToolUseID(update.AgentMessageChunk.Meta) == "" && (c.harness != domain.HarnessClaudeCode || update.AgentMessageChunk.MessageId == nil) {
 			if report, ok := c.compactionMessage(contentText(update.AgentMessageChunk.Content), update.AgentMessageChunk.Meta); ok &&
-				c.reportCompaction(itemTurn, report, emit) {
+				c.reportCompaction(compactionTurn, report, emit) {
 				break
 			}
 		}

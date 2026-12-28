@@ -267,3 +267,19 @@ func TestHostedSDKWorkFactsLeaveDesktopHibernationUnchanged(t *testing.T) {
 
 	}
 }
+
+func TestDesktopClaudeStateIgnoresExtraWorkFields(t *testing.T) {
+	conv := &conversation{sessionID: "claude-session", events: make(chan ports.ChatEvent, 1)}
+	params := []byte(`{"sessionId":"claude-session","message":{"type":"system","subtype":"session_state_changed","state":"idle","result":{},"tasks":"unexpected","patch":[],"status":false}}`)
+	if err := conv.handleClaudeSDKMessage(params); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-conv.events:
+		if event.Kind != ports.ChatEventProviderState || event.ThreadState == nil || event.ThreadState.Status != domain.ThreadStatusIdle {
+			t.Fatalf("state=%+v", event)
+		}
+	default:
+		t.Fatal("missing idle state")
+	}
+}

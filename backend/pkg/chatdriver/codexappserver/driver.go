@@ -631,7 +631,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	if d.host != nil && d.host.ResumeTimeout > 0 {
 		resumeTimeout = d.host.ResumeTimeout
 	}
-	if !cfg.RequireHistory {
+	if d.host != nil && d.host.ExcludeResumeHistory && !cfg.RequireHistory {
 		params["excludeTurns"] = true
 	}
 	resumeCtx, cancel := context.WithTimeout(ctx, resumeTimeout)
@@ -737,7 +737,7 @@ func aoHTTPMCPURL(servers []ports.ChatMCPServerConfig) string {
 
 func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
 	config := map[string]any{}
-	if c.noFileEdits {
+	if c.noFileEdits && c.host != nil && c.host.RestrictConnectors {
 		config["apps"] = map[string]any{
 			"connector_76869538009648d5b282a4bb21c3d157": map[string]any{"enabled": false},
 			"templated_apps_GitHubEnterprise":            map[string]any{"enabled": false},
@@ -816,7 +816,9 @@ func (d *Driver) connect(ctx context.Context, workdir string, env map[string]str
 		d.onConversation(conv)
 	}
 	conv.codexHome = env["CODEX_HOME"]
-	conv.workspace = workdir
+	if d.host != nil {
+		conv.workspace = workdir
+	}
 	conv.browserCapability = env["AO_BROWSER_CAPABILITY"]
 	if err := d.initialize(ctx, conv); err != nil {
 		_ = conv.Close()

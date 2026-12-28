@@ -32,7 +32,7 @@ type ModelCatalogPage struct {
 }
 
 func (page ModelCatalogPage) Models() []chatdriver.Model {
-	models := make([]chatdriver.Model, 0, len(page.Data))
+	var models []chatdriver.Model
 	for _, entry := range page.Data {
 		if entry.Hidden {
 			// The provider marks a model hidden when the account should not be
@@ -75,9 +75,13 @@ func (page ModelCatalogPage) Models() []chatdriver.Model {
 }
 
 func ListModelCatalog(ctx context.Context, connection *Connection, includeHidden bool) (ModelCatalogPage, error) {
+	return listModelCatalog(ctx, connection, includeHidden, 20)
+}
+
+func listModelCatalog(ctx context.Context, connection *Connection, includeHidden bool, maxPages int) (ModelCatalogPage, error) {
 	var result ModelCatalogPage
 	cursor := ""
-	for page := 0; page < 20; page++ {
+	for page := 0; maxPages == 0 || page < maxPages; page++ {
 		params := map[string]any{}
 		if includeHidden {
 			params["includeHidden"] = true
@@ -99,6 +103,6 @@ func ListModelCatalog(ctx context.Context, connection *Connection, includeHidden
 }
 
 func listModels(ctx context.Context, connection *conn) ([]chatdriver.Model, error) {
-	page, err := ListModelCatalog(ctx, connection, false)
+	page, err := listModelCatalog(ctx, connection, false, 0)
 	return page.Models(), err
 }

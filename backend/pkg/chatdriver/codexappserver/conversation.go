@@ -267,6 +267,7 @@ func (c *conversation) pump() {
 	retries := make(map[string]ports.ChatEvent)
 	citations := newCitationFormatter()
 	subagents := codexreader.NewRouter(c.scopedID)
+	subagents.LinkAllEvents = c.host != nil
 	// After a live reattach, a thread no launch names may be a child whose launch
 	// went out before the detach. Its launch chain is read back off the pump, once
 	// per thread, while the router holds its events.
@@ -290,14 +291,14 @@ func (c *conversation) pump() {
 
 	for {
 		n, ok := next()
-		recoveredNotification := n.Method == recoveredTurnCompleted
+		recoveredNotification := c.host != nil && c.host.RecoverMissedCompletions && n.Method == recoveredTurnCompleted
 		if !ok {
 			break
 		}
-		if n.Method == recoveredTurnCompleted {
+		if recoveredNotification {
 			n.Method = codexproto.MethodTurnCompleted
-			recoveredNotification = true
 		}
+		n.DecodeObjectErrors = c.host != nil
 		// Before normalizing, because a token-usage report is the only place the
 		// context position is stated and a compaction event that arrives in the same
 		// batch has to be able to read it.
@@ -409,7 +410,7 @@ func (c *conversation) pump() {
 			}
 			rootConversation := ev.ProviderConversationID == "" || ev.ProviderConversationID == c.threadID
 			failureKey := ev.ProviderTurnID
-			if ev.Kind == ports.ChatEventError && ev.ProviderTurnID != "" && ev.Err != nil && rootConversation {
+			if c.host != nil && ev.Kind == ports.ChatEventError && ev.ProviderTurnID != "" && ev.Err != nil && rootConversation {
 				var failure codexproto.ErrorNotification
 				if json.Unmarshal(n.Params, &failure) == nil {
 					lastFailures[failureKey] = &failure.Error
@@ -426,17 +427,17 @@ func (c *conversation) pump() {
 				c.mu.Unlock()
 			}
 			if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID != "" && rootConversation {
-				if ev.TurnState != domain.TurnStateCompleted {
+				if c.host != nil && ev.TurnState != domain.TurnStateCompleted {
 					var native struct {
 						Turn TurnStatus `json:"turn"`
 					}
 					_ = json.Unmarshal(n.Params, &native)
 					native.Turn.Status = string(ev.TurnState)
-					if native.Turn.Error == nil || codexreader.ProviderFailure(*native.Turn.Error) == nil {
+					if native.Turn.Error == nil || native.Turn.Failure().(*TurnEndedError).Cause == nil {
 						native.Turn.Error = lastFailures[failureKey]
 					}
 					failure := native.Turn.Failure().(*TurnEndedError)
-					if ev.Err != nil {
+					if ev.Err != nil && failure.Cause == nil {
 						failure.Cause = ev.Err
 					}
 					ev.CompletionError = failure
@@ -676,7 +677,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		params["clientUserMessageId"] = msg.ClientMessageID
 	}
 	applyTurnSettings(params, msg.Settings, c.readOnly, c.noFileEdits, c.disableNetwork)
-	if sandbox, ok := params["sandboxPolicy"].(map[string]any); ok && sandbox["type"] == "workspaceWrite" && len(c.writableRoots) > 0 {
+	if sandbox, ok := params["sandboxPolicy"].(map[string]any); c.host != nil && c.host.TurnWritableRoots && ok && sandbox["type"] == "workspaceWrite" && len(c.writableRoots) > 0 {
 		sandbox["writableRoots"] = c.writableRoots
 	}
 	if msg.Settings.Approval != "" {
@@ -722,7 +723,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	c.tierUnknown, c.planUnknown = false, c.planUnknown && !planKnown
 
 	c.recordTurnReply(resp.Turn.ID)
-	go c.watchTurn(resp.Turn.ID)
+	if c.host != nil && c.host.RecoverMissedCompletions {
+		go c.watchTurn(resp.Turn.ID)
+	}
 	if msg.Origin == domain.MessageOriginHuman {
 		c.closeAsyncQuestions()
 	}
@@ -1164,7 +1167,7 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	if scope.ItemID != "" {
 		approvalItemID = scope.ItemID
 	}
-	childRequest := rootThreadID != "" && scope.ThreadID != "" && scope.ThreadID != rootThreadID
+	childRequest := c.host != nil && c.host.ChildRequestsBypassPolicy && rootThreadID != "" && scope.ThreadID != "" && scope.ThreadID != rootThreadID
 	if c.noFileEdits && childRequest && tool == nil {
 		c.mu.Lock()
 		mode := c.turnMode
@@ -1177,7 +1180,7 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		}
 	}
 	if c.noFileEdits && !childRequest {
-		if tool != nil {
+		if tool != nil && c.host != nil && c.host.RestrictConnectors {
 			policyTool := tool
 			if original := parseToolApproval(nativeParams); original != nil {
 				policyTool = original

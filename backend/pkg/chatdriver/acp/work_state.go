@@ -155,10 +155,16 @@ func (c *conversation) AbandonIdlePrompt(ctx context.Context, turnID string) err
 		c.mu.Unlock()
 		return nil
 	}
-	cancel, sessionID := c.turnCancel, c.sessionID
-	cancel()
 	c.mu.Unlock()
-	return c.conn.Cancel(ctx, acpsdk.CancelNotification{SessionId: acpsdk.SessionId(sessionID)})
+	if err := c.Interrupt(ctx, turnID); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if c.activeTurn == turnID && c.turnCancel != nil {
+		c.turnCancel()
+	}
+	c.mu.Unlock()
+	return nil
 }
 
 func backgroundSDKKind(kind string) string {

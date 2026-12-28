@@ -158,7 +158,7 @@ func Normalize(n Notification) []ports.ChatEvent {
 			TurnState:              TurnState(string(p.Turn.Status)),
 		}
 		if p.Turn.Error != nil {
-			ev.Err = ProviderFailure(*p.Turn.Error)
+			ev.Err = providerFailure(*p.Turn.Error, n.DecodeObjectErrors)
 		}
 		return []ports.ChatEvent{ev}
 
@@ -649,7 +649,7 @@ func Normalize(n Notification) []ports.ChatEvent {
 		var p codexproto.ErrorNotification
 		if err := json.Unmarshal(n.Params, &p); err == nil &&
 			(strings.TrimSpace(p.Error.Message) != "" || p.Error.AdditionalDetails != nil || p.Error.CodexErrorInfo != nil) {
-			failure := ProviderFailure(p.Error)
+			failure := providerFailure(p.Error, n.DecodeObjectErrors)
 			if failure == nil {
 				return nil
 			}
@@ -697,13 +697,21 @@ func Normalize(n Notification) []ports.ChatEvent {
 // ProviderFailure reads why a turn failed. Native reasons distinguish quota exhaustion from throttling and authentication
 // failures even when the provider's display copy does not name the limit.
 func ProviderFailure(turnErr codexproto.TurnError) error {
+	return providerFailure(turnErr, false)
+}
+
+func providerFailure(turnErr codexproto.TurnError, decodeObjects bool) error {
 	detail := ""
 	if turnErr.AdditionalDetails != nil {
 		detail = *turnErr.AdditionalDetails
 	}
 	var cause error
 	if turnErr.CodexErrorInfo != nil {
-		reason := ErrorCode(turnErr.CodexErrorInfo)
+		var reason string
+		_ = json.Unmarshal(*turnErr.CodexErrorInfo, &reason)
+		if decodeObjects {
+			reason = ErrorCode(turnErr.CodexErrorInfo)
+		}
 		switch reason {
 		case "unauthorized":
 			cause = ports.ErrChatAuthRequired
