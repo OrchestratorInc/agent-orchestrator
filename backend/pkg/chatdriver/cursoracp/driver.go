@@ -25,7 +25,12 @@ import (
 // session advertisements. Cursor owns tools, project rules, and auth; AO adds a
 // session-scoped standing rule and resolves permissions through ACP.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
-	return nativeacp.New(plugin, config(), log)
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	cfg := config()
+	cfg.Configure = configureTrusted(plugin, log)
+	return nativeacp.New(plugin, cfg, log)
 }
 
 // NewHosted creates a Cursor driver with host callbacks.
@@ -74,6 +79,26 @@ var permissionPolicy = acpdriver.StandardPermissionPolicy(
 	ports.PermissionModeAuto,
 	ports.PermissionModeBypassPermissions,
 )
+
+type workspaceTruster interface {
+	InstallWorkspaceTrust(context.Context, ports.WorkspaceHookConfig) error
+}
+
+// configureTrusted records workspace trust first: Cursor refuses session/new in an untrusted folder, and a chat switch installs no hooks.
+func configureTrusted(plugin nativeacp.Plugin, log *slog.Logger) nativeacp.Configure {
+	return func(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+		truster, ok := plugin.(workspaceTruster)
+		if ok && !cfg.Ephemeral && cfg.DataDir != "" && cfg.SessionID != "" {
+			if err := truster.InstallWorkspaceTrust(ctx, ports.WorkspaceHookConfig{
+				SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
+			}); err != nil {
+				log.Warn("cursor: could not record workspace trust; Cursor may refuse to start",
+					"sessionID", cfg.SessionID, "workspacePath", cfg.WorkspacePath, "error", err)
+			}
+		}
+		return configure(ctx, cfg)
+	}
+}
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 	args := []string{"acp"}
