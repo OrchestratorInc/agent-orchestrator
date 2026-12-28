@@ -2347,8 +2347,10 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
 	subagents := s.subagentActivity(ctx)
+	awaiting := s.sessionsAwaitingUser(ctx, ids)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
+		rec = withOpenInteraction(rec, awaiting)
 		facts, found := cleanupBySession[rec.ID]
 		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found), subagents)
 		if err != nil {
@@ -3003,6 +3005,7 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
+	rec = withOpenInteraction(rec, s.sessionsAwaitingUser(ctx, []domain.SessionID{rec.ID}))
 	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup, s.subagentActivity(ctx))
 	if err != nil {
 		return domain.Session{}, err
@@ -3031,12 +3034,18 @@ func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]dom
 		return nil
 	}
 	parents := make(map[domain.SessionID]domain.SessionID, len(rows))
+	ids := make([]domain.SessionID, 0, len(rows))
 	for _, row := range rows {
 		parents[row.ID] = row.ParentSessionID
+		ids = append(ids, row.ID)
 	}
+	awaiting := s.sessionsAwaitingUser(ctx, ids)
 	out := make(map[domain.SessionID]domain.ActivityState)
 	for _, row := range rows {
 		state := row.Activity
+		if awaiting[row.ID] && (state == domain.ActivityActive || state == domain.ActivityIdle) {
+			state = domain.ActivityWaitingInput
+		}
 		switch provision := row.ProvisionState.WithDefault(); {
 		case provision.IsProvisioning():
 			state = domain.ActivityActive
@@ -3059,6 +3068,37 @@ func withSubagentActivity(rec domain.SessionRecord, subagents map[domain.Session
 	if !rec.IsTerminated && state != "" && (rec.Activity.State == domain.ActivityIdle ||
 		(rec.Activity.State == domain.ActivityActive && state.NeedsInput())) {
 		rec.Activity.State = state
+	}
+	return rec
+}
+
+// awaitingUserLister is the optional store read behind withOpenInteraction.
+type awaitingUserLister interface {
+	ListSessionsAwaitingUser(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error)
+}
+
+func (s *Service) sessionsAwaitingUser(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]bool {
+	lister, ok := s.store.(awaitingUserLister)
+	if !ok || len(ids) == 0 {
+		return nil
+	}
+	awaiting, err := lister.ListSessionsAwaitingUser(ctx, ids)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("list sessions awaiting the user", "err", err)
+		}
+		return nil
+	}
+	return awaiting
+}
+
+// withOpenInteraction shows a chat as needing the user while an approval or
+// question in it is open, whatever the agent does meanwhile. The recorded
+// activity is left alone: message delivery, nudges and notifications read that.
+func withOpenInteraction(rec domain.SessionRecord, awaiting map[domain.SessionID]bool) domain.SessionRecord {
+	if awaiting[rec.ID] && !rec.IsTerminated && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
+		(rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityIdle) {
+		rec.Activity.State = domain.ActivityWaitingInput
 	}
 	return rec
 }
