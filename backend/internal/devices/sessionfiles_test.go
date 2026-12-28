@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -537,7 +538,7 @@ func TestSweepProtectsOverlappingActiveSession(t *testing.T) {
 }
 
 func TestSweepRechecksActivityBeforeMoving(t *testing.T) {
-	for _, name := range []string{"restore", "new activity", "restore in progress", "process"} {
+	for _, name := range []string{"restore", "new activity", "restore in progress", "process", "activity during ps"} {
 		t.Run(name, func(t *testing.T) {
 			lab := filesLab(t)
 			ws := &lab.spaces[0]
@@ -551,6 +552,11 @@ func TestSweepRechecksActivityBeforeMoving(t *testing.T) {
 					ws.Ended = false
 				case "new activity":
 					ws.LastActive = storageNow
+				case "activity during ps":
+					runningCommands = func(context.Context) (string, error) {
+						ws.LastActive = storageNow
+						return "", nil
+					}
 				case "restore in progress":
 					svc.cfg.Mutating = func(domain.SessionID) bool { return true }
 				case "process":
@@ -569,12 +575,21 @@ func TestSweepProtectsRelativePackageProcess(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("requires process working directory lookup")
 	}
+	t.Run("relative argument", func(t *testing.T) { checkPackageProcess(t, ".", "node_modules/probe.sh") })
+	t.Run("package cwd", func(t *testing.T) { checkPackageProcess(t, "node_modules/lib", "probe.sh") })
+}
+
+func checkPackageProcess(t *testing.T, dir, script string) {
 	lab := newStorageLab(t)
-	script := filepath.Join("node_modules", "probe.sh")
-	mkfile(t, filepath.Join(lab.worktree, script), "read -r line\n")
+	control := lab.worktree + "0"
+	lab.spaces = append(lab.spaces, WorkspaceInfo{Session: "s-10", Path: control, LastActive: lab.spaces[0].LastActive})
+	controlPackages := filepath.Join(control, "node_modules")
+	mkfile(t, filepath.Join(controlPackages, "pkg", "index.js"), "x")
+	workdir := filepath.Join(lab.worktree, dir)
+	mkfile(t, filepath.Join(workdir, script), "read -r line\n")
 	svc := lab.service()
 	cmd := exec.CommandContext(t.Context(), "sh", script)
-	cmd.Dir = lab.worktree
+	cmd.Dir = workdir
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -585,10 +600,14 @@ func TestSweepProtectsRelativePackageProcess(t *testing.T) {
 	swept := svc.sweepStorage(t.Context())
 	_ = input.Close()
 	_ = cmd.Wait()
-	if len(swept.Removed) != 0 || !exists(filepath.Join(lab.worktree, script)) {
+	if exists(controlPackages) {
+		t.Fatal("same sweep did not clean the idle control worktree")
+	}
+	if !exists(filepath.Join(workdir, script)) {
 		t.Fatalf("removed packages in use: %v", swept.Removed)
 	}
-	running(t, "123 node "+lab.worktree+"0/node_modules/vite", nil)
+	// Simulate ps capturing the relative command just before it exited.
+	running(t, strconv.Itoa(cmd.Process.Pid)+" sh node_modules/probe.sh\n123 node "+control+"/node_modules/vite", nil)
 	if next := svc.sweepStorage(t.Context()); len(next.Removed) == 0 {
 		t.Fatal("a process in a sibling worktree blocked cleanup after the local process exited")
 	}

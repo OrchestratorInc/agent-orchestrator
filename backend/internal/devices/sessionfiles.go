@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -99,6 +100,24 @@ func sweepCommands(ctx context.Context) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, psTimeout)
 	defer cancel()
+	// macOS WorkingDir runs lsof. Collect all cwd records in one call per
+	// snapshot instead of spawning a subprocess for every PID.
+	var dirs map[string]string
+	if runtime.GOOS == "darwin" {
+		out, err := process.CommandContext(ctx, "lsof", "-nP", "-d", "cwd", "-Fpn").Output()
+		if err != nil {
+			return "", err
+		}
+		dirs = make(map[string]string)
+		var pid string
+		for line := range strings.SplitSeq(string(out), "\n") {
+			if id, ok := strings.CutPrefix(line, "p"); ok {
+				pid = id
+			} else if dir, ok := strings.CutPrefix(line, "n"); ok && filepath.IsAbs(dir) {
+				dirs[pid] = dir
+			}
+		}
+	}
 	var paths strings.Builder
 	paths.WriteString(commands)
 	for line := range strings.SplitSeq(commands, "\n") {
@@ -106,7 +125,15 @@ func sweepCommands(ctx context.Context) (string, error) {
 		if len(fields) == 0 {
 			continue
 		}
-		var cwd string
+		pid, _ := strconv.Atoi(fields[0])
+		cwd := dirs[fields[0]]
+		if runtime.GOOS == "linux" && pid > 0 {
+			// Exited processes and other users' processes may have no readable cwd.
+			cwd, _ = process.WorkingDir(ctx, pid)
+		}
+		if cwd != "" {
+			paths.WriteString("\n" + cwd)
+		}
 		for _, arg := range fields[1:] {
 			output := strings.Contains(arg, "node_modules/") || strings.Contains(arg, "Pods/") ||
 				strings.Contains(arg, "build/") || strings.Contains(arg, ".cxx/")
@@ -114,20 +141,27 @@ func sweepCommands(ctx context.Context) (string, error) {
 				continue
 			}
 			if cwd == "" {
-				pid, err := strconv.Atoi(fields[0])
-				if err != nil {
-					return "", err
+				if pid > 0 && processExited(pid) {
+					break
 				}
-				cwd, err = process.WorkingDir(ctx, pid)
-				if err != nil {
-					return "", err
-				}
-				paths.WriteString("\n" + cwd)
+				return "", errors.New("cannot resolve a relative package or build path")
 			}
 			paths.WriteString("\n" + filepath.Join(cwd, arg))
 		}
 	}
 	return paths.String(), nil
+}
+
+// A process may disappear between ps and the working directory lookup.
+// A permission error is not evidence that the process exited.
+func processExited(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = p.Release() }()
+	err = p.Signal(syscall.Signal(0))
+	return errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH)
 }
 
 func mentionsWorkspace(commands, path string) bool {
@@ -180,11 +214,7 @@ func (s *Service) sessionFolders(ctx context.Context, state *sweepState) ([]sess
 		return nil, nil
 	}
 	roots := managedRoots(filepath.Join(s.cfg.DataDir, "worktrees"))
-	workspaces, err := list(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var folders []sessionFolder
+	var err error
 	var commands string
 	if state != nil {
 		commands, err = sweepCommands(ctx)
@@ -192,6 +222,11 @@ func (s *Service) sessionFolders(ctx context.Context, state *sweepState) ([]sess
 			return nil, err
 		}
 	}
+	workspaces, err := list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var folders []sessionFolder
 	var busy, keepPackages []string
 	devicesOn := state != nil && Enabled(s.cfg.DataDir)
 	byPath := make(map[string]int)
@@ -515,6 +550,10 @@ func (s *Service) deleteFolderFiles(ctx context.Context, target sessionFolder, s
 // freeFolder is the session's folder, once nothing works in it or runs from
 // dirs. What cannot be told counts as in use.
 func (s *Service) freeFolder(ctx context.Context, target sessionFolder, dirs []string, state *sweepState) (sessionFolder, error) {
+	commands, err := runningCommands(ctx)
+	if err != nil {
+		return sessionFolder{}, apierr.Conflict(codeStorageInUse, "Could not tell whether something is running from this session's packages.", nil)
+	}
 	folders, err := s.sessionFolders(ctx, state)
 	if err != nil {
 		return sessionFolder{}, apierr.Unavailable(codeStorageFailed, "The sessions could not be read: "+err.Error())
@@ -531,10 +570,6 @@ func (s *Service) freeFolder(ctx context.Context, target sessionFolder, dirs []s
 	}
 	if folders[i].Busy {
 		return sessionFolder{}, apierr.Conflict(codeStorageInUse, "An agent is working in this session.", nil)
-	}
-	commands, err := runningCommands(ctx)
-	if err != nil {
-		return sessionFolder{}, apierr.Conflict(codeStorageInUse, "Could not tell whether something is running from this session's packages.", nil)
 	}
 	if s.usedByProcess(commands, folders[i], dirs) {
 		return sessionFolder{}, errFilesInUse
