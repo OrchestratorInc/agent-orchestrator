@@ -634,9 +634,9 @@ func TestAsyncQuestionRetriesUntilAnswerQueued(t *testing.T) {
 	c := &conversation{events: make(chan ports.ChatEvent, 2)}
 	event, ok := c.parkAsyncQuestion(notification{
 		Method: codexproto.MethodItemCompleted,
-		Params: json.RawMessage(`{"item":{"type":"agentMessage","id":"q1","questions":[{"title":"Start review?","options":["Start review","CI only"]}]}}`),
+		Params: json.RawMessage(`{"item":{"type":"agentMessage","id":"q1","text":"Context. Start review?","questions":[{"title":"Start review?","options":["Start review","CI only"]}]}}`),
 	}, "")
-	if !ok || !reflect.DeepEqual(event.Input.Schema["required"], []string{"question_0"}) {
+	if !ok || event.Text != "Context. Start review?" || !reflect.DeepEqual(event.Input.Schema["required"], []string{"question_0"}) {
 		t.Fatalf("expected a required choice: %+v", event.Input)
 	}
 	answer := func() *ports.ChatInputAnswerMessage {
@@ -682,5 +682,25 @@ func TestAsyncQuestionRetriesUntilAnswerQueued(t *testing.T) {
 	c.closeAsyncQuestions()
 	if len(c.events) != 0 {
 		t.Fatal("next turn settled the question twice")
+	}
+}
+
+func TestHostedQuestionRedactsDisplayAndRepliesWithNativeOption(t *testing.T) {
+	native := strings.Replace(inputParams, "Native", "NATIVE-SECRET", 1)
+	safe := strings.ReplaceAll(native, "NATIVE-SECRET", "[REDACTED]")
+	conv := &conversation{disableNetwork: true, host: &HostOptions{Ask: func(ctx context.Context, input ports.ChatInputRequest) (ports.ChatInputResponse, error) {
+		schema, _ := json.Marshal(input.Schema)
+		if strings.Contains(string(schema), "NATIVE-SECRET") || !strings.Contains(string(schema), "[REDACTED]") {
+			t.Fatalf("unsafe question display: %s", schema)
+		}
+		return ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "[REDACTED]"}}, nil
+	}}}
+	reply, err := conv.requestUserInput(t.Context(), serverRequest{ID: json.RawMessage(`1`), Params: json.RawMessage(safe), NativeParams: json.RawMessage(native)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(reply)
+	if string(raw) != `{"answers":{"first_value":{"answers":["NATIVE-SECRET"]}}}` {
+		t.Fatalf("native option changed: %s", raw)
 	}
 }

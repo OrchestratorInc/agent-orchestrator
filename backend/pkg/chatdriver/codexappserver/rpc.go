@@ -55,9 +55,10 @@ type notification = codexreader.Notification
 // serverRequest is a server->client message that expects a reply. Approvals and
 // user-input requests arrive this way, and the provider blocks on them.
 type serverRequest struct {
-	ID     json.RawMessage
-	Method string
-	Params json.RawMessage
+	ID           json.RawMessage
+	Method       string
+	Params       json.RawMessage
+	NativeParams json.RawMessage
 }
 
 // serverRequestHandler answers a server->client request. Returning an error
@@ -103,17 +104,18 @@ type conn struct {
 	stopRelayOnce     sync.Once
 	relayDone         chan struct{}
 
-	onServerRequest    serverRequestHandler
-	handleRequest      func(context.Context, ServerRequest)
-	handleNotification func(Notification)
-	maxFrameBytes      int
+	onServerRequest serverRequestHandler
+	filterFrame     func(json.RawMessage) json.RawMessage
+	maxFrameBytes   int
 
 	// done closes when the read loop exits, so a caller waiting on a response
 	// learns the process died instead of blocking forever.
 	done chan struct{}
 	// readErr is set before done closes when the loop failed for a reason other
 	// than clean EOF.
-	readErr error
+	readErr             error
+	notificationMu      sync.RWMutex
+	notificationsClosed bool
 }
 
 const (
@@ -134,19 +136,18 @@ func newConnWithOptions(w io.WriteCloser, r io.Reader, log *slog.Logger, onReq s
 		log = slog.New(slog.DiscardHandler)
 	}
 	c := &conn{
-		w:                  w,
-		log:                log,
-		pending:            make(map[int64]chan frame),
-		fileChanges:        map[string][]string{},
-		notificationInput:  make(chan notification),
-		notifications:      make(chan notification),
-		stopRelay:          make(chan struct{}),
-		relayDone:          make(chan struct{}),
-		onServerRequest:    onReq,
-		handleRequest:      options.HandleRequest,
-		handleNotification: options.HandleNotification,
-		maxFrameBytes:      options.MaxFrameBytes,
-		done:               make(chan struct{}),
+		w:                 w,
+		log:               log,
+		pending:           make(map[int64]chan frame),
+		fileChanges:       map[string][]string{},
+		notificationInput: make(chan notification),
+		notifications:     make(chan notification),
+		stopRelay:         make(chan struct{}),
+		relayDone:         make(chan struct{}),
+		onServerRequest:   onReq,
+		filterFrame:       options.FilterFrame,
+		maxFrameBytes:     options.MaxFrameBytes,
+		done:              make(chan struct{}),
 	}
 	c.nextID.Store(options.NextRequestID)
 	go c.relayNotifications()
@@ -240,7 +241,10 @@ func (c *conn) readLoop(r io.Reader) {
 		for _, ch := range pending {
 			close(ch)
 		}
+		c.notificationMu.Lock()
+		c.notificationsClosed = true
 		close(c.notificationInput)
+		c.notificationMu.Unlock()
 		close(c.done)
 	}()
 
@@ -256,6 +260,10 @@ func (c *conn) readLoop(r io.Reader) {
 		if len(line) == 0 {
 			continue
 		}
+		original := line
+		if c.filterFrame != nil {
+			line = c.filterFrame(line)
+		}
 
 		var f frame
 		if err := json.Unmarshal(line, &f); err != nil {
@@ -267,23 +275,47 @@ func (c *conn) readLoop(r io.Reader) {
 
 		switch {
 		case f.ID != nil && f.Method != "":
-			go c.answer(serverRequest{ID: *f.ID, Method: f.Method, Params: f.Params})
+			req := serverRequest{ID: *f.ID, Method: f.Method, Params: f.Params}
+			if c.filterFrame != nil {
+				var native struct {
+					Params json.RawMessage `json:"params"`
+				}
+				if json.Unmarshal(original, &native) == nil {
+					req.NativeParams = native.Params
+				}
+			}
+			go c.answer(req)
 		case f.ID != nil:
 			c.deliver(f)
 		case f.Method != "":
-			c.recordFileChange(f.Method, f.Params)
-			if c.handleNotification != nil {
-				c.handleNotification(notification{Method: f.Method, Params: f.Params})
-				continue
-			}
-			select {
-			case <-c.stopRelay:
-			default:
-				select {
-				case c.notificationInput <- notification{Method: f.Method, Params: f.Params}:
-				case <-c.stopRelay:
+			policyParams := f.Params
+			if c.filterFrame != nil {
+				var native struct {
+					Params json.RawMessage `json:"params"`
+				}
+				if json.Unmarshal(original, &native) == nil {
+					policyParams = native.Params
 				}
 			}
+			c.recordFileChange(f.Method, policyParams)
+
+			c.queueNotification(notification{Method: f.Method, Params: f.Params})
+		}
+	}
+}
+
+func (c *conn) queueNotification(n notification) {
+	c.notificationMu.RLock()
+	defer c.notificationMu.RUnlock()
+	if c.notificationsClosed {
+		return
+	}
+	select {
+	case <-c.stopRelay:
+	default:
+		select {
+		case c.notificationInput <- n:
+		case <-c.stopRelay:
 		}
 	}
 }
@@ -421,12 +453,6 @@ func (c *conn) answer(req serverRequest) {
 		case <-finished:
 		}
 	}()
-	if c.handleRequest != nil {
-		defer close(finished)
-		defer cancel()
-		c.handleRequest(ctx, req)
-		return
-	}
 	var result any
 	var err error
 	if c.onServerRequest == nil {

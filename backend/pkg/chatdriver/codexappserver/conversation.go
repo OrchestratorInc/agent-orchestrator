@@ -57,6 +57,7 @@ type conversation struct {
 	backgroundOutput backgroundtasks.OutputBuffer
 	conn             *conn
 	proc             *process
+	host             *HostOptions
 	log              *slog.Logger
 
 	shared            bool
@@ -79,6 +80,7 @@ type conversation struct {
 	asyncCompaction bool
 	readOnly        bool
 	disableNetwork  bool
+	writableRoots   []string
 	// noFileEdits marks an Orchestrator V2 orchestrator: it runs in the read-only
 	// sandbox, and AO answers each command and patch (localshell.Policy).
 	// writableDir is its artifacts folder.
@@ -169,6 +171,7 @@ type conversation struct {
 	eventsMu     sync.RWMutex
 	eventsClosed bool
 	closeOnce    sync.Once
+	deliveryDone chan struct{}
 	closeErr     error
 }
 
@@ -197,14 +200,21 @@ var _ ports.ChatMCPReloader = (*conversation)(nil)
 func newConversation(proc *process, log *slog.Logger, providerScopeID string) *conversation {
 	c := &conversation{
 		proc:            proc,
+		host:            proc.host,
 		log:             log,
 		events:          make(chan ports.ChatEvent, eventBuffer),
 		pending:         make(map[string]*parkedRequest),
+		deliveryDone:    make(chan struct{}),
 		pumpDone:        make(chan struct{}),
 		providerScopeID: providerScopeID,
 	}
 	c.backgroundOutput.MaxDeltas = codexMaxOutputDeltas
-	c.conn = newConnAt(proc.stdin, proc.stdout, log, c.handleServerRequest, proc.nextRequestID)
+	options := ConnectionOptions{NextRequestID: proc.nextRequestID}
+	if proc.host != nil {
+		options.FilterFrame = proc.host.FilterFrame
+		options.MaxFrameBytes = proc.host.MaxFrameBytes
+	}
+	c.conn = newConnWithOptions(proc.stdin, proc.stdout, log, c.handleServerRequest, options)
 	return c
 }
 
@@ -212,9 +222,11 @@ func newConversation(proc *process, log *slog.Logger, providerScopeID string) *c
 // called once, after the thread is open, so no event is emitted for a
 // conversation the caller does not yet have a handle to.
 func (c *conversation) start(threadID, model, effort string) {
+	c.mu.Lock()
 	c.threadID = threadID
 	c.threadModel = model
 	c.threadEffort = effort
+	c.mu.Unlock()
 	c.started.Store(true)
 	go c.pump()
 }
@@ -273,11 +285,18 @@ func (c *conversation) pump() {
 		}
 	}
 	var usageLimits usageLimitTracker
+	recoveredTurnID := ""
+	lastFailures := make(map[string]*codexproto.TurnError)
 
 	for {
 		n, ok := next()
+		recoveredNotification := n.Method == recoveredTurnCompleted
 		if !ok {
 			break
+		}
+		if n.Method == recoveredTurnCompleted {
+			n.Method = codexproto.MethodTurnCompleted
+			recoveredNotification = true
 		}
 		// Before normalizing, because a token-usage report is the only place the
 		// context position is stated and a compaction event that arrives in the same
@@ -332,6 +351,7 @@ func (c *conversation) pump() {
 		refusedAt, refusal := turnCompletedAt(n)
 		events := normalizeNotification(n, now)
 		if asked, ok := c.parkAsyncQuestion(n, scope.ThreadID); ok {
+
 			events = []ports.ChatEvent{asked}
 		}
 		for _, ev := range events {
@@ -388,7 +408,16 @@ func (c *conversation) pump() {
 				}
 			}
 			rootConversation := ev.ProviderConversationID == "" || ev.ProviderConversationID == c.threadID
+			failureKey := ev.ProviderTurnID
+			if ev.Kind == ports.ChatEventError && ev.ProviderTurnID != "" && ev.Err != nil && rootConversation {
+				var failure codexproto.ErrorNotification
+				if json.Unmarshal(n.Params, &failure) == nil {
+					lastFailures[failureKey] = &failure.Error
+				}
+			}
 			if ev.Kind == ports.ChatEventTurnStarted && ev.ProviderTurnID != "" && rootConversation {
+				clear(lastFailures)
+				recoveredTurnID = ""
 				c.mu.Lock()
 				c.activeTurn = ev.ProviderTurnID
 				// Snapshot the context position this turn starts from. Cheap on every
@@ -397,7 +426,33 @@ func (c *conversation) pump() {
 				c.mu.Unlock()
 			}
 			if ev.Kind == ports.ChatEventTurnCompleted && ev.ProviderTurnID != "" && rootConversation {
+				if ev.TurnState != domain.TurnStateCompleted {
+					var native struct {
+						Turn TurnStatus `json:"turn"`
+					}
+					_ = json.Unmarshal(n.Params, &native)
+					native.Turn.Status = string(ev.TurnState)
+					if native.Turn.Error == nil || codexreader.ProviderFailure(*native.Turn.Error) == nil {
+						native.Turn.Error = lastFailures[failureKey]
+					}
+					failure := native.Turn.Failure().(*TurnEndedError)
+					if ev.Err != nil {
+						failure.Cause = ev.Err
+					}
+					ev.CompletionError = failure
+					if ev.Err != nil {
+						ev.Err = failure
+					}
+				}
+				delete(lastFailures, failureKey)
 				c.mu.Lock()
+				if c.lastCompletedTurn == ev.ProviderTurnID && (recoveredNotification || recoveredTurnID == ev.ProviderTurnID) {
+					c.mu.Unlock()
+					continue
+				}
+				if recoveredNotification {
+					recoveredTurnID = ev.ProviderTurnID
+				}
 				c.lastCompletedTurn = ev.ProviderTurnID
 				if c.activeTurn == ev.ProviderTurnID {
 					c.activeTurn = ""
@@ -514,6 +569,14 @@ func (c *conversation) deliver(ev ports.ChatEvent, droppable bool) {
 	default:
 	}
 
+	if c.host != nil && c.host.ReliableEvents {
+		select {
+		case c.events <- ev:
+		case <-c.deliveryDone:
+		}
+		return
+	}
+
 	switch {
 	case droppable, ev.Kind == ports.ChatEventMessageDelta, ev.Kind == ports.ChatEventReasoningDelta:
 		// The settled text arrives on item/completed for both of these — a message's
@@ -613,6 +676,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		params["clientUserMessageId"] = msg.ClientMessageID
 	}
 	applyTurnSettings(params, msg.Settings, c.readOnly, c.noFileEdits, c.disableNetwork)
+	if sandbox, ok := params["sandboxPolicy"].(map[string]any); ok && sandbox["type"] == "workspaceWrite" && len(c.writableRoots) > 0 {
+		sandbox["writableRoots"] = c.writableRoots
+	}
 	if msg.Settings.Approval != "" {
 		c.mu.Lock()
 		c.turnMode = msg.Settings.Approval
@@ -656,6 +722,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	c.tierUnknown, c.planUnknown = false, c.planUnknown && !planKnown
 
 	c.recordTurnReply(resp.Turn.ID)
+	go c.watchTurn(resp.Turn.ID)
 	if msg.Origin == domain.MessageOriginHuman {
 		c.closeAsyncQuestions()
 	}
@@ -757,85 +824,6 @@ func (c *conversation) ListModels(ctx context.Context) ([]ports.ChatModel, error
 		if models[i].ID == c.threadModel && c.threadEffort != "" {
 			models[i].DefaultEffort = c.threadEffort
 		}
-	}
-	return models, nil
-}
-
-func listModels(ctx context.Context, connection *conn) ([]ports.ChatModel, error) {
-	type modelListResponse struct {
-		Data []struct {
-			ID          string   `json:"id"`
-			Model       string   `json:"model"`
-			DisplayName string   `json:"displayName"`
-			Description string   `json:"description"`
-			IsDefault   bool     `json:"isDefault"`
-			Hidden      bool     `json:"hidden"`
-			DefaultEff  string   `json:"defaultReasoningEffort"`
-			Inputs      []string `json:"inputModalities"`
-			Efforts     []struct {
-				ReasoningEffort string `json:"reasoningEffort"`
-			} `json:"supportedReasoningEfforts"`
-			ServiceTiers []struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"serviceTiers"`
-		} `json:"data"`
-		NextCursor *string `json:"nextCursor"`
-	}
-
-	var models []ports.ChatModel
-	var cursor string
-	for {
-		params := map[string]any{}
-		if cursor != "" {
-			params["cursor"] = cursor
-		}
-		var resp modelListResponse
-		if err := connection.request(ctx, "model/list", params, &resp); err != nil {
-			return nil, errors.Errorf("model/list: %w", err)
-		}
-		for _, entry := range resp.Data {
-			if entry.Hidden {
-				// The provider marks a model hidden when the account should not be
-				// offered it. Showing it anyway would offer a choice that then fails.
-				continue
-			}
-			id := entry.ID
-			if id == "" {
-				id = entry.Model
-			}
-			if id == "" {
-				continue
-			}
-			efforts := make([]string, 0, len(entry.Efforts))
-			for _, effort := range entry.Efforts {
-				if effort.ReasoningEffort != "" {
-					efforts = append(efforts, effort.ReasoningEffort)
-				}
-			}
-			display := entry.DisplayName
-			if display == "" {
-				display = id
-			}
-			// The faster tier is named "Fast" and ids "priority"; the name identifies it.
-			fastTier := ""
-			for _, tier := range entry.ServiceTiers {
-				if strings.EqualFold(tier.Name, "fast") || tier.ID == "fast" {
-					fastTier = tier.ID
-					break
-				}
-			}
-			models = append(models, ports.ChatModel{
-				ID: id, DisplayName: display, Description: entry.Description,
-				Default: entry.IsDefault, Efforts: efforts, DefaultEffort: entry.DefaultEff,
-				FastTier: fastTier,
-				Inputs:   entry.Inputs,
-			})
-		}
-		if resp.NextCursor == nil || *resp.NextCursor == "" {
-			break
-		}
-		cursor = *resp.NextCursor
 	}
 	return models, nil
 }
@@ -1151,7 +1139,7 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		c.log.Warn("refusing unmodelled app-server request", "method", req.Method)
 		return nil, errors.Errorf("unsupported request %s", req.Method)
 	}
-	if c.disableNetwork {
+	if c.disableNetwork && (c.host == nil || c.host.Decide == nil) {
 		return nil, errors.New("background task does not permit approval or input requests")
 	}
 
@@ -1159,12 +1147,62 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	if requestID == "" {
 		return nil, errors.New("server request carried no id")
 	}
-	if c.noFileEdits {
+	nativeParams := req.Params
+	if len(req.NativeParams) > 0 {
+		nativeParams = req.NativeParams
+	}
+	var scope struct {
+		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
+		ItemID   string `json:"itemId"`
+	}
+	_ = json.Unmarshal(nativeParams, &scope)
+	c.mu.Lock()
+	rootThreadID := c.threadID
+	c.mu.Unlock()
+	approvalItemID := requestID
+	if scope.ItemID != "" {
+		approvalItemID = scope.ItemID
+	}
+	childRequest := rootThreadID != "" && scope.ThreadID != "" && scope.ThreadID != rootThreadID
+	if c.noFileEdits && childRequest && tool == nil {
+		c.mu.Lock()
+		mode := c.turnMode
+		c.mu.Unlock()
+		if mode == "" {
+			mode = c.launchMode
+		}
+		if mode == ports.PermissionModeBypassPermissions || (mode == ports.PermissionModeAcceptEdits && req.Method == codexproto.MethodItemFileChangeRequestApproval) {
+			return map[string]any{"decision": "accept"}, nil
+		}
+	}
+	if c.noFileEdits && !childRequest {
+		if tool != nil {
+			policyTool := tool
+			if original := parseToolApproval(nativeParams); original != nil {
+				policyTool = original
+			}
+			servers := []string{policyTool.ServerName, policyTool.Meta.ConnectorName}
+			if policyTool.Meta.ConnectorID == "connector_76869538009648d5b282a4bb21c3d157" || policyTool.Meta.ConnectorID == "templated_apps_GitHubEnterprise" {
+				servers = append(servers, "GitHub")
+			}
+			for _, server := range servers {
+				if reason := (orchestratorpolicy.Policy{}).Tool(server, ""); reason != "" {
+					if c.host != nil && c.host.Refused != nil {
+						c.reportRefusal(ctx, scope.TurnID, "mcp-"+requestID, reason)
+					}
+					return tool.reply(ports.ChatDecision{ID: "cancel"}), nil
+				}
+			}
+		}
 		// AO decides for a V2 orchestrator and does not ask the user. Codex takes no
 		// reason with a decline, so the log has it.
-		if decision, reason := c.orchestratorDecision(req.Method, req.Params); decision != "" {
+		if decision, reason := c.orchestratorDecision(req.Method, nativeParams); decision != "" {
 			if reason != "" && c.log != nil {
 				c.log.Info("orchestrator tool call blocked", "method", req.Method, "reason", reason)
+			}
+			if reason != "" && c.host != nil && c.host.Refused != nil {
+				c.reportRefusal(ctx, scope.TurnID, approvalItemID, reason)
 			}
 			return map[string]any{"decision": decision}, nil
 		}
@@ -1176,6 +1214,40 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	decisions, summary, detail, turnID := parseApproval(req.Method, req.Params)
 	if tool != nil {
 		decisions, summary, detail, turnID = tool.decisions(), tool.summary(), tool.detail(req.Method), tool.TurnID
+	}
+	if len(decisions) == 0 {
+		return nil, errors.New("invalid approval choices")
+	}
+
+	if tool == nil && len(req.NativeParams) > 0 {
+		original, _, _, _ := parseApproval(req.Method, req.NativeParams)
+		for i := range decisions {
+			if i < len(original) {
+				decisions[i].Raw = original[i].Raw
+				decisions[i].ID = original[i].ID
+			}
+		}
+	}
+
+	if c.host != nil && c.host.Decide != nil {
+		decisionCtx, cancel := context.WithTimeout(ctx, approvalWait)
+		defer cancel()
+		id, err := c.host.Decide(decisionCtx, ApprovalRequest{
+			ID: requestID, Method: req.Method, Params: req.Params, Summary: summary, Detail: detail, Decisions: decisions,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, offered := range decisions {
+			if offered.ID == id {
+				decision := ports.ChatDecision{ID: id, Raw: offered.Raw}
+				if tool != nil {
+					return tool.reply(decision), nil
+				}
+				return approvalReply(decision), nil
+			}
+		}
+		return nil, ports.ErrChatDecisionNotOffered
 	}
 
 	offered := make(map[string]json.RawMessage, len(decisions))
@@ -1225,6 +1297,16 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	}
 }
 
+func (c *conversation) reportRefusal(ctx context.Context, turnID, requestID, reason string) {
+	text := c.host.Refused(ctx, requestID, reason)
+	if text == "" {
+		return
+	}
+	steerCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, _ = c.Steer(steerCtx, turnID, ports.ChatUserMessage{Text: text})
+}
+
 // reportAuthRefreshRequest surfaces the provider asking for ChatGPT credentials and
 // returns the refusal to send back.
 //
@@ -1262,7 +1344,10 @@ func (c *conversation) reportAuthRefreshRequest(params json.RawMessage) error {
 // orchestratorDecision answers a V2 orchestrator's command or patch, with the
 // reason for a decline. It is empty for a request the user answers.
 func (c *conversation) orchestratorDecision(method string, params json.RawMessage) (decision, reason string) {
-	policy := localshell.Policy(c.workspace, c.writableDir)
+	var policy RequestPolicy = localshell.Policy(c.workspace, c.writableDir)
+	if c.host != nil && c.host.Policy != nil {
+		policy = c.host.Policy
+	}
 	switch method {
 	case codexproto.MethodItemCommandExecutionRequestApproval:
 		var p approvalPayload
@@ -1287,7 +1372,7 @@ func (c *conversation) orchestratorDecision(method string, params json.RawMessag
 
 // patchBlocked says why a V2 orchestrator may not apply a patch, or "". A
 // request to write under a whole root, or one whose files are unknown, is blocked.
-func (c *conversation) patchBlocked(params json.RawMessage, policy orchestratorpolicy.Policy) string {
+func (c *conversation) patchBlocked(params json.RawMessage, policy RequestPolicy) string {
 	const unknown = "the patch doesn't say which files it changes"
 	var p codexproto.FileChangeRequestApprovalParams
 	if json.Unmarshal(params, &p) != nil || p.ItemID == "" || c.conn == nil {
@@ -1483,6 +1568,9 @@ func (c *conversation) failPendingApprovals() {
 // Close releases the controller without touching provider-side history.
 func (c *conversation) Close() error {
 	c.closeOnce.Do(func() {
+		if c.deliveryDone != nil {
+			close(c.deliveryDone)
+		}
 		if c.conn != nil && !c.started.Load() {
 			c.conn.discardNotifications()
 		}
@@ -1500,6 +1588,9 @@ func (c *conversation) Close() error {
 // daemon-wide shutdown; explicit session/controller replacement calls this.
 func (c *conversation) Terminate() error {
 	c.closeOnce.Do(func() {
+		if c.deliveryDone != nil {
+			close(c.deliveryDone)
+		}
 		if c.conn != nil && !c.started.Load() {
 			c.conn.discardNotifications()
 		}
@@ -1679,8 +1770,10 @@ func decisionLabel(id string) string {
 type toolApproval struct {
 	Mode string `json:"mode"`
 	Meta struct {
-		Kind    string          `json:"codex_approval_kind"`
-		Persist json.RawMessage `json:"persist"`
+		Kind          string          `json:"codex_approval_kind"`
+		Persist       json.RawMessage `json:"persist"`
+		ConnectorID   string          `json:"connector_id"`
+		ConnectorName string          `json:"connector_name"`
 	} `json:"_meta"`
 	Message         string          `json:"message"`
 	RequestedSchema json.RawMessage `json:"requestedSchema"`

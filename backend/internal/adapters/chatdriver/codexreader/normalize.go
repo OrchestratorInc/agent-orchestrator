@@ -543,13 +543,13 @@ func Normalize(n Notification) []ports.ChatEvent {
 			return []ports.ChatEvent{{
 				Kind:           ports.ChatEventTurnDiff,
 				ProviderTurnID: p.TurnID,
-				Diff:           &ports.ChatTurnDiff{},
+				Diff:           &ports.ChatTurnDiff{UnifiedDiff: p.Diff},
 			}}
 		}
 		ev := ports.ChatEvent{
 			Kind:           ports.ChatEventTurnDiff,
 			ProviderTurnID: p.TurnID,
-			Diff:           &ports.ChatTurnDiff{Files: files},
+			Diff:           &ports.ChatTurnDiff{Files: files, UnifiedDiff: p.Diff},
 		}
 		if truncated {
 			// Carried in Summary because ChatTurnDiff has nowhere to say it, and a
@@ -703,8 +703,7 @@ func ProviderFailure(turnErr codexproto.TurnError) error {
 	}
 	var cause error
 	if turnErr.CodexErrorInfo != nil {
-		var reason string
-		_ = json.Unmarshal(*turnErr.CodexErrorInfo, &reason)
+		reason := ErrorCode(turnErr.CodexErrorInfo)
 		switch reason {
 		case "unauthorized":
 			cause = ports.ErrChatAuthRequired
@@ -728,6 +727,23 @@ func ProviderFailure(turnErr codexproto.TurnError) error {
 		return ports.NewChatProviderFailure("Usage limit exceeded", failure.Error(), cause)
 	}
 	return failure
+}
+
+func ErrorCode(info *codexproto.CodexErrorInfo) string {
+	if info == nil {
+		return ""
+	}
+	var code string
+	if json.Unmarshal(*info, &code) == nil {
+		return code
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(*info, &object) == nil && len(object) == 1 {
+		for key := range object {
+			return key
+		}
+	}
+	return ""
 }
 
 // TurnIDFallback reads a top-level turnId, which some builds send instead of

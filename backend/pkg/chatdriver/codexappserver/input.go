@@ -46,17 +46,61 @@ func (c *conversation) requestUserInput(ctx context.Context, req serverRequest) 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if c.disableNetwork {
+	if c.disableNetwork && (c.host == nil || c.host.Ask == nil) {
 		return nil, errors.New("background task does not permit approval or input requests")
 	}
 	requestID := codexreader.RawID(req.ID)
 	if requestID == "" {
 		return nil, errors.New("server request carried no id")
 	}
-	form, err := codexreader.ParseForm(req.Params)
+	parse := codexreader.ParseForm
+	if c.host != nil && c.host.Ask != nil {
+		parse = codexreader.ParseAnyForm
+	}
+	form, err := parse(req.Params)
 	if err != nil {
 		c.log.Warn("refusing invalid request_user_input payload", "request_id", requestID, "error", err)
 		return nil, err
+	}
+	if c.host != nil && c.host.Ask != nil {
+		native := form
+		if len(req.NativeParams) > 0 {
+			native, err = parse(req.NativeParams)
+			if err != nil {
+				return nil, err
+			}
+		}
+		response, err := c.host.Ask(ctx, form.Input)
+		if err != nil {
+			return nil, err
+		}
+		if len(req.NativeParams) > 0 {
+			content := make(map[string]any, len(response.Content))
+			for key, value := range response.Content {
+				content[key] = value
+			}
+			for i, question := range form.Params.Questions {
+				if i >= len(native.Params.Questions) {
+					break
+				}
+				original := native.Params.Questions[i]
+				value, present := response.Content[question.ID]
+				if !present {
+					continue
+				}
+				for j, option := range question.Options {
+					if text, ok := value.(string); ok && text == option.Label && j < len(original.Options) {
+						value = original.Options[j].Label
+						break
+					}
+				}
+				delete(content, question.ID)
+				content[original.ID] = value
+			}
+			response.Content = content
+		}
+		reply, _ := native.Reply(response)
+		return reply, nil
 	}
 	parked := newParkedInput(form)
 	c.mu.Lock()
@@ -76,7 +120,7 @@ func (c *conversation) requestUserInput(ctx context.Context, req serverRequest) 
 	c.emit(ports.ChatEvent{
 		Kind: ports.ChatEventInputRequested, RequestID: requestID, ProviderItemID: requestID,
 		ProviderTurnID: parked.Params.TurnID, ActivityKind: domain.ActivityKindUserInput,
-		ActivityStatus: domain.ActivityStatusPending, Summary: form.Input.Message, Input: &form.Input,
+		ActivityStatus: domain.ActivityStatusPending, Summary: form.Input.Message, Text: form.Text(), Input: &form.Input,
 	})
 	var deadline <-chan time.Time
 	if wait, ok := inputDeadline(parked.Params); ok {
@@ -200,6 +244,7 @@ func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports
 	if !ok {
 		return ports.ChatEvent{}, false
 	}
+
 	id := form.Params.ItemID
 	c.mu.Lock()
 	if c.asyncQuestions == nil {
@@ -210,7 +255,7 @@ func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports
 	return ports.ChatEvent{
 		Kind: ports.ChatEventInputRequested, RequestID: id, ProviderItemID: id,
 		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
-		Summary: form.Input.Message, Input: &form.Input,
+		Summary: form.Input.Message, Text: form.Text(), Input: &form.Input,
 	}, true
 }
 

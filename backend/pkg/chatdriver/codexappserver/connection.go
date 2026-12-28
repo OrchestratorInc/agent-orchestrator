@@ -2,6 +2,7 @@ package codexappserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -9,14 +10,13 @@ import (
 
 type Connection = conn
 type Notification = notification
-type ServerRequest = serverRequest
 type RPCError = rpcError
+type UnwrittenFrameError = unwrittenFrameError
 
 type ConnectionOptions struct {
-	NextRequestID      int64
-	MaxFrameBytes      int
-	HandleRequest      func(context.Context, ServerRequest)
-	HandleNotification func(Notification)
+	NextRequestID int64
+	MaxFrameBytes int
+	FilterFrame   func(json.RawMessage) json.RawMessage
 }
 
 type FrameTooLargeError struct {

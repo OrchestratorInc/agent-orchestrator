@@ -28,7 +28,7 @@ graph TD
 
 | Package | Owns | Keep out |
 | --- | --- | --- |
-| `pkg/*` | Go API imported by other modules: status contract, agent runtime mechanics, credentials, rendering | Anything that needs `internal/` |
+| `pkg/*` | Go API imported by other modules: status contract, agent runtime mechanics, credentials, rendering, provider drivers | Product workflows, storage implementations and host authorization |
 | `internal/domain` | IDs, enums, durable fact records, status vocabulary | HTTP DTOs, CLI output, sqlc rows, provider payloads |
 | `internal/ports` | Interfaces that core code consumes and adapters implement, with their config structs | Resource read models, one-off internal interfaces |
 | `internal/service/*` | One package per product resource: use cases, validation, user-facing errors, read models, derived display status | Routing and status codes, process control, raw sqlc rows |
@@ -58,6 +58,7 @@ the CLI, SQLite, every SCM provider and every agent.
 - Services reach external systems through `ports`, not through a concrete adapter.
 - Controllers call a service. They do not open stores or adapters.
 - Only `daemon` constructs production adapters and hands them out.
+- Shared provider packages may reuse internal adapters and port types behind public aliases; an external host must not need an `internal/` import.
 
 Existing code breaks some of these: several services import adapters directly or
 return `httpd/apierr` errors, a few controllers use `session_manager` or a SQLite

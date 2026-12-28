@@ -400,6 +400,7 @@ func (r *Router) adopt(thread string, ev ports.ChatEvent) []ports.ChatEvent {
 		return append(out, ports.ChatEvent{
 			Kind: ports.ChatEventActivityText, ProviderTurnID: ev.ProviderTurnID,
 			ProviderConversationID: ev.ProviderConversationID, ProviderItemID: ev.ProviderItemID, Delta: ev.Delta,
+			Detail: withParent(nil, parent, true, nil),
 		})
 
 	case ports.ChatEventMessageCompleted:
@@ -420,10 +421,12 @@ func (r *Router) adopt(thread string, ev ports.ChatEvent) []ports.ChatEvent {
 		}}
 
 	case ports.ChatEventTurnCompleted:
+		ev.Detail = withParent(ev.Detail, parent, false, nil)
 		// The report goes out before the turn ends, so the child never reads as
 		// finished without one.
 		return []ports.ChatEvent{r.handback(thread, parent, ev), ev}
 	}
+	ev.Detail = withParent(ev.Detail, parent, false, nil)
 	return []ports.ChatEvent{ev}
 }
 

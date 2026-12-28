@@ -73,7 +73,6 @@ const codexExecTimeoutExitCode = 124
 // must not be reimplemented: a second copy would drift from what TUI sessions do.
 type codexPlugin interface {
 	ResolveBinary(ctx context.Context) (string, error)
-	AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error)
 }
 
 // process is a running app-server, abstracted so tests can substitute pipes for
@@ -94,6 +93,7 @@ type process struct {
 	stop func() error
 	// terminate destroys a persistent host for explicit session shutdown.
 	terminate func() error
+	host      *HostOptions
 }
 
 // spawnFunc launches an app-server. Injected so tests never exec anything.
@@ -111,6 +111,7 @@ type Driver struct {
 	persistent     bool
 	connectHost    persistentConnectFunc
 	onConversation func(*conversation)
+	host           *HostOptions
 	// asyncCompaction reports whether the last Codex that named its version can
 	// compact in the background.
 	asyncCompaction atomic.Bool
@@ -416,6 +417,13 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		_ = conv.Close()
 		return nil, errors.New("persistent chat host already owns a provider conversation for a fresh session")
 	}
+	if d.host != nil && d.host.ResolveModel != nil {
+		cfg.Model, err = d.host.ResolveModel(ctx, conv.conn, cfg.Model)
+		if err != nil {
+			_ = conv.Close()
+			return nil, err
+		}
+	}
 
 	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
@@ -423,6 +431,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	conv.noFileEdits = cfg.NoFileEdits
 	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.disableNetwork = cfg.DisableNetwork
+	conv.writableRoots = append([]string(nil), cfg.AdditionalDirectories...)
 	conv.launchMode = cfg.Permissions
 	params := map[string]any{
 		"cwd":               cfg.WorkspacePath,
@@ -521,7 +530,9 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.noFileEdits = cfg.NoFileEdits
 		conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 		conv.launchMode = cfg.Permissions
+		conv.mu.Lock()
 		conv.threadID = cfg.ProviderConversationID
+		conv.mu.Unlock()
 		canHibernate, checkErr := conv.CanHibernate(ctx)
 		if checkErr != nil {
 			d.log.Warn("codex: background work check inconclusive before stale AO MCP retirement; keeping host live",
@@ -556,6 +567,8 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		conv.noFileEdits = cfg.NoFileEdits
 		conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 		conv.launchMode = cfg.Permissions
+		conv.disableNetwork = cfg.DisableNetwork
+		conv.writableRoots = append([]string(nil), cfg.AdditionalDirectories...)
 		conv.staleAOMCP = staleAOMCP
 		var recoveredActive map[string]struct{}
 		for _, threadID := range conv.proc.activeTurnThreads {
@@ -577,12 +590,21 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		return conv, nil
 	}
 
+	if d.host != nil && d.host.ResolveModel != nil {
+		cfg.Model, err = d.host.ResolveModel(ctx, conv.conn, cfg.Model)
+		if err != nil {
+			_ = conv.Close()
+			return nil, err
+		}
+	}
 	d.addSkillRoots(ctx, conv, cfg.DataDir, ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID))
 	policy, sandbox, reviewer := launchApprovalSettings(cfg.Permissions, cfg.ReadOnly, cfg.NoFileEdits)
 	conv.readOnly = cfg.ReadOnly
 	conv.noFileEdits = cfg.NoFileEdits
 	conv.writableDir = writableDir(cfg.NoFileEdits, cfg.DataDir, cfg.SessionID, cfg.SkillSessionID)
 	conv.launchMode = cfg.Permissions
+	conv.disableNetwork = cfg.DisableNetwork
+	conv.writableRoots = append([]string(nil), cfg.AdditionalDirectories...)
 	params := map[string]any{
 		"threadId":          cfg.ProviderConversationID,
 		"cwd":               cfg.WorkspacePath,
@@ -605,7 +627,14 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	if cfg.SystemPrompt != "" {
 		params["developerInstructions"] = cfg.SystemPrompt
 	}
-	resumeCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	resumeTimeout := handshakeTimeout
+	if d.host != nil && d.host.ResumeTimeout > 0 {
+		resumeTimeout = d.host.ResumeTimeout
+	}
+	if !cfg.RequireHistory {
+		params["excludeTurns"] = true
+	}
+	resumeCtx, cancel := context.WithTimeout(ctx, resumeTimeout)
 	defer cancel()
 	var resp struct {
 		Model           string  `json:"model"`
@@ -708,6 +737,12 @@ func aoHTTPMCPURL(servers []ports.ChatMCPServerConfig) string {
 
 func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServerConfig) map[string]any {
 	config := map[string]any{}
+	if c.noFileEdits {
+		config["apps"] = map[string]any{
+			"connector_76869538009648d5b282a4bb21c3d157": map[string]any{"enabled": false},
+			"templated_apps_GitHubEnterprise":            map[string]any{"enabled": false},
+		}
+	}
 	if c.asyncCompaction {
 		// Codex then writes the compaction summary while the turn keeps running.
 		config["features.async_compaction"] = true
@@ -775,15 +810,23 @@ func (d *Driver) connect(ctx context.Context, workdir string, env map[string]str
 		return nil, errors.Errorf("%w: launch app-server: %w", ports.ErrChatDriverUnavailable, err)
 	}
 
+	proc.host = d.host
 	conv := newConversation(proc, d.log, providerScopeID)
 	if d.onConversation != nil {
 		d.onConversation(conv)
 	}
 	conv.codexHome = env["CODEX_HOME"]
+	conv.workspace = workdir
 	conv.browserCapability = env["AO_BROWSER_CAPABILITY"]
 	if err := d.initialize(ctx, conv); err != nil {
 		_ = conv.Close()
 		return nil, err
+	}
+	if d.host != nil && d.host.PrepareConnection != nil {
+		if err := d.host.PrepareConnection(ctx, conv.conn); err != nil {
+			_ = conv.Close()
+			return nil, err
+		}
 	}
 	return conv, nil
 }

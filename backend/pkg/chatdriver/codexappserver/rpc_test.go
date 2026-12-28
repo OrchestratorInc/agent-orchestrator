@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -423,39 +424,27 @@ func TestBoundedFrameReads(t *testing.T) {
 	}
 }
 
-func TestRawApprovalWaitKeepsResponseCorrelationLive(t *testing.T) {
-	approval := make(chan ServerRequest, 1)
-	release := make(chan struct{})
-	var c *conn
-	var fake *fakeAppServer
-	c, fake = newFakeAppServerWithOptions(t, nil, ConnectionOptions{
-		HandleRequest: func(ctx context.Context, req ServerRequest) {
-			approval <- req
-			select {
-			case <-release:
-				_ = c.Send(map[string]any{"id": req.ID, "result": map[string]any{"decision": "accept"}})
-			case <-ctx.Done():
+func TestNotificationInjectionAndShutdown(t *testing.T) {
+	for range 20 {
+		connection, server := newFakeAppServer(t, rejectAllServerRequests)
+		drained := make(chan struct{})
+		go func() {
+			for range connection.Notifications() {
 			}
-		},
-	})
-	fake.push(`{"id":"approval","method":"item/commandExecution/requestApproval","params":{}}`)
-	select {
-	case <-approval:
-	case <-time.After(2 * time.Second):
-		t.Fatal("request callback was not invoked")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- c.Request(ctx, "thread/read", nil, nil) }()
-	request := fake.nextRequest()
-	fake.push(`{"id":` + string(*request.ID) + `,"result":{}}`)
-	if err := <-done; err != nil {
-		t.Fatalf("request while approval waits: %v", err)
-	}
-	close(release)
-	reply := fake.nextRequest()
-	if reply.ID == nil || string(*reply.ID) != `"approval"` || string(reply.Result) != `{"decision":"accept"}` {
-		t.Fatalf("approval reply = %+v", reply)
+			close(drained)
+		}()
+		var senders sync.WaitGroup
+		for range 8 {
+			senders.Go(func() {
+				connection.queueNotification(notification{Method: recoveredTurnCompleted, Params: json.RawMessage(`{}`)})
+			})
+		}
+		_ = server.toClient.Close()
+		senders.Wait()
+		select {
+		case <-drained:
+		case <-time.After(3 * time.Second):
+			t.Fatal("notification queue did not close")
+		}
 	}
 }

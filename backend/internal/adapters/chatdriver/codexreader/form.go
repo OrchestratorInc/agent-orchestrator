@@ -15,9 +15,10 @@ import (
 
 // Form is a question form Codex asks a person to fill in.
 type Form struct {
-	Params codexproto.ToolRequestUserInputParams
-	Input  ports.ChatInputRequest
-	custom map[string]string
+	Params      codexproto.ToolRequestUserInputParams
+	Input       ports.ChatInputRequest
+	custom      map[string]string
+	messageText string
 	// repeats reports two options with one label, which an answer cannot tell apart.
 	repeats bool
 }
@@ -189,6 +190,7 @@ func ParseAsyncForm(n Notification) (Form, bool) {
 		TurnID   string `json:"turnId"`
 		Item     struct {
 			Type      string `json:"type"`
+			Text      string `json:"text"`
 			ID        string `json:"id"`
 			Questions []struct {
 				Title   string   `json:"title"`
@@ -200,7 +202,7 @@ func ParseAsyncForm(n Notification) (Form, bool) {
 		return Form{}, false
 	}
 	params := codexproto.ToolRequestUserInputParams{ThreadID: p.ThreadID, TurnID: cmp.Or(p.TurnID, p.Item.ID), ItemID: p.Item.ID}
-	form := Form{Params: params, custom: make(map[string]string)}
+	form := Form{Params: params, custom: make(map[string]string), messageText: p.Item.Text}
 	properties := make(map[string]any)
 	required := make([]string, 0, len(p.Item.Questions))
 	for index, question := range p.Item.Questions {
@@ -252,6 +254,20 @@ func (f Form) AnswerText(reply FormReply) string {
 			return answer
 		}
 		lines = append(lines, question.Question+" "+answer)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (form Form) Text() string {
+	if strings.TrimSpace(form.messageText) != "" {
+		return form.messageText
+	}
+	var lines []string
+	for _, question := range form.Params.Questions {
+		lines = append(lines, question.Question)
+		for _, option := range question.Options {
+			lines = append(lines, "- "+option.Label)
+		}
 	}
 	return strings.Join(lines, "\n")
 }

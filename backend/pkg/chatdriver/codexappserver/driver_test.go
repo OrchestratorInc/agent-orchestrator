@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
@@ -2840,4 +2841,154 @@ func TestNoFileEditsRunsMCPToolsWithoutAsking(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(result, map[string]any{"action": "accept"}) || len(conv.pending) != 0 {
 		t.Fatalf("tool call = %#v, %v, pending = %#v", result, err, conv.pending)
 	}
+}
+
+func TestHostedApprovalRedactsDisplayAndPreservesNativeChoice(t *testing.T) {
+	d, srv := newTestDriver(t)
+	asked := make(chan ApprovalRequest, 1)
+	release := make(chan struct{})
+	d.host = &HostOptions{
+		FilterFrame: func(raw json.RawMessage) json.RawMessage {
+			return json.RawMessage(strings.ReplaceAll(string(raw), "NATIVE-SECRET", "[REDACTED]"))
+		},
+		Decide: func(ctx context.Context, request ApprovalRequest) (string, error) {
+			asked <- request
+			select {
+			case <-release:
+				return "acceptWithExecpolicyAmendment", nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		},
+	}
+	conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	raw := json.RawMessage(`{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["echo","NATIVE-SECRET"]}}`)
+	params, _ := json.Marshal(map[string]any{"threadId": "thread-1", "turnId": "turn-1", "itemId": "command-1", "command": strings.Repeat("x", 8190) + "NATIVE-SECRET", "availableDecisions": []json.RawMessage{raw, json.RawMessage(`"decline"`)}})
+	srv.push(`{"id":900,"method":"item/commandExecution/requestApproval","params":` + string(params) + `}`)
+	select {
+	case request := <-asked:
+		if strings.Contains(string(request.Params), "NATIVE-SECRET") || !strings.Contains(string(request.Detail), "[REDACTED]") {
+			t.Fatalf("unsafe approval display: %s", request.Detail)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("approval did not reach host")
+	}
+	if _, err := conv.(ports.ChatModelLister).ListModels(t.Context()); err != nil {
+		t.Fatalf("pending approval blocked model/list: %v", err)
+	}
+	close(release)
+	reply := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == "900" && f.Method == "" })
+	var result struct {
+		Decision json.RawMessage `json:"decision"`
+	}
+	if json.Unmarshal(reply.Result, &result) != nil || !reflect.DeepEqual(result.Decision, raw) {
+		t.Fatalf("native decision changed: %s", reply.Result)
+	}
+}
+
+func TestMissedCompletionRecoversOnlyTheExactTurn(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.reply("thread/turns/list", `{"data":[{"id":"older","status":"completed"},{"id":"turn-1","status":"failed","error":{"message":"provider stream ended"}}]}`)
+	conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	ref, err := conv.SendTurn(t.Context(), ports.ChatUserMessage{Text: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := nextEvent(t, conv.Events(), ports.ChatEventTurnCompleted)
+	if completed.ProviderTurnID != ref.ProviderTurnID || completed.TurnState != domain.TurnStateFailed || completed.Err == nil || completed.Err.Error() != "provider stream ended" {
+		t.Fatalf("recovered wrong completion: %+v", completed)
+	}
+	poll := srv.awaitFrame(func(f frame) bool { return f.Method == "thread/turns/list" })
+	var params map[string]any
+	if json.Unmarshal(poll.Params, &params) != nil || params["itemsView"] != "notLoaded" || params["includeTurns"] != nil {
+		t.Fatalf("expensive completion poll: %s", poll.Params)
+	}
+	srv.push(`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"failed","error":{"message":"provider stream ended"}}}}`)
+	srv.push(`{"method":"thread/name/updated","params":{"threadId":"thread-1","threadName":"sentinel"}}`)
+	for {
+		select {
+		case event := <-conv.Events():
+			if event.Kind == ports.ChatEventTurnCompleted {
+				t.Fatalf("completion delivered twice: %+v", event)
+			}
+			if event.Kind == ports.ChatEventThreadRenamed {
+				return
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("reader stalled after completion recovery")
+		}
+	}
+}
+
+func TestHostedReliableEventsKeepStreamedTextUnderBackpressure(t *testing.T) {
+	d, srv := newTestDriver(t)
+	d.host = &HostOptions{ReliableEvents: true}
+	conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	count := eventBuffer * 2
+	for range count {
+		srv.push(`{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"answer","delta":"x"}}`)
+	}
+	srv.push(`{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}`)
+	got := 0
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case event := <-conv.Events():
+			if event.Kind == ports.ChatEventMessageDelta {
+				got += len(event.Delta)
+			}
+			if event.Kind == ports.ChatEventTurnCompleted {
+				if got != count {
+					t.Fatalf("stream retained %d of %d characters", got, count)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("stream did not drain")
+		}
+	}
+}
+
+func TestHostedResumeAllowsLongRestoreWithoutHistoryPayload(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		driver, server := newTestDriver(t)
+		defer server.fromClient.Close()
+		driver.host = &HostOptions{ResumeTimeout: 10 * time.Minute}
+		server.mu.Lock()
+		delete(server.responses, "thread/resume")
+		server.mu.Unlock()
+		type opened struct {
+			conversation ports.ChatConversation
+			err          error
+		}
+		done := make(chan opened, 1)
+		go func() {
+			conversation, err := driver.Resume(t.Context(), ports.ChatResumeConfig{WorkspacePath: "/tmp/ws", ProviderConversationID: "thread-1"})
+			done <- opened{conversation, err}
+		}()
+		request := server.awaitFrame(func(f frame) bool { return f.Method == "thread/resume" })
+		var params map[string]any
+		if json.Unmarshal(request.Params, &params) != nil || params["excludeTurns"] != true {
+			t.Fatalf("resume includes history payload: %s", request.Params)
+		}
+		time.Sleep(2 * time.Minute)
+		server.push(`{"id":` + string(*request.ID) + `,"result":{"thread":{"id":"thread-1"}}}`)
+		result := <-done
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		_ = result.conversation.Close()
+	})
 }
