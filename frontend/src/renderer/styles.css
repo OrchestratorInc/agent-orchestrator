@@ -3693,6 +3693,17 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	}
 }
 
+/* The connectors row's skeleton goes once the chat has filled the slot before it. */
+[data-quick-details-connectors-slot] > :not(:empty) + [data-testid="quick-details-row-skeleton"] {
+	display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-testid="quick-details-row-skeleton"] [data-slot="skeleton"] {
+		animation: none;
+	}
+}
+
 /* A docked Quick Details card reserves room on the content below the topbar
  * (never the topbar itself) while the rail is closed. It rides the card's
  * slide when toggled alone; across a handover with the right sidebar the rail

@@ -25,6 +25,7 @@ import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from ".
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds, isHumanSteer } from "./background-turns";
@@ -1359,6 +1360,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		);
 	}
 
+	// These screens mount no connectors menu, so Quick Details must stop waiting for its row.
+	const noConnectorsRow = connectorsContainer ? createPortal(<span hidden />, connectorsContainer) : null;
+
 	// A chat session whose controller has not started yet, or whose agent cannot
 	// run Chat is a state to explain rather than an error to spin on. A compatible
 	// session may switch interfaces, but retrying this failed controller by itself
@@ -1366,6 +1370,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if (unavailable && !renderShellFallback && !optimisticArrival) {
 		return (
 			<Centered>
+				{noConnectorsRow}
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-warning" />
 				<strong className="text-xs text-foreground">Conversation unavailable</strong>
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
@@ -1380,9 +1385,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}
 
 	if ((error && !optimisticArrival) || !renderSnapshot) {
-		if ((hostUnreachable || hostMissedCheck) && hostId) return <HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} />;
+		if ((hostUnreachable || hostMissedCheck) && hostId) return <>{noConnectorsRow}<HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} /></>;
 		return (
 			<Centered>
+				{noConnectorsRow}
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
 					{error ?? "Could not load this conversation."}

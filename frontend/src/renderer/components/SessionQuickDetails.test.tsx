@@ -615,7 +615,7 @@ describe("SessionQuickDetailsPanel", () => {
 			/>,
 		);
 		expect(slot).not.toBeNull();
-		expect(slot!.className).not.toContain("h-7");
+		expect(slot!.parentElement!.querySelector('[data-testid="quick-details-row-skeleton"]')).toBeNull();
 	});
 
 	it("folds a bot's extra artifacts under the same Show more row as its sessions", () => {
