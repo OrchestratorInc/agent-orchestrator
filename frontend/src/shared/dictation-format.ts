@@ -140,6 +140,12 @@ const FAMILIES: { pattern: RegExp; minimum: number; value(word: string): number 
 		value: (word) => ORDINALS.indexOf(word) + 1,
 	},
 	{
+		// "... by Monday First, ... Second, ...": some models (Parakeet) drop the stop at a pause but keep the capital.
+		pattern: new RegExp(String.raw`(?<=^|\s)(${ORDINALS.map((word) => word[0]!.toUpperCase() + word.slice(1)).join("|")})(?:ly)?[,:]\s+`, "g"),
+		minimum: 2,
+		value: (word) => ORDINALS.indexOf(word) + 1,
+	},
+	{
 		// "One, ... two, ...", "number one, ..."
 		pattern: new RegExp(String.raw`${CLAUSE}(?:number\s+)?(${CARDINALS.join("|")})[,.:]\s+`, "gi"),
 		minimum: 2,
@@ -186,7 +192,7 @@ function layOutList(text: string): string {
 		if (family === FAMILIES[0] && markers.length === 2 && !markers.some((marker) => /[,:]\s+$/.test(text.slice(marker.start, marker.end)))) continue;
 
 		const last = bodies.pop()!;
-		const closing = markers[0]!.value > 0 ? /[.,;]\s+(?:and\s+)?(?:finally|lastly),?\s+/i.exec(last) : null;
+		const closing = markers[0]!.value > 0 ? /(?:[.,;]\s+(?:and\s+)?(?:[Ff]inally|[Ll]astly),?|\s(?:Finally|Lastly),)\s+/.exec(last) : null;
 		if (closing) bodies.push(last.slice(0, closing.index + 1), last.slice(closing.index + closing[0].length));
 		else bodies.push(last);
 

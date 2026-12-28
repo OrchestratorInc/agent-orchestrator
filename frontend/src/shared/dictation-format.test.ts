@@ -66,6 +66,11 @@ describe("lists", () => {
 		["Please do this, first, fix the parser, second, npm run lint, and third, commit.", "Please do this:\n\n1. Fix the parser\n2. npm run lint\n3. Commit"],
 		["Going to the store for 1. Apples 2. Bananas 3. Oranges.", "Going to the store for:\n\n1. Apples\n2. Bananas\n3. Oranges"],
 		["The plan is first update the schema, second regenerate the client, third run the tests.", "The plan is:\n\n1. Update the schema\n2. Regenerate the client\n3. Run the tests"],
+		[
+			"Um, I need three things by Friday, actually Monday First, fix the parser Second, run the tests Third, commit the changes",
+			"I need three things by Monday:\n\n1. Fix the parser\n2. Run the tests\n3. Commit the changes",
+		],
+		["First, fix it Second, test it Finally, ship it", "1. Fix it\n2. Test it\n3. Ship it"],
 		["One, fix the parser. Two, run the tests.", "1. Fix the parser\n2. Run the tests"],
 		["First, fix it. Second, test it. Finally, ship it.", "1. Fix it\n2. Test it\n3. Ship it"],
 		["Bullet point apples, bullet point bananas.", "- Apples\n- Bananas"],
