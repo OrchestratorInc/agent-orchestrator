@@ -1288,6 +1288,18 @@ export function markChatComposerDeliveryAsSend(
 	return result.ok ? result : { ok: false, draft: loaded.draft };
 }
 
+function restoredComposer(composer: ChatSessionDraft["composer"], delivery: ChatComposerDelivery): ChatSessionDraft["composer"] | undefined {
+	if (delivery.draft && (composer.text || composer.attachments.length || composer.resetContext || composer.excerpts?.length || composer.fileReferences?.length)) return;
+	return {
+		...(delivery.resetContext ? { resetContext: true } : {}),
+		revision: composer.revision + (delivery.draft ? 1 : 0),
+		text: delivery.draft?.text ?? composer.text,
+		attachments: delivery.draft?.attachments ?? composer.attachments,
+		excerpts: delivery.draft ? delivery.excerpts : composer.excerpts,
+		fileReferences: delivery.draft ? delivery.fileReferences : composer.fileReferences,
+	};
+}
+
 /**
  * Restore a definitively refused draft, or keep its delivery beside newer input
  * for retry. Legacy sends and steers only lose their delivery journal.
@@ -1297,6 +1309,7 @@ export function clearRejectedChatComposerDelivery(
 	clientMessageId: string,
 	revision: number,
 	storage: DraftStorage | undefined = rendererStorage(),
+	switchFailed = false,
 ): DraftWriteResult {
 	const loaded = loadChatSessionDraft(scope, storage);
 	const delivery = loaded.draft.composer.delivery;
@@ -1309,21 +1322,13 @@ export function clearRejectedChatComposerDelivery(
 	) {
 		return { ok: false, draft: loaded.draft };
 	}
-	const { composer } = loaded.draft;
-	if (delivery.draft && (composer.text || composer.attachments.length || composer.resetContext || composer.excerpts?.length || composer.fileReferences?.length)) {
-		return { ok: true, draft: loaded.draft };
+	const composer = restoredComposer(loaded.draft.composer, delivery);
+	if (!composer) {
+		if (!switchFailed || !delivery.cloudSwitch?.transitionId) return { ok: true, draft: loaded.draft };
+		delete delivery.cloudSwitch.transitionId;
+		return persistDraftProven(loaded.draft, storage);
 	}
-	const next: ChatSessionDraft = {
-		...loaded.draft,
-		composer: {
-			...(delivery.resetContext ? { resetContext: true } : {}),
-			revision: composer.revision + (delivery.draft ? 1 : 0),
-			text: delivery.draft?.text ?? composer.text,
-			attachments: delivery.draft?.attachments ?? composer.attachments,
-			excerpts: delivery.draft ? delivery.excerpts : composer.excerpts,
-			fileReferences: delivery.draft ? delivery.fileReferences : composer.fileReferences,
-		},
-	};
+	const next = { ...loaded.draft, composer };
 	const result = persistDraftProven(next, storage);
 	return result.ok ? result : { ok: false, draft: loaded.draft };
 }
@@ -1494,7 +1499,9 @@ export function parkChatComposerDelivery(
 	return result.ok ? result : { ok: false, draft: loaded.draft };
 }
 
-/** Put the unsent message back in the composer's delivery slot for a retry with the same id. */
+export function needsSwitchSelection(delivery: ChatComposerDelivery | undefined): boolean {
+	return Boolean(delivery?.cloudSwitch && !delivery.cloudSwitch.transitionId);
+}
 export function reviveUnsentChatComposerDelivery(
 	scope: ChatDraftScopeInput,
 	clientMessageId: string,
@@ -1511,7 +1518,11 @@ export function reviveUnsentChatComposerDelivery(
 	) {
 		return { ok: false, draft: loaded.draft };
 	}
-	const next: ChatSessionDraft = { ...loaded.draft, composer: { ...loaded.draft.composer, delivery: unsent } };
+	const composer = needsSwitchSelection(unsent)
+		? restoredComposer(loaded.draft.composer, unsent)
+		: { ...loaded.draft.composer, delivery: unsent };
+	if (!composer) return { ok: false, draft: loaded.draft };
+	const next = { ...loaded.draft, composer };
 	delete next.unsent;
 	const result = persistDraftProven(next, storage);
 	return result.ok ? result : { ok: false, draft: loaded.draft };

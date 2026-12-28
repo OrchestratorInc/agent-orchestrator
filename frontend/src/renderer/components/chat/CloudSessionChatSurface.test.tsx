@@ -1,7 +1,7 @@
 import { cloudConversationReplayCases } from "../../../../../packages/shared/cloud/conversation.fixtures";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference, formatCapturedFileReferences } from "../../../shared/chat-file-reference";
-import { typeInLexicalEditor } from "../../test/lexical";
+import { deleteBackwardInLexicalEditor, typeInLexicalEditor } from "../../test/lexical";
 import { cloudAttachmentReference, type CloudAttachment } from "../../lib/cloud-attachments";
 import { quoteForChat } from "../../lib/worker-message";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -1120,6 +1120,21 @@ describe("CloudSessionChatSurface", () => {
 					expect(await screen.findByTestId("unsent-message-strip")).toHaveTextContent("use the cache");
 					expect(draft().unsent?.draft?.text).toBe("look");
 					expect(draft().unsent?.excerpts?.[0].text).toBe("use the cache");
+					view.unmount();
+					mount();
+					const strip = within(await screen.findByTestId("unsent-message-strip"));
+					expect(strip.queryByRole("button", { name: "Retry" })).toBeNull();
+					const edit = strip.getByRole("button", { name: "Edit message" });
+					expect(edit).toBeDisabled();
+					expect(field()).toHaveTextContent("later");
+					for (const _ of "later") await deleteBackwardInLexicalEditor(field());
+					await waitFor(() => expect(edit).toBeEnabled());
+					await userEvent.click(edit);
+					await waitFor(() => expect(field()).toHaveTextContent("look"));
+					expect(draft().composer.excerpts?.[0].text).toBe("use the cache");
+					expect(draft().unsent).toBeUndefined();
+					expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledOnce();
+					expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 				}
 			}
 		});

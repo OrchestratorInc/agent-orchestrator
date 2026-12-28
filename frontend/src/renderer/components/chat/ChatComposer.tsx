@@ -162,6 +162,7 @@ import {
 	readChatSessionDraft,
 	chatDraftCanvasCommentIds,
 	restoreUnsentChatComposerDelivery,
+	needsSwitchSelection,
 	reviveUnsentChatComposerDelivery,
 	subscribeChatDraftRuntime,
 	writeChatAttachments,
@@ -2260,6 +2261,15 @@ export const ChatComposer = memo(function ChatComposer({
 
 	const [heldSteerChecks, setHeldSteerChecks] = useState(0);
 	const { hasPendingWork, restoreAttachments } = fileAttachments;
+	const restoreEditor = useCallback((composer: ChatSessionDraft["composer"], delivery: ChatComposerDelivery) => {
+		textRef.current = composer.text;
+		hasTextRef.current = textRef.current.trim().length > 0;
+		setHasText(hasTextRef.current);
+		historyBrowse.current = null;
+		editor.current?.setText(textRef.current, undefined, delivery.mentions ?? []);
+		if (draftScopeKey) writeDraftMentions(draftScopeKey, delivery.mentions ?? []);
+		restoreAttachments(composer.attachments.map(({ path, ...attachment }) => ({ ...attachment, stagedPath: path })));
+	}, [draftScopeKey, restoreAttachments]);
 	const takeBackSteer = useCallback((clientMessageId: string, reason: string, unsentReserved = false) => {
 		if (!draftScope) return false;
 		flushPendingDraftPersist();
@@ -2284,15 +2294,9 @@ export const ChatComposer = memo(function ChatComposer({
 			setUnsent(result.draft.unsent);
 			return true;
 		}
-		textRef.current = result.draft.composer.text;
-		hasTextRef.current = textRef.current.trim().length > 0;
-		setHasText(hasTextRef.current);
-		historyBrowse.current = null;
-		editor.current?.setText(textRef.current, undefined, result.delivery.mentions ?? []);
-		if (draftScopeKey) writeDraftMentions(draftScopeKey, result.delivery.mentions ?? []);
-		restoreAttachments(result.draft.composer.attachments.map(({ path, ...attachment }) => ({ ...attachment, stagedPath: path })));
+		restoreEditor(result.draft.composer, result.delivery);
 		return true;
-	}, [draftScope, draftScopeKey, flushPendingDraftPersist, hasPendingWork, holdCanvasComments, restoreAttachments]);
+	}, [draftScope, draftScopeKey, flushPendingDraftPersist, hasPendingWork, holdCanvasComments, restoreEditor]);
 
 	const abandonUncertainSteer = useCallback(() => {
 		if (!draftScope || !durableDelivery || durableDelivery.kind !== "steer") return;
@@ -2566,9 +2570,14 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 	}, [acceptedClientMessageIds, draftScope, draftScopeKey, unsent]);
 
+	const editUnsent = needsSwitchSelection(unsent);
 	const retryUnsent = () => {
 		if (!draftScope || !unsent || durableDelivery) return;
 		flushPendingDraftPersist();
+		if (editUnsent) {
+			flushPendingDraftsForScope(draftScopeKey);
+			if (unsavedText.current || textRef.current || hasPendingWork() || pendingArtifactReads.current.size) return;
+		}
 		const result = reviveUnsentChatComposerDelivery(draftScope, unsent.clientMessageId);
 		if (!result.ok) {
 			setTextDraftPersistenceError("chat.draft.unsentSaveFailed");
@@ -2577,6 +2586,13 @@ export const ChatComposer = memo(function ChatComposer({
 		setSendError(null);
 		setTextDraftPersistenceError(null);
 		setUnsent(undefined);
+		if (!result.draft.composer.delivery) {
+			composerRevision.current = result.draft.composer.revision;
+			setResetContext(Boolean(result.draft.composer.resetContext));
+			restoreEditor(result.draft.composer, unsent);
+			editor.current?.focus();
+			return;
+		}
 		setRetryingUnsent(unsent.clientMessageId);
 		setDurableDelivery(result.draft.composer.delivery);
 	};
@@ -3699,8 +3715,9 @@ export const ChatComposer = memo(function ChatComposer({
 			flushPendingDraftPersist();
 			flushPendingDraftsForScope(draftScopeKey);
 			const code = apiErrorCode(error);
-			const refused = delivery.kind === "send" && ((!prepared.recovered && DEFINITIVE_SEND_REJECTIONS.has(code ?? "")) ||
-				(delivery.cloudSwitch && (code === "AGENT_SWITCH_CHANGED" || (!delivery.cloudSwitch.transitionId && code === AGENT_SWITCH_FAILED))));
+			const switchFailed = Boolean(delivery.cloudSwitch && (code === "AGENT_SWITCH_CHANGED" ||
+				(!delivery.cloudSwitch.transitionId && code === AGENT_SWITCH_FAILED)));
+			const refused = delivery.kind === "send" && (switchFailed || (!prepared.recovered && DEFINITIVE_SEND_REJECTIONS.has(code ?? "")));
 			// An unanswered send moves to the unsent strip instead of back into the box,
 			// by the same rule the park uses; anything it would refuse (excerpts, file
 			// references, a taken slot) keeps the restore and notice below.
@@ -3718,7 +3735,7 @@ export const ChatComposer = memo(function ChatComposer({
 				settleCanvasComments(false);
 				const cleared = unsavedText.current
 					? { ok: false, draft: readChatSessionDraft(draftScope) }
-					: clearRejectedChatComposerDelivery(draftScope, delivery.clientMessageId, delivery.revision);
+					: clearRejectedChatComposerDelivery(draftScope, delivery.clientMessageId, delivery.revision, undefined, switchFailed);
 				setResetContext(Boolean(cleared.draft.composer.resetContext));
 				setDurableDelivery(cleared.draft.composer.delivery);
 				if (cleared.ok && !cleared.draft.composer.delivery) {
@@ -4235,7 +4252,9 @@ export const ChatComposer = memo(function ChatComposer({
 			attachmentCount={stripDelivery.draft.attachments.length}
 			emptyText={unsentContextLabel?.(stripDelivery.clientMessageId)}
 			sending={!unsent}
-			retryDisabled={Boolean(busy || disabled || typingLocked || sendBlockedReason || durableDelivery || submitting || composerMutation.pending)}
+			editOnly={editUnsent}
+			retryDisabled={Boolean(disabled || typingLocked || durableDelivery || submitting || composerMutation.pending ||
+				(editUnsent ? hasDraft || resetContext || savingQueuedEdit || editorDisabled : busy || sendBlockedReason))}
 			onRetry={retryUnsent}
 			onDiscard={discardUnsent}
 		/>

@@ -3058,8 +3058,8 @@ describe("ChatWorkspace timeline", () => {
 		expect(onSend.mock.calls[0]?.[3]).toEqual(onSteer.mock.calls[0]?.[5]);
 	});
 
-	it("retries a switched draft with its original transition after restart and restores it on conflict", async () => {
-		const snapshot = { ...idleSnapshot(chatFixtureEmpty), sessionId: "switch-recovery" };
+	it.each([false, true])("retries a switched draft with its original transition after restart and restores it on conflict (parked=%s)", async (parked) => {
+		const snapshot = { ...idleSnapshot(chatFixtureEmpty), sessionId: `switch-recovery-${parked}` };
 		const pick = { harness: "codex", model: "gpt-6.3-astra", effort: "high", approvalMode: "accept-edits" as const };
 		const agentSwitch = { projectId: "p", cloudOrgId: "org", pending: pick, onPendingChange: vi.fn() };
 		const onSend = vi.fn().mockImplementationOnce(async (...args) => {
@@ -3068,22 +3068,30 @@ describe("ChatWorkspace timeline", () => {
 		}).mockRejectedValue({ code: "AGENT_SWITCH_CHANGED", message: "Check the agent and send again." });
 		const mount = (pending?: typeof pick) => render(
 			<QueryClientProvider client={new QueryClient()}>
-				<ChatWorkspace snapshot={snapshot} onSend={onSend} agentSwitch={{ ...agentSwitch, pending }} parkUnsentSends={false} />
+				<ChatWorkspace snapshot={snapshot} onSend={onSend} agentSwitch={{ ...agentSwitch, pending }} parkUnsentSends={parked} />
 			</QueryClientProvider>,
 		);
 		const first = mount(pick);
 		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Run checks");
 		await userEvent.keyboard("{Enter}");
-		await waitFor(() => expect(readChatSessionDraft(snapshot.sessionId).composer.delivery?.cloudSwitch).toEqual({ ...pick, transitionId: "first-switch" }));
-		await screen.findByRole("button", { name: "Retry message safely" });
+		const retry = () => screen.findByRole("button", { name: parked ? "Retry" : "Retry message safely" });
+		await retry();
+		const stored = readChatSessionDraft(snapshot.sessionId);
+		expect((parked ? stored.unsent : stored.composer.delivery)?.cloudSwitch).toEqual({ ...pick, transitionId: "first-switch" });
 		first.unmount();
 		mount();
-		await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+		const field = () => screen.getByRole("combobox", { name: "Message the agent" });
+		if (parked) await typeInLexicalEditor(field(), "Next draft");
+		await userEvent.click(await retry());
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
 		expect(onSend.mock.calls[1][2]).toBe(onSend.mock.calls[0][2]);
 		expect(onSend.mock.calls[1][8]).toMatchObject({ recovered: true, target: { ...pick, transitionId: "first-switch" } });
 		await waitFor(() => expect(readChatSessionDraft(snapshot.sessionId).composer.delivery).toBeUndefined());
-		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveTextContent("Run checks");
+		if (parked) {
+			expect(await screen.findByRole("button", { name: "Edit message" })).toBeDisabled();
+			expect(readChatSessionDraft(snapshot.sessionId).unsent?.draft?.text).toBe("Run checks");
+		}
+		expect(field()).toHaveTextContent(parked ? "Next draft" : "Run checks");
 	});
 
 	it("keeps guidance separate from a pending Cloud switch even when Steer is the default", async () => {
