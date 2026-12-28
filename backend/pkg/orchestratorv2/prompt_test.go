@@ -27,17 +27,25 @@ func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
 
 func TestPromptArchivesFinishedWorkersOnEveryHost(t *testing.T) {
 	in := PromptInput{Name: "Ada", ID: "orch-1", Repo: "github.com/acme/app", Branch: "main", Path: "/workspace"}
-	for _, host := range []Host{Local, Cloud} {
+	for host, want := range map[Host][]string{
+		Local: {
+			"Archive each worker you started with `ao session kill <id>` once its work is done: its PRs were closed without merging, or its result",
+			"check with `ao session get <id> --json` that it is still idle and not pinned and every PR in it is closed.",
+			"Leave a worker with a merged PR to Orchestrator: it archives it unless the user chose to keep it.",
+		},
+		Cloud: {
+			"Archive each worker you started with `ao session kill <id>` once its work is done: its PRs are merged or closed, or its result",
+			"check with `ao session get <id> --json` that it is still idle and every PR in it is merged or closed.",
+		},
+	} {
 		in.Host = host
 		prompt := SystemPrompt(in)
-		for _, want := range []string{
-			"Archive each worker you started with `ao session kill <id>` once its work is done: its PRs are merged or closed, or its result",
+		for _, w := range append(want,
 			"Never archive a worker whose PR is still open, in review or in CI, one the user is talking to directly, or a task the user started.",
 			"archive a finished one.",
-			"Right before, check with `ao session get <id> --json` that it is still idle and every PR in it is merged or closed.",
-		} {
-			if !strings.Contains(prompt, want) {
-				t.Errorf("host %d prompt is missing %q", host, want)
+		) {
+			if !strings.Contains(prompt, w) {
+				t.Errorf("host %d prompt is missing %q", host, w)
 			}
 		}
 		if strings.Contains(prompt, "not a reason to kill") {
@@ -46,5 +54,8 @@ func TestPromptArchivesFinishedWorkersOnEveryHost(t *testing.T) {
 		if words := len(strings.Fields(prompt)); words > 3200 {
 			t.Errorf("host %d prompt has %d words, over the 3200-word cap", host, words)
 		}
+	}
+	if cloud := SystemPrompt(PromptInput{Host: Cloud}); strings.Contains(cloud, "pinned") || strings.Contains(cloud, "Leave a worker with a merged PR") {
+		t.Error("cloud prompt names pins or archive on merge, which AO Cloud does not have")
 	}
 }

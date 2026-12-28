@@ -86,6 +86,7 @@ type sessionDTO struct {
 	DisplayName   string               `json:"displayName,omitempty"`
 	Activity      sessionActivity      `json:"activity"`
 	IsTerminated  bool                 `json:"isTerminated"`
+	IsPinned      bool                 `json:"isPinned,omitempty"`
 	CreatedAt     time.Time            `json:"createdAt"`
 	UpdatedAt     time.Time            `json:"updatedAt"`
 	Status        string               `json:"status"`

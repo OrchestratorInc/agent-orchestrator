@@ -492,7 +492,7 @@ func TestSessionGet_ShowsTheLatestReport(t *testing.T) {
 				`{"state":"done","note":"theme picker works","createdAt":"2026-12-20T10:00:00Z","outputs":[{"kind":"pr_created","reference":"https://example.test/pr/1"}]}]}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"session":{"id":"demo-1","projectId":"demo","kind":"worker","status":"idle","prs":[]}}`)
+		_, _ = io.WriteString(w, `{"session":{"id":"demo-1","projectId":"demo","kind":"worker","status":"idle","isPinned":true,"prs":[]}}`)
 	}))
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
@@ -504,7 +504,7 @@ func TestSessionGet_ShowsTheLatestReport(t *testing.T) {
 	}
 	out, _, err = executeCLI(t, deps, "session", "get", "demo-1", "--json")
 	var got sessionDetailsResponse
-	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.LatestReport == nil || got.LatestReport.State != "done" {
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.LatestReport == nil || got.LatestReport.State != "done" || !got.Session.IsPinned {
 		t.Fatalf("latest report JSON: err=%v\n%s", err, out)
 	}
 }
