@@ -10,6 +10,7 @@ import noRawButton from "./rules/no-raw-button.mjs";
 import noUndeclaredPackage from "./rules/no-undeclared-package.mjs";
 import noUnscopedHas from "./rules/no-unscoped-has.mjs";
 import noUppercaseLabels from "./rules/no-uppercase-labels.mjs";
+import requireConcentricRowAction from "./rules/require-concentric-row-action.mjs";
 import requireSuppressionReason from "./rules/require-suppression-reason.mjs";
 
 export default {
@@ -23,6 +24,7 @@ export default {
 		"no-undeclared-package": noUndeclaredPackage,
 		"no-unscoped-has": noUnscopedHas,
 		"no-uppercase-labels": noUppercaseLabels,
+		"require-concentric-row-action": requireConcentricRowAction,
 		"require-suppression-reason": requireSuppressionReason,
 	},
 };
