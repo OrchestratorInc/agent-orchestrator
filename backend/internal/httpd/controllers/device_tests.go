@@ -1,7 +1,6 @@
 package controllers
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,37 +8,11 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/devicetest"
 )
 
-type DeviceTestRunner interface {
-	StartTest(ctx context.Context, req DeviceTestStartRequest) (DeviceTestStatus, error)
-	PollTest(ctx context.Context, requestID string) (DeviceTestStatus, error)
-}
-
-type DeviceTestStartRequest struct {
-	RequestID   string `json:"requestId"`
-	Platform    string `json:"platform"`
-	BuildRef    string `json:"buildRef"`
-	TestPlan    string `json:"testPlan"`
-	DataCapture string `json:"dataCapture"`
-	DeviceID    string `json:"deviceId"`
-}
-
-type DeviceTestResult struct {
-	Passed    bool              `json:"passed"`
-	Summary   string            `json:"summary"`
-	Logs      string            `json:"logs,omitempty"`
-	Artifacts []string          `json:"artifacts,omitempty"`
-	Metrics   map[string]string `json:"metrics,omitempty"`
-}
-
-type DeviceTestStatus struct {
-	Running bool              `json:"running"`
-	Result  *DeviceTestResult `json:"result,omitempty"`
-}
-
 type DeviceTestsController struct {
-	Runner DeviceTestRunner
+	Runner *devicetest.Runner
 }
 
 func (c *DeviceTestsController) Register(r chi.Router) {
@@ -63,7 +36,7 @@ func (c *DeviceTestsController) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req DeviceTestStartRequest
+	var req devicetest.StartRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "error", "bad_request", "Invalid request body.", nil)
 		return
