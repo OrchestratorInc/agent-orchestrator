@@ -1,4 +1,5 @@
 import { nextArtifactRequestKey } from "../lib/artifact-requests";
+import { trackOpenArtifact } from "../lib/open-artifact";
 import { recordArtifactOpened } from "../lib/opened-artifacts";
 import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -890,6 +891,15 @@ export function SessionArtifactsView({
 		shownFile.current = selectedPath;
 		setPreviewVersion(null);
 	}, [selectedPath]);
+	const inPanel = active && !onClose;
+	useEffect(() => {
+		if (!inPanel) return;
+		if (selectedPath === null) {
+			useUiStore.getState().setArtifactsUnseen(uiKey, false);
+			return;
+		}
+		return trackOpenArtifact(uiKey, selectedPath);
+	}, [inPanel, selectedPath, uiKey]);
 	// Every file, and each look at its page, source or a version, opens at fit and at its top.
 	const shownView = useRef(`${selectedPath}\n${htmlSourcePath}\n${previewVersion}`);
 	useEffect(() => {

@@ -886,9 +886,10 @@ Agents do not open artifacts with `ao preview`. A deliverable registered with
 `ao artifact add` appears in the session's Artifacts tab whatever its file type.
 The tab previews supported formats; an unsupported binary file shows that it
 can't be previewed. When it is registered while you are viewing a running
-session, the desktop also opens that tab on it, unless you are watching a live
-page in Browser or reviewing Files, where it badges the Artifacts tab and shows
-a notice with an Open button instead; an artifact registered before you opened
+session, the desktop also opens that tab on it, unless an artifact is already
+open or the side panel is in use (a live page in Browser, or any view other than
+Summary, even if you closed the panel on it). Then it badges the Artifacts tab
+and shows a notice with an Open button instead; an artifact registered before you opened
 the session, or in a terminated session, waits in the Artifacts tab. `ao
 preview` is for workspace pages and running apps, or an artifact the user
 explicitly asks to see in the Browser panel. Supporting assets must not replace

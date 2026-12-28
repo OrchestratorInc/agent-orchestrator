@@ -121,6 +121,7 @@ import { nextArtifactRequestKey } from "../lib/artifact-requests";
 import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
 import { inspectorPanelDef, InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
 import { sessionTabId, sessionTabView } from "../lib/session-panel";
+import { openArtifactPath } from "../lib/open-artifact";
 import { CenterNewTabMenu, CHAT_ONLY_AGENTS } from "./CenterNewTabMenu";
 import {
 	QUICK_DETAILS_DOCK_MIN_WIDTH_PX,
@@ -3562,12 +3563,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			setFilesPoppedOut(false);
 			transitionInspectorView("artifacts");
 			setInspectorOpenForSession(uiSessionId, true);
+			setArtifactsUnseen(uiSessionId, false);
 			setArtifactRequestsBySession((current) => ({
 				...current,
 				[uiSessionId]: { feedback: target.feedback, path: target.path, key: nextArtifactRequestKey() },
 			}));
 		},
-		[openFullscreenArtifact, sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
+		[openFullscreenArtifact, sessionId, setArtifactsUnseen, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
 	);
 
 	// A deliverable the agent registers with `ao artifact add` while the user
@@ -3602,9 +3604,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			baseline.settled = !artifactListUnsettled;
 			return;
 		}
+		const openPath = openArtifactPath(uiSessionId);
 		// A rename keeps its id; a file without one counts as known under an old path.
 		const added = registered.filter(
-			(file) => !baseline.keys.has(keyOf(file)) && !(file.previousPaths ?? []).some((previous) => baseline.keys.has(previous)),
+			(file) => file.path !== openPath && !baseline.keys.has(keyOf(file)) && !(file.previousPaths ?? []).some((previous) => baseline.keys.has(previous)),
 		);
 		for (const file of registered) baseline.keys.add(keyOf(file));
 		if (added.length === 0 || terminated) return;
@@ -3612,7 +3615,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const busy = fullscreenArtifactOpen || filesPoppedOut || (browserPoppedOut && hasBrowserContent)
 			|| Boolean(inspector?.isOpen && (inspector.view === "files" || (isBrowserInspectorView(inspector.view) && hasBrowserContent)));
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
-		if (busy) {
+		// The panel keeps its view while closed, so one closed on anything but Summary stays closed.
+		const view = inspector?.view ?? "summary";
+		const panelInUse = openPath !== undefined
+			|| (view === "artifacts" ? !inspector?.isOpen : isBrowserInspectorView(view) ? hasBrowserContent : view !== "summary");
+		if (busy || panelInUse) {
 			setArtifactsUnseen(uiSessionId, true);
 			// The badge sits on the rail, which a maximized Browser covers and a
 			// screen reader does not announce; the toast stays above overlays and
