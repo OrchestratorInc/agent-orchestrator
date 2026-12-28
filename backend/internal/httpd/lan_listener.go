@@ -70,7 +70,10 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 	return m
 }
 
-var lanHookPath = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
+var (
+	lanHookPath          = regexp.MustCompile(`^/hooks/[A-Za-z0-9_-]+$`)
+	lanDeviceInstallPath = regexp.MustCompile(`^/api/v1/sessions/[^/]+/device/install/?$`)
+)
 
 // lanControlBlockedPrefixes are the loopback-only daemon-control route
 // prefixes that must never be reachable through the LAN listener: /shutdown,
@@ -112,6 +115,7 @@ var lanControlBlockedPrefixes = []string{
 	"/mcp/s",
 	"/mcp/side",
 	"/api/v1/connectors/import",
+	"/api/v1/cloud-access-requests",
 	"/api/v1/storage",
 }
 
@@ -149,6 +153,10 @@ func isLANControlBlockedPath(path string) bool {
 	// A move takes a credential for another computer, so only this computer may start one.
 	trimmedPath := strings.TrimSuffix(path, "/")
 	if strings.HasPrefix(path, "/api/v1/sessions/") && (strings.HasSuffix(trimmedPath, "/preview/server") || strings.HasSuffix(trimmedPath, "/move")) {
+		return true
+	}
+	// Installing on a device reads any path on this computer.
+	if lanDeviceInstallPath.MatchString(path) {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/v1/projects/") && strings.HasSuffix(trimmedPath, "/move") {
@@ -257,6 +265,23 @@ func (m *LANManager) SetPasswordLoginDisabled(off bool) {
 		return
 	}
 	m.DisconnectCredential(m.state.currentHash())
+}
+
+// SetViewOnly changes the devices' access and closes their open connections.
+func (m *LANManager) SetViewOnly(on bool) {
+	m.transitionMu.Lock()
+	defer m.transitionMu.Unlock()
+	if m.state.viewOnly.Swap(on) == on {
+		return
+	}
+	m.mu.Lock()
+	ln := m.ln
+	m.mu.Unlock()
+	if ln != nil {
+		if err := ln.closeConnections(""); err != nil {
+			m.log.Warn("close LAN connections after changing view only", "err", err)
+		}
+	}
 }
 
 // DisconnectCredential closes the connections of the credential with this SHA-256.

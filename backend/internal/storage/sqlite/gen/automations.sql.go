@@ -81,7 +81,7 @@ SELECT EXISTS (
       )
       AND NOT EXISTS (
           SELECT 1 FROM sessions child
-          WHERE child.parent_session_id = s.id AND child.kind = 'subagent' AND child.is_terminated = 0
+          WHERE child.parent_session_id = s.id AND child.kind = 'subagent' AND child.is_terminated = 0 AND child.started_by_user = 0
             AND NOT EXISTS (
                 SELECT 1 FROM reports r
                 WHERE r.session_id = child.id AND r.delivery_state NOT IN ('pending', 'claimed')

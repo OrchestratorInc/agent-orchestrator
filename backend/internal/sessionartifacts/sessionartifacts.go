@@ -64,6 +64,23 @@ func ListAll(ctx context.Context, dir string) ([]domain.SessionArtifactFile, err
 // errFound stops HasFiles' walk at the first file.
 var errFound = errors.New("found")
 
+// CheckReadable reports the first folder in dir that cannot be read, where
+// List would silently leave out what it holds. A dir that is gone is fine.
+func CheckReadable(ctx context.Context, dir string) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil && !errors.Is(walkErr, fs.ErrNotExist) {
+			return walkErr
+		}
+		if d != nil && d.IsDir() && path != dir && (ignored(d.Name()) || (d.Name() == VersionsDir && filepath.Dir(path) == dir)) {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+}
+
 // HasFiles reports whether a session's artifact directory holds any file List
 // would return. It stops at the first one, so a sweep over many sessions does
 // not walk whole trees. A missing directory has none.

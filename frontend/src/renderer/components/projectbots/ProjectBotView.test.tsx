@@ -3,8 +3,9 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
+const { state, navigate, setBot, refetch, ensureEnabled, ensureSwitches } = vi.hoisted(() => ({
 	ensureEnabled: vi.fn(),
+	ensureSwitches: vi.fn(),
 	state: {
 		workspace: undefined as object | undefined,
 		ensure: { data: undefined as object | undefined, error: null as object | null, errorUpdateCount: 0 },
@@ -36,8 +37,9 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 }));
 vi.mock("../../hooks/useProjectBot", async (importOriginal) => ({
 	orchestratorTargetKey: (await importOriginal<typeof import("../../hooks/useProjectBot")>()).orchestratorTargetKey,
-	useEnsureChatOrchestrator: (_id: string, _target: object, enabled: boolean) => {
+	useEnsureChatOrchestrator: (_id: string, _target: object, enabled: boolean, switchToV2: boolean) => {
 		ensureEnabled(enabled);
+		ensureSwitches(switchToV2);
 		return { ...state.ensure, refetch };
 	},
 	useSetOrchestratorIdentity: () => ({ mutate: setBot, isPending: false, error: null }),
@@ -107,6 +109,27 @@ describe("ProjectBotView", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 
+	it("opens a Cloud orchestrator the project lists in Chat straight away, running or paused", () => {
+		for (const desiredState of ["running", "paused"]) {
+			state.workspace = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2", identity: bot,
+				sessions: [{ id: "cloud-orch-1", kind: "orchestrator", mode: "chat", isTerminated: false, cloud: { orgId: "org-1", orchestratorV2: true, desiredState } }] };
+			const { unmount } = show();
+			expect(screen.getByText("chat cloud-orch-1")).toBeInTheDocument();
+			expect(screen.queryByRole("status")).toBeNull();
+			unmount();
+		}
+	});
+
+	it("sets a Cloud orchestrator up until ensure-chat answers when it is stopped or its project switches to V2 first", () => {
+		const listed = (desiredState: string) => [{ id: "cloud-orch-1", kind: "orchestrator", mode: "chat", isTerminated: false, cloud: { orgId: "org-1", desiredState } }];
+		for (const [mode, desiredState] of [["v2", "stopped"], ["v1", "running"]]) {
+			state.workspace = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: mode, identity: bot, sessions: listed(desiredState) };
+			const { unmount } = show();
+			expect(screen.getByRole("status")).toHaveTextContent("Setting up Ops");
+			unmount();
+		}
+	});
+
 	it("shows why the switch failed with a retry, never a terminal", async () => {
 		state.ensure.data = { state: "failed", reasonCode: "CHAT_AUTH_REQUIRED", reason: "Sign in to Claude Code on this computer." };
 		show();
@@ -156,6 +179,18 @@ describe("ProjectBotView", () => {
 		expect(setBot).toHaveBeenCalledWith({ setUp: true });
 	});
 
+	it("puts a self-hosted machine in V2 before its first orchestrator starts, but not to open one already in Chat", () => {
+		state.hosts = [{ hostId: "box", label: "Box", status: "connected" }];
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
+		show("box");
+		expect(ensureSwitches).toHaveBeenLastCalledWith(true);
+		show();
+		expect(ensureSwitches).toHaveBeenLastCalledWith(false);
+		state.workspace = { ...state.workspace, sessions: [{ id: "ao-orchestrator-1", kind: "orchestrator", mode: "chat", isTerminated: false }] };
+		show("box");
+		expect(ensureSwitches).toHaveBeenLastCalledWith(false);
+	});
+
 	it("tells the user to update a host whose daemon predates V2", () => {
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [] };
 		state.hosts = [{ hostId: "h1", label: "Studio", status: "connected" }];
@@ -182,7 +217,7 @@ describe("ProjectBotView", () => {
 		failedBefore.rerender(<ProjectBotView projectId="ao" hostId="h1" panelOpen={false} onPanelOpenChange={() => undefined} />);
 		expect(screen.getByRole("alert")).toHaveTextContent("socket hang up");
 		failedBefore.unmount();
-		state.hosts = [{ hostId: "h1", label: "Studio", status: "offline", unreachable: true }];
+		state.hosts = [{ hostId: "h1", label: "Studio", status: "offline", unreachable: true, wasConnected: true }];
 		state.ensure = { data: undefined, error: null, errorUpdateCount: 0 };
 		state.workspace = undefined;
 		const second = show("h1");

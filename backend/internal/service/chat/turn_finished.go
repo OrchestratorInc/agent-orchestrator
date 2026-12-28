@@ -47,7 +47,11 @@ func (s *Service) notifyTurnFinished(ctx context.Context, sessionID domain.Sessi
 	}
 	if s.v2Orchestrator != nil && s.v2Orchestrator(ctx, rec) {
 		if s.orchestratorReply != nil {
-			s.orchestratorReply(ctx, rec, start.TurnID, start.Reply, ok && start.UserSent())
+			steered, err := s.store.UserSteeredTurn(ctx, start.TurnID)
+			if err != nil {
+				s.log.Warn("chat: read who steered a finished turn", "session", sessionID, "error", err)
+			}
+			s.orchestratorReply(ctx, rec, start.TurnID, start.Reply, steered || (ok && start.UserSent()))
 		}
 		return
 	}
@@ -94,7 +98,7 @@ func turnFinishedNotifies(rec domain.SessionRecord, start domain.TurnStart) bool
 
 // replyExcerpt is the start of the agent's reply on one line.
 func replyExcerpt(reply string) string {
-	text := strings.Join(strings.Fields(reply), " ")
+	text := domain.PlainText(reply)
 	if utf8.RuneCountInString(text) <= turnFinishedReplyRunes {
 		return text
 	}

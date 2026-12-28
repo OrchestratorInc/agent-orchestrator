@@ -10,6 +10,7 @@ import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { isBrowserArtifactPath } from "../../shared/editor-handoff";
 import { useOpenArtifactInBrowser, useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { deleteSessionArtifactFile, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
+import { artifactVersionQueryOptions } from "../hooks/useArtifactVersions";
 import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -87,6 +88,7 @@ export function ArtifactActionsMenu({
 	notesPathShared,
 	session,
 	viewingHistoricalVersion = false,
+	previewVersion = null,
 	iconOnly = false,
 	verticalDots = false,
 	share,
@@ -109,6 +111,8 @@ export function ArtifactActionsMenu({
 	/** Another of the session's files was renamed from this one's path: deleting it keeps the notes kept by that path alone. */
 	notesPathShared?: boolean;
 	viewingHistoricalVersion?: boolean;
+	/** The saved version on screen, which Copy contents copies; null is the live file. */
+	previewVersion?: number | null;
 	iconOnly?: boolean;
 	/** Draws the icon-only trigger as a vertical ellipsis. */
 	verticalDots?: boolean;
@@ -236,14 +240,22 @@ export function ArtifactActionsMenu({
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}
 	};
+	const readShownText = async (): Promise<string> => {
+		if (previewVersion !== null) {
+			const cloud = session.cloud ? { client: cloudClient, orgId: session.cloud.orgId } : undefined;
+			const saved = await queryClient.fetchQuery(artifactVersionQueryOptions({ cloud, hostId, path: artifact.path, sessionId: session.id, version: previewVersion }));
+			if (saved.truncated) throw new Error(t("artifacts.versionTooLargeToCopy"));
+			return saved.content;
+		}
+		const detail = await queryClient.fetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl ?? cloudFileUrl, t("files.error.loadArtifact"), Boolean(session.cloud)));
+		if (detail.binary) throw new Error(t("artifacts.notText"));
+		return detail.contentTruncated ? readIssueContent() : detail.content;
+	};
 	const copy = async () => {
 		open.reset();
 		setCopyError("");
 		try {
-			const detail = await queryClient.fetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl ?? cloudFileUrl, t("files.error.loadArtifact"), Boolean(session.cloud)));
-			// A cloud file is known to be text only once it is read.
-			if (session.cloud && detail.binary) throw new Error(t("artifacts.notText"));
-			await aoBridge.clipboard.writeText(detail.content);
+			await aoBridge.clipboard.writeText(await readShownText());
 		} catch (error) {
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}

@@ -1,17 +1,13 @@
 package codexappserver
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -20,101 +16,31 @@ import (
 var _ ports.ChatInputResponder = (*conversation)(nil)
 
 type parkedInput struct {
-	params   codexproto.ToolRequestUserInputParams
-	custom   map[string]string
+	codexreader.Form
 	result   chan inputResult
 	written  chan error
 	resolved bool
 }
 
+func newParkedInput(form codexreader.Form) *parkedInput {
+	return &parkedInput{Form: form, result: make(chan inputResult, 1), written: make(chan error, 1)}
+}
+
 type inputResult struct {
-	reply userInputReply
+	reply codexreader.FormReply
 	err   error
 }
 
 // inputReply carries a structured answer back to the connection, which reports
 // the outcome of writing it to the app-server.
 type inputReply struct {
-	reply   userInputReply
+	reply   codexreader.FormReply
 	written chan error
 }
 
 func (r inputReply) payload() any { return r.reply }
 
 func (r inputReply) replyWritten(err error) { r.written <- err }
-
-type userInputAnswer struct {
-	Answers []string `json:"answers"`
-}
-
-type userInputReply struct {
-	Answers map[string]userInputAnswer `json:"answers"`
-}
-
-func parseUserInput(raw json.RawMessage) (*parkedInput, ports.ChatInputRequest, error) {
-	var params codexproto.ToolRequestUserInputParams
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	if err := decoder.Decode(&params); err != nil {
-		return nil, ports.ChatInputRequest{}, errors.New("unsupported or malformed request_user_input payload")
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return nil, ports.ChatInputRequest{}, errors.New("malformed request_user_input payload")
-	}
-	if params.ThreadID == "" || params.TurnID == "" || params.ItemID == "" || len(params.Questions) == 0 {
-		return nil, ports.ChatInputRequest{}, errors.New("request_user_input requires thread, turn, item and questions")
-	}
-	ids := make(map[string]bool, len(params.Questions))
-	for _, question := range params.Questions {
-		if question.IsSecret != nil && *question.IsSecret {
-			return nil, ports.ChatInputRequest{}, errors.New("secret request_user_input is unsupported: answers cannot be safely stored in chat history")
-		}
-		if strings.TrimSpace(question.ID) == "" || strings.TrimSpace(question.Question) == "" || ids[question.ID] {
-			return nil, ports.ChatInputRequest{}, errors.New("request_user_input requires unique nonempty question ids and question text")
-		}
-		ids[question.ID] = true
-	}
-	parked := &parkedInput{params: params, custom: make(map[string]string), result: make(chan inputResult, 1), written: make(chan error, 1)}
-	properties := make(map[string]any)
-	required := make([]string, 0, len(params.Questions))
-	for index, question := range params.Questions {
-		title := question.Header
-		if strings.TrimSpace(title) == "" {
-			title = question.Question
-		}
-		property := map[string]any{"type": "string", "title": title, "description": question.Question}
-		if len(question.Options) > 0 {
-			options := make([]any, 0, len(question.Options))
-			labels := make(map[string]bool, len(question.Options))
-			for _, option := range question.Options {
-				if strings.TrimSpace(option.Label) == "" || labels[option.Label] {
-					return nil, ports.ChatInputRequest{}, errors.New("request_user_input requires unique nonempty option labels")
-				}
-				labels[option.Label] = true
-				options = append(options, map[string]any{"const": option.Label, "title": option.Label, "description": option.Description})
-			}
-			property["oneOf"] = options
-		}
-		properties[question.ID] = property
-		if len(question.Options) > 0 && question.IsOther != nil && *question.IsOther {
-			customID := fmt.Sprintf("codex_other_%d", index)
-			for ids[customID] {
-				customID += "_"
-			}
-			ids[customID] = true
-			parked.custom[question.ID] = customID
-			properties[customID] = map[string]any{
-				"type": "string", "title": title + " — other answer or additional details",
-				"description": question.Question,
-			}
-		} else {
-			required = append(required, question.ID)
-		}
-	}
-	return parked, ports.ChatInputRequest{
-		Mode: ports.ChatInputModeForm, Message: params.Questions[0].Question,
-		Schema: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false},
-	}, nil
-}
 
 func (c *conversation) requestUserInput(ctx context.Context, req serverRequest) (any, error) {
 	if err := ctx.Err(); err != nil {
@@ -123,15 +49,16 @@ func (c *conversation) requestUserInput(ctx context.Context, req serverRequest) 
 	if c.disableNetwork {
 		return nil, errors.New("background task does not permit approval or input requests")
 	}
-	requestID := rawID(req.ID)
+	requestID := codexreader.RawID(req.ID)
 	if requestID == "" {
 		return nil, errors.New("server request carried no id")
 	}
-	parked, input, err := parseUserInput(req.Params)
+	form, err := codexreader.ParseForm(req.Params)
 	if err != nil {
 		c.log.Warn("refusing invalid request_user_input payload", "request_id", requestID, "error", err)
 		return nil, err
 	}
+	parked := newParkedInput(form)
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -148,11 +75,11 @@ func (c *conversation) requestUserInput(ctx context.Context, req serverRequest) 
 	c.mu.Unlock()
 	c.emit(ports.ChatEvent{
 		Kind: ports.ChatEventInputRequested, RequestID: requestID, ProviderItemID: requestID,
-		ProviderTurnID: parked.params.TurnID, ActivityKind: domain.ActivityKindUserInput,
-		ActivityStatus: domain.ActivityStatusPending, Summary: input.Message, Input: &input,
+		ProviderTurnID: parked.Params.TurnID, ActivityKind: domain.ActivityKindUserInput,
+		ActivityStatus: domain.ActivityStatusPending, Summary: form.Input.Message, Input: &form.Input,
 	})
 	var deadline <-chan time.Time
-	if wait, ok := inputDeadline(parked.params); ok {
+	if wait, ok := inputDeadline(parked.Params); ok {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		deadline = timer.C
@@ -216,7 +143,7 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 		c.mu.Unlock()
 		return ports.ErrChatRequestNotPending
 	}
-	reply, err := parked.reply(response)
+	reply, err := parked.Reply(response)
 	if err != nil {
 		c.mu.Unlock()
 		return errors.Errorf("%w: %w", ports.ErrChatDecisionNotOffered, err)
@@ -230,7 +157,7 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 	c.mu.Unlock()
 	c.emit(ports.ChatEvent{
 		Kind: ports.ChatEventInputResolved, RequestID: requestID, ProviderItemID: requestID,
-		ProviderTurnID: parked.params.TurnID, ActivityKind: domain.ActivityKindUserInput,
+		ProviderTurnID: parked.Params.TurnID, ActivityKind: domain.ActivityKindUserInput,
 		ActivityStatus: domain.ActivityStatusResolved, Detail: detail,
 	})
 	parked.result <- inputResult{reply: reply}
@@ -256,67 +183,6 @@ func inputDeliveryError(err error) error {
 	return errors.Errorf("%w: %w: %w", ports.ErrChatReplyUndelivered, ErrConnClosed, err)
 }
 
-func (p *parkedInput) reply(response ports.ChatInputResponse) (userInputReply, error) {
-	reply := userInputReply{Answers: make(map[string]userInputAnswer)}
-	switch response.Action {
-	case ports.ChatInputActionCancel, ports.ChatInputActionDecline:
-		if len(response.Content) != 0 {
-			return reply, errors.New("cancelled or declined input must not contain answers")
-		}
-		return reply, nil
-	case ports.ChatInputActionAccept:
-	default:
-		return reply, errors.New("unsupported input action")
-	}
-	known := make(map[string]bool)
-	for _, question := range p.params.Questions {
-		known[question.ID] = true
-		answer := userInputAnswer{Answers: []string{}}
-		if value, present := response.Content[question.ID]; present {
-			text, ok := value.(string)
-			if !ok {
-				return reply, errors.New("answers must be strings")
-			}
-			if strings.TrimSpace(text) != "" {
-				if len(question.Options) > 0 {
-					offered := false
-					for _, option := range question.Options {
-						offered = offered || text == option.Label
-					}
-					if !offered {
-						return reply, errors.New("answer is not an offered option")
-					}
-				} else {
-					text = "user_note: " + text
-				}
-				answer.Answers = append(answer.Answers, text)
-			}
-		}
-		if customID := p.custom[question.ID]; customID != "" {
-			known[customID] = true
-			if value, present := response.Content[customID]; present {
-				text, ok := value.(string)
-				if !ok {
-					return reply, errors.New("other answers must be strings")
-				}
-				if strings.TrimSpace(text) != "" {
-					answer.Answers = append(answer.Answers, "user_note: "+text)
-				}
-			}
-		}
-		if len(answer.Answers) == 0 {
-			return reply, errors.New("each question requires an answer")
-		}
-		reply.Answers[question.ID] = answer
-	}
-	for name := range response.Content {
-		if !known[name] {
-			return reply, errors.New("answer contains an unknown question")
-		}
-	}
-	return reply, nil
-}
-
 type asyncQuestion struct {
 	parked  *parkedInput
 	sending bool
@@ -327,70 +193,24 @@ type asyncQuestion struct {
 // message carrying questions) into the same form a request_user_input asks. The
 // question belongs to the session and can outlive its turn.
 func (c *conversation) parkAsyncQuestion(n notification, threadID string) (ports.ChatEvent, bool) {
-	if n.Method != codexproto.MethodItemCompleted || (threadID != "" && threadID != c.threadID) {
+	if threadID != "" && threadID != c.threadID {
 		return ports.ChatEvent{}, false
 	}
-	var p struct {
-		ThreadID string `json:"threadId"`
-		TurnID   string `json:"turnId"`
-		Item     struct {
-			Type      string `json:"type"`
-			ID        string `json:"id"`
-			Questions []struct {
-				Title   string   `json:"title"`
-				Options []string `json:"options"`
-			} `json:"questions"`
-		} `json:"item"`
-	}
-	if err := json.Unmarshal(n.Params, &p); err != nil || p.Item.Type != string(itemAgentMessage) || p.Item.ID == "" || len(p.Item.Questions) == 0 {
+	form, ok := codexreader.ParseAsyncForm(n)
+	if !ok {
 		return ports.ChatEvent{}, false
 	}
-	params := codexproto.ToolRequestUserInputParams{ThreadID: cmp.Or(p.ThreadID, c.threadID), TurnID: cmp.Or(p.TurnID, p.Item.ID), ItemID: p.Item.ID}
-	parked := &parkedInput{params: params, custom: make(map[string]string)}
-	properties := make(map[string]any)
-	required := make([]string, 0, len(p.Item.Questions))
-	for index, question := range p.Item.Questions {
-		title := strings.TrimSpace(question.Title)
-		if title == "" {
-			return ports.ChatEvent{}, false
-		}
-		id := fmt.Sprintf("question_%d", index)
-		asked := codexproto.ToolRequestUserInputQuestion{ID: id, Question: title}
-		property := map[string]any{"type": "string", "title": title, "description": title}
-		if len(question.Options) > 0 {
-			options := make([]any, 0, len(question.Options))
-			for _, option := range question.Options {
-				asked.Options = append(asked.Options, codexproto.ToolRequestUserInputOption{Label: option})
-				options = append(options, map[string]any{"const": option, "title": option})
-			}
-			property["oneOf"] = options
-			custom := id + "_custom"
-			parked.custom[id] = custom
-			properties[custom] = map[string]any{
-				"type": "string", "title": "Other",
-				"_meta": map[string]any{"_askUserQuestionCustomAnswer": map[string]any{"questionId": id, "isCustomAnswer": true}},
-			}
-		} else {
-			property["title"] = "Answer"
-		}
-		required = append(required, id)
-		properties[id] = property
-		parked.params.Questions = append(parked.params.Questions, asked)
-	}
-	input := ports.ChatInputRequest{
-		Mode: ports.ChatInputModeForm, Message: parked.params.Questions[0].Question,
-		Schema: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false},
-	}
+	id := form.Params.ItemID
 	c.mu.Lock()
 	if c.asyncQuestions == nil {
 		c.asyncQuestions = make(map[string]*asyncQuestion)
 	}
-	c.asyncQuestions[p.Item.ID] = &asyncQuestion{parked: parked}
+	c.asyncQuestions[id] = &asyncQuestion{parked: newParkedInput(form)}
 	c.mu.Unlock()
 	return ports.ChatEvent{
-		Kind: ports.ChatEventInputRequested, RequestID: p.Item.ID, ProviderItemID: p.Item.ID,
+		Kind: ports.ChatEventInputRequested, RequestID: id, ProviderItemID: id,
 		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
-		Summary: input.Message, Input: &input,
+		Summary: form.Input.Message, Input: &form.Input,
 	}, true
 }
 
@@ -406,7 +226,7 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 		c.mu.Unlock()
 		return true, ports.ErrChatRequestNotPending
 	}
-	reply, err := question.parked.reply(response)
+	reply, err := question.parked.Reply(response)
 	if err != nil {
 		c.mu.Unlock()
 		return true, errors.Errorf("%w: %w", ports.ErrChatDecisionNotOffered, err)
@@ -422,7 +242,7 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
 	c.mu.Unlock()
 	return true, &ports.ChatInputAnswerMessage{
-		Text:    asyncAnswerText(question.parked.params.Questions, reply),
+		Text:    question.parked.AnswerText(reply),
 		Attempt: question.attempt,
 		FinishSend: func(err error) {
 			c.mu.Lock()
@@ -445,22 +265,6 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 			c.emitAsyncResolution(requestID, detail)
 		},
 	}
-}
-
-func asyncAnswerText(questions []codexproto.ToolRequestUserInputQuestion, reply userInputReply) string {
-	lines := make([]string, 0, len(questions))
-	for _, question := range questions {
-		answers := reply.Answers[question.ID].Answers
-		for index, answer := range answers {
-			answers[index] = strings.TrimPrefix(answer, "user_note: ")
-		}
-		answer := strings.Join(answers, "; ")
-		if len(questions) == 1 {
-			return answer
-		}
-		lines = append(lines, question.Question+" "+answer)
-	}
-	return strings.Join(lines, "\n")
 }
 
 // closeAsyncQuestions cancels unanswered questions when a human starts a turn.

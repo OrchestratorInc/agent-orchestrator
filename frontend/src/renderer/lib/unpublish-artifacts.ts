@@ -11,10 +11,12 @@
  */
 import type { TFunction } from "i18next";
 import type { CloudShareFile, HostShareLink } from "../../shared/cloud-share";
+import { apiClient } from "./api-client";
 import { findHostShareLink } from "./artifacts";
 import { useUiStore } from "../stores/ui-store";
 import { sessionArchiveDeletedFiles, sessionArtifacts, STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
 import { aoBridge } from "./bridge";
+import { clientForHost } from "./host-clients";
 
 /** A file to unpublish, as the share panel names it, without the control plane. */
 export type UnpublishTarget = Omit<CloudShareFile, "baseUrl" | "shareId">;
@@ -117,6 +119,86 @@ export function warnLinksStillLive(t: TFunction, count: number): void {
 		tone: "error",
 		dismissible: true,
 	});
+}
+
+/** One link a session's file was published to, from the saved records, which outlive the file. */
+export interface SessionLink {
+	baseUrl: string;
+	shareId: string;
+	/** The file by its ID, or by its path in a record from before files had one. */
+	artifactId?: string;
+	path?: string;
+	/** Whether the link worked when last checked. */
+	active: boolean;
+	/** Whether the daemon confirmed the file is gone from the session's folder. */
+	missing: boolean;
+}
+
+/** The links recorded for a session's files, on the remote host hostId names, or on this computer. */
+async function recordedLinks(recordSession: string, hostId?: string): Promise<SessionLink[]> {
+	const remote = hostId !== undefined || recordSession.startsWith("host:");
+	const { data, error, response } = remote
+		? await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/share-links")
+		: await apiClient.GET("/api/v1/sessions/{sessionId}/share-links", { params: { path: { sessionId: recordSession } } });
+	if (error) {
+		// A remote daemon too old for the records keeps none.
+		if (hostId && (response?.status === 404 || response?.status === 501)) return [];
+		throw error;
+	}
+	const missing = new Set(data?.missingFiles);
+	return Object.entries(data?.records ?? {}).flatMap(([key, { shareId, url }]): SessionLink[] => {
+		let parts: unknown;
+		try {
+			parts = JSON.parse(key);
+		} catch {
+			return [];
+		}
+		if (!Array.isArray(parts) || parts[1] !== recordSession) return [];
+		const [baseUrl, , path, artifactId] = parts as string[];
+		return [{ baseUrl, shareId, active: Boolean(url), missing: missing.has(key), ...(artifactId ? { artifactId } : { path }) }];
+	});
+}
+
+/**
+ * Every link a session's files were published to, those of files no longer
+ * there included. A remote host's session has links recorded on this computer
+ * and on the host. It throws when the records cannot be read.
+ */
+export async function sessionLinks({ id, hostId }: Pick<WorkspaceSession, "id" | "hostId">): Promise<SessionLink[]> {
+	if (!hostId) return recordedLinks(id);
+	return (await Promise.all([recordedLinks(`host:${hostId}/${id}`), recordedLinks(id, hostId)])).flat();
+}
+
+/** sessionLinks for a delete: a publish still running is waited for, so its link is among them. */
+export async function sessionLinksToDelete(baseUrl: string, session: Pick<WorkspaceSession, "id" | "hostId">): Promise<SessionLink[]> {
+	await settledPublishes(baseUrl, [{ hostId: session.hostId, sessionId: session.id }]);
+	return sessionLinks(session);
+}
+
+/** How many of these links a delete would stop, for its confirm. */
+export function countActiveLinks(baseUrl: string, links: readonly SessionLink[]): number {
+	return new Set(links.filter((link) => link.active && link.baseUrl === baseUrl).map(({ shareId }) => shareId)).size;
+}
+
+/**
+ * Unpublishes a deleted session's links and resolves to how many may still
+ * work, for warnLinksStillLive. It never throws.
+ */
+export async function closeSessionLinks(
+	baseUrl: string,
+	links: readonly SessionLink[],
+	bridge: Pick<typeof aoBridge.cloudShare, "list" | "unpublish"> = aoBridge.cloudShare,
+): Promise<number> {
+	if (links.length === 0) return 0;
+	const shares = baseUrl ? await bridge.list(baseUrl).then((list) => list.shares, () => undefined) : undefined;
+	const byShare = new Map(links.map((link) => [link.shareId, link]));
+	const results = await Promise.allSettled([...byShare.values()].map(async (link) => {
+		if (link.baseUrl !== baseUrl) throw new Error("The link is on another control plane.");
+		if (shares?.find((share) => share.id === link.shareId)?.revokedAt) return;
+		await bridge.unpublish(baseUrl, link.shareId);
+	}));
+	for (const listener of listeners) listener();
+	return results.filter((result) => result.status === "rejected").length;
 }
 
 /** The published artifacts among those a delete removes. */

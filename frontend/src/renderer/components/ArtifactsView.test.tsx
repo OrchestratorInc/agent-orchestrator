@@ -610,6 +610,36 @@ describe("ArtifactsView", () => {
 		expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
 	});
 
+	it("returns focus to Delete on cancel, Select when items remain, and the create control when empty", async () => {
+		const user = userEvent.setup();
+		renderView();
+
+		await user.click(screen.getByRole("button", { name: "Select" }));
+		await user.click(screen.getAllByRole("checkbox", { name: "Select pricing.md" })[0]!);
+		const deleteButton = screen.getByRole("button", { name: "Delete" });
+		await user.click(deleteButton);
+		await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(deleteButton).toHaveFocus();
+
+		await user.click(deleteButton);
+		await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete 1 artifact" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(screen.getByRole("button", { name: "Select" })).toHaveFocus();
+
+		mocks.del.mockImplementation(async () => {
+			mocks.workspaces = [];
+			return { data: {} };
+		});
+		await user.click(screen.getByRole("button", { name: "Select" }));
+		await user.click(screen.getByRole("button", { name: "Select all" }));
+		await user.click(screen.getByRole("button", { name: "Delete" }));
+		await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete \d+ artifact/ }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Select" })).not.toBeInTheDocument());
+		expect(screen.getByRole("button", { name: "Create artifact" })).toHaveFocus();
+	});
+
 	it("selects every visible artifact, then leaves selection with Cancel or Escape", async () => {
 		const user = userEvent.setup();
 		useArtifactsViewStore.setState({ view: "list" });
@@ -1930,7 +1960,7 @@ describe("ArtifactsView", () => {
 		await user.click(within(artifactList()).getByRole("button", { name: /^page\.html/ }));
 		const frame = screen.getByRole("dialog", { name: "page.html" }).querySelector("iframe");
 		expect(frame).toHaveAttribute("src", html.artifactFiles![0].inlineUrl);
-		expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
+		expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-same-origin");
 		expect(mocks.navigate).not.toHaveBeenCalled();
 	});
 

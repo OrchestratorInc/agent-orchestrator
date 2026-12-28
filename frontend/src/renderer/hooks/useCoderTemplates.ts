@@ -8,7 +8,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { isCoderGatewayRefusal } from "../lib/cloud-cp";
+import { isCloudCpBusy, isCoderGatewayRefusal } from "../lib/cloud-cp";
 import type { CloudCpCoderTemplate } from "../lib/cloud-cp/types";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOffering } from "./useCloudOffering";
@@ -23,6 +23,8 @@ export interface UseCoderTemplatesResult {
 	isError: boolean;
 	/** With isError: a gateway in front of the org's Coder turned the control plane away. */
 	gatewayRefused?: boolean;
+	/** With isError: the org's Coder is still answering earlier reads. */
+	busy?: boolean;
 }
 
 export function useCoderTemplates(orgId: string | undefined, enabled: boolean): UseCoderTemplatesResult {
@@ -43,5 +45,6 @@ export function useCoderTemplates(orgId: string | undefined, enabled: boolean): 
 		isLoading: query.isLoading,
 		isError: query.isError || (enabled && !hasCoder && offeringFailed),
 		gatewayRefused: isCoderGatewayRefusal(query.error),
+		busy: isCloudCpBusy(query.error),
 	};
 }

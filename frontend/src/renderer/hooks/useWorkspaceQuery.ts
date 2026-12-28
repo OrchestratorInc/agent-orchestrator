@@ -3,7 +3,7 @@ import { type QueryClient, replaceEqualDeep, useQueries, useQuery, useQueryClien
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
 import { cleanUpLegacyPreparedCloudSessions } from "../lib/cloud-session-prestart";
 import type { TraySessionEntry } from "../../shared/tray";
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useStableArray } from "./useStable";
 import type { components } from "../../api/schema";
@@ -26,9 +26,12 @@ import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { noteRemoteHostAnswered } from "../lib/remote-chat-cache";
+import { queryClient } from "../lib/query-client";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useConnectedHosts } from "./useHostConnection";
 import { requestRemoteHostCheck } from "./useRemoteHosts";
 import { applyOptimisticSessionKills, optimisticSessionKillsVersion, subscribeOptimisticSessionKills } from "./optimistic-session-kills";
+import { applyOptimisticPins, applyOptimisticWorkspacePins } from "./optimistic-session-pins";
 import { applyOptimisticProjectRemovals, isOptimisticallyRemovedProject, optimisticProjectRemovalsVersion, subscribeOptimisticProjectRemovals } from "./optimistic-project-removals";
 import { renameReadStarted, useOptimisticRenamesVersion } from "./optimistic-renames";
 import {
@@ -188,6 +191,7 @@ export function toWorkspaceSession(
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
 		replyAt: session.replyAt ?? undefined,
+		readAt: session.readAt ?? undefined,
 		unread: session.unread,
 		latestMessage: session.latestMessage || undefined,
 		activity,
@@ -324,6 +328,7 @@ export function toLocalWorkspaceSession(
 		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
 		lastInteractionAt: session.lastInteractionAt ?? undefined,
 		replyAt: session.replyAt ?? undefined,
+		readAt: session.readAt ?? undefined,
 		unread: session.unread,
 		latestMessage: session.latestMessage || undefined,
 		activity,
@@ -365,7 +370,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 				? (window as unknown as { __aoFakeAgent?: FakeAgentSeam }).__aoFakeAgent
 				: undefined;
 		const snapshot = applyOptimisticProjectRemovals(fake ? fake.snapshot() : previewSample === "v2" ? mockV2Workspaces : mockWorkspaces);
-		return applyOptimisticSessionTitles(applyOptimisticSessionKills(snapshot) ?? snapshot, readStartedAt);
+		return applyOptimisticWorkspacePins(applyOptimisticSessionTitles(applyOptimisticSessionKills(snapshot) ?? snapshot, readStartedAt));
 	}
 	if (!hasTrustedApiBaseUrl()) {
 		throw new DaemonNotReadyError();
@@ -411,7 +416,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 		standalone.sessions.length > 0 ? placeStandaloneWorkspaceLast([...projects, standalone]) : projects,
 	);
 	// Pending optimistic kills must survive CDC/refetch while the daemon kill is in flight.
-	return applyOptimisticSessionTitles(applyOptimisticSessionKills(workspaces) ?? workspaces, readStartedAt);
+	return applyOptimisticWorkspacePins(applyOptimisticSessionTitles(applyOptimisticSessionKills(workspaces) ?? workspaces, readStartedAt));
 }
 
 async function fetchRemoteProjects(hostId: string) {
@@ -454,7 +459,7 @@ async function fetchRemoteSessions(hostId: string) {
 			inlineUrl: undefined,
 		})),
 	}));
-	return applyOptimisticSessionViewTitles(sessions, hostId, readStartedAt);
+	return applyOptimisticPins(applyOptimisticSessionViewTitles(sessions, hostId, readStartedAt), hostId);
 }
 
 function toRemoteWorkspaces(
@@ -498,10 +503,21 @@ function toRemoteWorkspaces(
 	return applyOptimisticSessionKills(kept) ?? kept;
 }
 
-function cachedRemoteWorkspaces(queryClient: QueryClient, hostId: string): WorkspaceSummary[] | undefined {
+export function cachedRemoteWorkspaces(queryClient: QueryClient, hostId: string): WorkspaceSummary[] | undefined {
 	const projects = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteProjects>>>(remoteProjectsQueryKey(hostId));
 	const sessions = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteSessions>>>(remoteSessionsQueryKey(hostId));
 	return projects && sessions ? toRemoteWorkspaces(hostId, projects, sessions) : undefined;
+}
+
+/** A machine's project list as last read: the same array until a read changes it. */
+export function cachedRemoteProjects(queryClient: QueryClient, hostId: string) {
+	return queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteProjects>>>(remoteProjectsQueryKey(hostId));
+}
+
+/** The running orchestrator of a project on another machine, from its lists as last read. */
+export function cachedRemoteOrchestrator(queryClient: QueryClient, hostId: string, projectId: string): WorkspaceSession | undefined {
+	const workspace = cachedRemoteWorkspaces(queryClient, hostId)?.find((candidate) => candidate.id === projectId);
+	return workspace ? newestActiveOrchestrator(workspace.sessions) : undefined;
 }
 
 function cachedRemoteReadAt(queryClient: QueryClient, hostId: string): number | undefined {
@@ -533,8 +549,17 @@ async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]
 	// project list is still loading must not lose to the session list read first.
 	const readStartedAt = renameReadStarted();
 	const [projects, sessions] = await Promise.all([fetchRemoteProjects(hostId), fetchRemoteSessions(hostId)]);
-	return applyOptimisticSessionTitles(toRemoteWorkspaces(hostId, projects, sessions), readStartedAt);
+	return applyOptimisticWorkspacePins(applyOptimisticSessionTitles(toRemoteWorkspaces(hostId, projects, sessions), readStartedAt));
 }
+
+queryClient.setQueryDefaults(["remote-workspaces"], {
+	queryFn: ({ queryKey: [, hostId, list] }): Promise<unknown> => {
+		if (typeof hostId !== "string" || !hostId) throw new AoError("REMOTE_WORKSPACES_HOST_MISSING", "Unable to load this computer's projects");
+		if (list === "projects") return fetchRemoteProjects(hostId);
+		if (list === "sessions") return fetchRemoteSessions(hostId);
+		return fetchRemoteWorkspaces(hostId);
+	},
+});
 
 // Shared so route loaders can prefetch via queryClient.ensureQueryData (paired
 // with the router's defaultPreload: "intent") and the hook reads the same cache.
@@ -1096,6 +1121,7 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 export function workspaceShareOf(items: CloudCpSharedProject[]): WorkspaceShare {
 	const source = (item: CloudCpSharedProject): WorkspaceShareSource => ({
 		byName: item.sharedByName || undefined,
+		byAvatarUrl: item.sharedByAvatarUrl || undefined,
 		viaTeamName: item.viaTeamName || undefined,
 		grantId: item.grant.id,
 		...(item.source ? { source: item.source } : {}),
@@ -1108,6 +1134,7 @@ export function workspaceShareOf(items: CloudCpSharedProject[]): WorkspaceShare 
 	const first = whole ?? items[0]!;
 	return {
 		byName: first.sharedByName || undefined,
+		byAvatarUrl: first.sharedByAvatarUrl || undefined,
 		viaTeamName: first.viaTeamName || undefined,
 		...(whole ? { wholeProject: source(whole) } : {}),
 		sessions,
@@ -1371,6 +1398,77 @@ export function useRemoteHostWorkspacesQuery(hostId: string, options: WorkspaceS
 		initialData: () => cachedRemoteWorkspaces(queryClient, hostId),
 		initialDataUpdatedAt: () => cachedRemoteReadAt(queryClient, hostId),
 	});
+}
+
+export type SenderSource = { workspace: WorkspaceSummary; session: WorkspaceSession; owner?: WorkspaceSummary };
+
+type RemoteSessions = Awaited<ReturnType<typeof fetchRemoteSessions>>;
+type RemoteProjects = Awaited<ReturnType<typeof fetchRemoteProjects>>;
+
+/** Reads a connected host's session and project lists when nothing has read them yet. */
+export function prefetchRemoteHostLists(client: QueryClient, hostId: string): void {
+	void client.prefetchQuery({ queryKey: remoteSessionsQueryKey(hostId), queryFn: () => fetchRemoteSessions(hostId), retry: 1, staleTime: Number.POSITIVE_INFINITY });
+	void client.prefetchQuery({ queryKey: remoteProjectsQueryKey(hostId), queryFn: () => fetchRemoteProjects(hostId), retry: 1, staleTime: Number.POSITIVE_INFINITY });
+}
+
+/**
+ * One session on a remote host, its project and, for a worker, the project of
+ * the orchestrator that started it, from the lists the sidebar keeps for that
+ * host. With `fetch` (the host is connected) it reads a list nothing has read
+ * yet, and reads it once more when it was read before this mounted and lacks them.
+ */
+export function useRemoteHostSession(hostId: string, sessionId: string, { fetch = false }: { fetch?: boolean } = {}): SenderSource | undefined {
+	const selectSession = useCallback((sessions: RemoteSessions) => {
+		const session = sessions.find((entry) => entry.id === sessionId);
+		if (!session) return undefined;
+		const parent = session.parentSessionId ? sessions.find((entry) => entry.id === session.parentSessionId && entry.kind === "orchestrator") : undefined;
+		return { session, ownerProjectId: parent?.projectId };
+	}, [sessionId]);
+	const sessions = useQuery({ queryKey: remoteSessionsQueryKey(hostId), queryFn: () => fetchRemoteSessions(hostId), retry: 1, enabled: fetch, staleTime: Number.POSITIVE_INFINITY, select: selectSession });
+	const projectId = sessions.data?.session.projectId;
+	const ownerProjectId = sessions.data?.ownerProjectId;
+	const selectProject = useCallback((projects: RemoteProjects) => ({
+		project: projects.find((project) => project.id === projectId),
+		owner: ownerProjectId && ownerProjectId !== projectId ? projects.find((project) => project.id === ownerProjectId) : undefined,
+	}), [ownerProjectId, projectId]);
+	const projects = useQuery({ queryKey: remoteProjectsQueryKey(hostId), queryFn: () => fetchRemoteProjects(hostId), retry: 1, enabled: fetch, staleTime: Number.POSITIVE_INFINITY, select: selectProject });
+	const [mountedAt] = useState(Date.now);
+	const missing = fetch && sessions.isSuccess && projects.isSuccess
+		&& ((!sessions.data && sessions.dataUpdatedAt < mountedAt) || (Boolean(projectId) && !projects.data?.project && projects.dataUpdatedAt < mountedAt));
+	const reread = useRef(false);
+	const { refetch: refetchSessions } = sessions;
+	const { refetch: refetchProjects } = projects;
+	useEffect(() => {
+		if (!missing || reread.current) return;
+		reread.current = true;
+		void refetchSessions({ cancelRefetch: false });
+		void refetchProjects({ cancelRefetch: false });
+	}, [missing, refetchProjects, refetchSessions]);
+	const session = sessions.data?.session;
+	const listed = projects.data;
+	return useMemo(() => {
+		if (!session || !listed) return undefined;
+		const workspace = toRemoteWorkspaces(hostId, listed.project ? [listed.project] : [], [session])[0];
+		const shown = workspace?.sessions[0];
+		const owner = listed.owner ? toRemoteWorkspaces(hostId, [listed.owner], [])[0] : undefined;
+		return workspace && shown ? { workspace, session: shown, ...(owner ? { owner } : {}) } : undefined;
+	}, [hostId, listed, session]);
+}
+
+/** One session on this computer, its project and, for a worker, its orchestrator's project, from the list the shell keeps. */
+export function useLocalSession(sessionId: string): SenderSource | undefined {
+	const select = useCallback((workspaces: WorkspaceSummary[]) => {
+		for (const workspace of workspaces) {
+			const session = workspace.sessions.find((entry) => entry.id === sessionId);
+			if (!session) continue;
+			const owner = session.parentSessionId
+				? workspaces.find((candidate) => candidate.sessions.some((parent) => parent.id === session.parentSessionId && parent.kind === "orchestrator"))
+				: undefined;
+			return { workspace, session, ...(owner && owner !== workspace ? { owner } : {}) };
+		}
+		return undefined;
+	}, [sessionId]);
+	return useQuery({ ...workspaceQueryOptions, select, enabled: false }).data;
 }
 
 // Route-level recovery for a Cloud session that has just been created or whose
