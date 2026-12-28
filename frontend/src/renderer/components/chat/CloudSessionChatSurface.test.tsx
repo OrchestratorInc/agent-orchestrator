@@ -6654,6 +6654,12 @@ AssertionError: expected refusal telemetry to match
 			{ ...form[2]!, sequence: 4 }];
 		expect(toSnapshot(session, accepted).items.find((item) => item.turnId === "answer"))
 			.toMatchObject({ clientMessageId, revision: 0 });
+		const deleted = toSnapshot(session, [...accepted,
+			base(5, "chat.turn_interrupted", { turnId: "answer", reason: "deleted" }),
+		] as CloudCpClientEvent[]);
+		expect(deleted.items.find((item) => item.kind === "activity" && item.requestId === "q-2"))
+			.toMatchObject({ inputResponse: { action: "accept", content: { db: "pg" }, withdrawn: true } });
+		expect(deleted.items.some((item) => item.turnId === "answer")).toBe(false);
 		const replay = toSnapshot(session, [...accepted,
 			base(5, "chat.user_message_edited", { turnId: "answer", text: "sqlite" }),
 			base(6, "chat.turn_steered", { turnId: "turn-1", queuedTurnId: "answer", clientMessageId: "steer-request", text: "sqlite", authorUserId: "other", authorName: "Robin" }),
@@ -6661,7 +6667,7 @@ AssertionError: expected refusal telemetry to match
 			base(8, "chat.turn_failed", { turnId: "turn-1" }),
 		] as CloudCpClientEvent[], "reader");
 		expect(replay.items.find((item) => item.kind === "activity" && item.detail?.event === "steer"))
-			.toMatchObject({ detail: { clientMessageId, text: "sqlite", authorName: "Robin", answerEdited: true } });
+			.toMatchObject({ id: "cloud-steer-answer", detail: { clientMessageId, text: "sqlite", authorName: "Robin", answerEdited: true } });
 		// A worker that stopped waiting resolves it as cancelled; no answer is kept.
 		expect(input([...asked, base(3, "chat.input_resolved", { turnId: "turn-1", requestId: "q-1", action: "cancel" })] as CloudCpClientEvent[]))
 			.toEqual(expect.objectContaining({ status: "resolved", inputResponse: { action: "cancel" } }));

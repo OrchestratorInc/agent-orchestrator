@@ -5207,8 +5207,9 @@ describe("ChatWorkspace timeline", () => {
 			{ kind: "activity", id: "steer", sequence: 102, revision: 1, turnId: ask.turnId, activityKind: "system", status: "completed", summary: "Steered",
 				detail: { event: "steer", text, origin: "human", clientMessageId: "input-answer:input-1" }, createdAt: ask.createdAt },
 		);
-		const { rerender } = render(<ChatWorkspace snapshot={snapshot} />);
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot} focusMessage={{ messageId: "steer", key: "answer" }} />);
 		const log = screen.getByRole("log", { name: "Conversation" });
+		expect(log.querySelector("[data-history-answer]")).toHaveAttribute("data-chat-flash");
 		expect([...log.querySelectorAll("[data-history-answer]")].map((row) => row.textContent)).toEqual([text, "ACP"]);
 
 		const markers = {
@@ -5298,6 +5299,11 @@ describe("ChatWorkspace timeline", () => {
 		expect(within(log).getByText("Use the native protocol instead.")).toBeVisible();
 		expect(within(log).getByText("Cancelled")).toBeVisible();
 
+		const deleted = { ...ask, inputResponse: { ...ask.inputResponse, withdrawn: true } };
+		rerender(<ChatWorkspace snapshot={{ ...snapshot, items: snapshot.items.map((row) => row === ask ? deleted : row) }} />);
+		expect(log.querySelector("[data-history-answer]")).toHaveTextContent("ACP");
+		expect(within(log).getByText("Cancelled")).toBeVisible();
+
 		const retried = structuredClone(failed);
 		retried.turns.push({ id: "retry", state: "completed", retryOfTurnId: turn.id, requestedAt: ask.createdAt });
 		retried.items.push({ ...original, id: "resent", turnId: "retry", sequence: 102, clientMessageId: "input-answer:retry:1:input-1", delivery: "accepted" });
@@ -5310,6 +5316,29 @@ describe("ChatWorkspace timeline", () => {
 		rerender(<ChatWorkspace snapshot={worked} />);
 		expect(log.querySelector('[data-chat-message-id="original"]')).toHaveTextContent("ACP");
 		expect(within(log).getAllByText("ACP")).toHaveLength(1);
+	});
+
+	it("edits a delivered answer under its question using the delivery turn", async () => {
+		const snapshot = idleSnapshot(withUserInput("resolved"));
+		const ask = snapshot.items.find((item) => item.id === "input-1");
+		if (!ask || ask.kind !== "activity") throw new AoError("CHAT_QUESTION_FIXTURE_MISSING", "missing question");
+		ask.inputResponse = { action: "accept", content: { question_0: "acp" } };
+		snapshot.hasMoreBefore = false;
+		snapshot.items = [ask, { ...humanMessage("Which harness?: ACP"), id: "posted", turnId: "posted", sequence: 101, revision: 0,
+			clientMessageId: "input-answer:input-1", editAvailable: true }];
+		snapshot.turns.push({ id: "posted", state: "completed", requestedAt: ask.createdAt });
+		const onEditMessage = vi.fn();
+		render(<ChatWorkspace snapshot={snapshot} onEditMessage={onEditMessage} focusMessage={{ messageId: "posted", key: "jump" }} />);
+		const history = screen.getByRole("region", { name: "Agent question history" });
+		expect(history.querySelector("[data-chat-flash]")).toHaveTextContent("ACP");
+		expect(within(history).getByText("ACP")).toBeVisible();
+		fireEvent.click(within(history).getByRole("button", { name: "Edit user message" }));
+		const editor = screen.getByRole("textbox", { name: "Edit message" });
+		expect(history).toContainElement(editor);
+		expect(editor).toHaveValue("Which harness?: ACP");
+		fireEvent.change(editor, { target: { value: "Use the native protocol." } });
+		fireEvent.click(within(history).getByRole("button", { name: "Send edited message" }));
+		await waitFor(() => expect(onEditMessage).toHaveBeenCalledWith("posted", "Use the native protocol.", expect.any(String)));
 	});
 
 	it("retains the earlier reply when the agent asks another question in the same turn", () => {

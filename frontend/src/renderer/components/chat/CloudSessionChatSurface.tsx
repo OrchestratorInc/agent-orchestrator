@@ -1163,6 +1163,7 @@ export function toSnapshot(
 	);
 	const answerTurns = new Map<string, { clientMessageId: string; edited: boolean }>();
 	const openQuestions = new Map<string, number>();
+	const withdrawnAnswers = new Set<string>();
 	if (!orchestrator) for (const item of snapshot.items) {
 		if (item.kind === "activity" && item.detail?.inputAsync && item.requestId && item.inputResponse?.action === "accept") {
 			openQuestions.set(INPUT_ANSWER_PREFIX + item.requestId, item.sequence);
@@ -1186,6 +1187,9 @@ export function toSnapshot(
 		} else if (event.type === "chat.user_message_edited" && typeof payload.turnId === "string") {
 			const answer = answerTurns.get(payload.turnId);
 			if (answer) answer.edited = true;
+		} else if (event.type === "chat.turn_interrupted" && payload.reason === "deleted" && typeof payload.turnId === "string") {
+			const answer = answerTurns.get(payload.turnId);
+			if (answer) withdrawnAnswers.add(answer.clientMessageId);
 		}
 	}
 	// A turn the usage enforcer cut off when it paused the session for the
@@ -1230,6 +1234,9 @@ export function toSnapshot(
 		const item: ConversationItem = projected as
 			| (Omit<CloudActivity, "detail"> & Pick<ConversationActivity, "detail">)
 			| (Omit<CloudMessage, "content"> & { content?: (Omit<CloudContent, "fileReference"> & Pick<ConversationContentSummary, "fileReference">)[] });
+		if (item.kind === "activity" && item.requestId && item.inputResponse && withdrawnAnswers.has(INPUT_ANSWER_PREFIX + item.requestId)) {
+			item.inputResponse.withdrawn = true;
+		}
 		if (item.kind === "activity" && item.detail?.event === "steer" && item.detail.pending && planPausedTurns.has(item.turnId ?? "")) continue;
 		if (item.kind === "message" && item.role === "user") {
 			if (item.turnId && steeringTurns.has(item.turnId)) continue;
@@ -1266,11 +1273,12 @@ export function toSnapshot(
 			} else if (item.detail?.event === "steer") {
 				const queuedTurnId = typeof item.detail.queuedTurnId === "string" ? item.detail.queuedTurnId : undefined;
 				const answer = queuedTurnId ? answerTurns.get(queuedTurnId) : undefined;
-				const sentId = answer?.clientMessageId ?? (queuedTurnId ? sentIds?.get(queuedTurnId) : undefined);
+				const sentId = queuedTurnId ? sentIds?.get(queuedTurnId) : undefined;
 				if (sentId) {
 					item.id = "cloud-steer-" + sentId;
 					item.detail.clientMessageId = sentId;
 				}
+				if (answer) item.detail.clientMessageId = answer.clientMessageId;
 				if (answer?.edited) item.detail.answerEdited = true;
 				if (!orchestrator && !answer && item.detail.clientMessageId?.startsWith(INPUT_ANSWER_PREFIX)) delete item.detail.clientMessageId;
 				if (!item.detail.pending) delete item.detail.queuedTurnId;

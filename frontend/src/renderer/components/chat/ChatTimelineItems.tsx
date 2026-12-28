@@ -2064,6 +2064,7 @@ export function humanMessageClusterShape(message: ConversationMessage): { showBu
 
 export function HumanMessage({
 	message,
+	answer,
 	sessionId,
 	apiBaseUrl = getApiBaseUrl(),
 	queued,
@@ -2091,6 +2092,7 @@ export function HumanMessage({
 	compactGapAbove = joinedAbove,
 	joinedBelow = false,
 }: {
+	answer?: ReactNode;
 	message: ConversationMessage;
 	/** The staged paths are relative to this session's workspace. */
 	sessionId: string;
@@ -2244,7 +2246,7 @@ export function HumanMessage({
 						return onEdit(message.turnId, text);
 					}}
 				/>
-			) : (
+			) : answer ?? (
 				<>
 					{/* Attachments sit above the text they came with, outside its bubble and fold. */}
 					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} />
