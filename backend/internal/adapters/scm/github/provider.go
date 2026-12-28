@@ -183,6 +183,8 @@ func (p *Provider) Observe(ctx context.Context, prURL string) (ports.PRObservati
 	out.CI = ciSummaryFromGraphQL(gq)
 	out.Review = reviewDecisionFromGraphQL(gq)
 	out.Mergeability = mergeabilityFromGraphQL(gq, rest, out.CI, out.Review)
+	out.ProviderMergeable = str(gq["mergeable"])
+	out.ProviderMergeStateStatus = firstNonEmpty(str(gq["mergeStateStatus"]), rest.MergeableState)
 	out.Checks = checksFromGraphQL(gq, rest.Head.SHA)
 	out.Comments = commentsFromGraphQL(gq)
 
