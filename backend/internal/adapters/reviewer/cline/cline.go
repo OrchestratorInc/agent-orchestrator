@@ -50,7 +50,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("cline reviewer: read system prompt: %w", err)
 	}
-	return ports.ReviewCommandSpec{Argv: []string{binary, "-s", string(systemPrompt)}, InitialMessage: inv.Prompt}, nil
+	return ports.ReviewCommandSpec{Argv: []string{binary, "-s", workercline.MarkReviewerPrompt(string(systemPrompt), string(inv.WorkerSessionID))}, InitialMessage: inv.Prompt}, nil
 }
 
 // ReviewRestoreCommand restores a recorded Cline reviewer pane by relaunching

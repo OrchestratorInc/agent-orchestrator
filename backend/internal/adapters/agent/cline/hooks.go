@@ -2,12 +2,15 @@ package cline
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -36,9 +39,9 @@ const (
 	clineHooksDirName = ".clinerules"
 	clineHooksSubDir  = "hooks"
 
-	// clineHookCommandPrefix identifies the hook commands AO owns. The CLI hook
+	// clineHookArgumentsPrefix identifies the hook commands AO owns. The CLI hook
 	// dispatcher routes "ao hooks cline <subcommand>" to DeriveActivityState.
-	clineHookCommandPrefix = "ao hooks cline "
+	clineHookArgumentsPrefix = "hooks cline "
 
 	// clineHookMarker tags AO-generated hook scripts so install/uninstall can
 	// distinguish them from user-authored Cline hooks in the same directory.
@@ -98,6 +101,21 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if strings.TrimSpace(cfg.WorkspacePath) == "" {
 		return errors.New("cline.GetAgentHooks: WorkspacePath is required")
 	}
+	executable, err := agentlaunch.Executable()
+	if err != nil {
+		return errors.Errorf("cline.GetAgentHooks: resolve Orchestrator executable: %w", err)
+	}
+
+	// A subagent in its parent's folder keeps the parent's scripts: HookRoute
+	// recognizes a borrower.
+	owner := cfg.Env[ports.EnvWorkspaceOwnerSessionID]
+	if owner != "" {
+		cfg.SessionID = owner
+	}
+
+	if resumed, ok := p.resumedIDs.Load(cfg.SessionID); ok {
+		cfg.NativeSessionID, _ = resumed.(string)
+	}
 
 	hooksDir := clineHooksDir(cfg.WorkspacePath)
 	if err := os.MkdirAll(hooksDir, 0o750); err != nil {
@@ -111,10 +129,16 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	for _, spec := range clineManagedHooks {
 		scriptPath := filepath.Join(hooksDir, clineHookScriptName(spec.Event))
 		// Never clobber a user-authored hook with the same event name.
-		if hookutil.FileExists(scriptPath) && !isManagedClineHook(scriptPath) {
-			continue
+		if hookutil.FileExists(scriptPath) {
+			if !isManagedClineHook(scriptPath) {
+				continue
+			}
+			if owner != "" {
+				written = append(written, clineHookScriptName(spec.Event))
+				continue
+			}
 		}
-		script := renderClineHookScript(spec.Subcommand)
+		script := renderClineHookScript(spec.Subcommand, executable, cfg)
 		if err := hookutil.AtomicWriteFile(scriptPath, []byte(script), 0o700); err != nil {
 			return errors.Errorf("cline.GetAgentHooks: write %s: %w", spec.Event, err)
 		}
@@ -142,6 +166,50 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return errors.Errorf("cline.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
+}
+
+// PrepareRuntimeLaunch refreshes workspace hooks after AO assigns the new
+// runtime launch ID.
+func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	return p.GetAgentHooks(ctx, cfg)
+}
+
+// SaveRuntimeLaunch reads the installed scripts before a relaunch rewrites
+// them. The returned function puts them back if the relaunch fails. A file that
+// cannot be read is left alone, as GetAgentHooks does.
+func (p *Plugin) SaveRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) (func(context.Context) error, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	hooksDir := clineHooksDir(cfg.WorkspacePath)
+	saved := map[string][]byte{}
+	for _, spec := range clineManagedHooks {
+		path := filepath.Join(hooksDir, clineHookScriptName(spec.Event))
+		data, err := os.ReadFile(path) //nolint:gosec // path built from caller-owned workspace dir
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			saved[path] = data
+		}
+	}
+	return func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p.resumedIDs.Delete(cfg.SessionID)
+		var failures []error
+		for _, spec := range clineManagedHooks {
+			path := filepath.Join(hooksDir, clineHookScriptName(spec.Event))
+			data, known := saved[path]
+			if !known || (hookutil.FileExists(path) && !isManagedClineHook(path)) {
+				continue
+			}
+			if strings.Contains(string(data), clineHookMarker) {
+				failures = append(failures, hookutil.AtomicWriteFile(path, data, 0o700))
+			} else if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				failures = append(failures, err)
+			}
+		}
+		return errors.Join(failures...)
+	}, nil
 }
 
 // UninstallHooks removes AO's Cline hook scripts from the workspace-local
@@ -241,28 +309,47 @@ func clineAllScriptNames(event string) []string {
 // no-op continuation result Cline expects ({"cancel": false}). The marker line
 // identifies it as AO-owned. The script dialect follows the platform: bash on
 // Unix, PowerShell on Windows.
-func renderClineHookScript(subcommand string) string {
+func renderClineHookScript(subcommand, executable string, cfg ports.WorkspaceHookConfig) string {
 	if runtime.GOOS == "windows" {
-		return renderPowerShellClineHookScript(subcommand)
+		return renderPowerShellClineHookScript(subcommand, executable, cfg)
 	}
-	return renderBashClineHookScript(subcommand)
+	return renderBashClineHookScript(subcommand, executable, cfg)
 }
 
-func renderBashClineHookScript(subcommand string) string {
+// The scripts only add the folder owner's route: HookRoute decides whether it
+// applies. Never pin provider credentials or project env.
+func clineHookEnvironment(cfg ports.WorkspaceHookConfig) map[string]string {
+	return map[string]string{
+		envHookOwnerSession:  cfg.SessionID,
+		envHookOwnerLaunch:   cfg.Env["AO_RUNTIME_LAUNCH_ID"],
+		envHookOwnerDataDir:  cfg.DataDir,
+		envHookOwnerRunFile:  cfg.Env["AO_RUN_FILE"],
+		envHookOwnerNativeID: cfg.NativeSessionID,
+	}
+}
+
+func renderBashClineHookScript(subcommand, executable string, cfg ports.WorkspaceHookConfig) string {
 	var b strings.Builder
 	b.WriteString("#!/usr/bin/env bash\n")
 	b.WriteString(clineHookMarker + "\n")
+	env := clineHookEnvironment(cfg)
+	for _, key := range slices.Sorted(maps.Keys(env)) {
+		b.WriteString(key + "=" + quoteBash(env[key]) + " ")
+	}
 	// Forward stdin to the AO dispatcher; ignore its exit code so a missing/old
 	// `ao` binary can never block Cline's own execution.
-	b.WriteString(clineHookCommandPrefix + subcommand + " || true\n")
+	b.WriteString(quoteBash(executable) + " " + clineHookArgumentsPrefix + subcommand + " || true\n")
 	// Cline requires a JSON result on stdout; never block the agent.
 	b.WriteString(`echo '{"cancel": false}'` + "\n")
 	return b.String()
 }
 
-func renderPowerShellClineHookScript(subcommand string) string {
+func quoteBash(value string) string { return "'" + strings.ReplaceAll(value, "'", `'"'"'`) + "'" }
+
+func renderPowerShellClineHookScript(subcommand, executable string, cfg ports.WorkspaceHookConfig) string {
 	var b strings.Builder
-	b.WriteString(clineHookMarker + "\n")
+	// Windows PowerShell otherwise decodes UTF-8 paths using the ANSI codepage.
+	b.WriteString("\ufeff" + clineHookMarker + "\n")
 	// Forward raw process-stdin bytes to the AO dispatcher; swallow any error
 	// so a missing/old `ao` binary can never block Cline's own execution.
 	// Cline spawns `powershell -File <script>` and writes the JSON payload to
@@ -273,11 +360,15 @@ func renderPowerShellClineHookScript(subcommand string) string {
 	// stream preserves it exactly.
 	b.WriteString("try {\n")
 	b.WriteString("  $psi = New-Object System.Diagnostics.ProcessStartInfo\n")
-	b.WriteString("  $psi.FileName = 'ao'\n")
-	b.WriteString("  $psi.Arguments = 'hooks cline " + subcommand + "'\n")
+	b.WriteString("  $psi.FileName = " + quotePowerShell(executable) + "\n")
+	b.WriteString("  $psi.Arguments = '" + clineHookArgumentsPrefix + subcommand + "'\n")
 	b.WriteString("  $psi.UseShellExecute = $false\n")
 	b.WriteString("  $psi.CreateNoWindow = $true\n")
 	b.WriteString("  $psi.RedirectStandardInput = $true\n")
+	env := clineHookEnvironment(cfg)
+	for _, key := range slices.Sorted(maps.Keys(env)) {
+		b.WriteString("  $psi.EnvironmentVariables['" + key + "'] = " + quotePowerShell(env[key]) + "\n")
+	}
 	b.WriteString("  $p = [System.Diagnostics.Process]::Start($psi)\n")
 	b.WriteString("  if ([Console]::IsInputRedirected) { [Console]::OpenStandardInput().CopyTo($p.StandardInput.BaseStream) }\n")
 	b.WriteString("  $p.StandardInput.Close()\n")
@@ -287,6 +378,11 @@ func renderPowerShellClineHookScript(subcommand string) string {
 	b.WriteString(`Write-Output '{"cancel": false}'` + "\n")
 	return b.String()
 }
+
+// PowerShell also ends a single-quoted string at typographic single quotes.
+var powerShellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
+
+func quotePowerShell(value string) string { return "'" + powerShellQuotes.Replace(value) + "'" }
 
 func isManagedClineHook(scriptPath string) bool {
 	data, err := os.ReadFile(scriptPath) //nolint:gosec // path built from caller-owned workspace dir

@@ -377,8 +377,9 @@ func (p *Plugin) importedRestoreCommand(ctx context.Context, cfg ports.RestoreCo
 	appendApprovalFlags(&cmd, cfg.Permissions)
 	appendModelFlag(&cmd, cfg.Config)
 	if cfg.SystemPrompt != "" {
-		cmd = append(cmd, "-s", cfg.SystemPrompt)
+		cmd = append(cmd, "-s", MarkSystemPrompt(cfg.SystemPrompt, cfg.Session.ID))
 	}
 	cmd = append(cmd, "--cwd", cfg.Session.WorkspacePath, "--id", id)
+	p.resumedIDs.Store(cfg.Session.ID, id)
 	return cmd, id, true, nil
 }

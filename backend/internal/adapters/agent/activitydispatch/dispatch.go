@@ -99,6 +99,13 @@ func AgentSessionID(agent string, payload []byte) (string, bool) {
 	return cline.SessionIDFromHook(payload)
 }
 
+// RoutesHooks reports whether RouteHook must decide the session for this call.
+func RoutesHooks(agent string) bool { return agent == "cline" && cline.HookFromManagedScript() }
+
+// RouteHook returns the environment that names the session a hook call belongs
+// to, and false when it belongs to none.
+func RouteHook(payload []byte) (map[string]string, bool) { return cline.HookRoute(payload) }
+
 // SignalCoverage describes how much of a harness lifecycle AO can observe.
 // Partial coverage can report useful transitions but cannot prove that silence
 // means a broken pipeline. Complete coverage is eligible for the no_signal
