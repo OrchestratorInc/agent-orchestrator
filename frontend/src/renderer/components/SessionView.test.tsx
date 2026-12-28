@@ -7737,7 +7737,7 @@ describe("SessionView", () => {
 		expect(inspectorOpen("sess-1")).toBe(false);
 	});
 
-	it("reports a Cloud orchestrator's chat read only once no startup screen covers it", async () => {
+	it("reports a Cloud orchestrator's chat read only while no startup or error screen covers it", async () => {
 		const session: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", kind: "orchestrator", mode: "chat", runtimeConnected: false,
 			cloud: { orgId: "cloud-org", sandboxProvider: "coder", desiredState: "running", observedState: "running" } };
 		workspaceQueryState.data = [...workspaces, { id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [session] }];
@@ -7750,6 +7750,12 @@ describe("SessionView", () => {
 		view.rerender(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
 		await waitFor(() => expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument());
 		expect(reports()).toBe("true");
+
+		session.runtimeConnected = false;
+		session.cloud = { ...session.cloud!, runtimeState: "terminated", observedState: "terminated" };
+		view.rerender(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		expect(screen.getByTestId("cloud-session-startup-error")).toBeInTheDocument();
+		expect(reports()).toBe("false");
 	});
 
 	it("does not carry a maximized Files view into the next session", () => {

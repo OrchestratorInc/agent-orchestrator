@@ -41,8 +41,8 @@ function useSendOnce() {
 		return (onReturn?: "onReturn") => {
 			if (sent.current !== key) return;
 			sent.current = null;
-			if (onReturn === "onReturn") return;
 			clearTimeout(timer.current);
+			if (onReturn === "onReturn") return;
 			timer.current = setTimeout(() => setRetry((count) => count + 1), RETRY_MS);
 		};
 	}, []);

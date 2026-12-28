@@ -199,6 +199,25 @@ describe("useReportCloudSessionRead", () => {
 		expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
 	});
 
+	it("drops the waiting retry when a return finds a Cloud without the route", async () => {
+		vi.useFakeTimers();
+		try {
+			cloud.client.markSessionRead
+				.mockRejectedValueOnce(new CloudCpError("busy", { status: 503 }))
+				.mockRejectedValueOnce(new CloudCpError("not found", { status: 404 }));
+			renderHook(() => useReportCloudSessionRead(session(), reply));
+			await settle();
+			act(() => bridge.set(false));
+			act(() => bridge.set(true));
+			await settle();
+			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
+			await act(() => vi.advanceTimersByTimeAsync(60_000));
+			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("tries a failed read again, but on a Cloud without the route only when the person comes back", async () => {
 		vi.useFakeTimers();
 		try {
