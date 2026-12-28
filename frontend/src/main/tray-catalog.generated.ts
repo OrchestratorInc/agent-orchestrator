@@ -14,6 +14,7 @@ export const TRAY_MESSAGE_KEYS = [
 	"settings.updates.appImage.direct",
 	"settings.updates.appImage.blocked",
 	"settings.updates.appImage.missing",
+	"settings.updates.appImage.cancelled",
 	"settings.updates.appImage.marker",
 	"settings.updates.appImage.reopen",
 	"shell.restarting"
@@ -35,6 +36,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.updates.appImage.direct": "Open the Orchestrator AppImage directly to update it.",
 		"settings.updates.appImage.blocked": "Orchestrator can't replace its AppImage. Check that the file exists and you can write to it and its folder, then reopen it and try again.",
 		"settings.updates.appImage.missing": "The downloaded AppImage is no longer available. Check for updates again.",
+		"settings.updates.appImage.cancelled": "The update was cancelled on that computer.",
 		"settings.updates.appImage.marker": "Orchestrator couldn't save the restart request. Check that you can write to the app data folder and try again.",
 		"settings.updates.appImage.reopen": "Orchestrator didn't reopen after updating. Open the updated AppImage to continue.",
 		"shell.restarting": "Restarting…"
@@ -52,6 +54,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.updates.appImage.direct": "请直接打开 Orchestrator 的 AppImage 进行更新。",
 		"settings.updates.appImage.blocked": "Orchestrator 无法替换其 AppImage。请确认文件存在，且你对文件及其所在文件夹有写入权限，然后重新打开文件并重试。",
 		"settings.updates.appImage.missing": "下载的 AppImage 已不可用。请重新检查更新。",
+		"settings.updates.appImage.cancelled": "那台电脑上的更新已取消。",
 		"settings.updates.appImage.marker": "Orchestrator 无法保存重启请求。请确认你对应用数据文件夹有写入权限，然后重试。",
 		"settings.updates.appImage.reopen": "Orchestrator 更新后未重新打开。请打开更新后的 AppImage 以继续。",
 		"shell.restarting": "正在重启…"
@@ -69,6 +72,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.updates.appImage.direct": "更新するには Orchestrator の AppImage を直接開いてください。",
 		"settings.updates.appImage.blocked": "Orchestrator の AppImage を置き換えられません。ファイルが存在し、ファイルとそのフォルダーに書き込めることを確認し、開き直してもう一度お試しください。",
 		"settings.updates.appImage.missing": "ダウンロードした AppImage が見つかりません。もう一度更新を確認してください。",
+		"settings.updates.appImage.cancelled": "そのコンピューターで更新がキャンセルされました。",
 		"settings.updates.appImage.marker": "Orchestrator の再起動リクエストを保存できませんでした。アプリのデータフォルダーに書き込めることを確認し、もう一度お試しください。",
 		"settings.updates.appImage.reopen": "更新後に Orchestrator が再起動しませんでした。続行するには更新済みの AppImage を開いてください。",
 		"shell.restarting": "再起動中…"
@@ -86,6 +90,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.updates.appImage.direct": "업데이트하려면 Orchestrator AppImage를 직접 여세요.",
 		"settings.updates.appImage.blocked": "Orchestrator에서 AppImage를 교체할 수 없습니다. 파일이 있고 파일과 해당 폴더에 쓰기 권한이 있는지 확인한 후 다시 열어 시도하세요.",
 		"settings.updates.appImage.missing": "다운로드한 AppImage를 더 이상 사용할 수 없습니다. 업데이트를 다시 확인하세요.",
+		"settings.updates.appImage.cancelled": "해당 컴퓨터에서 업데이트가 취소되었습니다.",
 		"settings.updates.appImage.marker": "Orchestrator에서 재시작 요청을 저장할 수 없습니다. 앱 데이터 폴더에 쓰기 권한이 있는지 확인하고 다시 시도하세요.",
 		"settings.updates.appImage.reopen": "업데이트 후 Orchestrator가 다시 열리지 않았습니다. 계속하려면 업데이트된 AppImage를 여세요.",
 		"shell.restarting": "다시 시작 중…"
@@ -103,6 +108,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.updates.appImage.direct": "Abre directamente la AppImage de Orchestrator para actualizarla.",
 		"settings.updates.appImage.blocked": "Orchestrator no puede reemplazar su AppImage. Comprueba que el archivo existe y que puedes escribir en él y en su carpeta. Vuelve a abrirlo e inténtalo de nuevo.",
 		"settings.updates.appImage.missing": "La AppImage descargada ya no está disponible. Vuelve a buscar actualizaciones.",
+		"settings.updates.appImage.cancelled": "La actualización se canceló en ese equipo.",
 		"settings.updates.appImage.marker": "Orchestrator no pudo guardar la solicitud de reinicio. Comprueba que puedes escribir en la carpeta de datos de la aplicación e inténtalo de nuevo.",
 		"settings.updates.appImage.reopen": "Orchestrator no se volvió a abrir tras la actualización. Abre la AppImage actualizada para continuar.",
 		"shell.restarting": "Reiniciando…",
@@ -121,6 +127,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.updates.appImage.direct": "Ouvrez directement l’AppImage d’Orchestrator pour la mettre à jour.",
 		"settings.updates.appImage.blocked": "Orchestrator ne peut pas remplacer son AppImage. Vérifiez que le fichier existe et que vous pouvez écrire dans le fichier et son dossier. Rouvrez-le et réessayez.",
 		"settings.updates.appImage.missing": "L’AppImage téléchargée n’est plus disponible. Recherchez à nouveau les mises à jour.",
+		"settings.updates.appImage.cancelled": "La mise à jour a été annulée sur cet ordinateur.",
 		"settings.updates.appImage.marker": "Orchestrator n’a pas pu enregistrer la demande de redémarrage. Vérifiez vos droits d’écriture dans le dossier des données de l’application et réessayez.",
 		"settings.updates.appImage.reopen": "Orchestrator ne s’est pas rouvert après la mise à jour. Ouvrez l’AppImage mise à jour pour continuer.",
 		"shell.restarting": "Redémarrage…",
@@ -139,6 +146,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.updates.appImage.direct": "Öffne das AppImage von Orchestrator direkt, um es zu aktualisieren.",
 		"settings.updates.appImage.blocked": "Orchestrator kann sein AppImage nicht ersetzen. Prüfe, ob die Datei existiert und du Schreibzugriff auf die Datei und ihren Ordner hast. Öffne sie dann erneut und versuche es noch einmal.",
 		"settings.updates.appImage.missing": "Das heruntergeladene AppImage ist nicht mehr verfügbar. Suche erneut nach Updates.",
+		"settings.updates.appImage.cancelled": "Das Update wurde auf diesem Computer abgebrochen.",
 		"settings.updates.appImage.marker": "Orchestrator konnte die Neustartanforderung nicht speichern. Prüfe den Schreibzugriff auf den App-Datenordner und versuche es erneut.",
 		"settings.updates.appImage.reopen": "Orchestrator wurde nach dem Update nicht wieder geöffnet. Öffne das aktualisierte AppImage, um fortzufahren.",
 		"shell.restarting": "Wird neu gestartet…"
@@ -156,6 +164,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.updates.appImage.direct": "Abra a AppImage do Orchestrator diretamente para atualizá-la.",
 		"settings.updates.appImage.blocked": "O Orchestrator não consegue substituir a AppImage. Verifique se o arquivo existe e se você pode gravar nele e na pasta que o contém. Abra o arquivo novamente e tente de novo.",
 		"settings.updates.appImage.missing": "A AppImage baixada não está mais disponível. Verifique se há atualizações novamente.",
+		"settings.updates.appImage.cancelled": "A atualização foi cancelada nesse computador.",
 		"settings.updates.appImage.marker": "O Orchestrator não conseguiu salvar a solicitação de reinicialização. Verifique se você pode gravar na pasta de dados do aplicativo e tente novamente.",
 		"settings.updates.appImage.reopen": "O Orchestrator não reabriu após a atualização. Abra a AppImage atualizada para continuar.",
 		"shell.restarting": "Reiniciando…",
@@ -174,6 +183,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.updates.appImage.direct": "Для обновления откройте AppImage Orchestrator напрямую.",
 		"settings.updates.appImage.blocked": "Orchestrator не может заменить свой AppImage. Убедитесь, что файл существует и у вас есть права на запись в файл и его папку. Откройте его снова и повторите попытку.",
 		"settings.updates.appImage.missing": "Загруженный AppImage больше недоступен. Проверьте наличие обновлений ещё раз.",
+		"settings.updates.appImage.cancelled": "Обновление на том компьютере отменено.",
 		"settings.updates.appImage.marker": "Orchestrator не удалось сохранить запрос на перезапуск. Проверьте права на запись в папку данных приложения и повторите попытку.",
 		"settings.updates.appImage.reopen": "Orchestrator не запустился после обновления. Откройте обновлённый AppImage, чтобы продолжить.",
 		"shell.restarting": "Перезапуск…",
@@ -193,6 +203,7 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"settings.updates.appImage.direct": "Güncellemek için Orchestrator AppImage dosyasını doğrudan açın.",
 		"settings.updates.appImage.blocked": "Orchestrator, AppImage dosyasını değiştiremiyor. Dosyanın var olduğunu ve hem dosyaya hem de klasörüne yazabildiğinizi kontrol edin. Dosyayı yeniden açıp tekrar deneyin.",
 		"settings.updates.appImage.missing": "İndirilen AppImage artık mevcut değil. Güncellemeleri tekrar kontrol edin.",
+		"settings.updates.appImage.cancelled": "Güncelleme o bilgisayarda iptal edildi.",
 		"settings.updates.appImage.marker": "Orchestrator yeniden başlatma isteğini kaydedemedi. Uygulama veri klasörüne yazabildiğinizi kontrol edip tekrar deneyin.",
 		"settings.updates.appImage.reopen": "Orchestrator güncellemeden sonra yeniden açılmadı. Devam etmek için güncellenen AppImage dosyasını açın.",
 		"shell.restarting": "Yeniden başlatılıyor…"
