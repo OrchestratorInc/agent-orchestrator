@@ -550,6 +550,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 			return RestoreResult{}, false, err
 		}
 		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false)
+		m.pointRetriedForkLinks(ctx, rec)
 		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
@@ -589,6 +590,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if err != nil {
 			return fail(err)
 		}
+		m.pointRetriedForkLinks(ctx, rec)
 		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
 			return fail(err)
 		}
