@@ -87,6 +87,43 @@ func TestAOActionJoinsATurnOnce(t *testing.T) {
 	}
 }
 
+// The turn can be on a branch made by editing a message from before the action.
+func TestAOActionMovesToItsTurnsBranch(t *testing.T) {
+	ctx := context.Background()
+	s, session, conversation := seededChatConversation(t)
+	seedBranchTurns(t, s, session, conversation)
+	activity := domain.ConversationActivity{
+		ID: "act-pr", Kind: domain.ActivityKindAOAction, Status: domain.ActivityStatusCompleted,
+		Summary: "Claimed a pull request", Detail: []byte(`{"action":"pull_request.claimed"}`), ProviderItemID: "ao-action:pull_request.claimed:7",
+	}
+	if err := s.UpsertActivity(ctx, conversation.ID, "", activity, testNow); err != nil {
+		t.Fatalf("upsert outside a turn: %v", err)
+	}
+	child := domain.ConversationBranch{
+		ID: "branch-edit", ConversationID: conversation.ID, SessionID: session.ID,
+		ProviderConversationID: "thread-edit", ParentBranchID: conversation.ActiveBranchID,
+		ForkAfterTurnID: "turn-1", ReplacedTurnID: "turn-2", ForkAfterSequence: 2,
+	}
+	if err := s.CreateConversationBranch(ctx, child, testNow); err != nil {
+		t.Fatalf("CreateConversationBranch: %v", err)
+	}
+	activateTestBranch(t, s, session, conversation, child.ID, child.ProviderConversationID, "generation-edit")
+	appendBranchPrompt(t, s, session, conversation, "generation-edit", "edited", "open a PR")
+	if err := s.BindTurnToProvider(ctx, "turn-edited", "provider-turn-edited", testNow); err != nil {
+		t.Fatalf("BindTurnToProvider: %v", err)
+	}
+	if err := s.UpsertActivity(ctx, conversation.ID, "provider-turn-edited", activity, testNow); err != nil {
+		t.Fatalf("upsert in the edited turn: %v", err)
+	}
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		t.Fatalf("load snapshot: %v", err)
+	}
+	if len(snapshot.Activities) != 1 || snapshot.Activities[0].TurnID != "turn-edited" {
+		t.Fatalf("activities = %+v, want the action in the edited turn", snapshot.Activities)
+	}
+}
+
 func TestRollbackKeepsAnAOActionsKey(t *testing.T) {
 	ctx := context.Background()
 	s, session, conversation := seededChatConversation(t)
