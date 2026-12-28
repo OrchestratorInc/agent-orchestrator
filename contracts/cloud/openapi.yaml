@@ -4211,9 +4211,12 @@ paths:
           in: query
           required: false
           description: >-
-            Deletes the session only as the copy a move to an AO daemon left:
-            the move/export with this moveId. Refused (409 MOVE_COPY_IN_USE)
-            when the session was restarted or has activity after that export.
+            Deletes the session only while nobody used it since a move: the
+            copy a move to an AO daemon left, named by its move/export's
+            moveId, or the session a cancelled move to AO Cloud created, named
+            by the createSession Idempotency-Key. Refused (409
+            MOVE_COPY_IN_USE) when that copy was restarted, or when either has
+            activity since, and for any other session.
           schema: { type: string, format: uuid }
       responses:
         "202":
@@ -4224,8 +4227,8 @@ paths:
                 $ref: "#/components/schemas/DeleteSessionResponse"
         "409":
           description: >-
-            MOVE_COPY_IN_USE: the session was used again after the move's
-            export (moveId), so it is kept. Retrying will not delete it.
+            MOVE_COPY_IN_USE: the session was used after the move (moveId), so
+            it is kept. Retrying will not delete it.
           content:
             application/json:
               schema:
@@ -5060,6 +5063,18 @@ paths:
             An export already started (from a 202): wait on it and answer with
             its result instead of starting another.
           schema: { type: string, format: uuid }
+        - name: newMoveId
+          in: query
+          required: false
+          description: >-
+            The id for the export this call starts, chosen by the caller, so that
+            it can cancel the move (move/cancel) before this answers. Repeated
+            while that export holds the session, the call answers with it; once
+            cancelled under this id, with 409 MOVE_CANCELLED. While another move
+            holds the session, or when this id's export ended, the answer has
+            another moveId. Ignored with a moveId, and by a control plane from
+            before session.moveCancel.
+          schema: { type: string, format: uuid }
         - name: copyArtifacts
           in: query
           required: false
@@ -5145,10 +5160,13 @@ paths:
             asked, so nothing stopped, committed or pushed.
             MOVE_MULTI_REPOSITORY: the session has several repositories and
             the request did not say it carries them.
-            MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has
-            work that cannot be pushed to its origin; the message names it.
-            Every repository is checked before any is committed or pushed.
-            Other refusals of the move
+            MOVE_REPOSITORY_NOT_PUSHABLE: a repository has work that cannot be
+            pushed to its origin, such as a branch with commits on GitHub that
+            the session does not have; the message says which and why. Of
+            several, every one is checked before any is committed or pushed.
+            MOVE_CANCELLED: the move was cancelled (move/cancel).
+            details.branchMayBePushed says whether its branch may already be
+            pushed. Other refusals of the move
             (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too,
             with their code.
           content:
@@ -5246,7 +5264,9 @@ paths:
             asked, so nothing stopped, committed or pushed.
             MOVE_AGENT_STILL_RUNNING: some of the agent's processes could not
             be confirmed stopped, so nothing was committed or pushed; trying
-            again is safe (it ends them first). Other refusals of the move
+            again is safe (it ends them first). MOVE_CANCELLED: the move was
+            cancelled (move/cancel). details.branchMayBePushed says whether its
+            branch may already be pushed. Other refusals of the move
             (such as MOVE_WRONG_BRANCH or MOVE_DEFAULT_BRANCH) answer 409 too,
             with their code.
           content:
@@ -5260,6 +5280,46 @@ paths:
             move stopped; ask again. details.branch names the branch and
             details.pushedTip the commit origin now has. Another refusal of the
             worker's answers here too, with its code.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/move/cancel:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: cancelSessionMove
+      tags: [Sessions]
+      description: >-
+        Cancels a move off AO Cloud: an export still running is stopped, the
+        session takes messages again, and the terminal agent the move stopped
+        starts again. The session's checkout stays as it was before the move; a
+        branch already pushed stays pushed. Safe to repeat, and to call when
+        the move already failed. Only the session's creator may cancel. Offered
+        when /me offering.features lists session.moveCancel.
+      parameters:
+        - name: moveId
+          in: query
+          required: true
+          description: >-
+            The move to cancel: its export's moveId, or the newMoveId the export
+            was asked for with. One that has not started yet never starts.
+            Another move that holds the session is left alone.
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The move is cancelled, and the session stays in AO Cloud.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionMoveCancelled"
+        "409":
+          description: >-
+            MOVE_TOO_LATE: the move finished, and the session's copy in AO
+            Cloud was deleted.
           content:
             application/json:
               schema:
@@ -6557,16 +6617,6 @@ paths:
         (SessionLiveState.collaboration) someone it was shared with may have 5
         waiting; another answers 409 `WAITING_MESSAGE_LIMIT`.
       parameters:
-        - name: quotesOthers
-          in: query
-          required: false
-          schema:
-            type: boolean
-          description: >-
-            The message forwards text its sender did not write, such as a pull
-            request's comment. The control plane does not take it as only the
-            sender's own words. Not for a continuation (422). A control plane
-            that does not know it ignores it.
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/UserTimezone"
       requestBody:
@@ -8091,8 +8141,7 @@ paths:
         (403 NOT_MESSAGE_AUTHOR otherwise). The message keeps its model and
         settings and, like every queued message, runs within the access its
         author holds when the agent starts on it; a display it recorded
-        (displayText, content) is dropped. A message sent with quotesOthers or
-        quotedCommandRunId still counts as one. 409 TURN_NOT_QUEUED once the agent
+        (displayText, content) is dropped. 409 TURN_NOT_QUEUED once the agent
         took the turn or it was stopped, and 409 SESSION_TERMINATED once the
         session ended. Offered when offering.features lists queued-edit.
       requestBody:
@@ -8326,8 +8375,7 @@ paths:
         every turn after it stay on their branch, which getChatBranches still
         lists; the new branch is shown (chat.branch_activated, then the
         edited message as chat.user_message with payload.editOfTurnId). The
-        edited message keeps the original's files and settings, and still
-        counts as one sent with quotesOthers or quotedCommandRunId. The agent
+        edited message keeps the original's files and settings. The agent
         starts a new conversation for it, given the turns before the edited
         message as a record, so it remembers what the branch shows and
         nothing after it. Only the message's author may edit it (403
@@ -8653,92 +8701,6 @@ paths:
             text/event-stream:
               schema:
                 type: string
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/command-runs:
-    parameters:
-      - $ref: "#/components/parameters/OrgId"
-      - $ref: "#/components/parameters/SessionId"
-    get:
-      operationId: listSessionCommandRuns
-      tags: [Sessions]
-      description: >-
-        The commands people ran from the session's chat, newest first (at most
-        50). Everyone who can open the session sees them. Answers 404
-        not_found unless offering.features lists session.commandRuns.
-      responses:
-        "200":
-          description: The session's command runs.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SessionCommandRunList"
-        default:
-          $ref: "#/components/responses/Error"
-    post:
-      operationId: runSessionCommand
-      tags: [Sessions]
-      description: >-
-        Run one command on the session's computer, as the user the coding
-        agent runs as, recorded as the caller's. It is allowed where the
-        caller may type in the session's workspace terminal: not for a viewer,
-        in a read-only session, or where commands are denied. A command that
-        holds a hidden, direction-changing or control character is refused
-        with 422 COMMAND_NOT_READABLE. One that deletes, force-pushes,
-        deploys, publishes, uses sudo, or downloads and runs code needs
-        confirmDangerous, or the answer is 422 COMMAND_NEEDS_CONFIRMATION with
-        details.reasons. A paused computer wakes only with wake: true,
-        otherwise the answer is 409 SESSION_PAUSED. At most 4 commands run in
-        a session at once. A repeat with the same Idempotency-Key answers the
-        run it started and starts no second one. A refused request starts
-        nothing, so its key may be sent again with confirmDangerous or wake.
-      parameters:
-        - $ref: "#/components/parameters/IdempotencyKey"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RunSessionCommandInput"
-      responses:
-        "201":
-          description: The run, started.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SessionCommandRun"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/command-runs/{runId}:
-    parameters:
-      - $ref: "#/components/parameters/OrgId"
-      - $ref: "#/components/parameters/SessionId"
-      - $ref: "#/components/parameters/CommandRunId"
-    get:
-      operationId: getSessionCommandRun
-      tags: [Sessions]
-      responses:
-        "200":
-          description: The run and the end of its output so far.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SessionCommandRun"
-        default:
-          $ref: "#/components/responses/Error"
-    delete:
-      operationId: stopSessionCommandRun
-      tags: [Sessions]
-      description: >-
-        Stop a running command. Whoever may run commands in the session may
-        stop one. Stopping a command that already ended changes nothing.
-      responses:
-        "200":
-          description: The run; its state becomes stopped once the command has ended.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SessionCommandRun"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/terminal-ticket:
@@ -10739,6 +10701,30 @@ paths:
         "415":
           description: The body's Content-Encoding is not gzip or identity (code UNSUPPORTED_CONTENT_ENCODING).
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/transport/{requestId}/cancellation:
+    parameters:
+      - $ref: "#/components/parameters/WorkerRequestId"
+    get:
+      operationId: getWorkerTransportCancellation
+      tags: [Worker Transport]
+      security:
+        - workerAuth: []
+      description: |
+        Whether a claimed command was called off, so the worker can stop it
+        early. A worker asks while a move/export runs.
+      responses:
+        "200":
+          description: Current cancellation state of the command.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerCancellationResponse"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        "404":
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/transport/{requestId}/fail:
     parameters:
       - $ref: "#/components/parameters/WorkerRequestId"
@@ -12094,13 +12080,6 @@ components:
       schema:
         type: string
         format: uuid
-    CommandRunId:
-      name: runId
-      in: path
-      required: true
-      schema:
-        type: string
-        format: uuid
     RenderId:
       name: renderId
       in: path
@@ -12491,6 +12470,19 @@ components:
         wip:
           type: boolean
           description: The tip is the commit of its uncommitted work.
+    SessionMoveCancelled:
+      type: object
+      additionalProperties: false
+      required: [branchMayBePushed, agentStopped]
+      properties:
+        branchMayBePushed:
+          type: boolean
+          description: The export may have pushed the session's branch before it stopped.
+        agentStopped:
+          type: boolean
+          description: >-
+            The terminal agent the move stopped could not be started again;
+            agent/restart starts it.
     SessionMoveExportRunning:
       type: object
       description: >-
@@ -14205,9 +14197,7 @@ components:
             be scheduled (createAutomation), automations.call when they can
             also run when called (trigger call, callAutomation), service-keys when members make
             API keys (createServiceKey), secrets when projects and people keep write-only
-            secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns
-            when a person can run a command the agent wrote on a session's
-            computer (runSessionCommand), orchestrator-on-coder when a project
+            secrets for Cloud sessions (listProjectSecrets, listMySecrets), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
@@ -14220,6 +14210,8 @@ components:
             repositories can move both ways
             (CreateSessionInput.repositories, getSessionStart, and
             repositories=true on move/preview and move/export),
+            session.moveCancel when a move to or off AO Cloud can be cancelled
+            (deleteSession with moveId, and cancelSessionMove),
             session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
             from its prompt, turn-continue when a message can continue the
@@ -18773,14 +18765,6 @@ components:
             message with mentions starts an aside (asideId on its event).
           items:
             $ref: "#/components/schemas/MentionToken"
-        quotedCommandRunId:
-          type: string
-          format: uuid
-          description: >-
-            The command run of this session (listSessionCommandRuns) whose
-            output `text` quotes. A program wrote that output, so the control
-            plane does not take the message as only the sender's own words.
-            Send it only when offering.features lists session.commandRuns.
         continuation:
           type: boolean
           description: >-
@@ -18851,8 +18835,8 @@ components:
         requestId, turnId, mode (form or url), message, and for a form the
         requested JSON schema (schema), for a url the url to open. Only accept
         carries content (a form's answers; URL consent sends none). Its
-        chat.input_resolved event carries requestId, turnId, action, the
-        accepted content and who answered.
+        chat.input_resolved event carries requestId, turnId, action and the
+        accepted content.
       oneOf:
         - type: object
           additionalProperties: false
@@ -23703,96 +23687,6 @@ components:
           type: string
           enum: [member, editor, viewer]
           description: member is an organization member; editor and viewer are share-grant roles.
-    SessionCommandRunState:
-      type: string
-      enum: [running, stopping, exited, stopped, failed]
-      description: >-
-        exited: the command ended by itself, with exitCode. stopped: someone
-        stopped it, or it ran past its time limit. failed: it could not be
-        started, or its computer went away while it ran.
-    SessionCommandRun:
-      type: object
-      additionalProperties: false
-      required: [id, sessionId, command, directory, state, output, outputTruncated, startedBy, createdAt]
-      properties:
-        id:
-          type: string
-          format: uuid
-        sessionId:
-          type: string
-          format: uuid
-        sourceId:
-          type: string
-          description: What the client said the command came from (RunSessionCommandInput.sourceId).
-        command:
-          type: string
-        directory:
-          type: string
-          description: The folder it runs in.
-        state:
-          $ref: "#/components/schemas/SessionCommandRunState"
-        exitCode:
-          type: integer
-        output:
-          type: string
-          description: >-
-            The last of what it printed (at most 64 KiB), standard output and
-            errors together, without terminal control codes and with the
-            values of secrets AO gave the session hidden.
-        outputTruncated:
-          type: boolean
-          description: Whether it printed more than output holds.
-        message:
-          type: string
-          description: Why it failed or was stopped, when AO knows.
-        startedBy:
-          type: object
-          additionalProperties: false
-          required: [name]
-          properties:
-            userId:
-              type: string
-              format: uuid
-            name:
-              type: string
-        createdAt:
-          type: string
-          format: date-time
-        finishedAt:
-          type: string
-          format: date-time
-    SessionCommandRunList:
-      type: object
-      additionalProperties: false
-      required: [runs, canRun]
-      properties:
-        runs:
-          type: array
-          items:
-            $ref: "#/components/schemas/SessionCommandRun"
-        canRun:
-          type: boolean
-          description: Whether the caller may run and stop commands in this session.
-    RunSessionCommandInput:
-      type: object
-      additionalProperties: false
-      required: [command]
-      properties:
-        command:
-          type: string
-          minLength: 1
-          maxLength: 8192
-          description: Shell text, exactly as the person saw and confirmed it.
-        sourceId:
-          type: string
-          maxLength: 200
-          description: The client's own name for the code block it came from, so it can show the run there again.
-        confirmDangerous:
-          type: boolean
-          description: The person confirmed the reasons of COMMAND_NEEDS_CONFIRMATION.
-        wake:
-          type: boolean
-          description: Wake the session's computer when it is paused.
     SessionLiveState:
       type: object
       additionalProperties: false
@@ -25694,12 +25588,6 @@ components:
               type: object
               description: With accept on a form, the answers given.
               additionalProperties: true
-            authorUserId:
-              type: string
-              format: uuid
-              description: >-
-                The person who answered. Absent when no person did, and on
-                answers given before this was recorded.
         createdAt:
           type: string
           format: date-time
