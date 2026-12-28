@@ -13,8 +13,9 @@ export type DeviceTestRequest = {
   dataCapture: string;
   deviceId?: string;
   durationSeconds?: number;
-  status: "pending" | "approved" | "denied" | "revoked" | "expired" | "completed";
+  status: "pending" | "approved" | "running" | "denied" | "revoked" | "expired" | "completed";
   expiresAt: string;
+  result?: { passed: boolean; summary: string; logs?: string };
   createdAt: string;
   updatedAt: string;
 };

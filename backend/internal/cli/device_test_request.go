@@ -27,6 +27,12 @@ type deviceTestRequestDTO struct {
 	UpdatedAt   time.Time       `json:"updatedAt"`
 }
 
+type deviceTestResultDTO struct {
+	Passed  bool   `json:"passed"`
+	Summary string `json:"summary"`
+	Logs    string `json:"logs,omitempty"`
+}
+
 func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "test-request",
@@ -104,11 +110,15 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No device test requests.")
 				return err
 			}
-			for _, r := range resp.Requests {
+			for i, r := range resp.Requests {
 				if err := writeDeviceTestRequest(cmd.OutOrStdout(), r); err != nil {
 					return err
 				}
-				fmt.Fprintln(cmd.OutOrStdout())
+				if i < len(resp.Requests)-1 {
+					if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
+						return err
+					}
+				}
 			}
 			return nil
 		},
@@ -139,11 +149,12 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 
 	cmd.AddCommand(&cobra.Command{
 		Use:   "dispatch [request-id]",
-		Short: "Dispatch an approved request to the linked host for execution",
-		Long: "Sends the approved test request to the linked host's daemon for\n" +
-			"constrained execution. The host runs the test with the pinned build\n" +
-			"and returns host-authenticated results. The requesting session cannot\n" +
-			"self-certify success.",
+		Short: "Start an approved request on the linked host",
+		Long: "Sends a bounded START to the linked host's daemon. The host acks\n" +
+			"immediately and runs the test in the background. Use 'poll' to\n" +
+			"collect host-authenticated results when the test completes.\n" +
+			"Idempotent: calling dispatch on an already-running request returns\n" +
+			"the current state without starting the test twice.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sessionID, err := deviceSessionID()
@@ -151,6 +162,34 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 				return err
 			}
 			path := "sessions/" + url.PathEscape(sessionID) + "/device-test-requests/" + url.PathEscape(args[0]) + "/dispatch"
+			var resp struct {
+				Request deviceTestRequestDTO `json:"request"`
+			}
+			if err := ctx.postJSON(cmd.Context(), path, nil, &resp); err != nil {
+				return err
+			}
+			if *jsonOutput {
+				return writeJSON(cmd.OutOrStdout(), resp)
+			}
+			return writeDeviceTestRequest(cmd.OutOrStdout(), resp.Request)
+		},
+	})
+
+	cmd.AddCommand(&cobra.Command{
+		Use:   "poll [request-id]",
+		Short: "Poll the host for results of a running test",
+		Long: "Asks the host daemon whether a running test has completed. When the\n" +
+			"host returns results, they are stored and the request moves to\n" +
+			"completed. If still running, returns the current running state.\n" +
+			"Use after 'dispatch' to collect results for tests that run longer\n" +
+			"than the relay timeout.",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sessionID, err := deviceSessionID()
+			if err != nil {
+				return err
+			}
+			path := "sessions/" + url.PathEscape(sessionID) + "/device-test-requests/" + url.PathEscape(args[0]) + "/poll"
 			var resp struct {
 				Request deviceTestRequestDTO `json:"request"`
 			}
@@ -191,19 +230,46 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 }
 
 func writeDeviceTestRequest(w io.Writer, r deviceTestRequestDTO) error {
-	_, err := fmt.Fprintf(w, "Request %s  [%s]\n  host: %s  platform: %s\n  test: %s\n",
-		r.ID, r.Status, r.HostID, r.Platform, r.TestPlan)
-	if err != nil {
+	if _, err := fmt.Fprintf(w, "Request %s  [%s]\n  host: %s  platform: %s\n  test: %s\n",
+		r.ID, r.Status, r.HostID, r.Platform, r.TestPlan); err != nil {
 		return err
 	}
 	if r.BuildRef != "" {
-		fmt.Fprintf(w, "  build: %s\n", r.BuildRef)
+		if _, err := fmt.Fprintf(w, "  build: %s\n", r.BuildRef); err != nil {
+			return err
+		}
+	}
+	if r.DataCapture != "" {
+		if _, err := fmt.Fprintf(w, "  captures: %s\n", r.DataCapture); err != nil {
+			return err
+		}
 	}
 	if r.DeviceID != "" {
-		fmt.Fprintf(w, "  device: %s  duration: %ds\n", r.DeviceID, r.Duration)
+		if _, err := fmt.Fprintf(w, "  device: %s  duration: %ds\n", r.DeviceID, r.Duration); err != nil {
+			return err
+		}
 	}
 	if !r.ExpiresAt.IsZero() {
-		fmt.Fprintf(w, "  expires: %s\n", r.ExpiresAt.Format(time.RFC3339))
+		if _, err := fmt.Fprintf(w, "  expires: %s\n", r.ExpiresAt.Format(time.RFC3339)); err != nil {
+			return err
+		}
+	}
+	if len(r.Result) > 0 && string(r.Result) != "null" {
+		var result deviceTestResultDTO
+		if err := json.Unmarshal(r.Result, &result); err == nil {
+			verdict := "FAIL"
+			if result.Passed {
+				verdict = "PASS"
+			}
+			if _, err := fmt.Fprintf(w, "  result: %s — %s\n", verdict, result.Summary); err != nil {
+				return err
+			}
+			if result.Logs != "" {
+				if _, err := fmt.Fprintf(w, "  logs:\n    %s\n", result.Logs); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	return nil
 }

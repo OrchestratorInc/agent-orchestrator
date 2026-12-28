@@ -1,6 +1,6 @@
 import { Stack, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Platform, StyleSheet, TextInput, View } from "react-native";
 import { getDeviceStatus, type DeviceSummary } from "../../../../lib/api";
 import { decideDeviceTestRequest, listHostDeviceTestRequests, type DeviceTestRequest } from "../../../../lib/deviceTestRequests";
 import { haptics } from "../../../../lib/haptics";
@@ -31,9 +31,15 @@ export default function DeviceTestRequestsScreen() {
 	const [acting, setActing] = useState<string | null>(null);
 	const [selectedDevice, setSelectedDevice] = useState<string>("");
 	const [selectedDuration, setSelectedDuration] = useState<string>("300");
+	const [manualDeviceId, setManualDeviceId] = useState("");
+	const deviceSetRef = useRef(false);
 
 	const refresh = useCallback(async () => {
-		if (!hostId) return;
+		if (!hostId) {
+			setLoading(false);
+			setRequests([]);
+			return;
+		}
 		setLoading(true);
 		try {
 			const items = await listHostDeviceTestRequests(hostId);
@@ -45,16 +51,18 @@ export default function DeviceTestRequestsScreen() {
 		if (cfg) {
 			try {
 				const status = await getDeviceStatus(cfg);
-				setDevices(status.devices ?? []);
-				if (status.devices?.length && !selectedDevice) {
-					setSelectedDevice(status.devices[0].id);
+				const deviceList = status.devices ?? [];
+				setDevices(deviceList);
+				if (deviceList.length && !deviceSetRef.current) {
+					setSelectedDevice(deviceList[0].id);
+					deviceSetRef.current = true;
 				}
 			} catch {
 				// Host unreachable; owner types the device ID.
 			}
 		}
 		setLoading(false);
-	}, [hostId, configForHost, selectedDevice]);
+	}, [hostId, configForHost]);
 
 	useEffect(() => { void refresh(); }, [refresh]);
 
@@ -72,7 +80,10 @@ export default function DeviceTestRequestsScreen() {
 		setActing(req.id);
 		haptics.select();
 		try {
-			await decideDeviceTestRequest(hostId, req.id, action, options);
+			const result = await decideDeviceTestRequest(hostId, req.id, action, options);
+			if (!result && action !== "deny") {
+				Alert.alert("Error", `Could not ${action} the request. It may have changed state.`);
+			}
 			await refresh();
 		} catch {
 			Alert.alert("Error", `Could not ${action} the request.`);
@@ -82,24 +93,28 @@ export default function DeviceTestRequestsScreen() {
 	}
 
 	function handleApprove(req: DeviceTestRequest) {
-		const deviceId = selectedDevice;
+		const deviceId = selectedDevice || manualDeviceId.trim();
 		const duration = Number(selectedDuration);
 		if (!deviceId) {
-			Alert.prompt(
-				"Approve device test",
-				`Allow ${req.platform} test on this host?\n\nTest: ${req.testPlan}\n\nEnter device ID:`,
-				[
-					{ text: "Cancel", style: "cancel" },
-					{
-						text: "Approve",
-						onPress: async (typed) => {
-							if (!typed?.trim()) return;
-							await doAction(req, "approve", { deviceId: typed.trim(), durationSeconds: duration });
+			if (Platform.OS === "ios") {
+				Alert.prompt(
+					"Approve device test",
+					`Enter device ID for ${req.platform} test:`,
+					[
+						{ text: "Cancel", style: "cancel" },
+						{
+							text: "Approve",
+							onPress: async (typed) => {
+								if (!typed?.trim()) return;
+								await doAction(req, "approve", { deviceId: typed.trim(), durationSeconds: duration });
+							},
 						},
-					},
-				],
-				"plain-text",
-			);
+					],
+					"plain-text",
+				);
+			} else {
+				Alert.alert("Device ID required", "Enter a device ID in the text field above, then approve.");
+			}
 			return;
 		}
 		void doAction(req, "approve", { deviceId, durationSeconds: duration });
@@ -111,11 +126,15 @@ export default function DeviceTestRequestsScreen() {
 			{loading ? (
 				<View style={styles.center}><Spinner /></View>
 			) : !requests?.length ? (
-				<EmptyState title="No pending requests" message="Device test requests from Cloud sessions will appear here." />
+				<EmptyState
+					title="No pending requests"
+					message="Device test requests from Cloud sessions will appear here."
+					action={<SettingsButtonRow icon="refresh" label="Refresh" onPress={() => void refresh()} />}
+				/>
 			) : (
 				<SettingsForm>
-					{deviceOptions.length > 0 && (
-						<SettingsSection title="Device &amp; Duration">
+					<SettingsSection title="Device &amp; Duration">
+						{deviceOptions.length > 0 ? (
 							<SettingsPickerRow
 								icon="device"
 								label="Device"
@@ -123,20 +142,33 @@ export default function DeviceTestRequestsScreen() {
 								selectedValue={selectedDevice}
 								onValueChange={setSelectedDevice}
 							/>
-							<SettingsPickerRow
-								icon="waiting"
-								label="Duration"
-								options={DURATION_OPTIONS as unknown as { label: string; value: string }[]}
-								selectedValue={selectedDuration}
-								onValueChange={setSelectedDuration}
-							/>
-						</SettingsSection>
-					)}
+						) : (
+							<View style={styles.inputRow}>
+								<TextInput
+									style={[styles.input, { color: t.textPrimary, borderColor: t.borderDefault }]}
+									placeholder="Device ID (e.g. emulator-5554)"
+									placeholderTextColor={t.textSecondary}
+									value={manualDeviceId}
+									onChangeText={setManualDeviceId}
+									autoCapitalize="none"
+									autoCorrect={false}
+								/>
+							</View>
+						)}
+						<SettingsPickerRow
+							icon="waiting"
+							label="Duration"
+							options={DURATION_OPTIONS as unknown as { label: string; value: string }[]}
+							selectedValue={selectedDuration}
+							onValueChange={setSelectedDuration}
+						/>
+					</SettingsSection>
+					<SettingsButtonRow icon="refresh" label="Refresh" onPress={() => void refresh()} />
 					{requests.map((req) => (
 						<SettingsSection key={req.id} title={`${req.platform.toUpperCase()} \u2014 ${req.status}`}>
 							<SettingsValueRow icon="experimental" label="Test plan" value={req.testPlan} wraps />
 							{req.buildRef ? <SettingsValueRow icon="github" label="Build" value={req.buildRef} /> : null}
-							{req.dataCapture ? <SettingsValueRow icon="fileSize" label="Captures" value={req.dataCapture} /> : null}
+							{req.dataCapture ? <SettingsValueRow icon="fileSize" label="Captures" value={req.dataCapture} wraps /> : null}
 							<SettingsValueRow icon="organization" label="Session" value={req.sessionId.slice(0, 8)} />
 							{req.expiresAt ? <SettingsValueRow icon="waiting" label="Expires" value={new Date(req.expiresAt).toLocaleTimeString()} /> : null}
 							{req.status === "pending" && (
@@ -156,7 +188,7 @@ export default function DeviceTestRequestsScreen() {
 									/>
 								</>
 							)}
-							{req.status === "approved" && (
+							{(req.status === "approved" || req.status === "running") && (
 								<>
 									<SettingsValueRow icon="device" label="Device" value={req.deviceId ?? "\u2014"} />
 									<SettingsButtonRow
@@ -179,4 +211,6 @@ export default function DeviceTestRequestsScreen() {
 const styles = StyleSheet.create({
 	container: { flex: 1 },
 	center: { flex: 1, justifyContent: "center", alignItems: "center" },
+	inputRow: { paddingHorizontal: 16, paddingVertical: 8 },
+	input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
 });
