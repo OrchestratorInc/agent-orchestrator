@@ -1,27 +1,42 @@
 package agyacp
 
 import (
+	"path"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // readOnlyReviewCommandPrefix matches single, unchained read-only git/gh
 // inspection commands a headless PR reviewer runs to inspect the diff and PR
-// metadata. Commands with shell chaining, redirection, subshells, or diff
+// metadata. Commands with shell chaining, redirection, expansions, or diff
 // output flags (--output/-o) are rejected by reviewerReadOnlyCommandAllowed.
 var readOnlyReviewCommandPrefix = regexp.MustCompile(
 	`^(?:gh\s+pr\s+(?:view|diff|checks)|git\s+(?:status|diff|log|show|rev-parse|merge-base))(?:\s|$)`,
 )
 
 var shellMetaPattern = regexp.MustCompile(`[;&|` + "`" + `<>\r\n]|\$\(`)
-var diffOutputFlagPattern = regexp.MustCompile(`(?:^|\s)(?:--output(?:=|\s|$)|-o(?:\s|$))`)
+var diffOutputFlagPattern = regexp.MustCompile(`^(?:--output(?:=|$)|-o)`)
+
+// shellQuoteStripper covers shells that quote differently from the POSIX parser.
+var shellQuoteStripper = strings.NewReplacer(`'`, "", `"`, "", `\`, "", "^", "", "‘", "", "’", "", "“", "", "”", "")
+
+var safeWorkerSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$`)
+
+const (
+	// posixReviewBody has no backslash before a quote, which fish would escape.
+	posixReviewBody = `printf '%s' '(?:[^']*[^'\\])?(?:'\\''(?:[^']*[^'\\])?)*'`
+	// windowsReviewBodyChar matches the characters the Agy prompt leaves unescaped.
+	windowsReviewBodyChar = "[^'$`|;&<>()%^!\r\n]"
+)
 
 // agyReadOnlySession runs a review-owned Antigravity Chat in default mode so
 // every gated tool call reaches AO, and AO answers every request without
@@ -67,11 +82,30 @@ func reviewerToolAllowed(call acpsdk.ToolCallUpdate, workerSessionID string) boo
 		if cmd == "" {
 			return false
 		}
-		return claudecode.ReviewerSubmitCommandAllowed(cmd, workerSessionID) ||
+		return reviewerSubmitAllowed(cmd, workerSessionID, runtime.GOOS) ||
 			reviewerReadOnlyCommandAllowed(cmd)
 	default:
 		return false
 	}
+}
+
+// reviewerSubmitAllowed admits only the worker-pinned ao commands the Agy
+// prompt gives. Direct gh api posts would skip ao's run, PR, and commit checks.
+func reviewerSubmitAllowed(command, workerSessionID, goos string) bool {
+	if !safeWorkerSessionID.MatchString(workerSessionID) {
+		return false
+	}
+	postBody, submitBody, submitArgs := posixReviewBody, posixReviewBody, ports.ReviewRunArgsPattern
+	if goos == "windows" {
+		postBody = `(?:printf '%s' )?'` + windowsReviewBodyChar + `+'`
+		submitBody = `(?:printf '%s' )?'"` + windowsReviewBodyChar + `*"'`
+		submitArgs = strings.Replace(submitArgs, "--body -", "--body-json -", 1)
+	}
+	worker := regexp.QuoteMeta(workerSessionID)
+	return regexp.MustCompile(`^(?:` +
+		postBody + ` \| ao review post-github --session ` + worker + `|` +
+		submitBody + ` \| ao review submit --session ` + worker + ` ` + submitArgs +
+		`)$`).MatchString(command)
 }
 
 func extractExecuteCommand(raw any) string {
@@ -83,18 +117,85 @@ func extractExecuteCommand(raw any) string {
 	// adapters use command or cmd.
 	for _, key := range []string{"CommandLine", "command", "cmd"} {
 		if v, ok := input[key].(string); ok && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(commanddetail.UnwrapShell(strings.TrimSpace(v)))
+			return unwrapReviewerShell(strings.TrimSpace(v))
 		}
 	}
 	return ""
 }
 
+// unwrapReviewerShell strips a wrapper only when it is the whole command, so
+// nothing around the inner script goes unchecked.
+func unwrapReviewerShell(command string) string {
+	words, ok := literalCommandWords(command)
+	if !ok || len(words) != 3 || (words[1] != "-c" && words[1] != "-lc") {
+		return command
+	}
+	dir, shell := path.Split(words[0])
+	if !slices.Contains([]string{"", "/bin/", "/usr/bin/", "/usr/local/bin/", "/opt/homebrew/bin/"}, dir) ||
+		!slices.Contains([]string{"sh", "bash", "zsh", "dash", "fish"}, shell) {
+		return command
+	}
+	return strings.TrimSpace(words[2])
+}
+
+// literalCommandWords returns the arguments of one simple command after quote
+// removal. It refuses anything whose arguments are only known once it runs.
+func literalCommandWords(command string) ([]string, bool) {
+	file, err := syntax.NewParser(syntax.KeepComments(true)).Parse(strings.NewReader(command), "")
+	if err != nil || len(file.Stmts) != 1 || len(file.Last) > 0 {
+		return nil, false
+	}
+	stmt := file.Stmts[0]
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) > 0 || len(stmt.Redirs) > 0 || len(stmt.Comments) > 0 ||
+		stmt.Negated || stmt.Background || stmt.Coprocess {
+		return nil, false
+	}
+	var words []string
+	for _, word := range call.Args {
+		if !literalWord(word, slices.Contains(words, "--")) {
+			return nil, false
+		}
+		fields, err := expand.Fields(&expand.Config{}, word)
+		if err != nil {
+			return nil, false
+		}
+		words = append(words, fields...)
+	}
+	return words, true
+}
+
+func literalWord(word *syntax.Word, globAllowed bool) bool {
+	for _, part := range word.Parts {
+		switch part := part.(type) {
+		case *syntax.Lit:
+			if !globAllowed && strings.ContainsAny(part.Value, "*?[") {
+				return false
+			}
+		case *syntax.SglQuoted:
+			if part.Dollar || strings.HasSuffix(part.Value, `\`) {
+				return false
+			}
+		case *syntax.DblQuoted:
+			for _, inner := range part.Parts {
+				if _, ok := inner.(*syntax.Lit); !ok || part.Dollar {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func reviewerReadOnlyCommandAllowed(command string) bool {
 	command = strings.TrimSpace(command)
-	if command == "" || shellMetaPattern.MatchString(command) || diffOutputFlagPattern.MatchString(command) {
+	if shellMetaPattern.MatchString(command) || !readOnlyReviewCommandPrefix.MatchString(command) {
 		return false
 	}
-	return readOnlyReviewCommandPrefix.MatchString(command)
+	words, ok := literalCommandWords(command)
+	return ok && !slices.ContainsFunc(append(words, strings.Fields(shellQuoteStripper.Replace(command))...), diffOutputFlagPattern.MatchString)
 }
 
 func permissionOption(options []acpsdk.PermissionOption, kind acpsdk.PermissionOptionKind) (acpsdk.PermissionOptionId, bool) {

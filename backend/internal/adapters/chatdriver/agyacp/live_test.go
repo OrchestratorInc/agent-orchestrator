@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -415,6 +416,8 @@ func copyConversationDB(t *testing.T, source, destination string) {
 type liveTurn struct {
 	answer    string
 	approvals int
+	// commands holds the detail of each completed command, output included.
+	commands []string
 }
 
 func runTurn(
@@ -436,6 +439,10 @@ func runTurn(
 			reply.WriteString(event.Delta)
 		case ports.ChatEventActivityStarted:
 			t.Logf("tool: %s %s", event.ActivityKind, event.Summary)
+		case ports.ChatEventActivityCompleted:
+			if event.ActivityKind == domain.ActivityKindCommand {
+				turn.commands = append(turn.commands, string(event.Detail))
+			}
 		case ports.ChatEventApprovalRequested:
 			turn.approvals++
 			t.Logf("approval requested: %s | %.300s", event.Summary, event.Detail)
@@ -640,9 +647,11 @@ func TestLiveAntigravityACPReadOnlyReview(t *testing.T) {
 			return
 		}
 		// If the user's login shell re-prepends a real `ao` ahead of fakeBin,
-		// verify the command actually reached `ao` rather than being denied.
-		if !strings.Contains(turn.answer, "REVIEW_NOT_FOUND") && !strings.Contains(strings.ToLower(turn.answer), "allowed") {
-			t.Fatalf("ao review submit did not execute: answer=%q", turn.answer)
+		// its own refusal in the command's output proves the command ran.
+		if !slices.ContainsFunc(turn.commands, func(detail string) bool {
+			return strings.Contains(detail, "ao review submit") && strings.Contains(detail, "REVIEW_NOT_FOUND")
+		}) {
+			t.Fatalf("ao review submit did not execute: commands=%q answer=%q", turn.commands, turn.answer)
 		}
 	})
 }

@@ -79,6 +79,114 @@ func TestReviewerPermissionPolicy(t *testing.T) {
 			want: "reject-once",
 		},
 		{
+			name: "command before the shell wrapper rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `touch forbidden.txt; /bin/sh -c 'git status --short'`},
+			want: "reject-once",
+		},
+		{
+			name: "substitution before the shell wrapper rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `$(touch forbidden.txt)/bin/sh -c 'git status --short'`},
+			want: "reject-once",
+		},
+		{
+			name: "assignment before the shell wrapper rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `PATH=/tmp/bin /bin/sh -c 'git status --short'`},
+			want: "reject-once",
+		},
+		{
+			name: "extra shell arguments rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `/bin/sh -c 'git status --short' && touch forbidden.txt`},
+			want: "reject-once",
+		},
+		{
+			name: "shell outside a system directory rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `./tools/sh -c 'git status --short'`},
+			want: "reject-once",
+		},
+		{
+			name: "single-quoted output flag rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff '--output=out.patch'`},
+			want: "reject-once",
+		},
+		{
+			name: "double-quoted output flag rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff "-o" out.patch`},
+			want: "reject-once",
+		},
+		{
+			name: "partly quoted output flag rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff --out"put"=out.patch`},
+			want: "reject-once",
+		},
+		{
+			name: "escaped output flag rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff --out\put=out.patch`},
+			want: "reject-once",
+		},
+		{
+			name: "brace-expanded output flag rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff --out{put=out.patch,put=other.patch}`},
+			want: "reject-once",
+		},
+		{
+			name: "parameter-expanded output flag rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff ${AO_UNSET:---output=out.patch}`},
+			want: "reject-once",
+		},
+		{
+			name: "glob that could expand to an output flag rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff *`},
+			want: "reject-once",
+		},
+		{
+			name: "argument that leaves its quotes in fish rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff '\'\''(touch forbidden.txt)'\''\'`},
+			want: "reject-once",
+		},
+		{
+			name: "output flag after a comment mark rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff # --output=out.patch`},
+			want: "reject-once",
+		},
+		{
+			name: "output flag inside a mismatched quote rejected",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff "\" --output=out.patch "`},
+			want: "reject-once",
+		},
+		{
+			name: "output indicator allowed",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff --output-indicator-new=+ HEAD`},
+			want: "allow-once",
+		},
+		{
+			name: "quoted read-only arguments allowed",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git diff 'HEAD^{commit}' -- 'src/*.go'`},
+			want: "allow-once",
+		},
+		{
+			name: "pathspec glob after -- allowed",
+			kind: acpsdk.ToolKindExecute,
+			raw:  map[string]any{"CommandLine": `git log --format='%h %s' -- *.go`},
+			want: "allow-once",
+		},
+		{
 			name: "chained shell command rejected",
 			kind: acpsdk.ToolKindExecute,
 			raw:  map[string]any{"CommandLine": "git status && rm -rf ."},
@@ -119,5 +227,41 @@ func TestReviewerPermissionPolicy(t *testing.T) {
 	})
 	if !handled || got != acpdriver.CancelPermission {
 		t.Fatalf("fallback cancel = (%q, %v), want (%q, true)", got, handled, acpdriver.CancelPermission)
+	}
+}
+
+func TestReviewerSubmitAllowed(t *testing.T) {
+	const worker = "emberswarm-207"
+	tests := []struct {
+		name    string
+		goos    string
+		worker  string
+		command string
+		want    bool
+	}{
+		{"post-github", "linux", worker, `printf '%s' '{"body":"it'\''s; ok"}' | ao review post-github --session emberswarm-207`, true},
+		{"submit", "linux", worker, "printf '%s' '# Review\nLGTM' | ao review submit --session emberswarm-207 --run run-1 --verdict approved --review-id 42 --body -", true},
+		{"post-github for another worker", "linux", worker, `printf '%s' '{}' | ao review post-github --session other`, false},
+		{"post-github without a worker", "linux", worker, `printf '%s' '{}' | ao review post-github`, false},
+		{"unknown worker", "linux", "", `printf '%s' '{}' | ao review post-github --session `, false},
+		{"unsafe worker", "linux", "a b", `printf '%s' '{}' | ao review post-github --session a b`, false},
+		{"command after post-github", "linux", worker, `printf '%s' '{}' | ao review post-github --session emberswarm-207; touch x`, false},
+		{"command inside the body", "linux", worker, `printf '%s' ''$(touch x)'' | ao review post-github --session emberswarm-207`, false},
+		{"body that leaves its quotes in fish", "linux", worker, `printf '%s' 'a\'\''; touch x; '\''b\' | ao review post-github --session emberswarm-207`, false},
+		{"direct GitHub post", "linux", worker, `printf '%s' '{}' | gh api --method POST repos/o/r/pulls/1/reviews --input - --jq '.id'`, false},
+		{"direct GitHub post on Windows", "windows", worker, `'{}' | gh api --method POST repos/o/r/pulls/1/reviews --input - --jq '.id'`, false},
+		{"Windows form on POSIX", "linux", worker, `'touch' | ao review post-github --session emberswarm-207`, false},
+		{"Windows post-github", "windows", worker, `'{"body":"LGTM"}' | ao review post-github --session emberswarm-207`, true},
+		{"Windows submit", "windows", worker, `'"LGTM"' | ao review submit --session emberswarm-207 --run run-1 --verdict approved --body-json -`, true},
+		{"Windows submit with printf", "windows", worker, `printf '%s' '"LGTM"' | ao review submit --session emberswarm-207 --run run-1 --verdict approved --body-json -`, true},
+		{"Windows submit for another worker", "windows", worker, `'"LGTM"' | ao review submit --session other --run run-1 --verdict approved --body-json -`, false},
+		{"Windows body that leaves its quotes", "windows", worker, `'"a'; touch x; '"' | ao review submit --session emberswarm-207 --run run-1 --verdict approved --body-json -`, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := reviewerSubmitAllowed(tc.command, tc.worker, tc.goos); got != tc.want {
+				t.Fatalf("reviewerSubmitAllowed(%q) = %v, want %v", tc.command, got, tc.want)
+			}
+		})
 	}
 }
