@@ -79,6 +79,7 @@ export function ReviewerPicker({
 
 	const commit = (next: ReviewerChoice) => {
 		setDraft(undefined);
+		if (disabled) return;
 		if (next.harness === value && next.model === model && next.mode === mode && next.effort === effort) return;
 		onChange(next.harness === value ? savedValue : next.harness, {
 			...(next.model ? { model: next.model } : {}),
@@ -142,7 +143,7 @@ export function ReviewerPicker({
 		onPickerOpenChange: setOpen,
 		mark: needsSetup ? <span className="shrink-0 text-muted-foreground">{t("agentSelector.needsSetup")}</span> : undefined,
 		pickerExtras: overrides ? (
-			<OptionMenuItem className="text-xs text-foreground" onSelect={() => commit(follow)}>
+			<OptionMenuItem disabled={disabled} className="text-xs text-foreground" onSelect={() => commit(follow)}>
 				{t("inspector.review.useDefaultReviewer")}
 				<span className="ml-auto shrink-0 pl-3 text-muted-foreground">{agentLabel(defaultHarness)}</span>
 			</OptionMenuItem>

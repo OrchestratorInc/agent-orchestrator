@@ -86,6 +86,24 @@ describe("ReviewerPicker", () => {
 		expect(onConfigChange).toHaveBeenCalledWith({});
 	});
 
+	it("saves nothing once a review locks the open menu", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		client.setQueryData(["agent-models", "codex", ""], { agentId: "codex", selectionMode: "catalog", models: [{ id: "gpt-5", label: "GPT-5", isDefault: true }, { id: "gpt-6", label: "GPT-6" }] });
+		client.setQueryData(["settings"], {});
+		const onChange = vi.fn();
+		const picker = (disabled: boolean) => <QueryClientProvider client={client}><ReviewerPicker
+			ariaLabel="Reviewer" value="codex" defaultHarness="codex" projectId="project" disabled={disabled}
+			model="gpt-5" mode="" effort="" inheritedFor={() => ({})} onChange={onChange}
+		/></QueryClientProvider>;
+		const { rerender } = render(picker(false));
+		await userEvent.click(screen.getByRole("button", { name: /^Reviewer:/ }));
+		rerender(picker(true));
+		expect(screen.getByRole("menuitem", { name: /^Use default reviewer/ })).toHaveAttribute("data-disabled");
+		await userEvent.click(screen.getByRole("menuitemradio", { name: /GPT-6/ }));
+		await userEvent.keyboard("{Escape}");
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
 	it("disables a locked family and offers only runnable levels of an unlocked family", async () => {
 		const onConfigChange = renderPicker("agy", [
 			{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", unavailableReason: "Needs an upgrade" },

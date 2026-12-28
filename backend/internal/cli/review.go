@@ -668,11 +668,11 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 	if _, err := fmt.Fprintf(out, "started a new review for %s\n", session); err != nil {
 		return err
 	}
-	for _, run := range startedRuns(res) {
+	for _, run := range triggeredRuns(res) {
 		if _, err := fmt.Fprintf(out, "  %s reviewing %s at %s (run %s)\n", run.Harness, run.PRURL, shortReviewSHA(run.TargetSHA), run.ID); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprint(out, reviewReceiptDetails(run)); err != nil {
+		if _, err := fmt.Fprint(out, reviewReceiptDetails(req, run)); err != nil {
 			return err
 		}
 	}
@@ -698,7 +698,7 @@ func reviewReceiptMismatch(session string, req triggerReviewRequest, res trigger
 		}
 		wrong = append(wrong, fmt.Sprintf("%s: asked for %s, got %s", what, want, got))
 	}
-	runs := startedRuns(res)
+	runs := triggeredRuns(res)
 	if len(runs) == 0 && req.Instructions != "" {
 		add("instructions", "a focus", "")
 	}
@@ -729,16 +729,30 @@ func reviewReceiptMismatch(session string, req triggerReviewRequest, res trigger
 		session, strings.Join(wrong, "; "), session)
 }
 
-// samePullRequest compares two spellings of a pull request page's URL. Any
-// other kind of URL cannot be compared here, so it passes.
+var githubPullRequest = regexp.MustCompile(`^https?://(?:api\.)?([^/]+)/(?:api/v3/)?(?:repos/)?([^/]+/[^/]+)/pulls?/(\d+)$`)
+
+// samePullRequest compares two URLs of a pull request, web or GitHub API. Two
+// kinds of URL that cannot be compared pass; a missing one does not.
 func samePullRequest(got, want string) bool {
-	clean := func(raw string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(raw), "/")) }
-	return clean(got) == clean(want) || !strings.Contains(want, "/pull/") || !strings.Contains(got, "/pull/")
+	clean := func(raw string) string {
+		url := strings.ToLower(strings.TrimRight(strings.TrimSpace(raw), "/"))
+		return githubPullRequest.ReplaceAllString(url, "$1/$2#$3")
+	}
+	got, want = clean(got), clean(want)
+	known := func(ref string) bool {
+		return strings.Contains(ref, "#") || strings.Contains(ref, "/-/merge_requests/")
+	}
+	return got == want || (got != "" && (!known(got) || !known(want)))
 }
 
 // reviewReceiptDetails names what the pass really runs on.
-func reviewReceiptDetails(run reviewRun) string {
+func reviewReceiptDetails(req triggerReviewRequest, run reviewRun) string {
 	model := "not reported by this Orchestrator version"
+	if cfg := req.AgentConfig; run.ReviewerModel == nil && cfg != nil {
+		if asked := strings.Join(strings.Fields(cfg.Model+" "+cfg.Effort), ", "); asked != "" {
+			model = "asked for " + asked + "; not confirmed by this Orchestrator version"
+		}
+	}
 	if run.ReviewerModel != nil {
 		model = *run.ReviewerModel
 		if model == "" {
@@ -767,9 +781,18 @@ func reviewRunActive(status string) bool {
 	}
 }
 
-// startedRuns returns the active passes on the PR heads the trigger covered.
-func startedRuns(res triggerReviewResponse) []reviewRun {
+// triggeredRuns returns the passes this trigger started. The daemon lists them
+// first, as one batch; without a batch, the active passes stand in.
+func triggeredRuns(res triggerReviewResponse) []reviewRun {
 	var out []reviewRun
+	if res.Created && len(res.Runs) > 0 && res.Runs[0].BatchID != "" {
+		for _, run := range res.Runs {
+			if run.BatchID == res.Runs[0].BatchID {
+				out = append(out, run)
+			}
+		}
+		return out
+	}
 	for _, review := range res.Reviews {
 		if review.LatestRun != nil && reviewRunActive(review.LatestRun.Status) {
 			out = append(out, *review.LatestRun)

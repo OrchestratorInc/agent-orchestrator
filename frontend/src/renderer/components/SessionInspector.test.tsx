@@ -5605,7 +5605,7 @@ describe("SessionInspector summary reviews", () => {
 
     await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")).toHaveLength(1));
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")[0]?.[1].body).toEqual({ prUrl: other.prUrl, instructions: "Permissions and restarts" });
-    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Review focus" })?.textContent ?? "").toBe(""));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Review focus" })).toHaveValue(""));
   });
 
   it("never widens a review to other pull requests when the chosen one closes", async () => {

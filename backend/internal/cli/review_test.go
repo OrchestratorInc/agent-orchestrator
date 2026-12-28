@@ -922,6 +922,26 @@ func TestReviewTriggerReceiptConfirmsTheFocusedRequest(t *testing.T) {
 			}
 		})
 	}
+	t.Run("only this launch is checked", func(t *testing.T) {
+		cfg := setReviewEnv(t)
+		other := `{"id":"run-3","batchId":"b1","harness":"claude-code","prUrl":"https://github.com/o/app/pull/7","targetSha":"aaaa","status":"running","reviewerModel":""}`
+		srv, _ := reviewServer(t, http.StatusCreated, `{"created":true,"reviews":[{"prUrl":"https://github.com/o/app/pull/7","latestRun":`+other+`}],"runs":[
+			{"id":"run-4","batchId":"b2","harness":"codex","prUrl":"https://api.github.com/repos/o/cloud/pulls/7","targetSha":"0123456789abcdef","status":"completed","reviewerModel":"","instructions":"Recovery"},`+other+`]}`)
+		writeRunFileFor(t, cfg, srv)
+		out, _, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--pr", pr, "--agent", "codex", "--instructions", "Recovery")
+		if err != nil || !strings.Contains(out, "run run-4") || !strings.Contains(out, "focus: Recovery") || strings.Contains(out, "run-3") {
+			t.Fatalf("stdout = %q, err = %v, want only run-4", out, err)
+		}
+	})
+	t.Run("an older daemon does not confirm the model", func(t *testing.T) {
+		cfg := setReviewEnv(t)
+		srv, _ := reviewServer(t, http.StatusCreated, receipt(""))
+		writeRunFileFor(t, cfg, srv)
+		out, _, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--model", "gpt-6.3-astra", "--effort", "high")
+		if err != nil || !strings.Contains(out, "asked for gpt-6.3-astra, high; not confirmed") {
+			t.Fatalf("stdout = %q, err = %v", out, err)
+		}
+	})
 	for _, text := range []string{" ", strings.Repeat("x", 4001)} {
 		cfg := setReviewEnv(t)
 		srv, capture := reviewServer(t, http.StatusCreated, `{}`)
@@ -943,7 +963,7 @@ func TestAgentModelsListsWhatThePickerOffers(t *testing.T) {
 			_, _ = io.WriteString(w, `{"harnessDefaults":{"codex":{"disabledModels":["gpt-5"]}},"standaloneDefault":{"agent":""}}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"agentId":"codex","stale":true,"customModelEntry":"direct","models":[{"id":"gpt-6.3-astra","label":"GPT-6.3 Astra","efforts":["low","high"],"isDefault":true},{"id":"gpt-5","label":"GPT-5"},{"id":"gpt-7","label":"GPT-7","unavailableReason":"Update Codex to use this model."}]}`)
+		_, _ = io.WriteString(w, `{"agentId":"codex","stale":true,"customModelEntry":"direct","configuredProviders":["openai"],"models":[{"id":"other-1","label":"Other","provider":"other"},{"id":"gpt-6.3-astra","label":"GPT-6.3 Astra","efforts":["low","high"],"isDefault":true},{"id":"gpt-5","label":"GPT-5"},{"id":"gpt-7","label":"GPT-7","unavailableReason":"Update Codex to use this model."}]}`)
 	}))
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
@@ -960,8 +980,10 @@ func TestAgentModelsListsWhatThePickerOffers(t *testing.T) {
 			t.Errorf("stdout = %q, want %q", out, want)
 		}
 	}
-	if strings.Contains(out, "gpt-5 ") {
-		t.Errorf("stdout = %q, want no model switched off in Settings", out)
+	for _, hidden := range []string{"gpt-5 ", "other-1"} {
+		if strings.Contains(out, hidden) {
+			t.Errorf("stdout = %q, want no %q: it is switched off or its provider is not set up", out, hidden)
+		}
 	}
 }
 

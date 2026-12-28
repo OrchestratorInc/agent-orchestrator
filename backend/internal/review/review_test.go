@@ -2345,11 +2345,13 @@ func TestTriggerConfigOverrideRestartsAliveReviewerPane(t *testing.T) {
 // reviewer config, with no trigger override) relaunches without resuming.
 func TestTriggerChangedReviewerModelStartsFreshReviewer(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		lastModel string
-		wantFresh bool
+		name       string
+		lastModel  string
+		lastEffort string
+		wantFresh  bool
 	}{
 		{name: "changed", lastModel: "model-a", wantFresh: true},
+		{name: "one-off effort", lastModel: "model-b", lastEffort: "high", wantFresh: true},
 		{name: "unchanged", lastModel: "model-b", wantFresh: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2357,7 +2359,7 @@ func TestTriggerChangedReviewerModelStartsFreshReviewer(t *testing.T) {
 				review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1", ReviewerLaunchID: "launch-1"},
 				runs: []domain.ReviewRun{{
 					ID: "run-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha0",
-					Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: tc.lastModel,
+					Harness: domain.ReviewerClaudeCode, LaunchID: "launch-1", ReviewerModel: tc.lastModel, ReviewerEffort: tc.lastEffort,
 					Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved,
 				}},
 			}

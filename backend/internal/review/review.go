@@ -642,7 +642,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	if len(due) == 0 && instructions != "" {
 		return TriggerResult{}, nothingToReviewError(reviews, runs, harness, opts.Rerun, noOpenPR)
 	}
-	if len(due) > 0 && hasHarnessOverride {
+	if len(due) > 0 && (hasHarnessOverride || configNamed || instructions != "") {
 		if err := e.launcher.Preflight(ctx, harness, worker.Metadata.WorkspacePath, selectedMode); err != nil {
 			return TriggerResult{}, errors.Errorf("reviewer preflight: %w", err)
 		}
@@ -698,7 +698,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, err
 	}
 
-	// A live pane or a resumed native session keeps the model its launch
+	// A live pane or a resumed native session keeps the model and effort its launch
 	// started with (OpenCode 2 stores it on the session), so a pass that wants
 	// another model needs a fresh reviewer even when no override was passed,
 	// for example after the project's reviewer model changed. While a pass is
@@ -709,7 +709,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	// replaced anyway (config override, new checkout, outdated launch policy)
 	// gets a fresh reviewer on config.Model, so there is no serving model to keep.
 	serving, servingKnown := launchedReviewer(runs, harness, reviewRow.ReviewerLaunchID)
-	modelChanged := servingKnown && serving.ReviewerModel != reviewerModel(config)
+	modelChanged := servingKnown && (serving.ReviewerModel != reviewerModel(config) || serving.ReviewerEffort != strings.TrimSpace(config.Effort))
 	keepServingReviewer := modelChanged && hadRunningReviewer && !replaceSurface
 	runModel, runEffort := reviewerModel(config), strings.TrimSpace(config.Effort)
 	if keepServingReviewer {
@@ -1076,6 +1076,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			return TriggerResult{}, err
 		}
 		restarted[i] = run
+		reviews = replaceReviewLatestRun(reviews, run.PRURL, run.TargetSHA, run)
+		runs = slices.DeleteFunc(slices.Clone(runs), func(old domain.ReviewRun) bool { return old.ID == run.ID })
 	}
 	if err := e.stopLateReviewer(ctx, reviewRow, handleID, spawned, append(append([]domain.ReviewRun{}, created...), restarted...)); err != nil {
 		return TriggerResult{}, err
@@ -1085,8 +1087,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	} else {
 		launchRun = created[0]
 	}
-	triggerRuns := append([]domain.ReviewRun{}, created...)
-	triggerRuns = append(triggerRuns, runs...)
+	triggerRuns := slices.Concat(created, restarted, runs)
 	resultRun := launchRun
 	createdFlag := len(created) > 0 || len(restarted) > 0
 	return TriggerResult{Run: resultRun, ReviewerHandleID: legacyReviewerHandle(reviewRow), Created: createdFlag, Reviews: reviews, Runs: triggerRuns, CreatedRuns: created, ReviewerSurface: reviewerSurface(reviewRow)}, nil
@@ -2433,14 +2434,12 @@ func (e *Engine) savedReviewerSelection(
 var kiroEffortProbe = kiroagent.ProbeEffortFlag
 
 func mergeReviewerAgentConfig(base, override domain.AgentConfig) domain.AgentConfig {
-	if override.Model != "" {
-		base.Model = override.Model
+	// Model and mode are two spellings of one choice, so naming either replaces both.
+	if override.Model != "" || override.Mode != "" {
+		base.Model, base.Mode = override.Model, override.Mode
 	}
 	if override.Effort != "" {
 		base.Effort = override.Effort
-	}
-	if override.Mode != "" {
-		base.Mode = override.Mode
 	}
 	if override.Permissions != "" {
 		base.Permissions = override.Permissions

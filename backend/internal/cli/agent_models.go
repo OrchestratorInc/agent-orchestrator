@@ -30,10 +30,13 @@ type agentModelCatalog struct {
 	SelectionMode    string       `json:"selectionMode"`
 	CustomModelEntry string       `json:"customModelEntry,omitempty"`
 	Models           []agentModel `json:"models"`
-	Stale            bool         `json:"stale"`
-	RefreshState     string       `json:"refreshState,omitempty"`
-	RefreshError     string       `json:"refreshError,omitempty"`
-	Warning          string       `json:"warning,omitempty"`
+	// ConfiguredProviders and RunnableModels narrow a catalog that lists every known model.
+	ConfiguredProviders []string `json:"configuredProviders,omitempty"`
+	RunnableModels      []string `json:"runnableModels,omitempty"`
+	Stale               bool     `json:"stale"`
+	RefreshState        string   `json:"refreshState,omitempty"`
+	RefreshError        string   `json:"refreshError,omitempty"`
+	Warning             string   `json:"warning,omitempty"`
 }
 
 // agentModelList is what `ao agent models --json` prints.
@@ -78,10 +81,8 @@ list. --refresh asks the agent again instead of showing the saved list.`,
 				return err
 			}
 			var settings agentDefaultsDTO
-			if err := ctx.getJSON(cmd.Context(), "settings", &settings); err == nil {
-				disabled := settings.HarnessDefaults[agent].DisabledModels
-				list.Models = slices.DeleteFunc(list.Models, func(m agentModel) bool { return slices.Contains(disabled, m.ID) })
-			}
+			_ = ctx.getJSON(cmd.Context(), "settings", &settings)
+			list.Models = offeredAgentModels(list.agentModelCatalog, settings.HarnessDefaults[agent].DisabledModels)
 			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), list)
 			}
@@ -92,6 +93,37 @@ list. --refresh asks the agent again instead of showing the saved list.`,
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "Ask the agent for its models again")
 	ctx.bindJSON(cmd, &asJSON)
 	return cmd
+}
+
+// offeredAgentModels mirrors offeredCatalogModels in packages/shared/models:
+// a step that would leave nothing to pick is skipped.
+func offeredAgentModels(catalog agentModelCatalog, disabled []string) []agentModel {
+	keep := func(models []agentModel, offered func(agentModel) bool) []agentModel {
+		var out []agentModel
+		for _, m := range models {
+			if offered(m) {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	models := catalog.Models
+	usable := models
+	if len(catalog.RunnableModels) > 0 {
+		usable = keep(models, func(m agentModel) bool { return slices.Contains(catalog.RunnableModels, m.ID) })
+	} else if len(catalog.ConfiguredProviders) > 0 {
+		usable = keep(models, func(m agentModel) bool {
+			return m.Provider == "" || slices.Contains(catalog.ConfiguredProviders, m.Provider)
+		})
+	}
+	if len(usable) > 0 {
+		models = usable
+	}
+	enabled := keep(models, func(m agentModel) bool { return !slices.Contains(disabled, m.ID) })
+	if slices.ContainsFunc(enabled, func(m agentModel) bool { return m.UnavailableReason == "" }) {
+		return enabled
+	}
+	return models
 }
 
 func writeAgentModels(cmd *cobra.Command, agent string, list agentModelList) error {

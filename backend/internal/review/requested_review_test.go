@@ -821,18 +821,36 @@ func TestTriggerFocusEndsWithItsPass(t *testing.T) {
 	}
 }
 
+func TestMergeReviewerAgentConfigKeepsOneModelChoice(t *testing.T) {
+	base := domain.AgentConfig{Model: "smart", Mode: "high", Effort: "low"}
+	for override, want := range map[domain.AgentConfig]domain.AgentConfig{
+		{Mode: "rush"}:   {Mode: "rush", Effort: "low"},
+		{Model: "rush"}:  {Model: "rush", Effort: "low"},
+		{Effort: "high"}: {Model: "smart", Mode: "high", Effort: "high"},
+	} {
+		if got := mergeReviewerAgentConfig(base, override); got != want {
+			t.Errorf("merge %+v = %+v, want %+v", override, got, want)
+		}
+	}
+}
+
 func TestTriggerNamedChoicesFailBeforeStarting(t *testing.T) {
 	running := requestedRun("run-1", domain.ReviewerCodex, domain.ReviewRunRunning, domain.VerdictNone, 1)
 	running.PRURL, running.TargetSHA = "https://github.com/o/app/pull/7", "sha-app"
 	running.LaunchID, running.ReviewerModel = "launch-1", "gpt-6-sol"
 	cloudPR := "https://github.com/o/cloud/pull/7"
+	errPreflight := errors.New("not signed in")
 	for name, tc := range map[string]struct {
 		opts    TriggerOptions
 		runs    []domain.ReviewRun
 		resolve error
+		broken  error
 		other   domain.ReviewerHarness
 		want    error
 	}{
+		"focus with a reviewer that cannot start": {
+			opts: TriggerOptions{PRURL: cloudPR, Instructions: "restart"}, broken: errPreflight, want: errPreflight,
+		},
 		"model the agent lacks": {
 			opts:    TriggerOptions{Harness: domain.ReviewerCodex, Config: domain.AgentConfig{Model: "gone"}, PRURL: cloudPR},
 			resolve: errors.New("model gone is unavailable"), want: ErrInvalid,
@@ -860,7 +878,7 @@ func TestTriggerNamedChoicesFailBeforeStarting(t *testing.T) {
 			store := &fakeStore{runs: tc.runs, reviews: map[domain.ReviewerHarness]domain.Review{
 				domain.ReviewerCodex: {ID: "rev-codex", SessionID: "mer-1", Harness: domain.ReviewerCodex, ReviewerHandleID: "pane", ReviewerLaunchID: "launch-1"},
 			}}
-			launcher := &fakeLauncher{alive: true}
+			launcher := &fakeLauncher{alive: true, preflightErr: tc.broken}
 			prs := twoRepoPRs()
 			prs.prs = append(prs.prs, prAt("sha1").prs...)
 			eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prs, fakeProjects{}, launcher)

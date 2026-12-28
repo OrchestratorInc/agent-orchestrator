@@ -775,7 +775,7 @@ native check is needed. `--refresh` is a deprecated compatibility flag that
 forces fresh installation and authentication checks before printing.
 
 `ao agent models <agent>` prints the model catalog the app's pickers show, less
-the models switched off in Settings. `ao spawn --model` and
+the models of providers that are not set up and those switched off in Settings. `ao spawn --model` and
 `ao review trigger --model` are checked against the same catalog.
 
 `ao spawn` resolves project context in this order: explicit `--project`,
