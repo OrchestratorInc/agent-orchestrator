@@ -24,6 +24,7 @@ import { clearSessionPeople, readSessionPeople, setPeopleViewer } from "./people
 import { CLOUD_HOST_ID } from "./mapping";
 import { useNotificationPreferences } from "../notificationPreferences";
 import { withDeadline } from "../request";
+import { keepUnchanged } from "../keepUnchanged";
 import type { CloudMe, CloudOrganization, CloudProject, CloudProviderConnection, CloudSession } from "./types";
 
 export type CloudStatus = "loading" | "signed-out" | "connecting" | "ready" | "error";
@@ -111,6 +112,8 @@ const IDLE_POLL_MS = 30_000;
 // The shared list costs a read per shared project, so the poll reads it at
 // most this often, as the desktop does.
 const SHARED_POLL_MS = 15_000;
+// Under the idle tick, so every idle tick reads the projects and live ones mostly don't.
+const PROJECTS_POLL_MS = 25_000;
 const NO_SHARED_ACCESS: Record<string, SharedSessionAccess> = {};
 const NO_SHARED_PROJECTS: SharedCloudProject[] = [];
 // How long sign-out lets a push registration still out land before removing it.
@@ -154,6 +157,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const [watchers, setWatchers] = useState(0);
 	const sharedRef = useRef<SharedRead | null>(null);
 	const sharedReadAt = useRef(0);
+	const projectsReadAt = useRef(0);
 	const sharedReading = useRef<Promise<void> | null>(null);
 	const meRef = useRef<CloudMe | null>(null);
 	// Every async result checks it still belongs to the account and org that asked.
@@ -288,6 +292,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		if (!current) return false;
 		const startedAt = upsertClock.current;
 		const readId = ++projectReadClock.current;
+		projectsReadAt.current = Date.now();
 		try {
 			// The caller's standalone agents are each a project of their own, read
 			// apart from the projects so many agents can't page the projects out.
@@ -304,7 +309,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			}
 			projectsRef.current = next;
 			live.current.projects = true;
-			setProjects(next);
+			setProjects((current) => keepUnchanged(current, next));
 			setProjectsLoaded(true);
 			setProjectsError(null);
 			return true;
@@ -574,6 +579,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			void refreshNotifications();
 			void refreshPeople();
 			if (Date.now() - sharedReadAt.current >= SHARED_POLL_MS) void refreshShared();
+			if (Date.now() - projectsReadAt.current >= PROJECTS_POLL_MS) void refreshProjects();
 		};
 		const start = () => {
 			if (timer) clearInterval(timer);
@@ -582,11 +588,12 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		start();
 		const sub = AppState.addEventListener("change", (next) => {
 			if (!shouldPoll(next)) return;
+			projectsReadAt.current = 0;
 			tick();
 			start();
 		});
 		return () => { if (timer) clearInterval(timer); sub.remove(); };
-	}, [refreshNotifications, refreshPeople, refreshSessions, refreshShared, status, watchers]);
+	}, [refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, status, watchers]);
 
 	const refreshSessionsRef = useRef(refreshSessions);
 	refreshSessionsRef.current = refreshSessions;

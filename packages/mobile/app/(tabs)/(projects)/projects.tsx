@@ -80,8 +80,7 @@ export default function ProjectsScreen() {
 	const cloudReady = Boolean(cloud) && cloudProjectsLoaded;
 	const cloudPending = !cloud && (cloudStatus === "loading" || cloudStatus === "connecting");
 	// Signed in to Cloud with its first list not in yet: still loading, not
-	// "No projects". A first read that failed says so, with Retry: projects
-	// aren't polled, so nothing else would read them again.
+	// "No projects". A first read that failed says so, with Retry.
 	const cloudLoading = Boolean(cloud) && !cloudProjectsLoaded && !cloudProjectsError;
 	const cloudFailed = Boolean(cloud) && !cloudProjectsLoaded && Boolean(cloudProjectsError);
 	useFocusEffect(useCallback(() => watchCloud(), [watchCloud]));
