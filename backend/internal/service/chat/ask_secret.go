@@ -10,8 +10,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 // SecretFiles saves the values a user gives an agent in private files.
