@@ -892,15 +892,6 @@ export function SessionArtifactsView({
 		shownFile.current = selectedPath;
 		setPreviewVersion(null);
 	}, [selectedPath]);
-	const inPanel = active && !onClose;
-	useEffect(() => {
-		if (!inPanel) return;
-		if (selectedPath === null) {
-			useUiStore.getState().setArtifactsUnseen(uiKey, false);
-			return;
-		}
-		return trackOpenArtifact(uiKey, selectedPath);
-	}, [inPanel, selectedPath, uiKey]);
 	// Every file, and each look at its page, source or a version, opens at fit and at its top.
 	const shownView = useRef(`${selectedPath}\n${htmlSourcePath}\n${previewVersion}`);
 	useEffect(() => {
@@ -1036,6 +1027,16 @@ export function SessionArtifactsView({
 		untilListed.current = false;
 		if (!listed && selectedPath !== null && selectedPath !== awaitedPath) setSelectedPath(null);
 	}, [awaitedPath, listPending, listed, selectedPath]);
+	const inPanel = active && !onClose;
+	const shownPath = listed?.path ?? (selectedPath === awaitedPath ? selectedPath : null);
+	useEffect(() => {
+		if (!inPanel) return;
+		if (shownPath === null) {
+			useUiStore.getState().setArtifactsUnseen(uiKey, false);
+			return;
+		}
+		return trackOpenArtifact(uiKey, shownPath);
+	}, [inPanel, shownPath, uiKey]);
 	// An open cloud file keeps the URL it opened with while the access prefix
 	// is refreshed, so the refresh does not reload it.
 	const pinned = usePinnedArtifactUrl(cloud ? cloudRoot : undefined, cloud ? listed?.path : undefined, listed?.updatedAt);
