@@ -637,3 +637,51 @@ func TestStartupChecksLiveActivityForContinuouslyObservedTerminals(t *testing.T)
 		})
 	}
 }
+
+type startupSurfaceAgent struct{ transitionSurfaceAgent }
+
+func (startupSurfaceAgent) ExitDetectionMode() ports.AgentExitDetectionMode {
+	return ports.AgentExitDetectionSupervisor
+}
+
+type startupSurfaceRuntime struct {
+	workloadRuntime
+	screen string
+}
+
+func (r startupSurfaceRuntime) GetStyledOutput(context.Context, ports.RuntimeHandle, int) (string, error) {
+	return r.screen, nil
+}
+
+func TestStartupPreservesTerminalDraftsAndCommands(t *testing.T) {
+	for _, tc := range []struct {
+		name, screen string
+		commands     int
+		err          error
+		park         bool
+	}{
+		{name: "draft", screen: draftTerminalOutput},
+		{name: "busy", screen: activeTerminalOutput},
+		{name: "ambiguous", screen: ambiguousTerminalOutput},
+		{name: "shell running", screen: idleTerminalOutput, commands: 1},
+		{name: "unknown workload", screen: idleTerminalOutput, err: errors.New("unavailable")},
+		{name: "empty and idle", screen: idleTerminalOutput, park: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newLifecycleManager()
+			m.dataDir = t.TempDir()
+			m.agents = singleAgent{agent: startupSurfaceAgent{}}
+			rec := mkLive("mer-1")
+			rec.Kind = domain.KindOrchestrator
+			rec.Metadata.RuntimeLaunchID = "launch"
+			rec.Activity.State = domain.ActivityIdle
+			st.sessions[rec.ID] = rec
+			rt.fencedResult.Liveness = ports.FencedAlive
+			m.runtime = startupSurfaceRuntime{workloadRuntime{rt, tc.commands, tc.err}, tc.screen}
+			err := m.parkIdleOrchestrator(t.Context(), rec)
+			if (err == nil) != tc.park || (rt.destroyed == 1) != tc.park || st.sessions[rec.ID].IsTerminated != tc.park {
+				t.Fatalf("err=%v stops=%d", err, rt.destroyed)
+			}
+		})
+	}
+}

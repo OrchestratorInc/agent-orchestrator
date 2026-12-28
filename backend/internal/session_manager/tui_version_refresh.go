@@ -79,15 +79,7 @@ func (m *Manager) refreshStaleTerminal(ctx context.Context, store staleTerminalS
 		!m.terminalRestartEligible(current, minIdle) || !m.terminalIdleForRestart(operationCtx, current, lastInputAt) {
 		return nil
 	}
-	inspector, ok := m.runtime.(ports.WorkloadCommandInspector)
-	if !ok {
-		return nil
-	}
-	commands, err := inspector.RunningWorkloadCommands(operationCtx, runtimeHandle(current.Metadata), ports.SupervisedProcessRef{
-		SessionID: current.ID, LaunchID: current.Metadata.RuntimeLaunchID,
-	})
-	if err != nil || commands > 0 {
-		// A command the agent started (tests, a dev server) would die with it.
+	if !m.terminalCommandsIdle(operationCtx, current) {
 		return nil
 	}
 	if !terminalRefreshIdentityVerified(current) {
@@ -126,6 +118,18 @@ func (m *Manager) refreshStaleTerminal(ctx context.Context, store staleTerminalS
 	return nil
 }
 
+// A command the agent started (tests, a dev server) would die with it.
+func (m *Manager) terminalCommandsIdle(ctx context.Context, rec domain.SessionRecord) bool {
+	inspector, ok := m.runtime.(ports.WorkloadCommandInspector)
+	if !ok {
+		return false
+	}
+	commands, err := inspector.RunningWorkloadCommands(ctx, runtimeHandle(rec.Metadata), ports.SupervisedProcessRef{
+		SessionID: rec.ID, LaunchID: rec.Metadata.RuntimeLaunchID,
+	})
+	return err == nil && commands == 0
+}
+
 // terminalIdleForRestart proves, with the input gate closed, that restarting
 // loses nothing typed. An idle report newer than the last input is proof.
 // Input that changed nothing (a focus change when a viewer leaves, the
@@ -144,9 +148,10 @@ func (m *Manager) terminalIdleForRestart(ctx context.Context, rec domain.Session
 		return false
 	}
 	inspector, ok := agent.(ports.TerminalSurfaceInspector)
-	if !ok {
-		return false
-	}
+	return ok && m.terminalSurfaceIdle(ctx, rec, inspector)
+}
+
+func (m *Manager) terminalSurfaceIdle(ctx context.Context, rec domain.SessionRecord, inspector ports.TerminalSurfaceInspector) bool {
 	styled, ok := m.runtime.(ports.StyledTerminalOutputReader)
 	if !ok {
 		return false

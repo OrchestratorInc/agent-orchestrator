@@ -396,16 +396,8 @@ func (m *Manager) parkIdleOrchestrator(ctx context.Context, rec domain.SessionRe
 		if probe.Liveness != ports.FencedAlive && probe.Liveness != ports.FencedDead {
 			return errors.Errorf("runtime ownership uncertain: %s", probe.Reason)
 		}
-		// Some terminals accept a prompt without a hook. The last poll
-		// before shutdown cannot prove that the terminal is still idle.
-		if detector, ok := agent.(ports.ContinuousTerminalActivityDetector); probe.Liveness == ports.FencedAlive && ok && detector.ContinuouslyDetectTerminalActivity() {
-			output, err := m.terminalActivityOutput(ctx, detector, ref.Handle, interfaceTransitionOutputLines)
-			if err != nil {
-				return err
-			}
-			if state, known := detector.DetectTerminalActivity(output); !known || state != domain.ActivityIdle {
-				return ErrSessionTurnActive
-			}
+		if probe.Liveness == ports.FencedAlive && !m.startupTerminalIdle(ctx, rec, agent) {
+			return ErrSessionTurnActive
 		}
 	}
 	// API input and terminal activity polling are still gated. Reject any
@@ -426,6 +418,24 @@ func (m *Manager) parkIdleOrchestrator(ctx context.Context, rec domain.SessionRe
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalIntentBudget)
 	defer cancel()
 	return m.lcm.MarkTerminated(writeCtx, rec.ID)
+}
+
+// A surviving terminal can contain an unsent draft, a prompt accepted
+// without a hook or a running command even when the last poll said idle.
+func (m *Manager) startupTerminalIdle(ctx context.Context, rec domain.SessionRecord, agent ports.Agent) bool {
+	if inspector, ok := agent.(ports.TerminalSurfaceInspector); ok && !m.terminalSurfaceIdle(ctx, rec, inspector) {
+		return false
+	}
+	if detector, ok := agent.(ports.ContinuousTerminalActivityDetector); ok && detector.ContinuouslyDetectTerminalActivity() {
+		output, err := m.terminalActivityOutput(ctx, detector, runtimeHandle(rec.Metadata), interfaceTransitionOutputLines)
+		if err != nil {
+			return false
+		}
+		if state, known := detector.DetectTerminalActivity(output); !known || state != domain.ActivityIdle {
+			return false
+		}
+	}
+	return !runsSupervised(agent) || m.terminalCommandsIdle(ctx, rec)
 }
 
 func (m *Manager) canRestartOrchestrator(ctx context.Context, rec domain.SessionRecord) bool {
