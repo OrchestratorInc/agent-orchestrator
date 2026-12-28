@@ -6519,9 +6519,10 @@ paths:
             not switch. CONTINUATION_UNAVAILABLE: continuation was asked for
             but the session has no stopped turn to continue; send a new
             instruction instead. CHAT_ROLLBACK_PENDING: a rollback has not
-            finished, so no message is taken. Wait, send the same `/rollback`
-            again, or start a fresh agent conversation with compactChat or an
-            agent switch. CHAT_ROLLBACK_UNAVAILABLE: the chat is not idle, or
+            finished, so no message is taken. While it runs, wait:
+            compactChat and an agent switch are refused too. If it ended
+            without a clear result, send the same `/rollback` again, or start
+            a fresh agent conversation with compactChat or an agent switch. CHAT_ROLLBACK_UNAVAILABLE: the chat is not idle, or
             its worker cannot roll back. CHAT_ROLLBACK_UNSUPPORTED: the
             session's agent has no `/rollback`. After each of these nothing is
             appended and the agent receives nothing.
