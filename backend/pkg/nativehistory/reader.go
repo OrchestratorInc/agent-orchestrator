@@ -106,7 +106,7 @@ func BlockText(blocks []TextBlock) string {
 	return strings.Join(parts, "\n")
 }
 
-// codexPrompt removes Codex Desktop's ambient wrapper and drops injected context.
+// CodexPrompt removes Codex Desktop's ambient wrapper and drops injected context.
 func CodexPrompt(text string) string {
 	if i := strings.LastIndex(text, "## My request:"); i >= 0 {
 		return strings.TrimSpace(text[i+len("## My request:"):])
@@ -380,7 +380,7 @@ func ActiveBranch[N any](nodes []N, index map[string]int, leaf string, parent fu
 	return chain
 }
 
-// DropOldestHeld clears held text oldest first, as trimVisible would, until at
+// DropOldestHeld clears held text oldest first, as TrimVisible would, until at
 // most limit remains, keeping the opening text at index first. drop is
 // the oldest node whose text may still be held; fields names a node's text and
 // the flag that marks it dropped.

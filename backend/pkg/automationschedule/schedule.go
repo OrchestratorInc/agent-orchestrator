@@ -343,13 +343,7 @@ func Around(rruleText, timezone string, at time.Time, options Options) (time.Tim
 	if err != nil {
 		return time.Time{}, time.Time{}, coded("build", fmt.Errorf("build rrule: %w", err))
 	}
-	if options.ScanLimit <= 0 {
-		next := rule.After(at, false)
-		if next.IsZero() {
-			return time.Time{}, time.Time{}, coded("no_next", fmt.Errorf("schedule has no future occurrence"))
-		}
-		return rule.Before(at, true).UTC(), next.UTC(), nil
-	}
+
 	latest, next, _, err := walk(rule, at, options.ScanLimit)
 	return latest.UTC(), next.UTC(), err
 }
