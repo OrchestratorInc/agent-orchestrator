@@ -18,6 +18,7 @@ import { parseSseFrame, readSseFrameData, readSseFrameHead, takeSseFrames, type 
 import type { ChatRowsReady, ConversationRowsFrame } from "./chatRows";
 import { mergeConversationPages, type ConversationPage } from "./snapshot";
 import { toSnapshot, type WireSnapshot } from "./wire";
+import type { ConversationTailEcho, ConversationTailRequest } from "./conversationTail";
 
 export { parseSseFrame } from "./sse";
 export type { ConversationEvent } from "./sse";
@@ -132,6 +133,27 @@ export async function getConversationPage(
 		`${API}/sessions/${encodeURIComponent(sessionId)}/conversation?${query.toString()}`,
 	);
 	return toSnapshot((await res.json()) as WireSnapshot);
+}
+
+export const CHAT_TAIL_LIMIT = CHAT_HISTORY_PAGE_SIZE;
+
+export async function getConversationTailSince(
+	cfg: ServerConfig,
+	sessionId: string,
+	request: ConversationTailRequest,
+): Promise<{ page: ConversationPage; echo: ConversationTailEcho }> {
+	const query = new URLSearchParams({ afterSequence: String(request.floor), limit: String(CHAT_TAIL_LIMIT) });
+	if (request.settled) {
+		query.set("settledThrough", String(request.settled.through));
+		query.set("settledDigest", request.settled.digest);
+	}
+	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/conversation?${query.toString()}`);
+	const wire = (await res.json()) as WireSnapshot & ConversationTailEcho;
+	const echo: ConversationTailEcho = {
+		afterSequence: typeof wire.afterSequence === "number" && wire.afterSequence > 0 ? wire.afterSequence : undefined,
+		settledThrough: typeof wire.settledThrough === "number" && wire.settledThrough > 0 ? wire.settledThrough : undefined,
+	};
+	return { page: toSnapshot(wire), echo };
 }
 
 /** The daemon's smallest command-output cap: only a tail's messages are read. */

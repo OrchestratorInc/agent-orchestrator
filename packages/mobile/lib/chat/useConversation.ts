@@ -10,6 +10,7 @@ import {
 	getConversationConfigOptions,
 	getConversationModels,
 	getConversationPage,
+	getConversationTailSince,
 	getReviewerConversationPage,
 	getConversationSkills,
 	mergeConversationPages,
@@ -49,6 +50,7 @@ import type { ConversationRowsListener } from "./sse";
 import { conversationPollIntervalFor } from "./conversationPoll";
 import { createAsyncValueCache } from "./asyncValueCache";
 import { createRefreshQueue } from "./refreshQueue";
+import { readLiveConversationPage } from "./liveConversationRead";
 import { monotonicNow, nextRefreshCost, REFRESH_INTERVAL_MS, refreshGapFor } from "./refreshPacing";
 import { conversationSaver, loadSavedConversation } from "./savedConversations";
 import { withAttachmentReferences } from "./messageAttachments";
@@ -440,6 +442,7 @@ export function useMobileConversation(
 	const heldRows = useRef<Array<{ frame: ConversationRowsFrame; prior: ConversationRowsEnvelope | undefined }>>([]);
 	const holdingRows = useRef(false);
 	const applyRows = useRef<ConversationRowsListener>(() => {});
+	const untailedChat = useRef<string | undefined>(undefined);
 
 	const snapshot = useMemo(() => mergeConversationPages(pages), [pages]);
 	// The agent the chat runs, for a retried switch's send (see deliver).
@@ -524,7 +527,14 @@ export function useMobileConversation(
 			try {
 				const live = options?.reviewId
 					? await getReviewerConversationPage(cfg, options.reviewId)
-					: await getConversationPage(cfg, sessionId);
+					: await readLiveConversationPage(newestPages.current[0], {
+						full: () => getConversationPage(cfg, sessionId),
+						tail: (request) => getConversationTailSince(cfg, sessionId, request),
+						current: () => newestPages.current[0],
+					}, untailedChat.current !== cacheKey).then((read) => {
+						if (read.kind === "untailed") untailedChat.current = cacheKey;
+						return read.page;
+					});
 				if (!mounted.current || !isCurrent()) return false;
 				const old = newestPages.current;
 				const next = withLivePage(old, live);
