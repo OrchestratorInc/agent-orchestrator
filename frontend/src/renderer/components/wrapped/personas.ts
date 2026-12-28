@@ -66,7 +66,6 @@ export function rankPersonas(stats: WrappedStats): WrappedPersona[] {
 	const tokens = num(stats.tokens);
 	const remote = num(stats.remote_sessions);
 	const artifacts = num(stats.artifacts);
-	const models = (stats.models ?? []).filter((model) => tokens > 0 && num(model.tokens) >= tokens * 0.01).length;
 	const night = all.filter((session) => session.h >= 22 || session.h < 5).length;
 	const weekend = all.filter((session) => [0, 6].includes(weekday(stats.first_day, session))).length;
 	const streak = longestStreak(stats.days ?? []);
@@ -158,15 +157,6 @@ export function rankPersonas(stats: WrappedStats): WrappedPersona[] {
 			they: "Amjad built Replit so anyone could code from a browser, with nothing to set up.",
 			you: `${Z(remote)} of your sessions ran on another machine or in Orchestrator Cloud.`,
 			me: `${Z(remote)} of my sessions ran on another machine or in Orchestrator Cloud.`,
-		},
-		{
-			name: "Theo Browne",
-			at: "theo",
-			verb: "pick models",
-			score: models >= 2 ? amongUsers(models, 2, 5) : 0,
-			they: "Theo built T3 Chat so he could switch between lots of models in one place.",
-			you: `You used ${Z(models)} different models this year.`,
-			me: `I used ${Z(models)} different models this year.`,
 		},
 		{
 			name: "Simon Willison",

@@ -108,7 +108,6 @@ const profiles: Record<string, Partial<Profile>> = {
 	"weekend night hobbyist": { sessions: 20, night: 0.35, weekend: 0.5 },
 	"long streak": { streak: 45, activeDays: 50 },
 	"many projects": { projects: 14 },
-	"many models": { models: 7 },
 	"lots of artifacts": { artifacts: 300 },
 	"one huge day": { busiest: 150 },
 	"agents always on": { hours: 600, tokens: 1.2e10 },
