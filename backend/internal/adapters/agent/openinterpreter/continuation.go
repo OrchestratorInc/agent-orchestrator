@@ -4,13 +4,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -88,14 +88,14 @@ func (p *Plugin) validateRestoreWorkspace(ctx context.Context, cfg ports.Restore
 	}
 	native, err := os.Stat(metadata.CWD)
 	if err != nil {
-		return false, fmt.Errorf("open-interpreter: native session workspace is unavailable: %w", err)
+		return false, errors.Errorf("open-interpreter: native session workspace is unavailable: %w", err)
 	}
 	workspace, err := os.Stat(cfg.Session.WorkspacePath)
 	if err != nil {
-		return false, fmt.Errorf("open-interpreter: AO workspace is unavailable: %w", err)
+		return false, errors.Errorf("open-interpreter: AO workspace is unavailable: %w", err)
 	}
 	if !native.IsDir() || !workspace.IsDir() || !os.SameFile(native, workspace) {
-		return false, fmt.Errorf("open-interpreter: native session workspace does not match the AO workspace")
+		return false, errors.Errorf("open-interpreter: native session workspace does not match the AO workspace")
 	}
 	return true, nil
 }
@@ -163,9 +163,9 @@ func readSessionMetadata(ctx context.Context, path string) (sessionMetadata, err
 	first, _, err := readNativeRecord(reader, maxNativeMetadataBytes)
 	switch {
 	case errors.Is(err, errNativeRecordTooLarge):
-		return sessionMetadata{}, fmt.Errorf("open-interpreter: native metadata exceeds size limit")
+		return sessionMetadata{}, errors.Errorf("open-interpreter: native metadata exceeds size limit")
 	case errors.Is(err, io.EOF) || (err == nil && len(first) == 0):
-		return sessionMetadata{}, fmt.Errorf("open-interpreter: empty native transcript")
+		return sessionMetadata{}, errors.Errorf("open-interpreter: empty native transcript")
 	case err != nil:
 		return sessionMetadata{}, err
 	}
@@ -178,7 +178,7 @@ func readSessionMetadata(ctx context.Context, path string) (sessionMetadata, err
 		return sessionMetadata{}, err
 	}
 	if record.Type != "session_meta" || record.Timestamp == nil {
-		return sessionMetadata{}, fmt.Errorf("open-interpreter: missing native session metadata")
+		return sessionMetadata{}, errors.Errorf("open-interpreter: missing native session metadata")
 	}
 	// A valid user turn proves preserved conversation history. Native resume
 	// tolerates a torn final write, so it does not invalidate earlier turns.
@@ -195,7 +195,7 @@ func readSessionMetadata(ctx context.Context, path string) (sessionMetadata, err
 			return sessionMetadata{}, errNativeHistoryTooLarge
 		}
 		if err != nil {
-			return sessionMetadata{}, fmt.Errorf("open-interpreter: read native history: %w", err)
+			return sessionMetadata{}, errors.Errorf("open-interpreter: read native history: %w", err)
 		}
 		if len(line) == 0 {
 			continue
@@ -213,20 +213,20 @@ func readSessionMetadata(ctx context.Context, path string) (sessionMetadata, err
 			if !terminated {
 				continue
 			}
-			return sessionMetadata{}, fmt.Errorf("open-interpreter: malformed native history: %w", err)
+			return sessionMetadata{}, errors.Errorf("open-interpreter: malformed native history: %w", err)
 		}
 		if item.Timestamp == nil {
-			return sessionMetadata{}, fmt.Errorf("open-interpreter: native history is missing a timestamp")
+			return sessionMetadata{}, errors.Errorf("open-interpreter: native history is missing a timestamp")
 		}
 		if item.Type == "response_item" && item.Payload.Type == "message" && item.Payload.Role == "user" {
 			if !validNativeUserContent(item.Payload.Content) {
-				return sessionMetadata{}, fmt.Errorf("open-interpreter: native user history has invalid or empty content")
+				return sessionMetadata{}, errors.Errorf("open-interpreter: native user history has invalid or empty content")
 			}
 			hasUser = true
 		}
 	}
 	if !hasUser {
-		return sessionMetadata{}, fmt.Errorf("open-interpreter: native history has no user conversation")
+		return sessionMetadata{}, errors.Errorf("open-interpreter: native history has no user conversation")
 	}
 	return record.Payload, nil
 }
@@ -289,7 +289,7 @@ func findTranscript(ctx context.Context, root, value string) (string, sessionMet
 		}
 		visited++
 		if visited > 50000 {
-			return fmt.Errorf("open-interpreter: native transcript scan limit exceeded")
+			return errors.Errorf("open-interpreter: native transcript scan limit exceeded")
 		}
 		if !entry.Type().IsRegular() {
 			return nil
@@ -333,7 +333,7 @@ func (p *Plugin) ValidateNativeRestore(ctx context.Context, env map[string]strin
 		return err
 	}
 	if !available {
-		return fmt.Errorf("open-interpreter: exact native history is missing, empty, or unreadable")
+		return errors.Errorf("open-interpreter: exact native history is missing, empty, or unreadable")
 	}
 	return nil
 }

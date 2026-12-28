@@ -34,16 +34,16 @@ func TestLeasesSurviveADaemonRestart(t *testing.T) {
 	if _, err := first.Open(ctx, "s-2", OpenRequest{DeviceID: "C"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.Close(ctx, "s-2", false); err != nil {
+	if err := first.Close(ctx, "s-2", "", false); err != nil {
 		t.Fatal(err)
 	}
 
 	second := start(iosFleet())
-	got, ok := second.Lease("s-1")
+	got, ok := second.Lease("s-1", "")
 	if !ok || got.Device.ID != held.Device.ID || got.AgentControl.Command != held.AgentControl.Command {
 		t.Fatalf("after restart s-1 holds %+v (ok=%v), want %s with its bound command", got, ok, held.Device.ID)
 	}
-	if _, ok := second.Lease("s-2"); ok {
+	if _, ok := second.Lease("s-2", ""); ok {
 		t.Fatal("a released lease came back after the restart")
 	}
 	if _, err := second.Open(ctx, "s-3", OpenRequest{DeviceID: "A"}); apiCode(err) != "DEVICE_IN_USE" {
@@ -58,7 +58,7 @@ func TestLeasesSurviveADaemonRestart(t *testing.T) {
 	ended["s-1"] = true
 	third := start(iosFleet())
 	third.Status(ctx)
-	if _, ok := third.Lease("s-1"); ok {
+	if _, ok := third.Lease("s-1", ""); ok {
 		t.Fatal("an ended session's restored lease was kept")
 	}
 }
@@ -68,7 +68,7 @@ func TestUnreadableLeaseRecordStartsEmpty(t *testing.T) {
 	if err := writeFileAtomic(leasesPath(dir), "not a lease file"); err != nil {
 		t.Fatal(err)
 	}
-	leases, owned, parked := loadLeases(dir)
+	leases, owned, _, parked := loadLeases(dir, time.Unix(1, 0))
 	if len(leases) != 0 || len(owned) != 0 || len(parked) != 0 {
 		t.Fatalf("leases=%v owned=%v from a corrupt file", leases, owned)
 	}
@@ -83,7 +83,7 @@ func TestParkedDevicesSurviveADaemonRestart(t *testing.T) {
 	p := iosFleet()
 	first := newEndableService(t, dir, p, sessions)
 	openBooted(t, first, p, "s-1", "A")
-	if err := first.Close(ctx, "s-1", false); err != nil {
+	if err := first.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -93,7 +93,7 @@ func TestParkedDevicesSurviveADaemonRestart(t *testing.T) {
 	if got := p.shutdownList(); len(got) != 1 || got[0] != "A" {
 		t.Fatalf("shutdowns = %v after a restart, want [A]", got)
 	}
-	if _, _, parked := loadLeases(dir); len(parked) != 0 {
+	if _, _, _, parked := loadLeases(dir, time.Unix(1, 0)); len(parked) != 0 {
 		t.Fatalf("parked record = %v after powering A off, want empty", parked)
 	}
 }

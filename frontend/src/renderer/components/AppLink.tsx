@@ -1,10 +1,12 @@
 import { BrowserIcon } from "./icons";
-import { createContext, useContext, useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { use, createContext, useContext, useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Copy, ExternalLink, FileText, } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../lib/bridge";
 import { isSystemBrowserLink, isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { useLinkPreview } from "../hooks/useLinkPreview";
+import { ChatPROwners } from "../hooks/usePullRequestPreview";
+import { canonicalPRUrl } from "../lib/pr-display";
 import { observeLinkForPreload } from "../lib/link-preload";
 import { LinkPreviewHoverCard } from "./LinkPreviewCard";
 import {
@@ -20,7 +22,7 @@ import { HoverCard, HoverCardTrigger } from "./ui/hover-card";
 export const AppBrowserLinkContext = createContext<((url: string) => void) | undefined>(undefined);
 
 /** Shared web-link behavior; native fragments and special schemes retain their handlers. */
-export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, systemBrowser, filePath, menuPath, onFileOpen, hoverPreview, noHoverPreview, ref, ...props }: ComponentProps<"a"> & {
+export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, systemBrowser, inAppOnly, filePath, menuPath, onFileOpen, hoverPreview, noHoverPreview, ref, ...props }: ComponentProps<"a"> & {
 	onBrowserOpen?: (url: string) => void;
 	inAppLink?: (url: string) => boolean;
 	/**
@@ -29,6 +31,7 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	 * Browser. Schemes other than http(s) and mailto open nothing.
 	 */
 	systemBrowser?: boolean;
+	inAppOnly?: boolean;
 	filePath?: string;
 	/** A displayed filesystem path whose click navigates elsewhere, such as an artifact link. */
 	menuPath?: string;
@@ -53,7 +56,9 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	const anchorRef = useRef<HTMLAnchorElement>(null);
 	useImperativeHandle(ref, () => anchorRef.current as HTMLAnchorElement);
 	// Gaining or losing a card remounts the anchor, so that re-runs this too.
-	useEffect(() => (hasHoverPreview ? observeLinkForPreload(anchorRef.current, href) : undefined), [hasHoverPreview, href]);
+	const prUrl = hoverPreview && href ? canonicalPRUrl(href) : undefined;
+	const tracked = Boolean(prUrl && use(ChatPROwners)?.findPR(prUrl));
+	useEffect(() => (hasHoverPreview && !tracked ? observeLinkForPreload(anchorRef.current, href, Boolean(prUrl)) : undefined), [hasHoverPreview, href, prUrl, tracked]);
 	const anchor = (
 		<a
 			{...props}
@@ -69,15 +74,16 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 				}
 				if (!browserLink) return;
 				event.preventDefault();
-				if (openBrowser && (!webLink || (!event.ctrlKey && !event.metaKey && !event.altKey))) openBrowser(href);
-				else void openLinkInSystemBrowser(href);
+				if (openBrowser && (inAppOnly || !webLink || (!event.ctrlKey && !event.metaKey && !event.altKey))) openBrowser(href);
+				else if (!inAppOnly) void openLinkInSystemBrowser(href);
 			}}
 			onAuxClick={(event) => {
 				onAuxClick?.(event);
 				// Middle click would otherwise open a window the shell routes on its own.
-				if (!systemBrowser || event.button !== 1 || event.defaultPrevented || !href) return;
+				if ((!systemBrowser && !inAppOnly) || event.button !== 1 || event.defaultPrevented || !href) return;
 				event.preventDefault();
-				if (isSystemBrowserLink(href)) void openLinkInSystemBrowser(href);
+				if (inAppOnly) openBrowser?.(href);
+				else if (isSystemBrowserLink(href)) void openLinkInSystemBrowser(href);
 			}}
 		/>
 	);
@@ -114,7 +120,7 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 						{t("link.openInAO")}
 					</ContextMenuItem>
 				)}
-				{webLink && (
+				{webLink && !inAppOnly && (
 					<ContextMenuItem onSelect={() => void openLinkInSystemBrowser(href)}>
 						<ExternalLink aria-hidden="true" />
 						{t("link.openInExternalBrowser")}

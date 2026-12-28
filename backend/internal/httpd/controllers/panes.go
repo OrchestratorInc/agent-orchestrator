@@ -3,7 +3,6 @@ package controllers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -127,11 +127,28 @@ type PanesController struct {
 // authorize checks that the caller holds the capability of the session it
 // names. It writes the error response and returns false when it does not.
 func (c *PanesController) authorize(w http.ResponseWriter, r *http.Request, sessionID domain.SessionID) bool {
-	if c.Sessions == nil || c.Capabilities == nil {
+	return authorizeSessionCapability(w, r, c.Sessions, c.Capabilities, sessionID, "PANE_CAPABILITY_INVALID",
+		"Pane commands need the owning session's capability; run ao pane from inside that session")
+}
+
+// authorizeSessionCapability checks that the caller holds the capability of
+// the live session it names, for routes an agent calls from inside its own
+// session (ao pane, ao cloud). It writes the error response (deniedCode and
+// deniedMessage for a missing or wrong capability) and returns false when the
+// caller does not.
+func authorizeSessionCapability(
+	w http.ResponseWriter,
+	r *http.Request,
+	sessions PaneSessionLookup,
+	capabilities SessionCapabilityValidator,
+	sessionID domain.SessionID,
+	deniedCode, deniedMessage string,
+) bool {
+	if sessions == nil || capabilities == nil {
 		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
 		return false
 	}
-	sess, err := c.Sessions.Get(r.Context(), sessionID)
+	sess, err := sessions.Get(r.Context(), sessionID)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return false
@@ -140,9 +157,8 @@ func (c *PanesController) authorize(w http.ResponseWriter, r *http.Request, sess
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "SESSION_TERMINATED", "Session is terminated", nil)
 		return false
 	}
-	if !c.Capabilities.Valid(sessionID, strings.TrimSpace(r.Header.Get(browserCapabilityHeader)), sess.Metadata.BrowserCapabilityVerifier) {
-		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "PANE_CAPABILITY_INVALID",
-			"Pane commands need the owning session's capability; run ao pane from inside that session", nil)
+	if !capabilities.Valid(sessionID, strings.TrimSpace(r.Header.Get(browserCapabilityHeader)), sess.Metadata.BrowserCapabilityVerifier) {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", deniedCode, deniedMessage, nil)
 		return false
 	}
 	return true

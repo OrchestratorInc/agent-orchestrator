@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { avcCodecString, findNals, framePayload, MultipartParser } from "./device-stream";
 

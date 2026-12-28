@@ -98,7 +98,7 @@ describe("GitHub onboarding step telemetry", () => {
 		fireEvent.click(screen.getByRole("button"));
 		login.isError = true;
 		rerender(<GitHubSetupPanel onReady={vi.fn()} />);
-		expect(sentryFailure.mock.calls).toEqual([["gh_sign_in", "start_failed", "gh"]]);
+		expect(sentryFailure.mock.calls).toEqual([["gh_sign_in", "start_failed", "gh", undefined, undefined]]);
 		expect(capture).toHaveBeenLastCalledWith("ao.onboarding.action_finished", expect.objectContaining({ action: "gh_sign_in", outcome: "failed", reason: "start_failed" }));
 	});
 

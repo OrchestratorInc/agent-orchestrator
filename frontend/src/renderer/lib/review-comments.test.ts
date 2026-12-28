@@ -1,7 +1,8 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { noPRDetails } from "./pr-display";
-import { buildReviewBlocks, providerReviewId, reviewCommentIsOpen, type ReviewComment } from "./review-comments";
+import { buildReviewBlocks, providerReviewId, reviewCommentIsOpen, reviewerRowKey, type ReviewComment } from "./review-comments";
 import type { PRReviewState, ReviewRunFacts } from "./session-reviews";
 
 const PR_URL = "https://github.com/acme/repo/pull/3";
@@ -232,6 +233,56 @@ describe("buildReviewBlocks", () => {
 		expect(block.comments).toEqual([expect.objectContaining({ kind: "comment", author: "maya", body: "Update the docs too.", delivered: false })]);
 	});
 
+	describe("a review bot's walkthrough", () => {
+		const walkthrough = { id: "w1", author: "coderabbitai[bot]", isBot: true, url: `${PR_URL}#issuecomment-9`, createdAt: "2026-06-16T10:30:00Z", body: "## Walkthrough" };
+		const botThread = (id: string, resolved: boolean) => thread(id, "coderabbitai", "Rename this.", { resolved });
+		const walkthroughOf = (block: ReturnType<typeof blockFor>) => block.comments.find((comment) => comment.key === "comment:w1")!;
+
+		it("moves to Resolved once every thread the bot started is resolved", () => {
+			const block = blockFor({ provider: summary({ conversation: [walkthrough], threads: [botThread("t1", true), botThread("t2", true)] }) });
+
+			expect(walkthroughOf(block)).toMatchObject({ kind: "comment", resolved: true });
+			expect(reviewCommentIsOpen(walkthroughOf(block))).toBe(false);
+			expect(block).toMatchObject({ openCount: 0, resolvedCount: 3 });
+		});
+
+		it("stays open while one of the bot's threads is unresolved", () => {
+			const block = blockFor({ provider: summary({ conversation: [walkthrough], threads: [botThread("t1", true), botThread("t2", false)] }) });
+
+			expect(walkthroughOf(block).resolved).toBe(false);
+			expect(block.openCount).toBe(2);
+		});
+
+		it("is not held open by a person's or another bot's unresolved thread", () => {
+			const block = blockFor({
+				provider: summary({
+					conversation: [walkthrough],
+					threads: [botThread("t1", true), thread("t2", "maya", "Why?"), thread("t3", "copilot-pull-request-reviewer", "Nit.")],
+				}),
+			});
+
+			expect(walkthroughOf(block).resolved).toBe(true);
+		});
+
+		it("reads the summary's unresolved links before the PR's threads are loaded", () => {
+			const unresolved = { reviewerId: "coderabbitai[bot]", isBot: true, links: [{ autoInjectReview: false, url: `${PR_URL}#discussion_r1`, body: "Rename this." }] };
+			const reviews = [{ reviewerId: "coderabbitai[bot]", isBot: true, verdict: "commented", submittedAt: "2026-06-16T10:20:00Z", autoInjectReview: false }];
+			const loading = blockFor({ provider: summary({ conversation: [walkthrough], review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [unresolved], reviews } as unknown as SessionPRSummary["review"] }) });
+			const addressed = blockFor({ provider: summary({ conversation: [walkthrough], review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [], resolvedBy: [unresolved], reviews } as unknown as SessionPRSummary["review"] }) });
+
+			expect(walkthroughOf(loading).resolved).toBe(false);
+			expect(walkthroughOf(addressed).resolved).toBe(true);
+		});
+
+		it("leaves a person's top-level comment open", () => {
+			const note = { id: "c1", author: "maya", isBot: false, url: `${PR_URL}#issuecomment-1`, createdAt: "2026-06-16T11:00:00Z", body: "Update the docs too." };
+			const block = blockFor({ provider: summary({ conversation: [note], threads: [] }) });
+
+			expect(block.comments[0]).toMatchObject({ kind: "comment", resolved: false });
+			expect(block.openCount).toBe(1);
+		});
+	});
+
 	it("orders the newest review first, its summary before its inline comments down the files", () => {
 		const block = blockFor({
 			states: [state()],
@@ -307,6 +358,113 @@ describe("buildReviewBlocks", () => {
 		});
 		expect(block.reviewers.map((reviewer) => [reviewer.id, reviewer.canRerequest])).toEqual([["maya", true], ["coderabbitai[bot]", false]]);
 		expect(block.comments.map((comment) => [comment.author, comment.rerequestReviewerId])).toEqual([["maya", "maya"], ["coderabbitai[bot]", undefined]]);
+	});
+
+	// An app and a person can share a base login; the newer bot review must not hide the person or replace their review.
+	it("keeps a person apart from a bot with the same base login", () => {
+		const block = blockFor({
+			provider: summary({
+				requestedReviewers: [{ login: "dana", isTeam: false }],
+				review: {
+					decision: "changes_requested",
+					hasUnresolvedHumanComments: false,
+					unresolvedBy: [],
+					reviews: [
+						{ reviewerId: "dana", verdict: "changes_requested", submittedAt: "2026-06-15T11:00:00Z", reviewUrl: `${PR_URL}#pullrequestreview-11`, body: "Please fix.", autoInjectReview: false },
+						{ reviewerId: "dana[bot]", isBot: true, verdict: "changes_requested", submittedAt: "2026-06-16T11:00:00Z", reviewUrl: `${PR_URL}#pullrequestreview-12`, body: "Automated check.", autoInjectReview: false },
+					],
+				},
+			}),
+		});
+		expect(block.reviewers.map((reviewer) => [reviewer.id, reviewer.isBot, reviewer.status])).toEqual([
+			["dana[bot]", true, "changes_requested"],
+			// Asked again: the request is for the person, not the app.
+			["dana", false, "pending"],
+		]);
+		expect(block.comments.map((comment) => [comment.author, comment.earlier])).toEqual([["dana[bot]", false], ["dana", false]]);
+	});
+
+	// GitHub lists apps among requested reviewers (re-requesting Copilot), with no
+	// flag saying so: the request must turn the bot's own row pending, not add a second.
+	it("turns a re-requested bot's row pending rather than listing it twice", () => {
+		const block = blockFor({
+			provider: summary({
+				requestedReviewers: [{ login: "copilot-pull-request-reviewer", isTeam: false }],
+				review: {
+					decision: "none",
+					hasUnresolvedHumanComments: false,
+					unresolvedBy: [],
+					reviews: [
+						{ reviewerId: "copilot-pull-request-reviewer[bot]", isBot: true, verdict: "none", submittedAt: "2026-06-15T11:00:00Z", reviewUrl: `${PR_URL}#pullrequestreview-21`, body: "Reviewed 3 files.", autoInjectReview: false },
+					],
+				},
+			}),
+		});
+		expect(block.reviewers.map((reviewer) => [reviewer.id, reviewer.isBot, reviewer.status])).toEqual([
+			["copilot-pull-request-reviewer[bot]", true, "pending"],
+		]);
+	});
+
+	// The person "dana" and an app GitHub's GraphQL names "dana" share an id; their rows' keys must not.
+	it("gives a person and a same-named bot different row keys", () => {
+		const block = blockFor({
+			provider: summary({
+				review: {
+					decision: "changes_requested",
+					hasUnresolvedHumanComments: false,
+					unresolvedBy: [],
+					reviews: [
+						{ reviewerId: "dana", verdict: "changes_requested", submittedAt: "2026-06-15T11:00:00Z", reviewUrl: `${PR_URL}#pullrequestreview-31`, body: "Please fix.", autoInjectReview: false },
+						{ reviewerId: "dana", isBot: true, verdict: "changes_requested", submittedAt: "2026-06-16T11:00:00Z", reviewUrl: `${PR_URL}#pullrequestreview-32`, body: "Automated check.", autoInjectReview: false },
+					],
+				},
+			}),
+		});
+		const keys = block.reviewers.map(reviewerRowKey);
+		expect(block.reviewers.map((reviewer) => reviewer.id)).toEqual(["dana", "dana"]);
+		expect(new Set(keys).size).toBe(keys.length);
+	});
+
+	// A request that names the app ("dana[bot]") is the app's, even when a person "dana" reviewed too.
+	it("turns the bot's row pending, not the same-named person's, for a [bot] request", () => {
+		const block = blockFor({
+			provider: summary({
+				review: {
+					decision: "changes_requested",
+					hasUnresolvedHumanComments: false,
+					unresolvedBy: [],
+					reviews: [
+						{ reviewerId: "dana", verdict: "changes_requested", submittedAt: "2026-06-15T11:00:00Z", reviewUrl: `${PR_URL}#pullrequestreview-51`, body: "Please fix.", autoInjectReview: false },
+						{ reviewerId: "dana", isBot: true, verdict: "changes_requested", submittedAt: "2026-06-16T11:00:00Z", reviewUrl: `${PR_URL}#pullrequestreview-52`, body: "Automated check.", autoInjectReview: false },
+					],
+				},
+				requestedReviewers: [{ login: "dana[bot]", isTeam: false }],
+			}),
+		});
+		expect(block.reviewers.map((reviewer) => [reviewer.id, reviewer.isBot, reviewer.status, reviewer.canRerequest])).toEqual([
+			["dana", true, "pending", false],
+			["dana", false, "changes_requested", true],
+		]);
+	});
+
+	// A GitHub user may be called "orchestrator": their row and the Orchestrator reviewer's must still differ.
+	it("keeps a person named orchestrator apart from the Orchestrator reviewer", () => {
+		const block = blockFor({
+			runs: [run({ verdict: "changes_requested" })],
+			provider: summary({
+				review: {
+					decision: "changes_requested",
+					hasUnresolvedHumanComments: false,
+					unresolvedBy: [],
+					reviews: [
+						{ reviewerId: "orchestrator", verdict: "changes_requested", submittedAt: "2026-06-15T11:00:00Z", reviewUrl: `${PR_URL}#pullrequestreview-41`, body: "Rename this.", autoInjectReview: false },
+					],
+				},
+			}),
+		});
+		expect(block.reviewers.map((reviewer) => [reviewer.id, reviewer.orchestrator])).toEqual([["orchestrator", true], ["orchestrator", false]]);
+		const keys = block.reviewers.map(reviewerRowKey);
+		expect(new Set(keys).size).toBe(keys.length);
 	});
 
 	it("titles a PR from its review state, then the provider, then its number", () => {

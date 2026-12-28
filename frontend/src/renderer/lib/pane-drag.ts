@@ -1,40 +1,119 @@
+import { hideDropLine, setRowDragCursor, showDropLine, type DropAxis, type DropEdge } from "@aoagents/product-ui";
 import type { ClientRect } from "./pane-split";
 
 /**
  * Dragging a tab out of a tab strip to split the center pane.
  *
  * A tab press starts its strip's own reorder drag. Once the pointer leaves the
- * strip vertically, or the press is held still for a moment, the tab lifts
- * out (so a held tab can also be moved sideways onto another tab to merge): the strip's reorder stops, a ghost of
- * the tab follows the pointer and the drop target (the session view) shows
- * where the tab would land. Everything during the drag is imperative DOM work
- * batched to one write per frame: the ghost moves by transform, the preview
- * box only moves when the zone under the pointer changes, and React renders
- * nothing until the drop commits.
+ * strip vertically (or sideways, when a target takes tabs that way), or the
+ * press is held still for a moment, the tab lifts out (so a held tab can also
+ * be moved sideways onto another tab to merge): the strip's reorder stops, the
+ * tab stays dimmed where it is, the cursor turns to grabbing (not-allowed where
+ * nothing takes it), and the area a new pane would take is highlighted (or, in
+ * a strip, the drop line marks the slot). Nothing follows the pointer, and
+ * React renders nothing until the drop commits.
  */
 
 export type PaneDropResolution = {
-	/** Viewport box the tab would occupy. */
-	rect: ClientRect;
-	/** A short line shown inside the preview, naming what releasing here does. */
-	label?: string;
+	/** Where a tab lands in a strip: the drop line against a tab or the strip's end. */
+	line?: { target: Element; edge: DropEdge; axis: DropAxis };
+	/** Where a new pane opens: the part of the screen it will take, highlighted, and the screen it is in. */
+	area?: ClientRect & { within?: Element };
 	commit: () => void;
 };
+
+let areaElement: HTMLElement | null = null;
+
+/** Shows where a drop lands: the area a new pane takes, or the drop line in a strip. */
+export function showPaneDrop(resolution: PaneDropResolution | null | undefined): void {
+	const area = resolution?.area;
+	if (area) {
+		if (!areaElement?.isConnected) areaElement = document.body.appendChild(Object.assign(document.createElement("div"), { className: "pane-drop-area" }));
+		areaElement.style.transform = `translate3d(${area.left}px, ${area.top}px, 0)`;
+		areaElement.style.width = `${area.width}px`;
+		areaElement.style.height = `${area.height}px`;
+		areaElement.style.borderRadius = panelCorners(area);
+	} else {
+		areaElement?.remove();
+		areaElement = null;
+	}
+	if (resolution?.line) showDropLine(resolution.line.target, resolution.line.edge, resolution.line.axis);
+	else hideDropLine();
+}
+
+/** Rounds only the corners of the area that sit on the rounded corners of the panel around it. */
+function panelCorners(area: ClientRect & { within?: Element }): string {
+	let panel = area.within ?? null;
+	while (panel && panel !== document.body && getComputedStyle(panel).borderTopLeftRadius === "0px") panel = panel.parentElement;
+	if (!panel || panel === document.body) return "0";
+	const frame = panel.getBoundingClientRect();
+	const radius = getComputedStyle(panel).borderTopLeftRadius;
+	const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+	const top = near(area.top, frame.top);
+	const bottom = near(area.top + area.height, frame.bottom);
+	const left = near(area.left, frame.left);
+	const right = near(area.left + area.width, frame.right);
+	return [top && left, top && right, bottom && right, bottom && left].map((round) => (round ? radius : "0")).join(" ");
+}
+
+export function hidePaneDrop(): void {
+	showPaneDrop(null);
+}
 
 export type PaneDropTarget = {
 	/** Whether this tab can leave its strip at all. */
 	canDrag: (key: string) => boolean;
 	resolve: (key: string, x: number, y: number) => PaneDropResolution | null;
+	/** Targets are asked highest first; the first to resolve a point takes it. */
+	priority?: number;
+	/** Its tabs also lift when pulled out of the strip's left or right end. */
+	sideways?: boolean;
 };
 
-let dropTarget: PaneDropTarget | null = null;
+/** A line against a tab, or against the visible end of its strip when the strip has scrolled the tab out of view. */
+export function tabDropLine(tab: Element, edge: DropEdge): PaneDropResolution["line"] {
+	let strip: Element | null = tab.parentElement;
+	while (strip && strip !== document.body && !/^(auto|scroll|hidden|clip)$/.test(getComputedStyle(strip).overflowX)) strip = strip.parentElement;
+	if (strip && strip !== document.body) {
+		const box = tab.getBoundingClientRect();
+		const view = strip.getBoundingClientRect();
+		if (view.width > 0 && box.right <= view.left) return { target: strip, edge: "before", axis: "x" };
+		if (view.width > 0 && box.left >= view.right) return { target: strip, edge: "after", axis: "x" };
+	}
+	return { target: tab, edge, axis: "x" };
+}
 
-/** The session view registers itself while it can take dropped tabs. */
+const dropTargets: PaneDropTarget[] = [];
+
+/**
+ * Anything that can take a dropped tab registers itself while it can: the
+ * session view for splits, the tab dock for moves between the center pane and
+ * the right sidebar. A target is only asked about tabs it says it can drag.
+ */
 export function registerPaneDropTarget(target: PaneDropTarget): () => void {
-	dropTarget = target;
+	dropTargets.push(target);
+	dropTargets.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
 	return () => {
-		if (dropTarget === target) dropTarget = null;
+		const index = dropTargets.indexOf(target);
+		if (index !== -1) dropTargets.splice(index, 1);
 	};
+}
+
+function canDragKey(key: string): boolean {
+	return dropTargets.some((target) => target.canDrag(key));
+}
+
+function leavesSideways(key: string): boolean {
+	return dropTargets.some((target) => target.sideways && target.canDrag(key));
+}
+
+function resolveDrop(key: string, x: number, y: number): PaneDropResolution | null {
+	for (const target of dropTargets) {
+		if (!target.canDrag(key)) continue;
+		const resolution = target.resolve(key, x, y);
+		if (resolution) return resolution;
+	}
+	return null;
 }
 
 /** Distance past the strip's edge before a tab lifts out of it. */
@@ -45,8 +124,6 @@ const HOLD_MS = 320;
 const HOLD_SLOP_PX = 5;
 /** How far a pane header moves before it lifts. */
 const LIFT_DISTANCE_PX = 4;
-/** Matches the preview's CSS fade so the nodes leave after it. */
-const FADE_MS = 150;
 
 type ActiveDrag = {
 	key: string;
@@ -54,8 +131,6 @@ type ActiveDrag = {
 	source: HTMLElement;
 	strip: DOMRect;
 	detached: boolean;
-	grabX: number;
-	grabY: number;
 	x: number;
 	y: number;
 	startX: number;
@@ -64,10 +139,7 @@ type ActiveDrag = {
 	pressTarget: EventTarget | null;
 	holdTimer: number | null;
 	frame: number | null;
-	ghost: HTMLElement | null;
-	preview: HTMLElement | null;
-	previewShown: boolean;
-	resolution: PaneDropResolution | null;
+	sideways: boolean;
 	onDetach?: () => void;
 	/** A pane header lifts on the first real movement, not at the strip's edge. */
 	immediate: boolean;
@@ -81,8 +153,8 @@ export function isPaneTabDragging(): boolean {
 }
 
 /**
- * Call from a tab's pointerdown. `source` is the element that looks like the
- * tab (it is cloned for the ghost). `onDetach` stops the strip's own drag.
+ * Call from a tab's pointerdown. `source` is the tab, dimmed while it is
+ * dragged. `onDetach` stops the strip's own drag.
  */
 export function beginPaneTabDrag(
 	event: { pointerId: number; clientX: number; clientY: number; button: number; target?: EventTarget | null },
@@ -92,16 +164,14 @@ export function beginPaneTabDrag(
 	options?: { immediate?: boolean },
 ): void {
 	if (event.button !== 0 || active) return;
-	if (!dropTarget?.canDrag(key)) return;
-	const strip = (source.closest("[role=tablist]") ?? source).getBoundingClientRect();
+	if (!canDragKey(key)) return;
+	const strip = (source.closest("[role=tablist], [data-tab-strip]") ?? source).getBoundingClientRect();
 	const drag: ActiveDrag = {
 		key,
 		pointerId: event.pointerId,
 		source,
 		strip,
 		detached: false,
-		grabX: 0,
-		grabY: 0,
 		x: event.clientX,
 		y: event.clientY,
 		startX: event.clientX,
@@ -109,10 +179,7 @@ export function beginPaneTabDrag(
 		pressTarget: event.target ?? null,
 		holdTimer: null,
 		frame: null,
-		ghost: null,
-		preview: null,
-		previewShown: false,
-		resolution: null,
+		sideways: !options?.immediate && leavesSideways(key),
 		onDetach,
 		immediate: Boolean(options?.immediate),
 		cleanup: () => {},
@@ -129,7 +196,8 @@ export function beginPaneTabDrag(
 			}
 			const outside = drag.immediate
 				? Math.hypot(drag.x - drag.startX, drag.y - drag.startY) > LIFT_DISTANCE_PX
-				: drag.y > drag.strip.bottom + DETACH_DISTANCE_PX || drag.y < drag.strip.top - DETACH_DISTANCE_PX;
+				: drag.y > drag.strip.bottom + DETACH_DISTANCE_PX || drag.y < drag.strip.top - DETACH_DISTANCE_PX
+					|| (drag.sideways && (drag.x > drag.strip.right + DETACH_DISTANCE_PX || drag.x < drag.strip.left - DETACH_DISTANCE_PX));
 			if (!outside) return;
 			detach(drag);
 		}
@@ -177,50 +245,14 @@ export function beginPaneTabDrag(
 function detach(drag: ActiveDrag): void {
 	drag.detached = true;
 	drag.onDetach?.();
-	// The ghost is a copy of the tab itself at its exact size, measured from
-	// the tab's frame rather than the wrapper the press landed on.
-	const frameSelector = "[data-terminal-tab-frame], [data-pane-drag-chip]";
-	const frame = (drag.source.matches(frameSelector)
-		? drag.source
-		: drag.source.querySelector<HTMLElement>(frameSelector)) ?? drag.source;
-	const box = frame.getBoundingClientRect();
-	drag.grabX = Math.min(Math.max(drag.x - box.left, 0), box.width);
-	drag.grabY = Math.min(Math.max(drag.y - box.top, 0), box.height);
 	// Keep the pointer stream even over iframes and native-feeling surfaces.
 	try {
 		drag.source.setPointerCapture(drag.pointerId);
 	} catch {
 		// The pointer may already be released; pointerup ends the drag anyway.
 	}
-	const ghost = document.createElement("div");
-	ghost.className = "pane-drag-ghost";
-	// macOS tabs (floating bar or native fullscreen) are pills; carry that over so
-	// the ghost looks like the tab it lifted.
-	if (drag.source.closest(".center-panel-shell--tab-pills")) ghost.classList.add("center-panel-shell--tab-pills");
-	ghost.setAttribute("aria-hidden", "true");
-	ghost.style.width = `${box.width}px`;
-	ghost.style.height = `${box.height}px`;
-	const clone = frame.cloneNode(true) as HTMLElement;
-	clone.removeAttribute("id");
-	clone.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
-	clone.removeAttribute("data-testid");
-	ghost.appendChild(clone);
-	ghost.style.transform = ghostTransform(drag);
-	document.body.appendChild(ghost);
-	const preview = document.createElement("div");
-	preview.className = "pane-drop-preview";
-	preview.setAttribute("aria-hidden", "true");
-	document.body.appendChild(preview);
-	drag.ghost = ghost;
-	drag.preview = preview;
 	drag.source.setAttribute("data-pane-drag-source", "");
-	document.body.classList.add("is-pane-dragging");
-	// Lift on the next frame so the ghost fades and scales in from the tab.
-	requestAnimationFrame(() => ghost.setAttribute("data-lifted", ""));
-}
-
-function ghostTransform(drag: ActiveDrag): string {
-	return `translate3d(${Math.round(drag.x - drag.grabX)}px, ${Math.round(drag.y - drag.grabY)}px, 0)`;
+	setRowDragCursor("none");
 }
 
 function schedule(drag: ActiveDrag): void {
@@ -233,46 +265,9 @@ function schedule(drag: ActiveDrag): void {
 }
 
 function paint(drag: ActiveDrag): void {
-	if (drag.ghost) drag.ghost.style.transform = ghostTransform(drag);
-	const resolution = dropTarget?.resolve(drag.key, drag.x, drag.y) ?? null;
-	drag.resolution = resolution;
-	const preview = drag.preview;
-	if (!preview) return;
-	if (!resolution) {
-		if (drag.previewShown) preview.removeAttribute("data-visible");
-		drag.previewShown = false;
-		return;
-	}
-	// The label can change while the box stays (a pane header over its own strip).
-	if ((preview.dataset.label ?? "") !== (resolution.label ?? "")) {
-		if (resolution.label) preview.dataset.label = resolution.label;
-		else delete preview.dataset.label;
-	}
-	const { left, top, width, height } = resolution.rect;
-	const next = `${left}|${top}|${width}|${height}`;
-	if (preview.dataset.box === next && drag.previewShown) return;
-	if (!drag.previewShown) {
-		// Appear in place: no slide in from wherever the box last was.
-		preview.setAttribute("data-instant", "");
-		placePreview(preview, resolution.rect);
-		void preview.offsetWidth;
-		preview.removeAttribute("data-instant");
-		preview.setAttribute("data-visible", "");
-		drag.previewShown = true;
-	} else {
-		placePreview(preview, resolution.rect);
-	}
-	preview.dataset.box = next;
-}
-
-/** The preview floats a little inside the pane it stands for. */
-const PREVIEW_INSET_PX = 4;
-
-function placePreview(preview: HTMLElement, rect: ClientRect): void {
-	preview.style.left = `${rect.left + PREVIEW_INSET_PX}px`;
-	preview.style.top = `${rect.top + PREVIEW_INSET_PX}px`;
-	preview.style.width = `${Math.max(0, rect.width - 2 * PREVIEW_INSET_PX)}px`;
-	preview.style.height = `${Math.max(0, rect.height - 2 * PREVIEW_INSET_PX)}px`;
+	const resolution = resolveDrop(drag.key, drag.x, drag.y);
+	showPaneDrop(resolution);
+	setRowDragCursor(resolution ? "grabbing" : "none");
 }
 
 function finish(drag: ActiveDrag, commit: boolean): void {
@@ -298,18 +293,9 @@ function finish(drag: ActiveDrag, commit: boolean): void {
 		if (commit && stayedPut && drag.pressTarget instanceof HTMLElement && drag.pressTarget.isConnected) drag.pressTarget.click();
 	}, 0);
 	// Resolve against the final pointer position, not the last painted frame.
-	const resolution = commit && !stayedPut ? (dropTarget?.resolve(drag.key, drag.x, drag.y) ?? null) : null;
+	const resolution = commit && !stayedPut ? resolveDrop(drag.key, drag.x, drag.y) : null;
 	drag.source.removeAttribute("data-pane-drag-source");
-	document.body.classList.remove("is-pane-dragging");
-	const { ghost, preview } = drag;
-	if (ghost) {
-		ghost.removeAttribute("data-lifted");
-		ghost.setAttribute("data-leaving", "");
-	}
-	preview?.removeAttribute("data-visible");
-	window.setTimeout(() => {
-		ghost?.remove();
-		preview?.remove();
-	}, FADE_MS);
+	hidePaneDrop();
+	setRowDragCursor(null);
 	resolution?.commit();
 }

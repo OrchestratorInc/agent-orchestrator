@@ -2,21 +2,19 @@ package agyacp
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
-	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // serverPathEnvVar points AO at an exact agy_acp_server executable, like
 // AO_CLAUDE_ACP_COMMAND does for Claude's adapter.
-const serverPathEnvVar = "AO_AGY_ACP_SERVER_PATH"
+const serverPathEnvVar = agy.ACPServerPathEnvVar
 
 // harnessPathEnvVar is how the server finds its localharness_external helper
 // when it is not on PATH, for example when agy_acp_server is a symlink.
@@ -60,7 +58,7 @@ func newResolver(agyCLI func(context.Context) (string, error)) resolver {
 	return resolver{
 		getenv: os.Getenv, isFile: isExecutableFile,
 		agyCLI: agyCLI, resolveSpec: binaryutil.ResolveBinary,
-		cliVersion: cachedCLIVersion,
+		cliVersion: agy.CLIVersion,
 	}
 }
 
@@ -92,42 +90,6 @@ func (r resolver) target(ctx context.Context) (launchTarget, error) {
 	return launchTarget{path: server}, nil
 }
 
-// cliVersionTimeout bounds `agy --version`, which answers in well under a
-// second.
-const cliVersionTimeout = 10 * time.Second
-
-type cliVersionKey struct {
-	path    string
-	size    int64
-	modTime time.Time
-}
-
-// cliVersions caches `agy --version` per binary, so a launch does not run it
-// again until the CLI is replaced or updated.
-var cliVersions sync.Map // cliVersionKey -> string
-
-func cachedCLIVersion(ctx context.Context, cli string) (string, error) {
-	info, err := os.Stat(cli)
-	if err != nil {
-		return "", err
-	}
-	key := cliVersionKey{path: cli, size: info.Size(), modTime: info.ModTime()}
-	if cached, ok := cliVersions.Load(key); ok {
-		if version, ok := cached.(string); ok {
-			return version, nil
-		}
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, cliVersionTimeout)
-	defer cancel()
-	out, err := aoprocess.CommandContext(probeCtx, cli, "--version").Output()
-	if err != nil {
-		return "", fmt.Errorf("agy --version: %w", err)
-	}
-	version := strings.TrimSpace(string(out))
-	cliVersions.Store(key, version)
-	return version, nil
-}
-
 // serverPath resolves, in order: the explicit override, the server installed
 // beside the agy CLI, then PATH and the usual install directories. An override
 // that does not exist is an error rather than a silent fallback, because it
@@ -135,7 +97,7 @@ func cachedCLIVersion(ctx context.Context, cli string) (string, error) {
 func (r resolver) serverPath(ctx context.Context) (string, error) {
 	if override := strings.TrimSpace(r.getenv(serverPathEnvVar)); override != "" {
 		if !r.isFile(override) {
-			return "", fmt.Errorf("%s=%q is not an executable file", serverPathEnvVar, override)
+			return "", errors.Errorf("%s=%q is not an executable file", serverPathEnvVar, override)
 		}
 		return override, nil
 	}
@@ -148,7 +110,7 @@ func (r resolver) serverPath(ctx context.Context) (string, error) {
 	}
 	path, err := r.resolveSpec(ctx, serverSpec)
 	if err != nil {
-		return "", fmt.Errorf("antigravity ACP server is not installed (update agy to %s or newer, which "+
+		return "", errors.Errorf("antigravity ACP server is not installed (update agy to %s or newer, which "+
 			"includes `agy acp`; or install Google's ACP registry entry \"antigravity-acp\" beside agy or "+
 			"on PATH, or set %s): %w", minimumCLIACPVersion, serverPathEnvVar, err)
 	}

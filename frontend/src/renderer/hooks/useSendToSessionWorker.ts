@@ -1,10 +1,20 @@
+import { SEND_MESSAGE_MAX_BYTES } from "../../../../packages/shared/review/review-messages";
 import { apiErrorException } from "../lib/api-error-exception";
 import type { WorkspaceSession } from "../types/workspace";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "./useCloudCp";
 
 /**
- * Sends a message to the session's worker agent the way its mode takes one:
+ * The longest message useSendToSessionWorker can deliver to this session, in
+ * UTF-8 bytes: only a terminal session's /send has a limit. Cloud and chat
+ * messages have none, so this is undefined for them.
+ */
+export function sessionWorkerMessageMaxBytes(session: Pick<WorkspaceSession, "cloud" | "mode">): number | undefined {
+	return session.cloud || session.mode === "chat" ? undefined : SEND_MESSAGE_MAX_BYTES;
+}
+
+/**
+ * Forwards review comments to the session's worker agent the way its mode takes a message:
  * Cloud through the control plane, a chat session as a conversation message,
  * a terminal session as typed input.
  */
@@ -12,7 +22,7 @@ export function useSendToSessionWorker(session: WorkspaceSession, hostId?: strin
 	const { client: cloudClient } = useCloudCp();
 	return async (message: string, fallbackError: string) => {
 		if (session.cloud) {
-			await cloudClient.sendSessionMessage(session.cloud.orgId, session.id, { text: message });
+			await cloudClient.sendSessionMessage(session.cloud.orgId, session.id, { text: message }, { quotesOthers: true });
 			return;
 		}
 		if (session.mode === "chat") {

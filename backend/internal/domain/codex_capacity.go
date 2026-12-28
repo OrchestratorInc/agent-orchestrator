@@ -41,6 +41,9 @@ type CodexCapacityBucket struct {
 	Primary     *CodexCapacityWindow      `json:"primary,omitempty"`
 	Secondary   *CodexCapacityWindow      `json:"secondary,omitempty"`
 	Reached     CodexCapacityReachedState `json:"reached" enum:"not_reached,reached,unknown"`
+	// InvalidWindow is set when the provider reported a window that was
+	// dropped for a missing or out-of-range usage percent.
+	InvalidWindow bool `json:"-"`
 }
 
 // CodexResetCreditsSummary is the safe subset of provider-reported usage-limit
@@ -105,12 +108,3 @@ const (
 	CodexCapacityReasonProviderUnavailable = "capacity_provider_unavailable"
 	CodexCapacityReasonCheckStopped        = "capacity_check_stopped"
 )
-
-// CompactCodexCapacity removes bucket details for ordinary session reads.
-func CompactCodexCapacity(snapshot CodexCapacitySnapshot) CodexCapacitySummary {
-	return CodexCapacitySummary{
-		State: snapshot.State, Freshness: snapshot.Freshness, Plan: snapshot.Plan,
-		UsedPercent: snapshot.UsedPercent, RemainingPercent: snapshot.RemainingPercent, ResetsAt: snapshot.ResetsAt,
-		ObservedAt: snapshot.ObservedAt, ReasonCode: snapshot.ReasonCode, Reason: snapshot.Reason,
-	}
-}

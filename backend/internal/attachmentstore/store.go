@@ -8,8 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
-	"fmt"
+	"encoding/json"
 	"hash/fnv"
 	"io"
 	"io/fs"
@@ -18,7 +17,11 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -67,6 +70,9 @@ type Store struct {
 	dataDir string
 	// ponytail: fixed stripes bound memory; use keyed locks if unrelated uploads contend.
 	projectionLocks [64]sync.Mutex
+	deliveryLocks   sync.Map // [session, delivery handle] -> completion channel
+	spaceMu         sync.Mutex
+	reserved        int64
 }
 
 func (s *Store) projectionLock(id domain.SessionID) *sync.Mutex {
@@ -105,22 +111,22 @@ func (s *Store) PutSource(ctx context.Context, id domain.SessionID, workspacePat
 	}
 	sessionRoot, err := s.openCanonicalSession(ctx, id, true)
 	if err != nil {
-		return fmt.Errorf("open canonical attachment directory: %w", err)
+		return errors.Errorf("open canonical attachment directory: %w", err)
 	}
 	defer func() { _ = sessionRoot.Close() }()
 	rollback := func(cause error) error {
 		if removeErr := sessionRoot.Remove(name); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
-			return errors.Join(cause, fmt.Errorf("rollback canonical attachment: %w", removeErr))
+			return errors.Join(cause, errors.Errorf("rollback canonical attachment: %w", removeErr))
 		}
 		return cause
 	}
 	canonical, _, err := openRegularFile(ctx, sessionRoot, name, noLimit)
 	if err != nil {
-		return rollback(fmt.Errorf("open canonical attachment: %w", err))
+		return rollback(errors.Errorf("open canonical attachment: %w", err))
 	}
 	defer func() { _ = canonical.Close() }()
-	if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, canonical, false, noLimit); err != nil {
-		return rollback(fmt.Errorf("write workspace attachment: %w", err))
+	if err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), name, canonical, false); err != nil {
+		return rollback(errors.Errorf("write workspace attachment: %w", err))
 	}
 	return nil
 }
@@ -174,11 +180,11 @@ func (s *Store) writeCanonicalReader(ctx context.Context, id domain.SessionID, n
 	}
 	sessionRoot, err := s.openCanonicalSession(ctx, id, true)
 	if err != nil {
-		return fmt.Errorf("open canonical attachment directory: %w", err)
+		return errors.Errorf("open canonical attachment directory: %w", err)
 	}
 	defer func() { _ = sessionRoot.Close() }()
 	if err := writeReaderAtomicRoot(ctx, sessionRoot, ".", name, source, false, maxBytes); err != nil {
-		return fmt.Errorf("write canonical attachment: %w", err)
+		return errors.Errorf("write canonical attachment: %w", err)
 	}
 	return nil
 }
@@ -193,7 +199,7 @@ func (s *Store) Upload(ctx context.Context, body io.Reader) (string, int64, erro
 	}
 	root, err := s.openUploadsRoot(ctx)
 	if err != nil {
-		return "", 0, fmt.Errorf("open attachment uploads: %w", err)
+		return "", 0, errors.Errorf("open attachment uploads: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 	sweepUploads(ctx, root, time.Now())
@@ -219,10 +225,10 @@ const uploadPrefix = "upload-"
 func ValidateUploadID(id string) error {
 	suffix, ok := strings.CutPrefix(id, uploadPrefix)
 	if !ok || len(suffix) != 32 {
-		return fmt.Errorf("invalid attachment upload id %q", id)
+		return errors.Errorf("invalid attachment upload id %q", id)
 	}
 	if _, err := hex.DecodeString(suffix); err != nil || strings.ToLower(suffix) != suffix {
-		return fmt.Errorf("invalid attachment upload id %q", id)
+		return errors.Errorf("invalid attachment upload id %q", id)
 	}
 	return nil
 }
@@ -241,7 +247,7 @@ func (s *Store) linkUpload(ctx context.Context, id domain.SessionID, name, uploa
 	}
 	sessionRoot, err := s.openCanonicalSession(ctx, id, true)
 	if err != nil {
-		return fmt.Errorf("open canonical attachment directory: %w", err)
+		return errors.Errorf("open canonical attachment directory: %w", err)
 	}
 	defer func() { _ = sessionRoot.Close() }()
 	dataRoot, err := os.OpenRoot(s.dataDir)
@@ -255,7 +261,7 @@ func (s *Store) linkUpload(ctx context.Context, id domain.SessionID, name, uploa
 		return ErrUploadNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("open attachment upload: %w", err)
+		return errors.Errorf("open attachment upload: %w", err)
 	}
 	defer func() { _ = file.Close() }()
 	if info.Size() == 0 {
@@ -269,7 +275,7 @@ func (s *Store) linkUpload(ctx context.Context, id domain.SessionID, name, uploa
 		return ErrExists
 	}
 	if err := writeReaderAtomicRoot(ctx, sessionRoot, ".", name, file, false, noLimit); err != nil {
-		return fmt.Errorf("write canonical attachment: %w", err)
+		return errors.Errorf("write canonical attachment: %w", err)
 	}
 	return nil
 }
@@ -327,7 +333,7 @@ func (s *Store) ImportWorkspace(ctx context.Context, id domain.SessionID, worksp
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("open workspace root: %w", err)
+		return errors.Errorf("open workspace root: %w", err)
 	}
 	defer func() { _ = workspaceRoot.Close() }()
 	aoRoot, err := openChildDir(ctx, workspaceRoot, ".ao", false, 0)
@@ -335,7 +341,7 @@ func (s *Store) ImportWorkspace(ctx context.Context, id domain.SessionID, worksp
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("open workspace .ao directory: %w", err)
+		return errors.Errorf("open workspace .ao directory: %w", err)
 	}
 	defer func() { _ = aoRoot.Close() }()
 	sourceRoot, err := openChildDir(ctx, aoRoot, "attachments", false, 0)
@@ -343,12 +349,12 @@ func (s *Store) ImportWorkspace(ctx context.Context, id domain.SessionID, worksp
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("open workspace attachments: %w", err)
+		return errors.Errorf("open workspace attachments: %w", err)
 	}
 	defer func() { _ = sourceRoot.Close() }()
 	entries, err := fs.ReadDir(sourceRoot.FS(), ".")
 	if err != nil {
-		return fmt.Errorf("list workspace attachments: %w", err)
+		return errors.Errorf("list workspace attachments: %w", err)
 	}
 	var sessionRoot *os.Root
 	defer func() {
@@ -367,7 +373,7 @@ func (s *Store) ImportWorkspace(ctx context.Context, id domain.SessionID, worksp
 		if sessionRoot == nil {
 			sessionRoot, err = s.openCanonicalSession(ctx, id, true)
 			if err != nil {
-				return fmt.Errorf("open canonical attachment root: %w", err)
+				return errors.Errorf("open canonical attachment root: %w", err)
 			}
 		}
 		// A file AO staged already has its canonical copy; checking first spares
@@ -382,7 +388,7 @@ func (s *Store) ImportWorkspace(ctx context.Context, id domain.SessionID, worksp
 			continue
 		}
 		if openErr != nil {
-			return fmt.Errorf("open workspace attachment %q: %w", entry.Name(), openErr)
+			return errors.Errorf("open workspace attachment %q: %w", entry.Name(), openErr)
 		}
 		copyErr := writeReaderAtomicRoot(ctx, sessionRoot, ".", entry.Name(), file, false, MaxFileBytes)
 		closeErr := file.Close()
@@ -390,13 +396,31 @@ func (s *Store) ImportWorkspace(ctx context.Context, id domain.SessionID, worksp
 			continue
 		}
 		if copyErr != nil {
-			return fmt.Errorf("import workspace attachment %q: %w", entry.Name(), copyErr)
+			return errors.Errorf("import workspace attachment %q: %w", entry.Name(), copyErr)
 		}
 		if closeErr != nil {
-			return fmt.Errorf("close workspace attachment %q: %w", entry.Name(), closeErr)
+			return errors.Errorf("close workspace attachment %q: %w", entry.Name(), closeErr)
 		}
 	}
 	return nil
+}
+
+// HasCanonical reports whether id has a canonical attachment directory on disk.
+func (s *Store) HasCanonical(id domain.SessionID) (bool, error) {
+	if s == nil || s.dataDir == "" {
+		return false, nil
+	}
+	if err := validateSessionID(id); err != nil {
+		return false, err
+	}
+	_, err := os.Stat(filepath.Join(s.dataDir, durableDir, string(id)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("stat canonical attachment root: %w", err)
+	}
+	return true, nil
 }
 
 // MaterializeWorkspace projects every canonical attachment into a restored
@@ -423,12 +447,12 @@ func (s *Store) MaterializeWorkspace(ctx context.Context, id domain.SessionID, w
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("open canonical attachment root: %w", err)
+		return false, errors.Errorf("open canonical attachment root: %w", err)
 	}
 	defer func() { _ = sessionRoot.Close() }()
 	entries, err := fs.ReadDir(sessionRoot.FS(), ".")
 	if err != nil {
-		return false, fmt.Errorf("list canonical attachments: %w", err)
+		return false, errors.Errorf("list canonical attachments: %w", err)
 	}
 
 	materialized := false
@@ -445,24 +469,24 @@ func (s *Store) MaterializeWorkspace(ctx context.Context, id domain.SessionID, w
 			continue
 		}
 		if openErr != nil {
-			return false, fmt.Errorf("open canonical attachment %q: %w", entry.Name(), openErr)
+			return false, errors.Errorf("open canonical attachment %q: %w", entry.Name(), openErr)
 		}
 		if !prepared {
 			if beforeWrite != nil {
 				if err := beforeWrite(); err != nil {
 					_ = file.Close()
-					return false, fmt.Errorf("prepare attachment workspace: %w", err)
+					return false, errors.Errorf("prepare attachment workspace: %w", err)
 				}
 			}
 			prepared = true
 		}
-		copyErr := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), entry.Name(), file, true, noLimit)
+		copyErr := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), entry.Name(), file, true)
 		closeErr := file.Close()
 		if copyErr != nil {
-			return false, fmt.Errorf("materialize attachment %q: %w", entry.Name(), copyErr)
+			return false, errors.Errorf("materialize attachment %q: %w", entry.Name(), copyErr)
 		}
 		if closeErr != nil {
-			return false, fmt.Errorf("close canonical attachment %q: %w", entry.Name(), closeErr)
+			return false, errors.Errorf("close canonical attachment %q: %w", entry.Name(), closeErr)
 		}
 		materialized = true
 	}
@@ -489,6 +513,102 @@ func (s *Store) Open(ctx context.Context, id domain.SessionID, name string) (*os
 	}
 	defer func() { _ = sessionRoot.Close() }()
 	return openRegularFile(ctx, sessionRoot, name, noLimit)
+}
+
+// Remove deletes one attachment's canonical copy and its projection in
+// workspacePath (empty when the session has no worktree). It holds the
+// projection lock, so a concurrent MaterializeWorkspace cannot re-project the
+// file after it is gone. A copy that is already absent is not an error, which
+// makes a retried reclaim idempotent. Callers decide which names may be
+// removed; this only deletes them.
+func (s *Store) Remove(ctx context.Context, id domain.SessionID, workspacePath, name string) error {
+	lock := s.projectionLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := validateSessionID(id); err != nil {
+		return err
+	}
+	if err := validateName(name); err != nil {
+		return err
+	}
+	if s.dataDir != "" {
+		sessionRoot, err := s.openCanonicalSession(ctx, id, false)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return errors.Errorf("open canonical attachment directory: %w", err)
+		default:
+			removeErr := sessionRoot.Remove(name)
+			_ = sessionRoot.Close()
+			if removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+				return errors.Errorf("remove canonical attachment: %w", removeErr)
+			}
+		}
+	}
+	if strings.TrimSpace(workspacePath) == "" {
+		return nil
+	}
+	workspaceRoot, err := os.OpenRoot(workspacePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errors.Errorf("open workspace root: %w", err)
+	}
+	defer func() { _ = workspaceRoot.Close() }()
+	aoRoot, err := openChildDir(ctx, workspaceRoot, ".ao", false, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errors.Errorf("open workspace .ao directory: %w", err)
+	}
+	defer func() { _ = aoRoot.Close() }()
+	projection, err := openChildDir(ctx, aoRoot, "attachments", false, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errors.Errorf("open workspace attachments: %w", err)
+	}
+	defer func() { _ = projection.Close() }()
+	if err := projection.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Errorf("remove workspace attachment: %w", err)
+	}
+	return nil
+}
+
+// Exists reports whether a canonical attachment is stored for id. Only
+// confirmed absence is false with a nil error: a permission, I/O or
+// cancellation failure while looking is returned as an error, never reported
+// as a missing file.
+func (s *Store) Exists(ctx context.Context, id domain.SessionID, name string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if s.dataDir == "" || validateSessionID(id) != nil || validateName(name) != nil {
+		return false, nil
+	}
+	sessionRoot, err := s.openCanonicalSession(ctx, id, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("open canonical attachment directory: %w", err)
+	}
+	defer func() { _ = sessionRoot.Close() }()
+	file, _, err := openRegularFile(ctx, sessionRoot, name, noLimit)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("open canonical attachment: %w", err)
+	}
+	_ = file.Close()
+	return true, nil
 }
 
 // RemoveSession removes canonical files only when the owning session row was
@@ -618,14 +738,14 @@ func openChildDir(ctx context.Context, parent *os.Root, name string, create bool
 func validateSessionID(id domain.SessionID) error {
 	raw := string(id)
 	if raw == "" || raw == "." || raw == ".." || strings.ContainsAny(raw, `/\`) || strings.ContainsRune(raw, 0) {
-		return fmt.Errorf("invalid attachment session id %q", raw)
+		return errors.Errorf("invalid attachment session id %q", raw)
 	}
 	return nil
 }
 
 func validateName(name string) error {
 	if name == "" || len(name) > 255 || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, 0) {
-		return fmt.Errorf("invalid attachment name %q", name)
+		return errors.Errorf("invalid attachment name %q", name)
 	}
 	var remainder string
 	if after, ok := strings.CutPrefix(name, "attachment-"); ok {
@@ -633,15 +753,15 @@ func validateName(name string) error {
 	} else if after, ok := strings.CutPrefix(name, "image-"); ok {
 		remainder = after
 	} else {
-		return fmt.Errorf("invalid attachment name %q", name)
+		return errors.Errorf("invalid attachment name %q", name)
 	}
 	dot := strings.IndexByte(remainder, '.')
 	if dot <= 0 || dot == len(remainder)-1 || !validNamePart(remainder[:dot], false) || !validNamePart(remainder[dot+1:], true) {
-		return fmt.Errorf("invalid attachment name %q", name)
+		return errors.Errorf("invalid attachment name %q", name)
 	}
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".svg", ".svgz":
-		return fmt.Errorf("unsupported attachment type %q", name)
+		return errors.Errorf("unsupported attachment type %q", name)
 	}
 	return nil
 }
@@ -660,7 +780,7 @@ func validNamePart(part string, allowDot bool) bool {
 }
 
 // writeReaderAtomicUnder is writeReaderAtomicRoot for a directory path.
-func writeReaderAtomicUnder(ctx context.Context, rootPath, dir, name string, source io.Reader, replace bool, maxBytes int64) error {
+func writeReaderAtomicUnder(ctx context.Context, rootPath, dir, name string, source io.Reader, replace bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -669,7 +789,7 @@ func writeReaderAtomicUnder(ctx context.Context, rootPath, dir, name string, sou
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	return writeReaderAtomicRoot(ctx, root, dir, name, source, replace, maxBytes)
+	return writeReaderAtomicRoot(ctx, root, dir, name, source, replace, noLimit)
 }
 
 // writeReaderAtomicRoot streams source into dir/name through a temporary file.
@@ -762,7 +882,7 @@ func openRegularFile(ctx context.Context, root *os.Root, name string, maxBytes i
 	if !info.Mode().IsRegular() {
 		return nil, nil, fs.ErrNotExist
 	}
-	file, err := root.Open(name)
+	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -788,4 +908,38 @@ func (r contextReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return r.reader.Read(p)
+}
+
+// ValidDisplayName mirrors stagedReference in messageAttachments.ts.
+// An unsuitable label must not prevent the generated path from being used.
+func ValidDisplayName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\") &&
+		strings.IndexFunc(name, unicode.IsControl) < 0 &&
+		strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }) != ""
+}
+
+// AppendReferences adds the workspace paths used by chat and opening prompts.
+// An agent has no composer to remember original file names. Include only
+// the basename as a quoted label, separate from the path the agent opens.
+func AppendReferences(prompt string, refs []string, names ...string) string {
+	if len(refs) == 0 {
+		return prompt
+	}
+	var b strings.Builder
+	b.WriteString(prompt)
+	if strings.TrimSpace(prompt) != "" {
+		b.WriteString("\n\n")
+	}
+	b.WriteString("Attached files (read these files in the workspace for context):")
+	for i, ref := range refs {
+		b.WriteString("\n- ")
+		b.WriteString(ref)
+		if i < len(names) && ValidDisplayName(names[i]) {
+			label, _ := json.Marshal(names[i])
+			b.WriteString(" (name ")
+			b.Write(label)
+			b.WriteByte(')')
+		}
+	}
+	return b.String()
 }

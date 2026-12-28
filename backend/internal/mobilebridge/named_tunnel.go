@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // FixedTunnelSource gets this machine's fixed-address tunnel from AO Cloud.
@@ -187,11 +187,11 @@ func (s *FixedTunnelSource) request(ctx context.Context, hostID, digest string, 
 			resp.StatusCode == http.StatusConflict && code == "fixed_address_limit_reached":
 			return NamedTunnel{}, errNoFixedAddresses
 		}
-		return NamedTunnel{}, fmt.Errorf("the fixed address request to Orchestrator Cloud returned %d", resp.StatusCode)
+		return NamedTunnel{}, errors.Errorf("the fixed address request to Orchestrator Cloud returned %d", resp.StatusCode)
 	}
 	var t NamedTunnel
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&t); err != nil {
-		return NamedTunnel{}, fmt.Errorf("decode fixed address: %w", err)
+		return NamedTunnel{}, errors.Errorf("decode fixed address: %w", err)
 	}
 	if t.Hostname == "" || t.RunToken == "" {
 		return NamedTunnel{}, errors.New("the fixed address from Orchestrator Cloud has no hostname or run token")

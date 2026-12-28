@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
@@ -42,13 +43,13 @@ func TestAccountLoginMethods(t *testing.T) {
 // refused before anything is started or saved.
 func TestStartAccountLoginRefusesOtherMethods(t *testing.T) {
 	s := &Service{}
-	env := map[string]string{"CLAUDE_CONFIG_DIR": t.TempDir()}
+	folder := ports.AgentAccountFolder{Env: map[string]string{"CLAUDE_CONFIG_DIR": t.TempDir()}}
 	for _, method := range []string{"env_ANTHROPIC_API_KEY", claudeSetupTokenMethod, "native"} {
-		if _, err := s.StartAccountLogin(context.Background(), "claude-code", method, "secret", env); err == nil {
+		if _, err := s.StartAccountLogin(context.Background(), "claude-code", method, "secret", folder); err == nil {
 			t.Fatalf("StartAccountLogin(%q) succeeded", method)
 		}
 	}
-	if _, err := s.StartAccountLogin(context.Background(), "claude-code", "browser", "", nil); err == nil {
+	if _, err := s.StartAccountLogin(context.Background(), "claude-code", "browser", "", ports.AgentAccountFolder{}); err == nil {
 		t.Fatal("StartAccountLogin without an account folder succeeded")
 	}
 }
@@ -84,7 +85,7 @@ func TestAccountSignInKeepsTheComputersOwnLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	claimAnthropicKeyForClaude(t, svc.dataDir)
-	started, err := svc.StartAccountLogin(t.Context(), "claude-code", "browser", "", map[string]string{"CLAUDE_CONFIG_DIR": t.TempDir()})
+	started, err := svc.StartAccountLogin(t.Context(), "claude-code", "browser", "", ports.AgentAccountFolder{Env: map[string]string{"CLAUDE_CONFIG_DIR": t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}

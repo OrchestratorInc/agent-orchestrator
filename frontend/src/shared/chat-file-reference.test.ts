@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { captureFileReference, formatCapturedFileReferences, isFileViewCapture, isSupportedFileReference } from "./chat-file-reference";
 import { normalizeCodeRowText } from "./file-annotations";

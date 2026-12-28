@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAT_KEYBOARD_HIDDEN, chatDockRiseOverride, dockInset, dockRestingInset, KEYBOARD_DOCK_GAP, keyboardVerticalOffset, MIN_DOCK_INSET, reduceChatKeyboard, rootKeyboardPad, type ChatKeyboardSignal } from "./keyboardInset";
+import { CHAT_KEYBOARD_HIDDEN, chatDockRiseOverride, dockInset, dockRestingInset, KEYBOARD_DOCK_GAP, keyboardDragOffset, keyboardVerticalOffset, MIN_DOCK_INSET, reduceChatKeyboard, rootKeyboardPad, type ChatKeyboardSignal } from "./keyboardInset";
 import { CONTROL_KEYS } from "./keys";
 
 describe("dockInset", () => {
@@ -182,5 +182,21 @@ describe("CONTROL_KEYS", () => {
 
 	it("labels every key for accessibility", () => {
 		for (const k of CONTROL_KEYS) expect(k.hint.length).toBeGreaterThan(0);
+	});
+});
+
+describe("keyboardDragOffset", () => {
+	it("takes hold of the keyboard from the composer's visible top edge", () => {
+		// A 120 pt dock that rests 34 pt above the home indicator stands 94 pt
+		// above its bottom, plus the gap it keeps from the keys once they are up.
+		expect(keyboardDragOffset(120, 34)).toBe(120 - 34 + KEYBOARD_DOCK_GAP);
+	});
+
+	it("leaves the keyboard's own edge before the composer is measured", () => {
+		expect(keyboardDragOffset(0, 34)).toBe(0);
+	});
+
+	it("never reaches below the keyboard's edge", () => {
+		expect(keyboardDragOffset(10, 34)).toBe(0);
 	});
 });

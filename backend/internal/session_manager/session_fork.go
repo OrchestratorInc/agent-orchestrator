@@ -2,7 +2,6 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/dirseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
@@ -83,7 +83,7 @@ func (m *Manager) createForkWorkspace(ctx context.Context, fork *ports.SpawnFork
 		_ = m.forkSeeds.Delete(cleanupCtx, ws.Path, fork.SeedRef)
 	}
 	if applyErr != nil {
-		return ws, nil, fmt.Errorf("session fork: copy source files: %w", applyErr)
+		return ws, nil, errors.Errorf("session fork: copy source files: %w", applyErr)
 	}
 	m.markForkWorkspace(ws.Path)
 	// Record what the fork starts with, so archiving an unchanged fork can
@@ -121,7 +121,7 @@ func (m *Manager) createPlainForkWorkspace(ctx context.Context, fork *ports.Spaw
 		// seed that is left behind.
 		clearFolder(ws.Path)
 		_ = dirseed.Delete(fork.SeedDir)
-		return ws, nil, fmt.Errorf("session fork: copy source files: %w", err)
+		return ws, nil, errors.Errorf("session fork: copy source files: %w", err)
 	}
 	m.markForkWorkspace(ws.Path)
 	if err := m.restoreAttachments(ctx, cfg.SessionID, ws); err != nil {
@@ -181,7 +181,7 @@ func (m *Manager) copyForkArtifacts(ctx context.Context, source domain.SessionID
 		return nil
 	}
 	if err := copyTree(ctx, m.artifactDir(source), dst, sessionartifacts.VersionsDir, nil); err != nil {
-		return fmt.Errorf("copy artifacts of %s: %w", source, err)
+		return errors.Errorf("copy artifacts of %s: %w", source, err)
 	}
 	return nil
 }
@@ -236,12 +236,12 @@ func (m *Manager) copyForkArtifactsAsOf(ctx context.Context, source domain.Sessi
 		return nil
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("list artifacts of %s: %w", source, err)
+		return errors.Errorf("list artifacts of %s: %w", source, err)
 	}
 	if lister != nil {
 		latest, err := lister.ListLatestSessionArtifactVersions(ctx, source)
 		if err != nil {
-			return fmt.Errorf("list saved artifact versions of %s: %w", source, err)
+			return errors.Errorf("list saved artifact versions of %s: %w", source, err)
 		}
 		for _, version := range latest {
 			paths[version.Path] = true
@@ -249,7 +249,7 @@ func (m *Manager) copyForkArtifactsAsOf(ctx context.Context, source domain.Sessi
 	}
 	for rel := range paths {
 		if err := m.copyArtifactAsOf(ctx, lister, source, src, dst, rel, asOf); err != nil {
-			return fmt.Errorf("copy artifact %s of %s: %w", rel, source, err)
+			return errors.Errorf("copy artifact %s of %s: %w", rel, source, err)
 		}
 	}
 	return nil
@@ -267,7 +267,7 @@ func copyTurnArtifacts(ctx context.Context, src, dst string, files map[string]st
 			continue
 		}
 		if err := copyRegularFileMkdir(sessionartifacts.KeptBlobPath(src, sum), filepath.Join(dst, local)); err != nil {
-			return fmt.Errorf("copy artifact %s: %w", rel, err)
+			return errors.Errorf("copy artifact %s: %w", rel, err)
 		}
 	}
 	return nil
@@ -337,7 +337,7 @@ func (m *Manager) copyForkAttachments(ctx context.Context, fork *ports.SpawnFork
 	}
 	root := filepath.Join(m.dataDir, "attachments")
 	if err := copyTree(ctx, filepath.Join(root, string(fork.SourceSessionID)), filepath.Join(root, string(id)), "", only); err != nil {
-		return fmt.Errorf("copy attachments of %s: %w", fork.SourceSessionID, err)
+		return errors.Errorf("copy attachments of %s: %w", fork.SourceSessionID, err)
 	}
 	return nil
 }
@@ -472,7 +472,7 @@ func (m *Manager) forkBoundaryPrompt(ctx context.Context, id domain.SessionID) s
 			origin.workspace = source.Metadata.WorkspacePath
 		}
 		if rec, found, err := m.store.GetSession(ctx, id); err == nil && found {
-			if project, err := m.loadProject(ctx, rec.ProjectID); err == nil {
+			if project, err := m.loadSessionProject(ctx, rec); err == nil {
 				origin.plain = plainFolderProject(project, rec)
 			}
 		}
@@ -527,12 +527,12 @@ func (m *Manager) isSessionFork(ctx context.Context, id domain.SessionID) bool {
 	return err == nil && found
 }
 
-// cleanupForkLeftovers removes what a fork copied for itself: its artifact
-// files, its starting-files ref, and the agent's own session file made for it. The original's are
-// never touched.
+// cleanupForkLeftovers removes a fork's canvas, its starting-files ref, and
+// the agent's own session file made for it. The original's are never touched.
+// Its artifact files are left to the caller, which may be keeping them.
 func (m *Manager) cleanupForkLeftovers(rec domain.SessionRecord, nativeFile string) {
-	m.cleanupArtifactDir(rec.ID)
-	if project, err := m.loadProject(context.Background(), rec.ProjectID); err == nil && project.Path != "" {
+	m.cleanupCanvasDir(rec.ID)
+	if project, err := m.loadSessionProject(context.Background(), rec); err == nil && project.Path != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_ = m.forkSeeds.Delete(ctx, project.Path, forkseed.BaseRef(string(rec.ID)))
 		cancel()
@@ -565,7 +565,7 @@ func (m *Manager) forkNativeSessionFile(ctx context.Context, rec domain.SessionR
 		return ""
 	}
 	var env map[string]string
-	if project, err := m.loadProject(ctx, rec.ProjectID); err == nil {
+	if project, err := m.loadSessionProject(ctx, rec); err == nil {
 		env = m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env)
 	}
 	dir, err := configs.NativeSessionConfigDir(ctx, env)
@@ -611,7 +611,7 @@ func (m *Manager) dropInheritedForkChanges(ctx context.Context, rec domain.Sessi
 	}
 	// A plain folder has no git to tell inherited changes from the fork's
 	// own; everything in it is kept.
-	if project, err := m.loadProject(ctx, rec.ProjectID); err != nil || plainFolderProject(project, rec) {
+	if project, err := m.loadSessionProject(ctx, rec); err != nil || plainFolderProject(project, rec) {
 		return false
 	}
 	source, found, err := m.store.GetSession(ctx, fork.SourceSessionID)

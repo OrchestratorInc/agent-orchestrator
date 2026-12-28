@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Element, Root, RootContent } from "hast";
 import { canonicalLanguage, highlightSync, streamingCodeHighlighter, type GrammarName } from "./code-highlight";

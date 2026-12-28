@@ -2,12 +2,11 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 )
@@ -39,7 +38,7 @@ func (m *Manager) initializeNativeRestore(parent context.Context, original domai
 			}
 			output, err := rendered.GetStyledOutput(ctx, handle, 200)
 			if err != nil {
-				return fmt.Errorf("native restore terminal: %w", err)
+				return errors.Errorf("native restore terminal: %w", err)
 			}
 			ready, err := check(ctx, launchID, output)
 			if err != nil {
@@ -78,7 +77,7 @@ func (m *Manager) initializeNativeRestore(parent context.Context, original domai
 		return err
 	}
 	if outcome != sessionguard.Sent {
-		return fmt.Errorf("native resume input suppressed: %v", outcome)
+		return errors.Errorf("native resume input suppressed: %v", outcome)
 	}
 	if err := poll(plan.Restored); err != nil {
 		return err
@@ -123,7 +122,7 @@ func (m *Manager) rollbackNativeInitialization(ctx context.Context, original dom
 	}
 	destroyErr := m.runtime.Destroy(ctx, handle)
 	if destroyErr != nil {
-		destroyErr = fmt.Errorf("native restore cleanup: %w", destroyErr)
+		destroyErr = errors.Errorf("native restore cleanup: %w", destroyErr)
 	}
 	var rollbackErr error
 	if original.IsTerminated {
@@ -132,7 +131,7 @@ func (m *Manager) rollbackNativeInitialization(ctx context.Context, original dom
 		rollbackErr = m.recordAgentExited(ctx, rec)
 	}
 	if rollbackErr != nil {
-		rollbackErr = fmt.Errorf("native restore quarantine: %w", rollbackErr)
+		rollbackErr = errors.Errorf("native restore quarantine: %w", rollbackErr)
 	}
 	return errors.Join(destroyErr, rollbackErr)
 }
@@ -173,7 +172,7 @@ func (m *Manager) verifyNativeRestore(ctx context.Context, verifier ports.Native
 			// only while the exact replacement generation is still observable.
 			alive, err := m.exactLaunchAlive(proofCtx, handle, domain.SessionID(cfg.Session.ID), generation)
 			if err != nil {
-				return fmt.Errorf("native restore process verification: %w", err)
+				return errors.Errorf("native restore process verification: %w", err)
 			}
 			if !alive {
 				return errors.New("native restore process exited before identity publication")
@@ -221,7 +220,7 @@ func (m *Manager) waitForExactLaunch(ctx context.Context, handle ports.RuntimeHa
 		}
 		lastErr = nil
 		if probe.Liveness == ports.FencedUnknown {
-			lastErr = fmt.Errorf("launch ownership probe is unknown: %s", probe.Reason)
+			lastErr = errors.Errorf("launch ownership probe is unknown: %s", probe.Reason)
 		}
 		select {
 		case <-ctx.Done():

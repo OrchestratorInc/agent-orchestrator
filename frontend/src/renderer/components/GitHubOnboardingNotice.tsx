@@ -1,5 +1,4 @@
 import { RefreshCw, X } from "@/components/app-icons";
-import { cn } from "@/lib/utils";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TerminalSessionState } from "../hooks/useTerminalSession";
@@ -10,6 +9,7 @@ import { useShellMaybe } from "../lib/shell-context";
 import { useResolvedTheme, useUiStore } from "../stores/ui-store";
 import { TerminalPane } from "./TerminalPane";
 import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 /**
  * Signing the GitHub CLI in from onboarding: an embedded `gh auth login`
@@ -160,28 +160,31 @@ export function GitHubLoginActions({ login }: { login: GitHubLogin }) {
 	return (
 		<span className="flex items-center gap-2">
 			{login.loginRunning ? null : (
-				<Button
-					type="button"
-					size="icon-sm"
-					variant="quiet"
-					aria-label={login.checkPending ? t("startup.checkingAgain") : t("startup.checkAgain")}
-					title={t("startup.checkAgain")}
-					disabled={login.checkPending}
-					onClick={() => void login.checkAgain()}
-				>
-					<RefreshCw className={cn("size-icon-md", login.checkPending && "animate-spin")} aria-hidden="true" />
-				</Button>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							type="button"
+							size="icon-sm"
+							variant="quiet"
+							aria-label={login.checkPending ? t("startup.checkingAgain") : t("startup.checkAgain")}
+							loading={login.checkPending}
+							onClick={() => void login.checkAgain()}
+						>
+							<RefreshCw className="size-icon-sm" aria-hidden="true" />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent>{t("startup.checkAgain")}</TooltipContent>
+				</Tooltip>
 			)}
 			<Button
+				loading={login.starting} loadingLabel={t("startup.githubLoginStarting")}
 				type="button"
 				size="sm"
 				variant="primary"
-				disabled={login.starting || Boolean(login.terminal && !login.loginEnded)}
+				disabled={Boolean(login.terminal && !login.loginEnded)}
 				onClick={() => (login.loginEnded ? login.retry() : login.open())}
 			>
-				{login.starting
-					? t("startup.githubLoginStarting")
-					: login.loginEnded
+				{login.loginEnded
 						? t("startup.githubLoginTryAgain")
 						: t("firstRun.signIn")}
 			</Button>
@@ -204,12 +207,12 @@ export function GitHubLoginTerminal({ login }: { login: GitHubLogin }) {
 					<div className="flex min-h-9 items-center justify-between gap-3 border-b border-[var(--color-border-import-modal)] bg-[var(--color-bg-import-modal)] px-3 py-1.5">
 						<div className="min-w-0">
 							<p className="truncate text-xs font-medium text-[var(--color-text-import-title)]">{terminal.title}</p>
-							<p className="truncate text-[11px] text-[var(--color-text-import-muted)]">
+							<p className="truncate text-caption text-[var(--color-text-import-muted)]">
 								{t(login.loginEnded ? "startup.githubLoginStopped" : "startup.githubLoginRunning")}
 							</p>
 						</div>
 						<Button type="button" size="icon-sm" variant="quiet" aria-label={t("common.close")} className="!size-7 shrink-0" onClick={login.close}>
-							<X className="size-4" aria-hidden="true" />
+							<X className="size-icon-md" aria-hidden="true" />
 						</Button>
 					</div>
 					<div className="h-[240px] min-h-0">

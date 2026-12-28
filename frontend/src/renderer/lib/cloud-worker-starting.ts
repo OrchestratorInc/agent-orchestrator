@@ -168,6 +168,22 @@ export function subscribeCloudWorkerStarting(listener: () => void): () => void {
 	return () => { listeners.delete(listener); };
 }
 
+/** Resolves once the session's reads may be sent again; rejects when the signal fires first. */
+export function cloudWorkerStartingEnd(orgId: string, sessionId: string, signal: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const settle = () => {
+			if (!signal.aborted && cloudWorkerStartingWait(orgId, sessionId)) return;
+			unsubscribe();
+			signal.removeEventListener("abort", settle);
+			if (signal.aborted) reject(signal.reason);
+			else resolve();
+		};
+		const unsubscribe = subscribeCloudWorkerStarting(settle);
+		signal.addEventListener("abort", settle);
+		settle();
+	});
+}
+
 /**
  * Sends one workspace read to the session's worker, recording whether it
  * answered or is still starting. The error is rethrown either way; one the

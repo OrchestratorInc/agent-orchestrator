@@ -137,6 +137,7 @@
   <tr valign="middle">
     <td valign="middle" nowrap><picture><source media="(prefers-color-scheme: dark)" srcset="../frontend/src/renderer/assets/agents/docker-agent-dark.svg" /><img src="../frontend/src/renderer/assets/agents/docker-agent-light.svg" alt="Docker Agent" width="24" height="24" align="middle" /></picture> &nbsp; <b>Docker Agent</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
+    <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
 </table>
 
@@ -155,7 +156,7 @@
 
 ### Cloud Agents
 
-让工作者在托管的工作区中运行，而不是在你的机器上。选择 **Clone to the cloud** 并挑选一个 GitHub 仓库即可开始。
+让工作者在托管的工作区中运行，而不是在你的机器上。选择 **New cloud project** 并挑选一个 GitHub 仓库即可开始。
 
 - **持续运行**：合上笔记本，任务也会继续。
 - **随时跟进**：在桌面应用中打开聊天、文件和终端。

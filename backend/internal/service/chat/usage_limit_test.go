@@ -3,6 +3,8 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -342,7 +344,7 @@ func TestUsageLimitAutoResumeStopsAfterNewerCompletedTurn(t *testing.T) {
 	if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	newer, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "continue differently", ClientMessageID: "new", Origin: domain.MessageOriginAutomation})
+	newer, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "continue differently", ClientMessageID: "new", Origin: domain.MessageOriginHuman})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,47 +370,153 @@ func TestUsageLimitAutoResumeStopsAfterNewerCompletedTurn(t *testing.T) {
 }
 
 func TestUsageLimitAutoResumeDurableAcrossServiceRestart(t *testing.T) {
-	h := newHarness(t)
-	ctx := context.Background()
-	source := failUsageLimitedTurn(t, h, timedUsageLimit)
-	if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.svc.Stop(ctx, testSession); err != nil {
-		t.Fatal(err)
-	}
-	project, _, err := h.st.GetProject(ctx, string(testProject))
-	if err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := sqlite.Open(project.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = reopened.Close() })
-	provider := newFakeConversation()
-	provider.turnSeq = 1 // Native resume preserves the provider's existing turn IDs.
-	restarted := chatsvc.New(chatsvc.Options{
-		Store: reopened, Reader: fullSnapshotReader(reopened), Sessions: reopened,
-		Drivers: fakeRegistry{driver: fakeDriver{conv: provider}}, NewID: uuid.NewString, Now: h.now,
-	})
-	if _, err := restarted.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject,
-		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1"}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = restarted.Stop(ctx, testSession) })
-	if err := restarted.ResumeUsageLimitedTurns(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(provider.sentMessages()) != 0 {
-		t.Fatal("restart advanced the reset deadline")
-	}
-	h.advance(time.Minute)
-	if err := restarted.ResumeUsageLimitedTurns(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(provider.sentMessages()) != 1 || provider.sentMessages()[0].Text != "finish this task" {
-		t.Fatalf("resumed sends = %+v", provider.sentMessages())
+	for _, scenario := range []string{"ordinary", "unverified", "rebind", "enable again", "off and on", "transfer", "cancel transfer", "rebind transfer", "enable during check", "toggle during check"} {
+		t.Run(scenario, func(t *testing.T) {
+			h := newHarnessForHarness(t, domain.HarnessAgy)
+			ctx := context.Background()
+			if err := h.st.BindSessionAgentAccount(ctx, testSession, domain.AgentAccountProviderAgy, handoffSource, h.now().Add(-time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			transfer := scenario == "transfer" || scenario == "cancel transfer" || scenario == "rebind transfer"
+			rebind := scenario == "rebind" || scenario == "rebind transfer"
+			var source domain.ConversationTurn
+			if transfer {
+				source = failUsageLimitedEvent(t, h, "first", timedUsageLimit)
+			} else {
+				source = failUsageLimitedTurn(t, h, timedUsageLimit)
+			}
+			if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			if transfer || scenario == "enable during check" || scenario == "toggle during check" {
+				started, release := make(chan struct{}), make(chan struct{})
+				finish := sync.OnceFunc(func() { close(release) })
+				defer finish()
+				h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+					close(started)
+					<-release
+					return handoffSource, domain.AgentAccountLimits{}, ports.ErrAgentAccountLimitsUnverified
+				}))
+				done := make(chan error, 1)
+				go func() { done <- h.svc.ResumeUsageLimitedTurns(ctx) }()
+				select {
+				case <-started:
+				case err := <-done:
+					t.Fatalf("no predecessor probe: %v", err)
+				}
+				if transfer {
+					source = failUsageLimitedEvent(t, h, "second", timedUsageLimit)
+					if source.UsageLimit == nil || !source.UsageLimit.AutoResume || !source.UsageLimit.RequiresVerification {
+						t.Fatalf("successor before probe returned: %+v", source.UsageLimit)
+					}
+				}
+				if scenario == "cancel transfer" || scenario == "toggle during check" {
+					if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if !transfer {
+					if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
+						t.Fatal(err)
+					}
+				}
+				finish()
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			} else if scenario != "ordinary" {
+				h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+					return handoffSource, domain.AgentAccountLimits{}, ports.ErrAgentAccountLimitsUnverified
+				}))
+				if err := h.svc.ResumeUsageLimitedTurns(ctx); !errors.Is(err, ports.ErrAgentAccountLimitsUnverified) {
+					t.Fatalf("probe: %v", err)
+				}
+			}
+			if scenario == "off and on" {
+				if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "enable again" || scenario == "off and on" {
+				if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := h.svc.Stop(ctx, testSession); err != nil {
+				t.Fatal(err)
+			}
+			project, _, err := h.st.GetProject(ctx, string(testProject))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := sqlite.OpenPreMigrated(project.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = reopened.Close() })
+			provider := newFakeConversation()
+			provider.turnSeq = h.conv.turnSeq
+			restarted := chatsvc.New(chatsvc.Options{
+				Store: reopened, Reader: fullSnapshotReader(reopened), Sessions: reopened,
+				Drivers: fakeRegistry{driver: fakeDriver{conv: provider}}, NewID: uuid.NewString, Now: h.now,
+			})
+			if _, err := restarted.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject,
+				Harness: domain.HarnessAgy, WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1"}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = restarted.Stop(ctx, testSession) })
+			if scenario != "ordinary" {
+				if rebind {
+					for _, account := range []string{handoffTarget, handoffSource} {
+						h.advance(time.Second)
+						if err := reopened.BindSessionAgentAccount(ctx, testSession, domain.AgentAccountProviderAgy, account, h.now()); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				h.advance(time.Minute)
+				restarted.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+					return handoffSource, domain.AgentAccountLimits{}, context.DeadlineExceeded
+				}))
+				probeErr := restarted.ResumeUsageLimitedTurns(ctx)
+				current, err := reopened.TurnByID(ctx, source.ID)
+				armed := !rebind && scenario != "cancel transfer"
+				if err != nil || current.UsageLimit == nil || current.UsageLimit.AutoResume != armed || current.UsageLimit.RequiresVerification == rebind || len(provider.sentMessages()) != 0 {
+					t.Fatalf("restart lost consent state: %+v %v", current.UsageLimit, err)
+				}
+				if !armed {
+					if probeErr != nil {
+						t.Fatal(probeErr)
+					}
+					return
+				}
+				if !errors.Is(probeErr, context.DeadlineExceeded) {
+					t.Fatalf("due check after restart: %v", probeErr)
+				}
+				restarted.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+					return handoffSource, domain.AgentAccountLimits{}, nil
+				}))
+			}
+			if err := restarted.ResumeUsageLimitedTurns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if len(provider.sentMessages()) != 0 {
+				t.Fatal("restart advanced the reset deadline")
+			}
+			h.advance(time.Minute)
+			if err := restarted.ResumeUsageLimitedTurns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			sent := provider.sentMessages()
+			if len(sent) != 1 {
+				t.Fatalf("resumed sends = %+v", sent)
+			}
+			if transfer {
+				assertContinuedEvent(t, sent[0], `first\n\nsecond`)
+			} else if sent[0].Text != "finish this task" {
+				t.Fatalf("resumed prompt = %q", sent[0].Text)
+			}
+		})
 	}
 }
 
@@ -736,11 +844,16 @@ func TestRetryContinuesFromTheLatestUsageLimitedEvent(t *testing.T) {
 	assertContinuedEvent(t, h.conv.sentMessages()[2], `CI is failing on PR 12\n\nCI is failing on PR 13`)
 }
 
-func TestRetryRefusesAnEventTurnThatFailedForAnotherReason(t *testing.T) {
+func TestRetryResendsAnEventTurnThatFailedForAnotherReason(t *testing.T) {
 	h := newHarness(t)
 	source := failUsageLimitedEvent(t, h, "CI is failing on PR 12", "connection lost")
-	if _, err := h.svc.RetryTurn(context.Background(), testSession, source.ID); !errors.Is(err, chatsvc.ErrTurnNotRetryable) {
-		t.Fatalf("retry = %v, want ErrTurnNotRetryable", err)
+	if _, err := h.svc.RetryTurn(context.Background(), testSession, source.ID); err != nil {
+		t.Fatalf("retry = %v, want the event sent again", err)
+	}
+	// No limit refused it, so it is sent again as it was, not as a continue.
+	sent := h.conv.sentMessages()
+	if last := sent[len(sent)-1]; last.Text != "CI is failing on PR 12" || last.Continuation || last.Origin != domain.MessageOriginAutomation {
+		t.Fatalf("sent = %+v, want the event as it was", last)
 	}
 }
 
@@ -957,7 +1070,8 @@ func TestUsageLimitAutoResumeMovesOnlyToABatchOfEvents(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if i == 0 {
+				// A message the user relayed leads the batch it is in.
+				if (i == 0 && !authoredByUser) || (i == 1 && authoredByUser) {
 					lead = queued
 				}
 			}
@@ -1030,6 +1144,7 @@ func TestUsageLimitAutoResumeStaysOnTheLatestTurn(t *testing.T) {
 func TestUsageLimitContinueQuotesTheUsersRefusedMessage(t *testing.T) {
 	h := newHarness(t)
 	human := failUsageLimitedTurn(t, h, timedUsageLimit)
+	h.advance(time.Minute)
 	event := failUsageLimitedEvent(t, h, "CI is failing on PR 13", timedUsageLimit)
 	if _, err := h.svc.RetryTurn(context.Background(), testSession, event.ID); err != nil {
 		t.Fatal(err)
@@ -1057,6 +1172,7 @@ func TestUsageLimitContinueKeepsEarlierAttachments(t *testing.T) {
 			TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
 		failedTurnSnapshot(t, h, human.ID)
 	}
+	h.advance(time.Minute)
 	event := failUsageLimitedEvent(t, h, "CI is failing on PR 13", timedUsageLimit)
 	if _, err := h.svc.RetryTurn(ctx, testSession, event.ID); err != nil {
 		t.Fatal(err)
@@ -1081,6 +1197,7 @@ func TestUsageLimitContinueQuotesTheUsersRefusedContinue(t *testing.T) {
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: continued.ProviderTurnID,
 		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
 	failedTurnSnapshot(t, h, continued.ID)
+	h.advance(time.Minute)
 	event := failUsageLimitedEvent(t, h, "CI is failing on PR 13", timedUsageLimit)
 	if _, err := h.svc.RetryTurn(ctx, testSession, event.ID); err != nil {
 		t.Fatal(err)
@@ -1190,6 +1307,9 @@ func TestUsageLimitAutoResumeConsentDoesNotSpread(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if err := h.st.ReleaseConversationQueue(ctx, older.ConversationID); err != nil {
+				t.Fatal(err)
+			}
 			newer := failUsageLimitedEvent(t, h, "CI is failing on PR 13", tc.message)
 			if newer.UsageLimit != nil && newer.UsageLimit.AutoResume {
 				t.Fatal("newer event was armed")
@@ -1214,6 +1334,7 @@ func TestUsageLimitAutoResumeDoesNotMoveToAHumanMessage(t *testing.T) {
 	if err := h.svc.SetTurnAutoResume(ctx, testSession, older.ID, false); err != nil {
 		t.Fatal(err)
 	}
+	h.advance(time.Minute)
 	event := failUsageLimitedEvent(t, h, "CI is failing on PR 13", timedUsageLimit)
 	if err := h.svc.SetTurnAutoResume(ctx, testSession, event.ID, true); err != nil {
 		t.Fatal(err)
@@ -1228,5 +1349,22 @@ func TestUsageLimitAutoResumeDoesNotMoveToAHumanMessage(t *testing.T) {
 		TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
 	if failed, _ := turnByID(failedTurnSnapshot(t, h, relayed.ID), relayed.ID); failed.UsageLimit.AutoResume {
 		t.Fatal("a message the user relayed was armed without consent")
+	}
+}
+
+func TestUsageLimitContinueRestoresTheOverflowFileItQuotes(t *testing.T) {
+	workspace := t.TempDir()
+	h := newHarnessInWorkspace(t, nil, keepStore, domain.HarnessCodex, workspace)
+	event := longText("CI is failing on PR 12")
+	source := failUsageLimitedEvent(t, h, event, timedUsageLimit)
+	if err := os.RemoveAll(filepath.Join(workspace, ".ao")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RetryTurn(context.Background(), testSession, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	sent := h.conv.sentMessages()[1].Text
+	if !strings.HasPrefix(sent, "Continue from where you stopped.") || overflowFile(t, workspace, sent) != event {
+		t.Fatalf("continue = %q, want it to quote a pointer whose file holds the event", sent)
 	}
 }

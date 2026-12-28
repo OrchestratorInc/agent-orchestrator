@@ -2,7 +2,9 @@
 
 Put an HTML page into the current **chat** session's thread, directly above
 your final reply. Reach for it when a chart, table, diagram, image collage, or
-mockup explains something better than prose would.
+mockup explains something better than prose would. For visual, layout, or
+styling options, render the concrete options directly in the thread instead of
+describing them in prose or asking text or multiple-choice questions.
 
 In a chat session, the `html_preview` and `html_render` tools do the same as
 `ao render --check` and `ao render`. They work without shell access to the
@@ -25,6 +27,7 @@ ao render "$TMPDIR/turns-by-day.html" --title "Turns by day" --height 420
   a CSS `url()`, or a JavaScript string, for example `/tmp/plot.png`.
   `ao render` embeds it in the page. PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, and ICO
   files work, each up to 10 MiB. Remote http(s) images load from the network.
+  A path in the text of a `title` or `textarea` stays as you wrote it.
 - Write the file outside the repository (for example under `$TMPDIR`) so it does
   not appear in the diff. Orchestrator stores its own copy.
 - Orchestrator measures the page when you publish it, so the frame opens at the right
@@ -62,11 +65,18 @@ report, a dashboard, or a document. Write it to the artifact directory that your
 prompt names, run `ao artifact add <path>` so it is listed, and attach it with
 `ao report --artifact <path>`.
 In a chat session, an HTML file from the artifact directory that you attach
-with `--artifact` also shows in the thread.
+with `--artifact` shows in the thread as a row naming it, not as the page
+itself; the reader opens it in the Artifacts tab. If the reader should read the
+page in the thread, use `ao render`.
 
 To keep a rendered page as an artifact as well, add `--artifact` to `ao render`
 (or set `artifact: true` in `html_render`). Do this only when the user asks to keep
 the page. Then run `ao artifact add` on the path it prints so the page is listed.
+
+A before/after for one round of feedback is a review visual, not a deliverable:
+render it in the thread. When the user does ask to keep comparisons, keep one
+HTML artifact per thread and add each later round to it rather than writing a
+new file (see [artifact.md](artifact.md)).
 
 ## Layout
 

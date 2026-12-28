@@ -1,12 +1,14 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getSyncItem, removeSyncItem, setSyncItem } from "./syncStorage";
 import type { ArchiveSummary, DashboardSession, DashboardStats, OrchestratorLink, ProjectInfo } from "./api";
 
-// The selected machine's last board, saved on the phone. A phone that closes
+// Each paired machine's last board, saved on the phone. A phone that closes
 // the app in the background (cheaper ones often do) used to bring it back to
 // an empty board and a loader until it had reconnected and fetched the list
 // again, which on a slow network takes a while. Now the last board shows at
 // once, under the freshness line's "updated … ago", and the first poll
-// replaces it.
+// replaces it. Every other paired machine's is kept too (see otherHosts): one
+// that is off at launch still shows its last rows, under its dot.
 
 const KEY_PREFIX = "ao.board.v1.";
 /** A board older than this is not shown: after a week it misleads more than it helps. */
@@ -106,18 +108,49 @@ export function parseBoard(raw: string | null, machine: string, now = Date.now()
  * waiting for it, or queued behind another, is dropped first, and one already
  * writing finishes before the board is deleted: none can put it back after.
  */
+const forgottenEpochs = new Map<string, number>();
+const activeForgets = new Map<string, number>();
+const writeEpochs = new Map<string, number>();
+
 export async function forgetBoard(machine: string): Promise<void> {
-	await Promise.all([...boardSavers].map((saver) => saver.forget(machine)));
-	await AsyncStorage.removeItem(boardKey(machine));
+	activeForgets.set(machine, (activeForgets.get(machine) ?? 0) + 1);
+	forgottenEpochs.set(machine, (forgottenEpochs.get(machine) ?? 0) + 1);
+	try {
+		await Promise.all([...boardSavers].map((saver) => saver.forget(machine)));
+		await AsyncStorage.removeItem(boardKey(machine));
+		removeSyncItem(boardKey(machine));
+	} finally {
+		forgottenEpochs.set(machine, (forgottenEpochs.get(machine) ?? 0) + 1);
+		const remaining = (activeForgets.get(machine) ?? 1) - 1;
+		if (remaining <= 0) activeForgets.delete(machine);
+		else activeForgets.set(machine, remaining);
+	}
 }
 
 type BoardSaver = { forget(machine: string): Promise<void> };
 /** Every saver made, so forgetting a machine reaches the saves they hold. */
 const boardSavers = new Set<BoardSaver>();
 
+export function loadBoardSync(machine: string): SavedBoard | null {
+	if (activeForgets.has(machine)) return null;
+	const raw = getSyncItem(boardKey(machine));
+	if (raw === undefined || raw === null) return null;
+	return parseBoard(raw, machine);
+}
+
 export async function loadBoard(machine: string): Promise<SavedBoard | null> {
+	if (activeForgets.has(machine)) return null;
+	const syncRaw = getSyncItem(boardKey(machine));
+	if (syncRaw != null) return parseBoard(syncRaw, machine);
+	const epoch = forgottenEpochs.get(machine) ?? 0;
+	const writeEpoch = writeEpochs.get(machine) ?? 0;
 	try {
-		return parseBoard(await AsyncStorage.getItem(boardKey(machine)), machine);
+		const raw = await AsyncStorage.getItem(boardKey(machine));
+		if (activeForgets.has(machine) || (forgottenEpochs.get(machine) ?? 0) !== epoch) return null;
+		if (raw != null && (writeEpochs.get(machine) ?? 0) === writeEpoch) {
+			setSyncItem(boardKey(machine), raw);
+		}
+		return parseBoard(raw, machine);
 	} catch {
 		return null;
 	}
@@ -128,7 +161,13 @@ export async function loadBoard(machine: string): Promise<SavedBoard | null> {
  * asked (leaving the app). Kept per machine: a poll of another machine inside
  * the window never takes the place of one still waiting to be saved.
  */
-export function createBoardSaver(write: (key: string, text: string) => Promise<void> = (key, text) => AsyncStorage.setItem(key, text), everyMs = 15_000) {
+export function createBoardSaver(
+	write: (key: string, text: string) => Promise<void> = async (key, text) => {
+		setSyncItem(key, text);
+		await AsyncStorage.setItem(key, text);
+	},
+	everyMs = 15_000,
+) {
 	const pending = new Map<string, Omit<SavedBoard, "v">>();
 	let lastWrite = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -145,7 +184,13 @@ export function createBoardSaver(write: (key: string, text: string) => Promise<v
 		for (const board of boards) {
 			const text = serializeBoard(board);
 			const epoch = forgotten.get(board.machine) ?? 0;
-			if (text) chain = chain.then(() => (forgotten.get(board.machine) ?? 0) === epoch ? write(boardKey(board.machine), text) : undefined).catch(() => {});
+			if (text) {
+				chain = chain.then(() => {
+					if ((forgotten.get(board.machine) ?? 0) !== epoch) return undefined;
+					writeEpochs.set(board.machine, (writeEpochs.get(board.machine) ?? 0) + 1);
+					return write(boardKey(board.machine), text);
+				}).catch(() => {});
+			}
 		}
 		return chain;
 	};

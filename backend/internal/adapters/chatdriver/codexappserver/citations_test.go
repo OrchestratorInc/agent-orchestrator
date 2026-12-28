@@ -13,7 +13,7 @@ import (
 
 func testSearchItem() codexproto.ThreadItem {
 	return codexproto.ThreadItem{
-		Type: itemWebSearch,
+		Type: codexproto.ThreadItemTypeWebSearch,
 		Results: []json.RawMessage{
 			json.RawMessage(`{"ref_id":"turn0search0","title":"First source","url":"https://example.com/first"}`),
 			json.RawMessage(`{"ref_id":"turn0search12","title":"Second source","url":"https://example.com/second"}`),
@@ -23,7 +23,7 @@ func testSearchItem() codexproto.ThreadItem {
 
 func searchItemWithURL(url string) codexproto.ThreadItem {
 	return codexproto.ThreadItem{
-		Type: itemWebSearch,
+		Type: codexproto.ThreadItemTypeWebSearch,
 		Results: []json.RawMessage{
 			json.RawMessage(`{"ref_id":"same-source","title":"Source","url":"` + url + `"}`),
 		},

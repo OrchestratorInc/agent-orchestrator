@@ -2,13 +2,13 @@ package controllers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -122,7 +122,7 @@ func backgroundTaskID(w http.ResponseWriter, r *http.Request) (string, bool) {
 func backgroundTaskResponse(reading chatsvc.BackgroundTaskSnapshot) BackgroundTasksResponse {
 	out := BackgroundTasksResponse{
 		SessionID: reading.SessionID, ControllerGeneration: reading.Generation,
-		Availability: reading.Availability, ObservedAt: reading.ObservedAt,
+		Availability: reading.Availability, ObservedAt: reading.ObservedAt, Watching: reading.Watching,
 		Tasks: make([]BackgroundTaskResponse, 0, len(reading.Tasks)),
 	}
 	for _, task := range reading.Tasks {

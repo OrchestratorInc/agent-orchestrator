@@ -51,6 +51,8 @@ const (
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness: domain.HarnessCommandCode,
+		// Subagents arrive as progress on their launch; see subagents.go.
+		RewriteUpdates: newSubagentRewriter,
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityUsage:           true,
 			ports.ChatCapabilityDiffs:           true,

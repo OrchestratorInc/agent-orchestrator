@@ -1542,14 +1542,14 @@ FROM model_usage_events
 JOIN usage_bindings ON usage_bindings.id = model_usage_events.binding_id
 JOIN sessions ON sessions.id = usage_bindings.session_id
 WHERE model_usage_events.created_at IS NOT NULL
-  AND substr(model_usage_events.created_at, 1, 19) >= CAST(?1 AS TEXT)
-  AND substr(model_usage_events.created_at, 1, 19) < CAST(?2 AS TEXT)
+  AND model_usage_events.created_at >= ?1
+  AND model_usage_events.created_at < ?2
 ORDER BY model_usage_events.id
 `
 
 type ListUsageReportEventsParams struct {
-	SinceUtc string
-	UntilUtc string
+	SinceUtc sql.NullTime
+	UntilUtc sql.NullTime
 }
 
 type ListUsageReportEventsRow struct {
@@ -1975,53 +1975,54 @@ func (q *Queries) TouchUsageBinding(ctx context.Context, arg TouchUsageBindingPa
 
 const updateLegacyUsageEvent = `-- name: UpdateLegacyUsageEvent :one
 UPDATE model_usage_events
-SET billing_provider_id = ?1,
-    billing_provider_source = ?2,
+SET model_id = COALESCE(?1, model_id),
+    billing_provider_id = ?2,
+    billing_provider_source = ?3,
     -- The reparse is the only way a pre-capture event can ever gain its bounded
     -- provider object, and it is exactly what makes the event priceable.
-    provider_usage_json = ?3,
-    service_tier = COALESCE(service_tier, ?4),
-    input_cost_nanos = ?5,
-    cached_input_cost_nanos = ?6,
-    output_cost_nanos = ?7,
-    estimated_cost_nanos = ?8,
-    pricing_version = ?9
-WHERE model_usage_events.id = ?10
-  AND model_usage_events.binding_id = ?11
-  AND model_usage_events.usage_source_id = ?12
+    provider_usage_json = ?4,
+    service_tier = COALESCE(service_tier, ?5),
+    input_cost_nanos = ?6,
+    cached_input_cost_nanos = ?7,
+    output_cost_nanos = ?8,
+    estimated_cost_nanos = ?9,
+    pricing_version = ?10
+WHERE model_usage_events.id = ?11
+  AND model_usage_events.binding_id = ?12
+  AND model_usage_events.usage_source_id = ?13
   -- Writable while the attribution is still open. An observation is final, so
   -- this can promote an inference exactly once and never revise an observation.
   AND (model_usage_events.billing_provider_id IS NULL
        OR model_usage_events.billing_provider_source = 'inferred')
-  AND model_usage_events.billing_provider_id IS ?13
-  AND model_usage_events.billing_provider_source IS ?14
-  AND model_usage_events.provider_id = ?15
-  AND model_usage_events.model_id = ?16
-  AND model_usage_events.usage_measurement_kind = ?17
-  AND model_usage_events.input_tokens IS ?18
-  AND model_usage_events.cached_input_tokens IS ?19
-  AND model_usage_events.uncached_input_tokens IS ?20
-  AND model_usage_events.output_tokens IS ?21
-  AND model_usage_events.provider_usage_json IS ?22
-  AND model_usage_events.source_event_key = ?23
-  AND model_usage_events.pricing_version = ?24
+  AND model_usage_events.billing_provider_id IS ?14
+  AND model_usage_events.billing_provider_source IS ?15
+  AND model_usage_events.provider_id = ?16
+  AND model_usage_events.model_id = ?17
+  AND model_usage_events.usage_measurement_kind = ?18
+  AND model_usage_events.input_tokens IS ?19
+  AND model_usage_events.cached_input_tokens IS ?20
+  AND model_usage_events.uncached_input_tokens IS ?21
+  AND model_usage_events.output_tokens IS ?22
+  AND model_usage_events.provider_usage_json IS ?23
+  AND model_usage_events.source_event_key = ?24
+  AND model_usage_events.pricing_version = ?25
   AND EXISTS (
       SELECT 1
       FROM usage_sources source
       WHERE source.id = model_usage_events.usage_source_id
-        AND source.file_identity = ?25
-        AND source.byte_offset = ?26
-        AND source.parser_state_json = ?27
-        AND source.updated_at = ?28
-        AND NOT (
-            source.state = 'complete'
-            AND source.last_error_code = 'artifact_replaced'
-        )
+        AND source.file_identity = ?26
+        AND source.byte_offset = ?27
+        AND source.parser_state_json = ?28
+        AND source.updated_at = ?29
+        AND (source.kind = 'agy_conversation'
+             OR source.state <> 'complete'
+             OR source.last_error_code <> 'artifact_replaced')
   )
 RETURNING binding_id
 `
 
 type UpdateLegacyUsageEventParams struct {
+	RepairedModelID               sql.NullString
 	BillingProviderID             sql.NullString
 	BillingProviderSource         sql.NullString
 	ProviderUsageJson             sql.NullString
@@ -2054,6 +2055,7 @@ type UpdateLegacyUsageEventParams struct {
 
 func (q *Queries) UpdateLegacyUsageEvent(ctx context.Context, arg UpdateLegacyUsageEventParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, updateLegacyUsageEvent,
+		arg.RepairedModelID,
 		arg.BillingProviderID,
 		arg.BillingProviderSource,
 		arg.ProviderUsageJson,
@@ -2115,8 +2117,7 @@ type UpdateUsageBindingParams struct {
 	ID            int64
 }
 
-// Every binding row update emits a session_updated change event, and
-// reconciliation re-asserts the same state on every pass, so a write that would
+// Reconciliation re-asserts the same state on every pass, so a write that would
 // change neither the state nor the error code is skipped.
 func (q *Queries) UpdateUsageBinding(ctx context.Context, arg UpdateUsageBindingParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateUsageBinding,

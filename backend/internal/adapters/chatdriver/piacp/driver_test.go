@@ -12,6 +12,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -81,6 +82,69 @@ func TestLaunchUsesPreinstalledAdapterAndPreservesPiEnvironment(t *testing.T) {
 	aoPaths := roots[1].(map[string]any)["paths"].(map[string]any)
 	if aoPaths["agentDir"] != filepath.Join(instructionDir(launchCfg), "agent") {
 		t.Fatalf("AO instruction root = %#v", aoPaths)
+	}
+}
+
+func TestBackgroundTaskKeepsPiSettingsPrivate(t *testing.T) {
+	host := t.TempDir()
+	files := map[string]string{
+		"settings.json":     `{"defaultProvider":"provider-a","defaultModel":"model-a"}`,
+		"auth.json":         `{"provider-b":{"type":"api_key","key":"test"}}`,
+		"models.json":       `{"providers":{"provider-b":{}}}`,
+		"models-store.json": `{"provider-b":{"models":[{"id":"model-b"}]}}`,
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(host, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := buildConfig(fakePiPlugin{}, func(context.Context) (string, error) { return os.Executable() }, nil)
+	launch := cfg.Launch
+	var child acpdriver.Launch
+	stop := errors.New("stop before starting pi-acp")
+	cfg.Launch = func(ctx context.Context, in acpdriver.LaunchConfig) (acpdriver.Launch, error) {
+		var err error
+		child, err = launch(ctx, in)
+		if err != nil {
+			return acpdriver.Launch{}, err
+		}
+		return acpdriver.Launch{}, stop
+	}
+	env := map[string]string{"PI_CODING_AGENT_DIR": host}
+	workspace := t.TempDir()
+	_, err := acpdriver.New(cfg, nil).Start(t.Context(), ports.ChatStartConfig{
+		SessionID: "background-title", DataDir: t.TempDir(), WorkspacePath: workspace, Env: env,
+		Model: "provider-b/model-b", Ephemeral: true, DisableTools: true, ReadOnly: true,
+	})
+	if !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	dir := child.Env["PI_CODING_AGENT_DIR"]
+	for name, want := range files {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Fatalf("helper did not inherit %s: %v", name, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"defaultProvider":"provider-b","defaultModel":"model-b","defaultThinkingLevel":"off"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(host, "settings.json")); err != nil || string(got) != files["settings.json"] {
+		t.Fatalf("helper changed global Pi settings: %s, %v", got, err)
+	}
+	if env["PI_CODING_AGENT_DIR"] != host || filepath.Dir(dir) != workspace {
+		t.Fatalf("worker dir = %q, helper dir = %q, want private copy in %q", env["PI_CODING_AGENT_DIR"], dir, workspace)
+	}
+	folder := filepath.Join(dir, "sessions", "--workspace--")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const refusal = `{"message":{"role":"assistant","stopReason":"error","errorMessage":"Model B is unavailable"}}`
+	if err := os.WriteFile(filepath.Join(folder, "time_title.jsonl"), []byte(refusal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = cfg.SessionPromptResponseFailure("title", acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, false)
+	if err == nil || !strings.Contains(err.Error(), "Model B is unavailable") {
+		t.Fatalf("helper lost its model refusal: %v", err)
 	}
 }
 
@@ -295,4 +359,10 @@ func TestLaunchPreloadsTheCurrentModelsIntoPiACP(t *testing.T) {
 	if _, set := launch.Env["BUN_OPTIONS"]; set {
 		t.Fatalf("BUN_OPTIONS = %q, want none", launch.Env["BUN_OPTIONS"])
 	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	cfg := buildConfig(nil, func(context.Context) (string, error) { return "", os.ErrNotExist }, nil)
+	err := cfg.InstallCheck(t.Context())
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/piacp")
 }

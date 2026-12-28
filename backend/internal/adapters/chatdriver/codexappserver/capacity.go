@@ -3,8 +3,8 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -12,7 +12,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -58,6 +60,7 @@ type capacityReadEnvelope struct {
 
 func capacityObservationFromEnvelope(envelope capacityReadEnvelope, observedAt time.Time, partial bool) ports.CodexCapacityObservation {
 	overall := normalizeCapacityBucket(envelope.RateLimits, "codex", partial)
+	dropped := overall == nil
 	var plan *string
 	if envelope.RateLimits.PlanType != nil {
 		plan = safeCapacityText(*envelope.RateLimits.PlanType, 80)
@@ -65,7 +68,15 @@ func capacityObservationFromEnvelope(envelope capacityReadEnvelope, observedAt t
 	additional := make([]domain.CodexCapacityBucket, 0, len(envelope.RateLimitsByLimitID))
 	for key, wire := range envelope.RateLimitsByLimitID {
 		bucket := normalizeCapacityBucket(wire, key, partial)
-		if bucket == nil || (overall != nil && bucket.LimitID == overall.LimitID) {
+		if bucket == nil {
+			dropped = true
+			continue
+		}
+		if overall != nil && bucket.LimitID == overall.LimitID {
+			// A duplicate that disagrees with the overall bucket leaves capacity unknown.
+			if !reflect.DeepEqual(capacityState(*bucket), capacityState(*overall)) {
+				dropped = true
+			}
 			continue
 		}
 		additional = append(additional, *bucket)
@@ -75,8 +86,12 @@ func capacityObservationFromEnvelope(envelope capacityReadEnvelope, observedAt t
 		Plan: plan, Overall: overall, AdditionalBuckets: additional,
 		ResetCredits: normalizeResetCredits(envelope.RateLimitResetCredits),
 		ObservedAt:   observedAt.UTC(), Partial: partial,
-		AutoResumeResetsAt: capacityAutoResumeReset(envelope, observedAt, partial),
+		AutoResumeResetsAt: capacityAutoResumeReset(envelope, observedAt, partial), DroppedBucket: dropped,
 	}
+}
+
+func capacityState(b domain.CodexCapacityBucket) []any {
+	return []any{b.Primary, b.Secondary, b.Reached, b.InvalidWindow}
 }
 
 func capacityAutoResumeReset(envelope capacityReadEnvelope, now time.Time, partial bool) *time.Time {
@@ -108,12 +123,12 @@ func normalizeResetCredits(summary *codexproto.RateLimitResetCreditsSummary) *do
 	}
 	result := &domain.CodexResetCreditsSummary{AvailableCount: summary.AvailableCount}
 	for _, credit := range summary.Credits {
-		if credit.Status != codexproto.RateLimitResetCreditStatusAvailable || credit.ExpiresAt == nil || *credit.ExpiresAt <= 0 {
+		if credit.Status != codexproto.RateLimitResetCreditStatusAvailable {
 			continue
 		}
-		expiresAt := time.Unix(*credit.ExpiresAt, 0).UTC()
-		if result.NearestExpiresAt == nil || expiresAt.Before(*result.NearestExpiresAt) {
-			result.NearestExpiresAt = &expiresAt
+		expiresAt := capacityTime(credit.ExpiresAt)
+		if expiresAt != nil && (result.NearestExpiresAt == nil || expiresAt.Before(*result.NearestExpiresAt)) {
+			result.NearestExpiresAt = expiresAt
 		}
 	}
 	return result
@@ -135,10 +150,11 @@ func normalizeCapacityBucket(wire capacityWireBucket, fallbackID string, partial
 		(wire.SpendControlReached != nil && *wire.SpendControlReached) {
 		reached = domain.CodexCapacityReached
 	}
+	primary, secondary := normalizeCapacityWindow(wire.Primary), normalizeCapacityWindow(wire.Secondary)
 	return &domain.CodexCapacityBucket{
 		LimitID: id, DisplayName: safeOptionalCapacityText(wire.LimitName, 160),
-		Primary: normalizeCapacityWindow(wire.Primary), Secondary: normalizeCapacityWindow(wire.Secondary),
-		Reached: reached,
+		Primary: primary, Secondary: secondary, Reached: reached,
+		InvalidWindow: (wire.Primary != nil && primary == nil) || (wire.Secondary != nil && secondary == nil),
 	}
 }
 
@@ -151,11 +167,19 @@ func normalizeCapacityWindow(wire *capacityWireWindow) *domain.CodexCapacityWind
 		value := *wire.WindowDurationMins
 		window.WindowDurationMinutes = &value
 	}
-	if wire.ResetsAt != nil && *wire.ResetsAt > 0 {
-		value := time.Unix(*wire.ResetsAt, 0).UTC()
-		window.ResetsAt = &value
-	}
+	window.ResetsAt = capacityTime(wire.ResetsAt)
 	return window
+}
+
+func capacityTime(seconds *int64) *time.Time {
+	if seconds == nil || *seconds <= 0 {
+		return nil
+	}
+	at := time.Unix(*seconds, 0).UTC()
+	if at.Year() > 9999 {
+		return nil
+	}
+	return &at
 }
 
 func safeOptionalCapacityText(value *string, maxRunes int) *string {
@@ -314,4 +338,16 @@ func usageObservationFromResponse(response codexproto.GetAccountTokenUsageRespon
 		CurrentStreakDays:         currentStreakDays, LongestStreakDays: longestStreakDays,
 		ObservedAt: observedAt.UTC(),
 	}
+}
+
+func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
+	if n.Method != codexproto.MethodAccountRateLimitsUpdated {
+		return codexreader.Normalize(n)
+	}
+	var p capacityReadEnvelope
+	if err := json.Unmarshal(n.Params, &p); err != nil {
+		return nil
+	}
+	limits := chatRateLimitsFromCapacity(capacityObservationFromEnvelope(p, now.UTC(), true), now)
+	return []ports.ChatEvent{{Kind: ports.ChatEventRateLimits, RateLimits: &limits}}
 }

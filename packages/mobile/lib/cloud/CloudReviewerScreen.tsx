@@ -2,21 +2,23 @@ import * as Crypto from "expo-crypto";
 import { useNavigation } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { ChatTimeline } from "../chat/ChatTimeline";
+import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ReviewerComposer } from "../chat/ReviewerComposer";
 import { useChatKeyboard } from "../chat/useChatKeyboard";
 import { Spinner } from "../Spinner";
 import { SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
-import { space, type } from "../tokens";
+import { InlineBanner } from "../InlineBanner";
 import { Button, EmptyState } from "../ui";
 import { useGlassBarInset } from "../useHeaderOverlap";
 import { useCloud } from "./CloudProvider";
 import { CloudSignIn } from "./components";
 import { cloudErrorMessage } from "./errors";
+import { cloudFollowUpTimeline } from "./turnLifecycle";
 import type { CloudSession } from "./types";
 import { useCloudReviewerConversation } from "./useCloudReviewerConversation";
 
@@ -63,6 +65,10 @@ function CloudReviewerChat({ reviewId, sessionId, title }: { reviewId: string; s
 	const chatKeyboard = useChatKeyboard({ underHeader: SYSTEM_GLASS_HEADER });
 	const glassInset = useGlassBarInset();
 	const busy = useMemo(() => Boolean(conversation.snapshot?.turns.some((turn) => turn.state === "running")), [conversation.snapshot]);
+	// This chat has no queue beside its composer: a follow-up the reviewer has not
+	// taken yet shows in the conversation, as sent while the session takes
+	// messages and as queued while delivery is held.
+	const timeline = useMemo(() => conversation.snapshot ? cloudFollowUpTimeline(session, conversation.snapshot) : undefined, [conversation.snapshot, session]);
 
 	useLayoutEffect(() => navigation.setOptions({ title: title ? `Review · ${title}` : "Reviewer chat" }), [navigation, title]);
 
@@ -72,8 +78,8 @@ function CloudReviewerChat({ reviewId, sessionId, title }: { reviewId: string; s
 	if (!conversation.snapshot) return <EmptyState icon="chat" title="Reviewer chat unavailable" message={conversation.error || "The reviewer conversation has not started yet."} action={<Button title="Try again" icon="refresh" onPress={() => void conversation.refresh()} />} />;
 
 	return <KeyboardAvoidingView style={[styles.screen, { paddingTop: glassInset }, chatKeyboard.rootStyle]} behavior={chatKeyboard.behavior} keyboardVerticalOffset={chatKeyboard.keyboardVerticalOffset}>
-		{conversation.error ? <Text accessibilityRole="alert" style={styles.error}>{conversation.error}</Text> : null}
-		<ChatTimeline snapshot={conversation.snapshot} loadingOlder={false} onLoadOlder={() => {}} approvalPending={false} inputPending={false} onDecide={noop} onResolveInput={noop} />
+		{conversation.error ? <InlineBanner tone="danger" icon="error" title={conversation.error} accessibilityRole="alert" /> : null}
+		<CloudChatScope value><ChatTimeline snapshot={timeline?.snapshot ?? conversation.snapshot} loadingOlder={false} onLoadOlder={() => {}} approvalPending={false} inputPending={false} onDecide={noop} onResolveInput={noop} nextTurnId={timeline?.nextTurnId} /></CloudChatScope>
 		<ReviewerComposer
 			attachmentKey={`reviewer.cloud.${reviewId}`}
 			attachmentsEnabled={false}
@@ -91,5 +97,4 @@ function CloudReviewerChat({ reviewId, sessionId, title }: { reviewId: string; s
 const makeStyles = (t: Theme) => StyleSheet.create({
 	screen: { flex: 1, backgroundColor: t.bgBase },
 	center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: t.bgBase },
-	error: { ...type.footnote, color: t.red, paddingHorizontal: space.lg, paddingVertical: space.sm, backgroundColor: t.tintRed },
 });

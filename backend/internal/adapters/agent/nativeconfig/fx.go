@@ -1,10 +1,11 @@
 package nativeconfig
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // FXHome expands the invocation's FX_HOME once and makes overrides absolute.

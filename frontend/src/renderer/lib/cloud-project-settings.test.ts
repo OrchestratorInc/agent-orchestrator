@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CloudCpProject } from "./cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch } from "./cloud-project-settings";
@@ -15,12 +16,28 @@ describe("cloud project settings draft", () => {
 		expect(cloudProjectSettingsPatch(before, cloudProjectSettingsDraft(project({})))).toEqual({});
 	});
 
-	it("sends workers-request-review and the whole issue intake rule when they change", () => {
+	it("sends workers-request-review and the issue intake fields that changed", () => {
 		const before = cloudProjectSettingsDraft(project({ trackerIntake: { enabled: false, assignee: "octo" } }));
-		expect(before.intake).toEqual({ enabled: false, repo: "", assignee: "octo" });
+		expect(before.intake).toEqual({ enabled: false, repo: "", assignee: "octo", label: "" });
 		const after = { ...before, workersRequestReview: true, intake: { ...before.intake, enabled: true, repo: " acme/app " } };
 		expect(cloudProjectSettingsPatch(before, after)).toEqual({
-			config: { workersRequestReview: true, trackerIntake: { enabled: true, repo: "acme/app", assignee: "octo" } },
+			config: { workersRequestReview: true, trackerIntake: { enabled: true, repo: "acme/app" } },
+		});
+	});
+
+	it("sends an intake field only when this page changed it, so a stale page keeps another admin's edits", () => {
+		const before = cloudProjectSettingsDraft(project({ trackerIntake: { enabled: true, assignee: "*", label: "self-merge-candidate" } }));
+		expect(cloudProjectSettingsPatch(before, { ...before, intake: { ...before.intake, assignee: " octo " } })).toEqual({
+			config: { trackerIntake: { assignee: "octo" } },
+		});
+		expect(cloudProjectSettingsPatch(before, { ...before, intake: { ...before.intake, label: "" } })).toEqual({
+			config: { trackerIntake: { label: "" } },
+		});
+		expect(cloudProjectSettingsPatch(before, { ...before, intake: { ...before.intake, label: " fix-me " } })).toEqual({
+			config: { trackerIntake: { label: "fix-me" } },
+		});
+		expect(cloudProjectSettingsPatch(before, { ...before, intake: { ...before.intake, enabled: false, label: "fix,me" } })).toEqual({
+			config: { trackerIntake: { enabled: false } },
 		});
 	});
 

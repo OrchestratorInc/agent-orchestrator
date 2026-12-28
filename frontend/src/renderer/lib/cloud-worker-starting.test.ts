@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "./cloud-cp/errors";
 import {
@@ -35,6 +36,7 @@ describe("isCloudWorkerStarting", () => {
 		expect(isCloudWorkerStarting(new CloudCpError("boom", { status: 500, code: "internal_error" }))).toBe(false);
 		expect(isCloudWorkerStarting(new Error("network"))).toBe(false);
 	});
+
 });
 
 describe("cloudWorkerStartingDelay", () => {

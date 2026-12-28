@@ -13,9 +13,12 @@ function readStoredSplitGroups(): Record<string, TabGroup[]> {
 	}
 }
 
-function writeStoredSplitGroups(groupsBySession: Record<string, TabGroup[]>): void {
+// Another window shares the storage: only the session that changed is
+// written, over what is stored now, so one window never drops another's layouts.
+function writeStoredSplitGroups(sessionKey: string, groups: TabGroup[]): void {
 	try {
-		const trimmed = trimStoredGroups(groupsBySession);
+		const { [sessionKey]: _removed, ...rest } = readStoredSplitGroups();
+		const trimmed = trimStoredGroups(groups.length ? { ...rest, [sessionKey]: groups } : rest);
 		if (Object.keys(trimmed).length) window.localStorage?.setItem(SPLIT_GROUPS_STORAGE_KEY, JSON.stringify(trimmed));
 		else window.localStorage?.removeItem(SPLIT_GROUPS_STORAGE_KEY);
 	} catch {
@@ -55,7 +58,7 @@ export const useSplitPanesStore = create<SplitPanesState>((set, get) => ({
 		const { [sessionKey]: _removed, ...rest } = current;
 		const groupsBySession = next.length ? { ...rest, [sessionKey]: next } : rest;
 		set({ groupsBySession });
-		writeStoredSplitGroups(groupsBySession);
+		writeStoredSplitGroups(sessionKey, next);
 	},
 	splitBeside: (sessionKey, anchor, key, side) => get().updateGroups(sessionKey, (groups) => splitBeside(groups, anchor, key, side)),
 	removeTab: (sessionKey, key) => get().updateGroups(sessionKey, (groups) => withoutTab(groups, key)),
@@ -64,4 +67,14 @@ export const useSplitPanesStore = create<SplitPanesState>((set, get) => ({
 
 export function useSessionSplitGroups(sessionKey: string): TabGroup[] {
 	return useSplitPanesStore((state) => state.groupsBySession[sessionKey] ?? EMPTY);
+}
+
+if (typeof window !== "undefined") {
+	window.addEventListener("storage", (event) => {
+		if (event.key !== SPLIT_GROUPS_STORAGE_KEY) return;
+		const current = useSplitPanesStore.getState().groupsBySession;
+		// A session this window already holds keeps its own layout and focus; only the others follow.
+		const groupsBySession = { ...readStoredSplitGroups(), ...current };
+		useSplitPanesStore.setState({ groupsBySession });
+	});
 }

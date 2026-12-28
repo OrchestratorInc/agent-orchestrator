@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +27,227 @@ function renderCombobox(
 
 describe("AgentModelCombobox", () => {
 	beforeEach(() => window.localStorage.clear());
+
+	describe.each(["local", "cloud"])("%s model search", (scope) => {
+		const cloud = scope === "cloud";
+		const models = [
+			{ id: "alpha-old", label: "Alpha Old", unavailableReason: "Unavailable", requiresVersion: cloud ? undefined : "2.1.280" },
+			{ id: "alpha-new", label: "Alpha New" },
+			{ id: "alpha-last", label: "Alpha Last" },
+			{ id: "beta", label: "Beta" },
+			{ id: "gamma", label: "Gamma" },
+		];
+		const props = {
+			"aria-label": "Worker model",
+			value: "",
+			agentId: "claude-code",
+			hostId: cloud ? undefined : "device",
+			models,
+			compact: cloud,
+			allowCustom: cloud,
+		};
+
+		it("skips unavailable matches and adjacent actions for arrows and Enter", async () => {
+			const user = userEvent.setup();
+			const { onChange } = renderCombobox(models, props);
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "alpha");
+			expect(screen.getByRole("menuitem", { name: /Alpha Old/ })).toHaveAttribute("aria-disabled", "true");
+			await user.keyboard("{ArrowDown}");
+			expect(screen.getByRole("menuitem", { name: "Alpha New" })).toHaveFocus();
+			await user.keyboard("{ArrowUp}");
+			expect(search).toHaveFocus();
+			await user.keyboard("{ArrowUp}");
+			expect(screen.getByRole("menuitem", { name: "Alpha Last" })).toHaveFocus();
+			await user.tab({ shift: true });
+			expect(search).toHaveFocus();
+			fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+			expect(onChange).not.toHaveBeenCalled();
+			await user.keyboard("{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("alpha-new");
+		});
+
+		it("keeps all-disabled results inert and recovers after filtering and a catalog change", async () => {
+			const user = userEvent.setup();
+			const { onChange, onCustom, rerender } = renderCombobox(models, props);
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "alpha-old");
+			await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+			expect(search).toHaveFocus();
+			expect(onChange).not.toHaveBeenCalled();
+			expect(onCustom).not.toHaveBeenCalled();
+			await user.clear(search);
+			await user.type(search, "alpha");
+			await user.keyboard("{ArrowDown}");
+			const disabled = [models[0], { ...models[1], unavailableReason: "Offline" }];
+			rerender(<AgentModelCombobox {...props} models={disabled} onChange={onChange} onCustom={onCustom} />);
+			expect(search).toHaveFocus();
+			expect(search).toHaveValue("alpha");
+			fireEvent.pointerOut(screen.getByRole("menuitem", { name: /Alpha Old/ }), {
+				pointerType: "mouse",
+				relatedTarget: screen.getByRole("menu"),
+			});
+			expect(search).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(onChange).not.toHaveBeenCalled();
+			rerender(<AgentModelCombobox {...props} models={[models[2]]} onChange={onChange} onCustom={onCustom} />);
+			await user.keyboard("{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("alpha-last");
+		});
+
+		it("keeps refresh separate from Enter and retries after a synchronous failure", async () => {
+			const user = userEvent.setup();
+			const onRefresh = vi.fn().mockImplementationOnce(() => { throw new Error("Offline"); });
+			const { onChange, onCustom } = renderCombobox(models, { ...props, onRefresh });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "missing");
+			await user.tab();
+			expect(screen.getByRole("menuitem", { name: "Refresh models" })).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(screen.getByRole("menuitem", { name: "Retry refresh" })).toBeVisible();
+			await user.keyboard("{ArrowDown}");
+			expect(screen.getByRole("menuitem", { name: "Retry refresh" })).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(screen.queryByText("Retry refresh")).not.toBeInTheDocument();
+			await user.click(search);
+			await user.keyboard("{Enter}");
+			expect(onRefresh).toHaveBeenCalledTimes(2);
+			expect(onChange).not.toHaveBeenCalled();
+			if (cloud) expect(onCustom).toHaveBeenCalledExactlyOnceWith("missing");
+			else expect(onCustom).not.toHaveBeenCalled();
+		});
+
+		it.each(["Model-A", "model-a"])("selects the exact case of %s before enabled partial matches", async (id) => {
+			const user = userEvent.setup();
+			const choices = [{ id, label: "Exact" }, { id: id === "Model-A" ? "model-a" : "Model-A", label: "Other" }, ...models];
+			const { onChange } = renderCombobox(choices, { ...props, models: choices });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			await user.click(screen.getByRole("searchbox"));
+			await user.paste(id);
+			await user.keyboard("{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith(id);
+		});
+
+		it("keeps enabled partial matches accessible when the exact ID is disabled", async () => {
+			const user = userEvent.setup();
+			const choices = [...models, { id: "alpha-old-plus", label: "Alpha Plus" }];
+			const { onChange } = renderCombobox(choices, { ...props, models: choices });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			await user.type(screen.getByRole("searchbox"), "alpha-old");
+			expect(screen.getByRole("menuitem", { name: /Alpha Old/ })).toHaveAttribute("aria-disabled", "true");
+			await user.keyboard("{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("alpha-old-plus");
+		});
+
+		it("keeps an enabled result reachable beyond 50 unavailable matches", async () => {
+			const user = userEvent.setup();
+			const choices = [
+				...Array.from({ length: 50 }, (_, i) => ({ id: `test-${i}`, label: `Test ${i}`, unavailableReason: "Unavailable" })),
+				{ id: "test-ready", label: "Test ready" },
+			];
+			const { onChange } = renderCombobox(choices, { ...props, models: choices });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			await user.type(screen.getByRole("searchbox"), "test");
+			await user.keyboard("{ArrowDown}");
+			expect(screen.getByRole("menuitem", { name: "Test ready" })).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("test-ready");
+		});
+
+		it("restores keyboard selection after refresh replaces the focused action", async () => {
+			const user = userEvent.setup();
+			const request = Promise.withResolvers<void>();
+			const onRefresh = () => request.promise;
+			const { rerender, onChange, onCustom } = renderCombobox(models, { ...props, onRefresh });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "delta");
+			await user.tab();
+			await user.keyboard("{Enter}");
+			const updated = [...models, { id: "delta-new", label: "Delta" }];
+			rerender(<AgentModelCombobox {...props} models={updated} onChange={onChange} onCustom={onCustom} onRefresh={onRefresh} />);
+			await act(async () => request.resolve());
+			expect(search).toHaveFocus();
+			await user.keyboard("{ArrowDown}{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("delta-new");
+			expect(onCustom).not.toHaveBeenCalled();
+		});
+
+		it("keeps search focused when clearing the query after the catalog shrinks", async () => {
+			const user = userEvent.setup();
+			const fixed = { ...props, allowCustom: false };
+			const { rerender, onChange } = renderCombobox(models, fixed);
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "b");
+			rerender(<AgentModelCombobox {...fixed} models={models.slice(0, 4)} onChange={onChange} />);
+			await user.keyboard("{Backspace}");
+			expect(search).toHaveFocus();
+			await user.keyboard("beta{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("beta");
+		});
+
+		it("ignores an aborted refresh, then reports a real failure and allows retry", async () => {
+			const user = userEvent.setup();
+			const pending = Promise.withResolvers<void>();
+			const onRefresh = vi.fn().mockReturnValueOnce(pending.promise)
+				.mockRejectedValueOnce(new DOMException("Request timed out", "TimeoutError"))
+				.mockResolvedValueOnce(undefined);
+			const { onChange, onCustom } = renderCombobox(models, { ...props, onRefresh });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "missing");
+			const refresh = () => screen.getByRole("menuitem", { name: "Refresh models" });
+			await user.click(refresh());
+			const controller = new AbortController();
+			controller.abort();
+			await act(async () => pending.reject(controller.signal.reason));
+			expect(screen.queryByText("Retry refresh")).not.toBeInTheDocument();
+			expect(search).toHaveValue("missing");
+			await user.click(refresh());
+			await user.click(await screen.findByRole("menuitem", { name: "Retry refresh" }));
+			expect(screen.queryByText("Retry refresh")).not.toBeInTheDocument();
+			expect(onRefresh).toHaveBeenCalledTimes(3);
+			expect(onChange).not.toHaveBeenCalled();
+			expect(onCustom).not.toHaveBeenCalled();
+		});
+
+		it("isolates pending refreshes when switching scopes and ignores the old rejection", async () => {
+			const user = userEvent.setup();
+			const old = Promise.withResolvers<void>();
+			const next = Promise.withResolvers<void>();
+			const picker = (environment: string, request: Promise<void>) => (
+				<AgentModelCombobox
+					{...props}
+					allowCustom={environment === "cloud"}
+					hostId={environment === "local" ? "device" : undefined}
+					onChange={vi.fn()}
+					onCustom={vi.fn()}
+					onRefresh={() => request}
+				/>
+			);
+			const { rerender } = render(picker(scope, old.promise));
+			const open = async () => {
+				await user.click(screen.getByRole("button", { name: "Worker model" }));
+				const search = screen.getByRole("searchbox");
+				expect(search).toHaveValue("");
+				await user.type(search, "missing");
+				await user.click(screen.getByRole("menuitem", { name: "Refresh models" }));
+			};
+			await open();
+			rerender(picker(cloud ? "local" : "cloud", next.promise));
+			expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+			await open();
+			await act(async () => old.reject(new Error("Previous scope failed")));
+			expect(screen.queryByText("Retry refresh")).not.toBeInTheDocument();
+			expect(screen.getByRole("menuitem", { name: /Refreshing/ })).toHaveAttribute("aria-disabled", "true");
+			await act(async () => next.resolve());
+			expect(screen.getByRole("menuitem", { name: "Refresh models" })).not.toHaveAttribute("aria-disabled");
+		});
+	});
 
 	it("shows resolved effort beside the model and keeps effort in the menu", async () => {
 		function Picker() {
@@ -65,6 +286,78 @@ describe("AgentModelCombobox", () => {
 		await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
 		expect(picker).toHaveTextContent("Plain");
 		expect(picker).toHaveTextContent("Low");
+	});
+
+	// Catalogs that route through several providers repeat a model's name, and a
+	// compact menu otherwise shows only that name: the rows read the same.
+	it("tells same-named models apart in a compact menu", async () => {
+		const { onChange } = renderCombobox([
+			{ id: "deepseek/deepseek-v4-pro", label: "deepseek-v4-pro", provider: "deepseek" },
+			{ id: "venice/deepseek-v4-pro", label: "deepseek-v4-pro", provider: "venice" },
+			{ id: "fireworks/accounts/fireworks/models/kimi", label: "kimi", provider: "fireworks" },
+			{ id: "fireworks/accounts/team/models/kimi", label: "kimi", provider: "fireworks" },
+			{ id: "venice/only-here", label: "only-here", provider: "venice" },
+		], { compact: true });
+
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+
+		// A shared name shows its provider.
+		await userEvent.click(screen.getByRole("menuitem", { name: /deepseek-v4-pro\s*venice/ }));
+		expect(onChange).toHaveBeenCalledWith("venice/deepseek-v4-pro");
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+		expect(screen.getByRole("menuitem", { name: /deepseek-v4-pro\s*deepseek$/ })).toBeInTheDocument();
+		// Where the provider repeats too, the full ID is what differs.
+		expect(screen.getByRole("menuitem", { name: /kimi\s*fireworks\/accounts\/team\/models\/kimi/ })).toBeInTheDocument();
+		// A long ID wraps too, or the part that differs would be cut off again.
+		const detail = screen.getByText("fireworks/accounts/team/models/kimi");
+		expect(detail).toHaveClass("wrap-anywhere");
+		expect(detail).not.toHaveClass("truncate");
+		// A name that appears once stays on its own, with the full ID on hover.
+		const unique = screen.getByRole("menuitem", { name: "only-here" });
+		expect(unique).toBeInTheDocument();
+		expect(screen.getByText("only-here")).toHaveAttribute("title", "venice/only-here");
+	});
+
+	it("names the provider on the closed picker when the picked model's name is shared", () => {
+		const models = [
+			{ id: "deepseek/deepseek-v4-pro", label: "deepseek-v4-pro", provider: "deepseek" },
+			{ id: "venice/deepseek-v4-pro", label: "deepseek-v4-pro", provider: "venice" },
+			{ id: "venice/only-here", label: "only-here", provider: "venice" },
+		];
+		const { unmount } = renderCombobox(models, { compact: true, value: "venice/deepseek-v4-pro" });
+		expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("deepseek-v4-pro (venice)");
+		unmount();
+		renderCombobox(models, { compact: true, value: "venice/only-here" });
+		expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent(/^only-here$/);
+	});
+
+	it("names the provider on the closed picker for a shared name whose ID has no slash", () => {
+		const { unmount } = renderCombobox([
+			{ id: "local-a", label: "Shared", provider: "alpha" },
+			{ id: "local-b", label: "Shared", provider: "beta" },
+		], { compact: true, value: "local-b" });
+		expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("Shared (beta)");
+		unmount();
+		// Aliases with nothing but their ID to tell them apart keep the plain name.
+		renderCombobox([
+			{ id: "default", label: "Shared" },
+			{ id: "alias", label: "Shared" },
+		], { compact: true, value: "alias" });
+		expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent(/^Shared$/);
+	});
+
+	// Long names often differ only at the end ("…-large-flash", "…-large-v2"),
+	// which a narrow menu cuts off, so a compact row wraps instead.
+	it("wraps a long model name in a compact menu instead of cutting it off", async () => {
+		renderCombobox([
+			{ id: "venice/abliterated-model-large-flash", label: "abliterated-model-large-flash", provider: "venice" },
+		], { compact: true });
+
+		await userEvent.click(screen.getByRole("button", { name: "Worker model" }));
+
+		const name = screen.getByText("abliterated-model-large-flash");
+		expect(name).toHaveClass("wrap-anywhere");
+		expect(name).not.toHaveClass("truncate");
 	});
 
 	it("disables a model the installed CLI is too old for and explains the fix", async () => {
@@ -300,6 +593,28 @@ describe("AgentModelCombobox", () => {
 		expect(providerSearch.candidateCount).toBe(350);
 		expect(providerSearch.models).toHaveLength(350);
 		expect(providerSearch.models.every((model) => model.provider === "provider-3")).toBe(true);
+	});
+
+	it.each([
+		["Caf\u00e9 Pro", "Cafe\u0301 Pro"],
+		["Cafe\u0301 Pro", "Caf\u00e9 Pro"],
+	])("finds %s when searching for %s and selects the original ID", async (label, query) => {
+		const user = userEvent.setup();
+		const id = "synthetic/cafe\u0301-pro";
+		const { onChange } = renderCombobox([{ id, label }]);
+		await user.click(screen.getByRole("button", { name: "Worker model" }));
+		await user.click(screen.getByRole("searchbox", { name: "Search worker model" }));
+		await user.paste(query);
+		await user.click(screen.getByRole("menuitem", { name: label }));
+		expect(onChange).toHaveBeenCalledWith(id);
+	});
+
+	it("keeps canonically equivalent model IDs distinct for exact lookup", () => {
+		const ids = ["synthetic/caf\u00e9-pro", "synthetic/cafe\u0301-pro"];
+		const index = buildModelSearchIndex(ids.map((id) => ({ id, label: "Café Pro" })));
+		for (const id of ids) {
+			expect(searchModelIndex(index, id).models.map((model) => model.id)).toEqual([id]);
+		}
 	});
 
 	it("renders only the first 50 models from a large cached catalog", async () => {

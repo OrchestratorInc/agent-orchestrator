@@ -96,6 +96,7 @@ export function useFilesReviewSelection({
 	const setFilesSelection = useUiStore((state) => state.setFilesSelection);
 	const resetFilesSelection = useUiStore((state) => state.resetFilesSelection);
 	const setFilesChangedOnly = useUiStore((state) => state.setFilesChangedOnly);
+	const invalidateViews = useLatestCallback(() => invalidateWorkspaceViews(queryClient, sessionId, hostId));
 	const branchChanged = useLatestCallback(() => onBranchChange?.());
 	const [notice, setNotice] = useState({ uiKey, text: "" });
 
@@ -138,11 +139,11 @@ export function useFilesReviewSelection({
 	const request = commitSelectionRequest(branch, settledChanges, manifest, history);
 	const selectionQuery = useQuery({
 		...sessionWorkspaceCommitSelectionQueryOptions({
+			hostId,
+			sessionId,
 			commitShas: request?.commitShas ?? [],
 			errorMessage: t("files.error.loadWorkspace"),
-			hostId,
 			selectionKey: request?.selectionKey ?? "",
-			sessionId,
 			view: request?.view,
 			workspaceVersion: request?.workspaceVersion,
 		}),
@@ -177,8 +178,8 @@ export function useFilesReviewSelection({
 	// A moved tip or base fails the read it fenced; the new one arrives under new keys.
 	const selectionErrorCode = workspaceErrorCode(selectionQuery.error);
 	useEffect(() => {
-		if (selectionErrorCode === "WORKSPACE_REF_MOVED") invalidateWorkspaceViews(queryClient, sessionId, hostId);
-	}, [hostId, queryClient, selectionErrorCode, sessionId]);
+		if (selectionErrorCode === "WORKSPACE_REF_MOVED") invalidateViews();
+	}, [invalidateViews, selectionErrorCode]);
 
 	// The picked branch or PR left the whole list, or its history says it is
 	// gone. A capped list leaves branches out, so missing from it proves nothing;

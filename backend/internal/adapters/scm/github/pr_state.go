@@ -3,12 +3,12 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -19,10 +19,10 @@ var _ ports.SCMPRStateChanger = (*Provider)(nil)
 // exposes draft toggling through GraphQL, which addresses the PR by node id.
 func (p *Provider) ChangePullRequestState(ctx context.Context, request ports.SCMPRStateRequest) error {
 	if p == nil || p.client == nil {
-		return fmt.Errorf("github scm: state provider is not configured")
+		return errors.Errorf("github scm: state provider is not configured")
 	}
 	if request.PR.Number <= 0 || strings.TrimSpace(request.PR.Repo.Owner) == "" || strings.TrimSpace(request.PR.Repo.Name) == "" {
-		return fmt.Errorf("github scm: invalid pull request reference")
+		return errors.Errorf("github scm: invalid pull request reference")
 	}
 	switch request.Action {
 	case ports.SCMPRClose:
@@ -32,7 +32,7 @@ func (p *Provider) ChangePullRequestState(ctx context.Context, request ports.SCM
 	case ports.SCMPRReady, ports.SCMPRDraft:
 		return p.setPullRequestDraft(ctx, request)
 	default:
-		return fmt.Errorf("%w: pull request state action %q", ports.ErrSCMUnsupported, request.Action)
+		return errors.Errorf("%w: pull request state action %q", ports.ErrSCMUnsupported, request.Action)
 	}
 }
 
@@ -49,10 +49,10 @@ func (p *Provider) setPullRequestRESTState(ctx context.Context, ref ports.SCMPRR
 		State string `json:"state"`
 	}
 	if err := json.Unmarshal(resp.Body, &result); err != nil {
-		return fmt.Errorf("github scm: decode pull request state response: %w", err)
+		return errors.Errorf("github scm: decode pull request state response: %w", err)
 	}
 	if !strings.EqualFold(result.State, state) {
-		return fmt.Errorf("%w: pull request state is %q, want %q", ports.ErrSCMRejected, result.State, state)
+		return errors.Errorf("%w: pull request state is %q, want %q", ports.ErrSCMRejected, result.State, state)
 	}
 	return nil
 }
@@ -79,14 +79,14 @@ func (p *Provider) setPullRequestDraft(ctx context.Context, request ports.SCMPRS
 	mutation, _ := data[field].(map[string]any)
 	pr, _ := mutation["pullRequest"].(map[string]any)
 	if pr == nil {
-		return fmt.Errorf("github scm: %s returned no pull request", field)
+		return errors.Errorf("github scm: %s returned no pull request", field)
 	}
 	if returned := str(pr["id"]); returned != nodeID {
-		return fmt.Errorf("github scm: %s returned unexpected pull request %q", field, returned)
+		return errors.Errorf("github scm: %s returned unexpected pull request %q", field, returned)
 	}
 	isDraft, ok := pr["isDraft"].(bool)
 	if !ok || isDraft != wantDraft {
-		return fmt.Errorf("%w: %s was not confirmed", ports.ErrSCMRejected, field)
+		return errors.Errorf("%w: %s was not confirmed", ports.ErrSCMRejected, field)
 	}
 	return nil
 }
@@ -103,7 +103,7 @@ func (p *Provider) pullRequestNodeID(ctx context.Context, ref ports.SCMPRRef) (s
 	pr, _ := repo["pullRequest"].(map[string]any)
 	id := strings.TrimSpace(str(pr["id"]))
 	if id == "" {
-		return "", fmt.Errorf("%w: pull request %s#%d", ErrNotFound, repoFullName(ref.Repo), ref.Number)
+		return "", errors.Errorf("%w: pull request %s#%d", ErrNotFound, repoFullName(ref.Repo), ref.Number)
 	}
 	return id, nil
 }
@@ -113,9 +113,9 @@ func (p *Provider) pullRequestNodeID(ctx context.Context, ref ports.SCMPRRef) (s
 func mapMutationStatus(status int, err error) error {
 	switch status {
 	case http.StatusNotFound:
-		return fmt.Errorf("%w: %w", ports.ErrSCMNotFound, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 	case http.StatusUnprocessableEntity, http.StatusConflict, http.StatusMethodNotAllowed:
-		return fmt.Errorf("%w: %w", ports.ErrSCMRejected, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMRejected, err)
 	default:
 		return err
 	}
@@ -126,7 +126,7 @@ func mapMutationStatus(status int, err error) error {
 // their own classification.
 func mapGraphQLMutationError(err error) error {
 	if errors.Is(err, errGraphQL) {
-		return fmt.Errorf("%w: %w", ports.ErrSCMRejected, err)
+		return errors.Errorf("%w: %w", ports.ErrSCMRejected, err)
 	}
 	return err
 }

@@ -1,12 +1,21 @@
 import { type ChildProcess, spawn, type SpawnOptions } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
 import { access, chmod, lstat, mkdtemp, mkdir, readdir, readFile, rm } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { app, shell } from "electron";
 import crypto from "node:crypto";
+import {
+	AGY_LOOPBACK_PATH,
+	AGY_OAUTH_CLIENT_ID,
+	AGY_OAUTH_SCOPES,
+	agyLoopbackRedirect,
+	buildAgyAuthorizeUrl,
+} from "../../../packages/shared/cloud/agy-sign-in";
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
+import { createLoginShellRunner, type LoginShellRunnerOptions } from "./login-shell-runner";
 
 const MAX_AUTH_DOCUMENT_BYTES = 64 << 10;
 
@@ -119,40 +128,21 @@ export async function firstExecutable(name: string, dirs: readonly string[]): Pr
 // by version managers (nvm, asdf) that neither the inherited PATH nor the static
 // list above can know. Bounded by a hard timeout so a slow or prompting shell
 // can never hang the login flow; any failure just falls through to "not found".
-function resolveViaLoginShell(name: string): Promise<string | null> {
-	if (process.platform === "win32") return Promise.resolve(null);
+export async function resolveViaLoginShell(
+	name: string,
+	runnerOptions?: LoginShellRunnerOptions,
+): Promise<string | null> {
+	if (process.platform === "win32") return null;
 	const shell = process.env.SHELL || "/bin/zsh";
-	return new Promise((resolve) => {
-		let out = "";
-		let settled = false;
-		const child = spawn(shell, ["-lic", `command -v ${name} 2>/dev/null`], {
-			stdio: ["ignore", "pipe", "ignore"],
-		});
-		const finish = (value: string | null) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			try {
-				child.kill();
-			} catch {
-				// already gone
-			}
-			resolve(value);
-		};
-		const timer = setTimeout(() => finish(null), 4000);
-		child.stdout.on("data", (chunk: Buffer) => {
-			out += chunk.toString();
-		});
-		child.once("error", () => finish(null));
-		child.once("exit", () => {
-			const resolved = out
-				.split("\n")
-				.map((line) => line.trim())
-				.filter(Boolean)
-				.pop();
-			finish(resolved && path.isAbsolute(resolved) ? resolved : null);
-		});
-	});
+	// An exit trap can change the shell's status after command -v prints the path.
+	const runShell = createLoginShellRunner(4000, { ...runnerOptions, acceptNonZeroExit: true });
+	const out = await runShell(shell, ["-lic", `command -v ${name} 2>/dev/null`]);
+	const resolved = out
+		?.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean)
+		.pop();
+	return resolved && path.isAbsolute(resolved) ? resolved : null;
 }
 
 // Resolve an agent CLI to an absolute path and build a PATH the spawned CLI can
@@ -191,24 +181,38 @@ export interface ProviderAuthCredential {
 	refreshTokenExpiresIn?: number;
 }
 
+// The control plane a flow may call, for a login it completes (agy's).
+export interface ProviderAuthCloud {
+	/** The control plane's API root, ending in /api/cloud/v1. */
+	apiBase: string;
+	token: string;
+}
+
 export interface ProviderAuthFlow {
 	provider: string;
-	authenticate(dataDir: string, signal?: AbortSignal): Promise<ProviderAuthCredential>;
+	authenticate(dataDir: string, signal?: AbortSignal, cloud?: ProviderAuthCloud): Promise<ProviderAuthCredential>;
 }
 
 const codexAuthFlow: ProviderAuthFlow = {
 	provider: "codex",
 	async authenticate(dataDir: string, signal?: AbortSignal): Promise<ProviderAuthCredential> {
+		const checkCancelled = () => {
+			if (signal?.aborted) throw new Error("Login was cancelled.");
+		};
+		checkCancelled();
 		// mkdtemp does not create its parent. Keep this temporary, credential-bearing
 		// directory within AO's data root and private even on a fresh install.
 		await mkdir(dataDir, { recursive: true, mode: 0o700 });
 		await chmod(dataDir, 0o700);
 		const pending = await mkdtemp(path.join(dataDir, "codex-cloud-login-"));
 		const codexHome = path.join(pending, "home");
+		let secret: string;
 		try {
 			await mkdir(codexHome, { recursive: true, mode: 0o700 });
 			await chmod(codexHome, 0o700);
+			checkCancelled();
 			const binary = await resolveProviderBinary("codex");
+			checkCancelled();
 			if (!binary) {
 				throw new Error(
 					'Codex is not installed or could not be found. Install the Codex CLI, or connect with the "API key" credential type instead.',
@@ -240,7 +244,7 @@ const codexAuthFlow: ProviderAuthFlow = {
 			// `claude setup-token`, `codex login` can leave the process idling after
 			// the browser round-trip, which would otherwise time out at 5 minutes even
 			// though a valid credential is already on disk.
-			const secret = await new Promise<string>((resolve, reject) => {
+			secret = await new Promise<string>((resolve, reject) => {
 				const child = spawnAgentBinary(binary.path, ["-c", 'cli_auth_credentials_store="file"', "login"], {
 					env: { ...process.env, PATH: binary.pathEnv, CODEX_HOME: codexHome },
 					stdio: "ignore",
@@ -272,15 +276,18 @@ const codexAuthFlow: ProviderAuthFlow = {
 					reject(err);
 				};
 
+				let reading = false;
 				poll = setInterval(() => {
+					if (reading || settled) return;
+					reading = true;
 					void readCodexCredential().then((value) => {
+						reading = false;
 						if (value) succeed(value);
 					});
 				}, 1000);
 
 				const onAbort = () => fail(new Error("Login was cancelled."));
-				if (signal?.aborted) return onAbort();
-				signal?.addEventListener("abort", onAbort);
+				signal?.addEventListener("abort", onAbort, { once: true });
 
 				timeout = setTimeout(() => fail(new Error("Login timed out after 5 minutes.")), 5 * 60 * 1000);
 
@@ -288,6 +295,8 @@ const codexAuthFlow: ProviderAuthFlow = {
 					fail(new Error('Codex could not start. Connect with the "API key" credential type instead.')),
 				);
 				child.once("exit", (code) => {
+					if (settled) return;
+					clearInterval(poll);
 					void readCodexCredential().then((value) => {
 						if (value) return succeed(value);
 						fail(
@@ -300,10 +309,11 @@ const codexAuthFlow: ProviderAuthFlow = {
 					});
 				});
 			});
-			return { provider: "codex", credentialType: "auth_json", secret };
 		} finally {
 			await rm(pending, { recursive: true, force: true });
 		}
+		checkCancelled();
+		return { provider: "codex", credentialType: "auth_json", secret };
 	},
 };
 
@@ -340,132 +350,140 @@ export function buildClaudeAuthorizeUrl(redirectUri: string, codeChallenge: stri
 	return `${CLAUDE_OAUTH_AUTHORIZE_URL}?${params.toString()}`;
 }
 
+type AuthorizationCode = {
+	code: string;
+	codeVerifier: string;
+	redirectUri: string;
+	state: string;
+	signal: AbortSignal;
+};
+
+function browserLogin(
+	provider: "claude-code" | "agy",
+	signal: AbortSignal | undefined,
+	exchange: (input: AuthorizationCode) => Promise<ProviderAuthCredential>,
+): Promise<ProviderAuthCredential> {
+	const google = provider === "agy";
+	const label = google ? "Google" : "Claude";
+	const error = (reason: string, message: string, cause?: unknown) =>
+		new AoError(`${google ? "AGY" : "CLAUDE"}_SIGNIN_${reason}`, message, { cause });
+	const codeVerifier = base64Url(crypto.randomBytes(32));
+	const codeChallenge = base64Url(crypto.createHash("sha256").update(codeVerifier).digest());
+	const state = crypto.randomBytes(32).toString("hex");
+	const callbackPath = google ? AGY_LOOPBACK_PATH : "/callback";
+	const buildUrl = google ? buildAgyAuthorizeUrl : buildClaudeAuthorizeUrl;
+
+	return new Promise((resolve, reject) => {
+		let phase: "waiting" | "exchanging" | "finished" = "waiting";
+		let redirectUri = "";
+		let callback: ServerResponse | undefined;
+		const request = new AbortController();
+		const onAbort = () => fail(error("CANCELLED", "Login was cancelled."));
+		if (signal?.aborted) {
+			reject(error("CANCELLED", "Login was cancelled."));
+			return;
+		}
+
+		const finish = (ok: boolean) => {
+			phase = "finished";
+			clearTimeout(timeout);
+			signal?.removeEventListener("abort", onAbort);
+			server.close();
+			if (!ok) request.abort();
+			if (callback) {
+				callback.writeHead(ok ? 200 : 400, { "Content-Type": "text/html; charset=utf-8" });
+				callback.end(renderAuthCallbackPage({ provider, ok, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
+			}
+		};
+		const fail = (err: unknown) => {
+			if (phase === "finished") return;
+			finish(false);
+			reject(err instanceof Error ? err : error("FAILED", String(err)));
+		};
+
+		const server = createServer((req, res) => {
+			const url = new URL(req.url ?? "/", "http://127.0.0.1");
+			if (url.pathname !== callbackPath) {
+				res.writeHead(404, { "Content-Type": "text/plain" });
+				res.end("Not found");
+				return;
+			}
+			if (phase !== "waiting") {
+				res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" });
+				res.end("This sign-in is already being completed. Return to Orchestrator.");
+				return;
+			}
+			const returnedState = url.searchParams.get("state");
+			if (returnedState && returnedState !== state) {
+				res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+				res.end(renderAuthCallbackPage({ provider, ok: false, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
+				return;
+			}
+			callback = res;
+			const denied = url.searchParams.get("error");
+			if (denied) {
+				fail(error("DENIED", url.searchParams.get("error_description") || `${label} sign-in failed: ${denied}`));
+				return;
+			}
+			const code = url.searchParams.get("code");
+			if (!code || returnedState !== state) {
+				fail(error("CALLBACK_INVALID", `${label} sign-in callback is invalid.`));
+				return;
+			}
+			phase = "exchanging";
+			void exchange({ code, codeVerifier, redirectUri, state, signal: request.signal }).then((credential) => {
+				if (phase === "finished") return;
+				finish(true);
+				resolve(credential);
+			}, fail);
+		});
+		const timeout = setTimeout(() => fail(error("TIMED_OUT", `${label} sign-in timed out after 5 minutes.`)), 5 * 60 * 1000);
+		signal?.addEventListener("abort", onAbort, { once: true });
+		server.on("error", fail);
+		server.listen(0, "127.0.0.1", () => {
+			if (phase === "finished") {
+				if (server.listening) server.close();
+				return;
+			}
+			const addr = server.address();
+			if (typeof addr === "string" || addr === null) {
+				fail(error("CALLBACK_SERVER_FAILED", "Failed to start local callback server."));
+				return;
+			}
+			redirectUri = google ? agyLoopbackRedirect(addr.port) : `http://localhost:${addr.port}/callback`;
+			void shell.openExternal(buildUrl(redirectUri, codeChallenge, state)).catch((cause: unknown) => {
+				fail(error("BROWSER_FAILED", `Could not open the browser for ${label} sign-in.`, cause));
+			});
+		});
+	});
+}
+
 const claudeAuthFlow: ProviderAuthFlow = {
 	provider: "claude-code",
-	async authenticate(_dataDir: string, signal?: AbortSignal): Promise<ProviderAuthCredential> {
-		// Run the OAuth loopback flow ourselves rather than shelling out to `claude
-		// setup-token`. When AO spawns that CLI non-interactively (stdio: pipe, no
-		// TTY) it *does* run this same loopback flow to completion, but it is a React
-		// Ink TUI that prints the resulting sk-ant-oat token only to a real terminal:
-		// on a non-TTY pipe it emits zero bytes and writes nothing to
-		// CLAUDE_CONFIG_DIR, so scraping stdout / polling the config dir never
-		// observes a token and the login spins until the 5-minute timeout. Attaching
-		// a PTY does not help either -- with a TTY the CLI switches to an out-of-band
-		// "paste this code" flow that AO's spinner-only UX cannot drive. Mirroring the
-		// CLI's loopback flow (like githubAuthFlow) lets us read the token straight
-		// from the token endpoint, independent of the CLI's output channel, and does
-		// not require Claude Code to be installed at all.
-		const codeVerifier = base64Url(crypto.randomBytes(32));
-		const codeChallenge = base64Url(crypto.createHash("sha256").update(codeVerifier).digest());
-		const state = crypto.randomBytes(32).toString("hex");
-		let server: Server | null = null;
-
-		return new Promise<ProviderAuthCredential>((resolve, reject) => {
-			let port = 0;
-
-			const timeout = setTimeout(() => {
-				server?.close();
-				cleanup();
-				reject(new Error("Claude sign-in timed out after 5 minutes."));
-			}, 5 * 60 * 1000);
-
-			const cleanup = () => {
-				clearTimeout(timeout);
-				signal?.removeEventListener("abort", onAbort);
-			};
-			const onAbort = () => {
-				server?.close();
-				cleanup();
-				reject(new Error("Login was cancelled."));
-			};
-			if (signal?.aborted) return onAbort();
-			signal?.addEventListener("abort", onAbort, { once: true });
-
-			const failCallback = (res: import("node:http").ServerResponse, err: Error) => {
-				cleanup();
-				server?.close();
-				res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-				res.end(renderAuthCallbackPage({ provider: "claude-code", ok: false, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
-				reject(err);
-			};
-
-			server = createServer((req, res) => {
-				const url = new URL(req.url ?? "/", "http://127.0.0.1");
-				if (url.pathname !== "/callback") {
-					res.writeHead(404, { "Content-Type": "text/plain" });
-					res.end("Not found");
-					return;
-				}
-				const errorParam = url.searchParams.get("error");
-				if (errorParam) {
-					failCallback(res, new Error(url.searchParams.get("error_description") || `Claude sign-in failed: ${errorParam}`));
-					return;
-				}
-				const code = url.searchParams.get("code");
-				const returnedState = url.searchParams.get("state");
-				if (!code || returnedState !== state) {
-					failCallback(res, new Error("Claude sign-in callback is invalid."));
-					return;
-				}
-				// The redirect_uri sent here must byte-for-byte match the one advertised
-				// in the authorize URL, or the PKCE token exchange is rejected.
-				const redirectUri = `http://localhost:${port}/callback`;
-				void (async () => {
-					try {
-						const tokenRes = await fetch(CLAUDE_OAUTH_TOKEN_URL, {
-							method: "POST",
-							redirect: "error",
-							headers: { "Content-Type": "application/json", Accept: "application/json" },
-							body: JSON.stringify({
-								grant_type: "authorization_code",
-								code,
-								redirect_uri: redirectUri,
-								client_id: CLAUDE_OAUTH_CLIENT_ID,
-								code_verifier: codeVerifier,
-								state,
-								expires_in: CLAUDE_OAUTH_TOKEN_TTL_SECONDS,
-							}),
-						});
-						if (!tokenRes.ok) throw new Error(`Claude token exchange failed (HTTP ${tokenRes.status}).`);
-						const tokenBody = (await tokenRes.json()) as Record<string, unknown>;
-						const accessToken = tokenBody.access_token;
-						// The setup token is an sk-ant-oat...; validate the shape so a
-						// changed response schema fails loudly instead of storing garbage.
-						if (typeof accessToken !== "string" || !extractClaudeOAuthToken(accessToken)) {
-							throw new Error("Claude did not return a valid setup token.");
-						}
-						cleanup();
-						server?.close();
-						res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-						res.end(renderAuthCallbackPage({ provider: "claude-code", ok: true, returnUrl: authCallbackReturnUrl(app.isPackaged) }));
-						resolve({ provider: "claude-code", credentialType: "oauth_token", secret: accessToken });
-					} catch (err) {
-						failCallback(res, err instanceof Error ? err : new Error(String(err)));
-					}
-				})();
+	authenticate(_dataDir, signal) {
+		return browserLogin("claude-code", signal, async ({ code, codeVerifier, redirectUri, state, signal }) => {
+			const tokenRes = await fetch(CLAUDE_OAUTH_TOKEN_URL, {
+				method: "POST",
+				redirect: "error",
+				signal,
+				headers: { "Content-Type": "application/json", Accept: "application/json" },
+				body: JSON.stringify({
+					grant_type: "authorization_code",
+					code,
+					redirect_uri: redirectUri,
+					client_id: CLAUDE_OAUTH_CLIENT_ID,
+					code_verifier: codeVerifier,
+					state,
+					expires_in: CLAUDE_OAUTH_TOKEN_TTL_SECONDS,
+				}),
 			});
-
-			// Bind 127.0.0.1 but advertise http://localhost:<port>/callback: this is
-			// exactly what the claude CLI does (it binds 127.0.0.1 and hands the
-			// browser a localhost URL), and both loopback forms are registered redirect
-			// URIs for this client.
-			server.listen(0, "127.0.0.1", () => {
-				const addr = server!.address();
-				if (typeof addr === "string" || addr === null) {
-					cleanup();
-					server?.close();
-					reject(new Error("Failed to start local callback server."));
-					return;
-				}
-				port = addr.port;
-				void shell.openExternal(buildClaudeAuthorizeUrl(`http://localhost:${port}/callback`, codeChallenge, state));
-			});
-
-			server.on("error", (err) => {
-				cleanup();
-				server?.close();
-				reject(err);
-			});
+			if (!tokenRes.ok) throw new Error(`Claude token exchange failed (HTTP ${tokenRes.status}).`);
+			const tokenBody = (await tokenRes.json()) as Record<string, unknown>;
+			const accessToken = tokenBody.access_token;
+			if (typeof accessToken !== "string" || extractClaudeOAuthToken(accessToken) !== accessToken) {
+				throw new Error("Claude did not return a valid setup token.");
+			}
+			return { provider: "claude-code", credentialType: "oauth_token", secret: accessToken };
 		});
 	},
 };
@@ -620,6 +638,30 @@ const githubAuthFlow: ProviderAuthFlow = {
 	},
 };
 
+export { AGY_OAUTH_CLIENT_ID, AGY_OAUTH_SCOPES, buildAgyAuthorizeUrl };
+
+const agyAuthFlow: ProviderAuthFlow = {
+	provider: "agy",
+	async authenticate(_dataDir, signal, cloud) {
+		if (!cloud) throw new AoError("AGY_SIGNIN_NEEDS_CLOUD", "Sign in to Orchestrator Cloud before connecting Antigravity.");
+		return browserLogin("agy", signal, async ({ code, codeVerifier, redirectUri, signal }) => {
+			const response = await fetch(`${cloud.apiBase}/me/providers/agy/google-sign-in`, {
+				method: "POST",
+				redirect: "error",
+				signal,
+				headers: { Authorization: `Bearer ${cloud.token}`, "Content-Type": "application/json", Accept: "application/json" },
+				body: JSON.stringify({ code, codeVerifier, redirectUri }),
+			});
+			const answer = (await response.json().catch(() => ({}))) as { secret?: unknown; message?: unknown };
+			if (!response.ok || typeof answer.secret !== "string" || answer.secret === "") {
+				const message = typeof answer.message === "string" && answer.message !== "" ? answer.message : `Orchestrator Cloud could not complete Google sign-in (HTTP ${response.status}).`;
+				throw new AoError("AGY_SIGNIN_EXCHANGE_FAILED", message);
+			}
+			return { provider: "agy", credentialType: "google_oauth", secret: answer.secret };
+		});
+	},
+};
+
 // opencode has no browser-capture flow: its interactive login writes to a local
 // sqlite db (not a portable file), so its cloud credential is a provider API key
 // entered via the credential dialog (like cursor) -- not a ProviderAuthFlow.
@@ -627,10 +669,16 @@ const flows = new Map<string, ProviderAuthFlow>([
 	[codexAuthFlow.provider, codexAuthFlow],
 	[claudeAuthFlow.provider, claudeAuthFlow],
 	[githubAuthFlow.provider, githubAuthFlow],
+	[agyAuthFlow.provider, agyAuthFlow],
 ]);
+
+// Only availability crosses IPC.
+export function providerAuthAvailable(provider: string): boolean {
+	return flows.has(provider);
+}
 
 export function providerAuthFlow(provider: string): ProviderAuthFlow {
 	const flow = flows.get(provider);
-	if (!flow) throw new Error(`No browser authentication flow is available for ${provider}.`);
+	if (!flow) throw new AoError("PROVIDER_AUTH_FLOW_UNAVAILABLE", `No browser authentication flow is available for ${provider}.`);
 	return flow;
 }

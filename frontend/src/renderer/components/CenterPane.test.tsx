@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import { CenterPane } from "./CenterPane";
@@ -29,18 +29,20 @@ vi.mock("motion/react", () => ({
 	motion: {
 		div: ({ layoutScroll: _layoutScroll, ...props }: ComponentProps<"div"> & { layoutScroll?: boolean }) => <div {...props} />,
 	},
-	Reorder: {
-		Group: ({ children, onReorder }: { children: ReactNode; onReorder: (values: string[]) => void }) => {
-			reorderMocks.onReorder = onReorder;
-			return <div data-testid="reorderable-terminal-tabs">{children}</div>;
-		},
-		Item: ({ children, value }: { children: ReactNode; value: string }) => (
-			<div data-terminal-tab-key={value}>{children}</div>
-		),
-	},
-	useDragControls: () => ({ start: vi.fn() }),
-	useMotionValue: () => ({ get: () => 0, set: vi.fn(), on: () => () => {} }),
 }));
+
+// A press on a strip tab hands its strip to the reorder; the tests then drop straight into an order.
+vi.mock("@aoagents/product-ui", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@aoagents/product-ui")>()),
+	startTabReorder: (_event: unknown, _item: unknown, strip: { current: { onReorder: (next: string[]) => void } }) => {
+		reorderMocks.onReorder = (next) => strip.current.onReorder(next);
+		return () => {};
+	},
+}));
+
+function pressStripTab() {
+	fireEvent.pointerDown(document.querySelector("[data-tab-dock-items] > [data-terminal-tab-key]")!, { button: 0, pointerId: 1 });
+}
 
 vi.mock("../lib/bridge", () => ({
 	aoBridge: {
@@ -134,7 +136,7 @@ describe("CenterPane toolbar session label", () => {
 
 	it("shows the session display name while naming the harness accessibly", () => {
 		renderCenterPane({ session: worker });
-		expect(screen.getByText("do the thing")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: /^do the thing/ })).toBeInTheDocument();
 		expect(screen.queryByText("Claude Code")).not.toBeInTheDocument();
 		expect(screen.queryByText("sess-1")).not.toBeInTheDocument();
 		expect(screen.getByTestId("terminal-interaction-surface")).not.toHaveAttribute("inert");
@@ -460,7 +462,7 @@ describe("CenterPane toolbar session label", () => {
 
 		const reviewerTab = screen.getByRole("tab", { name: "Reviewer" });
 		expect(reviewerTab.closest("[data-terminal-tab-frame]")).toHaveClass("self-stretch", "max-w-shell-tab-max");
-		expect(reviewerTab).toHaveClass("h-full", "px-2", "cursor-pointer");
+		expect(reviewerTab).toHaveClass("h-full", "px-2");
 
 		fireEvent.click(reviewerTab);
 		expect(onSelectReviewerTerminal).toHaveBeenCalledWith({ handleId: "review-sess-1", harness: "codex" });
@@ -502,7 +504,7 @@ describe("CenterPane toolbar session label", () => {
 
 	it("shows 'No session' when there is no session", () => {
 		renderCenterPane();
-		expect(screen.getByText("No session")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: /^No session/ })).toBeInTheDocument();
 	});
 
 	it("uses the shared toolbar height for the terminal header", () => {
@@ -647,6 +649,7 @@ describe("CenterPane toolbar session label", () => {
 				(tab) => tab.textContent,
 			);
 		expect(tabLabels()).toEqual(["do the thing", "Reviewer", "agent-orchestrator-0", "agent-orchestrator-1"]);
+		pressStripTab();
 		expect(reorderMocks.onReorder).toBeTypeOf("function");
 
 		act(() => reorderMocks.onReorder?.(["h-0", "reviewer:review-sess-1", "h-1"]));
@@ -679,6 +682,7 @@ describe("CenterPane toolbar session label", () => {
 		);
 		expect(tabLabels()).toEqual(["do the thing", "agent-orchestrator-0", ".gitignore", "agent-orchestrator-1"]);
 
+		pressStripTab();
 		act(() => reorderMocks.onReorder?.(["file:.gitignore", "h-1", "h-0"]));
 		expect(tabLabels()).toEqual(["do the thing", ".gitignore", "agent-orchestrator-1", "agent-orchestrator-0"]);
 	});
@@ -691,6 +695,7 @@ describe("CenterPane toolbar session label", () => {
 				(tab) => tab.textContent,
 			);
 
+		pressStripTab();
 		act(() => reorderMocks.onReorder?.(["h-1", "h-0"]));
 		expect(tabLabels()).toEqual(["do the thing", "agent-orchestrator-1", "agent-orchestrator-0"]);
 
@@ -774,6 +779,56 @@ describe("CenterPane toolbar session label", () => {
 		);
 
 		expect(scrollTo).toHaveBeenCalledWith({ behavior: "smooth", left: 170 });
+	});
+
+	it.each(["shell", "worker"] as const)("reveals the active %s again when the tab strip narrows", (kind) => {
+		let notify: (() => void) | undefined;
+		const originalObserver = globalThis.ResizeObserver;
+		const originalFrame = window.requestAnimationFrame;
+		globalThis.ResizeObserver = class {
+			constructor(callback: () => void) {
+				notify = callback;
+			}
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		} as unknown as typeof ResizeObserver;
+		const frames: FrameRequestCallback[] = [];
+		window.requestAnimationFrame = ((callback: FrameRequestCallback) => frames.push(callback)) as typeof window.requestAnimationFrame;
+		const resize = () => {
+			notify?.();
+			for (const frame of frames.splice(0)) frame(0);
+		};
+		try {
+			const [shell] = makeShells(1);
+			renderCenterPane({
+				session: worker,
+				shellTerminals: [shell],
+				terminalTarget: kind === "worker" ? { kind: "worker" } : { generation: shell.createdAt, handleId: shell.handleId, kind: "shell", title: shell.title },
+			});
+			const scrollRegion = document.querySelector(".overflow-x-auto") as HTMLElement;
+			const shellCard = scrollRegion.querySelector<HTMLElement>(`[data-terminal-tab-key="${kind === "worker" ? "session" : "h-0"}"]`);
+			if (!shellCard) throw new Error("Expected shell terminal card");
+			const scrollTo = vi.fn();
+			let width = 400;
+			Object.defineProperties(scrollRegion, {
+				clientWidth: { configurable: true, get: () => width },
+				scrollLeft: { configurable: true, value: 0 },
+				scrollTo: { configurable: true, value: scrollTo },
+			});
+			scrollRegion.getBoundingClientRect = () => ({ left: 100, right: 100 + width }) as DOMRect;
+			shellCard.getBoundingClientRect = () => ({ left: 350, right: 450 }) as DOMRect;
+			act(resize);
+			expect(scrollTo).not.toHaveBeenCalled();
+
+			// The inspector opens: the strip is now 200px wide and the active tab sits past its edge.
+			width = 200;
+			act(resize);
+			expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", left: 150 });
+		} finally {
+			globalThis.ResizeObserver = originalObserver;
+			window.requestAnimationFrame = originalFrame;
+		}
 	});
 
 	it("uses roving keyboard focus to select terminal tabs", () => {

@@ -22,6 +22,8 @@ export type ArtifactRow = {
 	/** The artifact's identity, kept when its file is renamed. */
 	id?: string;
 	path: string;
+	/** Paths the file had before it was renamed, newest first, from its session's artifact list. */
+	previousPaths?: readonly string[];
 	name: string;
 	kind: ArtifactKind;
 	previewUrl?: string;
@@ -35,6 +37,8 @@ export type ArtifactRow = {
 	hostId?: string;
 	/** Undefined for a Scratchpad session. */
 	projectId?: string;
+	/** Set on a file its agent registered as an artifact: only those take new comments. */
+	registered?: boolean;
 	/** Set on a row that stands for a bundle directory; `path` is a file inside it. */
 	bundle?: ArtifactBundle;
 	/** A cloud file's committed version (SHA-256), from its session's artifact list. */
@@ -49,7 +53,8 @@ export type ArtifactRow = {
 	shareAccess?: CloudShareAccess;
 	/**
 	 * Set on a row from an archived session. Its files are view only: they can
-	 * be previewed, shared, downloaded or deleted, not edited or sent feedback.
+	 * be previewed, commented on, shared, downloaded or deleted, not edited,
+	 * and their comments are not sent to the agent.
 	 */
 	archived?: boolean;
 	/**
@@ -63,7 +68,7 @@ export type ArtifactRow = {
 	 * their email or a team they are in, or one they opened from its page. It
 	 * has no session; it opens through the link's viewer access.
 	 */
-	shared?: { linkId: string; viewerUrl?: string; access: CloudShareAccess };
+	shared?: { linkId: string; viewerUrl?: string; access: CloudShareAccess; contentType?: string };
 };
 
 /** The group ID of the links shared with this person. */
@@ -83,6 +88,14 @@ export function sharedThrough(item: SharedArtifactLink): string {
 	return "";
 }
 
+/**
+ * Whether viewing a shared link failed because it does not open for this
+ * person: gone (404), or there but not shared with them (403).
+ */
+export function isSharedLinkUnavailable(error: unknown): boolean {
+	return error instanceof CloudCpError && (error.status === 404 || error.status === 403);
+}
+
 /** A shared link's row; see ArtifactRow.shared. */
 export function sharedArtifactRow(item: SharedArtifactLink): ArtifactRow {
 	const name = item.name;
@@ -98,7 +111,7 @@ export function sharedArtifactRow(item: SharedArtifactLink): ArtifactRow {
 		sessionId: `shared:${item.linkId}`,
 		// Where a session's file names its session, a team's link names the team.
 		sessionTitle: sharedThrough(item),
-		shared: { linkId: item.linkId, ...(item.viewerUrl ? { viewerUrl: item.viewerUrl } : {}), access: item.access },
+		shared: { linkId: item.linkId, ...(item.viewerUrl ? { viewerUrl: item.viewerUrl } : {}), access: item.access, ...(item.contentType ? { contentType: item.contentType } : {}) },
 	};
 }
 
@@ -183,6 +196,7 @@ export function groupArtifactsByProject(workspaces: readonly WorkspaceSummary[],
 				sessionDeliverables(session).map((artifact): ArtifactRow => ({
 					...(artifact.id ? { id: artifact.id } : {}),
 					path: artifact.path,
+					...(artifact.previousPaths?.length ? { previousPaths: artifact.previousPaths } : {}),
 					name: artifact.name,
 					kind: artifact.kind,
 					previewUrl: artifact.previewUrl,
@@ -194,6 +208,7 @@ export function groupArtifactsByProject(workspaces: readonly WorkspaceSummary[],
 					cloud: session.cloud,
 					...(hostId ? { hostId } : {}),
 					projectId: isScratchpad ? undefined : workspace.id,
+					...(artifact.registered ? { registered: true } : {}),
 					bundle: artifact.bundle,
 					...(artifact.shareUrl ? { shareUrl: artifact.shareUrl } : {}),
 					...(artifact.shareUrl && artifact.shareAccess ? { shareAccess: artifact.shareAccess } : {}),
@@ -262,6 +277,7 @@ function keptArtifactRows(set: KeptArtifactSet, projectId: string | undefined): 
 		sessionId: set.sessionId,
 		sessionTitle: set.title,
 		...(projectId ? { projectId } : {}),
+		...(artifact.registered ? { registered: true } : {}),
 		bundle: artifact.bundle,
 		...(artifact.shareUrl ? { shareUrl: artifact.shareUrl } : {}),
 		...(artifact.shareUrl && artifact.shareAccess ? { shareAccess: artifact.shareAccess } : {}),

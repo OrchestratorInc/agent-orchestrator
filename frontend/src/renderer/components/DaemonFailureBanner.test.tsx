@@ -34,6 +34,27 @@ describe("DaemonFailureBanner", () => {
 		expect(screen.getByText("go: go.mod requires go >= 1.25.7")).toBeInTheDocument();
 	});
 
+	it("tells the user to update instead of offering a restart when a newer AO migrated the database", () => {
+		render(
+			<DaemonFailureBanner
+				status={{
+					state: "stopped",
+					code: "exited",
+					message: "Daemon exited with code 65",
+					exitCode: 65,
+					exitReason: "schema_newer",
+					details: "open store: database schema is newer than this AO build",
+				}}
+			/>,
+		);
+
+		expect(screen.getByRole("alert")).toHaveTextContent("Orchestrator is out of date");
+		expect(screen.getByRole("alert")).toHaveTextContent("A newer version of Orchestrator already updated your data. Install the latest version to open it.");
+		expect(screen.queryByRole("button", { name: "Restart daemon" })).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+		expect(screen.getByText("open store: database schema is newer than this AO build")).toBeInTheDocument();
+	});
+
 	it("resets copy feedback when failure details change", async () => {
 		const { rerender } = render(
 			<DaemonFailureBanner status={{ state: "stopped", code: "exited", details: "first failure" }} />,

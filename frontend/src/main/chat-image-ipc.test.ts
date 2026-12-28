@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { chatImageFileName, fetchChatImage, MAX_CHAT_IMAGE_BYTES, registerChatImageIpc } from "./chat-image-ipc";
 

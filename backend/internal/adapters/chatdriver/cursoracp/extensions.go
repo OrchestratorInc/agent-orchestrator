@@ -3,12 +3,11 @@ package cursoracp
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -62,6 +61,9 @@ func handleExtension(
 	case createPlanMethod:
 		result, err := handleCreatePlan(ctx, bridge, raw)
 		return result, true, err
+	case taskMethod:
+		// What it says reaches AO as the subagent's own updates.
+		return map[string]any{}, true, nil
 	default:
 		return nil, false, nil
 	}
@@ -74,7 +76,7 @@ func handleAskQuestion(
 ) (any, error) {
 	var params askQuestionRequest
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return nil, fmt.Errorf("decode cursor/ask_question: %w", err)
+		return nil, errors.Errorf("decode cursor/ask_question: %w", err)
 	}
 	if len(params.Questions) == 0 {
 		return nil, errors.New("cursor/ask_question contains no questions")
@@ -154,7 +156,7 @@ func handleCreatePlan(
 ) (any, error) {
 	var params createPlanRequest
 	if err := json.Unmarshal(raw, &params); err != nil {
-		return nil, fmt.Errorf("decode cursor/create_plan: %w", err)
+		return nil, errors.Errorf("decode cursor/create_plan: %w", err)
 	}
 	plan := &domain.ConversationPlan{Steps: make([]domain.ConversationPlanStep, 0, len(params.Todos))}
 	for _, todo := range params.Todos {

@@ -1,10 +1,11 @@
 package domain
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Each Setup (PostCreate) or Cleanup (PreRemove) step may set its own time
@@ -67,11 +68,11 @@ func validateScriptSteps(name string, steps []string) error {
 			continue
 		}
 		if minutes < MinScriptStepTimeoutMinutes || minutes > MaxScriptStepTimeoutMinutes {
-			return fmt.Errorf("%s step %d: the time limit must be a whole number of minutes from %d to %d",
+			return errors.Errorf("%s step %d: the time limit must be a whole number of minutes from %d to %d",
 				name, index+1, MinScriptStepTimeoutMinutes, MaxScriptStepTimeoutMinutes)
 		}
 		if strings.TrimSpace(command) == "" {
-			return fmt.Errorf("%s step %d: the command is empty", name, index+1)
+			return errors.Errorf("%s step %d: the command is empty", name, index+1)
 		}
 	}
 	return nil

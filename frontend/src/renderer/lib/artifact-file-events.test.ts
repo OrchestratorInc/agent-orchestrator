@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { Query } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,7 +16,10 @@ vi.mock("./api-client", () => ({
 	hasTrustedApiBaseUrl: hasTrustedApiBaseUrlMock,
 	subscribeApiBaseUrl: subscribeApiBaseUrlMock,
 }));
-vi.mock("../hooks/useWorkspaceQuery", () => ({ workspaceQueryKey: ["workspaces"] }));
+vi.mock("../hooks/useWorkspaceQuery", () => ({
+	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
+}));
+vi.mock("./host-clients", () => ({ baseUrlForHost: vi.fn(), subscribeConnectedHosts: vi.fn(() => () => {}) }));
 vi.mock("./sse-backoff", () => ({ computeSseRetryDelayMs: () => 5_000 }));
 
 import { subscribeArtifactFileChanges } from "./artifact-file-events";

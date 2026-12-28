@@ -7,6 +7,7 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import type { Theme } from "../theme";
 import { Button } from "../ui";
 import type { ConversationTurn } from "./types";
+import type { TurnsAgain } from "./turnRetry";
 import { accountHandoffCopy, usageLimitNoticeView, usageLimitResetAt, type AccountHandoffNote } from "./usageLimit";
 
 /** What the timeline needs from its screen to recover a usage-limited turn. */
@@ -15,6 +16,10 @@ export type TurnRecovery = {
 	limitedTurnId?: string;
 	resume(turnId: string): Promise<void>;
 	setAutoResume(turnId: string, enabled: boolean): Promise<void>;
+	/** The failed turns Retry sends again, and the stopped one Continue picks up. */
+	again: TurnsAgain;
+	retry(turnId: string): Promise<void>;
+	continueTurn(turnId: string): Promise<void>;
 	/** The name of a signed-in agent account, or undefined when it is unknown. */
 	accountLabel(accountId: string | undefined): string | undefined;
 };
@@ -43,8 +48,8 @@ function useNowUntil(deadline: number | undefined): number {
 
 /**
  * A turn the provider refused for a usage limit. The actionable one offers
- * Resume once the limit resets and, before that, auto-resume at the reset,
- * which the daemon carries out whether or not the phone is open.
+ * auto-resume at the reset, which the daemon carries out whether or not the
+ * phone is open, or Resume when the reset time is unknown.
  */
 export function UsageLimitNotice({ turn }: { turn: ConversationTurn & { usageLimit: NonNullable<ConversationTurn["usageLimit"]> } }) {
 	const t = useTheme();

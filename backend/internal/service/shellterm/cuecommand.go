@@ -2,11 +2,12 @@ package shellterm
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -34,11 +35,11 @@ func prepareCueCommand(dataDir string, argv []string, command string) (cueComman
 	}
 	root := filepath.Join(dataDir, "cue-commands")
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return result, fmt.Errorf("prepare cue command: %w", err)
+		return result, errors.Errorf("prepare cue command: %w", err)
 	}
 	dir, err := newCueCommandDirectory(root)
 	if err != nil {
-		return result, fmt.Errorf("prepare cue command: %w", err)
+		return result, errors.Errorf("prepare cue command: %w", err)
 	}
 	result.file = filepath.Join(dir, "command")
 	result.cleanup = func() { _ = os.RemoveAll(dir) }
@@ -57,8 +58,12 @@ func prepareCueCommand(dataDir string, argv []string, command string) (cueComman
 		script += "builtin print -s -- " + quoted + "\n"
 	case "fish":
 		file = fishSingleQuote(filepath.ToSlash(result.file))
-		quoted = fishSingleQuote(command)
 		evaluation = "eval " + fishSingleQuote("set -e AO_CUE_COMMAND; "+command) + "\n"
+		// Full job control for this command gives it its own process group, as if typed, so its tab can name it.
+		evaluation = "if status is-interactive-job-control\n" +
+			"function _ao_cue_job_control --on-event fish_prompt\n" +
+			"status job-control interactive\nfunctions --erase _ao_cue_job_control\nend\n" +
+			"status job-control full\nend\n" + evaluation
 		result.input = "source " + file
 		script = "set -e AO_CUE_COMMAND\ncommand rm -- " + file + "; or return\n"
 	case "pwsh.exe", "powershell.exe":
@@ -71,12 +76,9 @@ func prepareCueCommand(dataDir string, argv []string, command string) (cueComman
 			"Add-History -InputObject ([pscustomobject]@{CommandLine=" + quoted + ";ExecutionStatus='Completed';StartExecutionTime=[datetime]::Now;EndExecutionTime=[datetime]::Now})\n" +
 			"if (Get-Module PSReadLine) { [Microsoft.PowerShell.PSConsoleReadLine]::AddToHistory(" + quoted + ") }\n"
 	}
-	if name != "pwsh.exe" && name != "powershell.exe" {
-		script += "printf '%s\\n' " + quoted + "\n"
-	}
 	if err := os.WriteFile(result.file, []byte(script+evaluation), 0o600); err != nil {
 		result.cleanup()
-		return cueCommandDelivery{}, fmt.Errorf("prepare cue command: %w", err)
+		return cueCommandDelivery{}, errors.Errorf("prepare cue command: %w", err)
 	}
 	return result, nil
 }

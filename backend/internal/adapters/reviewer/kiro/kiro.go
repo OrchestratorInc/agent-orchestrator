@@ -4,7 +4,6 @@ package kiro
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -20,11 +20,14 @@ const reviewerAgentName = "ao-reviewer"
 // Reviewer is Kiro's AO code-review adapter.
 type Reviewer struct {
 	resolveBinary func(context.Context) (string, error)
+	// effortProbe reports whether the Kiro CLI accepts `chat --effort`. Nil
+	// skips the check and passes the level.
+	effortProbe func(ctx context.Context, binary string) (supported, known bool, version string)
 }
 
 // New builds the Kiro reviewer adapter.
 func New() *Reviewer {
-	return &Reviewer{resolveBinary: workeragent.ResolveKiroBinary}
+	return &Reviewer{resolveBinary: workeragent.ResolveKiroBinary, effortProbe: workeragent.EffortFlagSupported}
 }
 
 // Harness identifies Kiro in the reviewer registry.
@@ -50,18 +53,40 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
+	argv := []string{binary, "chat", "--agent", reviewerAgentName}
 	if inv.TaskPromptRoot == "" {
-		return ports.ReviewCommandSpec{Argv: []string{binary, "chat", "--agent", reviewerAgentName}}, nil
+		return ports.ReviewCommandSpec{Argv: argv}, nil
 	}
 	reviewerDir := filepath.Join(inv.TaskPromptRoot, "kiro")
 	if err := writeReviewerAgent(reviewerDir, inv); err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
+	if effort := r.effortArg(ctx, binary, inv.Config.Effort); effort != "" {
+		argv = append(argv, "--effort", effort)
+	}
 	return ports.ReviewCommandSpec{
-		Argv:             []string{binary, "chat", "--agent", reviewerAgentName},
+		Argv:             argv,
 		InitialMessage:   inv.Prompt,
 		WorkingDirectory: reviewerDir,
 	}, nil
+}
+
+// effortArg returns the reviewer's level for `chat --effort`, or "" to use the
+// model default. A per-pass `ao review trigger --effort` is checked before the
+// review starts, for both an unknown level and a CLI older than 2.6, so what is
+// dropped here comes from saved or inherited config, which may be meant for
+// another agent, and is dropped like a worker's.
+func (r *Reviewer) effortArg(ctx context.Context, binary, level string) string {
+	effort, ok := workeragent.NormalizeEffort(level)
+	if !ok || effort == "" {
+		return ""
+	}
+	if r.effortProbe != nil {
+		if supported, known, _ := r.effortProbe(ctx, binary); known && !supported {
+			return ""
+		}
+	}
+	return effort
 }
 
 // ReviewRestoreCommand restores a recorded Kiro reviewer pane by relaunching
@@ -84,14 +109,14 @@ func (r *Reviewer) ReviewCancel(context.Context) (ports.ReviewCancelSpec, error)
 
 func writeReviewerAgent(reviewerDir string, inv ports.ReviewInvocation) error {
 	if inv.SystemPromptFile == "" || inv.WorkspacePath == "" {
-		return fmt.Errorf("kiro reviewer requires system prompt and workspace paths")
+		return errors.Errorf("kiro reviewer requires system prompt and workspace paths")
 	}
 	system, err := os.ReadFile(inv.SystemPromptFile) //nolint:gosec // AO-owned prompt path
 	if err != nil {
-		return fmt.Errorf("read Kiro reviewer system prompt: %w", err)
+		return errors.Errorf("read Kiro reviewer system prompt: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Join(reviewerDir, ".kiro", "agents"), 0o700); err != nil {
-		return fmt.Errorf("create Kiro reviewer directory: %w", err)
+		return errors.Errorf("create Kiro reviewer directory: %w", err)
 	}
 	kiroSystemPath := filepath.Join(reviewerDir, "system.md")
 	extra := `
@@ -104,7 +129,7 @@ Kiro security and reporting rules:
 - Never request or attempt any write, unrestricted shell, commit, push, extension, MCP server, skill, steering, or project agent resource.
 `
 	if err := hookutil.AtomicWriteFile(kiroSystemPath, append(system, extra...), 0o600); err != nil {
-		return fmt.Errorf("write Kiro reviewer system prompt: %w", err)
+		return errors.Errorf("write Kiro reviewer system prompt: %w", err)
 	}
 
 	config := map[string]any{
@@ -127,11 +152,11 @@ Kiro security and reporting rules:
 	}
 	data, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode Kiro reviewer agent: %w", err)
+		return errors.Errorf("encode Kiro reviewer agent: %w", err)
 	}
 	agentPath := filepath.Join(reviewerDir, ".kiro", "agents", reviewerAgentName+".json")
 	if err := hookutil.AtomicWriteFile(agentPath, append(data, '\n'), 0o600); err != nil {
-		return fmt.Errorf("write Kiro reviewer agent: %w", err)
+		return errors.Errorf("write Kiro reviewer agent: %w", err)
 	}
 	return nil
 }

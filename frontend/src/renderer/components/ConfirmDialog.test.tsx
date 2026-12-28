@@ -21,7 +21,7 @@ test("starts on the confirm button for destructive confirms, so Enter confirms, 
 	const props = { title: "Kill?", description: "Sure?", confirmLabel: "Kill it", onConfirm: vi.fn(), onOpenChange: vi.fn() };
 	const { rerender } = render(<ConfirmDialog {...props} open destructive />);
 	await waitFor(() => expect(screen.getByRole("button", { name: "Kill it" })).toHaveFocus());
-	expect(screen.getByRole("button", { name: "Close dialog" })).toHaveAttribute("tabindex", "-1");
+	expect(screen.queryByRole("button", { name: "Close dialog" })).toBeNull();
 
 	rerender(<ConfirmDialog {...props} open={false} destructive />);
 	await waitFor(() => expect(opener).toHaveFocus());
@@ -80,6 +80,6 @@ test("uses the same centered settings-dialog layout as nearby app dialogs", () =
 
 	const dialog = screen.getByRole("dialog", { name: "Kill session?" });
 
-	expect(dialog).toHaveClass("left-[50%]", "top-[50%]", "z-overlay", "bg-overlay", "p-0");
+	expect(dialog).toHaveClass("left-[50%]", "top-[50%]", "z-overlay", "bg-popover", "p-0");
 	expect(screen.getByRole("button", { name: "Confirm kill" }).querySelector("svg")).toBeNull();
 });

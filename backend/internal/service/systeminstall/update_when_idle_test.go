@@ -197,6 +197,51 @@ func TestCancelledIdleUpdateLeavesSessionsUntouched(t *testing.T) {
 	}
 }
 
+type stalledReviewerProbe struct {
+	reviewerChildren
+	started chan struct{}
+	release <-chan struct{}
+}
+
+func (p stalledReviewerProbe) ProbeFencedRuntime(ctx context.Context, _ ports.FencedRuntimeRef) ports.FencedProbeResult {
+	close(p.started)
+	select {
+	case <-ctx.Done():
+	case <-p.release:
+	}
+	return ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonProbeFailed}
+}
+
+func TestCancelledIdleUpdateInterruptsReviewerProbe(t *testing.T) {
+	s, coordinator, ran := windowsIdleService(t, false)
+	started, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		close(release)
+		s.stop()
+		s.workers.Wait()
+	}()
+	s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{{
+		SessionID: "auggie-1", Harness: domain.ReviewerHarness(TargetAuggie), HandleID: "reviewer", LaunchID: "launch",
+	}}}
+	s.reviewerRuntime = stalledReviewerProbe{started: started, release: release}
+	if _, err := s.startIdleUpdate(t.Context(), Plan{Target: TargetAuggie}, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reviewer probe did not start")
+	}
+	job, err := s.CancelAgentOperation(t.Context(), TargetAuggie)
+	if err != nil || job.Status != StatusInterrupted {
+		t.Fatalf("cancel during reviewer probe = %+v, %v, want interrupted", job, err)
+	}
+	s.workers.Wait()
+	if coordinator.stops != 0 || len(coordinator.resumed) != 0 || len(*ran) != 0 {
+		t.Fatalf("cancel touched sessions: stops=%d resumed=%v ran=%v", coordinator.stops, coordinator.resumed, *ran)
+	}
+}
+
 func TestIdleUpdateNeverRunsNPMWhileASessionStillRuns(t *testing.T) {
 	s, coordinator, ran := windowsIdleService(t, false)
 	// Stopping fails, so a session keeps running.
@@ -280,6 +325,116 @@ func TestLaunchWaitsForAHarnessChangeInsteadOfFailing(t *testing.T) {
 	release()
 	if time.Since(started) < 250*time.Millisecond {
 		t.Fatal("launch did not wait for the batch")
+	}
+}
+
+func TestVersionRecoverySkipsChangingHarnessWithoutWaiting(t *testing.T) {
+	s := newTestService("linux")
+	harness := domain.AgentHarness(TargetAuggie)
+	gate := s.harnessGate(harness)
+	gate.Lock()
+	s.setHarnessChanging(TargetAuggie, true)
+	var unlock sync.Once
+	releaseInstall := func() {
+		s.setHarnessChanging(TargetAuggie, false)
+		gate.Unlock()
+	}
+	t.Cleanup(func() { unlock.Do(releaseInstall) })
+	done := make(chan bool, 1)
+	go func() {
+		release, ok := s.TryBeginHarnessUseNow(harness)
+		if ok {
+			release()
+		}
+		done <- ok
+	}()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("recovery acquired an installer-held harness")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("recovery waited on the installer")
+	}
+	unlock.Do(releaseInstall)
+	release, ok := s.TryBeginHarnessUseNow(harness)
+	if !ok {
+		t.Fatal("recovery refused a completed installation")
+	}
+	if gate.TryLock() {
+		gate.Unlock()
+		t.Fatal("recovery did not hold a read lease")
+	}
+	release()
+	if !gate.TryLock() {
+		t.Fatal("recovery did not release the harness")
+	}
+	gate.Unlock()
+}
+
+func TestVersionRecoverySkipsUngatedInstallAndVerification(t *testing.T) {
+	s := newTestService("linux", "npm")
+	s.installCapabilities = installCapabilitiesStub{prefix: "/test/.npm", writable: true}
+	started, verifying := make(chan struct{}), make(chan struct{})
+	releaseInstall, releaseVerify := make(chan struct{}), make(chan struct{})
+	var installOnce, verifyOnce sync.Once
+	t.Cleanup(func() {
+		installOnce.Do(func() { close(releaseInstall) })
+		verifyOnce.Do(func() { close(releaseVerify) })
+		s.workers.Wait()
+	})
+	s.commands = commandRunnerFunc(func(ctx context.Context, _ []string, _, _ io.Writer) error {
+		close(started)
+		select {
+		case <-releaseInstall:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	s.verifier = harnessVerifierFunc(func(ctx context.Context, _ Target) (VerifyResult, error) {
+		close(verifying)
+		select {
+		case <-releaseVerify:
+			return VerifyResult{ResolvedPath: "/test/.npm/bin/codex", Output: "codex 1.2.3\n"}, nil
+		case <-ctx.Done():
+			return VerifyResult{}, ctx.Err()
+		}
+	})
+	if _, err := s.StartAgentOperation(context.Background(), TargetCodex, "npm", AgentOperationInstall, ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("install did not reach the held command")
+	}
+	harness := domain.HarnessCodex
+	gate := s.harnessGate(harness)
+	if !gate.TryLock() {
+		t.Fatal("fixture did not exercise an ungated install")
+	}
+	gate.Unlock()
+	if release, ok := s.TryBeginHarnessUseNow(harness); ok {
+		release()
+		t.Fatal("recovery admitted an actively installed harness")
+	}
+	installOnce.Do(func() { close(releaseInstall) })
+	select {
+	case <-verifying:
+	case <-time.After(3 * time.Second):
+		t.Fatal("install did not reach held verification")
+	}
+	if release, ok := s.TryBeginHarnessUseNow(harness); ok {
+		release()
+		t.Fatal("recovery admitted an unverified installation")
+	}
+	verifyOnce.Do(func() { close(releaseVerify) })
+	waitForStatus(t, s, TargetCodex, StatusSucceeded)
+	if release, ok := s.TryBeginHarnessUseNow(harness); !ok {
+		t.Fatal("recovery remained blocked after install completion")
+	} else {
+		release()
 	}
 }
 

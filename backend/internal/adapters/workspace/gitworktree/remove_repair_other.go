@@ -3,10 +3,11 @@
 package gitworktree
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // repairRemovePermissions restores owner write+search on every real directory

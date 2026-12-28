@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"encoding/base64"
-	"fmt"
 	"hash/fnv"
 	"sort"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -123,7 +123,7 @@ func sortSessionRecords(recs []domain.SessionRecord, keyOf func(domain.SessionRe
 func (s *Service) selectByPRState(ctx context.Context, recs []domain.SessionRecord, state domain.PRState) ([]domain.SessionRecord, map[domain.SessionID]time.Time, error) {
 	reached, err := s.store.ListPRStateTimes(ctx, state)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list pr state times: %w", err)
+		return nil, nil, errors.Errorf("list pr state times: %w", err)
 	}
 	// The PR-state read spans every project; the candidates may be far fewer.
 	size := min(len(recs), len(reached))

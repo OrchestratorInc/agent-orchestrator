@@ -6,13 +6,12 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -41,34 +40,34 @@ func (d *checkpointDriver) ForkIntoWorkspace(ctx context.Context, sourceID, sour
 	}
 	src, err := filepath.EvalSymlinks(sourceWorkspace)
 	if err != nil {
-		return "", fmt.Errorf("claude fork: source workspace: %w", err)
+		return "", errors.Errorf("claude fork: source workspace: %w", err)
 	}
 	dst, err := filepath.EvalSymlinks(cfg.WorkspacePath)
 	if err != nil {
-		return "", fmt.Errorf("claude fork: fork workspace: %w", err)
+		return "", errors.Errorf("claude fork: fork workspace: %w", err)
 	}
 	cut := ""
 	if upToMessageID != "" {
 		sourceFile := filepath.Join(configDir, "projects", claudeProjectKey(src), sourceID+".jsonl")
 		if cut, err = resolveForkPoint(ctx, sourceFile, upToMessageID); err != nil {
-			return "", fmt.Errorf("claude fork: %w", err)
+			return "", errors.Errorf("claude fork: %w", err)
 		}
 	}
 	env := append(os.Environ(), envList(cfg.Env)...)
 	env = append(env, "CLAUDE_CONFIG_DIR="+configDir)
 	childID, err := runForkScript(ctx, env, sourceID, src, cut)
 	if err != nil {
-		return "", fmt.Errorf("claude fork: %w", err)
+		return "", errors.Errorf("claude fork: %w", err)
 	}
 	if childID == "" || childID == sourceID || strings.ContainsAny(childID, `/\`) {
-		return "", fmt.Errorf("claude fork: invalid session id %q", childID)
+		return "", errors.Errorf("claude fork: invalid session id %q", childID)
 	}
 	from := filepath.Join(configDir, "projects", claudeProjectKey(src), childID+".jsonl")
 	to := filepath.Join(configDir, "projects", claudeProjectKey(dst), childID+".jsonl")
 	// The transcript may name the worktree as given or as resolved.
 	if err := moveSessionFile(ctx, from, to, []string{src, filepath.Clean(sourceWorkspace)}, dst); err != nil {
 		_ = os.Remove(from)
-		return "", fmt.Errorf("claude fork: move session: %w", err)
+		return "", errors.Errorf("claude fork: move session: %w", err)
 	}
 	return childID, nil
 }
@@ -132,7 +131,7 @@ func resolveForkPoint(ctx context.Context, sessionFile, apiMessageID string) (st
 		return "", err
 	}
 	if last == "" {
-		return "", fmt.Errorf("message %s is not in the session", apiMessageID)
+		return "", errors.Errorf("message %s is not in the session", apiMessageID)
 	}
 	return last, nil
 }
@@ -279,13 +278,13 @@ var runForkScript = func(ctx context.Context, env []string, sourceID, dir, upTo 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("fork script: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return "", errors.Errorf("fork script: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	var result struct {
 		SessionID string `json:"sessionId"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &result); err != nil {
-		return "", fmt.Errorf("fork script output: %w", err)
+		return "", errors.Errorf("fork script output: %w", err)
 	}
 	return result.SessionID, nil
 }

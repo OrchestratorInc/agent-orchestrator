@@ -1,4 +1,4 @@
-import { FieldGroup, Host, ListItem } from "@expo/ui";
+import { FieldGroup, ListItem } from "@expo/ui";
 import { ListItem as ComposeListItem, RadioButton, RNHostView, Surface, Text as ComposeText } from "@expo/ui/jetpack-compose";
 import { alpha, fillMaxWidth, selectable } from "@expo/ui/jetpack-compose/modifiers";
 import { Text as SwiftUIText } from "@expo/ui/swift-ui";
@@ -6,11 +6,13 @@ import { accessibilityAddTraits, disabled as disabledModifier, font, foregroundS
 import { type ReactElement, type ReactNode } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { AppSymbol } from "./AppSymbol";
+import { keyboardClearance } from "./keyboardClearance";
 import { refreshControlColors } from "./refreshControlColors";
 import { secondaryForeground } from "./swiftUIStyles";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { iconSize, sheetInset, space, stateOpacity, type } from "./tokens";
+import { InlineHost, ScreenHost } from "./native-host";
 
 export type PickerOption = {
 	id: string;
@@ -66,8 +68,8 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 		return (
 			<View style={styles.screen}>
 				<View style={styles.header}>{header}</View>
-				<Host style={styles.form} colorScheme={scheme}>
-					<FieldGroup modifiers={[scrollContentBackground("hidden"), refreshable(onRefresh)]}>
+				<ScreenHost style={styles.form} colorScheme={scheme}>
+					<FieldGroup modifiers={[scrollContentBackground("hidden"), refreshable(onRefresh), keyboardClearance()]}>
 						{options.length === 0 ? (
 							<FieldGroup.Section>
 								{empty ? <SwiftUIText modifiers={[secondaryForeground]}>{empty}</SwiftUIText> : null}
@@ -79,7 +81,7 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 						))}
 						{footer}
 					</FieldGroup>
-				</Host>
+				</ScreenHost>
 			</View>
 		);
 	}
@@ -98,13 +100,13 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 			contentContainerStyle={styles.content}
 			refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} {...refreshControlColors(t)} />}
 			ListHeaderComponent={<View style={styles.header}>{header}</View>}
-			ListEmptyComponent={empty ? <Text style={styles.empty}>{empty}</Text> : null}
-			ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : null}
+			ListEmptyComponent={empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
+			ListFooterComponent={footer ? <View style={styles.footer}>{footer}</View> : undefined}
 			renderItem={({ item, index }) => {
 				const row = (
-					<Host matchContents={{ vertical: true }} style={styles.row} colorScheme={scheme}>
+					<InlineHost matchContents={{ vertical: true }} style={styles.row} colorScheme={scheme}>
 						<OptionRow option={item} selected={item.id === selected} onSelect={onSelect} />
-					</Host>
+					</InlineHost>
 				);
 				// A group's title rides on its first row.
 				if (!item.section || options[index - 1]?.section === item.section) return row;
@@ -122,9 +124,11 @@ export function NativePickerList({ header, options, selected, onSelect, refreshi
 function OptionRow({ option, selected, onSelect }: { option: PickerOption; selected: boolean; onSelect(id: string): void }) {
 	const t = useTheme();
 	if (Platform.OS === "ios") {
-		const detail = option.detail && option.warn
-			? <SwiftUIText modifiers={[font({ textStyle: "footnote" }), foregroundStyle(t.amber)]}>{option.detail}</SwiftUIText>
-			: option.detail;
+		// Every detail at one size: a bare string falls back to body size, and a
+		// sheet mixing it with an amber one (accounts with their usage) read uneven.
+		const detail = option.detail
+			? <SwiftUIText modifiers={[font({ textStyle: "footnote" }), foregroundStyle(option.warn ? t.amber : { type: "color", color: "secondaryLabel" })]}>{option.detail}</SwiftUIText>
+			: undefined;
 		return (
 			<ListItem
 				onPress={option.disabled ? undefined : () => onSelect(option.id)}

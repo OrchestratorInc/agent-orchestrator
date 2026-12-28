@@ -2,10 +2,10 @@ package primeagent
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const primeDaemonProbeTimeout = 3 * time.Second
@@ -26,10 +26,10 @@ func (p *Plugin) requireDaemonSocket(ctx context.Context, binary string) error {
 		defer cancel()
 		output, err := runner(probeCtx, binary, "", nil, "--help")
 		if probeCtx.Err() != nil {
-			return fmt.Errorf("cannot verify prime --daemon-socket support: %w", probeCtx.Err())
+			return errors.Errorf("cannot verify prime --daemon-socket support: %w", probeCtx.Err())
 		}
 		if err != nil {
-			return fmt.Errorf("cannot verify prime --daemon-socket support: %w", err)
+			return errors.Errorf("cannot verify prime --daemon-socket support: %w", err)
 		}
 		supported = primeHelpDeclaresDaemonSocket(string(output))
 		if p.daemonSocketFlag == nil {

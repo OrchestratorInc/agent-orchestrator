@@ -33,6 +33,7 @@ vi.mock("./files/reviewPersistence", () => ({ flushReviewPersistence: () => revi
 
 import { boardKey } from "./boardSnapshot";
 import { addReviewComment, reviewComments, reviewKey } from "./files/reviewStore";
+import { cloudBoardKey } from "./cloud/cloudBoard";
 import { forgetAccountState, forgetMachineState } from "./forgetLocalState";
 import { LAST_ROUTE_KEY } from "./lastRoute";
 import { SPAWN_DRAFT_KEY } from "./spawnDraft";
@@ -49,6 +50,8 @@ describe("forgetting what the app kept across being closed", () => {
 		store.items.set(boardKey("host.machine-b"), "{}");
 		store.items.set(SPAWN_DRAFT_KEY, draft({ hostId: "machine-a", accountId: null }));
 		store.items.set(LAST_ROUTE_KEY, JSON.stringify({ href: "/session/s1?hostId=machine-a", leftAt: 1 }));
+		// Repository names, which can be private, kept with the merge method picked for each.
+		store.items.set("ao.prMergeMethod", JSON.stringify({ "acme/private": "rebase" }));
 		addReviewComment(reviewKey("machine-a", "s1"), { label: "x", feedback: "a's", target });
 		addReviewComment(reviewKey("machine-b", "s1"), { label: "x", feedback: "b's", target });
 		await forgetMachineState("machine-a");
@@ -60,9 +63,13 @@ describe("forgetting what the app kept across being closed", () => {
 	it("leaves nothing of a signed-out account's for the next one", async () => {
 		store.items.set(SPAWN_DRAFT_KEY, draft({ hostId: "orchestrator-cloud", accountId: "user-1" }));
 		store.items.set(LAST_ROUTE_KEY, JSON.stringify({ href: "/session/c1?hostId=orchestrator-cloud", leftAt: 1 }));
+		store.items.set(cloudBoardKey("user-1"), "{}");
+		store.items.set(cloudBoardKey("user-2"), "{}");
+		store.items.set("ao.prMergeMethod", JSON.stringify({ "acme/private": "rebase" }));
 		addReviewComment(reviewKey("orchestrator-cloud", "c1"), { label: "x", feedback: "cloud", target });
 		await forgetAccountState("user-1");
-		expect(store.items.size).toBe(0);
+		expect([...store.items.keys()]).toEqual([cloudBoardKey("user-2")]);
+		store.items.clear();
 		expect(reviewComments(reviewKey("orchestrator-cloud", "c1"))).toEqual([]);
 	});
 

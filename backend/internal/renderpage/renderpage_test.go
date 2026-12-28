@@ -68,8 +68,30 @@ func TestPageViewport(t *testing.T) {
 	}
 }
 
+// The find engine is an ES module for the renderer but runs here as part of a
+// classic script: any module syntax left after dropping its one export would
+// be a syntax error that stops the whole bootstrap on every rendered page.
+func TestInjectedFindEngineIsAClassicScript(t *testing.T) {
+	if n := strings.Count(artifactFindJS, "export function createArtifactSearchEngine("); n != 1 {
+		t.Fatalf("artifact_find.js declares createArtifactSearchEngine with export %d times, want 1", n)
+	}
+	module := regexp.MustCompile(`(?m)^\s*(export|import)\b|\bimport\s*\(|\bimport\.meta\b`)
+	if loc := module.FindStringIndex(bootstrapScript); loc != nil {
+		t.Fatalf("injected bootstrap keeps module syntax %q", bootstrapScript[loc[0]:loc[1]])
+	}
+	if !strings.Contains(bootstrapScript, "function createArtifactSearchEngine(") {
+		t.Fatal("injected bootstrap lost the find engine")
+	}
+	if !strings.HasPrefix(bootstrapScript, "(function () {") || !strings.HasSuffix(bootstrapScript, "})();") {
+		t.Fatal("find engine would be a global of every rendered page")
+	}
+	if !strings.Contains(inject(""), "<script>"+bootstrapScript+"</script>") {
+		t.Fatal("inject does not serve the combined bootstrap")
+	}
+}
+
 func TestBootstrapCannotCloseItsOwnElements(t *testing.T) {
-	if strings.Contains(strings.ToLower(bootstrapJS), "</script") {
+	if strings.Contains(strings.ToLower(bootstrapScript), "</script") {
 		t.Fatal("bootstrap script would end its own <script> element")
 	}
 	if strings.Contains(strings.ToLower(defaultThemeCSS+baseCSS), "</style") {
@@ -172,5 +194,51 @@ func TestFileName(t *testing.T) {
 		if got := FileName(title); got != want {
 			t.Errorf("FileName(%q) = %q, want %q", title, got, want)
 		}
+	}
+}
+
+// A page with dark text of its own and no background was written for a white
+// canvas; on the theme's dark background its text cannot be read, so it is
+// marked for the bootstrap to recolor in dark theme.
+func TestInjectMarksAPageWrittenForAWhiteCanvas(t *testing.T) {
+	for _, tc := range []struct {
+		name, page string
+		want       bool
+	}{
+		{"fixed text color, no background", `<style>body{font:16px system-ui;color:#1f2937}.meta{color:#6b7280}</style><p>x</p>`, true},
+		{"named text color", `<p style="color: navy">x</p>`, true},
+		{"background only on a part of the page", `<style>h1{color:#111}.card-body,.tag{background:#fee2e2}body .x{background:#fff}</style>`, true},
+		{"its own variable with a theme name", `<style>:root{--muted:#6b7280}p{color:var(--muted)}h1{color:#111}</style>`, true},
+		{"its own variable, space before the colon", `<style>:root{--muted :#555}p{color:var(--muted)}h1{color:#111}</style>`, true},
+		{"no colors at all", `<h1>Title</h1><p>x</p>`, false},
+		{"color only in a comment", `<style>/* color:#111 */</style><!-- color: red --><p>Plain</p>`, false},
+		{"color only in a script", `<p>Plain</p><script>draw({color: palette.primary, background: "x"})</script>`, false},
+		{"background on a compound body selector", `<style>body.dark{background:#111}p{color:#eee}</style><body class="dark"><p>x</p>`, false},
+		{"background on a compound root selector", `<style>html[data-mode=night],:root:not(.x){background:#111}p{color:#eee}</style>`, false},
+		{"theme variable, declared only in another case", `<style>:root{--FOREGROUND:#555}p{color:var(--foreground)}h1{color:#79b0dc}</style>`, false},
+		{"styled with the theme", `<style>h1{color:#79b0dc}p{color:var(--muted-foreground)}</style>`, false},
+		{"visualize tokens", `<style>h1{color:#79b0dc}p{color:var(--viz-muted)}</style>`, false},
+		{"color that fixes nothing", `<style>a{color:inherit}b{color:var(--mine)}i{border-color:#111;background-color:#eee}</style>`, false},
+		{"its own page background", `<style>body{background:#0b0b0b;color:#eee}</style>`, false},
+		{"background on html in a list", `<style>html, body{margin:0;background-color:#111}p{color:#eee}</style>`, false},
+		{"background on the body tag", `<body style="margin:0;background:#111"><p style="color:#eee">x</p>`, false},
+		{"utility class background", `<body class="min-h-screen bg-slate-950"><p style="color:#eee">x</p>`, false},
+		{"handles dark itself", `<style>p{color:#111}@media (prefers-color-scheme: dark){p{color:#eee}}</style>`, false},
+	} {
+		got := inject("<!doctype html>" + tc.page)
+		if has := strings.Contains(got, recolorMarker); has != tc.want {
+			t.Errorf("%s: marked = %v, want %v", tc.name, has, tc.want)
+		}
+		if !strings.HasSuffix(got, tc.page) {
+			t.Errorf("%s: page content changed", tc.name)
+		}
+	}
+	// The marker sits in the block Document replaces, ahead of the bootstrap that reads it.
+	got := inject(`<p style="color:#111">x</p>`)
+	if marker, script := strings.Index(got, recolorMarker), strings.Index(got, "<script>"); marker < 0 || marker > script {
+		t.Errorf("marker at %d, want before the bootstrap at %d", marker, script)
+	}
+	if once := Document([]byte(got)); !bytes.Equal(once, []byte(got)) {
+		t.Error("Document changed an already marked page")
 	}
 }

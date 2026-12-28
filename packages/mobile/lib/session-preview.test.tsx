@@ -62,9 +62,8 @@ vi.mock("./config", () => ({ authHeaders: () => ({ Authorization: "Bearer test" 
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn() } }));
 vi.mock("./connectionError", async (importOriginal) => ({ ...(await importOriginal<typeof import("./connectionError")>()), userFacingError: String }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
-vi.mock("./store", () => ({
-	HostScope: ({ children }: { children: React.ReactNode }) => children,
-	useApp: () => ({
+vi.mock("./store", () => {
+	const currentApp = () => ({
 		config: fixtures.away ? null : fixtures.config,
 		currentHostId: fixtures.config.hostId,
 		connection: fixtures.away ? "closed" : "open",
@@ -72,8 +71,14 @@ vi.mock("./store", () => ({
 		unreachable: fixtures.unreachable,
 		error: fixtures.refusedWith ? "Your machine rejected this phone's password." : null,
 		errorStatus: fixtures.refusedWith,
-	}),
-}));
+	});
+	return {
+		HostScope: ({ children }: { children: React.ReactNode }) => children,
+		useApp: currentApp,
+		useAppSnapshot: () => currentApp,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof currentApp>) => T) => selector(currentApp()),
+	};
+});
 vi.mock("./ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#888" });
 	return {

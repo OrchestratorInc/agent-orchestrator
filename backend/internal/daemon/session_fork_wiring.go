@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -223,7 +223,7 @@ func (d dirForkSeeds) newSeedPath() (string, error) {
 // Delete removes a seed; it refuses any path outside the seeds folder.
 func (d dirForkSeeds) Delete(_ context.Context, seed string) error {
 	if rel, err := filepath.Rel(d.root, seed); err != nil || rel == "." || strings.Contains(rel, string(filepath.Separator)) || strings.HasPrefix(rel, "..") {
-		return fmt.Errorf("session fork: %q is not a fork seed", seed)
+		return errors.Errorf("session fork: %q is not a fork seed", seed)
 	}
 	return dirseed.Delete(seed)
 }
@@ -324,6 +324,7 @@ func wireSessionFork(dataDir string, store *sqlite.Store, sessionSvc *sessionsvc
 				log.Debug("session fork: keep artifacts at turn start", "session", id, "err", err)
 			}
 		})
+		chatsvc.EnableEmptyTurnArtifactFastPath(true)
 	}
 	if wired, ok := mgr.(*sessionmanager.Manager); ok {
 		forker, cleaner := claudeWorkspaceForker(drivers)
@@ -348,7 +349,7 @@ func wireSessionFork(dataDir string, store *sqlite.Store, sessionSvc *sessionsvc
 				return err
 			}
 			resume := func(ctx context.Context, id domain.SessionID) error {
-				_, err := sessionSvc.ResumeAgent(ctx, id)
+				_, err := sessionSvc.ResumeAgentQuietly(ctx, id)
 				return err
 			}
 			if err := tellPRMoved(ctx, messenger.Send, queue, resume, from, message); err != nil {
@@ -372,7 +373,7 @@ func tellPRMoved(ctx context.Context, send, queue func(context.Context, domain.S
 		return err
 	}
 	if err := resume(ctx, id); err != nil {
-		return fmt.Errorf("start agent: %w", err)
+		return errors.Errorf("start agent: %w", err)
 	}
 	return send(ctx, id, message)
 }

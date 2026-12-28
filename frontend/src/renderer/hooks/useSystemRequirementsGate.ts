@@ -1,4 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
+import { withQueryFields } from "../lib/query-result";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useSyncExternalStore } from "react";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
@@ -102,7 +103,7 @@ export function useGitHubAuthTerminal() {
 	const clear = useCallback(() => {
 		queryClient.setQueryData<ShellTerminal | null>(githubAuthTerminalQueryKey, null);
 	}, [queryClient]);
-	return { ...query, clear };
+	return withQueryFields(query, { clear });
 }
 
 /** Remember an automatic login offer for the lifetime of this renderer so

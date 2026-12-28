@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { publishCloudNotificationHint, subscribeCloudNotificationHints } from "./cloud-notification-hints";
 

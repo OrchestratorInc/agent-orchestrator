@@ -1,9 +1,10 @@
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
+import { snapshotAnnotationSource } from "../lib/files-review-selection";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { FileContentPane } from "./FileContentPane";
 import type { FileAnnotationModel } from "./WorkspaceDiffView";
-import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
+import type { FileOpenOptions, FileViewMode, SaveFileEdit } from "./FileContentPane";
 import type { WorkspaceDiffScope } from "../hooks/useSessionWorkspaceFiles";
 
 export function SessionFileWorkspace({
@@ -21,6 +22,7 @@ export function SessionFileWorkspace({
 	initialMode = "file",
 	initialRequestKey = 0,
 	onDirtyChange,
+	onSaveReady,
 	onInitialEditingConsumed,
 	onInitialLineConsumed,
 	path,
@@ -43,6 +45,7 @@ export function SessionFileWorkspace({
 	initialMode?: FileViewMode;
 	initialRequestKey?: number;
 	onDirtyChange?: (path: string, dirty: boolean) => void;
+	onSaveReady?: (path: string, save: SaveFileEdit | null) => void;
 	onInitialEditingConsumed?: (path: string, requestKey: number) => void;
 	onInitialLineConsumed?: (path: string, requestKey: number) => void;
 	path: string;
@@ -52,8 +55,7 @@ export function SessionFileWorkspace({
 }) {
 	const snapshotAnnotation = useFileAnnotation(sessionId, {
 		hostId,
-		source:
-			source?.kind === "snapshot" ? `${source.label} (tip ${source.view?.expectedTipSha ?? "selected revision"}; review base ${source.view?.expectedBaseSha ?? "selected history"}; commits ${source.commitShas?.join(",") || "all"})` : "Workspace",
+		source: source?.kind === "snapshot" ? snapshotAnnotationSource(source) : "Workspace",
 	});
 	const identity = fileKey ?? path;
 	const scrollRef = useRef<HTMLDivElement>(null);
@@ -66,6 +68,7 @@ export function SessionFileWorkspace({
 	const restoreFrameRef = useRef<number | null>(null);
 	const scrollKey = `${hostId ?? "local"}:${sessionId}:${JSON.stringify(source)}:${path}`;
 	const handleDirtyChange = useCallback((dirty: boolean) => onDirtyChange?.(identity, dirty), [onDirtyChange, identity]);
+	const handleSaveReady = useCallback((save: SaveFileEdit | null) => onSaveReady?.(identity, save), [onSaveReady, identity]);
 	const handleLineConsumed = useCallback((requestKey: number) => onInitialLineConsumed?.(identity, requestKey), [onInitialLineConsumed, identity]);
 	const restoreScrollPosition = useCallback(
 		(finish = false) => {
@@ -134,6 +137,7 @@ export function SessionFileWorkspace({
 					initialMode={initialMode}
 					initialRequestKey={initialRequestKey}
 					onDirtyChange={handleDirtyChange}
+					onSaveReady={handleSaveReady}
 					onContentReady={handleContentReady}
 					onInitialLineConsumed={handleLineConsumed}
 					path={path}

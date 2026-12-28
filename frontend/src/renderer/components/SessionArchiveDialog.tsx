@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { type ReactElement, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sessionArtifacts, sessionDeliverables, type WorkspaceSession } from "../types/workspace";
@@ -24,13 +25,7 @@ export type SessionArchiveChoice = { deleteArtifacts: boolean };
 // artifacts" box. Checking it turns Confirm destructive, since the delete
 // cannot be undone and a restored session comes back without the files. It
 // says how many are published: their links stop working with the files.
-export function SessionArchiveDialog({
-	onConfirm,
-	onOpenChange,
-	open,
-	session,
-	trigger,
-}: {
+export function SessionArchiveDialog(props: {
 	onConfirm: (choice: SessionArchiveChoice) => void;
 	onOpenChange: (open: boolean) => void;
 	open: boolean;
@@ -38,7 +33,32 @@ export function SessionArchiveDialog({
 	/** Omitted when a shortcut, not a visible control, opens the confirm. */
 	trigger?: ReactElement;
 }) {
+	// Defer mounting the modal + artifact queries until the confirm is actually
+	// opened; keep `trigger` at a stable tree position so its DOM node is never
+	// remounted (which would break useRestoreFocusOnClose).
+	const [mounted, setMounted] = useState(props.open);
+	if (props.open && !mounted) setMounted(true);
+	return (
+		<>
+			{props.trigger}
+			{mounted ? <SessionArchiveDialogModal {...props} /> : null}
+		</>
+	);
+}
+
+function SessionArchiveDialogModal({
+	onConfirm,
+	onOpenChange,
+	open,
+	session,
+}: {
+	onConfirm: (choice: SessionArchiveChoice) => void;
+	onOpenChange: (open: boolean) => void;
+	open: boolean;
+	session?: WorkspaceSession;
+}) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const checkboxId = useId();
 	const [deleteArtifacts, setDeleteArtifacts] = useState(false);
 	// Every open starts from keeping the artifacts.
@@ -57,18 +77,15 @@ export function SessionArchiveDialog({
 	const published = sessionPublishedCheck(session);
 	const deleting = artifactCount > 0 && deleteArtifacts;
 	return (
-		<>
-			{trigger}
-			<ConfirmDialog
-				cancelLabel={t("common.no")}
-				confirmAriaLabel={t("archive.confirmAria")}
+		<ConfirmDialog
+				confirmAriaLabel={t(workerLabels ? "worker.archive" : "archive.confirmAria")}
 				confirmLabel={t("confirm.confirm")}
 				description={body}
 				destructive={deleting}
 				onConfirm={() => onConfirm({ deleteArtifacts: deleting })}
 				onOpenChange={onOpenChange}
 				open={open}
-				title={t("archive.dialog")}
+				title={t(workerLabels ? "worker.archiveDialog" : "archive.dialog")}
 			>
 				{artifactCount > 0 ? (
 					<div className="flex items-start gap-2">
@@ -91,7 +108,6 @@ export function SessionArchiveDialog({
 					</div>
 				) : null}
 			</ConfirmDialog>
-		</>
 	);
 }
 

@@ -6,8 +6,6 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -15,6 +13,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"gopkg.in/yaml.v3"
 
@@ -64,7 +64,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if cfg.SystemPromptFile != "" {
 		file, err := os.Open(cfg.SystemPromptFile)
 		if err != nil {
-			return fmt.Errorf("MiniMax required standing instructions: %w", err)
+			return errors.Errorf("MiniMax required standing instructions: %w", err)
 		}
 		info, statErr := file.Stat()
 		if statErr != nil || !info.Mode().IsRegular() || info.Size() > maxStandingBytes {
@@ -300,7 +300,7 @@ func refreshProfileCredentials(ctx context.Context, target, source string) error
 		for i := len(undo) - 1; i >= 0; i-- {
 			if err := undo[i](); err != nil {
 				keepBackup = true
-				return errors.Join(cause, fmt.Errorf("%w; recovery staging retained at %s", err, staging))
+				return errors.Join(cause, errors.Errorf("%w; recovery staging retained at %s", err, staging))
 			}
 		}
 		return cause
@@ -318,7 +318,7 @@ func refreshProfileCredentials(ctx context.Context, target, source string) error
 		restore := func() error {
 			if hadPrevious {
 				if err := os.Rename(backup, live); err != nil {
-					return fmt.Errorf("restore previous %s: %w", name, err)
+					return errors.Errorf("restore previous %s: %w", name, err)
 				}
 			}
 			return nil
@@ -332,7 +332,7 @@ func refreshProfileCredentials(ctx context.Context, target, source string) error
 		}
 		undo = append(undo, func() error {
 			if err := os.RemoveAll(live); err != nil {
-				return fmt.Errorf("remove replacement %s: %w", name, err)
+				return errors.Errorf("remove replacement %s: %w", name, err)
 			}
 			return restore()
 		})
@@ -384,7 +384,7 @@ func copyProfileTree(ctx context.Context, source, target string) error {
 // links contribute nothing; link chains and cycles are bounded by depth.
 func (s *profileSnapshot) copyLink(ctx context.Context, link, target string, depth int) error {
 	if depth >= maxProfileLinkDepth {
-		return fmt.Errorf("MiniMax profile snapshot symlink %q nests too deeply", link)
+		return errors.Errorf("MiniMax profile snapshot symlink %q nests too deeply", link)
 	}
 	resolved, err := filepath.EvalSymlinks(link)
 	if errors.Is(err, os.ErrNotExist) {
@@ -422,7 +422,7 @@ func (s *profileSnapshot) copyTree(ctx context.Context, source, target string, d
 		dst := filepath.Join(target, rel)
 		if entry.Type()&os.ModeSymlink != 0 {
 			if !s.followLinks {
-				return fmt.Errorf("MiniMax profile snapshot refuses symlink %q; use a regular file or directory in the source profile", path)
+				return errors.Errorf("MiniMax profile snapshot refuses symlink %q; use a regular file or directory in the source profile", path)
 			}
 			return s.copyLink(ctx, path, dst, depth)
 		}
@@ -514,7 +514,7 @@ func (p *Plugin) CleanupWorkspace(ctx context.Context, cfg ports.WorkspaceHookCo
 	}
 	defer func() { _ = root.Close() }()
 	if err := root.RemoveAll("launches"); err != nil {
-		return fmt.Errorf("retire MiniMax launch routing: %w", err)
+		return errors.Errorf("retire MiniMax launch routing: %w", err)
 	}
 	return nil
 }
@@ -558,14 +558,14 @@ func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHo
 	}
 	instructions, err := os.ReadFile(filepath.Join(profile, "standing.txt"))
 	if err != nil {
-		return fmt.Errorf("MiniMax private instruction snapshot: %w", err)
+		return errors.Errorf("MiniMax private instruction snapshot: %w", err)
 	}
 	if len(instructions) > maxStandingBytes {
 		return errors.New("MiniMax private instruction snapshot exceeds bounds")
 	}
 	f, err := os.OpenFile(filepath.Join(launch, "routing.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return fmt.Errorf("MiniMax immutable hook generation: %w", err)
+		return errors.Errorf("MiniMax immutable hook generation: %w", err)
 	}
 	_, writeErr := f.Write(body)
 	closeErr := f.Close()
@@ -607,7 +607,7 @@ func (p *Plugin) PrepareRuntimeLaunch(ctx context.Context, cfg ports.WorkspaceHo
 			return err
 		}
 		if err := root.RemoveAll(filepath.Join("launches", entry.Name())); err != nil {
-			return fmt.Errorf("prune MiniMax launch %q: %w", entry.Name(), err)
+			return errors.Errorf("prune MiniMax launch %q: %w", entry.Name(), err)
 		}
 	}
 	return nil

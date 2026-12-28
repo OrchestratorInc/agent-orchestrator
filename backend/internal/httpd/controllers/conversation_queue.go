@@ -1,16 +1,15 @@
 package controllers
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
-	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 const cancelQueuedTurnPath = "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/cancel"
@@ -99,7 +98,7 @@ func writeQueuedTurnMutationError(w http.ResponseWriter, r *http.Request, err er
 	case errors.Is(err, chatsvc.ErrQueuedContentInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_QUEUED_CONTENT_INVALID", "queued message attachments are invalid", nil)
-	case errors.Is(err, store.ErrQueuedEditDeliveryConflict):
+	case errors.Is(err, domain.ErrQueuedEditDeliveryConflict):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_QUEUED_EDIT_IDEMPOTENCY_CONFLICT", "queued edit recovery key belongs to a different request", nil)
 	case errors.Is(err, chatsvc.ErrQueuedEditConflict):
@@ -108,7 +107,7 @@ func writeQueuedTurnMutationError(w http.ResponseWriter, r *http.Request, err er
 	case errors.Is(err, chatsvc.ErrQueuedTurnTextRequired):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_QUEUED_TEXT_REQUIRED", "queued message text is required", nil)
-	case errors.Is(err, store.ErrQueuedTurnNotAvailable):
+	case errors.Is(err, domain.ErrQueuedTurnNotAvailable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_TURN_NOT_QUEUED", "that message is no longer queued", nil)
 	case errors.Is(err, chatsvc.ErrInvalidQueuedTurnOrder):
