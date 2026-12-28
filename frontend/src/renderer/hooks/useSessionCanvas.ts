@@ -127,12 +127,13 @@ export async function addCanvasComment(
 		const current = await fetchCanvas(sessionId, signal);
 		const frame = current.frames.find((item) => item.id === body.frameId);
 		const text = body.text.trim();
-		// The daemon keeps a pin inside its frame, so the point is compared as it would be saved.
+		// The daemon moves a pin outside its frame to the edge, and the frame may have been resized since.
+		const sameSpot = (at: number, sent: number, size: number) => at === sent || at === Math.min(Math.max(sent, 0), size);
 		const saved = frame && current.comments.some((comment) => !knownIds.has(comment.id)
 			&& comment.frameId === frame.id
 			&& comment.text === text
-			&& comment.x === Math.min(Math.max(body.x, 0), frame.width)
-			&& comment.y === Math.min(Math.max(body.y, 0), frame.height));
+			&& sameSpot(comment.x, body.x, frame.width)
+			&& sameSpot(comment.y, body.y, frame.height));
 		if (saved) return current;
 	}
 	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/comments", { params: { path: { sessionId } }, body, signal });
