@@ -207,7 +207,7 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 			const { validationState } = !account
 				? (await client.putUserAgentConnection(agent, input)).providerConnection
 				: account.id === "new"
-					? (await client.addAgentAccount({ agent, ...input, credentialType: input.credentialType as CloudCpAddAgentAccountRequest["credentialType"] })).agentAccount
+					? (await client.addAgentAccount({ agent, ...input } as CloudCpAddAgentAccountRequest)).agentAccount
 					: (await client.replaceAgentAccountCredential(account.id, input)).agentAccount;
 			if (validationState !== "valid") {
 				setError(t("cloudCredential.invalid", { state: validationState }));

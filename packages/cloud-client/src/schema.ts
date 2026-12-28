@@ -811,7 +811,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: components["schemas"]["CloudAgentHarness"];
+                agent: components["schemas"]["StoredLoginAgentHarness"];
             };
             cookie?: never;
         };
@@ -1434,7 +1434,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Switch the project's orchestrator between Orchestrator V1 and V2, for everyone in the project. Only the person who made the project (createdByUserId) may, or an organization owner or admin when that is not known (403 project_creator_required). Offered when the project has an orchestratorMode. A running orchestrator is told with its next message. Not offered for a standalone agent (404). */
+        /** @description Switch the project's orchestrator between Orchestrator V1 and V2, for everyone in the project. Only the person who made the project (createdByUserId) may, or an organization owner or admin when that is not known (403 project_creator_required). Offered when the project has an orchestratorMode. A running orchestrator is told with its next message. Not offered for a standalone agent (404). V2 runs in Chat, so a project whose orchestrator is Perplexity stays in V1 (422 chat_unsupported), and a V2 project cannot choose it (422 validation_error). */
         patch: operations["setOrchestratorMode"];
         trace?: never;
     };
@@ -7461,7 +7461,7 @@ export interface components {
             /** @description Harnesses a session can start in, or switch to, Chat with. */
             chatHarnesses?: string[];
             /** @description Harnesses a running session can switch its coding agent to (startSessionInterfaceTransition with targetHarness). Absent from a control plane that cannot switch a session's agent. */
-            agentSwitchHarnesses?: components["schemas"]["CloudAgentHarness"][];
+            agentSwitchHarnesses?: components["schemas"]["StoredLoginAgentHarness"][];
             /** @description The control plane keeps several accounts per coding agent (listAgentAccounts) and moves a session between them (switchSessionAgentAccount). Absent or false otherwise. */
             agentAccounts?: boolean;
             /** @description The service key the request authenticated with; absent or null for a person. user is then the key's creator, and organizations lists only the key's organization. */
@@ -7600,8 +7600,16 @@ export interface components {
             /** @description Each of these requests had more input tokens than this, cached and cache-written input included: vendors charge more for a request whose input is over a model's threshold, which an hour's total cannot show. Left out when no such size was passed, and by a control plane that does not count it. */
             requestInputAboveTokens?: number;
         };
-        /** @enum {string} */
+        /**
+         * @description grok is Grok Unified (v2). A control plane that runs it lists grok in CurrentAccount chatHarnesses; a client offers Grok only then.
+         * @enum {string}
+         */
         CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok" | "perplexity";
+        /**
+         * @description The Cloud agents whose login AO Cloud stores. Perplexity is not one, so it cannot run a custom model connection, or be switched to or from.
+         * @enum {string}
+         */
+        StoredLoginAgentHarness: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok";
         ProjectAgentConfig: {
             model?: string;
             /**
@@ -7628,10 +7636,9 @@ export interface components {
             agent?: components["schemas"]["CloudAgentHarness"];
             agentConfig?: components["schemas"]["ProjectAgentConfig"];
         };
-        /** @description Perplexity cannot review and is rejected, because nobody is there to approve its sign-in. */
         ProjectReviewer: {
             /**
-             * @description Grok does not run as a Cloud reviewer.
+             * @description Grok and Perplexity do not run as a Cloud reviewer.
              * @enum {string}
              */
             harness: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
@@ -9987,9 +9994,9 @@ export interface components {
             /** Format: date-time */
             noticeAcknowledgedAt?: string;
             /** @description The agent the session ran before an agent switch. Set only on an agent switch. */
-            sourceHarness?: components["schemas"]["CloudAgentHarness"];
+            sourceHarness?: components["schemas"]["StoredLoginAgentHarness"];
             /** @description The agent an agent switch moves the session to. Set only on an agent switch; the session's harness becomes it once the switch commits, and goes back to sourceHarness if it fails. */
-            targetHarness?: components["schemas"]["CloudAgentHarness"];
+            targetHarness?: components["schemas"]["StoredLoginAgentHarness"];
             /** @description The model the session ran before an agent switch. */
             sourceModel?: string;
             /** @description The model the switched-to agent starts with. */
@@ -10038,7 +10045,7 @@ export interface components {
             targetMode: components["schemas"]["SessionInterfaceMode"];
             policy: components["schemas"]["SessionInterfaceTransitionPolicy"];
             /** @description Switches the session's coding agent to this harness (one of the current account's agentSwitchHarnesses), in the same sandbox and checkout. targetMode may then be the session's current mode. The new agent starts a new conversation with a handoff note of the conversation so far, even when the session ran it before. Messages sent while the switch runs reach the new agent. A control plane without agent switching refuses the field. Only the session's creator may switch its agent, since the new agent runs on their login for it. Anyone else, an org admin included, gets 403 forbidden, whatever logins the creator has. */
-            targetHarness?: components["schemas"]["CloudAgentHarness"];
+            targetHarness?: components["schemas"]["StoredLoginAgentHarness"];
             /** @description The model the terminal agent starts with, as the Chat ran it. Chat to terminal handoff only; validated as a Chat turn's model. With targetHarness, the model the new agent starts with (any target mode); its default model when omitted. */
             model?: string;
             /**
@@ -12471,8 +12478,8 @@ export interface components {
             payload: {
                 /** Format: uuid */
                 transitionId: string;
-                sourceHarness: components["schemas"]["CloudAgentHarness"];
-                targetHarness: components["schemas"]["CloudAgentHarness"];
+                sourceHarness: components["schemas"]["StoredLoginAgentHarness"];
+                targetHarness: components["schemas"]["StoredLoginAgentHarness"];
                 sourceModel?: string;
                 targetModel?: string;
                 targetReasoningEffort?: string;
@@ -12858,12 +12865,16 @@ export interface components {
             endpointServiceName?: string;
             region?: string;
         };
-        /** @description session_sign_in stores no login: the person opted in to signing in inside each session, in its terminal, where that session's sandbox keeps the login until the session is deleted. It is Perplexity's only type, and only Perplexity accepts it. */
         PutAgentProviderConnectionInput: {
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth" | "session_sign_in";
-            /** @description The login or key. Required for every credentialType except session_sign_in, which takes none. */
-            secret?: string;
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            secret: string;
+        };
+        PutUserAgentConnectionInput: components["schemas"]["PutAgentProviderConnectionInput"] | components["schemas"]["SessionSignInConnectionInput"];
+        /** @description Stores no login: the person opted in to signing in inside each session, in its terminal, where that session's sandbox keeps the login until the session is deleted. It is Perplexity's only type, and only Perplexity accepts it. */
+        SessionSignInConnectionInput: {
+            /** @enum {string} */
+            credentialType: "session_sign_in";
         };
         WorkerCredentialResponse: {
             /** @enum {string} */
@@ -12952,13 +12963,21 @@ export interface components {
             /** @description The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say. */
             durationMinutes?: number;
         };
-        AddAgentAccountInput: {
-            agent: components["schemas"]["CloudAgentHarness"];
+        AddAgentAccountInput: components["schemas"]["AddStoredLoginAccountInput"] | components["schemas"]["AddSessionSignInAccountInput"];
+        AddStoredLoginAccountInput: {
+            agent: components["schemas"]["StoredLoginAgentHarness"];
             name?: string;
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth" | "session_sign_in";
-            /** @description The login or key. Required for every credentialType except session_sign_in, which takes none. */
-            secret?: string;
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            secret: string;
+        };
+        /** @description The opt-in to signing in inside each session (SessionSignInConnectionInput). It stores no login. */
+        AddSessionSignInAccountInput: {
+            /** @enum {string} */
+            agent: "perplexity";
+            name?: string;
+            /** @enum {string} */
+            credentialType: "session_sign_in";
         };
         RenameAgentAccountInput: {
             name: string;
@@ -13055,7 +13074,7 @@ export interface components {
             /** @description Model IDs the user added by hand, and models a session ran that the endpoint does not list. */
             manualModels: components["schemas"]["CustomManualModel"][];
             /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai unless capabilities.responses is false. Never cursor. */
-            harnesses: components["schemas"]["CloudAgentHarness"][];
+            harnesses: components["schemas"]["StoredLoginAgentHarness"][];
             capabilities: components["schemas"]["CustomModelCapabilities"];
             /** Format: date-time */
             createdAt: string;
@@ -13067,7 +13086,7 @@ export interface components {
             responses?: boolean | null;
         };
         CustomModelHarnessDefault: {
-            agent: components["schemas"]["CloudAgentHarness"];
+            agent: components["schemas"]["StoredLoginAgentHarness"];
             /** Format: uuid */
             connectionId: string;
         };
@@ -13725,7 +13744,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PutAgentProviderConnectionInput"];
+                "application/json": components["schemas"]["PutUserAgentConnectionInput"];
             };
         };
         responses: {
@@ -15046,7 +15065,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: components["schemas"]["CloudAgentHarness"];
+                agent: components["schemas"]["StoredLoginAgentHarness"];
             };
             cookie?: never;
         };
@@ -15076,7 +15095,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: components["schemas"]["CloudAgentHarness"];
+                agent: components["schemas"]["StoredLoginAgentHarness"];
             };
             cookie?: never;
         };

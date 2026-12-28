@@ -421,7 +421,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PutAgentProviderConnectionInput"
+              $ref: "#/components/schemas/PutUserAgentConnectionInput"
       responses:
         "200":
           description: The validated personal coding-agent credential was encrypted and stored.
@@ -1931,7 +1931,7 @@ paths:
         in: path
         required: true
         schema:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
     put:
       operationId: setCustomModelHarnessDefault
       tags: [Providers]
@@ -3076,7 +3076,10 @@ paths:
         (createdByUserId) may, or an organization owner or admin when that is
         not known (403 project_creator_required). Offered when the project has
         an orchestratorMode. A running orchestrator is told with its next
-        message. Not offered for a standalone agent (404).
+        message. Not offered for a standalone agent (404). V2 runs in Chat, so
+        a project whose orchestrator is Perplexity stays in V1 (422
+        chat_unsupported), and a V2 project cannot choose it (422
+        validation_error).
       requestBody:
         required: true
         content:
@@ -15223,7 +15226,7 @@ components:
             (startSessionInterfaceTransition with targetHarness). Absent from
             a control plane that cannot switch a session's agent.
           items:
-            $ref: "#/components/schemas/CloudAgentHarness"
+            $ref: "#/components/schemas/StoredLoginAgentHarness"
         agentAccounts:
           type: boolean
           description: >-
@@ -15545,7 +15548,14 @@ components:
             a control plane that does not count it.
     CloudAgentHarness:
       type: string
+      description: >-
+        grok is Grok Unified (v2). A control plane that runs it lists grok in
+        CurrentAccount chatHarnesses; a client offers Grok only then.
       enum: [claude-code, codex, cursor, opencode, agy, grok, perplexity]
+    StoredLoginAgentHarness:
+      type: string
+      description: The Cloud agents whose login AO Cloud stores. Perplexity is not one, so it cannot run a custom model connection, or be switched to or from.
+      enum: [claude-code, codex, cursor, opencode, agy, grok]
     ProjectAgentConfig:
       type: object
       additionalProperties: false
@@ -15585,12 +15595,11 @@ components:
     ProjectReviewer:
       type: object
       additionalProperties: false
-      description: Perplexity cannot review and is rejected, because nobody is there to approve its sign-in.
       required: [harness]
       properties:
         harness:
           type: string
-          description: Grok does not run as a Cloud reviewer.
+          description: Grok and Perplexity do not run as a Cloud reviewer.
           enum: [claude-code, codex, cursor, opencode, agy]
         agentConfig:
           $ref: "#/components/schemas/ProjectAgentConfig"
@@ -20714,10 +20723,10 @@ components:
           type: string
           format: date-time
         sourceHarness:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
           description: The agent the session ran before an agent switch. Set only on an agent switch.
         targetHarness:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
           description: >-
             The agent an agent switch moves the session to. Set only on an
             agent switch; the session's harness becomes it once the switch
@@ -20795,7 +20804,7 @@ components:
         policy:
           $ref: "#/components/schemas/SessionInterfaceTransitionPolicy"
         targetHarness:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
           description: >-
             Switches the session's coding agent to this harness (one of the
             current account's agentSwitchHarnesses), in the same sandbox and
@@ -26018,9 +26027,9 @@ components:
               type: string
               format: uuid
             sourceHarness:
-              $ref: "#/components/schemas/CloudAgentHarness"
+              $ref: "#/components/schemas/StoredLoginAgentHarness"
             targetHarness:
-              $ref: "#/components/schemas/CloudAgentHarness"
+              $ref: "#/components/schemas/StoredLoginAgentHarness"
             sourceModel:
               type: string
             targetModel:
@@ -26748,22 +26757,33 @@ components:
     PutAgentProviderConnectionInput:
       type: object
       additionalProperties: false
-      description: >-
-        session_sign_in stores no login: the person opted in to signing in
-        inside each session, in its terminal, where that session's sandbox
-        keeps the login until the session is deleted. It is Perplexity's only
-        type, and only Perplexity accepts it.
-      required: [credentialType]
+      required: [credentialType, secret]
       properties:
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, session_sign_in]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
         secret:
           type: string
           minLength: 1
           maxLength: 65536
           writeOnly: true
-          description: The login or key. Required for every credentialType except session_sign_in, which takes none.
+    PutUserAgentConnectionInput:
+      oneOf:
+        - $ref: "#/components/schemas/PutAgentProviderConnectionInput"
+        - $ref: "#/components/schemas/SessionSignInConnectionInput"
+    SessionSignInConnectionInput:
+      type: object
+      additionalProperties: false
+      description: >-
+        Stores no login: the person opted in to signing in inside each
+        session, in its terminal, where that session's sandbox keeps the
+        login until the session is deleted. It is Perplexity's only type, and
+        only Perplexity accepts it.
+      required: [credentialType]
+      properties:
+        credentialType:
+          type: string
+          enum: [session_sign_in]
     WorkerCredentialResponse:
       type: object
       additionalProperties: false
@@ -26903,24 +26923,42 @@ components:
           minimum: 0
           description: The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say.
     AddAgentAccountInput:
+      oneOf:
+        - $ref: "#/components/schemas/AddStoredLoginAccountInput"
+        - $ref: "#/components/schemas/AddSessionSignInAccountInput"
+    AddStoredLoginAccountInput:
       type: object
       additionalProperties: false
-      required: [agent, credentialType]
+      required: [agent, credentialType, secret]
       properties:
         agent:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
         name:
           type: string
           maxLength: 80
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, session_sign_in]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
         secret:
           type: string
           minLength: 1
           maxLength: 65536
           writeOnly: true
-          description: The login or key. Required for every credentialType except session_sign_in, which takes none.
+    AddSessionSignInAccountInput:
+      type: object
+      additionalProperties: false
+      description: The opt-in to signing in inside each session (SessionSignInConnectionInput). It stores no login.
+      required: [agent, credentialType]
+      properties:
+        agent:
+          type: string
+          enum: [perplexity]
+        name:
+          type: string
+          maxLength: 80
+        credentialType:
+          type: string
+          enum: [session_sign_in]
     RenameAgentAccountInput:
       type: object
       additionalProperties: false
@@ -27134,7 +27172,7 @@ components:
             either protocol, claude-code for anthropic, codex for openai unless
             capabilities.responses is false. Never cursor.
           items:
-            $ref: "#/components/schemas/CloudAgentHarness"
+            $ref: "#/components/schemas/StoredLoginAgentHarness"
         capabilities:
           $ref: "#/components/schemas/CustomModelCapabilities"
         createdAt:
@@ -27163,7 +27201,7 @@ components:
       required: [agent, connectionId]
       properties:
         agent:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
         connectionId:
           type: string
           format: uuid

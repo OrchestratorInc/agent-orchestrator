@@ -262,6 +262,7 @@ export type RedactedProviderConnection =
   Schemas["RedactedProviderConnection"];
 export type PutAgentProviderConnectionInput =
   Schemas["PutAgentProviderConnectionInput"];
+export type CloudAgentHarness = Schemas["CloudAgentHarness"];
 
 export type ComputeProviderList = Schemas["ComputeProviderList"];
 export type ComputeProvider = Schemas["ComputeProvider"];
