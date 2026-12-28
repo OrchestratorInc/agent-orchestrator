@@ -4,7 +4,7 @@ import { aoBridge } from "../../lib/bridge";
 import { rememberSentAttachments, resetSentAttachmentPreviewsForTest } from "../../lib/sent-attachment-previews";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
-import { attachmentURL } from "./messageAttachments";
+import { attachmentURL, stagedAttachmentParts } from "./messageAttachments";
 
 const API = "http://127.0.0.1:4000";
 const IMAGE = ".ao/attachments/attachment-shot.png";
@@ -284,4 +284,16 @@ describe("StagedAttachmentItems opening a text file", () => {
 		expect(await within(viewer).findByRole("alert", {}, { timeout: 10_000 })).toHaveTextContent("damaged or password protected");
 		expect(screen.queryByRole("button", { name: "attachment-c.zip" })).not.toBeInTheDocument();
 	}, 20_000);
+
+	it("opens the sender's named file from the generated path without a local composer entry", async () => {
+		const path = ".ao/attachments/attachment-1.txt";
+		const { attachments, names } = stagedAttachmentParts(`Check this\n\nAttached files (read these files in the workspace for context):\n- ${path} (name "launch.txt")`);
+		const fetch = vi.fn(async () => new Response("Friday", { status: 200 }));
+		vi.stubGlobal("fetch", fetch);
+		render(<StagedAttachmentItems paths={attachments} names={names} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
+		fireEvent.click(await screen.findByRole("button", { name: "launch.txt" }));
+		const viewer = await screen.findByRole("dialog", { name: "launch.txt" });
+		expect(await within(viewer).findByText("Friday")).toBeInTheDocument();
+		expect(fetch).toHaveBeenCalledWith(`${attachmentURL(API, "s1", path)}?raw=true`, expect.anything());
+	});
 });

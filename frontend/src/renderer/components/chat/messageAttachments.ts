@@ -11,25 +11,44 @@ const REFERENCE_BLOCKS_PER_MESSAGE = 2;
 export const STAGED_ATTACHMENT_PATH = /^\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const IMAGE_ATTACHMENT_PATH = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
 
-export function stagedAttachmentParts(text: string): { body: string; attachments: string[] } {
+// Agent sends carry the original basename alongside the generated path.
+// Only the path may identify bytes. The label is for display and Save.
+function stagedReference(line: string): { path: string; name?: string } | undefined {
+	const marker = " (name ";
+	const at = line.indexOf(marker);
+	const path = at < 0 ? line : line.slice(0, at);
+	if (!STAGED_ATTACHMENT_PATH.test(path)) return;
+	if (at < 0) return { path };
+	if (!line.endsWith(")")) return;
+	try {
+		const name: unknown = JSON.parse(line.slice(at + marker.length, -1));
+		if (typeof name !== "string" || !name.trim() || name === "." || name === ".." || /[/\\\p{Cc}]/u.test(name)) return;
+		return { path, name };
+	} catch {
+		return;
+	}
+}
+
+export function stagedAttachmentParts(text: string): { body: string; attachments: string[]; names?: Record<string, string> } {
 	let body = text;
 	let attachments: string[] = [];
+	let names: Record<string, string> | undefined;
 	for (let block = 0; block < REFERENCE_BLOCKS_PER_MESSAGE; block++) {
 		const match = ATTACHMENT_REFERENCE_BLOCK.exec(body);
 		if (!match?.[1]) break;
-		const paths = match[1]
-			.trimEnd()
-			.split("\n")
-			.map((line) => line.slice(2));
+		const refs = match[1].trimEnd().split("\n").map((line) => stagedReference(line.slice(2)));
 		// Only reinterpret paths AO itself stages. A user can write an identically
 		// worded example about docs/screenshot.png; that prose must remain untouched.
-		if (paths.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) break;
-		attachments = [...paths, ...attachments];
+		if (!refs.every((ref) => ref !== undefined)) break;
+		for (const { path, name } of refs) {
+			if (name !== undefined) (names ??= {})[path] = name;
+		}
+		attachments = [...refs.map(({ path }) => path), ...attachments];
 		// The match begins at the generated separator, so slicing at its index
 		// removes only AO-owned text and preserves the authored body byte-for-byte.
 		body = body.slice(0, match.index);
 	}
-	return { body, attachments };
+	return names ? { body, attachments, names } : { body, attachments };
 }
 
 /**

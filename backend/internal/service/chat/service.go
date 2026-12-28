@@ -30,7 +30,7 @@ var ErrNoController = errors.New("no live chat controller for session")
 // ErrNotChatMode reports a Chat command against a session whose committed
 // controller is currently TUI. An explicit interface transition may change that
 // fact later, but callers must route from the persisted mode they read now.
-var ErrNotChatMode = errors.New("session is not in chat mode")
+var ErrNotChatMode = ports.ErrNotChatMode
 
 var (
 	// ErrExcerptInvalid reports malformed or unauthorized excerpt references.
@@ -3389,6 +3389,7 @@ func (s *Service) StartChatTurn(ctx context.Context, id domain.SessionID, text s
 	}
 	turn, err := controller.Send(ctx, s.resolveSteerSender(ctx, ports.ChatUserMessage{
 		Text:               text,
+		Content:            sender.Content,
 		SenderSessionID:    string(sender.SessionID),
 		SenderDisplayName:  sender.AutomationName,
 		ClientMessageID:    string(sender.AutomationRunID),
@@ -4126,7 +4127,7 @@ func (s *Service) relayChatTurn(
 	options ports.MessageDeliveryOptions,
 ) (domain.ConversationTurn, error) {
 	msg := s.resolveSteerSender(ctx, ports.ChatUserMessage{
-		Text: text, ClientMessageID: clientMessageID, ExpectedOwnerID: options.ExpectedOwnerID,
+		Text: text, Content: options.Content, ClientMessageID: clientMessageID, ExpectedOwnerID: options.ExpectedOwnerID,
 		SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
 		SenderDisplayName: options.SenderName,
 		SenderHost:        options.SenderHost,

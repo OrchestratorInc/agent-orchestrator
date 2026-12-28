@@ -196,11 +196,11 @@ function QueuedMessageRowContent({
 	};
 	// The block naming the attached files is for the agent: the row shows the
 	// images themselves and the names of any other files instead.
-	const { body, attachments } = annotations
+	const { body, attachments, names } = annotations
 		? { body: message.text, attachments: [] as string[] }
 		: stagedAttachmentParts(withoutAnnotationPlaceholder(message.text, references.length));
 	const images = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path));
-	const originalNames = readAttachmentNames();
+	const originalNames = names ? { ...readAttachmentNames(), ...names } : readAttachmentNames();
 	const imageLabel = (index: number) => t("chat.image.numbered", { index });
 	const imageName = (path: string) => originalNames[path] ?? imageLabel(images.indexOf(path) + 1);
 	const files = attachments.filter((path) => !images.includes(path)).map((path) => ({ path, name: originalNames[path] ?? attachmentName(path) }));
