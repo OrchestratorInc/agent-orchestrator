@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -70,6 +71,8 @@ type fakeSessionService struct {
 	workspaceSnapshotFilter    string
 	cleanupPending             bool
 	artifactsDeleted           []domain.SessionID
+	artifactsKept              []string
+	artifactFilesDeleted       []map[string]domain.CountedArtifact
 	deleteArtifactsErr         error
 	sessions                   map[domain.SessionID]domain.Session
 	sent                       string
@@ -484,12 +487,13 @@ func (f *fakeSessionService) UnregisterArtifact(_ context.Context, _ domain.Sess
 	return nil
 }
 
-func (f *fakeSessionService) DeleteArtifacts(_ context.Context, id domain.SessionID) error {
+func (f *fakeSessionService) DeleteArtifacts(_ context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) ([]string, error) {
 	if f.deleteArtifactsErr != nil {
-		return f.deleteArtifactsErr
+		return nil, f.deleteArtifactsErr
 	}
 	f.artifactsDeleted = append(f.artifactsDeleted, id)
-	return nil
+	f.artifactFilesDeleted = append(f.artifactFilesDeleted, ids)
+	return f.artifactsKept, nil
 }
 
 func (f *fakeSessionService) RollbackSpawn(_ context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error) {
@@ -6072,8 +6076,34 @@ func TestSessionsAPI_KillDeletesArtifactsWhenAsked(t *testing.T) {
 	if status != http.StatusOK || !result.ArtifactsDeleted || !svc.sessions["ao-1"].IsTerminated {
 		t.Fatalf("kill response = %d %s", status, body)
 	}
-	if len(svc.artifactsDeleted) != 1 || svc.artifactsDeleted[0] != "ao-1" {
-		t.Fatalf("artifactsDeleted = %v, want [ao-1]", svc.artifactsDeleted)
+	if len(svc.artifactsDeleted) != 1 || svc.artifactsDeleted[0] != "ao-1" || len(svc.artifactFilesDeleted[0]) != 0 {
+		t.Fatalf("artifactsDeleted = %v with files %v, want [ao-1] with none", svc.artifactsDeleted, svc.artifactFilesDeleted)
+	}
+}
+
+func TestSessionsAPI_KillDeletesOnlyTheArtifactFilesGiven(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.artifactsKept = []string{"art-2"}
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/kill", `{"deleteArtifactFiles":[{"path":"report.html","id":"art-1","deleteToken":"one"},{"path":"Brand.icon/icon.json","id":"art-2","deleteToken":"two"}]}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"artifactsDeleted":true,"keptArtifactIds":["art-2"]`) {
+		t.Fatalf("kill response = %d %s", status, body)
+	}
+	want := map[string]domain.CountedArtifact{"report.html": {ID: "art-1", DeleteToken: "one"}, "Brand.icon/icon.json": {ID: "art-2", DeleteToken: "two"}}
+	if len(svc.artifactFilesDeleted) != 1 || !maps.Equal(svc.artifactFilesDeleted[0], want) {
+		t.Fatalf("artifact files deleted = %v, want [%v]", svc.artifactFilesDeleted, want)
+	}
+}
+
+func TestSessionsAPI_KillDeletesNothingWhenAFileIsNamedTwiceWithAnotherID(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/kill", `{"deleteArtifactFiles":[{"path":"report.html","id":"art-old","deleteToken":"one"},{"path":"report.html","id":"art-1","deleteToken":"one"}]}`)
+	if status != http.StatusOK || strings.Contains(string(body), "artifactsDeleted") || !svc.sessions["ao-1"].IsTerminated {
+		t.Fatalf("kill response = %d %s", status, body)
+	}
+	if len(svc.artifactsDeleted) != 0 {
+		t.Fatalf("artifacts deleted = %v with files %v, want none", svc.artifactsDeleted, svc.artifactFilesDeleted)
 	}
 }
 

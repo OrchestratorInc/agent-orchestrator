@@ -983,6 +983,9 @@ func (m *Manager) sendFollowUps(ctx context.Context, id domain.SessionID, items 
 	prURLs := map[string]bool{}
 	for _, item := range items {
 		head := item.pr.HeadSHA
+		if item.key == "ci:"+item.pr.URL {
+			delete(m.react.ciResend, item.pr.URL)
+		}
 		if !item.raised {
 			if item.sig != "" {
 				m.react.seen[item.key] = item.sig

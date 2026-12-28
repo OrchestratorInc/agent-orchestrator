@@ -684,9 +684,9 @@ type Manager struct {
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
 	commitAttributionMu sync.Mutex
 	commitAttribution   func(context.Context) bool
-	// canvas reports the design canvas setting; nil is off.
-	canvasMu sync.Mutex
-	canvas   func(context.Context) bool
+	// backgroundCI reports the Background CI setting; nil is off.
+	backgroundCIMu sync.Mutex
+	backgroundCI   func(context.Context) bool
 	// claudeInChrome applies the app's Claude in Chrome choice; see
 	// claude_in_chrome.go.
 	claudeInChrome claudeInChromeState
@@ -8713,6 +8713,8 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		Standalone: projectID == "",
 		Chat:       chat,
 		Project:    promptProjectContext(projectID, project),
+
+		BackgroundCI: m.backgroundCIEnabled(ctx),
 	}
 
 	switch kind {
@@ -8816,6 +8818,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputRoutine {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, routineWorkerPrompt)
+	}
+	if kind == domain.KindOrchestrator && cfg.BackgroundCI {
+		cfg.AdditionalSections = append(cfg.AdditionalSections, backgroundCIOrchestratorPrompt)
 	}
 	cfg.TimeZone = userTimeZone(ctx, m.dataDir)
 	return buildSystemPromptText(cfg), nil
