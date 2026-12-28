@@ -78,11 +78,12 @@ export function chatImageSaveName(url: string, label: string, mimeType: string):
 	}
 	if (/\.[A-Za-z0-9]{2,5}$/.test(fromUrl)) return fromUrl;
 	const stem = (fromUrl || label).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim() || "image";
-	return `${stem}.${extension}`;
+	return stem.toLowerCase().endsWith(`.${extension}`) ? stem : `${stem}.${extension}`;
 }
 
-export async function copyChatImage(url: string): Promise<void> {
-	await aoBridge.clipboard.writeImage(await toPng(await loadChatImage(url)));
+export async function copyChatImage(url: string, isCurrent: () => boolean = () => true): Promise<void> {
+	const png = await toPng(await loadChatImage(url));
+	if (isCurrent()) await aoBridge.clipboard.writeImage(png);
 }
 
 const CLOUD_ARTIFACT_FILES_ROUTE = "/api/cloud/v1/artifact-files/";
@@ -168,7 +169,8 @@ export async function saveArtifactMedia(url: string, label: string, cors: boolea
 }
 
 /** Resolves false when the user cancels the save dialog. */
-export async function saveChatImage(url: string, label: string): Promise<boolean> {
+export async function saveChatImage(url: string, label: string | { fileName: string }): Promise<boolean> {
 	const image = await loadChatImage(url);
-	return aoBridge.chatImage.save({ name: chatImageSaveName(url, label, image.mimeType), bytes: image.bytes });
+	const name = typeof label === "string" ? chatImageSaveName(url, label, image.mimeType) : label.fileName;
+	return aoBridge.chatImage.save({ name, bytes: image.bytes });
 }
