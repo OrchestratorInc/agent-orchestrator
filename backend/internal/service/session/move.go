@@ -145,6 +145,10 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 	if in.MoveID == "" {
 		return MoveExport{}, apierr.Invalid("MOVE_ID_REQUIRED", "moveId is required", nil)
 	}
+	return cancellable(ctx, s, in.MoveID, func(ctx context.Context) (MoveExport, error) { return s.exportMove(ctx, id, in) })
+}
+
+func (s *Service) exportMove(ctx context.Context, id domain.SessionID, in MoveExportInput) (MoveExport, error) {
 	rec, project, repoKey, err := s.moveSource(ctx, id, true)
 	if err != nil {
 		return MoveExport{}, err
@@ -164,7 +168,7 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 	if _, err := sessionmove.RefuseDefaultBranch(ctx, wt, project.Config.WorktreeBaseBranch()); err != nil {
 		return MoveExport{}, s.moveAPIError(ctx, err)
 	}
-	c, err := sessionmove.CaptureWorktree(ctx, sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks})
+	c, err := sessionmove.CaptureForPush(ctx, sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks})
 	if err != nil {
 		return MoveExport{}, s.moveAPIError(ctx, err)
 	}
@@ -190,7 +194,9 @@ func (s *Service) ExportMove(ctx context.Context, id domain.SessionID, in MoveEx
 	if err := s.recordMoveStarted(ctx, id, in.MoveID); err != nil {
 		return MoveExport{}, err
 	}
-	if err := sessionmove.PushBranch(ctx, wt, c, sessionmove.GitHubFileLimit); err != nil {
+	run, hide := s.showMove(in.MoveID, repositoryLabel(project.RepoOriginURL))
+	defer hide()
+	if err := sessionmove.PushBranch(run.following(ctx, 0), wt, c, sessionmove.GitHubFileLimit); err != nil {
 		return MoveExport{}, s.moveAPIError(ctx, err)
 	}
 	return out, nil
@@ -217,7 +223,10 @@ func (s *Service) recordMoveStarted(ctx context.Context, id domain.SessionID, mo
 	if !ok {
 		return nil
 	}
-	_, err := store.SetSessionMoveStarted(ctx, id, moveID, s.clock().UTC())
+	recorded, err := store.SetSessionMoveStarted(ctx, id, moveID, s.clock().UTC())
+	if err == nil && !recorded {
+		return errMoveCancelled
+	}
 	return err
 }
 
@@ -301,7 +310,7 @@ func (s *Service) PreviewMove(ctx context.Context, id domain.SessionID, reposito
 	if err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
-	c, err := sessionmove.CaptureWorktree(ctx, sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks})
+	c, err := sessionmove.CaptureForPush(ctx, sessionmove.CaptureOptions{Worktree: wt, Exclude: project.Config.Symlinks})
 	if err != nil {
 		return MovePreview{}, s.moveAPIError(ctx, err)
 	}
@@ -363,8 +372,20 @@ func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped b
 // ImportMove starts a session AO Cloud pushed, on this machine: it places the
 // pushed branch, spawns a worker on it with the session's settings and handoff
 // note, and claims its pull requests. A retry with the same move id returns
-// the session it already created.
+// the session it already created. An import that fails puts the branch back.
 func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImportOutcome, error) {
+	return cancellable(ctx, s, in.MoveID, func(ctx context.Context) (MoveImportOutcome, error) {
+		defer s.movedSessionStarted(in.MoveID)
+		var placed []placedBranch
+		out, err := s.importMove(ctx, in, &placed)
+		if err != nil {
+			s.undoMoveHere(ctx, in.MoveID, placed)
+		}
+		return out, err
+	})
+}
+
+func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]placedBranch) (MoveImportOutcome, error) {
 	// Orchestrator Cloud's opencode is OpenCode 2, which this machine runs as opencode-v2.
 	if in.Manifest.Harness == domain.HarnessOpenCode {
 		in.Manifest.Harness = domain.HarnessOpenCodeV2
@@ -415,16 +436,20 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	notice := moveWIPNotice(m)
 	switch {
 	case len(m.Repositories) > 0:
-		if notice, err = s.placeMovedRepositories(ctx, project, m); err != nil {
+		if notice, err = s.placeMovedRepositories(ctx, project, in.MoveID, m, placed); err != nil {
 			return MoveImportOutcome{}, err
 		}
 	case !s.moveRepoMatcher(ctx, m.RepoKey)(project.RepoOriginURL):
 		return MoveImportOutcome{}, apierr.Conflict("MOVE_REPO_MISMATCH",
 			"This project is a different repository from the moved session's.", map[string]any{"repoKey": domain.RepositoryKey(project.RepoOriginURL), "want": m.RepoKey})
 	default:
-		if err := sessionmove.ImportBranch(ctx, project.Path, m.Branch, m.Tip); err != nil {
+		run, hide := s.showMove(in.MoveID, repositoryLabel(project.RepoOriginURL))
+		was, err := sessionmove.ImportBranch(run.following(ctx, 0), project.Path, m.Branch, m.Tip)
+		hide()
+		if err != nil {
 			return MoveImportOutcome{}, s.moveAPIError(ctx, err)
 		}
+		*placed = append(*placed, placedBranch{project.Path, m.Branch, m.Tip, was})
 	}
 
 	// A session that moved from here to this Cloud session supplies what Cloud
@@ -500,8 +525,12 @@ func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImpor
 	// where one of them goes.
 	missingArtifacts := artifactPaths(in.Artifacts)
 	var artifactWarnings []string
-	cfg.BeforeStart = func(ctx context.Context, rec domain.SessionRecord) {
+	cfg.BeforeStart = func(ctx context.Context, rec domain.SessionRecord) error {
+		if err := s.startMovedSession(ctx, in.MoveID); err != nil {
+			return err
+		}
 		missingArtifacts, artifactWarnings = s.placeMovedArtifacts(ctx, rec, in)
+		return nil
 	}
 	sess, _, _, err := s.Spawn(ctx, cfg)
 	if err != nil && cfg.RequestedMode == domain.SessionModeChat && chatUnavailable(err) {
@@ -598,6 +627,13 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 				return domain.Session{}, err
 			}
 			if !found || now.MovedTo == nil || now.MovedTo.MoveID != d.MoveID {
+				cancelled, err := s.moveCancelled(ctx, d.MoveID)
+				if err != nil {
+					return domain.Session{}, err
+				}
+				if cancelled {
+					return domain.Session{}, errMoveCancelled
+				}
 				return domain.Session{}, apierr.Conflict("MOVE_NOT_IN_PROGRESS",
 					"This session was resumed on this computer after the move started, so it stays here. Its cloud copy is still there; archive the one you don't need.", nil)
 			}
@@ -607,9 +643,11 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 		}
 	}
 	if !rec.IsTerminated {
-		// The branch continues in AO Cloud. A worktree the archive keeps for
-		// files the move left here (an untracked .env) must not hold it.
-		s.releaseMovedBranches(ctx, rec)
+		// The branch continues in AO Cloud, with the uncommitted work the move
+		// pushed. A worktree the archive keeps for files the move left here (an
+		// untracked .env) must not hold it.
+		s.eachMovedWorktree(ctx, rec, sessionmove.SettlePushed)
+		s.eachMovedWorktree(ctx, rec, sessionmove.ReleaseBranch)
 		if _, err := s.manager.RequestKill(ctx, id); err != nil {
 			return domain.Session{}, toAPIError(err)
 		}
@@ -710,7 +748,10 @@ func (s *Service) moveAPIError(ctx context.Context, err error) error {
 		}
 		return mapped
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return apierr.Conflict("MOVE_TIMED_OUT", "Moving the code took too long and was stopped. Check your connection, then try again.", nil)
+	}
+	if errors.Is(err, context.Canceled) {
 		return err
 	}
 	return apierr.InternalCause("MOVE_GIT_FAILED", "Git failed while moving the session. The Orchestrator log has the details.", err)
@@ -719,7 +760,7 @@ func (s *Service) moveAPIError(ctx context.Context, err error) error {
 // quietMoveErrors are refusals whose message says what to fix, so git's raw
 // output stays out of the response.
 var quietMoveErrors = []error{
-	sessionmove.ErrRemoteAuth, sessionmove.ErrRemoteRejected, sessionmove.ErrRemoteUnreachable, sessionmove.ErrRemoteAhead,
+	sessionmove.ErrRemoteAuth, sessionmove.ErrRemoteRejected, sessionmove.ErrRemoteUnreachable, sessionmove.ErrRemoteStalled, sessionmove.ErrRemoteAhead,
 }
 
 // moveAPIError turns a move refusal into a 409 the app can explain.
@@ -762,6 +803,7 @@ func moveAPIError(err error) error {
 		{sessionmove.ErrRemoteRejected, "MOVE_PUSH_REJECTED", "Origin refused the push, for example because the branch is protected. Only a session on a branch you can push to can move."},
 		{sessionmove.ErrRemoteAuth, "MOVE_ORIGIN_AUTH", "Origin refused this computer's Git credentials. Check that you can fetch and push the repository here, then try again."},
 		{sessionmove.ErrRemoteUnreachable, "MOVE_ORIGIN_UNREACHABLE", "Could not reach origin. Check the network connection, then try again."},
+		{sessionmove.ErrRemoteStalled, "MOVE_ORIGIN_STALLED", "The Git server stopped answering. Check your connection, and look for a window asking for a password or SSH key, then try again."},
 	} {
 		if errors.Is(err, c.err) {
 			msg := c.msg

@@ -5,6 +5,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -92,6 +94,11 @@ const (
 
 // MaxFollowUpAttempts caps how often a user follow-up nudges.
 const MaxFollowUpAttempts = 10
+
+// NewFollowUpID returns an ID for a new follow-up.
+func NewFollowUpID() string {
+	return "fu_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+}
 
 // ForUser reports a follow-up with the user rather than a worker.
 func (f OrchestratorFollowUp) ForUser() bool {
@@ -253,7 +260,9 @@ func stateMatches(match string, state ReportState) bool {
 
 // ErrDuplicatePRWatch, ErrPRWatchLimit and ErrOrchestratorPRWatchLimit distinguish admission conflicts.
 var (
-	ErrDuplicatePRWatch         = errors.New("this project already watches the PR for that event")
-	ErrPRWatchLimit             = errors.New("too many watched PRs")
+	ErrDuplicatePRWatch = errors.New("this project already watches the PR for that event")
+	ErrPRWatchLimit     = errors.New("too many watched PRs")
+	// ErrPRWatchInstructionLimit refuses to join a watch whose instruction would grow past MaxReportTextCharacters.
+	ErrPRWatchInstructionLimit  = errors.New("the PR watch's joined instruction is too long")
 	ErrOrchestratorPRWatchLimit = errors.New("the orchestrator watches as many PRs as its limit allows")
 )

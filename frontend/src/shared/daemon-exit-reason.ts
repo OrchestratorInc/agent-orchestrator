@@ -6,6 +6,7 @@ export const DAEMON_EXIT_REASONS = [
 	"already_running",
 	"data_dir_locked",
 	"schema_newer",
+	"update_copy_failed",
 	"store_open_failed",
 	"run_file_unreadable",
 	"working_dir_failed",
@@ -42,6 +43,7 @@ const WINDOWS_CRASH_CODES = new Set([
 const LAST_LINE_REASONS: readonly [RegExp, DaemonExitReason][] = [
 	[/daemon already running/i, "already_running"],
 	[/data dir is in use by another/i, "data_dir_locked"],
+	[/could not save a copy of the database before updating it/i, "update_copy_failed"],
 	[/no space left on device|disk full|not enough space on the disk/i, "disk_full"],
 	[/address already in use|only one usage of each socket address/i, "port_in_use"],
 	[/open store:|database disk image is malformed|database is locked|sqlite/i, "store_open_failed"],

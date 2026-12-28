@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,8 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -24,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfolder"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -111,6 +115,7 @@ type commander interface {
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
 	Cleanup(ctx context.Context, project domain.ProjectID) (sessionmanager.CleanupResult, error)
 	RollbackSpawn(ctx context.Context, id domain.SessionID) (deleted, killed bool, err error)
+	StopUnrecordedAgent(ctx context.Context, id domain.SessionID) error
 	StageAttachments(ctx context.Context, id domain.SessionID, attachments []ports.SpawnAttachment) ([]string, error)
 	PrepareTaskWorkspace(context.Context, domain.ProjectRecord) (domain.TaskPreparationToken, error)
 	CancelTaskPreparation(context.Context, domain.TaskPreparationToken) error
@@ -248,6 +253,7 @@ type Service struct {
 	usageLimits       UsageLimitAdvisor
 	manager           commander
 	terminalTitles    terminalTitleSource
+	folders           *sessionfolder.Service
 	remoteHandoffNote func(ctx context.Context, rec domain.SessionRecord, source string) (string, error)
 	// hostMoves holds each session's last daemon-run move: domain.SessionID -> *hostMoveRun.
 	hostMoves sync.Map
@@ -256,6 +262,7 @@ type Service struct {
 	projectIntake ProjectIntake
 	// moveRequests holds each session's open ask from its agent to move: domain.SessionID -> MoveRequest.
 	moveRequests        sync.Map
+	cloudMoves          cloudMoves
 	store               Store
 	prClaimer           ports.PRClaimer
 	scm                 scmProvider
@@ -608,6 +615,9 @@ func NewWithDeps(d Deps) *Service {
 	}
 	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementDelay: defaultDelegatedTaskTitleDelay, titleRefinementQuietWindow: defaultDelegatedTaskTitleQuietWindow, titleRefinementMaxQuietWait: defaultDelegatedTaskTitleMaxQuietWait, titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
 	s.terminalTitles, _ = d.Store.(terminalTitleSource)
+	if folders, ok := d.Store.(sessionfolder.Store); ok {
+		s.folders = sessionfolder.New(folders)
+	}
 	if s.prClaimer == nil {
 		if w, ok := d.Store.(ports.PRClaimer); ok {
 			s.prClaimer = w
@@ -657,6 +667,11 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			cfg.Harness = parent.Harness
 		}
 	}
+	if strings.TrimSpace(cfg.Folder) != "" {
+		if err := s.placeInFolder(ctx, &cfg); err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+	}
 	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindSubagent {
 		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
 	}
@@ -689,6 +704,73 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		}
 	}
 	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
+}
+
+// placeInFolder resolves cfg.Folder in the list that will show the worker: its orchestrator's project when an
+// orchestrator starts it, else its own project or the standalone sessions.
+func (s *Service) placeInFolder(ctx context.Context, cfg *ports.SpawnConfig) error {
+	if cfg.Kind != domain.KindWorker {
+		return apierr.Invalid("SESSION_FOLDER_WORKERS_ONLY", "Only worker sessions go in folders.", nil)
+	}
+	if s.folders == nil {
+		return apierr.Invalid("SESSION_FOLDERS_UNAVAILABLE", "Folders are not available here.", nil)
+	}
+	list := cmp.Or(cfg.ProjectID, domain.StandaloneLinkProject)
+	parentID, err := s.recordedParent(ctx, cfg.ParentSessionID)
+	if err != nil {
+		return err
+	}
+	cfg.ParentSessionID = parentID
+	if parentID != "" {
+		parent, found, err := s.store.GetSession(ctx, parentID)
+		if err != nil {
+			return err
+		}
+		if found && parent.Kind == domain.KindOrchestrator && parent.ProjectID != "" {
+			list = parent.ProjectID
+		}
+	}
+	if grant := access.CallerFrom(ctx).Grant; grant != nil {
+		action, ok := access.ActionByID("session-folder.create")
+		if !ok {
+			return errors.Errorf("session-folder.create is not in the access catalog")
+		}
+		if refusal := grant.Check(action, string(list), true); refusal != nil {
+			return apierr.Forbidden("GRANT_REFUSED", refusal.Message)
+		}
+	}
+	folder, err := s.folders.Placement(ctx, list, cfg.Folder)
+	if err != nil {
+		return err
+	}
+	cfg.FileIn = &folder
+	return nil
+}
+
+// recordedParent is the parent the manager will record: the calling session
+// when it acts for a V2 orchestrator, as in Manager.Spawn, else the named one.
+func (s *Service) recordedParent(ctx context.Context, named domain.SessionID) (domain.SessionID, error) {
+	from := domain.SessionID(caller.From(ctx))
+	if from == "" || from == named || s.orchestratorMode == nil || s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
+		return named, nil
+	}
+	seen := map[domain.SessionID]bool{}
+	for id := from; !seen[id]; {
+		seen[id] = true
+		rec, ok, err := s.store.GetSession(ctx, id)
+		if err != nil || !ok {
+			return named, err
+		}
+		if rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
+			id = rec.ParentSessionID
+			continue
+		}
+		if rec.Kind == domain.KindOrchestrator {
+			return from, nil
+		}
+		break
+	}
+	return named, nil
 }
 
 // harnessDefaultedKey marks a start whose request named no harness, so its
@@ -1852,6 +1934,13 @@ type deliveryStateSender interface {
 func (s *Service) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
 	if sender, ok := s.manager.(deliveryStateSender); ok {
 		state, err := sender.SendWithDeliveryState(ctx, id, message, attachment, options)
+		if errors.Is(err, domain.ErrClientMessageConflict) {
+			return "", apierr.Conflict("CHAT_MESSAGE_IDEMPOTENCY_CONFLICT", domain.ErrClientMessageConflict.Error(), nil)
+		}
+		if options.ClientMessageID != "" && errors.Is(err, sessionmanager.ErrDeliveryUnconfirmed) {
+			return "", apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED",
+				fmt.Sprintf("File delivery is uncertain. Check the receiving session before sending again. Retry only with the same files, message and --client-message-id %q.", options.ClientMessageID), nil)
+		}
 		return state, toAPIError(err)
 	}
 	if err := s.manager.SendWithOptions(ctx, id, message, attachment, options); err != nil {
@@ -2610,8 +2699,8 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrInterfaceProviderHistoryRecoveryUnavailable):
 		return apierr.Conflict("PROVIDER_HISTORY_RECOVERY_UNAVAILABLE",
 			"Provider history can be used only after Orchestrator identifies a legacy text-only mismatch", nil)
-	case errors.Is(err, ports.ErrWalledUnsupported):
-		return apierr.Conflict("WALLED_UNSUPPORTED", ports.ErrWalledUnsupported.Error(), nil)
+	case errors.Is(err, ports.ErrCloudSandboxRemoved):
+		return apierr.Conflict("CLOUD_SANDBOX_REMOVED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrOrchestratorChatOnly):
 		return apierr.Conflict("ORCHESTRATOR_CHAT_ONLY", "An orchestrator runs in Chat only; its workers can switch to a terminal", nil)
 	case errors.Is(err, sessionmanager.ErrSubagentInvalid):

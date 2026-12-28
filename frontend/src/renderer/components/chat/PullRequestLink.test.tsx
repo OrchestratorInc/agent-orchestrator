@@ -165,7 +165,8 @@ describe("pull request links in chat", () => {
 		await user.hover(link);
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
 		expect(card).toHaveTextContent("Merged");
-		expect(card).not.toHaveTextContent("Agent task");
+		expect(within(card).queryByRole("link", { name: "Agent task" })).toBeNull();
+		expect(within(card).getByRole("button", { name: "Open Agent task" })).toBeInTheDocument();
 		pending.resolve({ data: { prs: [summary] } });
 		expect(await within(card).findByText("Share menu")).toBeInTheDocument();
 		expect(card).toHaveTextContent("Merged");
