@@ -6,7 +6,7 @@ import macDifferentialRollout from "../../scripts/mac-differential-rollout.json"
 import { CancellationToken } from "builder-util-runtime";
 import { app, powerMonitor, autoUpdater as nativeAutoUpdater } from "electron";
 import { hasInFlightMacUpdateRestart, startMacUpdateProgress } from "./mac-update-progress";
-import { getAppImageInstallBlocker, watchAppImageRelaunch } from "./linux-update-relaunch";
+import { appImageMessage, getAppImageInstallBlocker, watchAppImageRelaunch } from "./linux-update-relaunch";
 import { markUpdateRelaunch, type RelaunchMarker } from "./update-relaunch-flag";
 import { createUpdateDiagnostics } from "./update-diagnostics";
 import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, readdirSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
@@ -283,7 +283,7 @@ let stagedInCurrentProcess = false;
 let macRestartPreparation: Promise<UpdateInstallResult> | undefined;
 let suppressFallbackCheckError: { emitted: boolean } | undefined;
 let updateRestartRequested = false;
-let appImageInstall: { image: string; installer: string; version: string; marker?: RelaunchMarker; phase: "confirming" | "installing" | "installed" } | undefined;
+let appImageInstall: { image: string; installer: string; version: string; marker: RelaunchMarker; phase: "confirming" | "installing" | "installed" } | undefined;
 let restartFailureHandler: (() => void) | undefined;
 let macRestartProgress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
 let nativeReadyVersion: string | undefined;
@@ -1790,7 +1790,7 @@ async function runSerializedUpdaterOperation(
   const run = async () => {
     if (appImageInstall) {
       if (operation === "automatic-check") return;
-      throw new AoError("UPDATE_NOT_READY", "Orchestrator is restarting to install an update.");
+      throw new AoError("UPDATE_NOT_READY", appImageMessage("shell.restarting"));
     }
     if (nativePreparationBlocked) {
       recordUpdateDiagnostic("operation-blocked", { requestedOperation: operation }, nativePreparationBlocked);
@@ -3331,7 +3331,7 @@ function requireAppImageInstaller(image: string, expected?: string): string {
   if (installer && (!expected || installer === expected)) return installer;
   discardStagedBuild();
   autoUpdater.autoInstallOnAppQuit = false;
-  throw new AoError("UPDATE_NOT_READY", "The downloaded AppImage is no longer available. Check for updates again.");
+  throw new AoError("UPDATE_NOT_READY", appImageMessage("settings.updates.appImage.missing"));
 }
 
 export function getInstallBlocker(): string | undefined {
@@ -3454,7 +3454,7 @@ export function installPendingAppImageUpdate(): boolean {
     pending.phase = "installed";
     autoUpdater.autoInstallOnAppQuit = false;
     discardStagedBuild();
-    if (pending.marker) watchAppImageRelaunch(installed, pending.marker);
+    watchAppImageRelaunch(installed, pending.marker);
     return true;
   } catch (error) {
     clearUpdateRestartRequest();
@@ -3521,6 +3521,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
           throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
         }
         if (image && installer) {
+          if (!marker) throw new AoError("UPDATE_NOT_READY", appImageMessage("settings.updates.appImage.marker"));
           appImageInstall = { image, installer, version: stagedVersion, marker, phase: "confirming" };
         }
       });

@@ -3738,7 +3738,7 @@ describe("quitAndInstallUpdate", () => {
     }
   });
 
-  it.skipIf(hostPlatform.value !== "linux")("protects the confirmed AppImage during draft flush and refuses a missing installer", async () => {
+  it.skipIf(hostPlatform.value !== "linux")("requires a restart marker and protects the confirmed AppImage through draft flush", async () => {
     const image = nodePath.join(stateDir, "Orchestrator.AppImage");
     const installer = nodePath.join(stateDir, "new.AppImage");
     const restore = stubProcess("linux", "/tmp/.mount_ao/ao");
@@ -3750,6 +3750,11 @@ describe("quitAndInstallUpdate", () => {
       await module.startAutoUpdates(stateDir);
       autoUpdater.installerPath = installer;
       updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      const markerDir = nodePath.join(stateDir, "update-restart");
+      writeFileSync(markerDir, "not a directory");
+      await expect(module.quitAndInstallUpdate("2.0.0")).rejects.toThrow(/restart request/);
+      expect(module.isUpdateRestartRequested()).toBe(false);
+      rmSync(markerDir);
       await module.quitAndInstallUpdate("2.0.0");
       autoUpdater.checkForUpdates.mockClear().mockImplementationOnce(async () => {
         rmSync(installer);
