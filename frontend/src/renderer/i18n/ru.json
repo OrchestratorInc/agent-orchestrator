@@ -5132,6 +5132,8 @@
 	"chat.plan.earlier": "Предыдущий план",
 	"chat.dictation.placeholder": "Начните говорить",
 	"chat.dictation.transcribing": "Расшифровка…",
+	"chat.dictation.starting": "Запуск…",
+	"chat.dictation.loading": "Продолжайте говорить. Загружается речевая модель…",
 	"chat.edit.abandonRecovery": "Отказаться от восстановления изменения",
 	"chat.welcome.heading": "Над чем вы хотите поработать?",
 	"chat.welcome.heading.2": "Чем займёмся прямо сейчас?",

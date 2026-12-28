@@ -4656,7 +4656,7 @@ export const ChatComposer = memo(function ChatComposer({
 				<ComposerEditor
 					ref={editor}
 					dictating={dictating}
-					finishing={dictation.phase === "finishing"}
+					dictationStage={dictation.stage}
 					images={composerImages}
 					onImagesRemoved={dropImagesWithoutChips}
 					promptSuggestion={nextMessageQueues || starting || editingQueuedTurnId || resetContext || durableDelivery?.resetContext ? undefined : promptSuggestion}
@@ -4925,7 +4925,7 @@ export const ChatComposer = memo(function ChatComposer({
 										>
 											{dictating ? (
 												<>
-													<DictationMeter listening={dictation.phase === "listening"} working={dictation.phase !== "listening"} />
+													<DictationMeter listening={dictation.phase === "listening"} working={dictation.phase === "finishing"} />
 													{/* The whole pill stops dictation; the square shows where. */}
 													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
 														<span className="size-2 rounded-(--radius-swatch) bg-current" />

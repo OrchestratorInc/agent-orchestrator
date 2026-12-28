@@ -4957,6 +4957,8 @@
 	"chat.plan.earlier": "之前的计划",
 	"chat.dictation.placeholder": "请开始说话",
 	"chat.dictation.transcribing": "正在转写…",
+	"chat.dictation.starting": "正在启动…",
+	"chat.dictation.loading": "请继续说话。正在加载语音模型…",
 	"chat.edit.abandonRecovery": "放弃编辑恢复",
 	"chat.welcome.heading": "你想做什么？",
 	"chat.welcome.heading.2": "今天先从哪件事入手？",

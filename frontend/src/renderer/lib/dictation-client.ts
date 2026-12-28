@@ -105,6 +105,8 @@ export const dictationClient = {
 		let engineReady = false;
 		let stopAfterFlush = false;
 		let stopSent = false;
+		let loadingAnnounced = false;
+		let detectSpeechAfter = Number.POSITIVE_INFINITY;
 		let queued: ArrayBuffer[] = [];
 		let queuedBytes = 0;
 		let capturedBytes = 0;
@@ -211,6 +213,7 @@ export const dictationClient = {
 				if (event.type === "listening") {
 					engineReady = true;
 					pump();
+					if (loadingAnnounced) emit({ type: "engine", ready: true });
 					return;
 				}
 				if (event.type === "end" || event.type === "error") cleanup();
@@ -260,7 +263,7 @@ export const dictationClient = {
 				pump();
 				const rms = Math.sqrt(block.reduce((sum, sample) => sum + sample * sample, 0) / block.length);
 				emit({ type: "levels", values: [Math.min(1, Math.max(0, (20 * Math.log10(Math.max(rms, 1e-6)) + 60) / 50))] });
-				if (rms > 0.012) {
+				if (rms > 0.012 && performance.now() >= detectSpeechAfter) {
 					spoke = true;
 					silentMs = 0;
 				} else if (spoke && silenceMs > 0 && !autoStopped) {
@@ -284,7 +287,12 @@ export const dictationClient = {
 			// so the system's first-use microphone prompt, which takes focus, cannot end it.
 			onBlur = stopAutomatically;
 			window.addEventListener("blur", onBlur);
+			detectSpeechAfter = performance.now() + 250;
 			emit({ type: "listening" });
+			if (!engineReady) {
+				loadingAnnounced = true;
+				emit({ type: "engine", ready: false });
+			}
 		};
 		if (finishRequested) void session.stop().catch((error) => fail(error.message));
 		else

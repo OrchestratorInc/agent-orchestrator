@@ -223,6 +223,10 @@ it("records immediately and drains cold-start audio before stop", async () => {
 	await socket.emit({ type: "listening" });
 	expect(socket.send.mock.calls.map((call) => call[0])).toEqual([audio.buffer, '{"type":"stop"}']);
 	expect(events.filter((event) => event.type === "listening")).toHaveLength(1);
+	expect(events.filter((event) => event.type === "engine")).toEqual([
+		{ type: "engine", ready: false },
+		{ type: "engine", ready: true },
+	]);
 	off();
 });
 it("discards queued audio and ignores engine readiness after cancellation", async () => {

@@ -5023,6 +5023,8 @@
 	"chat.plan.earlier": "Earlier plan",
 	"chat.dictation.placeholder": "Start speaking",
 	"chat.dictation.transcribing": "Transcribing…",
+	"chat.dictation.starting": "Starting…",
+	"chat.dictation.loading": "Keep speaking. Loading the speech model…",
 	"chat.edit.abandonRecovery": "Abandon edit recovery",
 	"chat.welcome.heading": "What do you want to work on?",
 	"chat.welcome.heading.2": "What are we working on?",

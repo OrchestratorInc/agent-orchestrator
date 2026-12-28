@@ -4975,6 +4975,8 @@
 	"chat.plan.earlier": "以前のプラン",
 	"chat.dictation.placeholder": "話してください",
 	"chat.dictation.transcribing": "文字起こし中…",
+	"chat.dictation.starting": "開始しています…",
+	"chat.dictation.loading": "そのまま話してください。音声モデルを読み込み中…",
 	"chat.edit.abandonRecovery": "編集の復旧を中止",
 	"chat.welcome.heading": "何に取り組みますか？",
 	"chat.welcome.heading.2": "まずはどこから進めましょうか？",
