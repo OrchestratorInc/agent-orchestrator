@@ -721,6 +721,9 @@ export function cloudConversationSnapshot(
 				// not the thread its card showed.
 				delete edited.fromAside;
 				delete edited.continuation;
+				delete edited.senderSessionId;
+				delete edited.senderProjectId;
+				delete edited.senderDisplayName;
 				if (attachments.length > 0) edited.cloudAttachments = attachments;
 				else delete edited.cloudAttachments;
 				edited.revision += 1;
@@ -1286,9 +1289,9 @@ export function cloudConversationSnapshot(
 			// A person's message with quotes or file captures reads as they typed it,
 			// with the captures beside it; the agent got them inlined.
 			const content = automation ? undefined : eventContent(payload);
-			const senderSessionId = automation && typeof payload.senderSessionId === "string" ? payload.senderSessionId : undefined;
-			const senderProjectId = automation && typeof payload.senderProjectId === "string" ? payload.senderProjectId : undefined;
-			const senderDisplayName = automation && typeof payload.senderDisplayName === "string" ? payload.senderDisplayName : undefined;
+			const senderSessionId = typeof payload.senderSessionId === "string" && payload.senderSessionId ? payload.senderSessionId : undefined;
+			const senderProjectId = senderSessionId && typeof payload.senderProjectId === "string" ? payload.senderProjectId : undefined;
+			const senderDisplayName = (automation || senderSessionId) && typeof payload.senderDisplayName === "string" ? payload.senderDisplayName : undefined;
 			// A pull request event (failing CI, a review, merge conflicts) draws as that event.
 			const pullRequestEvent = automation ? cloudPullRequestAutomation(payload.automation) : undefined;
 			const message: ConversationMessage = {
