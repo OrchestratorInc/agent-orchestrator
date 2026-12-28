@@ -12,12 +12,12 @@ let draft: ReturnType<typeof useSharedDraft>;
 let renderer: ReactTestRenderer;
 const publishSessionDraft = vi.fn(async (_org: string, _session: string, _draft: { text: string; hidden?: boolean }) => undefined);
 const client = { publishSessionDraft } as unknown as Parameters<typeof useSharedDraft>[0]["client"];
-function Probe({ sessionId }: { sessionId: string }) {
-	draft = useSharedDraft({ client, orgId: "o", sessionId, active: true });
+function Probe({ sessionId, active = true }: { sessionId: string; active?: boolean }) {
+	draft = useSharedDraft({ client, orgId: "o", sessionId, active });
 	return null;
 }
-async function open(sessionId: string) {
-	await act(async () => { renderer = create(createElement(Probe, { sessionId })); });
+async function open(sessionId: string, active = true) {
+	await act(async () => { renderer = create(createElement(Probe, { sessionId, active })); });
 }
 async function type(...texts: string[]) {
 	await act(async () => {
@@ -42,6 +42,14 @@ it("keeps a draft restored from an earlier visit to its writer", async () => {
 	await open("restored");
 	await type("sk-live-4f9a71");
 	expect(shared()).toEqual([PASTED_MARK]);
+});
+
+it("keeps text written while alone private when someone else arrives", async () => {
+	await open("alone", false);
+	await type("p", "pi", "pin 4821");
+	await act(async () => { renderer.update(createElement(Probe, { sessionId: "alone", active: true })); });
+	await type("pin 4821 ok");
+	expect(shared()).toEqual([PASTED_MARK, `${PASTED_MARK} ok`]);
 });
 
 it.each([null, "1"])("shares no text unless the writer chose to show it (stored: %s)", async (stored) => {

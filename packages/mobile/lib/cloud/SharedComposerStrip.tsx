@@ -130,8 +130,10 @@ function AskToWrite({ together }: { together: SharedComposer }) {
 	const request = together.collaboration?.writeRequest;
 	if (request?.status === "pending") return <Text style={[styles.text, styles.quiet, styles.end]}>Asked the owner</Text>;
 	if (request?.status === "declined" && request.canAskAgainAt && Date.parse(request.canAskAgainAt) > Date.now()) {
-		const time = new Date(request.canAskAgainAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-		return <Text style={[styles.text, styles.quiet, styles.end]}>{`Declined. Ask again at ${time}`}</Text>;
+		const from = new Date(request.canAskAgainAt);
+		const time = from.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+		const day = from.toDateString() === new Date().toDateString() ? "" : "tomorrow ";
+		return <Text style={[styles.text, styles.quiet, styles.end]}>{`Declined. Ask again ${day}at ${time}`}</Text>;
 	}
 	return <StripButton title="Ask to write" strong disabled={together.asking} onPress={together.askToWrite} />;
 }
