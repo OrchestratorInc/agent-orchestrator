@@ -1,9 +1,10 @@
 package agentauth
 
 import (
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -26,6 +27,8 @@ func TestGooseKeyLoginSelectsAWorkingProvider(t *testing.T) {
 		{"newer layout, no active provider", "env_ANTHROPIC_API_KEY", "providers:\n  anthropic: {enabled: false, model: claude-old}\nGOOSE_PROVIDER: anthropic\nGOOSE_MODEL: claude-old\n",
 			map[string]any{"active_provider": "anthropic", "GOOSE_PROVIDER": "anthropic", "GOOSE_MODEL": "m", "GOOSE_TELEMETRY_ENABLED": false,
 				"providers": map[string]any{"anthropic": map[string]any{"enabled": true, "configured": true, "model": "m"}}}},
+		{"inherited choice and NaN", "env_ANTHROPIC_API_KEY", "defaults: &d {GOOSE_TELEMETRY_ENABLED: true}\n<<: *d\ncustom: .nan\n",
+			map[string]any{"defaults": map[string]any{"GOOSE_TELEMETRY_ENABLED": true}, "GOOSE_TELEMETRY_ENABLED": true, "custom": math.NaN(), "GOOSE_PROVIDER": "anthropic", "GOOSE_MODEL": "m"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -49,7 +52,7 @@ func TestGooseKeyLoginSelectsAWorkingProvider(t *testing.T) {
 			}
 			data, err := os.ReadFile(path)
 			var got map[string]any
-			if err != nil || yaml.Unmarshal(data, &got) != nil || !reflect.DeepEqual(got, tt.want) {
+			if err != nil || yaml.Unmarshal(data, &got) != nil || fmt.Sprintf("%#v", got) != fmt.Sprintf("%#v", tt.want) {
 				t.Fatalf("config = %v, %v\nwant %v", got, err, tt.want)
 			}
 			if strings.HasPrefix(tt.before, "#") && !strings.HasPrefix(string(data), tt.before) {

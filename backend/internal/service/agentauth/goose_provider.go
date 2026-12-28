@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -99,7 +98,7 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 	}
 	// Until this is set, Goose's terminal opens with a question about sharing
 	// usage data, and the first task would answer it with yes.
-	if yamlMappingValue(root, "GOOSE_TELEMETRY_ENABLED") == nil {
+	if _, chosen := want["GOOSE_TELEMETRY_ENABLED"]; !chosen {
 		setYAMLBool(root, "GOOSE_TELEMETRY_ENABLED", false)
 		want["GOOSE_TELEMETRY_ENABLED"] = false
 	}
@@ -113,7 +112,12 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 	// An anchor can carry a change into other settings, or be lost with the
 	// value that held it.
 	var got map[string]any
-	if yaml.Unmarshal(encoded, &got) != nil || !reflect.DeepEqual(want, got) {
+	if yaml.Unmarshal(encoded, &got) != nil {
+		return nil, errYAMLAnchored
+	}
+	wantText, wantErr := yaml.Marshal(want)
+	gotText, gotErr := yaml.Marshal(got)
+	if wantErr != nil || gotErr != nil || !bytes.Equal(wantText, gotText) {
 		return nil, errYAMLAnchored
 	}
 	if err := atomicConfigWrite(ctx, dir, path, encoded); err != nil {
