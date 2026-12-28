@@ -90,6 +90,15 @@ describe("pullRequestRows with a stale summary", () => {
 		const [row] = pullRequestRows([pr(9137, state)], (n) => mergedSummary(n));
 		expect(row).toMatchObject({ lifecycle: "merged", glyph: "git-merge", glyphTone: "merged", status: { text: "Merged" } });
 	});
+
+	it.each(["open", "closed"] as const)("does not read a PR still %s as merged from another repository's summary with the same number", (state) => {
+		const lib = { ...pr(12, state), url: "https://github.com/acme/lib/pull/12" } as DashboardPR;
+		const [row] = pullRequestRows([lib], (n) => ({ ...mergedSummary(n), url: "https://github.com/acme/app/pull/12" }));
+		expect(row.lifecycle).toBe(state);
+		expect(row.status.text).not.toBe("Merged");
+		const [same] = pullRequestRows([lib], (n) => ({ ...mergedSummary(n), url: "https://github.com/Acme/Lib/pull/12/" }));
+		expect(same).toMatchObject({ lifecycle: "merged", status: { text: "Merged", tone: "merged" } });
+	});
 });
 
 // A merge started from the PR page: the chat's chip and its list say so while

@@ -872,6 +872,39 @@ describe("SessionsBoardView", () => {
 		expect(status).not.toHaveClass("text-status-ready");
 	});
 
+	it("keeps a supplied status line's own color on a merged card without a display status", () => {
+		render(
+			<SessionCardView
+				externalLink={ExternalLink}
+				labels={{
+					formatTime: () => "1h ago",
+					intakeIssue: (id) => `Issue ${id}`,
+					pr: {
+						short: "PR",
+						states: { closed: "closed", draft: "draft", merged: "merged", open: "open" },
+					},
+					updatedAt: (timestamp) => `Updated ${timestamp}`,
+				}}
+				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
+				session={{
+					...baseSession,
+					displayStatus: undefined,
+					kanbanColumn: "ready",
+					status: "merged",
+					statusPresentation: {
+						className: "text-status-working",
+						indicatorClassName: "bg-status-working",
+						label: "Sam working",
+					},
+				}}
+			/>,
+		);
+
+		const status = screen.getByText("Sam working").parentElement;
+		expect(status).toHaveClass("text-status-working");
+		expect(status).not.toHaveClass("text-status-merged");
+	});
+
 	it("caps merged PRs to the most recent entries and expands on demand without opening the card", () => {
 		const onOpen = vi.fn();
 		const mergedNumbers = [8853, 8947, 9001, 9120, 9125, 9137, 9155, 9157, 9162, 9202, 9218, 9220];

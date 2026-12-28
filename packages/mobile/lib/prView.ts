@@ -10,6 +10,7 @@
 // ./config into AsyncStorage and react-native, and this module must stay
 // importable by a plain unit test.
 import type { DashboardPR, DashboardSession, SessionPRSummary } from "./api";
+import { prMergeKey } from "./prMergeTracker";
 import type { Theme } from "./theme";
 
 /**
@@ -321,16 +322,24 @@ type PRPromptFacts = {
 
 /**
  * The one lifecycle a PR reads as when both the live PR row and a cached
- * summary are at hand. An ended PR stays ended: merged on either wins, then
- * the row's closed; otherwise the summary's richer state (it knows drafts),
- * else the row's. Its icon and its status both read this, so a merged icon
- * never sits beside "Mergeable".
+ * summary are at hand. An ended PR stays ended: the row's merged wins, then its
+ * closed, unless this same PR's summary saw it merge; otherwise the summary's
+ * richer state (it knows drafts), else the row's. Summaries are found by number,
+ * which two repositories can share, so a merged one must name this very PR.
+ * Its icon and its status both read this, so a merged icon never sits beside
+ * "Mergeable".
  */
 export function prResolvedLifecycle(pr: DashboardPR, summary?: SessionPRSummary): PRLifecycle {
 	const own = prLifecycle(pr);
-	if (own === "merged" || summary?.state === "merged") return "merged";
+	if (own === "merged") return own;
+	if (summary?.state === "merged") return summarizesPR(summary, pr) ? "merged" : own;
 	if (own === "closed") return own;
 	return summary?.state ?? own;
+}
+
+function summarizesPR(summary: SessionPRSummary, pr: DashboardPR): boolean {
+	const key = prMergeKey(undefined, pr.url);
+	return [summary.url, summary.htmlUrl].some((url) => url !== undefined && prMergeKey(undefined, url) === key);
 }
 
 function prPromptFacts(pr: DashboardPR, summary?: SessionPRSummary): PRPromptFacts {
