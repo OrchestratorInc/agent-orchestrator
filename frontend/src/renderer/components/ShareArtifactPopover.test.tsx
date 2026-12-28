@@ -1085,6 +1085,45 @@ describe("ShareArtifactButton states", () => {
 		expect(button.querySelector("svg")).toHaveClass("icon-share");
 	});
 
+	describe("when the check cannot run for a file the artifact list has published", () => {
+		const renderPublished = () => render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><ShareArtifactButton file={localFile} name="report.html" published /></TooltipProvider></QueryClientProvider>);
+
+		it("reads Published signed out, and says who it is shared with can't be read", async () => {
+			mocks.status = "unauthenticated";
+			renderPublished();
+			await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+			const dialog = within(await screen.findByRole("dialog"));
+			expect(await dialog.findByText("Couldn't load who this link is shared with.")).toBeTruthy();
+			expect(dialog.getByRole("button", { name: "Sign in" })).toBeTruthy();
+			expect(screen.queryByRole("button", { name: "Publish: report.html" })).toBeNull();
+		});
+
+		it("reads Published when the link list can't be read, and shows the link on Try again", async () => {
+			const { listSpy, publishSpy } = stub({ ...inspection, shareId: SHARE_ID }, { ...links, shares: [share] });
+			listSpy.mockRejectedValue(new Error("offline"));
+			renderPublished();
+			const button = await screen.findByRole("button", { name: "Published: report.html" });
+			await waitFor(() => expect(listSpy).toHaveBeenCalled());
+			await userEvent.click(button);
+			const dialog = within(await screen.findByRole("dialog"));
+			expect(await dialog.findByText("Couldn't load who this link is shared with.")).toBeTruthy();
+			expect(screen.queryByRole("button", { name: "Publish: report.html" })).toBeNull();
+			listSpy.mockResolvedValue({ ...links, shares: [share] });
+			await userEvent.click(dialog.getByRole("button", { name: "Try again" }));
+			expect(await dialog.findByRole("button", { name: "Copy link" })).toBeTruthy();
+			expect(publishSpy).not.toHaveBeenCalled();
+		});
+
+		it("stays on the page when Orchestrator Cloud can't be reached at all", async () => {
+			mocks.baseUrl = "https://unreachable.test";
+			const { listSpy } = stub({ ...inspection, shareId: SHARE_ID }, links);
+			listSpy.mockRejectedValue(new Error("offline"));
+			vi.spyOn(aoBridge.cloudShare, "available").mockResolvedValue(null);
+			renderPublished();
+			expect(await screen.findByRole("button", { name: "Published: report.html" })).toBeTruthy();
+		});
+	});
+
 	it("never reads one account's cached links after signing out and in again", async () => {
 		const { listSpy } = stub({ ...inspection, shareId: SHARE_ID }, { ...links, shares: [share] });
 		const first = renderButton(localFile);
