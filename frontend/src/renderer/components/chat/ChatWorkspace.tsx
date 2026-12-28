@@ -2662,7 +2662,7 @@ function ChatWorkspaceContent({
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput && !questionInChat ? (
-				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} hostId={activeRemoteHostId} cloud={Boolean(session?.cloud)} onResolve={onResolveInput} />
+				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} hostId={activeRemoteHostId} onResolve={onResolveInput} />
 			) : undefined,
 		[activeRemoteHostId, onResolveInput, session?.cloud, snapshot.harness, stablePendingUserInput, questionInChat],
 	);

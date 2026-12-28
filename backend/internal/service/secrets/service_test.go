@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -44,12 +45,17 @@ func TestReadsOnlyWellFormedReferencesOfSavedAccounts(t *testing.T) {
 	if _, err := svc.Read(ctx, domain.SecretReference{AccountID: "gone", Reference: "op://Work/GitHub/token"}); err == nil {
 		t.Error("Read took an account that is not in Settings")
 	}
+	github := domain.SecretReference{AccountID: work.ID, Reference: "op://Work/GitHub/token"}
+	for _, kind := range []string{access.CallerSession, access.CallerToken, access.CallerDevice} {
+		if value, err := svc.ReadForUser(access.WithCaller(ctx, access.Caller{Kind: kind}), github); err == nil || value != "" {
+			t.Errorf("a %s read %q back", kind, value)
+		}
+	}
 	if len(reader.calls) != 0 {
 		t.Fatalf("refused references reached op: %v", reader.calls)
 	}
-	github := domain.SecretReference{AccountID: work.ID, Reference: "op://Work/GitHub/token"}
-	if value, err := svc.Read(ctx, github); err != nil || value != "one" {
-		t.Fatalf("Read = %q, %v", value, err)
+	if value, err := svc.ReadForUser(ctx, github); err != nil || value != "one" {
+		t.Fatalf("ReadForUser = %q, %v", value, err)
 	}
 	reader.calls = nil
 	stripe := domain.SecretReference{AccountID: work.ID, Reference: "op://Work/Stripe/key"}
