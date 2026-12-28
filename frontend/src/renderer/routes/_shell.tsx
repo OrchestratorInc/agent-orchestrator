@@ -48,6 +48,7 @@ import { SessionImportDialog } from "../components/SessionImportDialog";
 import { MoveSessionDialog } from "../components/MoveSessionDialog";
 import { NewOrchestratorDialog } from "../components/projectbots/NewOrchestratorOnboarding";
 import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSuggestionsHost";
+import { MoveSessionsDialog } from "../components/cloud-suggestions/MoveSessionsDialog";
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
@@ -246,6 +247,9 @@ function ShellLayoutWithSettings() {
 			{/* Outside ShellLayout, so links it holds survive every route and the
 			    startup loader that replaces the shell while the daemon restarts. */}
 			<SharedArtifactLinkHost />
+			{/* Outside ShellLayout, so a running move stays in its dialog while the daemon restarts. */}
+			<MoveSessionDialog />
+			<MoveSessionsDialog />
 		</SettingsProvider>
 	);
 }
@@ -1928,7 +1932,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<GlobalToast />
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
-				<MoveSessionDialog />
 				<NewOrchestratorDialog />
 				<CloudSuggestionsHost />
 				<LeaveShareDialog />
