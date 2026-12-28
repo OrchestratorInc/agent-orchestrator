@@ -104,14 +104,6 @@ describe("ImportChatsRow", () => {
 		mocks.offerShown.mockClear();
 	});
 
-	const generic = async (setup: () => void) => {
-		setup();
-		renderRow();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(screen.getByTestId("onboarding-import-chats")).toHaveTextContent("From Claude Code, Codex and other agents");
-		expect(mocks.offerShown).not.toHaveBeenCalledWith("onboarding", true);
-	};
-
 	it.each([
 		["while the scan reads", () => { mocks.scan = () => new Promise(() => undefined); }],
 		["when the scan fails", () => {
@@ -125,16 +117,24 @@ describe("ImportChatsRow", () => {
 			mocks.importable = ["claude-code"];
 			mocks.scan = () => Promise.resolve({ candidates: [chat("b", "codex")] });
 		}],
-	])("is offered without a count %s", async (_case, setup) => {
-		await generic(setup);
+	])("names only the agents that can import, without a count, %s", async (_case, setup) => {
+		setup();
+		renderRow();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		const row = screen.getByTestId("onboarding-import-chats");
+		expect(row).toHaveTextContent(mocks.importable.length > 1 ? "Claude Code and Codex" : "Claude Code");
+		if (mocks.importable.length === 1) expect(row).not.toHaveTextContent("Codex");
+		expect(row).not.toHaveTextContent(/\d+ chat/);
+		expect(mocks.offerShown).not.toHaveBeenCalledWith("onboarding", true);
 	});
 
-	it("is offered without scanning when no agent can import", async () => {
+	it("is hidden, and never scans, when no agent can import", async () => {
 		const scan = vi.fn(() => Promise.resolve({ candidates: [chat("a", "codex")] }));
-		await generic(() => {
-			mocks.importable = [];
-			mocks.scan = scan;
-		});
+		mocks.importable = [];
+		mocks.scan = scan;
+		renderRow();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(screen.queryByTestId("onboarding-import-chats")).not.toBeInTheDocument();
 		expect(scan).not.toHaveBeenCalled();
 	});
 

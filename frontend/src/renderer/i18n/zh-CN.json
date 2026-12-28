@@ -923,7 +923,6 @@
 	"firstRun.importFound_other": "在此电脑上找到来自 {{agents}} 的 {{count}} 条聊天。",
 	"firstRun.importAgentCount_one": "{{count}} 个代理",
 	"firstRun.importAgentCount_other": "{{count}} 个代理",
-	"firstRun.importAnyAgent": "来自 Claude Code、Codex 及其他代理",
 	"firstRun.importChoose": "选择文件夹",
 	"firstRun.chooseRepo": "选择仓库",
 	"firstRun.searchRepos": "搜索你的仓库或粘贴 URL",

@@ -915,7 +915,6 @@
 	"firstRun.importAgentCount_few": "{{count}} агента",
 	"firstRun.importAgentCount_many": "{{count}} агентов",
 	"firstRun.importAgentCount_other": "{{count}} агента",
-	"firstRun.importAnyAgent": "Из Claude Code, Codex и других агентов",
 	"firstRun.importChoose": "Выбрать папки",
 	"firstRun.chooseRepo": "Выберите репозиторий",
 	"firstRun.searchRepos": "Найдите среди своих репозиториев или вставьте URL",

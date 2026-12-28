@@ -939,7 +939,6 @@
 	"firstRun.importAgentCount_one": "{{count}} agent",
 	"firstRun.importAgentCount_many": "{{count}} agents",
 	"firstRun.importAgentCount_other": "{{count}} agents",
-	"firstRun.importAnyAgent": "Depuis Claude Code, Codex et d’autres agents",
 	"firstRun.importChoose": "Choisir des dossiers",
 	"firstRun.chooseRepo": "Sélectionner un dépôt",
 	"firstRun.searchRepos": "Recherchez dans vos dépôts ou collez une URL",

@@ -851,7 +851,6 @@
 	"firstRun.importFound_other": "Bu bilgisayarda {{agents}} ile yapılmış {{count}} sohbet bulundu.",
 	"firstRun.importAgentCount_one": "{{count}} aracı",
 	"firstRun.importAgentCount_other": "{{count}} aracı",
-	"firstRun.importAnyAgent": "Claude Code, Codex ve diğer aracılardan",
 	"firstRun.importChoose": "Klasör seçin",
 	"firstRun.chooseRepo": "Bir depo seçin",
 	"firstRun.searchRepos": "Depolarınızı arayın veya bir URL yapıştırın",

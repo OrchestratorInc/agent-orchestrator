@@ -923,7 +923,6 @@
 	"firstRun.importFound_other": "Found {{count}} chats from {{agents}} on this computer.",
 	"firstRun.importAgentCount_one": "{{count}} agent",
 	"firstRun.importAgentCount_other": "{{count}} agents",
-	"firstRun.importAnyAgent": "From Claude Code, Codex and other agents",
 	"firstRun.importChoose": "Choose folders",
 	"firstRun.chooseRepo": "Select a repository",
 	"firstRun.searchRepos": "Search your repositories or paste a URL",

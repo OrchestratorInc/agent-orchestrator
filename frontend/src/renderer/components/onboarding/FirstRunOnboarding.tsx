@@ -396,6 +396,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 	// the flow: the flow's focus trap lets go while it is open.
 	const [importOpen, setImportOpen] = useState(false);
 	const [importing, setImporting] = useState(false);
+	const importableAgents = useImportableAgents(importOpen);
 	// Back to the import row, for the keyboard, once the picker closes; to the
 	// page's primary action when the row is gone (the import took every chat).
 	// Never outside onboarding, as a general fallback (the composer) could be.
@@ -629,6 +630,7 @@ function OnboardingFlow({ runKind, shellReady, daemonReady, onFinish, onPersonMo
 								</div>
 							}
 							source="onboarding"
+							harnesses={importableAgents}
 							cancelLabel={t("sessionImport.cancel")}
 							onCancel={() => setImportOpen(false)}
 							onImported={() => setImportOpen(false)}
@@ -1471,7 +1473,7 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 							<ul className={cn(ROW_LIST, "shrink-0")}>{[...listed, ...rest].map(agentRow)}</ul>
 						</MoreHarnessesDialog>
 					</RowGroup>
-					<ul className={ROW_LIST}>
+					<ul className={cn(ROW_LIST, "empty:hidden")}>
 						{defaultAgent.agent ? (
 							<CheckRow
 								icon={<Code2 className="size-icon-sm text-muted-foreground" />}
@@ -1604,26 +1606,26 @@ function importableFromFolder(chat: ImportCandidate): boolean {
 
 /** Earlier chats on this computer, from the agents the person already uses,
  * offered for import on the Tools page: the agents' logos, how many chats
- * were found, and Import, which opens the folder picker. Not shown at all
- * unless the scan has found chats that can be imported. */
+ * were found, and Import, which opens the folder picker. Not shown until an
+ * agent that can import is installed. */
 export function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	const { t, i18n } = useTranslation();
 	const importable = useImportableAgents(true);
 	const preview = useQuery({ ...sessionImportPreviewQuery, staleTime: 60_000, enabled: importable.length > 0 });
-	// Only agents that can import now (installed, signed in), as the picker
-	// suggests folders from: a signed-out agent's chats aren't offered.
+	// Only agents that can import now (installed, signed in), as in the picker.
 	const chats = (preview.data?.candidates ?? []).filter((chat) => importableFromFolder(chat) && importable.includes(chat.harness as AgentId));
 	// The agents with the most chats first, so the marks shown are the ones
 	// the person uses most.
-	const agents = [...countBy(chats.map((chat) => chat.harness))].sort((a, b) => b[1] - a[1]).map(([agent]) => agent);
 	const found = importable.length > 0 && preview.isSuccess && chats.length > 0;
+	const agents = found ? [...countBy(chats.map((chat) => chat.harness))].sort((a, b) => b[1] - a[1]).map(([agent]) => agent) : importable;
 	useImportOfferShown("onboarding", found);
+	if (!importable.length) return null;
 	// "72 chats · Claude Code and Codex"; past two agents they are counted.
 	const who = agents.length > MAX_NAMED_IMPORT_AGENTS
 		? t("firstRun.importAgentCount", { count: agents.length })
 		: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map((id) => agentLabel(id)));
-	const summary = found ? `${t("sessionImport.chats", { count: chats.length })} · ${who}` : t("firstRun.importAnyAgent");
-	const marks = found ? agents.slice(0, MAX_IMPORT_MARKS) : ["claude-code", "codex"];
+	const summary = found ? `${t("sessionImport.chats", { count: chats.length })} · ${who}` : who;
+	const marks = agents.slice(0, MAX_IMPORT_MARKS);
 	return (
 		<li className="[&+&]:border-t [&+&]:border-border" data-testid="onboarding-import-chats">
 			<Pressable

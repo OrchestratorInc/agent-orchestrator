@@ -923,7 +923,6 @@
 	"firstRun.importFound_other": "이 컴퓨터에서 {{agents}} 채팅 {{count}}개를 찾았습니다.",
 	"firstRun.importAgentCount_one": "{{count}}개 에이전트",
 	"firstRun.importAgentCount_other": "{{count}}개 에이전트",
-	"firstRun.importAnyAgent": "Claude Code, Codex 및 기타 에이전트에서",
 	"firstRun.importChoose": "폴더 선택",
 	"firstRun.chooseRepo": "저장소 선택",
 	"firstRun.searchRepos": "저장소를 검색하거나 URL 붙여넣기",

@@ -201,11 +201,13 @@ function Folders({ onClose, onImporting }: { onClose: () => void; onImporting: (
 
 /**
  * The folder picker: every folder with chats that can be imported, the suggested
- * ones checked. `onImported` runs once an import finished without failures.
+ * ones checked. `harnesses` limits it to those agents' chats. `onImported` runs
+ * once an import finished without failures.
  */
 export function FolderImport({
 	header,
 	source,
+	harnesses,
 	cancelLabel,
 	onCancel,
 	onImported,
@@ -215,6 +217,7 @@ export function FolderImport({
 }: {
 	header?: ReactNode;
 	source: ImportSource;
+	harnesses?: readonly string[];
 	cancelLabel: string;
 	onCancel: () => void;
 	onImported: () => void;
@@ -233,7 +236,7 @@ export function FolderImport({
 	const byKey = new Map<string, Folder>();
 	for (const chat of preview.data?.candidates ?? []) {
 		const key = chat.projectId ?? chat.folder;
-		if (!key || chat.sessionId) continue;
+		if (!key || chat.sessionId || (harnesses && !harnesses.includes(chat.harness))) continue;
 		const project = chat.projectId ? workspaces.data?.find((workspace) => workspace.id === chat.projectId) : undefined;
 		const folder = byKey.get(key) ?? {
 			key,

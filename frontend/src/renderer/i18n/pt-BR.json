@@ -939,7 +939,6 @@
 	"firstRun.importAgentCount_one": "{{count}} agente",
 	"firstRun.importAgentCount_many": "{{count}} agentes",
 	"firstRun.importAgentCount_other": "{{count}} agentes",
-	"firstRun.importAnyAgent": "Do Claude Code, Codex e outros agentes",
 	"firstRun.importChoose": "Escolher pastas",
 	"firstRun.chooseRepo": "Selecione um repositório",
 	"firstRun.searchRepos": "Pesquise nos seus repositórios ou cole uma URL",
