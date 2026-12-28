@@ -102,8 +102,12 @@ func kimiLaunchHasProvider(home string) bool {
 	if err != nil && !os.IsNotExist(err) {
 		return true
 	}
-	if _, seeds, err := kimiSeedConfig(path, data); err != nil || seeds {
+	seeded, seeds, err := kimiSeedConfig(path, data)
+	if err != nil {
 		return true
+	}
+	if seeds {
+		data = seeded
 	}
 	var config kimiAuthConfig
 	if toml.Unmarshal(data, &config) != nil {
@@ -114,7 +118,7 @@ func kimiLaunchHasProvider(home string) bool {
 		homes = append(homes, source)
 	}
 	for _, provider := range config.Providers {
-		if provider.OAuth == nil {
+		if provider.OAuth == nil || strings.TrimSpace(provider.APIKey) != "" {
 			return true
 		}
 		for _, dir := range homes {

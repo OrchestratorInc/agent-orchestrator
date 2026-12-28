@@ -235,3 +235,30 @@ func TestFailureOriginStack(t *testing.T) {
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/kimiacp")
 }
+
+// A chat on a saved key can be resumed after the user has set up Kimi. The
+// resume installs no hooks, so configure itself must bring the provider in.
+func TestConfigureCopiesProviderAddedSinceTheLastLaunch(t *testing.T) {
+	userHome, dataDir := t.TempDir(), t.TempDir()
+	t.Setenv("KIMI_CODE_HOME", userHome)
+	launch := func() string {
+		t.Helper()
+		if _, _, err := configure(context.Background(), acpdriver.LaunchConfig{
+			WorkspacePath: t.TempDir(), DataDir: dataDir, Permissions: ports.PermissionModeDefault,
+		}); err != nil {
+			t.Fatalf("configure: %v", err)
+		}
+		copied, err := os.ReadFile(filepath.Join(dataDir, "kimi", "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(copied)
+	}
+	launch()
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte("[providers.moonshot]\napi_key = \"test-key\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := launch(); !strings.Contains(got, "test-key") {
+		t.Fatalf("new provider was not copied:\n%s", got)
+	}
+}

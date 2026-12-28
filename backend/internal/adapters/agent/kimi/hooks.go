@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -130,11 +131,23 @@ func kimiInstructionsPath(workspacePath string) string {
 	return filepath.Join(workspacePath, kimiInstructionsDirName, kimiInstructionsFileName)
 }
 
+// kimiConfigMu keeps launches from interleaving their updates of the one Kimi
+// home they share.
+var kimiConfigMu sync.Mutex
+
 func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 	home, ok := kimiCodeHomeFromEnv(cfg.Env)
 	if !ok {
 		return errors.New("kimi: Orchestrator-managed Kimi Code home is unavailable")
 	}
+	return refreshKimiHome(home)
+}
+
+// refreshKimiHome brings AO's Kimi home up to date with the user's own login
+// and config, and installs AO's hooks in it.
+func refreshKimiHome(home string) error {
+	kimiConfigMu.Lock()
+	defer kimiConfigMu.Unlock()
 	if err := seedKimiCredentials(home); err != nil {
 		return err
 	}
@@ -177,12 +190,13 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 }
 
 // ShareCredentials gives the Kimi home AO runs Kimi chats in the user's own
-// Kimi login, as a terminal session's hooks do.
+// Kimi login and config, as a terminal session's hooks do. A resumed chat
+// installs no hooks, so this is where it learns of a change.
 func ShareCredentials(dataDir string) error {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil
 	}
-	return seedKimiCredentials(kimiCodeHomeDir(dataDir))
+	return refreshKimiHome(kimiCodeHomeDir(dataDir))
 }
 
 func seedKimiCredentials(targetHome string) error {

@@ -1362,6 +1362,8 @@ func TestAugmentRuntimeEnvUsesSavedAPIKey(t *testing.T) {
 		{name: "user's own provider", env: kimiKey, user: apiKey},
 		{name: "provider in AO home", env: kimiKey, ao: apiKey},
 		{name: "provider reading a key variable", env: kimiKey, ao: keyEnv},
+		{name: "provider with a key and a signed-out account", env: kimiKey, ao: strings.Replace(account, `api_key = ""`, `api_key = "own-key"`, 1)},
+		{name: "key for a service only", env: kimiKey, user: "[services.moonshot_search]\napi_key = \"own-key\"\n", wantKey: "saved", wantModel: "kimi-k3"},
 		{name: "unreadable config", env: kimiKey, ao: "[providers"},
 		{name: "project's own values", env: map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_NAME": "mine", "KIMI_MODEL_API_KEY": "own"}, wantKey: "own", wantModel: "mine"},
 	} {
@@ -1416,8 +1418,8 @@ func TestAugmentRuntimeEnvDropsSavedAPIKeyForImports(t *testing.T) {
 			(&Plugin{}).AugmentRuntimeEnv(tc.env, dataDir)
 			tc.env[kimiCodeHomeEnv] = filepath.Join(dataDir, "native-imports", "kimi", ".native-1")
 			(&Plugin{}).AugmentRuntimeEnv(tc.env, dataDir)
-			if got := tc.env["KIMI_MODEL_API_KEY"]; got != tc.want {
-				t.Fatalf("KIMI_MODEL_API_KEY = %q, want %q", got, tc.want)
+			if got := tc.env["KIMI_MODEL_API_KEY"]; got != tc.want || (tc.env["KIMI_MODEL_NAME"] == "") != (tc.want == "") {
+				t.Fatalf("key = %q, model %q, want key %q", got, tc.env["KIMI_MODEL_NAME"], tc.want)
 			}
 		})
 	}
