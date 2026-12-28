@@ -2744,7 +2744,7 @@
 	"settings.storage.confirmSessions_many": "Os pacotes e builds de {{count}} sessões são excluídos. O código e os chats permanecem, e o próximo build demora mais.",
 	"settings.updates": "Atualizações",
 	"settings.updates.appImage.direct": "Abra a AppImage do Orchestrator diretamente para atualizá-la.",
-	"settings.updates.appImage.blocked": "O Orchestrator não consegue substituir a AppImage. Verifique se o arquivo existe e se você pode gravar nele e na pasta que o contém. Abra o arquivo novamente e tente de novo.",
+	"settings.updates.appImage.blocked": "O Orchestrator não consegue substituir a AppImage. Verifique se você pode executar o arquivo e gravar na pasta que o contém. Abra o arquivo novamente e tente de novo.",
 	"settings.updates.appImage.missing": "A AppImage baixada não está mais disponível. Verifique se há atualizações novamente.",
 	"settings.updates.appImage.cancelled": "A atualização foi cancelada nesse computador.",
 	"settings.updates.appImage.marker": "O Orchestrator não conseguiu salvar a solicitação de reinicialização. Verifique se você pode gravar na pasta de dados do aplicativo e tente novamente.",

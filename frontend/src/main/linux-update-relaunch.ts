@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { accessSync, closeSync, constants, lstatSync, openSync } from "node:fs";
+import { accessSync, closeSync, constants, lstatSync, openSync, statSync } from "node:fs";
 import { Socket } from "node:net";
 import path from "node:path";
 import { isAppImageMountPath, systemToolEnv } from "./linux-url-handler";
@@ -27,9 +27,15 @@ export function getAppImageInstallBlocker(image: string | undefined): string | u
 	}
 	const blocker = messages["settings.updates.appImage.blocked"];
 	try {
-		if (!path.isAbsolute(image) || isAppImageMountPath(image) || !lstatSync(image).isFile()) return blocker;
-		accessSync(image, constants.W_OK | constants.X_OK);
-		accessSync(path.dirname(image), constants.W_OK | constants.X_OK);
+		if (!path.isAbsolute(image) || isAppImageMountPath(image)) return blocker;
+		const file = lstatSync(image);
+		if (!file.isFile()) return blocker;
+		const directory = path.dirname(image);
+		const parent = statSync(directory);
+		const uid = process.geteuid?.();
+		if ((parent.mode & 0o1000) && parent.uid !== uid && file.uid !== uid) return blocker;
+		accessSync(image, constants.R_OK | constants.X_OK);
+		accessSync(directory, constants.W_OK | constants.X_OK);
 		return undefined;
 	} catch {
 		return blocker;
@@ -48,12 +54,13 @@ wait_for_window() {
 	[ "$(/bin/cat -- "$marker")" = "$expected" ] || exit 0
 }
 read -r cancelled && exit 0
+exec 4< "$marker" || exit 0
 wait_for_window
 if [ "$image" -ef /proc/self/fd/3 ]; then
-	APPIMAGE_SILENT_INSTALL=true /proc/self/fd/3 &
+	AO_APPIMAGE_RETRY="$expected" APPIMAGE_SILENT_INSTALL=true /proc/self/fd/3 4<&- &
 	wait_for_window
 fi
-/bin/rm -f -- "$marker"
+[ "$marker" -ef /proc/self/fd/4 ] || exit 0
 /usr/bin/notify-send Orchestrator "$message" ||
 	/usr/bin/zenity --warning --title=Orchestrator --text="$message" ||
 	/usr/bin/kdialog --sorry "$message" ||

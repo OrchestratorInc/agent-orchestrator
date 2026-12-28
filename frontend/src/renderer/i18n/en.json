@@ -3291,7 +3291,7 @@
 	"settings.storage.confirmSessions_other": "Packages and builds of {{count}} sessions are deleted. Code and chats stay, and the next build takes longer.",
 	"settings.updates": "Updates",
 	"settings.updates.appImage.direct": "Open the Orchestrator AppImage directly to update it.",
-	"settings.updates.appImage.blocked": "Orchestrator can't replace its AppImage. Check that the file exists and you can write to it and its folder, then reopen it and try again.",
+	"settings.updates.appImage.blocked": "Orchestrator can't replace its AppImage. Check that you can run the file and write to its folder, then reopen it and try again.",
 	"settings.updates.appImage.missing": "The downloaded AppImage is no longer available. Check for updates again.",
 	"settings.updates.appImage.cancelled": "The update was cancelled on that computer.",
 	"settings.updates.appImage.marker": "Orchestrator couldn't save the restart request. Check that you can write to the app data folder and try again.",

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { renameSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -32,6 +32,18 @@ type RelaunchFlag = {
 
 function flagDir(stateDir: string): string {
 	return path.join(stateDir, "update-restart");
+}
+
+export function isSupersededAppImageRetry(runFile: string | null): boolean {
+	const expected = process.env.AO_APPIMAGE_RETRY;
+	if (!expected || process.platform !== "linux") return false;
+	delete process.env.AO_APPIMAGE_RETRY;
+	if (!runFile) return true;
+	try {
+		return readFileSync(path.join(flagDir(path.dirname(runFile)), RELAUNCH_FLAG_FILE), "utf8") !== expected;
+	} catch {
+		return true;
+	}
 }
 
 async function atomicJSON(file: string, value: unknown, signal?: AbortSignal): Promise<RelaunchMarker> {
@@ -70,7 +82,7 @@ export async function markUpdateRelaunch(options: {
 		version: options.version,
 		fromPID: options.pid ?? process.pid,
 		startedAt: options.now ?? Date.now(),
-		...(options.appImage ? { appImage: true } : {}),
+		...(options.appImage ? { appImage: true, attempt: randomUUID() } : {}),
 	};
 	return atomicJSON(path.join(dir, RELAUNCH_FLAG_FILE), flag, options.signal);
 }
