@@ -118,16 +118,22 @@ export interface SessionLink {
 	path?: string;
 	/** Whether the link worked when last checked. */
 	active: boolean;
+	/** Whether the daemon confirmed the file is gone from the session's folder. */
+	missing: boolean;
 }
 
 /** The links recorded for a session's files, on the remote host hostId names, or on this computer. */
 async function recordedLinks(recordSession: string, hostId?: string): Promise<SessionLink[]> {
-	const { data, error, response } = await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/share-links");
+	const remote = hostId !== undefined || recordSession.startsWith("host:");
+	const { data, error, response } = remote
+		? await (hostId ? clientForHost(hostId) : apiClient).GET("/api/v1/share-links")
+		: await apiClient.GET("/api/v1/sessions/{sessionId}/share-links", { params: { path: { sessionId: recordSession } } });
 	if (error) {
 		// A remote daemon too old for the records keeps none.
 		if (hostId && (response?.status === 404 || response?.status === 501)) return [];
 		throw error;
 	}
+	const missing = new Set(data?.missingFiles);
 	return Object.entries(data?.records ?? {}).flatMap(([key, { shareId, url }]): SessionLink[] => {
 		let parts: unknown;
 		try {
@@ -137,7 +143,7 @@ async function recordedLinks(recordSession: string, hostId?: string): Promise<Se
 		}
 		if (!Array.isArray(parts) || parts[1] !== recordSession) return [];
 		const [baseUrl, , path, artifactId] = parts as string[];
-		return [{ baseUrl, shareId, active: Boolean(url), ...(artifactId ? { artifactId } : { path }) }];
+		return [{ baseUrl, shareId, active: Boolean(url), missing: missing.has(key), ...(artifactId ? { artifactId } : { path }) }];
 	});
 }
 
@@ -155,13 +161,6 @@ export async function sessionLinks({ id, hostId }: Pick<WorkspaceSession, "id" |
 export async function sessionLinksToDelete(baseUrl: string, session: Pick<WorkspaceSession, "id" | "hostId">): Promise<SessionLink[]> {
 	await settledPublishes(baseUrl, [{ hostId: session.hostId, sessionId: session.id }]);
 	return sessionLinks(session);
-}
-
-/** The links whose file is not among these. */
-export function linksWithoutFile(links: readonly SessionLink[], files: readonly { id?: string; path: string; previousPaths?: string[] | null }[]): SessionLink[] {
-	return links.filter((link) => !files.some((file) => link.artifactId
-		? file.id === link.artifactId
-		: file.path === link.path || file.previousPaths?.includes(link.path ?? "")));
 }
 
 /** How many of these links a delete would stop, for its confirm. */
@@ -188,24 +187,6 @@ export async function closeSessionLinks(
 	}));
 	for (const listener of listeners) listener();
 	return results.filter((result) => result.status === "rejected").length;
-}
-
-/**
- * closeSessionLinks for a session deleted with its artifacts kept: only the
- * links of files the Artifacts page does not list. When that list cannot be
- * read none is closed, and all of them count as still working.
- */
-export async function closeLinksOfMissingFiles(
-	baseUrl: string,
-	links: readonly SessionLink[],
-	session: Pick<WorkspaceSession, "id" | "artifactFiles">,
-): Promise<number> {
-	const missing = linksWithoutFile(links, session.artifactFiles ?? []);
-	if (missing.length === 0) return 0;
-	const kept = await apiClient.GET("/api/v1/kept-artifacts").catch(() => undefined);
-	if (!kept?.data) return new Set(missing.map(({ shareId }) => shareId)).size;
-	const files = kept.data.sets?.find((set) => set.sessionId === session.id)?.artifactFiles ?? [];
-	return closeSessionLinks(baseUrl, linksWithoutFile(missing, files));
 }
 
 /** The published artifacts among those a delete removes. */

@@ -3,7 +3,9 @@ package session
 import (
 	"cmp"
 	"context"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -102,6 +104,49 @@ func (s *Service) trackArtifacts(ctx context.Context, rec domain.SessionRecord) 
 	}
 	_, err = s.artifactTracker.Track(ctx, rec, rows[rec.ID])
 	return err
+}
+
+// MissingSharedFiles returns the share record keys, of those given for the
+// session, whose file is confirmed gone from its artifact folder. Each is
+// checked on disk: a listing stops at a limit, so a file it lacks may exist.
+func (s *Service) MissingSharedFiles(ctx context.Context, id domain.SessionID, keys []string) ([]string, error) {
+	rec, err := s.GetRecord(ctx, id)
+	if isNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.trackArtifacts(ctx, rec); err != nil {
+		return nil, errors.Errorf("scan artifacts of %s: %w", id, err)
+	}
+	rows, err := s.store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{id})
+	if err != nil {
+		return nil, err
+	}
+	dir := s.artifactDirOf(rec)
+	gone := func(path string) bool {
+		_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(path)))
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	var missing []string
+	for _, key := range keys {
+		artifactID, path, ok := sessionartifacts.RecordFile(key)
+		if !ok {
+			continue
+		}
+		found := path != "" && !gone(path)
+		for _, row := range rows[id] {
+			if (artifactID != "" && row.ID == artifactID) || (path != "" && slices.Contains(row.PreviousPaths, path)) {
+				found = found || !gone(row.Path)
+			}
+		}
+		if !found {
+			missing = append(missing, key)
+		}
+	}
+	slices.Sort(missing)
+	return missing, nil
 }
 
 // registeredArtifactPaths is the session's registered paths before this

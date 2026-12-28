@@ -24,7 +24,7 @@ import { MAX_SESSION_DISPLAY_NAME_LEN } from "../hooks/useSessionRename";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { useSettings } from "../hooks/useSettings";
-import { closeLinksOfMissingFiles, closeSessionLinks, countActiveLinks, linksWithoutFile, sessionLinks, sessionLinksToDelete, sessionPublishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
+import { closeSessionLinks, countActiveLinks, sessionLinks, sessionLinksToDelete, sessionPublishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { BranchNamingLabel } from "./BranchNamingLabel";
 import { formatTimeCompact } from "../lib/format-time";
@@ -867,7 +867,7 @@ export function DeleteArchivedSessionDialog({
 	// a session without files plainly.
 	const keeping = keepable && !deleteArtifacts;
 	// Kept files keep their links; a file already gone loses its link either way.
-	const stoppingCount = links && countActiveLinks(baseUrl, keeping ? linksWithoutFile(links, session.artifactFiles ?? []) : links);
+	const stoppingCount = links && countActiveLinks(baseUrl, keeping ? links.filter((link) => link.missing) : links);
 	const publishedCount = stoppingCount ?? (keeping ? 0 : listedCount);
 	const confirmDelete = async () => {
 		setDeleting(true);
@@ -886,7 +886,7 @@ export function DeleteArchivedSessionDialog({
 			if (!keeping) useArtifactCommentsStore.getState().pruneSession(session.id, session.hostId);
 			onOpenChange(false);
 			onDeleted?.();
-			warnLinksStillLive(t, await (keeping ? closeLinksOfMissingFiles(baseUrl, deletedLinks, session) : closeSessionLinks(baseUrl, deletedLinks)));
+			warnLinksStillLive(t, await closeSessionLinks(baseUrl, keeping ? deletedLinks.filter((link) => link.missing) : deletedLinks));
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }),
 				...(keepable ? [queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey })] : []),

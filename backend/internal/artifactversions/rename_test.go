@@ -3,6 +3,7 @@ package artifactversions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -145,6 +146,41 @@ func TestRenameJustBeforeRegisteringKeepsTheArtifact(t *testing.T) {
 	}
 	if got := h.bodies("report.html"); !slices.Equal(got, []string{"one"}) {
 		t.Fatalf("history = %q", got)
+	}
+}
+
+// Only a published file confirmed gone from disk counts as missing: closing a
+// link is final, and the listing leaves files out past its limit.
+func TestMissingSharedFilesAreConfirmedOnDisk(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	for _, rel := range []string{"gone.html", "report.html", "draft.html"} {
+		h.write(rel, rel)
+	}
+	h.tick()
+	key := func(rel string) string {
+		return sessionartifacts.ArtifactRecordKey("https://cp.test", string(h.sess.ID), h.row(rel).ID)
+	}
+	gone, report, renamed := key("gone.html"), key("report.html"), key("draft.html")
+	oldGone := sessionartifacts.ShareRecordKey("https://cp.test", string(h.sess.ID), "old-gone.html")
+	oldReport := sessionartifacts.ShareRecordKey("https://cp.test", string(h.sess.ID), "report.html")
+
+	h.rename("draft.html", "a.html")
+	if err := os.Remove(filepath.Join(h.dir, "gone.html")); err != nil {
+		t.Fatal(err)
+	}
+	for i := range sessionartifacts.MaxFiles {
+		h.write(fmt.Sprintf("assets/%04d.txt", i), "x")
+	}
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.store, DataDir: h.cap.dataDir, ArtifactTracker: h.cap})
+	missing, err := svc.MissingSharedFiles(h.ctx, h.sess.ID, []string{gone, report, renamed, oldGone, oldReport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{gone, oldGone}
+	slices.Sort(want)
+	if !slices.Equal(missing, want) {
+		t.Fatalf("missing = %v, want %v", missing, want)
 	}
 }
 
