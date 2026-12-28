@@ -2915,7 +2915,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 						{folder.collapsed ? null : entries.map(renderRow)}
 					</ProjectFolder>
 				)) : null}
-				{folderScope ? <FolderDraftRow folders={folders} projectRef={projectRef} scope={folderScope} /> : null}
+				{folderScope ? <FolderDraftRow detailed={detailed} folders={folders} projectRef={projectRef} scope={folderScope} /> : null}
 				{arranged.rest.map(renderRow)}
 			</FlatSessionList>
 		</div>
@@ -3572,7 +3572,7 @@ function SessionListView({
 						{folder.collapsed ? null : filed.map((entry) => renderRow(entry, true))}
 					</ProjectFolder>
 				))}
-				<FolderDraftRow flat folders={folders} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} />
+				<FolderDraftRow detailed={detailed} flat folders={folders} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} />
 				{arranged.rest.map((entry) => renderRow(entry))}
 			</FlatSessionList>
 		</div>
