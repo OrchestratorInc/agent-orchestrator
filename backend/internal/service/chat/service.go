@@ -59,6 +59,7 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
+	objectiveSuggestions   ObjectiveSuggestions
 	findMu                 sync.Mutex
 	findCache              map[string]cachedFind
 	store                  Store

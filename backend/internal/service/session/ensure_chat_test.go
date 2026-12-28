@@ -868,3 +868,57 @@ func TestMoveToV2GreetsOnceWhenAnotherWakeWins(t *testing.T) {
 		})
 	}
 }
+
+// firstFocusStore adds the converted orchestrator's one question to the marker store.
+type firstFocusStore struct {
+	*orchestratorV2MarkerStore
+	marked chan struct{}
+}
+
+func (s *firstFocusStore) MarkFirstFocusAsked(_ context.Context, _ string) error {
+	s.marked <- struct{}{}
+	return nil
+}
+
+// A project that became an orchestrator on the move to V2 is asked what to focus on, once, only while it has no objective.
+func TestConvertedOrchestratorAsksForTodaysFocus(t *testing.T) {
+	for name, tc := range map[string]struct {
+		identity domain.OrchestratorIdentity
+		asks     bool
+	}{
+		"to ask":           {domain.OrchestratorIdentity{Name: "Ops", SetUp: true, FirstFocus: domain.FirstFocusAsk}, true},
+		"asked before":     {domain.OrchestratorIdentity{Name: "Ops", SetUp: true, FirstFocus: domain.FirstFocusAsked}, false},
+		"has an objective": {domain.OrchestratorIdentity{Name: "Ops", SetUp: true, FirstFocus: domain.FirstFocusAsk, Objective: "Keep CI green."}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &tc.identity}}
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+			store := &firstFocusStore{&orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}, make(chan struct{}, 1)}
+			c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)}
+			svc := &Service{manager: c, store: store}
+			svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+			if _, err := svc.EnsureChatOrchestrator(t.Context(), "mer", EnsureChatInput{}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case note := <-c.notes:
+				if got := strings.Contains(note[0], "What would you like me to focus on today?"); got != tc.asks {
+					t.Fatalf("asked = %v, want %v:\n%s", got, tc.asks, note[0])
+				}
+			case <-time.After(time.Second):
+				t.Fatal("no greeting")
+			}
+			select {
+			case <-store.marked:
+				if !tc.asks {
+					t.Fatal("marked asked without asking")
+				}
+			case <-time.After(100 * time.Millisecond):
+				if tc.asks {
+					t.Fatal("not marked asked, so it would ask again")
+				}
+			}
+		})
+	}
+}

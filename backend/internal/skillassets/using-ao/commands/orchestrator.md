@@ -84,6 +84,20 @@ watch more or all of their PRs; a new objective starts again at 5.
 
 ---
 
+### ao orchestrator suggest-objective
+
+Ask the user, in a card in your chat, whether to make this your objective. Only
+for an orchestrator whose project moved to V2 without an objective, when its
+starting note says so, and once: suggest again only if the user answers in
+other words. It returns at once. On a yes, Orchestrator saves the objective
+with a daily check, and PR watch if you offered it. A no or a skip saves nothing.
+
+```
+ao orchestrator suggest-objective --objective "<text>" [--pr-watch]
+```
+
+---
+
 ### ao orchestrator pause / unpause
 
 Shorthand for `ao orchestrator set-config <id> --paused true|false`. While

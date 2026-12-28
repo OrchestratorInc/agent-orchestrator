@@ -35,6 +35,9 @@ var ErrProjectConfigUnreadable = errors.New("stored project config cannot be rea
 // ErrProjectConfigChanged refuses a config write made against an older read of the config.
 var ErrProjectConfigChanged = errors.New("project config changed since it was read")
 
+// ErrNoObjectiveSuggestion refuses an objective suggested by an orchestrator that has none left to suggest.
+var ErrNoObjectiveSuggestion = errors.New("this orchestrator has no objective to suggest: only one that became an orchestrator on the move to V2 suggests one, once, while it has none")
+
 var orchestratorColorPattern = regexp.MustCompile(`^` + orchestratorColorCharacterPart + `(\.` + orchestratorColorCharacterPart + `)?$`)
 
 // OrchestratorIdentity is who a project's orchestrator is in Orchestrator V2:
@@ -63,7 +66,20 @@ type OrchestratorIdentity struct {
 	// marker of its current stay in V2, or needed none (it had no history).
 	// Going back to V1 clears it, so the next move to V2 is marked again.
 	V2Marked bool `json:"v2Marked,omitempty"`
+	// FirstFocus is where a project that became an orchestrator on the move to V2 stands with the one question it asks
+	// when it has no objective: what to focus on today, then whether to keep that as its objective. Only the store writes it.
+	FirstFocus FirstFocus `json:"firstFocus,omitempty"`
 }
+
+// FirstFocus is a step of a converted orchestrator's first question. Empty means there is nothing (more) to ask.
+type FirstFocus string
+
+const (
+	// FirstFocusAsk means it has not asked the user what to focus on yet.
+	FirstFocusAsk FirstFocus = "ask"
+	// FirstFocusAsked means it asked, and may suggest one objective from the answer.
+	FirstFocusAsked FirstFocus = "asked"
+)
 
 // OrchestratorV2Event is the system activity event that marks where a
 // project's orchestrator conversation moved from Orchestrator V1 to V2.

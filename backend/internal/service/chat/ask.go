@@ -20,6 +20,9 @@ type askQuestion struct {
 	answered  chan askuser.Response
 	waiting   bool
 	announced bool
+	// settle acts on the user's answer before the question closes; an error keeps it open. It reports whether the answer
+	// still goes to the agent. Nil for the agent's own questions, whose answers always do.
+	settle func(ctx context.Context, answers []askuser.Answer) (tellAgent bool, err error)
 }
 
 // AskQuestions shows an agent's ask_user questions in the session's chat and
@@ -41,38 +44,11 @@ func (s *Service) AskQuestions(ctx context.Context, id domain.SessionID, questio
 // A question still open after that stays in the chat, and its answer reaches
 // the agent as the user's next message.
 func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Question, wait time.Duration) (askuser.Response, error) {
-	questions, err := askuser.Validate(questions)
+	question := &askQuestion{questions: questions, answered: make(chan askuser.Response, 1), waiting: true}
+	requestID, err := c.showQuestion(ctx, question)
 	if err != nil {
 		return askuser.Response{}, err
 	}
-	requestID := askRequestPrefix + c.newID()
-	message, schema := askuser.Form(questions)
-	question := &askQuestion{questions: questions, answered: make(chan askuser.Response, 1), waiting: true}
-	c.mu.Lock()
-	if c.state == ports.ChatControllerStopped {
-		c.mu.Unlock()
-		return askuser.Response{}, errors.New("the chat is not running")
-	}
-	if c.askQuestions == nil {
-		c.askQuestions = map[string]*askQuestion{}
-	}
-	c.askQuestions[requestID] = question
-	providerTurnID := c.pendingTurnID
-	c.mu.Unlock()
-
-	event := ports.ChatEvent{
-		Kind: ports.ChatEventInputRequested, ProviderTurnID: providerTurnID, ProviderEventID: requestID, RequestID: requestID, ProviderItemID: requestID,
-		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
-		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: message, Schema: schema},
-	}
-	projected, _, err := c.projectEvent(ctx, event)
-	if err != nil || !projected {
-		c.mu.Lock()
-		delete(c.askQuestions, requestID)
-		c.mu.Unlock()
-		return askuser.Response{}, errors.Errorf("show question: %w", cmp.Or(err, errors.New("the chat did not take it")))
-	}
-	c.afterProject(ctx, event, false)
 
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -114,6 +90,43 @@ func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivit
 	}
 }
 
+// showQuestion draws question as a pending question in the chat and returns its request id.
+func (c *Controller) showQuestion(ctx context.Context, question *askQuestion) (string, error) {
+	questions, err := askuser.Validate(question.questions)
+	if err != nil {
+		return "", err
+	}
+	question.questions = questions
+	requestID := askRequestPrefix + c.newID()
+	message, schema := askuser.Form(questions)
+	c.mu.Lock()
+	if c.state == ports.ChatControllerStopped {
+		c.mu.Unlock()
+		return "", errors.New("the chat is not running")
+	}
+	if c.askQuestions == nil {
+		c.askQuestions = map[string]*askQuestion{}
+	}
+	c.askQuestions[requestID] = question
+	providerTurnID := c.pendingTurnID
+	c.mu.Unlock()
+
+	event := ports.ChatEvent{
+		Kind: ports.ChatEventInputRequested, ProviderTurnID: providerTurnID, ProviderEventID: requestID, RequestID: requestID, ProviderItemID: requestID,
+		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
+		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: message, Schema: schema},
+	}
+	projected, _, err := c.projectEvent(ctx, event)
+	if err != nil || !projected {
+		c.mu.Lock()
+		delete(c.askQuestions, requestID)
+		c.mu.Unlock()
+		return "", errors.Errorf("show question: %w", cmp.Or(err, errors.New("the chat did not take it")))
+	}
+	c.afterProject(ctx, event, false)
+	return requestID, nil
+}
+
 // resolveAskQuestion answers an ask_user question. A call still waiting gets
 // the answer as its result; otherwise an accepted answer is returned as a
 // ChatInputAnswerMessage for the caller to send as the user's next message.
@@ -132,11 +145,24 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 			result = askuser.Response{Status: askuser.StatusAnswered, RequestID: requestID, Answers: answers}
 		}
 	}
-	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
-	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+	reopen := func() {
 		c.mu.Lock()
 		c.askQuestions[requestID] = question
 		c.mu.Unlock()
+	}
+	if question.settle != nil && result.Status == askuser.StatusAnswered {
+		tellAgent, err := question.settle(ctx, result.Answers)
+		if err != nil {
+			reopen()
+			return true, err
+		}
+		if !tellAgent {
+			result.Status = askuser.StatusSkipped
+		}
+	}
+	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
+	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+		reopen()
 		return true, errors.Errorf("record input %s: %w", requestID, err)
 	}
 	c.mu.Lock()

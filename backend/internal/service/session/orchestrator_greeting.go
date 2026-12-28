@@ -193,6 +193,10 @@ func (s *Service) greetOrchestrator(ctx context.Context, project domain.ProjectR
 	if s.leftV2(ctx, project.ID) {
 		return
 	}
+	if asksFirstFocus(project) {
+		s.askFirstFocus(ctx, project, sess.ID, !first)
+		return
+	}
 	text := orchestratorStartupSummary(project)
 	clientMessageID := OrchestratorGreetingMessagePrefix + project.ID
 	if first {
@@ -208,25 +212,64 @@ func (s *Service) sendOrchestratorNote(ctx context.Context, projectID string, id
 	go func() {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
 		defer cancel()
-		send := func() error {
-			if sender, ok := s.manager.(clientMessageSender); ok {
-				return sender.SendWithClientMessageID(bg, id, text, clientMessageID)
-			}
-			return s.manager.Send(bg, id, text, nil)
-		}
-		err := send()
-		for errors.Is(err, chatsvc.ErrNoController) {
-			select {
-			case <-bg.Done():
-				err = bg.Err()
-			case <-time.After(orchestratorGreetingRetry):
-				err = send()
-			}
-		}
-		if err != nil && s.logger != nil {
+		if err := s.deliverOrchestratorNote(bg, id, text, clientMessageID); err != nil && s.logger != nil {
 			s.logger.Warn("session: greet new orchestrator", "projectID", projectID, "sessionID", id, "error", err)
 		}
 	}()
+}
+
+func (s *Service) deliverOrchestratorNote(ctx context.Context, id domain.SessionID, text, clientMessageID string) error {
+	send := func() error {
+		if sender, ok := s.manager.(clientMessageSender); ok {
+			return sender.SendWithClientMessageID(ctx, id, text, clientMessageID)
+		}
+		return s.manager.Send(ctx, id, text, nil)
+	}
+	err := send()
+	for errors.Is(err, chatsvc.ErrNoController) {
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(orchestratorGreetingRetry):
+			err = send()
+		}
+	}
+	return err
+}
+
+// askFirstFocus has a converted orchestrator ask what to focus on.
+func (s *Service) askFirstFocus(ctx context.Context, project domain.ProjectRecord, id domain.SessionID, history bool) {
+	go func() {
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
+		defer cancel()
+		err := s.deliverOrchestratorNote(bg, id, orchestratorFirstFocusPrompt(project, history), OrchestratorGreetingMessagePrefix+project.ID+":focus")
+		if marker, ok := s.store.(firstFocusMarker); err == nil && ok {
+			err = marker.MarkFirstFocusAsked(bg, project.ID)
+		}
+		if err != nil && s.logger != nil {
+			s.logger.Warn("session: ask a converted orchestrator's first question", "projectID", project.ID, "sessionID", id, "error", err)
+		}
+	}()
+}
+
+// firstFocusMarker records that a converted orchestrator asked its first question.
+type firstFocusMarker interface {
+	MarkFirstFocusAsked(ctx context.Context, id string) error
+}
+
+// asksFirstFocus reports whether the orchestrator came from a project on the
+// move to V2 and still has to ask what to focus on.
+func asksFirstFocus(project domain.ProjectRecord) bool {
+	identity := project.Config.Identity
+	return identity != nil && identity.FirstFocus == domain.FirstFocusAsk && identity.Objective == ""
+}
+
+func orchestratorFirstFocusPrompt(project domain.ProjectRecord, history bool) string {
+	name := strings.TrimSpace(project.DisplayName)
+	if identity := project.Config.Identity; identity != nil && strings.TrimSpace(identity.Name) != "" {
+		name = strings.TrimSpace(identity.Name)
+	}
+	return orchestratorv2.FirstFocus(orchestratorv2.FirstFocusInput{Name: name, ID: project.ID, History: history})
 }
 
 func orchestratorGreetingPrompt(project domain.ProjectRecord) string {
