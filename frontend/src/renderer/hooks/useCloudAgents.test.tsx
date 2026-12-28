@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentAvailability } from "../../../../packages/cloud-client/src/types";
 import { CloudCpError, type CloudCpAgentProfileEntry } from "../lib/cloud-cp";
 import { CLOUD_AGENT_PROVIDERS } from "../lib/cloud-agents";
+import { refreshCloudAgentAccounts } from "./useCloudAgentAccounts";
 import { offeredCloudAgents, useCloudAgents } from "./useCloudAgents";
 
 const listCloudAgents = vi.hoisted(() => vi.fn());
@@ -150,6 +151,19 @@ describe("useCloudAgents", () => {
 		expect(states.at(-1)).toMatchObject({ agents: CLOUD_AGENT_PROVIDERS, error: { name: "TimeoutError" } });
 		await act(() => vi.advanceTimersByTimeAsync(5_000));
 		expect(listCloudAgents).toHaveBeenCalledTimes(1);
+	});
+
+	it("drops an old signed-out answer after a login, even when the list then fails to reload", async () => {
+		const signedOut = profile("agy", "allowed", { available: false, installation: "installed", authentication: "unauthorized" });
+		const updating = profile("codex", "allowed", { available: false, installation: "not_installed" });
+		listCloudAgents.mockResolvedValueOnce({ agents: [signedOut, updating] }).mockRejectedValue(new CloudCpError("unavailable", { status: 503 }));
+		const queryClient = new QueryClient();
+		const states = run(queryClient);
+		await waitFor(() => expect(states.at(-1)?.notReady?.agy?.signedOut).toBe(true));
+		await act(() => refreshCloudAgentAccounts(queryClient, cp.baseUrl, "user-1"));
+		await waitFor(() => expect(queryClient.getQueryCache().find({ queryKey: ["cloud-agents", cp.baseUrl, "user-1", "org-1"] })?.state.status).toBe("error"), { timeout: 4_000 });
+		expect(listCloudAgents).toHaveBeenCalledTimes(3);
+		expect(states.at(-1)).toEqual({ agents: ["agy", "codex"], notReady: { codex: { signedOut: false, reason: "" } }, error: null });
 	});
 
 	it("does not reuse one Cloud endpoint's list for another", async () => {

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../../hooks/useCloudCp";
 import { CLOUD_VERSIONED_HARNESSES, cloudHarnessVersion, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
+import { useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
 import { useCloudAgents, type CloudAgentList } from "../../../hooks/useCloudAgents";
 import { useCloudOffering } from "../../../hooks/useCloudOffering";
 import { CLOUD_ENDPOINT_PROTOCOLS, CUSTOM_MODEL_ENDPOINTS_FEATURE, CUSTOM_MODEL_SESSIONS_FEATURE, endpointReadyHarnesses, useCloudCustomModels } from "../../../hooks/useCloudCustomModels";
@@ -75,6 +76,10 @@ function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusH
 		[endpointSessions, customModels.data?.connections]);
 	// Cloud's own answer wins over a saved connection that still reads valid.
 	const isLoggedIn = (agentId: CloudHarness) => isCloudHarnessConnected(connections, agentId) && !notReady[agentId]?.signedOut;
+	// The saved connections hold only each agent's default account; the row counts its other accounts too.
+	const accounts = useCloudAgentAccounts(agentAccounts);
+	const hasValidAccount = (agentId: CloudHarness) => agentAccounts && !notReady[agentId]?.signedOut &&
+		(accounts.data ?? []).some((account) => account.agent === agentId && account.validationState === "valid");
 	const queryClient = useQueryClient();
 	const outdatedLogins = agents.filter((agentId) => notReady[agentId]?.signedOut && isCloudHarnessConnected(connections, agentId)).join();
 	useEffect(() => {
@@ -198,7 +203,7 @@ function CloudHarnessPages({ agents, notReady, connections, focusAgentId, focusH
 			agentIds={rows}
 			emptyText={listed.length === 0 ? t("settings.harness.cloud.noneOffered") : undefined}
 			row={(agentId) => {
-				const loggedIn = isLoggedIn(agentId);
+				const loggedIn = isLoggedIn(agentId) || hasValidAccount(agentId);
 				const onEndpoint = !loggedIn && endpointHarnesses.has(agentId);
 				const problem = notReady[agentId];
 				// An endpoint runs without a login, so being signed out is no problem there.

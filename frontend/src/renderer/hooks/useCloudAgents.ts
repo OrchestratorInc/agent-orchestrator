@@ -10,7 +10,7 @@
  * first answer the list is undefined, so rows never reorder after first paint.
  */
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { isCloudAgent } from "../../../../packages/shared/cloud/agents";
 import type { CloudHarness } from "../components/settings/CloudHarnessLoginPanel";
 import { CloudCpError, type CloudCpAgentProfileEntry } from "../lib/cloud-cp";
@@ -26,7 +26,7 @@ export interface CloudAgentList {
 	notReady: Readonly<Partial<Record<CloudHarness, { signedOut: boolean; reason: string }>>>;
 }
 
-export const cloudAgentsQueryKey = ["cloud-agents"] as const;
+const cloudAgentsQueryKey = ["cloud-agents"] as const;
 
 const BUILT_IN_LIST: CloudAgentList = { agents: CLOUD_AGENT_PROVIDERS, notReady: {} };
 
@@ -52,6 +52,16 @@ function routeMissing(error: unknown): boolean {
 
 function refused(error: unknown): boolean {
 	return error instanceof CloudCpError && error.status !== undefined && error.status >= 400 && error.status < 500;
+}
+
+/** After a login or account change: signed-out answers from before it are dropped even if the new list fails to load. */
+export function refreshCloudAgents(queryClient: QueryClient, baseUrl: string, userId: string): Promise<void> {
+	const lists = { queryKey: [...cloudAgentsQueryKey, baseUrl, userId] };
+	queryClient.setQueriesData<CloudAgentList>(lists, (list) => list && {
+		...list,
+		notReady: Object.fromEntries(Object.entries(list.notReady).filter(([, state]) => !state.signedOut)),
+	});
+	return queryClient.invalidateQueries(lists);
 }
 
 export function useCloudAgents(orgId: string | undefined): (CloudAgentList | { agents: undefined; notReady?: undefined }) & { error: unknown } {

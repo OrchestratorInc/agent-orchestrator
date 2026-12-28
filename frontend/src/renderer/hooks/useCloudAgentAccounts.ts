@@ -13,7 +13,7 @@ import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
 import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpClient, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
 import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
-import { cloudAgentsQueryKey } from "./useCloudAgents";
+import { refreshCloudAgents } from "./useCloudAgents";
 import { useCloudCp } from "./useCloudCp";
 import { providerConnectionsKey } from "./useProviderConnections";
 
@@ -123,7 +123,7 @@ export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUr
 		]);
 		return;
 	}
-	void queryClient.invalidateQueries({ queryKey: [...cloudAgentsQueryKey, baseUrl, userId] });
+	void refreshCloudAgents(queryClient, baseUrl, userId);
 	await Promise.all([
 		queryClient.resetQueries(connections),
 		queryClient.cancelQueries(accounts).then(() => queryClient.invalidateQueries(accounts, { cancelRefetch: false })),

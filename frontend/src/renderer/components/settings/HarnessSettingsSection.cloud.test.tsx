@@ -31,19 +31,19 @@ vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 	return { ...actual, useProviderConnections: () => ({ data: providerConnections.value, isSuccess: true }) };
 });
 const deleteGitHubPAT = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
-const deleteUserAgentConnection = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
-const listAgentAccounts = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ agentAccounts: [] })));
-const me = vi.hoisted(() => vi.fn(async (): Promise<unknown> => new Promise(() => {})));
 // The agents Cloud lists for the org; its own hook is covered in useCloudAgents.test.tsx.
 const cloudAgentsState = vi.hoisted(() => ({ pending: false, agents: undefined as readonly string[] | undefined, notReady: {} as Record<string, { signedOut: boolean; reason: string }>, error: null as Error | null, changed: () => {} }));
 vi.mock("../../hooks/useCloudAgents", async () => {
 	const { CLOUD_AGENT_PROVIDERS } = await import("../../lib/cloud-agents");
 	const { useSyncExternalStore } = await import("react");
-	return { cloudAgentsQueryKey: ["cloud-agents"], useCloudAgents: () => {
+	return { refreshCloudAgents: async () => {}, useCloudAgents: () => {
 		const agents = useSyncExternalStore((changed) => { cloudAgentsState.changed = changed; return () => {}; }, () => cloudAgentsState.agents);
 		return { agents: cloudAgentsState.pending ? undefined : agents ?? CLOUD_AGENT_PROVIDERS, notReady: cloudAgentsState.notReady, error: cloudAgentsState.error };
 	} };
 });
+const deleteUserAgentConnection = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
+const listAgentAccounts = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ agentAccounts: [] })));
+const me = vi.hoisted(() => vi.fn(async (): Promise<unknown> => new Promise(() => {})));
 const listUserAgentModels = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ models: [] })));
 const listCustomModelConnections = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ connections: [], harnessDefaults: [] })));
 // Whether the control-plane client counts as signed in, for hooks that wait for it.
@@ -229,6 +229,41 @@ describe("Cloud harness tab", () => {
 		expect(page).toHaveTextContent("The session expired.");
 		expect(within(page).getByText("Login required")).toBeInTheDocument();
 		expect(within(page).getByRole("button", { name: "Login" })).toBeInTheDocument();
+	});
+
+	it("counts a valid second account when the default one is signed out, but not for the default's models", async () => {
+		offering.me = { chatHarnesses: [], agentAccounts: true };
+		cp.ready = true;
+		listAgentAccounts.mockResolvedValue({ agentAccounts: [{ id: "a-2", agent: "codex", name: "Work", credentialType: "auth_json", isDefault: false, validationState: "valid" }] });
+		providerConnections.value = [{ id: "c-1", provider: "codex", label: "default", validationState: "invalid" }];
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
+		await waitFor(() => expect(document.getElementById("cloud-harness-list-status-codex")).toHaveTextContent("Connected"));
+		expect(document.getElementById("cloud-harness-list-status-claude-code")).toHaveTextContent("Not connected");
+		await userEvent.click(within(await openHarness("codex")).getByRole("tab", { name: "Models" }));
+		expect(listUserAgentModels).not.toHaveBeenCalled();
+	});
+
+	it("only lets the saved login be removed for an agent Cloud's list leaves out", async () => {
+		offering.me = { chatHarnesses: [], agentAccounts: false };
+		cloudAgentsState.agents = ["claude-code"];
+		providerConnections.value = [{ id: "c-1", provider: "codex", label: "default", validationState: "valid" }];
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" focusAgentId="codex" /></TooltipProvider></QueryClientProvider>);
+		expect(await screen.findByText(/no longer offers Codex/)).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Remove account" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /log ?in/i })).toBeNull();
+		expect(document.querySelector('[data-agent="cursor"]')).toBeNull();
+	});
+
+	it("opens a requested Grok once Cloud says it runs it, without first saying it does not", async () => {
+		cp.ready = true;
+		let answer = (_: unknown) => {};
+		me.mockReset().mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" focusAgentId="grok" /></TooltipProvider></QueryClientProvider>);
+		await waitFor(() => expect(document.querySelector('button[data-agent="codex"]')).not.toBeNull());
+		expect(document.querySelector('[data-agent="grok"]')).toBeNull();
+		expect(screen.queryByText(/doesn't offer Grok/)).toBeNull();
+		await act(async () => answer({ user: { id: "u-1" }, organizations: [{ id: "org-1" }], chatHarnesses: ["grok"], agentAccounts: false }));
+		await waitFor(() => expect(document.querySelector('div[data-agent="grok"]')).not.toBeNull());
 	});
 
 	it("uses up a focus request for a harness Cloud does not list, so a later list cannot close a login", async () => {
