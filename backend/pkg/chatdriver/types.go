@@ -99,11 +99,15 @@ type BackgroundTaskStopper = ports.ChatBackgroundTaskStopper
 
 var (
 	// ErrBackgroundTasksPartial reports an incomplete native task snapshot.
-	ErrBackgroundTasksPartial  = ports.ErrBackgroundTasksPartial
-	ErrNoSteerableTurn         = ports.ErrChatNoSteerableTurn
-	ErrTurnNotSteerable        = ports.ErrChatTurnNotSteerable
+	ErrBackgroundTasksPartial = ports.ErrBackgroundTasksPartial
+	// ErrNoSteerableTurn reports that no active turn can receive steering.
+	ErrNoSteerableTurn = ports.ErrChatNoSteerableTurn
+	// ErrTurnNotSteerable reports a provider turn that cannot receive steering.
+	ErrTurnNotSteerable = ports.ErrChatTurnNotSteerable
+	// ErrSteerContentUnsupported reports input the active turn cannot accept.
 	ErrSteerContentUnsupported = ports.ErrChatSteerContentUnsupported
-	ErrReplyUnconfirmed        = ports.ErrChatReplyUnconfirmed
+	// ErrReplyUnconfirmed reports an input reply with uncertain delivery.
+	ErrReplyUnconfirmed = ports.ErrChatReplyUnconfirmed
 )
 
 // Transport supplies agent process streams and lifecycle controls.
