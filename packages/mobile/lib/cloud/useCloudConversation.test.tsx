@@ -660,6 +660,22 @@ describe("a shared session's owner-set settings", () => {
 		expect(sendMessage.mock.calls[1]?.[2]).toMatchObject({ model: "opus", reasoningEffort: "high", mode: "read-only" });
 	});
 
+	it.each([true, false])("keeps the Plan a message was sent in when the session shows the new agent before it leaves (sent with a switch: %s)", async (afterSwitch) => {
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
+		const client = Object.assign(withSettings(), { sendMessage });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await act(async () => { await chat.chooseSettings({ plan: true }); });
+		const { plan } = chat.settings;
+		client.getSession = vi.fn(async () => ({ session: { ...SESSION, harness: "opencode" } }));
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		expect(chat.settings.plan).toBeUndefined();
+		await act(async () => { await chat.send("look", [], { afterSwitch, plan }); });
+		expect(sendMessage.mock.lastCall?.[2]).toMatchObject({ text: "look", mode: "read-only" });
+	});
+
 	// The saved choice was the session's, so after a switch to Codex the next
 	// plain message carried Claude's "opus" and effort again. (OpenCode stands in
 	// for the new agent: it lists no catalog this test would have to answer.)

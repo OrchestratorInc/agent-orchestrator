@@ -108,6 +108,8 @@ export type CloudSendOptions = {
 	afterSwitch?: boolean;
 	/** The other Cloud orchestrators the text names. */
 	mentions?: readonly BotMention[];
+	/** Plan as it was when Send was pressed: a switch can reset it while files upload. */
+	plan?: boolean;
 	/** Carries on with the turn the person stopped, under the one key its Continue sends with. */
 	continuation?: { idempotencyKey: string };
 };
@@ -897,7 +899,7 @@ export function useCloudConversation(input: {
 				// The model and effort the composer shows, so a woken worker does not run its own.
 				...(newAgent ? {} : cloudTurnSettings(models, current ?? session, settings)),
 				// Plan mode is a read-only turn, whichever agent takes it; the session's own mode applies otherwise.
-				...(settings.plan ? { mode: "read-only" as const } : {}),
+				...(sendOptions.plan || settings.plan ? { mode: "read-only" as const } : {}),
 				...(settings.approvalMode && !newAgent ? { approvalMode: settings.approvalMode } : {}),
 				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
 				...(sendOptions.continuation ? { continuation: true } : {}),
