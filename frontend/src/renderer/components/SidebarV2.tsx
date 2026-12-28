@@ -140,7 +140,7 @@ import { useWorkspaceMembers } from "../hooks/useTeams";
 import type { CloudCpOrgMember } from "../lib/cloud-cp";
 import { PersonAvatar, TeamTile } from "./teams/TeamVisuals";
 import { isUrgentMarker } from "../hooks/useSidebarGroup";
-import { applyOrder, arrangeProjectSessions, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, type GroupOrder } from "../lib/sidebar-order";
+import { applyOrder, arrangeProjectSessions, EMPTY_GROUP_ORDER, FLAT_ATTENTION_ORDER_KEY, FLAT_SESSION_ORDER_KEY, isPinnedWorker, orderedSidebarProjects, pinnedFolderId, type GroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useSettings } from "../hooks/useSettings";
@@ -896,10 +896,17 @@ export const SidebarV2 = memo(function SidebarV2({
 	const standaloneFolders = useProjectFolders(STANDALONE_FOLDER_SCOPE);
 	const [standaloneRootOver, setStandaloneRootOver] = useState(false);
 	const sessionsHeaderRef = useRef<HTMLDivElement>(null);
+	const collapsedFolders = useSidebarViewStore((state) => state.collapsedFolders);
 	const openFolderOf = useLatestCallback((owner: string | null, key: string) => {
 		const folders = owner === null ? standaloneFolders : foldersOf(projectFolders, owner);
+		const entry = (owner === null ? listEntries : workersByProject.get(owner))?.find((candidate) => candidate.key === key);
+		const { setFolderCollapsed } = useSidebarViewStore.getState();
+		if (folders?.length && entry && isPinnedWorker(entry.session)) {
+			setFolderCollapsed(pinnedFolderId(owner ?? STANDALONE_FOLDER_SCOPE.key), false);
+			return true;
+		}
 		const folder = folders?.find((candidate) => candidate.sessionKeys.includes(key));
-		if (folder?.collapsed) useSidebarViewStore.getState().setFolderCollapsed(folder.id, false);
+		if (folder?.collapsed) setFolderCollapsed(folder.id, false);
 		return folder !== undefined;
 	});
 	const lastSelection = useRef(activeListKey);
@@ -946,7 +953,8 @@ export const SidebarV2 = memo(function SidebarV2({
 		const shown = new Set(shownSidebarOrchestrators(orchestratorLayout, { pinnedOpen, collapsedPlaces }).map((project) => sessionUiKey(project.id, project.hostId)));
 		for (const project of listedBots) {
 			const key = sessionUiKey(project.id, project.hostId);
-			const { pinned, folders, rest } = arrangeProjectSessions(workersByProject.get(key) ?? [], (folderScopeOf(project) && foldersOf(projectFolders, key)) || []);
+			const projectFolderList = (folderScopeOf(project) && foldersOf(projectFolders, key)) || [];
+			const { pinned, folders, rest } = arrangeProjectSessions(workersByProject.get(key) ?? [], projectFolderList, projectFolderList.length > 0);
 			const sectionOpen = shown.has(key);
 			const add = (workers: readonly SidebarListEntry[], open = true) => {
 				for (const worker of workers) {
@@ -954,13 +962,15 @@ export const SidebarV2 = memo(function SidebarV2({
 					if (open && sectionOpen && expandedBots.get(key)) visible.push(worker.key);
 				}
 			};
-			add(pinned);
+			add(pinned, !(projectFolderList.length > 0 && collapsedFolders.has(pinnedFolderId(key))));
 			for (const { folder, entries } of folders) add(entries, !folder.collapsed);
 			add(rest);
 		}
-		const standalone = arrangeProjectSessions(listEntries, standaloneFolders ?? []);
+		const standaloneFolderList = standaloneFolders ?? [];
+		const standalone = arrangeProjectSessions(listEntries, standaloneFolderList, standaloneFolderList.length > 0);
 		const keys = (entries: readonly SidebarListEntry[]) => entries.map((entry) => entry.key);
-		const shownSessions = [...keys(standalone.pinned), ...standalone.folders.flatMap(({ folder, entries }) => (folder.collapsed ? [] : keys(entries))), ...keys(standalone.rest)];
+		const standalonePinnedShown = !(standaloneFolderList.length > 0 && collapsedFolders.has(pinnedFolderId(STANDALONE_FOLDER_SCOPE.key)));
+		const shownSessions = [...(standalonePinnedShown ? keys(standalone.pinned) : []), ...standalone.folders.flatMap(({ folder, entries }) => (folder.collapsed ? [] : keys(entries))), ...keys(standalone.rest)];
 		const sessions = [...keys(standalone.pinned), ...standalone.folders.flatMap(({ entries }) => keys(entries)), ...keys(standalone.rest)];
 		const shownShared = sharedOpen ? sharedSections.flatMap((section) => (collapsedSharers.includes(section.sharer.key) ? [] : keys(section.entries))) : [];
 		const sharedSessions = sharedSections.flatMap((section) => keys(section.entries));
@@ -971,7 +981,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			clearSessionOrder(FLAT_SESSION_ORDER_KEY);
 			clearSessionOrder(FLAT_ATTENTION_ORDER_KEY);
 		};
-	}, [collapsedPlaces, collapsedSharers, expandedBots, listedBots, listEntries, orchestratorLayout, pinnedOpen, projectFolders, sessionsOpen, sharedOpen, sharedSections, standaloneFolders, workersByProject]);
+	}, [collapsedFolders, collapsedPlaces, collapsedSharers, expandedBots, listedBots, listEntries, orchestratorLayout, pinnedOpen, projectFolders, sessionsOpen, sharedOpen, sharedSections, standaloneFolders, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
@@ -2814,7 +2824,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 const NO_WORKERS: readonly SidebarListEntry[] = [];
 const NO_FOLDERS: readonly ListedFolder[] = [];
 
-/** An expanded orchestrator's sessions: pinned ones, then its folders, then the rest. */
+/** An expanded orchestrator's sessions: pinned ones (in a Pinned folder once it has folders), then its folders, then the rest. */
 function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId, hiddenHostId, onKilled, onOpenEntry, onReorder, onRootOver, projectRef }: {
 	folderScope: FolderScope | null;
 	dndId: string;
@@ -2832,7 +2842,9 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 	const folders = useProjectFolders(folderScope) ?? NO_FOLDERS;
 	const namingFolder = useSidebarViewStore((state) => folderScope !== null && state.folderDraft?.scopeKey === folderScope.key);
 	const hasFolderRows = folders.length > 0 || namingFolder;
-	const arranged = useMemo(() => arrangeProjectSessions(workers, folders), [folders, workers]);
+	const pinnedFolder = usePinnedFolder(folderScope && folders.length > 0 ? folderScope.key : null);
+	const arranged = useMemo(() => arrangeProjectSessions(workers, folders, pinnedFolder !== null), [folders, pinnedFolder, workers]);
+	const sessionOf = useLatestCallback((key: string) => workers.find((entry) => entry.key === key)?.session);
 	if (!hasFolderRows) {
 		return (
 			<div className="sidebar-tree" data-orchestrator-workers={detailed ? "detailed" : "compact"}>
@@ -2868,7 +2880,19 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 	const list = (dragging: boolean, dropId: string | null) => (
 		<div className="sidebar-tree" data-orchestrator-workers={detailed ? "detailed" : "compact"} data-tree-folders={hasFolderRows ? (detailed ? "detailed" : "compact") : undefined}>
 			<FlatSessionList dragging={dragging}>
-				{arranged.pinned.map(renderRow)}
+				{folderScope && pinnedFolder && arranged.pinned.length > 0 ? (
+					<ProjectFolder
+						activeKey={activeKey}
+						builtIn
+						detailed={detailed}
+						dropOver={dropId === pinnedFolder.id}
+						entries={arranged.pinned}
+						folder={pinnedFolder}
+						scope={folderScope}
+					>
+						{pinnedFolder.collapsed ? null : arranged.pinned.map(renderRow)}
+					</ProjectFolder>
+				) : arranged.pinned.map(renderRow)}
 				{folderScope ? arranged.folders.map(({ folder, entries }) => (
 					<ProjectFolder
 						activeKey={activeKey}
@@ -2887,9 +2911,17 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 			</FlatSessionList>
 		</div>
 	);
-	return folderScope && folders.length > 0
-		? <ProjectFolderDrag folders={folders} onRootOver={onRootOver} projectRef={projectRef} scope={folderScope}>{list}</ProjectFolderDrag>
+	return folderScope && pinnedFolder
+		? <ProjectFolderDrag folders={folders} onRootOver={onRootOver} pinnedFolderId={pinnedFolder.id} projectRef={projectRef} scope={folderScope} sessionOf={sessionOf}>{list}</ProjectFolderDrag>
 		: list(false, null);
+}
+
+/** A list's Pinned folder, derived from its pins: null for a list without folders, which keeps its pins on top. */
+function usePinnedFolder(scopeKey: string | null): ListedFolder | null {
+	const { t } = useTranslation();
+	const collapsed = useSidebarViewStore((state) => scopeKey !== null && state.collapsedFolders.has(pinnedFolderId(scopeKey)));
+	const name = t("shell.pinned");
+	return useMemo(() => (scopeKey === null ? null : { id: pinnedFolderId(scopeKey), name, sessionKeys: [], collapsed }), [collapsed, name, scopeKey]);
 }
 
 function ProjectFolder({ activeKey, entries, folder, ...row }: { activeKey?: string; entries: readonly SidebarListEntry[] } & Omit<ComponentProps<typeof SidebarFolderRow>, "containsActive" | "count" | "signal">) {
@@ -3479,10 +3511,12 @@ function SessionListView({
 	const folders = useProjectFolders(STANDALONE_FOLDER_SCOPE) ?? NO_FOLDERS;
 	const namingFolder = useSidebarViewStore((state) => state.folderDraft?.scopeKey === STANDALONE_FOLDER_SCOPE.key);
 	const hasFolderRows = folders.length > 0 || namingFolder;
-	const arranged = useMemo(() => arrangeProjectSessions(entries, folders), [entries, folders]);
+	const pinnedFolder = usePinnedFolder(folders.length > 0 ? STANDALONE_FOLDER_SCOPE.key : null);
+	const arranged = useMemo(() => arrangeProjectSessions(entries, folders, pinnedFolder !== null), [entries, folders, pinnedFolder]);
+	const sessionOf = useLatestCallback((key: string) => entries.find((entry) => entry.key === key)?.session);
 	const renderRow = (entry: SidebarListEntry, tree = false) => {
 		if (!isStandaloneFolderEntry(entry)) {
-			return <StaticSessionRow active={entry.key === activeKey} entry={entry} key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} />;
+			return <StaticSessionRow active={entry.key === activeKey} entry={entry} key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} tree={tree} />;
 		}
 		const Row = folders.length > 0 ? DraggableSessionRow : StaticSessionRow;
 		return (
@@ -3499,7 +3533,20 @@ function SessionListView({
 			ref={listRef}
 		>
 			<FlatSessionList dragging={dragging} testId="session-list-flat">
-				{arranged.pinned.map((entry) => renderRow(entry))}
+				{pinnedFolder && arranged.pinned.length > 0 ? (
+					<ProjectFolder
+						activeKey={activeKey}
+						builtIn
+						detailed={detailed}
+						dropOver={dropId === pinnedFolder.id}
+						entries={arranged.pinned}
+						flat
+						folder={pinnedFolder}
+						scope={STANDALONE_FOLDER_SCOPE}
+					>
+						{pinnedFolder.collapsed ? null : arranged.pinned.map((entry) => renderRow(entry, true))}
+					</ProjectFolder>
+				) : arranged.pinned.map((entry) => renderRow(entry))}
 				{arranged.folders.map(({ folder, entries: filed }) => (
 					<ProjectFolder
 						activeKey={activeKey}
@@ -3538,8 +3585,8 @@ function SessionListView({
 							</FolderScopeContext.Provider>
 						)}
 					</SessionReorderList>
-				) : folders.length > 0 ? (
-					<ProjectFolderDrag folders={folders} onRootOver={onRootOver} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE}>{list}</ProjectFolderDrag>
+				) : pinnedFolder ? (
+					<ProjectFolderDrag folders={folders} onRootOver={onRootOver} pinnedFolderId={pinnedFolder.id} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} sessionOf={sessionOf}>{list}</ProjectFolderDrag>
 				) : list(false, null)}
 			</div>
 		</FolderHomeContext.Provider>
