@@ -41,22 +41,20 @@ const (
 var SignInFiles = []string{UnifiedSignInFile, UnifiedSignInSessionFile, SignInFile}
 
 // ShareSignInWithACP links the ACP folder's sign-in files to the terminal
-// CLI's, so Chat uses the sign-in made in the terminal. Once the terminal is
-// signed out, it removes those links.
+// CLI's, and removes those links once the terminal is signed out.
 //
-// agy renews a sign-in by renaming a new file over the link, which leaves Chat
-// a copy that outlives a sign-out or an account change in the terminal. The
-// session file's link stays, so while it is there a sign-in file beside it is
-// such a copy: it is linked again, or removed with the link once the terminal
-// is signed out. Any other session file means the sign-in was made in the ACP
-// folder itself, and it is left alone. agy ignores a sign-in without a session
-// file, so a leftover of that kind does not stop the links.
-//
-// The older SignInFile has no session file, so a copy of it stays. agy reads it
-// only where there is no unified sign-in, so it does not stop those links.
+// agy renews a sign-in by renaming a new file over the link, but leaves the
+// session file's link, so a sign-in file beside that link is a renewed copy.
+// Any other session file means a sign-in made in the ACP folder: leave it alone.
+// agy ignores a unified sign-in without a session file, and reads SignInFile
+// only where there is no unified one.
 func ShareSignInWithACP(geminiHome string) error {
 	shareSignInMu.Lock()
 	defer shareSignInMu.Unlock()
+	geminiHome, err := filepath.Abs(geminiHome)
+	if err != nil {
+		return err
+	}
 	cliDir, acpDir := filepath.Join(geminiHome, CLIStorageDir), filepath.Join(geminiHome, ACPStorageDir)
 	share := func(name string, signedIn, replaceCopy bool) error {
 		if err := shareSignInFile(filepath.Join(cliDir, name), filepath.Join(acpDir, name), signedIn, replaceCopy); err != nil {
@@ -64,13 +62,12 @@ func ShareSignInWithACP(geminiHome string) error {
 		}
 		return nil
 	}
-	signedIn, err := fileExists(filepath.Join(cliDir, SignInFile))
-	if err != nil {
-		return err
+	var errs []error
+	if signedIn, err := fileExists(filepath.Join(cliDir, SignInFile)); err == nil {
+		errs = append(errs, share(SignInFile, signedIn, false))
 	}
-	errs := []error{share(SignInFile, signedIn, false)}
 
-	signedIn, err = fileExists(filepath.Join(cliDir, UnifiedSignInFile))
+	signedIn, err := fileExists(filepath.Join(cliDir, UnifiedSignInFile))
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -79,8 +76,7 @@ func ShareSignInWithACP(geminiHome string) error {
 		return errors.Join(append(errs, err)...)
 	}
 	session := filepath.Join(acpDir, UnifiedSignInSessionFile)
-	target, err := os.Readlink(session)
-	shared := err == nil && target == filepath.Join(cliDir, UnifiedSignInSessionFile)
+	shared := linksTo(session, filepath.Join(cliDir, UnifiedSignInSessionFile))
 	if _, err := os.Lstat(session); err == nil && !shared {
 		return errors.Join(errs...)
 	}
@@ -93,17 +89,14 @@ func ShareSignInWithACP(geminiHome string) error {
 
 var shareSignInMu sync.Mutex
 
-// shareSignInFile links acp to cli, or removes that link when the terminal is
-// not signed in. A regular file at acp is replaced or removed only if
-// replaceCopy is set, and a link to anywhere else is left alone.
+// shareSignInFile replaces or removes a regular file at acp only if replaceCopy.
 func shareSignInFile(cli, acp string, signedIn, replaceCopy bool) error {
 	info, err := os.Lstat(acp)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err == nil {
-		target, linkErr := os.Readlink(acp)
-		linked := linkErr == nil && target == cli
+		linked := linksTo(acp, cli)
 		isCopy := replaceCopy && info.Mode().IsRegular()
 		if !linked && !isCopy || linked && signedIn {
 			return nil
@@ -125,7 +118,25 @@ func shareSignInFile(cli, acp string, signedIn, replaceCopy bool) error {
 	if err := os.Symlink(cli, link); err != nil {
 		return err
 	}
-	return os.Rename(link, acp)
+	if err := os.Rename(link, acp); err != nil {
+		_ = os.Remove(link)
+		return err
+	}
+	return nil
+}
+
+// linksTo also accepts another name of path's folder, and a path that is gone.
+func linksTo(link, path string) bool {
+	target, err := os.Readlink(link)
+	if err != nil || filepath.Base(target) != filepath.Base(path) {
+		return false
+	}
+	if target == path {
+		return true
+	}
+	targetDir, targetErr := os.Stat(filepath.Dir(target))
+	pathDir, pathErr := os.Stat(filepath.Dir(path))
+	return targetErr == nil && pathErr == nil && os.SameFile(targetDir, pathDir)
 }
 
 func fileExists(path string) (bool, error) {

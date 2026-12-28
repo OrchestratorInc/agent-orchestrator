@@ -379,8 +379,8 @@ func TestLaunchStartsAgyACPWithTheChatDataFolder(t *testing.T) {
 		t.Fatalf("launch env = %v", launch.Env)
 	}
 
-	launch, err = cfg.Launch(context.Background(), acpdriver.LaunchConfig{Env: map[string]string{"GEMINI_HOME": "/srv/gemini"}})
-	want := []string{"acp", "--app-data-dir", "antigravity-acp", "--gemini-dir", "/srv/gemini"}
+	launch, err = cfg.Launch(context.Background(), acpdriver.LaunchConfig{Env: map[string]string{"GEMINI_HOME": home}})
+	want := []string{"acp", "--app-data-dir", "antigravity-acp", "--gemini-dir", home}
 	if err != nil || !reflect.DeepEqual(launch.Args, want) {
 		t.Fatalf("launch with GEMINI_HOME = %v, %v; want %v", launch.Args, err, want)
 	}
@@ -453,11 +453,25 @@ func TestLaunchSharesTheTerminalsFileSignInWithChat(t *testing.T) {
 	}
 	wantChat("first account")
 
+	unreadable := filepath.Join(terminal, "antigravity-oauth-token")
+	if err := os.Symlink(unreadable, unreadable); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(chat); err != nil {
+		t.Fatal(err)
+	}
+	wantChat("first account")
+
 	signIn(chat, "first account, renewed by Chat")
 	signIn(terminal, "second account")
 	wantChat("second account")
 
 	signIn(chat, "second account, renewed by Chat")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(home, alias); err != nil {
+		t.Fatal(err)
+	}
+	home = alias
 	if err := os.Remove(filepath.Join(terminal, token)); err != nil {
 		t.Fatal(err)
 	}
