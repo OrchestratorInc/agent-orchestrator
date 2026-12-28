@@ -2,6 +2,8 @@ package devicetest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,6 +41,7 @@ type StartRequest struct {
 	RequestID   string `json:"requestId"`
 	Platform    string `json:"platform"`
 	BuildRef    string `json:"buildRef"`
+	BuildDigest string `json:"buildDigest,omitempty"`
 	BuildURL    string `json:"buildURL,omitempty"`
 	TestPlan    string `json:"testPlan"`
 	DataCapture string `json:"dataCapture"`
@@ -105,6 +108,13 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	if err != nil {
 		r.mu.Unlock()
 		return Status{}, fmt.Errorf("build verification failed: %w", err)
+	}
+
+	if req.BuildDigest != "" {
+		if err := verifyDigest(artifactPath, req.BuildDigest); err != nil {
+			r.mu.Unlock()
+			return Status{}, fmt.Errorf("build digest mismatch: %w", err)
+		}
 	}
 
 	rn := &run{req: req, done: make(chan struct{})}
@@ -195,11 +205,11 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 	}
 	resp, err := http.DefaultClient.Do(httpReq)
 	if err != nil {
-		return fmt.Errorf("fetching build artifact: %w", err)
+		return fmt.Errorf("fetching build artifact from %s: %w", redactURL(req.BuildURL), err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("build URL returned %d", resp.StatusCode)
+		return fmt.Errorf("build URL %s returned %d", redactURL(req.BuildURL), resp.StatusCode)
 	}
 
 	var ext string
@@ -231,7 +241,39 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 		os.Remove(tmp)
 		return fmt.Errorf("installing build artifact: %w", err)
 	}
+
+	if req.BuildDigest != "" {
+		if err := verifyDigest(dest, req.BuildDigest); err != nil {
+			os.Remove(dest)
+			return fmt.Errorf("downloaded artifact: %w", err)
+		}
+	}
+
 	return nil
+}
+
+func verifyDigest(path, expected string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("opening artifact for digest check: %w", err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return fmt.Errorf("reading artifact for digest check: %w", err)
+	}
+	got := "sha256:" + hex.EncodeToString(h.Sum(nil))
+	if got != expected {
+		return fmt.Errorf("expected %s, got %s", expected, got)
+	}
+	return nil
+}
+
+func redactURL(u string) string {
+	if i := strings.Index(u, "?"); i >= 0 {
+		return u[:i] + "?<redacted>"
+	}
+	return u
 }
 
 type AndroidPlatform struct {

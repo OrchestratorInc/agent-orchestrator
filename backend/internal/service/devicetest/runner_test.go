@@ -2,6 +2,8 @@ package devicetest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,11 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
+
+func digestOf(data []byte) string {
+	h := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(h[:])
+}
 
 type fakePlatform struct {
 	available    error
@@ -524,6 +531,7 @@ func TestParseXCResultUnrelatedPassRequestedSkipped(t *testing.T) {
 
 func TestBuildProvisioningFromURL(t *testing.T) {
 	apkContent := []byte("fake-apk-content-for-test")
+	digest := digestOf(apkContent)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(apkContent)
 	}))
@@ -534,12 +542,13 @@ func TestBuildProvisioningFromURL(t *testing.T) {
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "req-provision",
-		Platform:  "android",
-		DeviceID:  "serial-X",
-		BuildRef:  "pr-100-abc",
-		BuildURL:  srv.URL + "/builds/pr-100-abc.apk",
-		TestPlan:  "com.test/runner",
+		RequestID:   "req-provision",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "pr-100-abc",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/pr-100-abc.apk",
+		TestPlan:    "com.test/runner",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -576,9 +585,11 @@ func TestBuildProvisioningMissingNoURL(t *testing.T) {
 }
 
 func TestBuildProvisioningSkipsExisting(t *testing.T) {
+	content := []byte("pre-staged-artifact")
+	digest := digestOf(content)
 	buildDir := t.TempDir()
 	artifact := filepath.Join(buildDir, "existing-build.apk")
-	os.WriteFile(artifact, []byte("pre-staged-artifact"), 0o644)
+	os.WriteFile(artifact, content, 0o644)
 
 	fetched := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -591,12 +602,13 @@ func TestBuildProvisioningSkipsExisting(t *testing.T) {
 	runner := NewRunner(android, nil)
 
 	_, err := runner.StartTest(context.Background(), StartRequest{
-		RequestID: "req-existing",
-		Platform:  "android",
-		DeviceID:  "serial-X",
-		BuildRef:  "existing-build",
-		BuildURL:  srv.URL + "/builds/existing-build.apk",
-		TestPlan:  "com.test/runner",
+		RequestID:   "req-existing",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "existing-build",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/existing-build.apk",
+		TestPlan:    "com.test/runner",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -607,5 +619,95 @@ func TestBuildProvisioningSkipsExisting(t *testing.T) {
 	data, _ := os.ReadFile(artifact)
 	if string(data) != "pre-staged-artifact" {
 		t.Fatal("existing artifact was overwritten")
+	}
+}
+
+func TestBuildDigestMismatchRejected(t *testing.T) {
+	apkContent := []byte("correct-artifact")
+	wrongDigest := "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(apkContent)
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   "req-bad-digest",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "tampered-build",
+		BuildDigest: wrongDigest,
+		BuildURL:    srv.URL + "/builds/tampered-build.apk",
+		TestPlan:    "com.test/runner",
+	})
+	if err == nil {
+		t.Fatal("expected error for digest mismatch")
+	}
+	if !strings.Contains(err.Error(), "expected sha256:") {
+		t.Fatalf("error = %q, want digest verification failure", err.Error())
+	}
+	if _, statErr := os.Stat(filepath.Join(buildDir, "tampered-build.apk")); statErr == nil {
+		t.Fatal("mismatched artifact should have been removed")
+	}
+}
+
+func TestBuildDigestMismatchOnCachedArtifact(t *testing.T) {
+	staleContent := []byte("stale-or-corrupted-artifact")
+	correctDigest := digestOf([]byte("expected-content"))
+	buildDir := t.TempDir()
+	os.WriteFile(filepath.Join(buildDir, "stale-build.apk"), staleContent, 0o644)
+
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   "req-stale",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "stale-build",
+		BuildDigest: correctDigest,
+		TestPlan:    "com.test/runner",
+	})
+	if err == nil {
+		t.Fatal("expected error for stale cached artifact with wrong digest")
+	}
+	if !strings.Contains(err.Error(), "build digest mismatch") {
+		t.Fatalf("error = %q, want build digest mismatch", err.Error())
+	}
+}
+
+func TestBuildURLRedactedInErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	signedURL := srv.URL + "/builds/secret.apk?token=supersecret&sig=abc123"
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "req-redact",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "secret-build",
+		BuildURL:  signedURL,
+		TestPlan:  "com.test/runner",
+	})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "supersecret") {
+		t.Fatalf("signed URL leaked in error: %s", err.Error())
+	}
+	if strings.Contains(err.Error(), "sig=abc123") {
+		t.Fatalf("signed URL query leaked in error: %s", err.Error())
+	}
+	if !strings.Contains(err.Error(), "<redacted>") {
+		t.Fatalf("error should contain redacted URL, got: %s", err.Error())
 	}
 }
