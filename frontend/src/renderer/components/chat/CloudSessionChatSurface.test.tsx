@@ -368,15 +368,25 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].expectedAgentSwitch).toEqual({ transitionId: transition.id, harness: "claude-code" });
 		});
 
-		it("adopts a later native change once the worker has confirmed the switch choice", async () => {
+		it("does not save the inherited model and effort when changing permissions", async () => {
+			cloudMocks.getSession.mockResolvedValue({ session: { harness: "codex", currentModel: codexModel, currentReasoningEffort: "high" } });
+			cloudMocks.listChatModels.mockResolvedValue({ models: [{ id: codexModel, displayName: "Astra", default: true }] });
+			render(<QueryClientProvider client={new QueryClient()}><CloudSessionChatSurface session={{ ...cloudSession, cloud: { ...cloudSession.cloud, permissionMode: "trusted" } }} /></QueryClientProvider>);
+			await waitFor(() => expect(chat().snapshot.settings).toMatchObject({ model: codexModel, reasoningEffort: "high" }));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, approvalMode: "auto" }, "approvalMode"));
+			await act(async () => { await chat().onSend("Continue"); });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toStrictEqual({ text: "Continue", mode: "trusted", approvalMode: "auto" });
+		});
+
+		it.each([{}, { reasoningEffort: "high" }])("adopts a later native change after the worker confirms the model with %j", async (report) => {
 			const client = new QueryClient();
 			const key = `cloud-chat-native:org-1:${session.id}:codex`;
 			localStorage.setItem(key, JSON.stringify({ switched: true }));
 			localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`, JSON.stringify({ model: codexModel, reasoningEffort: "high" }));
 			const models = [{ id: "gpt-5", displayName: "Default", default: true }, { id: codexModel, displayName: "Astra" }];
-			cloudMocks.listChatModels.mockResolvedValue({ models, model: codexModel, reasoningEffort: "high" });
+			cloudMocks.listChatModels.mockResolvedValue({ models, model: codexModel, ...report });
 			render(<QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
-			await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ model: codexModel, reasoningEffort: "high" }));
+			await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ model: codexModel, ...report }));
 			cloudMocks.listChatModels.mockResolvedValue({ models, model: "gpt-5", reasoningEffort: "medium" });
 			await act(async () => { await client.invalidateQueries({ queryKey: ["cloud-chat-models"] }); });
 			await waitFor(() => expect(chat().snapshot.settings).toMatchObject({ model: "gpt-5", reasoningEffort: "medium" }));
@@ -826,8 +836,9 @@ describe("CloudSessionChatSurface", () => {
 		});
 
 		it("keeps the switch's model and effort as the new agent's choice, so its next message sends them", async () => {
+			localStorage.setItem(`cloud-chat-approval:org-1:${session.workspaceId}:claude-code`, JSON.stringify({ approvalMode: "default" }));
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-			const surface = (provider: WorkspaceSession["provider"]) => <QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, provider }} /></QueryClientProvider>;
+			const surface = (provider: WorkspaceSession["provider"]) => <QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, provider, cloud: { ...cloudSession.cloud, permissionMode: "trusted" } }} /></QueryClientProvider>;
 			const view = render(surface("codex"));
 			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.agents.length).toBeGreaterThan(1));
 			act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.onPendingChange({ harness: "claude-code", model: "sonnet", effort: "low" }));
@@ -837,9 +848,9 @@ describe("CloudSessionChatSurface", () => {
 				expect.objectContaining({ targetHarness: "claude-code", model: "sonnet", reasoningEffort: "low" }));
 			// The switch committed: the session now runs Claude Code, on the model and effort it was switched with.
 			view.rerender(surface("claude-code"));
-			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings).toMatchObject({ model: "sonnet", reasoningEffort: "low" }));
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings).toMatchObject({ model: "sonnet", reasoningEffort: "low", approvalMode: "default" }));
 			await act(async () => { await cloudMocks.chatProps.mock.lastCall?.[0].onSend("and again", undefined, "after-switch"); });
-			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "and again", model: "sonnet", reasoningEffort: "low" });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "and again", approvalMode: "default", model: "sonnet", reasoningEffort: "low" });
 
 			// On Claude the effort becomes High; then to Codex and back to Claude, switched on Low again.
 			act(() => cloudMocks.chatProps.mock.lastCall?.[0].onChooseSettings({ ...cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings, reasoningEffort: "high" }));

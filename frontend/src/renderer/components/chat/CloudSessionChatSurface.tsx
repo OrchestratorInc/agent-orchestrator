@@ -2620,7 +2620,8 @@ export function CloudSessionChatSurface({
 		: undefined;
 	const settingsKey = `cloud-chat-settings:${cloud?.orgId ?? ""}:${session.id}:${session.provider}`;
 	const nativeKey = `cloud-chat-native:${cloud?.orgId ?? ""}:${session.id}:${session.provider}`;
-	const projectKey = `cloud-chat-approval:${cloud?.orgId ?? ""}:${session.workspaceId}:${session.provider}`;
+	const approvalKey = (harness: string) => `cloud-chat-approval:${cloud?.orgId ?? ""}:${session.workspaceId}:${harness}`;
+	const projectKey = approvalKey(session.provider);
 	// The approval modes the session allows. A pick among them is kept even
 	// while the selected model cannot run it (approvalModes below), so it
 	// returns once a model that can is picked again.
@@ -2628,10 +2629,10 @@ export function CloudSessionChatSurface({
 	// settings.approvalMode is only the user's pick; the composer shows this
 	// default when there is none.
 	const shownDefaultApprovalMode = defaultApprovalMode(session.provider, sessionApprovalModes, cloud?.permissionMode, cloud?.currentApprovalMode);
-	const readSettings = () => {
-		const saved = readCloudTurnSettings(settingsKey);
-		const selectedMode = saved.approvalMode ?? readRememberedApprovalMode(projectKey);
-		return { ...saved, approvalMode: selectedMode && sessionApprovalModes.includes(selectedMode) ? selectedMode : undefined };
+	const readSettings = (saved = readCloudTurnSettings(settingsKey), harness: string = session.provider) => {
+		const selectedMode = saved.approvalMode ?? readRememberedApprovalMode(approvalKey(harness));
+		const allowed = allowedApprovalModes(harness, cloud?.permissionMode);
+		return { ...saved, approvalMode: selectedMode && allowed.includes(selectedMode) ? selectedMode : undefined };
 	};
 	const [selected, setSelected] = useState<{ key: string; settings: CloudTurnSettings }>(() => ({ key: settingsKey, settings: readSettings() }));
 	const ownSettings = selected.key === settingsKey ? selected.settings : readSettings();
@@ -3000,7 +3001,7 @@ export function CloudSessionChatSurface({
 		const seen = readSeenNativeSettings(nativeKey);
 		const same = (a: string, b: string) => sameCloudModel(catalog, a, b);
 		if (seen?.switched && ((current.model && (!native.model || !same(current.model, native.model))) ||
-			(current.reasoningEffort && current.reasoningEffort !== native.reasoningEffort))) return;
+			(current.reasoningEffort && native.reasoningEffort && current.reasoningEffort !== native.reasoningEffort))) return;
 		const unlisted = current.model && current.model === seen?.model && !seen.terminal &&
 			catalog.length > 0 && !cloudCatalogOffers(catalog, current.model) && current.model !== native.customModel;
 		if (unlisted && !eventsSettled) return;
@@ -3428,7 +3429,7 @@ export function CloudSessionChatSurface({
 			if (clientMessageId) settleSend(cloud.orgId, session.id, clientMessageId, { agentSwitch: { ...requested, transitionId } });
 			await cloudSwitch.finished(pick.harness, transitionId);
 			const targetKey = `cloud-chat-settings:${cloud.orgId}:${session.id}:${pick.harness}`;
-			const target = { key: targetKey, settings: rememberAgentSwitchPick(targetKey, pick) };
+			const target = { key: targetKey, settings: readSettings(rememberAgentSwitchPick(targetKey, pick), pick.harness) };
 			if (settingsRef.current.key === targetKey) {
 				settingsRef.current = target;
 				manualSelectionRef.current.version++;
@@ -4385,7 +4386,7 @@ export function CloudSessionChatSurface({
 				// The model and effort shown while the worker's list loads come back
 				// too; they are the session's, not a pick, so they are not saved.
 				const shownOnly = (key: "model" | "reasoningEffort") =>
-					current[key] === undefined && next[key] !== undefined && next[key] === pendingSettings?.[key];
+					picked !== key && current[key] === undefined && next[key] !== undefined && next[key] === shownSettings[key];
 				updateSettings({
 					...current,
 					...next,
