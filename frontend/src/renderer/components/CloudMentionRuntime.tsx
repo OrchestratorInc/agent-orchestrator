@@ -159,6 +159,8 @@ export function CloudMentionRuntime() {
 			body: row.body || undefined,
 			type: row.type,
 			watched: false,
+			// The session isn't on screen: alert even while AO is focused on another one.
+			alertWhenFocused: true,
 			// One toast per aside (each has its own row), else per session.
 			tag: target.asideId ? `cloud-aside:${target.asideId}` : `cloud-session:${row.sessionId}`,
 		});

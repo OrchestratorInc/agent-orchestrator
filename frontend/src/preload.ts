@@ -1105,7 +1105,7 @@ const api = {
 		},
 	},
 	notifications: {
-		show: (notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string }) =>
+		show: (notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }) =>
 			ipcRenderer.invoke("notifications:show", notification) as Promise<NotificationShowResult | undefined>,
 		setBadge: (count: number) => ipcRenderer.invoke("notifications:setBadge", count) as Promise<void>,
 		// While on, the window's timers keep their pace when it is hidden, so an

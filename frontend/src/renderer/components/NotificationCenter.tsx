@@ -535,6 +535,7 @@ export function NotificationRuntime() {
 					body: notification.body || undefined,
 					type: notification.type,
 					watched,
+					alertWhenFocused: notificationsRevampEnabled(useUiStore.getState()),
 				}).then((shown) => {
 					if (!watched && !shown?.toasted) showPopup();
 				}, () => {
@@ -607,6 +608,7 @@ export function NotificationRuntime() {
 				body: notification.body || undefined,
 				type: notification.type,
 				watched,
+				alertWhenFocused: notificationsRevampEnabled(useUiStore.getState()),
 			}).then((shown) => {
 				if (!watched && !shown?.toasted) showPopup();
 			}, () => {

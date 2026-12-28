@@ -1,4 +1,5 @@
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
+import { useUiStore } from "../stores/ui-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import type { NotificationDTO, NotificationsCache, NotificationsPage } from "./notifications";
@@ -894,6 +895,17 @@ describe("createNotificationsTransport", () => {
 				expect.objectContaining({ id: "after-clear" }),
 			]);
 		});
+	});
+
+	it("asks to alert while focused only with the Notifications revamp preview on", () => {
+		createNotificationsTransport(queryClient()).connect();
+		EventSourceStub.instances[0].dispatch("notification_created", notification({ id: "off" }));
+		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
+		EventSourceStub.instances[0].dispatch("notification_created", notification({ id: "on", sessionId: "mer-2" }));
+		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
+
+		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ id: "off", alertWhenFocused: false }));
+		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ id: "on", alertWhenFocused: true }));
 	});
 
 	it("marks the needs_input notification watched for the session the user is already looking at", () => {

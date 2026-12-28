@@ -5,6 +5,8 @@ import { aoBridge } from "./bridge";
 import { apiClient, eventStreamBaseUrl, getApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { captureRendererEvent } from "./telemetry";
+import { notificationsRevampEnabled } from "./notifications-revamp";
+import { useUiStore } from "../stores/ui-store";
 
 export type NotificationDTO = components["schemas"]["NotificationResponse"];
 export type NotificationsPage = components["schemas"]["ListNotificationsResponse"];
@@ -556,6 +558,7 @@ export function createNotificationsTransport(
 						body: event.notification.body || undefined,
 						type,
 						watched: event.watched,
+						alertWhenFocused: notificationsRevampEnabled(useUiStore.getState()),
 					}).then((shown) => {
 						// The daemon sends the in_app and mobile_push events; the OS
 						// toast is only known here.

@@ -29,12 +29,17 @@ export function shouldSignalAttention(type: string | undefined): boolean {
 /**
  * Whether the person is already looking at what a notification is about, so
  * its visual signals (toast, dock bounce, taskbar flash) are skipped: the
- * renderer says that session is open on screen while the window is visible and
- * focused (`watched`). Any other notification alerts, even while Orchestrator
- * has focus.
+ * renderer says it is on screen (`watched`), or the window has focus. A
+ * notification that asks to alert while focused (a cloud mention or aside
+ * reply, or any with the Notifications revamp preview on) counts only
+ * `watched`, so it alerts even while AO's window is focused on another session.
  */
-export function alreadyLooking(notification: { watched?: boolean }): boolean {
-	return notification.watched === true;
+export function alreadyLooking(
+	windowFocused: boolean,
+	notification: { watched?: boolean; alertWhenFocused?: boolean },
+): boolean {
+	if (notification.watched === true) return true;
+	return windowFocused && notification.alertWhenFocused !== true;
 }
 
 /**

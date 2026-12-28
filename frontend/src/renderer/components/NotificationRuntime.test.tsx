@@ -171,7 +171,7 @@ describe("NotificationRuntime Cloud notifications", () => {
 				</QueryClientProvider>,
 			);
 			expect(show).toHaveBeenCalledTimes(1);
-			expect(show).toHaveBeenCalledWith({ id: "cloud-notification:new", title: "Cloud new", body: "Waiting on you", type: "needs_input", watched: false });
+			expect(show).toHaveBeenCalledWith({ id: "cloud-notification:new", title: "Cloud new", body: "Waiting on you", type: "needs_input", watched: false, alertWhenFocused: false });
 
 			act(() => { for (const listener of clickListeners) listener("cloud-notification:new"); });
 			expect(navigateToSession).toHaveBeenCalledWith("cloud-proj", "cloud-sess");
