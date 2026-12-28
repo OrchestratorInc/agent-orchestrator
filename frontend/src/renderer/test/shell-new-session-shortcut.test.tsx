@@ -668,7 +668,7 @@ beforeEach(() => {
 	shellMocks.queryClient.getQueryData.mockReset().mockReturnValue(workspaces);
 	shellMocks.queryClient.getQueryState.mockReset().mockReturnValue({ dataUpdatedAt: 0 });
 	shellMocks.queryClient.refetchQueries.mockReset().mockResolvedValue(undefined);
-	shellMocks.queryClient.getQueriesData.mockReset().mockReturnValue([]);
+	shellMocks.queryClient.getQueriesData.mockReset().mockReturnValue([[["cloud-shared-workspaces", "", "test-user"], []]]);
 	useUiStore.setState({
 		legacySidebar: false,
 		projectCreationPending: false,
@@ -2456,6 +2456,25 @@ describe("shell session deep links", () => {
 		}
 	});
 
+	it("rechecks a share when Chat starts and fails during the external read", async () => {
+		const url = "ao://sessions/proj-cloud/chat";
+		const getSession = vi.fn(async (_orgId: string, id: string) => {
+			throw new CloudCpError("failed", { status: id === "chat" ? 503 : 404 });
+		});
+		const click = await renderCloudChat(getSession, url);
+		let release!: () => void;
+		const read = shellMocks.queryClient.refetchQueries.mockImplementationOnce(() => new Promise<undefined>((done) => { release = () => done(undefined); }));
+		const shared = [{ id: "shared", kind: "cloud", sessions: [{ id: "worker" }] }];
+		shellMocks.queryClient.getQueriesData.mockReturnValueOnce([[["cloud-shared-workspaces", "", "test-user"], shared]]);
+		await act(async () => { emitSessionDeepLink("ao-app://sessions/shared/worker"); });
+		expect(read).toHaveBeenCalledTimes(1);
+		await act(async () => { click(url); });
+		await act(async () => { release(); });
+		expect(read).toHaveBeenCalledTimes(2);
+		expect(shellMocks.navigate).not.toHaveBeenCalled();
+		expect(screen.getByRole("dialog", { name: "You don't have access to this session" })).toBeInTheDocument();
+	});
+
 	it.each(["active", "revoked"])("rechecks a held external share on release (%s)", async (access) => {
 		const url = "ao://sessions/proj-cloud/chat";
 		let refuse!: () => void;
@@ -2634,8 +2653,11 @@ describe("shell session deep links", () => {
 		// A failed refresh cannot confirm a previously shared session.
 		shellMocks.queryClient.refetchQueries.mockRejectedValueOnce(new Error("offline"));
 		emitSessionDeepLink("ao-app://sessions/proj-other-org/sess-other-org");
-		await screen.findByRole("dialog", { name: "You don't have access to this session" });
+		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toContain("try again"));
+		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(shellMocks.navigate).toHaveBeenCalledTimes(2);
+		emitSessionDeepLink("ao-app://sessions/proj-other-org/sess-other-org");
+		await waitFor(() => expect(shellMocks.navigate).toHaveBeenCalledTimes(3));
 		emitSessionDeepLink("ao-app://projects/proj-private");
 		await screen.findByRole("dialog", { name: "You don't have access to this project" });
 	});

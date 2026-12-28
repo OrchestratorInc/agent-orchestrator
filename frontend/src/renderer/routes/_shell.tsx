@@ -1691,6 +1691,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	type LinkDelivery = { rawUrl: string; destination?: "cloud" | MachineTarget; pending?: boolean; projectLookup?: boolean; deferred?: () => void };
 	const externalLink = useRef<LinkDelivery | null>(null);
 	const chatLink = useRef<LinkDelivery | null>(null);
+	const chatSequence = useRef(0);
 	const [linkNoAccess, setLinkNoAccess] = useState<LinkNoAccess | null>(null);
 	// Another account's lookup must not answer for this one.
 	useEffect(() => {
@@ -1702,18 +1703,24 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		try {
 			await queryClient.refetchQueries({ queryKey, exact: true }, { throwOnError: true });
 		} catch {
-			return false;
+			return undefined;
 		}
-		return queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey, exact: true, type: "active", fetchStatus: "idle" }).some(([, data]) => data?.some(found) === true);
+		// A paused or inactive query has no fresh decision about this grant.
+		const rows = queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey, exact: true, type: "active", fetchStatus: "idle" })[0]?.[1];
+		return rows?.some(found);
 	}, [cloudBaseUrl, cloudUserId, queryClient]);
 	// A share can be revoked while Chat holds an external open. Defer the
 	// check itself, including if Chat started during the read.
-	const confirmShare = useCallback((delivery: LinkDelivery, found: (entry: WorkspaceSummary) => boolean, answer: (shared: boolean) => void) => {
+	const confirmShare = useCallback((delivery: LinkDelivery, found: (entry: WorkspaceSummary) => boolean, answer: (shared: boolean | undefined) => void) => {
 		const held = () => externalLink.current === delivery && chatLink.current !== null;
 		const read = () => {
+			const started = chatSequence.current;
 			void sharedListHas(found).then((shared) => {
+				if (externalLink.current !== delivery && chatLink.current !== delivery) return;
 				if (held()) delivery.deferred = read;
-				else if (externalLink.current === delivery || chatLink.current === delivery) answer(shared);
+				// Chat may have both started and finished during this read.
+				else if (started !== chatSequence.current) read();
+				else answer(shared);
 			});
 		};
 		if (held()) delivery.deferred = read;
@@ -1729,6 +1736,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				void navigate(projectNavigateTarget(projectId, hostId));
 			});
 			const checkShare = () => confirmShare(delivery, (entry) => entry.id === projectId, (shared) => {
+				if (shared === undefined) return finish(() => useUiStore.getState().showGlobalToast(t("profile.offline")));
 				if (shared) open();
 				else finish(() => setLinkNoAccess({ kind: "project", signedOut: false, email: cloudAccount?.user.email }));
 			});
@@ -1817,6 +1825,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			}
 			if (source === "external") chatLink.current = null;
 			const fromChat = source === "chat";
+			if (fromChat) chatSequence.current++;
 			const slot = fromChat ? chatLink : externalLink;
 			const delivery: LinkDelivery = { rawUrl, destination: source === "pendingExternal" ? externalLink.current?.destination : undefined };
 			slot.current = delivery;
@@ -1884,6 +1893,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				confirmShare(delivery, (entry) => entry.id === target.projectId
 					&& (!workspace?.cloudOrgId || entry.cloudOrgId === workspace.cloudOrgId)
 					&& entry.sessions.some((session) => session.id === target.sessionId), (shared) => {
+					if (shared === undefined) return finish(() => useUiStore.getState().showGlobalToast(t("profile.offline")));
 					if (shared) open(target.projectId, target.sessionId);
 					else finish(() => setLinkNoAccess({ kind: "session", signedOut: false, email: cloudAccount?.user.email }));
 				});
