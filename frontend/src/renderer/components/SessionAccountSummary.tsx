@@ -9,6 +9,7 @@ import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAcc
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { useSettings } from "../hooks/useSettings";
 import { type SessionInterfaceContext, type SessionInterfaceTransition, type SessionInterfaceTransitionStatus, acceptSessionTransition, interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { isCloudAgent } from "../../../../packages/shared/cloud/agents";
 import { refreshAccountQueries } from "../lib/account-queries";
@@ -289,13 +290,15 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const { t } = useTranslation();
 	const { agentAccounts, isError: offeringError, isLoading: offeringLoading } = useCloudOffering();
 	const { loading: cloudStarting } = useCloudCp(Boolean(session.cloud));
+	// Only watches the read useCloudCp makes, which stays "loading" after that read fails.
+	const { error: settingsError } = useSettings(undefined, false);
 	const meUserId = useCloudMeUserId(Boolean(session.cloud));
 	const orgId = session.cloud?.orgId;
 	const creator = session.cloud?.createdByUserId;
 	const loginUserId = meUserId || liveUserId;
 	const privateAgent = Boolean(orgId && !session.cloud?.shared && isCloudAgent(session.provider));
 	const ownerPending = privateAgent && !session.isTerminated && !meUserId && !offeringError;
-	const ownerLoading = ownerPending && (cloudStarting || offeringLoading) && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
+	const ownerLoading = ownerPending && ((cloudStarting && !settingsError) || offeringLoading) && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
 	const ownLogin = Boolean(privateAgent && loginUserId &&
 		(creator === loginUserId || (meUserId && !agentAccounts && !creator)));
 	const ownsAccounts = ownLogin && agentAccounts && !session.isTerminated;
