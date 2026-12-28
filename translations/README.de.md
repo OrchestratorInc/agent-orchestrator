@@ -19,7 +19,8 @@
 
 <br />
 
-[**Orchestrator.inc holen**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [Dokumentation](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [Mitwirken](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Orchestrator.inc holen**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [Schnellstart](#schnellstart)<br />
+[Dokumentation](https://docs.orchestrator.inc) · [Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases) · [Mitwirken](../CONTRIBUTING.md) · [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · **Deutsch** · [Português (Brasil)](README.pt-BR.md)
 
@@ -34,6 +35,27 @@
 ## Warum Orchestrator.inc
 
 Ein Coding-Agent kann eine Aufgabe erledigen. Mehrere parallel zu betreiben heißt: die Arbeit aufteilen, Branch-Konflikte vermeiden und jede Änderung durch CI, Review und Merge begleiten. Orchestrator.inc bietet dafür einen Desktop-Workspace. Bei lokalen Projekten arbeiten die Worker in separaten Git-Worktrees auf deinem Rechner.
+
+## Schnellstart
+
+Starte einen lokalen Worker und prüfe seinen ersten Diff. Du brauchst Git ab Version 2.25. Wähle einen lokalen Klon, bei dem der Basisbranch des Workers (meist der Standardbranch des Remotes) bereits die Datei `README.md` enthält. Rein lokale Commits können im Worktree des Workers fehlen.
+
+1. **[Lade die Desktop-App herunter](https://orchestrator.inc/download/)** (macOS, Windows oder Linux), installiere sie und öffne Orchestrator. Die App startet den lokalen Daemon. Die CLI `ao` brauchst du dafür nicht.
+2. **Verbinde einen Coding-Agenten.** Installiere einen [unterstützten Agenten](#unterstützte-agenten) wie Claude Code oder Codex und melde dich bei ihm an. Das geht bei der Einrichtung unter **Harnesses** oder später unter **Settings → Agents**. Für GitHub-Projekte installierst du die [GitHub CLI](https://cli.github.com/) und meldest dich mit `gh auth login` an.
+3. **Füge dein Repository hinzu.** Nutze den Dialog, der sich nach der Einrichtung öffnet, oder klicke auf **+** neben **Projects** oder **Orchestrators**. Wähle **On this computer**, falls die Option erscheint.
+
+   - **New project** — Wähle **Open a local folder** und dann deinen Klon. Klicke auf **Create and start**, wenn du dazu aufgefordert wirst.
+   - **New orchestrator** — Wenn du **Start from scratch** siehst, wähle es aus, gehe nach der Eingabe von Name und Ziel weiter und wähle **Add a local folder**. Andernfalls klicke auf **Create orchestrator** und dann auf **Open a local folder**. Lass nur deinen Klon ausgewählt und klicke auf **Continue**.
+
+   Für **New orchestrator** brauchst du ein Remote namens `origin`. Wenn Orchestrator anbietet, ein GitHub-Repository zu erstellen und deinen Code dorthin zu pushen, wähle **Pick another repo**, damit du nichts veröffentlichst.
+
+4. **Starte einen einzelnen Worker.** Klicke in der Seitenleiste mit der rechten Maustaste auf dein Projekt oder deinen Orchestrator und wähle **New task** (auf dem Projektboard **+ Task**). Prüfe das Ziel und den Agenten und sende dann diesen Prompt.
+
+   > Wenn REPOS.md einen Repository-Ordner auflistet, arbeite in diesem Ordner. Ergänze am Anfang der README.md einen Satz, der erklärt, was dieses Projekt macht. Ändere nur diese Datei. Erstelle keinen Commit, pushe nichts und öffne keinen Pull Request.
+
+5. **Prüfe den Diff.** Öffne in der Session des Workers **Files → Changes → Uncommitted** und wähle die `README.md` deines Repositorys. Der Diff sollte einen neuen Satz zeigen. Dein ursprünglicher Checkout sollte unverändert sein.
+
+Direkte Downloads findest du unter [Installation](#installation). Der [ausführliche Schnellstart](https://docs.orchestrator.inc/quickstart/) führt dich bis zum Review des Pull Requests.
 
 ## Funktionen
 

@@ -19,7 +19,8 @@
 
 <br />
 
-[**获取 Orchestrator.inc**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [文档](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [版本](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [参与贡献](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**获取 Orchestrator.inc**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [快速开始](#快速开始)<br />
+[文档](https://docs.orchestrator.inc) · [版本](https://github.com/OrchestratorInc/agent-orchestrator/releases) · [参与贡献](../CONTRIBUTING.md) · [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -34,6 +35,27 @@
 ## 为什么选择 Orchestrator.inc
 
 一个编程智能体可以完成一项任务。同时运行多个智能体，就意味着要拆分工作、避免分支冲突，并跟踪每项变更走完 CI、评审和合并。Orchestrator.inc 正是为此打造的桌面工作区。在本地项目中，每个 worker 都在你的电脑上使用独立的 Git worktree。
+
+## 快速开始
+
+在本地启动一个 worker，查看它的首次改动。你需要 Git 2.25 或更高版本。请选择一个本地克隆，确保 worker 的基准分支（通常是远程仓库的默认分支）中已有 `README.md`。仅存在于本地的提交可能不会出现在 worker 的 worktree 中。
+
+1. **[下载桌面应用](https://orchestrator.inc/download/)**，选择适用于 macOS、Windows 或 Linux 的版本，安装后打开 Orchestrator。应用会启动本地守护进程，无需使用 `ao` 命令行工具。
+2. **连接编程智能体。** 在初始设置的 **Harnesses** 或 **Settings → Agents** 中安装并登录[支持的智能体](#支持的智能体)，例如 Claude Code 或 Codex。对于 GitHub 项目，请安装 [GitHub CLI](https://cli.github.com/)，然后运行 `gh auth login` 登录。
+3. **添加仓库。** 使用初始设置完成后弹出的对话框，或点击 **Projects** 或 **Orchestrators** 旁的 **+**。如果看到 **On this computer**，请选择它。
+
+   - **New project** — 选择 **Open a local folder**，然后选中克隆到本地的仓库。若有提示，点击 **Create and start**。
+   - **New orchestrator** — 如果看到 **Start from scratch**，请选择它，完成名称和目标设置后选择 **Add a local folder**。否则，点击 **Create orchestrator**，再点击 **Open a local folder**。确保只选中了你克隆的仓库，然后点击 **Continue**。
+
+   使用 **New orchestrator** 时，需要配置名为 `origin` 的远程仓库。如果系统提示你创建 GitHub 仓库并推送代码，请选择 **Pick another repo**，以免发布代码。
+
+4. **启动一个 worker。** 在侧边栏中右键点击项目或编排器，选择 **New task**（在项目看板上点击 **+ Task**）。确认任务的执行位置和智能体后，发送以下提示词。
+
+   > 如果 REPOS.md 列出了仓库目录，请在该目录中工作。在 README.md 开头附近添加一句话，说明这个项目的用途。只修改这个文件。不要提交、推送或创建拉取请求。
+
+5. **查看差异。** 在 worker 会话中打开 **Files → Changes → Uncommitted**，选择仓库中的 `README.md`。确认只新增了一句话，并且原来的工作目录没有变化。
+
+直接下载链接见[安装](#安装)。如需将任务推进到拉取请求评审阶段，请参阅[完整的快速开始指南](https://docs.orchestrator.inc/quickstart/)。
 
 ## 功能
 

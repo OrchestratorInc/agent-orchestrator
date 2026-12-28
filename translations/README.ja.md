@@ -19,7 +19,8 @@
 
 <br />
 
-[**Orchestrator.inc を入手**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [ドキュメント](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [リリース](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [コントリビューション](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Orchestrator.inc を入手**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [クイックスタート](#クイックスタート)<br />
+[ドキュメント](https://docs.orchestrator.inc) · [リリース](https://github.com/OrchestratorInc/agent-orchestrator/releases) · [コントリビューション](../CONTRIBUTING.md) · [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -34,6 +35,27 @@
 ## Orchestrator.inc を使う理由
 
 1 つのコーディングエージェントなら、1 つのタスクを処理できます。しかし複数を動かすとなると、作業を分割し、ブランチの衝突を防ぎ、すべての変更を CI、レビュー、マージまで見届ける必要があります。Orchestrator.inc はそのためのデスクトップワークスペースです。ローカルプロジェクトでは、各ワーカーが手元のマシン上で専用の Git worktree を使って作業します。
+
+## クイックスタート
+
+ローカルでワーカーを 1 つ起動し、最初の差分を確認します。Git 2.25 以降が必要です。ワーカーのベースブランチ（通常はリモートのデフォルトブランチ）にすでに `README.md` があるローカルクローンを選んでください。ローカルにしかないコミットはワーカーの worktree に反映されないことがあります。
+
+1. **[デスクトップアプリをダウンロード](https://orchestrator.inc/download/)** します。macOS、Windows、Linux 用のいずれかをインストールし、Orchestrator を開きます。アプリがローカルのデーモンを起動するので、`ao` CLI を使う必要はありません。
+2. **コーディングエージェントを接続します。** 初期設定の **Harnesses** または **Settings → Agents** で、Claude Code や Codex などの[対応エージェント](#対応エージェント)をインストールし、サインインします。GitHub のプロジェクトでは、[GitHub CLI](https://cli.github.com/) をインストールし、`gh auth login` でサインインします。
+3. **リポジトリを追加します。** 初期設定後に開くダイアログを使うか、**Projects** または **Orchestrators** の横にある **+** をクリックします。**On this computer** が表示されたら選択します。
+
+   - **New project** — **Open a local folder** を選び、クローンしたフォルダーを指定します。必要に応じて **Create and start** をクリックします。
+   - **New orchestrator** — **Start from scratch** が表示されたら選択し、名前と目標の設定画面を経て **Add a local folder** を選びます。表示されない場合は **Create orchestrator**、続いて **Open a local folder** をクリックします。クローンしたフォルダーだけを選択した状態で **Continue** をクリックします。
+
+   **New orchestrator** には `origin` という名前のリモートが必要です。GitHub リポジトリを作成してコードをプッシュするよう求められたら、公開を避けるために **Pick another repo** を選びます。
+
+4. **ワーカーを 1 つ起動します。** サイドバーでプロジェクトまたはオーケストレーターを右クリックし、**New task**（プロジェクトのボードでは **+ Task**）を選びます。実行先とエージェントを確認して、次のメッセージを送信します。
+
+   > REPOS.md にリポジトリのフォルダーが記載されている場合は、その中で作業してください。README.md の冒頭付近に、このプロジェクトが何をするものかを説明する文を 1 文追加してください。変更するのはこのファイルだけです。コミット、プッシュ、プルリクエストの作成はしないでください。
+
+5. **差分を確認します。** ワーカーのセッションで **Files → Changes → Uncommitted** を開き、リポジトリの `README.md` を選びます。差分に 1 文だけ追加され、元のチェックアウトに変更がないことを確認します。
+
+直接ダウンロードするには[インストール](#インストール)をご覧ください。タスクをプルリクエストのレビューまで進める手順は[クイックスタートの詳細版](https://docs.orchestrator.inc/quickstart/)にあります。
 
 ## 機能
 

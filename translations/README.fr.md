@@ -19,7 +19,8 @@
 
 <br />
 
-[**Télécharger Orchestrator.inc**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [Documentation](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [Versions](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [Contribuer](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Télécharger Orchestrator.inc**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [Démarrage rapide](#démarrage-rapide)<br />
+[Documentation](https://docs.orchestrator.inc) · [Versions](https://github.com/OrchestratorInc/agent-orchestrator/releases) · [Contribuer](../CONTRIBUTING.md) · [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Français** · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -34,6 +35,27 @@
 ## Pourquoi Orchestrator.inc
 
 Un agent de développement peut prendre en charge une tâche. En faire tourner plusieurs implique de découper le travail, d'éviter les collisions entre branches et de suivre chaque changement à travers la CI, la revue et la fusion. Orchestrator.inc propose un espace de travail de bureau conçu pour cela. Pour les projets locaux, chaque worker travaille dans son propre worktree Git sur votre machine.
+
+## Démarrage rapide
+
+Lancez un worker local et vérifiez son premier diff. Il vous faut Git 2.25 ou une version ultérieure. Choisissez un clone local où la branche de base du worker (généralement la branche par défaut du dépôt distant) contient déjà `README.md`. Les commits uniquement locaux peuvent être absents du worktree du worker.
+
+1. **[Téléchargez l'application de bureau](https://orchestrator.inc/download/)** pour macOS, Windows ou Linux, installez-la et ouvrez Orchestrator. L'application démarre le daemon local. Vous n'avez pas besoin de la CLI `ao`.
+2. **Connectez un agent de développement.** Installez un [agent pris en charge](#agents-pris-en-charge) comme Claude Code ou Codex et connectez-vous à votre compte dans **Harnesses** lors de la configuration ou dans **Settings → Agents**. Pour les projets GitHub, installez la [CLI GitHub](https://cli.github.com/) et connectez-vous avec `gh auth login`.
+3. **Ajoutez votre dépôt.** Utilisez la boîte de dialogue qui s'ouvre après la configuration ou cliquez sur **+** à côté de **Projects** ou de **Orchestrators**. Choisissez **On this computer** si cette option est proposée.
+
+   - **New project** — Choisissez **Open a local folder** et sélectionnez votre clone. Cliquez sur **Create and start** si l'application vous le demande.
+   - **New orchestrator** — Si **Start from scratch** apparaît, sélectionnez cette option, passez l'étape du nom et de l'objectif, puis choisissez **Add a local folder**. Sinon, cliquez sur **Create orchestrator**, puis sur **Open a local folder**. Gardez uniquement votre clone sélectionné et cliquez sur **Continue**.
+
+   **New orchestrator** nécessite un dépôt distant nommé `origin`. Si l'application vous propose de créer un dépôt GitHub et d'y pousser votre code, choisissez **Pick another repo** pour éviter de le publier.
+
+4. **Lancez un seul worker.** Dans la barre latérale, faites un clic droit sur votre projet ou votre orchestrateur et choisissez **New task** (**+ Task** sur le tableau du projet). Vérifiez la destination et l'agent, puis envoyez ce message.
+
+   > Si REPOS.md indique un dossier pour le dépôt, travaille dans ce dossier. Ajoute au début de README.md une phrase qui explique ce que fait le projet. Ne modifie que ce fichier. Ne fais ni commit ni push et n'ouvre pas de pull request.
+
+5. **Vérifiez le diff.** Dans la session du worker, ouvrez **Files → Changes → Uncommitted** et sélectionnez le fichier `README.md` de votre dépôt. Le diff devrait montrer une nouvelle phrase. Votre copie de travail d'origine devrait rester intacte.
+
+Consultez la section [Installation](#installation) pour les téléchargements directs ou suivez le [guide de démarrage rapide complet](https://docs.orchestrator.inc/quickstart/) pour mener une tâche jusqu'à la revue de la pull request.
 
 ## Fonctionnalités
 

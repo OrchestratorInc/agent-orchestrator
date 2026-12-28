@@ -19,7 +19,8 @@
 
 <br />
 
-[**Orchestrator.inc 받기**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [문서](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [릴리스](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [기여하기](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Orchestrator.inc 받기**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [빠른 시작](#빠른-시작)<br />
+[문서](https://docs.orchestrator.inc) · [릴리스](https://github.com/OrchestratorInc/agent-orchestrator/releases) · [기여하기](../CONTRIBUTING.md) · [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -34,6 +35,27 @@
 ## 왜 Orchestrator.inc인가
 
 코딩 에이전트 하나는 작업 하나를 처리할 수 있습니다. 여러 에이전트를 실행하려면 작업을 나누고, 브랜치 충돌을 막고, 모든 변경 사항을 CI, 리뷰, 머지까지 추적해야 합니다. Orchestrator.inc는 이를 위한 데스크톱 워크스페이스입니다. 로컬 프로젝트에서는 각 워커가 내 컴퓨터의 별도 Git worktree에서 작업합니다.
+
+## 빠른 시작
+
+로컬 워커 하나를 실행하고 첫 번째 변경 사항을 확인해 보세요. Git 2.25 이상이 필요합니다. 워커의 기준 브랜치(일반적으로 원격 저장소의 기본 브랜치)에 이미 `README.md`가 있는 로컬 복제본을 선택하세요. 로컬에만 있는 커밋은 워커의 worktree에 반영되지 않을 수 있습니다.
+
+1. **[데스크톱 앱을 다운로드하세요.](https://orchestrator.inc/download/)** macOS, Windows 또는 Linux용 앱을 설치하고 Orchestrator를 여세요. 앱이 로컬 데몬을 시작하므로 `ao` CLI를 사용할 필요가 없습니다.
+2. **코딩 에이전트를 연결하세요.** 초기 설정의 **Harnesses** 또는 **Settings → Agents**에서 Claude Code나 Codex 같은 [지원 에이전트](#지원-에이전트)를 설치하고 로그인하세요. GitHub 프로젝트라면 [GitHub CLI](https://cli.github.com/)를 설치하고 `gh auth login`으로 로그인하세요.
+3. **저장소를 추가하세요.** 초기 설정 후 열리는 대화 상자를 사용하거나 **Projects** 또는 **Orchestrators** 옆의 **+** 버튼을 클릭하세요. **On this computer**가 보이면 선택하세요.
+
+   - **New project** — **Open a local folder**를 선택하고 로컬 복제본을 지정하세요. 메시지가 표시되면 **Create and start**를 클릭하세요.
+   - **New orchestrator** — **Start from scratch**가 보이면 선택한 뒤 이름과 목표 설정 단계를 거쳐 **Add a local folder**를 선택하세요. 보이지 않으면 **Create orchestrator**를 클릭한 뒤 **Open a local folder**를 클릭하세요. 로컬 복제본만 선택한 상태에서 **Continue**를 클릭하세요.
+
+   **New orchestrator**에는 `origin`이라는 원격 저장소가 필요합니다. GitHub 저장소를 만들고 코드를 푸시하라는 메시지가 표시되면 **Pick another repo**를 선택해 코드가 게시되지 않도록 하세요.
+
+4. **워커 하나를 시작하세요.** 사이드바에서 프로젝트나 오케스트레이터를 마우스 오른쪽 버튼으로 클릭하고 **New task**를 선택하세요. 프로젝트 보드에서는 **+ Task**를 클릭하세요. 실행 대상과 에이전트를 확인한 뒤 다음 메시지를 보내세요.
+
+   > REPOS.md에 저장소 폴더가 나와 있으면 그 안에서 작업하세요. README.md 앞부분에 이 프로젝트가 하는 일을 설명하는 문장 하나를 추가하세요. 이 파일만 수정하세요. 커밋하거나 푸시하거나 풀 리퀘스트를 열지 마세요.
+
+5. **변경 사항을 확인하세요.** 워커 세션에서 **Files → Changes → Uncommitted**를 열고 저장소의 `README.md`를 선택하세요. 문장 하나만 추가되었고 원래 체크아웃한 작업 폴더에는 변경 사항이 없는지 확인하세요.
+
+직접 다운로드 링크는 [설치](#설치)를 참고하세요. 작업을 풀 리퀘스트 리뷰까지 진행하려면 [전체 빠른 시작 가이드](https://docs.orchestrator.inc/quickstart/)를 따라 하세요.
 
 ## 기능
 
