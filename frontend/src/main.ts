@@ -59,7 +59,7 @@ import {
 	setUpdateSettings,
 	setMacDifferentialUpdates,
 	returnToHome,
-	getMacInstallBlocker,
+	getInstallBlocker,
 	type UpdateCheckOptions,
 } from "./main/auto-updater";
 import { REMOTE_APP_UPDATE_ACTION, runRemoteAppUpdate } from "./main/remote-app-update";
@@ -2494,7 +2494,7 @@ function establishBrowserRuntimeLink(): void {
 				return runRemoteAppUpdate({
 					packaged: app.isPackaged,
 					hasUnsavedDrafts: () => chatDraftRisks.length > 0,
-					installBlocker: getMacInstallBlocker,
+					installBlocker: getInstallBlocker,
 					check: () => checkForUpdatesNow(path.dirname(rfp)),
 					download: () => downloadUpdateNow(),
 					status: getUpdateStatus,
@@ -5264,7 +5264,9 @@ ipcMain.on(TRAY_SET_ATTENTION_STATE_CHANNEL, (event, state) => trayLifecycle.han
 // the user can see Orchestrator again and the macOS update helper may exit.
 // Loading the HTML or merely observing a new PID is not success.
 ipcMain.on("updates:shellShown", (event) => {
-	if (!app.isPackaged || process.platform !== "darwin" || event.sender !== getShellWebContents()) return;
+	if (!app.isPackaged || event.sender !== getShellWebContents()) return;
+	if (process.platform === "linux") void detectPostUpdateRelaunch();
+	if (process.platform !== "darwin") return;
 	const runFile = runFilePath();
 	if (!runFile) return;
 	void acknowledgeMacUpdateRestart({

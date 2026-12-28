@@ -1,8 +1,10 @@
 // @vitest-environment node
+import { once } from "node:events";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, assert, beforeEach, expect, it } from "vitest";
+import { watchAppImageRelaunch } from "./linux-update-relaunch";
 import { consumeUpdateRelaunchFlag, markUpdateRelaunch } from "./update-relaunch-flag";
 
 let root: string;
@@ -49,4 +51,24 @@ it("never throws on a marker that is not a JSON object", async () => {
 		);
 		await expect(readFile(markerFile(root), "utf8")).rejects.toThrow();
 	}
+});
+
+it.skipIf(process.platform !== "linux")("retries the installed image only while its own restart is unacknowledged", async () => {
+	const image = path.join(root, "A new 'build'.AppImage");
+	const marker = await markUpdateRelaunch({ stateDir: root, version: "2.0.0" });
+	const launches = path.join(root, "launches");
+	await writeFile(image, `#!/bin/sh
+echo "$APPIMAGE_SILENT_INSTALL" >> "${launches}"
+rm "${marker.file}"
+`, { mode: 0o755 });
+	const exitedPID = 2_147_483_647;
+	const retry = watchAppImageRelaunch(image, marker, exitedPID, 0.25);
+	assert(retry);
+	await once(retry, "exit");
+	const next = await markUpdateRelaunch({ stateDir: root, version: "3.0.0" });
+	const stale = watchAppImageRelaunch(image, marker, exitedPID, 0.25);
+	assert(stale);
+	await once(stale, "exit");
+	expect(await readFile(launches, "utf8")).toBe("true\n");
+	expect(await readFile(next.file, "utf8")).toBe(next.contents);
 });

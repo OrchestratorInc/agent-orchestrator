@@ -22,6 +22,8 @@ import path from "node:path";
 const RELAUNCH_FLAG_FILE = "relaunch-flag.json";
 const FLAG_LIFETIME_MS = 30 * 60_000;
 
+export type RelaunchMarker = { file: string; contents: string };
+
 type RelaunchFlag = {
 	version: string;
 	fromPID: number;
@@ -32,10 +34,12 @@ function flagDir(stateDir: string): string {
 	return path.join(stateDir, "update-restart");
 }
 
-async function atomicJSON(file: string, value: unknown): Promise<void> {
+async function atomicJSON(file: string, value: unknown): Promise<RelaunchMarker> {
+	const contents = JSON.stringify(value);
 	const temporary = `${file}.${randomUUID()}.tmp`;
-	await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
+	await writeFile(temporary, contents, { mode: 0o600 });
 	await rename(temporary, file);
+	return { file, contents };
 }
 
 /** Written on the quitAndInstall path, just before the app hands off to the installer. */
@@ -44,7 +48,7 @@ export async function markUpdateRelaunch(options: {
 	version: string;
 	pid?: number;
 	now?: number;
-}): Promise<void> {
+}): Promise<RelaunchMarker> {
 	const dir = flagDir(options.stateDir);
 	// mac-update-progress already ensures this directory on darwin; recreate it
 	// defensively so the non-darwin path (no helper) does not depend on that.
@@ -54,7 +58,7 @@ export async function markUpdateRelaunch(options: {
 		fromPID: options.pid ?? process.pid,
 		startedAt: options.now ?? Date.now(),
 	};
-	await atomicJSON(path.join(dir, RELAUNCH_FLAG_FILE), flag);
+	return atomicJSON(path.join(dir, RELAUNCH_FLAG_FILE), flag);
 }
 
 /**
