@@ -4867,6 +4867,27 @@ describe("CloudSessionChatSurface", () => {
 			expect(await sentMode("switched")).toBeUndefined();
 			expect(cloudMocks.setSessionChatSettings).not.toHaveBeenCalled();
 		});
+
+		it("reads Cloud's settings again after an agent switch, when the ones it holds are the old agent's", async () => {
+			const old = live({ model: "opus", approvalMode: "default" });
+			const view = await open(old);
+			await view.show(old, "codex");
+			expect(reconnectEvents).toHaveBeenCalledWith({ baseUrl: "", orgId: "org-1", sessionId: session.id });
+			expect(shown()).not.toBe("default");
+			await view.show(live({}), "codex");
+			expect(await sentMode("switched-late")).toBeUndefined();
+			expect(localStorage.getItem("cloud-chat-settings:org-1:session-1:codex") ?? "").not.toContain("approvalMode");
+			expect(cloudMocks.setSessionChatSettings).not.toHaveBeenCalled();
+			await view.show(live({ approvalMode: "auto" }), "codex");
+			expect(await sentMode("switched-saved")).toBe("auto");
+		});
+
+		it.each([[{}], [5], ["default"], [["nonsense"]]])("opens a chat whose stored unsaved pick is damaged (%j)", async (replaces) => {
+			keep({ approvalMode: "bypass-permissions", unsavedApproval: { replaces } });
+			await open(live({ approvalMode: "default" }));
+			expect(shown()).toBe("default");
+			expect(cloudMocks.setSessionChatSettings).not.toHaveBeenCalled();
+		});
 	});
 
 	it("shows a trusted Chat's default without sending it and keeps the user's own choice", async () => {

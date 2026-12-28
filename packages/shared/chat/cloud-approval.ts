@@ -24,6 +24,16 @@ export function stricterApproval(harness: string, a: CloudApproval | undefined, 
  */
 export type CloudApprovalPick = { mode?: CloudApproval; unsaved?: { replaces?: CloudApproval[] } };
 
+const isApproval = (mode: unknown): mode is CloudApproval =>
+	mode === "default" || mode === "accept-edits" || mode === "auto" || mode === "bypass-permissions";
+
+/** The `unsaved` mark as a device stored it. A damaged `replaces` reads as Cloud's mode not known at the pick. */
+export function storedUnsavedApproval(stored: unknown): CloudApprovalPick["unsaved"] {
+	if (!stored || typeof stored !== "object") return undefined;
+	const { replaces } = stored as { replaces?: unknown };
+	return Array.isArray(replaces) ? { replaces: replaces.filter(isApproval) } : {};
+}
+
 export function pickCloudApproval(previous: CloudApprovalPick, mode: CloudApproval, cloudKnown: boolean, cloud: CloudApproval | undefined): CloudApprovalPick {
 	const replaces = previous.unsaved ? previous.unsaved.replaces : cloudKnown ? (cloud ? [cloud] : []) : undefined;
 	return { mode, unsaved: replaces ? { replaces } : {} };
@@ -64,7 +74,7 @@ export function lastSentApproval(events: readonly { type: string; payload: unkno
 		if (event.type !== "chat.user_message" || !event.payload || typeof event.payload !== "object") continue;
 		const { approvalMode, authorUserId } = event.payload as { approvalMode?: unknown; authorUserId?: unknown };
 		if (viewerUserId && authorUserId !== viewerUserId) continue;
-		if (approvalMode === "default" || approvalMode === "accept-edits" || approvalMode === "auto" || approvalMode === "bypass-permissions") return approvalMode;
+		if (isApproval(approvalMode)) return approvalMode;
 	}
 	return undefined;
 }

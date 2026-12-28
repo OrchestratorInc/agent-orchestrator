@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, stricterApproval, type CloudApprovalPick } from "../../../shared/chat/cloud-approval";
+import { CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, storedUnsavedApproval, stricterApproval, type CloudApprovalPick } from "../../../shared/chat/cloud-approval";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { shouldPoll } from "../appStatePoll";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "../chat/turnRetry";
@@ -129,7 +129,10 @@ function withApproval(kept: KeptSettings, { mode, unsaved }: CloudApprovalPick):
 
 function parseSettings(raw: string | null): KeptSettings {
 	const parsed = raw ? JSON.parse(raw) as KeptSettings : {};
-	return typeof parsed === "object" && parsed ? parsed : {};
+	if (typeof parsed !== "object" || !parsed) return {};
+	const { unsavedApproval: stored, ...rest } = parsed;
+	const unsavedApproval = storedUnsavedApproval(stored);
+	return { ...rest, ...(unsavedApproval ? { unsavedApproval } : {}) };
 }
 
 /** Choices written to each agent's key this app run, so moving an older choice never replaces a newer one. */
@@ -328,7 +331,19 @@ export function useCloudConversation(input: {
 	const pickedJustNow = useCallback(() => pickedHere.current !== undefined && Date.now() - pickedHere.current.at < CLOUD_SETTINGS_WAIT_MS, []);
 	// History that loads just after a pick is older than it.
 	if (pickedHere.current && pickedJustNow()) pickedHere.current.sent = sentApproval;
-	const approvalKnown = Boolean(cloudApproval) || historyRead;
+	// Settings held from before an agent switch may still be the old agent's, so they are read again.
+	const agentRef = useRef<{ key: string; harness?: string; before?: CloudSessionLive }>({ key: "" });
+	if (agentRef.current.key !== `${orgId}/${sessionId}`) agentRef.current = { key: `${orgId}/${sessionId}`, harness };
+	else if (harness && agentRef.current.harness !== harness) {
+		agentRef.current = { ...agentRef.current, harness, before: agentRef.current.harness && canConfigure && Object.keys(live?.chatSettings ?? {}).length ? live : undefined };
+	}
+	const oldAgentLive = live !== undefined && agentRef.current.before === live;
+	useEffect(() => {
+		if (!oldAgentLive) return;
+		setLive(undefined);
+		setLiveReads((reads) => reads + 1);
+	}, [oldAgentLive]);
+	const approvalKnown = !oldAgentLive && (Boolean(cloudApproval) || historyRead);
 	// The mode being saved from here now.
 	const [saving, setSaving] = useState<{ owner: string; mode: CloudApprovalPick["mode"] }>();
 	const savingMode = saving?.owner === settingsOwner ? saving.mode : undefined;

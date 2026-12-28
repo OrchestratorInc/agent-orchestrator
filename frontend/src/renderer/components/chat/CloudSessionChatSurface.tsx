@@ -94,7 +94,7 @@ import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
 import { LOCAL_TURN_PREFIX, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment, type CloudAttachment } from "../../lib/cloud-attachments";
-import { approvalStepDown, CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, stricterApproval, type CloudApprovalPick } from "../../../../../packages/shared/chat/cloud-approval";
+import { approvalStepDown, CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, storedUnsavedApproval, stricterApproval, type CloudApprovalPick } from "../../../../../packages/shared/chat/cloud-approval";
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
 import { SharedComposerNotice, sharedComposerNoticeShows } from "./SharedComposerNotice";
 import { MentionTintContext, type MentionTint } from "./MentionChip";
@@ -301,7 +301,7 @@ export function readCloudTurnSettings(key: string): CloudTurnSettings {
 			reasoningEffort: typeof saved.reasoningEffort === "string" ? saved.reasoningEffort : undefined,
 			fastMode: saved.fastMode === true || undefined,
 			approvalMode: saved.approvalModeChosen === true ? savedApprovalMode(saved.approvalMode) : undefined,
-			unsavedApproval: saved.unsavedApproval && typeof saved.unsavedApproval === "object" ? saved.unsavedApproval : undefined,
+			unsavedApproval: storedUnsavedApproval(saved.unsavedApproval),
 		};
 	} catch {
 		return {};
@@ -2614,8 +2614,13 @@ export function CloudSessionChatSurface({
 	// The newest picked model or effort Cloud has not taken yet, by settings key.
 	const modelUnsavedRef = useRef(new Map<string, object>());
 	// Each session's running agent; a switch, also there and back, makes a new entry.
-	const agentsRef = useRef(new Map<string, { provider: string }>());
-	if (agentsRef.current.get(session.id)?.provider !== session.provider) agentsRef.current.set(session.id, { provider: session.provider });
+	const agentsRef = useRef(new Map<string, { provider: string; before?: typeof live }>());
+	const agentBefore = agentsRef.current.get(session.id);
+	if (agentBefore?.provider !== session.provider) {
+		agentsRef.current.set(session.id, { provider: session.provider, before: agentBefore && live?.canConfigure && Object.keys(live.chatSettings ?? {}).length ? live : undefined });
+	}
+	// Settings held from before an agent switch may still be the old agent's, so they are read again.
+	const oldAgentLive = live !== undefined && agentsRef.current.get(session.id)?.before === live;
 	const sharingRef = useRef<Promise<unknown>>(Promise.resolve());
 	const liveStateRef = useRef({ live, settings: cloudSettings });
 	liveStateRef.current = { live, settings: cloudSettings };
@@ -2908,10 +2913,11 @@ export function CloudSessionChatSurface({
 	// The owner's mode follows them between devices: Cloud's, unless this
 	// window's pick is still on its way there.
 	useLayoutEffect(() => {
-		approvalReadyRef.current = live && (settingsLocked || cloudApproval || historyRead) ? settingsKey : undefined;
+		approvalReadyRef.current = live && !oldAgentLive && (settingsLocked || cloudApproval || historyRead) ? settingsKey : undefined;
 		// History that loads just after a pick is older than it.
 		if (pickedHereRef.current && pickedJustNow()) pickedHereRef.current.sent = sentApproval;
-		if (!liveCanConfigure) return;
+		if (oldAgentLive && cloudOrgId) reconnectCloudSessionEvents({ baseUrl, orgId: cloudOrgId, sessionId: session.id });
+		if (!liveCanConfigure || oldAgentLive) return;
 		approvalReadRef.current = settingsKey;
 		if (!cloudApproval && !historyRead) return;
 		const allowed = (mode: ApprovalMode | undefined) => mode && sessionApprovalModes.includes(mode) ? mode : undefined;
@@ -2925,7 +2931,7 @@ export function CloudSessionChatSurface({
 		const { mode, unsaved } = settleCloudApproval(session.provider, pick, cloudMode, newest ? undefined : allowed(sentApproval), savingMode);
 		if (!mode || (mode === current.approvalMode && unsaved === current.unsavedApproval && mode === kept.approvalMode)) return;
 		keepApproval(mode, unsaved);
-	}, [cloudApproval, historyRead, live, keepApproval, liveCanConfigure, ownApproval, pickedJustNow, savingMode, sentApproval, session.provider, sessionApprovalModes, settingsKey, settingsLocked, unsavedApproval]);
+	}, [baseUrl, cloudApproval, cloudOrgId, historyRead, live, keepApproval, liveCanConfigure, oldAgentLive, ownApproval, pickedJustNow, savingMode, sentApproval, session.id, session.provider, sessionApprovalModes, settingsKey, settingsLocked, unsavedApproval]);
 	// The owner opening a session whose settings were never set makes their
 	// current choice the session's, once. A mode Cloud does not hold (its save
 	// failed, or an older app dropped it) is saved again until it does. The
@@ -2934,14 +2940,14 @@ export function CloudSessionChatSurface({
 	const approvalUnsaved = liveCanConfigure && (Boolean(unsavedApproval) || (!liveSettingsEmpty && !live?.chatSettings?.approvalMode && !cloudApproval && Boolean(ownApproval)));
 	const { isPending: sharing, isError: shareFailed } = shareSettings;
 	useEffect(() => {
-		if (!liveCanConfigure || !historyRead || settingsRef.current.key !== settingsKey) return;
+		if (!liveCanConfigure || oldAgentLive || !historyRead || settingsRef.current.key !== settingsKey) return;
 		const seeds = liveSettingsEmpty && seededSettingsRef.current !== settingsKey && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0;
 		seededSettingsRef.current = settingsKey;
 		if (seeds) shareSettingsNow(settingsRef.current.settings);
 		if (seeds || !approvalUnsaved || sharing) return;
 		const retry = setTimeout(() => shareSettingsNow({ ...settingsRef.current.settings, approvalOnly: true }), shareFailed ? CLOUD_SETTINGS_SHARE_RETRY_MS : 0);
 		return () => clearTimeout(retry);
-	}, [approvalUnsaved, historyRead, liveCanConfigure, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
+	}, [approvalUnsaved, historyRead, liveCanConfigure, oldAgentLive, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
 	const awaitingAgyCatalog = allowFallback && session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	// The agent's own model is never "unavailable": it is what the session runs.

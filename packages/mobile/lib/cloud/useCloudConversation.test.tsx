@@ -1500,6 +1500,33 @@ describe("the owner's permission mode across devices", () => {
 		expect(chat.settings.approvalMode).toBeUndefined();
 		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
 	});
+
+	it("reads Cloud's settings again after an agent switch, when the ones it holds are the old agent's", async () => {
+		const stored = keep();
+		const client = owner();
+		await start(client);
+		await show(live({ model: "opus", approvalMode: "default" }));
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "codex" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		expect(chat.settings.approvalMode).toBeUndefined();
+		expect(chat.live).toBeUndefined();
+		await show(live({}));
+		expect(chat.settings.approvalMode).toBeUndefined();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		expect(stored()).toEqual({ approvalMode: "default" });
+		await show(live({ approvalMode: "auto" }));
+		expect(chat.settings.approvalMode).toBe("auto");
+	});
+
+	it.each([[{}], [5], ["default"], [["nonsense"]]])("opens a chat whose stored unsaved pick is damaged (%j)", async (replaces) => {
+		keep({ approvalMode: "bypass-permissions", unsavedApproval: { replaces } });
+		const client = owner();
+		await start(client);
+		await show(live({ approvalMode: "default" }));
+		expect(chat.settings.approvalMode).toBe("default");
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
 });
 
 describe("queued messages", () => {
