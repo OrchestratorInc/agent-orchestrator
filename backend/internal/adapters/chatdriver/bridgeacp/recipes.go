@@ -438,7 +438,7 @@ var perplexityRecipe = Recipe{
 		case t.NativeID == "":
 			args = append(args, "--device", "here", "--no-project", "--cwd", t.Cwd)
 			args = appendPerplexityModel(args, t)
-		case t.Model != "" && (t.Model != t.NativeModel || (t.NativeEffort != "" && t.Effort != t.NativeEffort)):
+		case t.Model != "" && (t.Model != t.NativeModel || t.Effort != t.NativeEffort):
 			args = appendPerplexityModel(append(args, "--fork", t.NativeID), t)
 		default:
 			args = append(args, "--resume", t.NativeID)

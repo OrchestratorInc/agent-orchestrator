@@ -108,28 +108,64 @@ func TestPrepareSessionStateRefreshesLegacyDirectoryInPlace(t *testing.T) {
 	}
 }
 
-func TestReplaceNativeSessionTranscriptDropsRowsTheTranscriptDoesNotHave(t *testing.T) {
-	stateDir, workspace := t.TempDir(), t.TempDir()
-	stale := NativeSessionState{
-		ID: handoffTestNativeID, Cwd: workspace, NativeID: handoffTestNativeID,
-		Transcript: []TranscriptRow{{Role: "user", Text: "dropped prompt"}, {Role: "agent", Text: "dropped answer"}},
-	}
-	if err := PrepareNativeSessionState(stateDir, stale); err != nil {
-		t.Fatal(err)
-	}
-	whole := NativeSessionState{
-		ID: handoffTestNativeID, Cwd: workspace, NativeID: handoffTestNativeID,
-		Transcript: []TranscriptRow{{Role: "user", Text: "kept prompt", ID: "turn-1"}, {Role: "agent", Text: "kept answer", ID: "answer-1"}},
-	}
-	if err := ReplaceNativeSessionTranscript(stateDir, whole); err != nil {
-		t.Fatal(err)
-	}
-	got, err := readHandoffState(stateDir, handoffTestNativeID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(got.Transcript, whole.Transcript) {
-		t.Fatalf("replaced transcript = %+v, want %+v", got.Transcript, whole.Transcript)
+func TestMergeTranscriptKeepsChatRowsAndAddsLaterTurns(t *testing.T) {
+	user := func(text, id string) TranscriptRow { return TranscriptRow{Role: "user", Text: text, ID: id} }
+	agent := func(text, id string) TranscriptRow { return TranscriptRow{Role: "agent", Text: text, ID: id} }
+	for _, tt := range []struct {
+		name                    string
+		saved, logged, appended []TranscriptRow
+	}{
+		{
+			name:     "a question Chat saved but the transcript never logged",
+			saved:    []TranscriptRow{user("deploy it", ""), agent("Checked the config.\n\nWhich region?\n- EU\n- US", "")},
+			logged:   []TranscriptRow{user("deploy it", "u1"), agent("Checked the config.", "a1"), user("EU", "u2"), agent("Deployed.", "a2")},
+			appended: []TranscriptRow{user("EU", "u2"), agent("Deployed.", "a2")},
+		},
+		{
+			name:     "a question answered in Terminal without a new prompt",
+			saved:    []TranscriptRow{user("deploy it", ""), agent("Which region?", "")},
+			logged:   []TranscriptRow{user("deploy it", "u1"), agent("Deployed.", "a2")},
+			appended: []TranscriptRow{agent("Deployed.", "a2")},
+		},
+		{
+			name:   "imported rows that lost their IDs",
+			saved:  []TranscriptRow{user("one", ""), agent("first", ""), user("two", ""), agent("second", "")},
+			logged: []TranscriptRow{user("one", "u1"), agent("first", "a1"), user("two", "u2"), agent("second", "a2")},
+		},
+		{
+			name:     "a Terminal turn that repeats the last Chat turn",
+			saved:    []TranscriptRow{user("run the tests", ""), agent("they pass", "")},
+			logged:   []TranscriptRow{user("run the tests", "u1"), agent("they pass", "a1"), user("run the tests", "u2"), agent("they pass", "a2")},
+			appended: []TranscriptRow{user("run the tests", "u2"), agent("they pass", "a2")},
+		},
+		{
+			name:     "a failed Chat prompt the provider never logged",
+			saved:    []TranscriptRow{user("retry", ""), user("retry", ""), agent("done", "")},
+			logged:   []TranscriptRow{user("retry", "u1"), agent("done", "a1"), user("next", "u2"), agent("ok", "a2")},
+			appended: []TranscriptRow{user("next", "u2"), agent("ok", "a2")},
+		},
+		{
+			name:     "a failed Chat prompt sent again in Terminal",
+			saved:    []TranscriptRow{user("ship it", ""), user("status", ""), agent("ready", "")},
+			logged:   []TranscriptRow{user("status", "u1"), agent("ready", "a1"), user("ship it", "u2"), agent("shipped", "a2")},
+			appended: []TranscriptRow{user("ship it", "u2"), agent("shipped", "a2")},
+		},
+		{
+			name:   "one Chat reply made of several answers",
+			saved:  []TranscriptRow{user("explain", ""), agent("Part one.\n\nPart two.", "")},
+			logged: []TranscriptRow{user("explain", "u1"), agent("Part one.", "a1"), agent("Part two.", "a2")},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			want := append(slices.Clone(tt.saved), tt.appended...)
+			got := mergeTranscript(tt.saved, tt.logged)
+			if !slices.Equal(got, want) {
+				t.Fatalf("merged = %+v, want %+v", got, want)
+			}
+			if again := mergeTranscript(got, tt.logged); !slices.Equal(again, want) {
+				t.Fatalf("merged twice = %+v, want %+v", again, want)
+			}
+		})
 	}
 }
 

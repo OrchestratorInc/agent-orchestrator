@@ -119,6 +119,10 @@ set to ask before a switch can decline it in Chat; `perplexity device edit
 `--resume` refuses `--device`, and `--fork --device here` kept the old id
 (2026.12.26). In the terminal, `/devices here` does the same.
 
+Switching from the terminal to Chat reads the session's whole local transcript.
+Chat keeps the turns it saved itself, because the transcript never holds the
+text of a question, and adds the terminal turns that came after them.
+
 ## Limits
 
 - **Shell commands run without asking**, in the terminal and in Chat, whatever

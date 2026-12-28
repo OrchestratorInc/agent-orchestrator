@@ -3,6 +3,7 @@
 package perplexity
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
@@ -233,6 +234,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if err != nil {
 		return nil, err
 	}
+	if err := saveLaunchSettings(cfg); err != nil {
+		return nil, errors.Errorf("perplexity: save launch settings: %w", err)
+	}
 	argv := []string{binary, "computer", "--device", "here", "--no-project"}
 	if cfg.WorkspacePath != "" {
 		argv = append(argv, "--cwd", cfg.WorkspacePath)
@@ -247,6 +251,20 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		argv = append(argv, "--prompt="+prompt)
 	}
 	return argv, nil
+}
+
+func saveLaunchSettings(cfg ports.LaunchConfig) error {
+	dataDir := cmp.Or(strings.TrimSpace(cfg.Env["AO_DATA_DIR"]), strings.TrimSpace(cfg.DataDir))
+	if cfg.SessionID == "" || dataDir == "" {
+		return nil
+	}
+	stateDir, err := chatStateDir(map[string]string{"AO_DATA_DIR": dataDir})
+	if err != nil {
+		return err
+	}
+	return bridgestate.SaveLaunchSettings(stateDir, cfg.SessionID, bridgestate.LaunchSettings{
+		Model: strings.TrimSpace(cfg.Config.Model), Effort: strings.TrimSpace(cfg.Config.Effort),
+	})
 }
 
 // GetRestoreCommand resumes the exact session. The CLI rejects new-session options here.
@@ -350,14 +368,22 @@ func (p *Plugin) PrepareInterfaceHandoffStorage(
 	if hasSaved {
 		state.NativeModel, state.NativeEffort = saved.NativeModel, saved.NativeEffort
 	} else {
-		state.NativeModel = strings.TrimSpace(session.Metadata[metadataKeySessionModel])
-		state.NativeEffort = strings.TrimSpace(session.Metadata[metadataKeySessionEffort])
-	}
-	if rows, complete := terminalTranscriptRows(env, nativeConversationID); len(rows) > 0 {
-		state.Transcript = rows
-		if complete {
-			return bridgestate.ReplaceNativeSessionTranscript(stateDir, state)
+		launched, recorded, err := bridgestate.SavedLaunchSettings(stateDir, session.ID)
+		if err != nil {
+			return err
 		}
+		if !recorded {
+			launched.Model = strings.TrimSpace(session.Metadata[metadataKeySessionModel])
+			launched.Effort = strings.TrimSpace(session.Metadata[metadataKeySessionEffort])
+		}
+		state.NativeModel, state.NativeEffort = launched.Model, launched.Effort
+	}
+	rows, err := terminalTranscriptRows(env, nativeConversationID)
+	if err != nil {
+		return errors.Errorf("perplexity: read Terminal history: %w", err)
+	}
+	if len(rows) > 0 {
+		state.Transcript = rows
 		return bridgestate.PrepareNativeSessionState(stateDir, state)
 	}
 	if prompt := strings.TrimSpace(session.Metadata[metadataKeyLatestUserPrompt]); prompt != "" {
@@ -375,22 +401,21 @@ func (p *Plugin) PrepareInterfaceHandoffStorage(
 	return bridgestate.PrepareNativeSessionState(stateDir, state)
 }
 
-func terminalTranscriptRows(env map[string]string, nativeID string) ([]bridgestate.TranscriptRow, bool) {
+func terminalTranscriptRows(env map[string]string, nativeID string) ([]bridgestate.TranscriptRow, error) {
 	nativeID = strings.TrimSpace(nativeID)
 	if !sessionIDPattern.MatchString(nativeID) {
-		return nil, false
+		return nil, nil
 	}
 	runtimeDir, err := perplexityRuntimeDir(env)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	files, err := runtimeFiles(env, "transcripts", nativeID+".jsonl")
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	path := ""
 	var newest time.Time
-	complete := false
 	for _, file := range files {
 		// Keeps the transcript path inside Perplexity's runtime directory.
 		if !strings.HasPrefix(file, runtimeDir) {
@@ -400,11 +425,14 @@ func terminalTranscriptRows(env map[string]string, nativeID string) ([]bridgesta
 		if statErr != nil || (path != "" && !info.ModTime().After(newest)) {
 			continue
 		}
-		path, newest, complete = file, info.ModTime(), info.Size() <= maxTranscriptTail
+		path, newest = file, info.ModTime()
 	}
-	entries := readTranscript(path)
-	if len(entries) == 0 {
-		return nil, false
+	if path == "" {
+		return nil, nil
+	}
+	entries, err := readTranscript(path, 0)
+	if err != nil {
+		return nil, err
 	}
 	rows := make([]bridgestate.TranscriptRow, 0, len(entries))
 	for _, entry := range entries {
@@ -414,7 +442,7 @@ func terminalTranscriptRows(env map[string]string, nativeID string) ([]bridgesta
 		}
 		rows = append(rows, bridgestate.TranscriptRow{Role: role, Text: entry.Text, ID: entry.ID})
 	}
-	return rows, complete
+	return rows, nil
 }
 
 func chatStateDir(env map[string]string) (string, error) {

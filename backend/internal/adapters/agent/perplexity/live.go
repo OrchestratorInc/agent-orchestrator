@@ -1,6 +1,7 @@
 package perplexity
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -82,8 +84,8 @@ func (*Plugin) ObserveNativeSessions(ctx context.Context, _ string) ([]ports.Nat
 }
 
 func readMessages(path string) []ports.NativeMessage {
-	entries := readTranscript(path)
-	if len(entries) == 0 {
+	entries, err := readTranscript(path, maxTranscriptTail)
+	if err != nil || len(entries) == 0 {
 		return nil
 	}
 	messages := make([]ports.NativeMessage, 0, len(entries))
@@ -100,24 +102,33 @@ type transcriptEntry struct {
 	At        time.Time
 }
 
-func readTranscript(path string) []transcriptEntry {
+var transcriptKinds = [][]byte{[]byte(`"user_message"`), []byte(`"user_response"`), []byte(`"answer_markdown"`)}
+
+// readTranscript reads the last tail bytes, or the whole file when tail is 0.
+func readTranscript(path string, tail int64) ([]transcriptEntry, error) {
 	file, err := os.Open(path) //nolint:gosec // built from a validated session id
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	data, err := io.ReadAll(io.NewSectionReader(file, max(info.Size()-maxTranscriptTail, 0), maxTranscriptTail))
-	if err != nil {
-		return nil
+	start := int64(0)
+	if tail > 0 {
+		start = max(info.Size()-tail, 0)
 	}
+	reader := bufio.NewReader(io.NewSectionReader(file, start, info.Size()-start))
 	var entries []transcriptEntry
 	seen := map[string]int{}
-	for _, line := range bytes.Split(data, []byte{'\n'}) {
-		if !bytes.Contains(line, []byte(`"user_message"`)) && !bytes.Contains(line, []byte(`"answer_markdown"`)) {
+	for more := true; more; {
+		line, err := reader.ReadBytes('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		more = err == nil
+		if !slices.ContainsFunc(transcriptKinds, func(kind []byte) bool { return bytes.Contains(line, kind) }) {
 			continue
 		}
 		var record struct {
@@ -128,6 +139,9 @@ func readTranscript(path string) []transcriptEntry {
 				Text      string    `json:"text"`
 				Markdown  string    `json:"markdown"`
 				CreatedAt time.Time `json:"created_at"`
+				Entries   []struct {
+					Answer string `json:"answer"`
+				} `json:"entries"`
 			} `json:"item"`
 		}
 		if json.Unmarshal(line, &record) != nil || record.At.IsZero() {
@@ -139,6 +153,18 @@ func readTranscript(path string) []transcriptEntry {
 		case "user_message":
 			entry.Text = strings.TrimSpace(strings.TrimPrefix(item.Text, "/"+instructionsSkill+" "))
 			// Perplexity rewrites old prompts when a session resumes; only the creation time stays the same.
+			if !item.CreatedAt.IsZero() {
+				entry.At = item.CreatedAt
+			}
+		case "user_response":
+			// A reply to a question is logged here, next to a user_message without text.
+			answers := make([]string, 0, len(item.Entries))
+			for _, reply := range item.Entries {
+				if answer := strings.TrimSpace(reply.Answer); answer != "" && !slices.Contains(answers, answer) {
+					answers = append(answers, answer)
+				}
+			}
+			entry.Text = strings.Join(answers, "\n")
 			if !item.CreatedAt.IsZero() {
 				entry.At = item.CreatedAt
 			}
@@ -158,5 +184,5 @@ func readTranscript(path string) []transcriptEntry {
 		seen[item.ID] = len(entries)
 		entries = append(entries, entry)
 	}
-	return entries
+	return entries, nil
 }

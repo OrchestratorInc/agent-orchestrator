@@ -393,6 +393,64 @@ func writeTerminalTranscript(t *testing.T, home, sessionID string, turns [][2]st
 	}
 }
 
+func longTerminalTurns(prefix string, count int) [][2]string {
+	turns := make([][2]string, count)
+	for i := range turns {
+		turns[i] = [2]string{fmt.Sprintf("%s prompt %d", prefix, i), fmt.Sprintf("%s answer %d %s", prefix, i, strings.Repeat("x", 64<<10))}
+	}
+	return turns
+}
+
+func TestTerminalHandoffKeepsTurnsBeyondThePollingTail(t *testing.T) {
+	p := New()
+	dataDir, workspace, home := t.TempDir(), t.TempDir(), t.TempDir()
+	turns := longTerminalTurns("long", 24)
+	writeTerminalTranscript(t, home, firstID, turns)
+	path := filepath.Join(home, ".perplexity", "computer", "runtime", "prod", "transcripts", firstID+".jsonl")
+	if polled := readMessages(path); len(polled) == 0 || len(polled) >= len(turns)*2 {
+		t.Fatalf("polling read %d messages, want only the newest of %d", len(polled), len(turns)*2)
+	}
+	ref := ports.SessionRef{ID: "ao-session", WorkspacePath: workspace}
+	env := map[string]string{"AO_DATA_DIR": dataDir, homeEnv: home}
+	if err := p.PrepareInterfaceHandoffStorage(context.Background(), ref, domain.SessionModeTUI, domain.SessionModeChat, firstID, env); err != nil {
+		t.Fatal(err)
+	}
+	got := readNativeState(t, filepath.Join(dataDir, "chat-bridge", "perplexity"), firstID).Transcript
+	if len(got) != len(turns)*2 {
+		t.Fatalf("Chat got %d rows, want %d", len(got), len(turns)*2)
+	}
+	for i, turn := range turns {
+		if got[i*2].Text != turn[0] || got[i*2+1].Text != turn[1] {
+			t.Fatalf("turn %d = %.40q, %.40q", i, got[i*2].Text, got[i*2+1].Text)
+		}
+	}
+}
+
+func TestTerminalHandoffUsesTheModelTheSessionWasLaunchedWith(t *testing.T) {
+	for _, launched := range []ports.AgentConfig{{Model: "model-one", Effort: "high"}, {}} {
+		p, _ := fakePlugin(t, firstID)
+		dataDir, workspace, home := t.TempDir(), t.TempDir(), t.TempDir()
+		env := map[string]string{"AO_DATA_DIR": dataDir, homeEnv: home}
+		if _, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{SessionID: "ao-session", DataDir: dataDir, WorkspacePath: workspace, Env: env, Config: launched}); err != nil {
+			t.Fatal(err)
+		}
+		restored := ports.SessionRef{ID: "ao-session", WorkspacePath: workspace, Metadata: map[string]string{
+			ports.MetadataKeyAgentSessionID: firstID, metadataKeySessionModel: "model-two", metadataKeySessionEffort: "low",
+		}}
+		if _, ok, err := p.GetRestoreCommand(context.Background(), ports.RestoreConfig{Session: restored, DataDir: dataDir, Env: env, Config: ports.AgentConfig{Model: "model-two", Effort: "low"}}); err != nil || !ok {
+			t.Fatalf("restore = %v, %v", ok, err)
+		}
+		writeTerminalTranscript(t, home, firstID, [][2]string{{"run the tests", "they pass"}})
+		if err := p.PrepareInterfaceHandoffStorage(context.Background(), restored, domain.SessionModeTUI, domain.SessionModeChat, firstID, env); err != nil {
+			t.Fatal(err)
+		}
+		got := readNativeState(t, filepath.Join(dataDir, "chat-bridge", "perplexity"), firstID)
+		if got.NativeModel != launched.Model || got.NativeEffort != launched.Effort {
+			t.Fatalf("Chat was told %q/%q is running, want the launched %q/%q", got.NativeModel, got.NativeEffort, launched.Model, launched.Effort)
+		}
+	}
+}
+
 func TestTerminalHandoffRejectsSavedCheckpointFromAnotherWorkspace(t *testing.T) {
 	p := New()
 	dataDir, workspace := t.TempDir(), t.TempDir()

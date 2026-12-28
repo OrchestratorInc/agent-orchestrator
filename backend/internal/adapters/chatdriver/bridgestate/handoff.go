@@ -88,30 +88,16 @@ func SavedNativeSessionState(stateDir, nativeID, cwd string) (NativeSessionState
 
 // PrepareNativeSessionState writes resumable bridge state for a native session.
 func PrepareNativeSessionState(stateDir string, state NativeSessionState) error {
-	return prepareNativeSessionState(stateDir, state, false)
-}
-
-// ReplaceNativeSessionTranscript writes bridge state whose supplied transcript
-// is the whole conversation, so stored rows it does not contain are gone.
-func ReplaceNativeSessionTranscript(stateDir string, state NativeSessionState) error {
-	return prepareNativeSessionState(stateDir, state, true)
-}
-
-func prepareNativeSessionState(stateDir string, state NativeSessionState, replaceTranscript bool) error {
 	nativeID := state.NativeID
 	if !validSessionID(nativeID) {
 		return os.ErrInvalid
 	}
 	state.ID = nativeID
-	return prepareSessionState(stateDir, state, replaceTranscript)
+	return PrepareSessionState(stateDir, state)
 }
 
 // PrepareSessionState writes resumable bridge state for one session id.
 func PrepareSessionState(stateDir string, state NativeSessionState) error {
-	return prepareSessionState(stateDir, state, false)
-}
-
-func prepareSessionState(stateDir string, state NativeSessionState, replaceTranscript bool) error {
 	if !validSessionID(state.ID) || strings.TrimSpace(state.Cwd) == "" {
 		return os.ErrInvalid
 	}
@@ -124,7 +110,7 @@ func prepareSessionState(stateDir string, state NativeSessionState, replaceTrans
 		if json.Unmarshal(existing, &current) != nil || current.ID != state.ID || current.NativeID != state.NativeID {
 			return os.ErrExist
 		}
-		merged = refreshSessionState(current, state, replaceTranscript)
+		merged = refreshSessionState(current, state)
 
 	case os.IsNotExist(err):
 		dir, ok := SessionDir(stateDir, state.ID)
@@ -153,16 +139,12 @@ func prepareSessionState(stateDir string, state NativeSessionState, replaceTrans
 	return nil
 }
 
-func refreshSessionState(current, supplied NativeSessionState, replaceTranscript bool) NativeSessionState {
+func refreshSessionState(current, supplied NativeSessionState) NativeSessionState {
 	refreshed := current
 	refreshed.Cwd = supplied.Cwd
 	refreshed.NativeModel = cmp.Or(supplied.NativeModel, current.NativeModel)
 	refreshed.NativeEffort = cmp.Or(supplied.NativeEffort, current.NativeEffort)
-	if replaceTranscript && len(supplied.Transcript) > 0 {
-		refreshed.Transcript = slices.Clone(supplied.Transcript)
-	} else {
-		refreshed.Transcript = mergeTranscript(current.Transcript, supplied.Transcript)
-	}
+	refreshed.Transcript = mergeTranscript(current.Transcript, supplied.Transcript)
 	return refreshed
 }
 
@@ -170,23 +152,8 @@ func mergeTranscript(existing, supplied []TranscriptRow) []TranscriptRow {
 	if len(supplied) == 0 {
 		return existing
 	}
-	if everyRowHasID(supplied) {
-		recorded := make(map[string]bool, len(existing))
-		for _, row := range existing {
-			if row.ID != "" {
-				recorded[row.ID] = true
-			}
-		}
-		fresh := make([]TranscriptRow, 0, len(supplied))
-		for _, row := range supplied {
-			if !recorded[row.ID] {
-				fresh = append(fresh, row)
-			}
-		}
-		if len(fresh) == 0 {
-			return existing
-		}
-		return append(slices.Clone(existing), fresh...)
+	if slices.ContainsFunc(supplied, func(row TranscriptRow) bool { return row.ID != "" }) {
+		return appendLaterTurns(existing, supplied)
 	}
 	if len(existing) >= len(supplied) && slices.Equal(existing[:len(supplied)], supplied) {
 		return existing
@@ -201,15 +168,6 @@ func mergeTranscript(existing, supplied []TranscriptRow) []TranscriptRow {
 		return existing
 	}
 	return append(slices.Clone(existing), supplied[overlap:]...)
-}
-
-func everyRowHasID(rows []TranscriptRow) bool {
-	for _, row := range rows {
-		if row.ID == "" {
-			return false
-		}
-	}
-	return true
 }
 
 // CloneNativeSession preserves a Chat checkpoint under the native ID for rollback.

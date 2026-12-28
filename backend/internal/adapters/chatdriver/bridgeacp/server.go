@@ -120,6 +120,8 @@ type sessionState struct {
 type transcriptRow struct {
 	Role string `json:"role"` // "user" or "agent"
 	Text string `json:"text"`
+	// ID is the provider's row identity; rows the bridge wrote have none.
+	ID string `json:"id,omitempty"`
 }
 
 func newAgent(cfg ServeConfig) *agent {
@@ -400,7 +402,23 @@ func (s *session) turnEffort() string {
 	case len(info.Efforts) == 0:
 		return ""
 	}
+	return defaultEffort(info)
+}
+
+func defaultEffort(info ports.AgentModelInfo) string {
+	if len(info.Efforts) == 0 {
+		return ""
+	}
 	return firstNonEmpty(info.DefaultEffort, info.Efforts[0])
+}
+
+// nativeEffort treats a provider session started without an effort as running on its model's default.
+func (s *session) nativeEffort() string {
+	if s.state.NativeEffort != "" {
+		return s.state.NativeEffort
+	}
+	info, _ := s.modelInfo(s.state.NativeModel)
+	return defaultEffort(info)
 }
 
 func (s *session) configOptions() []acpsdk.SessionConfigOption {
@@ -476,13 +494,7 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	settled := make(chan struct{})
 	s.settled = settled
 	s.cancel = cancel
-	turn := Turn{
-		Prompt: text, NativeID: s.state.NativeID, NativeModel: s.state.NativeModel, NativeEffort: s.state.NativeEffort,
-		NativeDevice: s.state.NativeDevice,
-		Model:        s.model, Effort: s.turnEffort(), Mode: s.mode,
-		Cwd: s.cwd, StateDir: a.sessionStateDir(s.state), Env: environMap(),
-	}
-	turn.PromptFile = filepath.Join(turn.StateDir, "prompt.md")
+	turn := a.newTurn(s, text)
 	s.mu.Unlock()
 	// Serve sets closing before it cancels running turns, so a turn admitted just before shutdown either has its
 	// cancel registered in time for cancelAll or sees closing here.
@@ -552,6 +564,17 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 		return acpsdk.PromptResponse{}, acpsdk.NewInternalError(map[string]any{"error": saveErr.Error()})
 	}
 	return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+}
+
+func (a *agent) newTurn(s *session, text string) Turn {
+	turn := Turn{
+		Prompt: text, NativeID: s.state.NativeID, NativeModel: s.state.NativeModel, NativeEffort: s.nativeEffort(),
+		NativeDevice: s.state.NativeDevice,
+		Model:        s.model, Effort: s.turnEffort(), Mode: s.mode,
+		Cwd: s.cwd, StateDir: a.sessionStateDir(s.state), Env: environMap(),
+	}
+	turn.PromptFile = filepath.Join(turn.StateDir, "prompt.md")
+	return turn
 }
 
 // run executes one provider process and streams its output to sink.
