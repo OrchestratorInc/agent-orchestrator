@@ -505,6 +505,7 @@ export function SessionInspectorShellView({
 export function InspectorSection({
 	children,
 	defaultOpen = true,
+	fill = false,
 	meta,
 	surface = true,
 	title,
@@ -512,6 +513,8 @@ export function InspectorSection({
 	children: ReactNode;
 	/** Off for reference detail the reader opens on demand (a Setup log). */
 	defaultOpen?: boolean;
+	/** Takes the height its column has left, for an empty state that sits in the middle of it. */
+	fill?: boolean;
 	/** A short fact beside the title, such as a count. */
 	meta?: ReactNode;
 	surface?: boolean;
@@ -522,7 +525,7 @@ export function InspectorSection({
 	const reduceMotion = useReducedMotion();
 	// Header: 6px slot + 6px button inset puts the label 12px from the edge; collapsed headers sit 4px apart.
 	return (
-		<section className="flex flex-col" data-testid="inspector-section">
+		<section className={cn("flex flex-col", fill && "flex-1")} data-testid="inspector-section">
 			<div className="px-1.5 py-0.5">
 				<button
 					aria-controls={contentId}
@@ -544,6 +547,7 @@ export function InspectorSection({
 					// Clips only while animating, so open sections never cut off action menus.
 					<motion.div
 						animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } }}
+						className={fill ? "flex flex-1 flex-col" : undefined}
 						exit={{ height: 0, opacity: 0, overflow: "hidden" }}
 						initial={{ height: 0, opacity: 0, overflow: "hidden" }}
 						transition={reduceMotion ? { duration: 0 } : { duration: 0.22, ease: [0.4, 0, 0.2, 1] }}
@@ -554,7 +558,7 @@ export function InspectorSection({
 						 * `:last-child` makes Chromium restyle the whole document whenever a node is
 						 * added to <body>, which every tooltip and hover card does.
 						 */}
-						<div className="min-w-0 px-3 pt-0.5 pb-3.5 [:last-child>*>&]:pb-0" data-inspector-section-body="" id={contentId}>
+						<div className={cn("min-w-0 px-3 pt-0.5 pb-3.5 [:last-child>*>&]:pb-0", fill && "flex flex-1 flex-col")} data-inspector-section-body="" id={contentId}>
 							{surface ? <div className="overflow-hidden bg-settings-row py-1">{children}</div> : children}
 						</div>
 					</motion.div>
