@@ -6472,8 +6472,11 @@ paths:
         of attempt 0 and reason deleted, the discarded turns leave the
         history, and a session.notice of code `chat_rollback_completed`
         follows. A rollback that fails ends with chat.turn_aborted for the
-        command. Any other agent, and agy in the terminal, refuses
-        `/rollback`, alone or with a number; `/rollback` with other text is an
+        command. A client that lost the 202 repeats the request with its
+        original Idempotency-Key, which never starts a second rollback. A new
+        key does: if the first had succeeded, N more turns go. Any other
+        agent, and agy in the terminal, refuses `/rollback`, alone or with a
+        number; `/rollback` with other text is an
         ordinary message there. Steering with the command, editing a message
         into it or sending it to a side chat is refused with the same codes.
       parameters:
@@ -6521,9 +6524,11 @@ paths:
             instruction instead. CHAT_ROLLBACK_PENDING: a rollback has not
             finished, so no message is taken. While it runs, wait:
             compactChat and an agent switch are refused too. If it ended
-            without a clear result, send the same `/rollback` again, or start
-            a fresh agent conversation with compactChat or an agent switch. CHAT_ROLLBACK_UNAVAILABLE: the chat is not idle, or
-            its worker cannot roll back. CHAT_ROLLBACK_UNSUPPORTED: the
+            without a clear result, send the same `/rollback` again under a
+            new Idempotency-Key, or start a fresh agent conversation with
+            compactChat or an agent switch. CHAT_ROLLBACK_UNAVAILABLE: the
+            chat is not idle, or its worker cannot roll back.
+            CHAT_ROLLBACK_UNSUPPORTED: the
             session's agent has no `/rollback`. After each of these nothing is
             appended and the agent receives nothing.
           content:
