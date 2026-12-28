@@ -44,7 +44,7 @@ import { useRemoteComputerUseAlerts } from "../hooks/useRemoteComputerUseAlerts"
 import { useDesktopAttentionReporter } from "../hooks/useDesktopAttentionReporter";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
-import { cachedRemoteWorkspaces, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cachedRemoteWorkspaces, cloudSessionsQueryKey, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
@@ -95,7 +95,7 @@ import { useCloudNotifications } from "../hooks/useCloudNotifications";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { clearRemoteNotification, clearRemoteNotifications, connectRemoteNotificationStreams, fetchRemoteNotificationsPage, markRemoteNotificationsRead, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "../hooks/useRemoteNotifications";
-import type { CloudCpNotification } from "../lib/cloud-cp/types";
+import type { CloudCpNotification, CloudCpSession } from "../lib/cloud-cp/types";
 import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notifications";
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
 import { EmptyState } from "./EmptyState";
@@ -367,7 +367,10 @@ function sessionOpen(queryClient: QueryClient, route: ShellRoute, sessionId: str
 	if (!route.orchestratorId || route.orchestratorHost !== hostId) return false;
 	const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId)) ?? (hostId ? cachedRemoteWorkspaces(queryClient, hostId) : undefined);
 	const workspace = workspaces?.find((item) => item.id === route.orchestratorId);
-	return workspace?.sessions.some((session) => session.id === sessionId && isOrchestratorSession(session)) ?? false;
+	if (workspace?.sessions.some((session) => session.id === sessionId && isOrchestratorSession(session))) return true;
+	if (hostId) return false;
+	return queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey }).some(([, sessions]) => Array.isArray(sessions) &&
+		sessions.some((session) => session.id === sessionId && session.projectId === route.orchestratorId && session.kind === "orchestrator"));
 }
 
 export function NotificationRuntime() {
@@ -449,10 +452,10 @@ export function NotificationRuntime() {
 	}, [queryClient]);
 	// A notification also shows as a popup as it arrives, unless its session is open or the OS already showed it.
 	const onArrived = useCallback((notification: NotificationDTO, alerted: boolean) => {
-		if (alerted || !notificationsRevampEnabled(useUiStore.getState())) return;
+		if (alerted || !notificationsRevampEnabled(useUiStore.getState()) || !shouldAlert(notification.type, "local")) return;
 		const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId);
 		showNotificationToast({ ...notification, provider }, () => openFromToastRef.current(notification), () => readLocalFromToast(notification.id));
-	}, [queryClient, readLocalFromToast]);
+	}, [queryClient, readLocalFromToast, shouldAlert]);
 	const shouldAlertLocal = useCallback(
 		(notification: NotificationDTO) => shouldAlert(notification.type, "local"),
 		[shouldAlert],
@@ -525,7 +528,7 @@ export function NotificationRuntime() {
 				const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId, { hostId: remoteHostId });
 				const removals = remoteRemovals.current.get(remoteHostId) ?? 0;
 				const showPopup = () => {
-					if ((remoteRemovals.current.get(remoteHostId) ?? 0) !== removals) return;
+					if ((remoteRemovals.current.get(remoteHostId) ?? 0) !== removals || !shouldAlert(notification.type, remoteNotificationSource(remoteHostId))) return;
 					showNotificationToast({ ...notification, id, hostLabel: host.label, provider }, () => openFromToastRef.current(notification, remoteHostId),
 						() => void markRemoteNotificationsRead(remoteHostId, [notification.id], queryClient).catch(() => undefined));
 				};
@@ -595,7 +598,7 @@ export function NotificationRuntime() {
 			const provider = sessionProvider(queryClient, cloudSessionId, { cloud: true });
 			const identity = cloudIdentityRef.current;
 			const showPopup = () => {
-				if (cloudIdentityRef.current !== identity) return;
+				if (cloudIdentityRef.current !== identity || !shouldAlert(notification.type, "cloud")) return;
 				showNotificationToast({ ...notification, id, provider }, cloudSessionId && cloudProjectId ? () => {
 					recordManualWorkerOpen(cloudSessionId);
 					void captureRendererEvent("ao.notifications.opened", { target: "session" });
