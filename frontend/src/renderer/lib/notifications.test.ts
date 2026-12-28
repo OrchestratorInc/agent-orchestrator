@@ -631,6 +631,7 @@ describe("createNotificationsTransport", () => {
 			body: "The agent is waiting for your response.",
 			type: "needs_input",
 			watched: false,
+			alertWhenFocused: false,
 		});
 	});
 
