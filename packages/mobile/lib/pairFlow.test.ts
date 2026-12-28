@@ -10,6 +10,7 @@ vi.mock("expo-secure-store", () => ({
 }));
 
 import type { Endpoint } from "./endpoints";
+import type { Host, HostMetadata, HostNaming } from "./hosts";
 import { machineAppearance, type MachineAppearance } from "./machineAppearance";
 import { type MachineNameChoice, type PairSuccess, pairedNotice, pairFromCode } from "./pairFlow";
 import { encodePairingCode, parsePairingCode } from "./pairingCode";
@@ -31,7 +32,7 @@ const deps = (over: Record<string, unknown> = {}) => ({
 	verify: vi.fn(async () => {}),
 	chooseName: vi.fn(async (suggested: string, appearance: MachineAppearance): Promise<MachineNameChoice | null> => ({ name: suggested, appearance })),
 	findHost: vi.fn(async (_id: string): Promise<{ id: string; name: string; appearance?: MachineAppearance } | null> => null),
-	saveHost: vi.fn(async () => {}),
+	saveHost: vi.fn(async (_host: Host, _naming?: (saved: HostMetadata | undefined) => HostNaming) => {}),
 	setActiveHost: vi.fn(async () => {}),
 	...over,
 });
@@ -44,6 +45,19 @@ describe("pairFromCode", () => {
 
 		expect(d.chooseName).toHaveBeenCalledWith("prasad-mbp", machineAppearance({ id: "h_paired", name: "prasad-mbp" }), "h_paired");
 		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ name: "Studio Mac", appearance: { symbol: "laptop" } }));
+	});
+
+	it("marks a typed name as a rename, and lets one kept as offered follow the account", async () => {
+		const typed = await pairFromCode(`aomobile://pair#${code}`, deps({ chooseName: vi.fn(async () => ({ name: "Studio Mac", appearance: { symbol: "laptop" as const } })) }), { accountId: "user-a" });
+		expect(typed).toMatchObject({ ok: true, host: { name: "Studio Mac", nameUnsentTo: "user-a" } });
+		expect((typed as PairSuccess).host.accountLabel).toBeUndefined();
+
+		const offered = await pairFromCode(`aomobile://pair#${code}`, deps(), { accountId: "user-a" });
+		expect(offered).toMatchObject({ ok: true, host: { name: "prasad-mbp", accountLabel: "prasad-mbp" } });
+		expect((offered as PairSuccess).host.nameUnsentTo).toBeUndefined();
+
+		const again = await pairFromCode(`aomobile://pair#${code}`, deps({ findHost: vi.fn(async () => ({ id: "h_paired", name: "Desk", accountLabel: "Studio", nameUnsentTo: "user-a" })) }), { accountId: "user-b" });
+		expect(again).toMatchObject({ host: { name: "Desk", accountLabel: "Studio", nameUnsentTo: "user-a" } });
 	});
 
 	it("stores nothing when machine naming is cancelled", async () => {
@@ -62,14 +76,24 @@ describe("pairFromCode", () => {
 		await pairFromCode(`aomobile://pair#${code}`, d, { repairHost: { id: "h_paired", name: "Prod" } });
 
 		expect(d.chooseName).not.toHaveBeenCalled();
-		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Prod", token: "pw" }));
+		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Prod", token: "pw" }), expect.any(Function));
+	});
+
+	it("reconnects with the name saved now, not the one read when the screen opened", async () => {
+		const d = deps({ findHost: vi.fn(async (id: string) => ({ id, name: "Studio", accountLabel: "Studio" })) });
+		const got = await pairFromCode(`aomobile://pair#${code}`, d, { repairHost: { id: "h_paired", name: "Desk", nameUnsentTo: "user-a" } });
+		expect(got).toMatchObject({ kind: "reconnected", host: { name: "Studio", accountLabel: "Studio" } });
+		expect((got as PairSuccess).host.nameUnsentTo).toBeUndefined();
+		const [host, naming] = d.saveHost.mock.calls[0]!;
+		expect(naming?.({ ...host, name: "Office", accountLabel: "Office", nameUnsentTo: "user-b" })).toEqual({ name: "Office", accountLabel: "Office", nameUnsentTo: "user-b" });
+		expect(naming?.(undefined)).toMatchObject({ name: "Studio", accountLabel: "Studio" });
 	});
 
 	it("preserves the local appearance when repairing the expected machine", async () => {
 		const d = deps();
 		const appearance = { symbol: "laptop" as const };
 		await pairFromCode(`aomobile://pair#${code}`, d, { repairHost: { id: "h_paired", name: "Prod", appearance } });
-		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ appearance }));
+		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ appearance }), expect.any(Function));
 	});
 
 	// The user is on "Reconnect Dev" and points the camera at another machine's
@@ -94,7 +118,7 @@ describe("pairFromCode", () => {
 		const got = await pairFromCode(`aomobile://pair#${code}`, d, { repairHost: { id: "h_other", name: "Dev" } });
 
 		expect(d.chooseName).not.toHaveBeenCalled();
-		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Studio", appearance, token: "pw" }));
+		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Studio", appearance, token: "pw" }), expect.any(Function));
 		expect(got).toMatchObject({ ok: true, kind: "existing", instead: { id: "h_other", name: "Dev" } });
 	});
 
@@ -105,7 +129,7 @@ describe("pairFromCode", () => {
 
 		expect(d.findHost).toHaveBeenCalledWith("h_paired");
 		expect(d.chooseName).not.toHaveBeenCalled();
-		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Studio", token: "pw" }));
+		expect(d.saveHost).toHaveBeenCalledWith(expect.objectContaining({ id: "h_paired", name: "Studio", token: "pw" }), expect.any(Function));
 		expect(d.setActiveHost).toHaveBeenCalledWith("h_paired");
 		expect(got).toMatchObject({ ok: true, kind: "existing" });
 		expect(got).not.toHaveProperty("instead");
@@ -116,7 +140,6 @@ describe("pairFromCode", () => {
 
 		const got = await pairFromCode(`aomobile://pair#${code}`, d, { repairHost: { id: "h_paired", name: "Prod" } });
 
-		expect(d.findHost).not.toHaveBeenCalled();
 		expect(got).toMatchObject({ ok: true, kind: "reconnected" });
 		expect(got).not.toHaveProperty("instead");
 	});

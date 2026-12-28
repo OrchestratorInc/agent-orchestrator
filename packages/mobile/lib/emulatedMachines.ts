@@ -48,9 +48,24 @@ const EMULATED_SNAPSHOTS: readonly HostSnapshot[] = FAKES.map((fake, index) => (
 	lastSyncAt: 0,
 }));
 
-/** The fake machines' snapshots: the same array every time, so adding them never busts a memo. */
+const NONE: readonly HostSnapshot[] = [];
+let shown = EMULATED_SNAPSHOTS;
+
 export function emulatedHostSnapshots(): readonly HostSnapshot[] {
-	return EMULATED_SNAPSHOTS;
+	return shown;
+}
+
+/** The fake machines' snapshots, none while the switch is off: the same array until one is forgotten, so adding them never busts a memo. */
+export function useEmulatedHostSnapshots(): readonly HostSnapshot[] {
+	const enabled = useEmulatedMachines();
+	const snapshots = useSyncExternalStore(subscribe, emulatedHostSnapshots, () => NONE);
+	return enabled ? snapshots : NONE;
+}
+
+/** Hides one until the switch is turned on again, so forgetting can be tried without a real machine. */
+export function forgetEmulatedMachine(hostId: string): void {
+	shown = shown.filter((host) => host.hostId !== hostId);
+	publish(enabled);
 }
 
 export function isEmulatedHost(hostId: string): boolean {
@@ -74,6 +89,7 @@ function subscribe(listener: () => void) {
 /** Kept across reloads, so a dev session doesn't have to switch it back on each time. */
 export function setEmulatedMachines(next: boolean): void {
 	if (!DEV) return;
+	if (next) shown = EMULATED_SNAPSHOTS;
 	publish(next);
 	void AsyncStorage.setItem(STORAGE_KEY, next ? "1" : "0").catch(() => {});
 }

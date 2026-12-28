@@ -169,7 +169,8 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		// WaitMsBeforeAsync passes, and the turn can end while it runs.
 		// Antigravity reports its exit later, then answers it in a cycle of its
 		// own, so the command is a background task, not a failed tool.
-		ToolsOutliveTurn: true,
+		ToolsOutliveTurn:        true,
+		PendingQuestionFallback: true,
 	}
 }
 

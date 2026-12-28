@@ -26,6 +26,20 @@ export function namedCloudModels(agent: string | undefined, models: readonly Clo
 // for this app run, so reopening a session shows its models at once while
 // they are asked again.
 
+export function cloudCatalogModels(catalog: CloudChatModels): CloudChatModel[] {
+	const available = new Set(catalog.models.map((model) => model.id));
+	return [...catalog.models, ...(catalog.unavailableModels ?? [])
+		.filter((model) => !available.has(model.id))
+		.map((model) => ({ ...model, default: false, unavailableReason: model.description || "Unavailable" }))];
+}
+
+// AGY's release list names a default the account may not run.
+export function chatCatalogModels(agent: string | undefined, catalog: CloudChatModels, accountList: boolean): CloudChatModel[] {
+	const models = cloudCatalogModels(catalog);
+	if (agent !== "agy" || accountList) return models;
+	return models.map((model) => model.default ? { ...model, default: false } : model);
+}
+
 const AGENT_CATALOG_FRESH_MS = 5 * 60_000;
 
 /**

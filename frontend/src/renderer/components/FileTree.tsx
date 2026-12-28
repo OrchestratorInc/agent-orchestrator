@@ -13,6 +13,7 @@ import { sessionUiKey } from "../lib/hosts";
 import { type FilesSource, isWorkspaceNotFoundError, sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { Button } from "./ui/button";
+import { EmptyState } from "./EmptyState";
 import { Skeleton } from "./ui/skeleton";
 import { cssEase, EASE_OUT, MOTION_S } from "@/lib/motion";
 
@@ -275,11 +276,16 @@ export function FileTree({
 	onPrefetchPath,
 	flushTop = false,
 	expandChanged = false,
+	workspaceReady = true,
+	onEmptyChange,
 }: {
+	/** Told when the empty-folder drawing shows, so the preview beside it can drop its own. */
+	onEmptyChange?: (empty: boolean) => void;
 	/** Start the first row at the top edge (the Files split view's divider). */
 	flushTop?: boolean;
 	/** Changed-only: open every folder, including ones that appear later. */
 	expandChanged?: boolean;
+	workspaceReady?: boolean;
  source?: FilesSource;
 	filterText: string;
 	sessionId: string;
@@ -311,10 +317,12 @@ export function FileTree({
 			filterText={filterText}
 			flushTop={flushTop}
 			hostId={hostId}
+			onEmptyChange={onEmptyChange}
 			onSelectPath={onSelectPath}
 			onPrefetchPath={onPrefetchPath}
 			selectedPath={selectedPath}
 			sessionId={sessionId}
+			workspaceReady={workspaceReady}
 		/>
 	);
 }
@@ -328,7 +336,11 @@ function WorkspaceFileTree({
 	onSelectPath,
 	onPrefetchPath,
 	flushTop,
+	onEmptyChange,
+	workspaceReady,
 }: {
+	onEmptyChange?: (empty: boolean) => void;
+	workspaceReady: boolean;
  source?: FilesSource;
 	filterText: string;
 	hostId?: string;
@@ -356,7 +368,7 @@ function WorkspaceFileTree({
 	}, [normalizedFilter, uiKey]);
 	const searchFilter = normalizedFilter === "" ? "" : search.key === uiKey ? search.value : normalizedFilter;
 
-	const rootQuery = useQuery({ ...sessionWorkspaceTreeQueryOptions(sessionId, "", "Unable to load workspace tree", hostId,source,searchFilter), enabled: snapshot || normalizedFilter.length === 0 });
+	const rootQuery = useQuery({ ...sessionWorkspaceTreeQueryOptions(sessionId, "", "Unable to load workspace tree", hostId,source,searchFilter), enabled: workspaceReady && (snapshot || normalizedFilter.length === 0) });
 	const searchQuery = useQuery({
 		...sessionWorkspaceSearchQueryOptions(sessionId, searchFilter, t("files.error.searchWorkspace"), hostId),
 		enabled: !snapshot && searchFilter.length > 0,
@@ -391,6 +403,12 @@ function WorkspaceFileTree({
 	const isPending = normalizedFilter && !snapshot ? searchQuery.isPending : rootQuery.isPending;
 	const activeError = normalizedFilter && !snapshot ? searchQuery.error : rootQuery.error;
 	const isEmpty = data.length === 0 && !isPending && !activeError;
+	const drawsEmpty = isEmpty && !normalizedFilter;
+	useEffect(() => {
+		if (!onEmptyChange) return;
+		onEmptyChange(drawsEmpty);
+		return () => onEmptyChange(false);
+	}, [drawsEmpty, onEmptyChange]);
 
 	return (
 		<div className="flex h-full min-h-0 min-w-0 flex-col bg-background px-1.5" data-telemetry-zone="files.tree">
@@ -406,7 +424,8 @@ function WorkspaceFileTree({
 				) : <p className="p-3 text-xs text-error">{activeError.message || t("files.error.loadWorkspaceTree")}</p>
 			) : null}
 			{(rootQuery.data?.truncated || directoryQueries.some(query=>query.data?.truncated)) ? <p className="p-3 text-xs text-muted-foreground">{t("files.treeTruncated")}</p> : null}
-   {isEmpty ? <p className="p-3 text-xs text-muted-foreground">{normalizedFilter ? t("files.explorer.noFilterMatches") : t("files.explorer.empty")}</p> : null}
+			{isEmpty && normalizedFilter ? <p className="p-3 text-xs text-muted-foreground">{t("files.explorer.noFilterMatches")}</p> : null}
+			{drawsEmpty ? <EmptyState className="min-h-0 flex-1 justify-center p-6 pb-empty-offset-y" scene="emptyFolder" size="panel" title={t("files.explorer.empty")} /> : null}
 			{!isPending && !activeError && !isEmpty ? (
 				<PierreTreeSurface
 					data={data}
@@ -460,8 +479,13 @@ function flattenTreeNodes(nodes: TreeNode[], entries: TreeNode[] = []): TreeNode
 	return entries;
 }
 
+/** The tree splits names at "/", so a sibling repository (../name) is written with another slash to stay one folder. */
+function treePath(path: string): string {
+	return path.replace(/^\.\.\//, "..\u2215");
+}
+
 function pierrePath(entry: TreeNode): string {
-	return entry.type === "dir" ? `${entry.path}/` : entry.path;
+	return entry.type === "dir" ? `${treePath(entry.path)}/` : treePath(entry.path);
 }
 
 function useTreePrefetch(entries: Map<string, TreeNode>, onPrefetchPath?: (node: TreeNode) => void) {
@@ -484,7 +508,7 @@ function PierreTreeSurface({
 	onDirectoryExpanded,
 	onPrefetchPath,
 	onSelectPath,
-	selectedPath,
+	selectedPath: selectedFile,
 }: {
 	data: TreeNode[];
 	expandAll: boolean;
@@ -496,8 +520,9 @@ function PierreTreeSurface({
 	selectedPath: string | null;
 }) {
 	const { t } = useTranslation();
+	const selectedPath = selectedFile && treePath(selectedFile);
 	const entries = useMemo(() => flattenTreeNodes(data), [data]);
-	const entriesByPath = useMemo(() => new Map(entries.map((entry) => [entry.path, entry])), [entries]);
+	const entriesByPath = useMemo(() => new Map(entries.map((entry) => [treePath(entry.path), entry])), [entries]);
 	const prefetch = useTreePrefetch(entriesByPath, onPrefetchPath);
 	const entriesByPathRef = useRef(entriesByPath);
 	entriesByPathRef.current = entriesByPath;
@@ -511,7 +536,7 @@ function PierreTreeSurface({
 		() => entries.flatMap<GitStatusEntry>((entry) => {
 			if (entry.type !== "file") return [];
 			const status = toPierreGitStatus(entry.status);
-			return status ? [{ path: entry.path, status }] : [];
+			return status ? [{ path: treePath(entry.path), status }] : [];
 		}),
 		[entries],
 	);
@@ -580,6 +605,18 @@ function PierreTreeSurface({
 	return (
 		<div className="flex min-h-0 flex-1 flex-col" ref={hostRef}>
 			<PierreFileTree
+				onClickCapture={(event) => {
+					if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+					const selectedPaths = model.getSelectedPaths();
+					const [path] = selectedPaths;
+					if (selectedPaths.length !== 1 || !path) return;
+					const entry = entriesByPath.get(path);
+					if (entry?.type !== "file") return;
+					const clickedSelectedRow = event.nativeEvent.composedPath().some(
+						(target) => target instanceof HTMLElement && target.dataset.itemPath === path,
+					);
+					if (clickedSelectedRow) onSelectPath(entry);
+				}}
 				onPointerMove={prefetch}
 				onFocusCapture={prefetch}
 				aria-label={t("files.explorer.tree")}
@@ -605,7 +642,7 @@ function ChangedFileTree({
 	filterText,
 	flushTop,
 	onSelectPath,
-	selectedPath,
+	selectedPath: selectedFile,
 	sessionId,
 }: {
 	onPrefetchPath?: (node: TreeNode) => void;
@@ -619,6 +656,7 @@ function ChangedFileTree({
 	sessionId: string;
 }) {
 	const { t } = useTranslation();
+	const selectedPath = selectedFile && treePath(selectedFile);
 	const onSelectPathRef = useRef(onSelectPath);
 	onSelectPathRef.current = onSelectPath;
 
@@ -629,16 +667,16 @@ function ChangedFileTree({
 			? allFiles.filter((file) => file.path.toLocaleLowerCase().includes(normalizedFilter))
 			: allFiles;
 	}, [data, filterText]);
-	const filesByPath = useMemo(() => new Map(files.map((file) => [file.path, file])), [files]);
+	const filesByPath = useMemo(() => new Map(files.map((file) => [treePath(file.path), file])), [files]);
 	const prefetch = useTreePrefetch(filesByPath, onPrefetchPath);
 	const filesByPathRef = useRef(filesByPath);
 	filesByPathRef.current = filesByPath;
-	const paths = useMemo(() => files.map((file) => file.path), [files]);
+	const paths = useMemo(() => files.map((file) => treePath(file.path)), [files]);
 	const preparedInput = useMemo(() => preparePresortedFileTreeInput(paths), [paths]);
 	const gitStatus = useMemo(
 		() => files.flatMap<GitStatusEntry>((file) => {
 			const status = toPierreGitStatus(file.status);
-			return status ? [{ path: file.path, status }] : [];
+			return status ? [{ path: treePath(file.path), status }] : [];
 		}),
 		[files],
 	);

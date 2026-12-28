@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -37,7 +38,11 @@ func minimumVersionFor(goos string) string {
 // HostTrustWarning documents the authority retained by Agy's interactive TUI.
 const HostTrustWarning = "experimental host-trusted reviewer: Agy sandbox mode is not OS isolation and its built-in tools retain host authority"
 
-var requiredFlags = []string{"--agent", "--conversation", "--mode", "--prompt-interactive", "--sandbox"}
+var requiredFlags = []string{"--agent", "--conversation", "--mode", "--prompt-interactive", "--sandbox", "--settings"}
+
+// safeWorkerSessionID matches the worker session identifiers AO embeds in
+// review submission commands (mirroring claudecode's reviewer policy).
+var safeWorkerSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$`)
 
 // Reviewer describes Agy's host-trusted interactive lifecycle.
 type Reviewer struct {
@@ -64,6 +69,10 @@ func (*Reviewer) Harness() domain.ReviewerHarness { return HarnessID }
 
 var _ ports.Reviewer = (*Reviewer)(nil)
 var _ ports.ReviewerCanceller = (*Reviewer)(nil)
+var _ ports.ReviewerPolicyVersion = (*Reviewer)(nil)
+
+// ReviewPolicyVersion identifies the settings applied at launch.
+func (*Reviewer) ReviewPolicyVersion() string { return "agy-settings-v1" }
 
 // ReviewCommand launches Agy's permanent interactive TUI in sandbox mode. The
 // checkout and AO prompt root are explicitly added because this experimental
@@ -100,12 +109,16 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err := r.verifySignedIn(ctx, binary, env.ConfigRoot, agentlaunch.MergeEnv(inv.ProjectEnv, envVars)); err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
+	settingsJSON, err := reviewerSettingsJSON(inv.WorkerSessionID)
+	if err != nil {
+		return ports.ReviewCommandSpec{}, err
+	}
 	prompt := inv.Prompt
 	if strings.TrimSpace(inv.SystemPromptFile) != "" {
 		prompt = "Read and follow the reviewer system instructions at `" + filepath.ToSlash(inv.SystemPromptFile) + "`, then " + prompt
 	}
 	return ports.ReviewCommandSpec{
-		Argv:             interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config.Model, prompt),
+		Argv:             interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config.Model, settingsJSON, prompt),
 		Env:              envVars,
 		WorkingDirectory: inv.WorkspacePath,
 	}, nil
@@ -299,13 +312,22 @@ func seedTrustedWorkspace(configRoot, workspacePath string) error {
 	return writePrivateJSON(path, settings)
 }
 
-// oauthTokenFile is the file where Agy stores its OAuth token on Linux and
-// other file-backed installs.
-const oauthTokenFile = "antigravity-oauth-token" //nolint:gosec // filename only, not a credential
+// oauthTokenFile and unifiedOAuthTokenFile are the files where Agy stores its
+// OAuth token on Linux and other file-backed installs (legacy and unified).
+const (
+	oauthTokenFile           = "antigravity-oauth-token" //nolint:gosec // filename only, not a credential
+	unifiedOAuthTokenFile    = oauthTokenFile + "-unified"
+	unifiedOAuthSessionFile  = unifiedOAuthTokenFile + "-session"
+	unifiedSessionMarkerFile = "antigravity-unified-session"
+)
 
 var (
-	oauthTokenRelPath = filepath.Join(".gemini", agentagy.CLIStorageDir, oauthTokenFile)
-	keychainRelPaths  = []string{
+	oauthTokenRelPath          = filepath.Join(".gemini", agentagy.CLIStorageDir, oauthTokenFile)
+	unifiedOAuthTokenRelPath   = filepath.Join(".gemini", agentagy.CLIStorageDir, unifiedOAuthTokenFile)
+	unifiedOAuthSessionRelPath = filepath.Join(".gemini", agentagy.CLIStorageDir, unifiedOAuthSessionFile)
+	oauthTokenRelPaths         = []string{unifiedOAuthTokenRelPath, unifiedOAuthSessionRelPath, oauthTokenRelPath}
+	unifiedSessionMarkerPath   = filepath.Join(".gemini", unifiedSessionMarkerFile)
+	keychainRelPaths           = []string{
 		filepath.Join("Library", "Keychains", "login.keychain-db"),
 		filepath.Join("Library", "Keychains", "login.keychain"),
 	}
@@ -316,7 +338,7 @@ var (
 // shadow the host Agy login.
 func localCredentialPaths(configRoot string) []string {
 	var paths []string
-	candidates := append([]string{oauthTokenRelPath}, keychainRelPaths...)
+	candidates := append(append([]string(nil), oauthTokenRelPaths...), keychainRelPaths...)
 	for _, rel := range candidates {
 		p := filepath.Join(configRoot, rel)
 		info, err := os.Lstat(p)
@@ -350,8 +372,16 @@ func seedHostAuthFrom(configRoot, hostHome string) {
 	if hostHome == "" || filepath.Clean(hostHome) == filepath.Clean(configRoot) {
 		return
 	}
-	// File-backed OAuth token (Linux and any install that writes it).
-	_ = linkFileIfPresent(filepath.Join(hostHome, oauthTokenRelPath), filepath.Join(configRoot, oauthTokenRelPath))
+	if !hasLocalOAuthToken(configRoot) {
+		if linkFileIfPresent(filepath.Join(hostHome, unifiedOAuthTokenRelPath), filepath.Join(configRoot, unifiedOAuthTokenRelPath)) {
+			_ = linkFileIfPresent(filepath.Join(hostHome, unifiedOAuthSessionRelPath), filepath.Join(configRoot, unifiedOAuthSessionRelPath))
+			removeSymlinkIfPresent(filepath.Join(configRoot, oauthTokenRelPath))
+		} else if linkFileIfPresent(filepath.Join(hostHome, oauthTokenRelPath), filepath.Join(configRoot, oauthTokenRelPath)) {
+			removeSymlinkIfPresent(filepath.Join(configRoot, unifiedOAuthTokenRelPath))
+			removeSymlinkIfPresent(filepath.Join(configRoot, unifiedOAuthSessionRelPath))
+		}
+		_ = linkFileIfPresent(filepath.Join(hostHome, unifiedSessionMarkerPath), filepath.Join(configRoot, unifiedSessionMarkerPath))
+	}
 	// On macOS, Agy stores its OAuth token in the user's Login Keychain under
 	// ~/Library/Keychains/login.keychain-db. Link only the login keychain file
 	// rather than the whole Keychains directory so Local Items / iCloud
@@ -360,6 +390,22 @@ func seedHostAuthFrom(configRoot, hostHome string) {
 		if linkFileIfPresent(filepath.Join(hostHome, rel), filepath.Join(configRoot, rel)) {
 			break
 		}
+	}
+}
+
+func hasLocalOAuthToken(configRoot string) bool {
+	for _, rel := range oauthTokenRelPaths {
+		info, err := os.Lstat(filepath.Join(configRoot, rel))
+		if err == nil && info.Mode()&os.ModeSymlink == 0 && !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func removeSymlinkIfPresent(path string) {
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		_ = os.Remove(path)
 	}
 }
 
@@ -425,10 +471,77 @@ func writePrivateJSON(path string, value any) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-func interactiveArgv(binary, workspacePath, promptRoot, model, prompt string) []string {
-	// Agy's default and accept-edits modes ask before every shell command, which
-	// nobody answers in the reviewer pane. Auto runs them in Agy's terminal sandbox.
+type agyPermissions struct {
+	Allow []string `json:"allow,omitempty"`
+	Deny  []string `json:"deny,omitempty"`
+}
+
+type agySessionSettings struct {
+	Permissions agyPermissions `json:"permissions"`
+}
+
+func reviewerSettingsJSON(workerSessionID domain.SessionID) (string, error) {
+	return reviewerSettingsJSONFor(workerSessionID, runtime.GOOS)
+}
+
+const windowsDeniedBodyChars = "'$`|;&<>()%^!"
+
+func reviewerSettingsJSONFor(workerSessionID domain.SessionID, goos string) (string, error) {
+	var deny []string
+	if goos == "windows" {
+		// Windows matches the full command line, including shell separators.
+		denyPrefix := `^(?:[\s\S]*?[;&|\r\n({` + "`" + `]\s*|[ \t]*)(?:&\s*)?['"]?(?:[^;&|\r\n'"<>]+[\\/])?`
+		denySuffix := `(?:[\s;&|)}<>'"][\s\S]*)?$`
+		// An option-shaped value already matches the one-token branch.
+		gitOptionValue := `(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s'"-]\S*|-)`
+		gitOptions := `(?:\s+-[Cc]\s+` + gitOptionValue + `|\s+-\S+)*`
+		deny = []string{
+			"write_file(*)",
+			"mcp(*)",
+			`command(regex:` + denyPrefix + `git(?:\.exe)?['"]?` + gitOptions + `\s+push` + denySuffix + `)`,
+			`command(regex:` + denyPrefix + `git(?:\.exe)?['"]?` + gitOptions + `\s+commit` + denySuffix + `)`,
+			`command(regex:` + denyPrefix + `gh(?:\.exe)?['"]?\s+pr\s+merge` + denySuffix + `)`,
+		}
+	} else {
+		deny = []string{
+			"write_file(*)",
+			"mcp(*)",
+			"command(git push)",
+			"command(git commit)",
+			"command(gh pr merge)",
+		}
+	}
+	perms := agyPermissions{Deny: deny}
+	if worker := strings.TrimSpace(string(workerSessionID)); safeWorkerSessionID.MatchString(worker) {
+		if goos == "windows" {
+			quotedWorker := regexp.QuoteMeta(worker)
+			safeBodyChar := "[^" + windowsDeniedBodyChars + `\r\n]`
+			submitArgs := strings.Replace(ports.ReviewRunArgsPattern, "--body -", "--body-json -", 1)
+			perms.Allow = []string{
+				`command(regex:^(?:printf '%s' )?'` + safeBodyChar + `+' \| ao review post-github --session ` + quotedWorker + `$)`,
+				`command(regex:^(?:printf '%s' )?'"` + safeBodyChar + `*"' \| ao review submit --session ` + quotedWorker + ` ` + submitArgs + `$)`,
+			}
+		} else {
+			perms.Allow = []string{
+				"command(printf)",
+				"command(ao review post-github --session " + worker + ")",
+				"command(ao review submit --session " + worker + ")",
+			}
+		}
+	}
+	raw, err := json.Marshal(agySessionSettings{Permissions: perms})
+	if err != nil {
+		return "", errors.Errorf("agy reviewer: encode session settings: %w", err)
+	}
+	return string(raw), nil
+}
+
+func interactiveArgv(binary, workspacePath, promptRoot, model, settingsJSON, prompt string) []string {
+	// Unattended panes need auto mode to avoid per-command confirmation.
 	argv := []string{binary, "--sandbox", "--mode", "auto"}
+	if settingsJSON = strings.TrimSpace(settingsJSON); settingsJSON != "" {
+		argv = append(argv, "--settings", settingsJSON)
+	}
 	// Mirror the Agy worker launcher: pass the configured model, and omit the
 	// flag when unset so Agy falls back to its own default (#8919).
 	if model = strings.TrimSpace(model); model != "" {

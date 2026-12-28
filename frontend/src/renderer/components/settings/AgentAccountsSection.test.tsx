@@ -153,7 +153,7 @@ it("shows a removal in progress until it finishes", async () => {
 	const dialog = await screen.findByRole("dialog");
 	await user.click(within(dialog).getByRole("button", { name: "Remove account" }));
 
-	expect(within(dialog).getByRole("button", { name: "Removing…" })).toBeDisabled();
+	expect(within(dialog).getByRole("button", { name: "Removing", busy: true })).toBeDisabled();
 	finish({ data: { accounts: [device] } });
 	await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
@@ -758,7 +758,7 @@ it("renames this computer's own login", async () => {
 	const dialog = await screen.findByRole("dialog");
 	await user.type(within(dialog).getByLabelText("Name"), "Personal");
 	await user.click(within(dialog).getByRole("button", { name: "Save" }));
-	await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId: "device-claude" } }, body: { name: "Personal", color: "blue" } }));
+	await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId: "device-claude" } }, body: { name: "Personal" } }));
 });
 
 it("does not save on the Enter that confirms an IME composition", async () => {
@@ -773,7 +773,7 @@ it("does not save on the Enter that confirms an IME composition", async () => {
 	fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
 	expect(patchMock).not.toHaveBeenCalled();
 	fireEvent.keyDown(input, { key: "Enter" });
-	await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId: "acct-b" } }, body: { name: "仕事", color: "" } }));
+	await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId: "acct-b" } }, body: { name: "仕事" } }));
 });
 
 it("shows the API error inside the edit dialog and keeps it open", async () => {

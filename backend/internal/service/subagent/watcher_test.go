@@ -264,6 +264,22 @@ func TestWatcherReportsQuestionsAndFailedStarts(t *testing.T) {
 	}
 }
 
+// The user does not see a V2 orchestrator's subagents, so their approvals go to the parent.
+func TestWatcherTellsTheParentOfAnApprovalTheUserCannotSee(t *testing.T) {
+	f := newFake()
+	f.add("sub", "parent", domain.KindSubagent, domain.ActivityWaitingInput)
+	f.pending = []domain.PendingInteraction{{ID: "a1", Kind: domain.ActivityKindApproval, Summary: "Run gh issue create"}}
+	f.sessions["parent"] = domain.SessionRecord{ID: "parent", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	w := New(Deps{Store: f, Chat: f, Sessions: f, Reports: f, Now: func() time.Time { return f.now },
+		Hidden: func(_ context.Context, rec domain.SessionRecord) (bool, error) { return rec.ID == "sub", nil }})
+	f.event(w, "sub")
+	f.pass(w, time.Second)
+	got := f.filed["subagent:ask:a1"]
+	if got.State != domain.ReportNeedsInput || !strings.Contains(got.Note, "Run gh issue create") || !strings.Contains(got.Note, "pending_respond") {
+		t.Fatalf("filed = %+v, want the parent told how to answer the approval", f.filed)
+	}
+}
+
 func TestStopTreeStopsEverythingBelowAndKeepsQuiet(t *testing.T) {
 	f := newFake()
 	f.add("parent", "", domain.KindWorker, domain.ActivityIdle)
@@ -294,6 +310,32 @@ func TestStopTreeStopsEverythingBelowAndKeepsQuiet(t *testing.T) {
 	f.pass(w, 10*time.Second)
 	if !f.filed["subagent:t0"].Silent || !f.filed["subagent:t1"].Silent || f.filed["subagent:t2"].Silent {
 		t.Fatalf("filed = %+v, want only the stopped subagent kept quiet", f.filed)
+	}
+}
+
+func TestChatOpenedInATabNeitherReportsNorStopsWithItsParent(t *testing.T) {
+	f := newFake()
+	f.add("parent", "", domain.KindWorker, domain.ActivityIdle)
+	f.add("tab", "parent", domain.KindSubagent, domain.ActivityIdle)
+	tab := f.sessions["tab"]
+	tab.StartedByUser = true
+	f.sessions["tab"] = tab
+	f.outcomes["tab"] = []domain.SubagentOutcome{{TurnID: "t1", State: domain.TurnStateCompleted, FinalMessage: "done"}}
+	w := f.watcher()
+	f.event(w, "tab")
+	f.pass(w, 10*time.Second)
+	if len(f.filed) != 0 {
+		t.Fatalf("filed = %+v, want the parent told nothing", f.filed)
+	}
+	if _, err := w.Result(context.Background(), "tab", "parent"); !errors.Is(err, ErrNotSubagent) || len(f.filed) != 0 {
+		t.Fatalf("Result = %v, filed = %+v, want the user's chat refused", err, f.filed)
+	}
+	f.running = map[domain.SessionID]bool{"tab": true}
+	if _, err := w.StopTree(context.Background(), "parent"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.interrupted) != 0 {
+		t.Fatalf("interrupted = %v, want the user's chat left running", f.interrupted)
 	}
 }
 

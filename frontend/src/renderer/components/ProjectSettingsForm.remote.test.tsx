@@ -167,7 +167,7 @@ it("switches and retries the existing orchestrator on the selected host", async 
 
 it("shows offline state without contacting the local daemon", () => {
 	renderForm("box-b");
-	expect(screen.getByRole("alert")).toHaveTextContent("Host is offline");
+	expect(screen.getByRole("alert")).toHaveTextContent("Can't reach this host");
 	expect(mocks.get).not.toHaveBeenCalled();
 	expect(mocks.put).not.toHaveBeenCalled();
 	expect(mocks.localGet).not.toHaveBeenCalled();
@@ -181,7 +181,7 @@ it("keeps an unsaved remote draft through disconnect and saves after reconnect",
 	await userEvent.clear(name);
 	await userEvent.type(name, "Draft Beta");
 	connect();
-	expect(screen.getByRole("alert")).toHaveTextContent("Host is offline");
+	expect(screen.getByRole("alert")).toHaveTextContent("Can't reach this host");
 	expect(mocks.put).not.toHaveBeenCalled();
 	connect("box-b");
 	expect(screen.getByRole("textbox", { name: "Project name" })).toHaveValue("Draft Beta");
@@ -194,5 +194,5 @@ it("hides the temporary-browser setting for a project on another host", async ()
 	connect("box-a");
 	renderForm("box-a");
 	expect(await screen.findByText("Alpha")).toBeVisible();
-	expect(screen.queryByRole("button", { name: "Sessions start in" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Workers start in" })).toBeNull();
 });

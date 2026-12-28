@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { darkTheme, lightTheme } from "../theme";
+import { isShownMediaPost, readMediaRef } from "./mediaModel";
+import type { ConversationActivity } from "./types";
 import {
 	RENDER_BRIDGE_SCRIPT,
 	readArtifactRef,
@@ -501,5 +503,30 @@ describe("withRenderTheme", () => {
 
 	it("leaves a page without the bootstrap as it is", () => {
 		expect(withRenderTheme("<p>hi</p>", theme)).toBe("<p>hi</p>");
+	});
+});
+
+describe("agent-posted media", () => {
+	const media = { id: "m1.mp4", kind: "video", mimeType: "video/mp4", title: "Demo", bytes: 2048, path: "/api/v1/sessions/s1/media/m1.mp4" };
+
+	it("reads a media row and loads only a machine session's media route", () => {
+		expect(readMediaRef({ event: "media", media: { ...media, caption: "  ", width: 0 } })).toEqual(media);
+		expect(readMediaRef({ event: "media", media: { ...media, kind: "image", width: 1200, height: 800 } })).toMatchObject({ width: 1200, height: 800 });
+		for (const path of ["https://evil.example/m1.mp4", "/api/v1/sessions/s1/renders/r1", "/api/v1/sessions/s1/media/../files/x"]) {
+			expect(readMediaRef({ event: "media", media: { ...media, path } })).toBeUndefined();
+		}
+		expect(readMediaRef({ event: "media", media: { ...media, kind: "audio" } })).toBeUndefined();
+	});
+
+	it("hides a finished media_post call only once it names the media it posted", () => {
+		const call = (patch: Partial<ConversationActivity>, text: string): ConversationActivity => ({
+			kind: "activity", id: "a1", sequence: 1, revision: 1, activityKind: "mcp_tool", status: "completed",
+			summary: "mcp__ao__media_post", createdAt: "", detail: { content: [{ type: "content", content: { type: "text", text } }] }, ...patch,
+		});
+		expect(isShownMediaPost(call({}, "Shown above your reply (media m1.mp4). Do not describe the video."))).toBe(true);
+		expect(isShownMediaPost(call({ summary: "Called ao/media_post" }, "Shown above your reply (media m1.mp4)."))).toBe(true);
+		expect(isShownMediaPost(call({}, "invalid media: unsupported media format (MEDIA_INVALID)"))).toBe(false);
+		expect(isShownMediaPost(call({ status: "running" }, ""))).toBe(false);
+		expect(isShownMediaPost(call({ summary: "mcp__ao__html_render" }, "Shown above your reply (media m1.mp4)."))).toBe(false);
 	});
 });

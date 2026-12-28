@@ -30,6 +30,7 @@ const (
 )
 
 func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
+	const sessionHelp = "Omit the session argument to use the current session. An explicit session ID cannot be blank."
 	var shareJSON bool
 	share := &cobra.Command{
 		Use:   "share [<session>] <path>",
@@ -40,10 +41,10 @@ func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
 			"the images and other files it uses from its own folder. Sharing a file again\n" +
 			"updates the same link, unless the link is public or shared with someone: then only\n" +
 			"you can change it, in the app.\n\n" +
-			"Inside a session, the session is this one; an agent shares only its own session's\n" +
-			"artifacts.\n\n" +
+			sessionHelp + "\nAn agent shares only its own session's artifacts.\n\n" +
 			"These commands need `ao login`. With --host cloud, Orchestrator must also be running on\n" +
-			"this machine: it keeps the record of each link.",
+			"this machine: it keeps the record of each link. In an Orchestrator Cloud session they\n" +
+			"need no login: the link belongs to the person who started the session.",
 		Example: `  ao artifact share proof/index.html
   ao artifact share 4f0c9e2a-... report.html --host cloud`,
 		Args: usageArgs(cobra.RangeArgs(1, 2)),
@@ -57,7 +58,7 @@ func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
 	unshare := &cobra.Command{
 		Use:   "unshare [<session>] <path>",
 		Short: "Unpublish an artifact's share link",
-		Long:  "Unpublish the share link a session's artifact was published to. The link stops opening at once.",
+		Long:  "Unpublish the share link a session's artifact was published to. The link stops opening at once.\n\n" + sessionHelp,
 		Args:  usageArgs(cobra.RangeArgs(1, 2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.artifactUnshare(cmd.Context(), cmd.OutOrStdout(), args, unshareJSON)
@@ -69,7 +70,7 @@ func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
 	shares := &cobra.Command{
 		Use:   "shares [<session>]",
 		Short: "List a session's share links",
-		Long:  "List the share links a session's artifacts are published to: path, link, who it opens for, and who it is shared with.",
+		Long:  "List the share links a session's artifacts are published to: path, link, who it opens for, and who it is shared with.\n\n" + sessionHelp,
 		Args:  usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.artifactShares(cmd.Context(), cmd.OutOrStdout(), args, sharesJSON)
@@ -136,10 +137,17 @@ type shareScope struct {
 	recordSession string
 	baseURL       string
 	cloud         bool
+	localRecords  bool
+	hosted        bool
+}
+
+func (s shareScope) hostedShares() string {
+	return "sessions/" + url.PathEscape(s.session) + "/artifact-shares"
 }
 
 func (c *commandContext) shareScope(ctx context.Context, args []string, withPath bool) (shareScope, string, error) {
-	var session, file string
+	session := c.fromSession
+	var file string
 	switch {
 	case withPath && len(args) == 2:
 		session, file = strings.TrimSpace(args[0]), args[1]
@@ -148,19 +156,22 @@ func (c *commandContext) shareScope(ctx context.Context, args []string, withPath
 	case len(args) == 1:
 		session = strings.TrimSpace(args[0])
 	}
-	own := c.fromSession
 	if session == "" {
-		session = own
+		return shareScope{}, "", usageError{errors.New("provide a non-empty session ID or omit the session argument inside a session")}
 	}
-	if session == "" {
-		return shareScope{}, "", usageError{errors.New("name the session, as in `ao artifact share <session> <path>`; inside a session it is that session")}
-	}
-	if own != "" && session != own {
+	if own := c.fromSession; own != "" && session != own {
 		return shareScope{}, "", exitError{code: exitRefused, err: fmt.Errorf("an agent shares only its own session's artifacts; this is %s", own)}
 	}
-	file = path.Clean(strings.Trim(strings.TrimSpace(file), "/"))
+	given := strings.TrimSpace(file)
+	file = path.Clean(strings.Trim(given, "/"))
 	if withPath && (file == "." || file == ".." || strings.HasPrefix(file, "../")) {
 		return shareScope{}, "", usageError{errors.New("usage: a path in the session's artifacts is required")}
+	}
+	if c.daemonHosted() {
+		if path.IsAbs(given) {
+			file = path.Clean(given)
+		}
+		return shareScope{session: session, hosted: true}, file, nil
 	}
 	account, err := c.cloudLogin(ctx, false)
 	if err != nil {
@@ -174,7 +185,7 @@ func (c *commandContext) shareScope(ctx context.Context, args []string, withPath
 }
 
 func (c *commandContext) recordsJSON(ctx context.Context, scope shareScope, method, rel string, body, out any) error {
-	if scope.cloud {
+	if scope.cloud || scope.localRecords {
 		return (&commandContext{deps: c.deps}).doJSON(ctx, method, rel, body, out)
 	}
 	return c.doJSON(ctx, method, rel, body, out)
@@ -192,9 +203,36 @@ func (c *commandContext) shareRecords(ctx context.Context, scope shareScope) (sh
 }
 
 type sessionShare struct {
-	key    string
-	path   string
-	record sessionartifacts.ShareRecord
+	key        string
+	baseURL    string
+	artifactID string
+	path       string
+	record     sessionartifacts.ShareRecord
+}
+
+func (r shareRecords) ofSession(recordSession string) []sessionShare {
+	var out []sessionShare
+	for key, record := range r.Records {
+		var parts []string
+		if json.Unmarshal([]byte(key), &parts) != nil || len(parts) < 3 || parts[1] != recordSession {
+			continue
+		}
+		share := sessionShare{key: key, baseURL: parts[0], path: parts[2], record: record}
+		if len(parts) == 4 {
+			share.artifactID, share.path = parts[3], "(artifact "+parts[3]+")"
+		}
+		out = append(out, share)
+	}
+	return out
+}
+
+func nameShares(shares []sessionShare, paths map[string]string) {
+	for i, share := range shares {
+		if share.artifactID != "" {
+			shares[i].path = cmp.Or(paths[share.artifactID], share.path)
+		}
+	}
+	slices.SortFunc(shares, func(a, b sessionShare) int { return strings.Compare(a.path, b.path) })
 }
 
 func (c *commandContext) sessionShares(ctx context.Context, scope shareScope) ([]sessionShare, error) {
@@ -202,6 +240,16 @@ func (c *commandContext) sessionShares(ctx context.Context, scope shareScope) ([
 	if err != nil {
 		return nil, err
 	}
+	out := slices.DeleteFunc(records.ofSession(scope.recordSession), func(s sessionShare) bool { return s.baseURL != scope.baseURL })
+	paths, err := c.artifactPaths(ctx, scope)
+	if err != nil && (len(out) == 0 || cloudStatus(err) != http.StatusNotFound) {
+		return nil, err
+	}
+	nameShares(out, paths)
+	return out, nil
+}
+
+func (c *commandContext) artifactPaths(ctx context.Context, scope shareScope) (map[string]string, error) {
 	paths := map[string]string{}
 	if scope.cloud {
 		artifacts, err := c.cloudArtifacts(ctx, scope.session)
@@ -224,20 +272,7 @@ func (c *commandContext) sessionShares(ctx context.Context, scope shareScope) ([
 			}
 		}
 	}
-	var out []sessionShare
-	for key, record := range records.Records {
-		var parts []string
-		if json.Unmarshal([]byte(key), &parts) != nil || len(parts) < 3 || parts[0] != scope.baseURL || parts[1] != scope.recordSession {
-			continue
-		}
-		file := parts[2]
-		if len(parts) == 4 {
-			file = cmp.Or(paths[parts[3]], "(artifact "+parts[3]+")")
-		}
-		out = append(out, sessionShare{key: key, path: file, record: record})
-	}
-	slices.SortFunc(out, func(a, b sessionShare) int { return strings.Compare(a.path, b.path) })
-	return out, nil
+	return paths, nil
 }
 
 func (c *commandContext) shareLinks(ctx context.Context) (cloudShareList, error) {
@@ -264,6 +299,15 @@ func findShare(shares []sessionShare, file string) (sessionShare, bool) {
 	return sessionShare{}, false
 }
 
+func findShareByID(shares []sessionShare, id string) (sessionShare, bool) {
+	for _, share := range shares {
+		if share.record.ShareID == id {
+			return share, true
+		}
+	}
+	return sessionShare{}, false
+}
+
 type shareResult struct {
 	Session   string           `json:"session"`
 	Path      string           `json:"path"`
@@ -283,6 +327,16 @@ func (c *commandContext) artifactShare(ctx context.Context, out io.Writer, args 
 	scope, file, err := c.shareScope(ctx, args, true)
 	if err != nil {
 		return err
+	}
+	if scope.hosted {
+		var result shareResult
+		if err := c.postJSON(ctx, scope.hostedShares(), map[string]string{"path": file}, &result); err != nil {
+			return err
+		}
+		if asJSON {
+			return writeJSON(out, result)
+		}
+		return writeShareSummary(out, result)
 	}
 	shares, err := c.sessionShares(ctx, scope)
 	if err != nil {
@@ -655,14 +709,21 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 			return shareResult{}, err
 		}
 		files := []map[string]string{}
-		found, skipped := sharepage.Files(file, html)
+		found, skipped, scriptPaths := sharepage.Scan(file, html)
 		for _, skip := range skipped {
 			leftOut = append(leftOut, skip.Reference+" ("+skip.Reason+")")
 		}
+		report := sharepage.NewGuessReport(scriptPaths)
 		for index, used := range found {
 			artifact, ok := byPath[used.Relative]
+			if used.Guessed && !ok {
+				continue
+			}
+			report.Found(used)
 			switch {
-			case index >= sharepage.MaxLookups || len(files) >= sharepage.MaxFiles:
+			case used.Video:
+				leftOut = append(leftOut, used.Reference+" ("+sharepage.SkipVideo+")")
+			case (!used.Guessed && index >= sharepage.MaxLookups) || len(files) >= sharepage.MaxFiles:
 				leftOut = append(leftOut, used.Reference+" ("+sharepage.SkipLimit+")")
 			case !ok:
 				versions[used.Relative] = ""
@@ -673,6 +734,9 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 				versions[used.Relative] = artifact.SHA256
 				files = append(files, map[string]string{"path": used.Served, "artifactPath": used.Relative, "sha256": artifact.SHA256})
 			}
+		}
+		for _, skip := range report.Skipped() {
+			leftOut = append(leftOut, skip.Reference+" ("+skip.Reason+")")
 		}
 		body["files"] = files
 	}
@@ -742,11 +806,25 @@ func (c *commandContext) artifactUnshare(ctx context.Context, out io.Writer, arg
 	if err != nil {
 		return err
 	}
+	if scope.hosted {
+		var result map[string]string
+		if err := c.deleteJSON(ctx, scope.hostedShares()+"?path="+url.QueryEscape(file), &result); err != nil {
+			return err
+		}
+		if asJSON {
+			return writeJSON(out, result)
+		}
+		_, err = fmt.Fprintf(out, "Unpublished %s; %s no longer opens.\n", file, cmp.Or(result["url"], "its link"))
+		return err
+	}
 	shares, err := c.sessionShares(ctx, scope)
 	if err != nil {
 		return err
 	}
 	share, ok := findShare(shares, file)
+	if !ok {
+		share, ok = findShareByID(shares, file)
+	}
 	if !ok {
 		return fmt.Errorf("%s has no share link; list them with `ao artifact shares`", file)
 	}
@@ -763,7 +841,7 @@ func (c *commandContext) artifactUnshare(ctx context.Context, out io.Writer, arg
 		return c.checkAccess(ctx, http.MethodDelete, "/api/v1/"+forget, nil, nil)
 	}
 	if _, active := activeShare(list, share.record.ShareID); active {
-		if err := c.cloudCall(ctx, http.MethodDelete, "/me/artifact-shares/"+url.PathEscape(share.record.ShareID), nil, "", nil); err != nil && cloudStatus(err) != http.StatusNotFound {
+		if err := c.closeShare(ctx, share.record.ShareID); err != nil {
 			return err
 		}
 	}
@@ -775,6 +853,14 @@ func (c *commandContext) artifactUnshare(ctx context.Context, out io.Writer, arg
 		return writeJSON(out, result)
 	}
 	_, err = fmt.Fprintf(out, "Unpublished %s; %s no longer opens.\n", file, cmp.Or(share.record.URL, "its link"))
+	return err
+}
+
+func (c *commandContext) closeShare(ctx context.Context, shareID string) error {
+	err := c.cloudCall(ctx, http.MethodDelete, "/me/artifact-shares/"+url.PathEscape(shareID), nil, "", nil)
+	if cloudStatus(err) == http.StatusNotFound {
+		return nil
+	}
 	return err
 }
 
@@ -790,6 +876,15 @@ func (c *commandContext) artifactShares(ctx context.Context, out io.Writer, args
 	scope, _, err := c.shareScope(ctx, args, false)
 	if err != nil {
 		return err
+	}
+	if scope.hosted {
+		var res struct {
+			Shares []shareListing `json:"shares"`
+		}
+		if err := c.getJSON(ctx, scope.hostedShares(), &res); err != nil {
+			return err
+		}
+		return writeShareListings(out, scope.session, res.Shares, asJSON)
 	}
 	shares, err := c.sessionShares(ctx, scope)
 	if err != nil {
@@ -811,11 +906,15 @@ func (c *commandContext) artifactShares(ctx context.Context, out io.Writer, args
 		}
 		listings = append(listings, shareListing{Path: share.path, URL: link.url(), ShareID: link.ID, Access: link.access(), Invited: grants.names()})
 	}
+	return writeShareListings(out, scope.session, listings, asJSON)
+}
+
+func writeShareListings(out io.Writer, session string, listings []shareListing, asJSON bool) error {
 	if asJSON {
-		return writeJSON(out, map[string]any{"session": scope.session, "shares": listings})
+		return writeJSON(out, map[string]any{"session": session, "shares": listings})
 	}
 	if len(listings) == 0 {
-		_, err := fmt.Fprintf(out, "%s has no share links\n", scope.session)
+		_, err := fmt.Fprintf(out, "%s has no share links\n", session)
 		return err
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)

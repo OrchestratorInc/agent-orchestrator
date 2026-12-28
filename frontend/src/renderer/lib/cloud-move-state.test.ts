@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { CloudCpError } from "./cloud-cp";
-import { moveErrorText, moveStateText, withMoveStateText } from "./cloud-move-state";
+import { gitRefusalText, moveErrorText, moveStateText, withMoveStateText } from "./cloud-move-state";
 
 describe("withMoveStateText", () => {
 	it("says why a moving session refuses, in the app's words, keeping the error's code", () => {
@@ -45,5 +45,12 @@ describe("withMoveStateText", () => {
 		expect(moveErrorText("INTERFACE_TRANSITION_IN_PROGRESS")).toBe("A switch is in progress for this session. Try again when it finishes.");
 		expect(moveErrorText("MOVE_TURNS_QUEUED")).toBe(moveStateText("MOVE_TURNS_QUEUED"));
 		expect(moveErrorText("STEER_IN_PROGRESS")).toBeUndefined();
+	});
+
+	it("words a Git server that went quiet itself, after the repository of several it is about", () => {
+		const text = "The Git server stopped answering. Check your connection, and look for a window asking for a password or SSH key, then try again.";
+		expect(gitRefusalText("GIT_CLONE_STALLED", "stalled (daemon text)")).toBe(text);
+		expect(gitRefusalText("MOVE_ORIGIN_STALLED", "acme/web: stalled (daemon text)", { repository: "github.com/acme/web" })).toBe(`acme/web: ${text}`);
+		expect(gitRefusalText("MOVE_REMOTE_AHEAD", "the daemon's text")).toBe("the daemon's text");
 	});
 });

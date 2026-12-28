@@ -1,6 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
-import { modularSidebarEnabled } from "./modular-sidebar";
 import { samePRUrl } from "./pr-display";
 
 /** The part of a PR's tab to show: its top (the description), its comments, or its changed files. */
@@ -31,7 +30,7 @@ const subscribe = (listener: () => void) => {
 	return () => { listeners.delete(listener); };
 };
 const update = (sessionKey: string, next: PRTabsState) => {
-	if (next.open.length === 0 && !next.request && !next.sidebar) bySession.delete(sessionKey);
+	if (next.open.length === 0 && !next.active && !next.request && !next.sidebar) bySession.delete(sessionKey);
 	else bySession.set(sessionKey, next);
 	notify();
 };
@@ -75,16 +74,8 @@ export function showPRInSidebar(sessionKey: string, url: string, section: PRTabS
 	update(sessionKey, { ...current, sidebar: { url, section, key: ++requestKey } });
 }
 
-/**
- * Opens a PR in its own tab beside the chat, or, with the modular sidebar, in
- * the right sidebar's PR tab, opening the sidebar.
- */
 export function openPR(sessionKey: string, url: string, section: PRTabSection = "summary"): void {
 	const ui = useUiStore.getState();
-	if (!modularSidebarEnabled(ui)) {
-		openPRTab(sessionKey, url, section);
-		return;
-	}
 	// The same PR already open under another spelling of its URL keeps its tab.
 	const view = ui.inspectorSessions[sessionKey]?.openTabs?.find((tab) => samePRUrl(prSidebarUrl(tab), url)) ?? prSidebarView(url);
 	showPRInSidebar(sessionKey, prSidebarUrl(view)!, section);
@@ -141,7 +132,7 @@ export function prSidebarUrl(view: InspectorView | undefined): string | undefine
 
 export function activatePRTab(sessionKey: string, url: string): void {
 	const current = bySession.get(sessionKey) ?? EMPTY;
-	if (!current.open.includes(url) || current.active === url) return;
+	if ((!current.open.includes(url) && !tabChatId(url)) || current.active === url) return;
 	update(sessionKey, { ...current, active: url });
 }
 
@@ -177,6 +168,15 @@ export const prTabKey = (url: string) => `pr:${url}`;
 
 export function prTabUrl(key: string | undefined): string | undefined {
 	return key?.startsWith("pr:") ? key.slice("pr:".length) : undefined;
+}
+
+const TAB_CHAT_PREFIX = "chat:";
+
+/** The id beside the chat of a chat the user opened in a tab. The daemon lists those, so they are never in `open`. */
+export const tabChatTab = (sessionId: string) => `${TAB_CHAT_PREFIX}${sessionId}`;
+
+export function tabChatId(tab: string | null | undefined): string | undefined {
+	return tab?.startsWith(TAB_CHAT_PREFIX) ? tab.slice(TAB_CHAT_PREFIX.length) : undefined;
 }
 
 /** Test helper: closes every PR tab. */

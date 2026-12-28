@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, KeyRound } from "@/components/app-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../../hooks/useCloudCp";
-import { CLOUD_VERSIONED_HARNESSES, describeCloudHarness, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
+import { CLOUD_VERSIONED_HARNESSES, cloudHarnessVersion, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
 import { useCloudOffering } from "../../../hooks/useCloudOffering";
 import { CLOUD_ENDPOINT_PROTOCOLS, CUSTOM_MODEL_ENDPOINTS_FEATURE, CUSTOM_MODEL_SESSIONS_FEATURE, endpointReadyHarnesses, useCloudCustomModels } from "../../../hooks/useCloudCustomModels";
@@ -19,6 +19,7 @@ import { Pressable } from "../../ui/pressable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
 import { SettingsRow } from "../SettingsRow";
+import { CursorLimitsNote } from "../../usage/CursorLimits";
 import { CloudAgentAccountsPanel } from "./CloudAgentAccountsPanel";
 import { CloudEndpointModels, CloudEndpointSavedRow } from "./CloudHarnessEndpoint";
 import { CloudHarnessModelsPanel } from "./CloudHarnessModelsPanel";
@@ -130,7 +131,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const selected = selectedAgentId;
 	const selectedConnected = selected ? isCloudHarnessConnected(connections, selected) : false;
 	const selectedOnEndpoint = selected ? !selectedConnected && endpointHarnesses.has(selected) : false;
-	const selectedVersion = selected ? describeCloudHarness(versions.data, selected)?.currentVersion : undefined;
+	const selectedVersion = selected ? cloudHarnessVersion(versions.data, selected) : undefined;
 	// Only a harness whose release Cloud manages has a version to report; others
 	// run whatever their image ships (AO #9201 moves this to Cloud's answer).
 	const selectedVersioned = selected ? CLOUD_VERSIONED_HARNESSES.has(selected) : false;
@@ -167,6 +168,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 					</Button>
 				</HarnessDetailRow>}
 			</HarnessDetailGroup>}
+		{agentId === "cursor" && selectedConnected ? <CursorLimitsNote className="-mt-3" /> : null}
 	</div>;
 
 	return (
@@ -281,8 +283,8 @@ function SavedGitHubTokenRow() {
 		icon={KeyRound}
 		label={t("settings.cloudAgents.savedGitHubToken.title")}
 	>
-		<Button disabled={remove.isPending} onClick={() => remove.mutate()} type="button" variant="destructive-ghost">
-			{remove.isPending ? t("settings.cloudAgents.savedGitHubToken.removing") : t("settings.cloudAgents.savedGitHubToken.remove")}
+		<Button loading={remove.isPending} loadingLabel={t("settings.cloudAgents.savedGitHubToken.removing")} onClick={() => remove.mutate()} type="button" variant="destructive-ghost">
+			{t("settings.cloudAgents.savedGitHubToken.remove")}
 		</Button>
 	</SettingsRow>;
 }

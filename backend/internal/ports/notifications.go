@@ -28,15 +28,21 @@ type NotificationIntent struct {
 	Provider           string
 	Repo               string
 
-	// ApprovalCategory is a browser approval's kind (payment, message, ...).
-	// Only the kind and site reach the notification: the approval's summary
-	// and reason are agent- and page-supplied and can carry typed text.
-	ApprovalCategory string
-	// ApprovalSite is the origin the approval acts on.
-	ApprovalSite string
+	// Title and Body are an orchestrator_message's text, written by Orchestrator from the orchestrator's message.
+	// Body is also the question a needs_input asks, when it is known.
+	Title string
+	Body  string
 
 	ChatRequestID string
 	BotOnly       bool
+}
+
+// OrchestratorQuestion is the notification that a V2 orchestrator, called name, needs the user.
+func OrchestratorQuestion(session domain.SessionID, project domain.ProjectID, name, said, sourceKey string) NotificationIntent {
+	return NotificationIntent{
+		Type: domain.NotificationOrchestratorMessage, SessionID: session, ProjectID: project, SourceKey: sourceKey,
+		Title: name + " needs your input", Body: domain.NotificationLine(said),
+	}
 }
 
 // NotificationResolution is the lifecycle-to-notification-producer contract for
@@ -47,12 +53,9 @@ type NotificationIntent struct {
 // PRURL wins when set (a PR-scoped notification can outlive its session's
 // activity churn); otherwise the resolution is scoped to SessionID.
 type NotificationResolution struct {
-	Type      domain.NotificationType
-	SessionID domain.SessionID
-	PRURL     string
-	// SourceKey, when set, closes only the notification with that key (one
-	// browser approval among a session's several). It wins over PRURL.
-	SourceKey  string
+	Type       domain.NotificationType
+	SessionID  domain.SessionID
+	PRURL      string
 	ResolvedAt time.Time
 }
 

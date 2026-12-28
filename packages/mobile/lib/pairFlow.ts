@@ -2,12 +2,12 @@ import { configForEndpoint } from "./connect";
 import type { ServerConfig } from "./config";
 import { isPairingSecret, type PairDeviceResult } from "./deviceToken";
 import type { Endpoint } from "./endpoints";
-import type { Host } from "./hosts";
+import type { Host, HostMetadata, HostNaming } from "./hosts";
 import { machineAppearance, type MachineAppearance } from "./machineAppearance";
 import { isLegacyPairingCode, parsePairingCode } from "./pairingCode";
 import type { RaceOutcome } from "./race";
 
-type SavedHost = Pick<Host, "id" | "name" | "appearance">;
+type SavedHost = Pick<Host, "id" | "name" | "appearance" | "accountLabel" | "nameUnsentTo">;
 
 export type PairSuccess = {
 	ok: true;
@@ -48,7 +48,7 @@ export type PairDeps = {
 	chooseName: (suggested: string, appearance: MachineAppearance, hostId: string) => Promise<MachineNameChoice | null>;
 	/** The saved pairing for a machine, if this phone has one. */
 	findHost: (id: string) => Promise<SavedHost | null>;
-	saveHost: (host: Host) => Promise<void>;
+	saveHost: (host: Host, naming?: (saved: HostMetadata | undefined) => HostNaming) => Promise<void>;
 	setActiveHost: (id: string) => Promise<void>;
 };
 
@@ -58,6 +58,8 @@ export type PairOptions = {
 	/** The saved pairing the user chose to reconnect. A code for any other
 	 * machine still pairs, as that machine, and leaves this one untouched. */
 	repairHost?: SavedHost;
+	/** The account signed in when pairing started: a typed name is sent to it only. */
+	accountId?: string;
 };
 
 /**
@@ -116,9 +118,13 @@ export async function pairFromCode(raw: string, deps: PairDeps, options: PairOpt
 	// the machine is saved under the id it reported (#7346).
 	const repair = options.repairHost;
 	const repairing = repair !== undefined && repair.id === hostId;
-	const saved = repairing ? repair : hostId ? await deps.findHost(hostId) : null;
+	// Read again: a sync may have renamed the machine since the reconnect screen opened.
+	const saved = (hostId ? await deps.findHost(hostId) : null) ?? (repairing ? repair : null);
 	let name = saved?.name.trim() ?? "";
 	let appearance = saved?.appearance;
+	let accountLabel = saved?.accountLabel;
+	let nameUnsentTo = saved?.nameUnsentTo;
+	const nameSaved = name !== "";
 	if (!name) {
 		const suggested = offer.name || outcome.endpoint.host;
 		const chosen = await deps.chooseName(suggested, appearance ?? machineAppearance({ id: hostId, name: suggested }), hostId);
@@ -127,6 +133,10 @@ export async function pairFromCode(raw: string, deps: PairDeps, options: PairOpt
 		if (chosen === null) return { ok: false, reason: "cancelled" };
 		if (!name) return { ok: false, reason: "name-required" };
 		appearance = chosen.appearance;
+		const renamed = name !== suggested.trim().slice(0, 48).trim();
+		// Kept as offered, the name gives way to one the account already has.
+		accountLabel = renamed ? undefined : name;
+		nameUnsentTo = renamed ? options.accountId : undefined;
 	}
 
 	const host: Host = {
@@ -136,13 +146,21 @@ export async function pairFromCode(raw: string, deps: PairDeps, options: PairOpt
 		id: hostId,
 		name,
 		...(appearance ? { appearance } : {}),
+		...(accountLabel ? { accountLabel } : {}),
+		...(nameUnsentTo ? { nameUnsentTo } : {}),
 		platform: offer.platform,
 		endpoints: offer.endpoints,
 		token,
 		...(fallbackToken ? { fallbackToken } : {}),
 		lastConnected: Date.now(),
 	};
-	await deps.saveHost(host);
+	// A sync may rename the saved machine, or send its name, after the read above.
+	await (nameSaved && hostId
+		? deps.saveHost(host, (now) => {
+			const { name, accountLabel, nameUnsentTo } = now ?? host;
+			return { name, accountLabel, nameUnsentTo };
+		})
+		: deps.saveHost(host));
 	await deps.setActiveHost(host.id);
 
 	return {

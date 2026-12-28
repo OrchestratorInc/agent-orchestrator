@@ -7,7 +7,7 @@ import { fadeGradient } from "./effort-slider-veil";
 import { haptics } from "./haptics";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { font, radius, space } from "./tokens";
+import { font, radius, space, type } from "./tokens";
 
 /*
  * An agent's models as a plain list: a tap picks one. The one in force sits in
@@ -24,6 +24,7 @@ export const LIST_ROW = 46;
 export const LIST_ROWS = 5;
 
 export type WheelItem = {
+	unavailableReason?: string;
 	key: string;
 	label: string;
 	/** Marked with a star after its name: the agent's default model. */
@@ -126,15 +127,19 @@ export function ModelList({ items, index, visible = true, onPick, accessibilityL
 				const on = row === index;
 				return (
 					<Pressable
-						onPress={() => { haptics.select(); onPick(row); }}
+						disabled={Boolean(item.unavailableReason)}
+						onPress={() => { if (!item.unavailableReason) { haptics.select(); onPick(row); } }}
 						accessibilityRole="radio"
-						accessibilityState={{ checked: on }}
-						accessibilityLabel={item.starred ? `${item.label}, default` : item.label}
+						accessibilityState={{ checked: on, ...(item.unavailableReason ? { disabled: true } : {}) }}
+						accessibilityLabel={[item.label, item.starred ? "default" : undefined, item.unavailableReason].filter(Boolean).join(", ")}
 						testID={testID ? `${testID}-${item.key}` : undefined}
 						style={({ pressed }) => [styles.row, on ? styles.rowOn : pressed && styles.rowPressed]}
 					>
 						{item.mark ? <AgentLogo harness={item.mark} size={MARK} /> : null}
-						<Text numberOfLines={1} style={[styles.label, on && styles.labelOn]}>{item.label}</Text>
+						<View style={styles.name}>
+							<Text numberOfLines={1} style={[styles.label, on && styles.labelOn, item.unavailableReason && styles.locked]}>{item.label}</Text>
+							{item.unavailableReason ? <Text numberOfLines={1} style={styles.reason}>{item.unavailableReason}</Text> : null}
+						</View>
 						{item.starred ? <Star size={STAR} color={t.textSecondary} fill={t.textSecondary} strokeWidth={1.5} /> : null}
 					</Pressable>
 				);
@@ -150,6 +155,9 @@ export function ModelList({ items, index, visible = true, onPick, accessibilityL
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
+		name: { flexShrink: 1 },
+		locked: { color: t.textTertiary },
+		reason: { ...type.caption1, color: t.textTertiary },
 		frame: { height: LIST_ROW * LIST_ROWS },
 		list: { height: LIST_ROW * LIST_ROWS, flexGrow: 0 },
 		fade: { position: "absolute", left: 0, right: 0, bottom: 0, height: LIST_ROW * FADE_ROWS },

@@ -22,13 +22,14 @@ import { applyAnalyticsOptOut, applyRendererTelemetryPolicy, bindRendererErrorHa
 import { aoBridge } from "./lib/bridge";
 import { startDaemonFailureTelemetry } from "./lib/daemon-telemetry";
 import { startUpdateTelemetry } from "./lib/update-telemetry";
-import { installAppHighlight } from "./lib/app-highlight";
+import { startActiveTimeTracker } from "./lib/agent-switch-coachmark";
 import { startSessionManagementTelemetry } from "./lib/session-management-telemetry";
 import { applyPerformanceOptOut, startPerformanceTelemetry } from "./lib/performance-telemetry";
 import { discardUiUsage, startUiUsageTelemetry } from "./lib/ui-usage-telemetry";
 import { appI18n } from "./i18n";
 import { useLocaleStore } from "./stores/locale-store";
 import { useSoundNotificationsStore } from "./stores/sound-notifications-store";
+import { useNotificationPreferencesStore } from "./stores/notification-preferences-store";
 import { useTelemetryPolicyStore } from "./stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "./stores/analytics-opt-out-store";
 
@@ -126,8 +127,8 @@ const bootstrapSessionManagementTelemetry = () => {
 bootstrapSessionManagementTelemetry();
 startDaemonFailureTelemetry();
 startUpdateTelemetry();
-// `ao app highlight`: Electron main asks this window to outline part of the app.
-installAppHighlight();
+// Active use, summed across launches: the agent switch coachmark waits for 30 minutes of it.
+startActiveTimeTracker();
 
 declare module "@tanstack/react-router" {
 	interface Register {
@@ -144,6 +145,8 @@ async function renderApp(): Promise<void> {
 	// The sound-notifications toggle only needs to be right by the time
 	// Settings renders, so it loads in the background rather than blocking mount.
 	void useSoundNotificationsStore.getState().load();
+	// Read early: the bell and OS alerts follow these from the first notification.
+	void useNotificationPreferencesStore.getState().load();
 	// Do not wrap the desktop root in StrictMode. React 19 enables per-component
 	// performance tracking for that tree in development, which made common route
 	// switches and drag updates spend hundreds of milliseconds recording timings.

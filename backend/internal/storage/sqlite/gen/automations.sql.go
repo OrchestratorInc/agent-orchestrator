@@ -70,7 +70,7 @@ SELECT EXISTS (
       AND (CAST(?2 AS BOOLEAN) OR (NOT EXISTS (
           SELECT 1 FROM reports r
           WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
-            AND r.state IN ('needs_input', 'stuck')
+            AND r.state IN ('needs_input', 'stuck', 'blocked')
       )
       AND NOT EXISTS (SELECT 1 FROM pr WHERE session_id = s.id AND pr_state IN ('open', 'draft'))))
       AND NOT EXISTS (
@@ -81,7 +81,7 @@ SELECT EXISTS (
       )
       AND NOT EXISTS (
           SELECT 1 FROM sessions child
-          WHERE child.parent_session_id = s.id AND child.kind = 'subagent' AND child.is_terminated = 0
+          WHERE child.parent_session_id = s.id AND child.kind = 'subagent' AND child.is_terminated = 0 AND child.started_by_user = 0
             AND NOT EXISTS (
                 SELECT 1 FROM reports r
                 WHERE r.session_id = child.id AND r.delivery_state NOT IN ('pending', 'claimed')

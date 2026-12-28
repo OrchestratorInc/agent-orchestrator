@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const token = { value: "token-1" as string | null };
-vi.mock("electron", () => ({ ipcMain: {} }));
+vi.mock("electron", () => ({ app: { getVersion: () => "0.16.2" }, ipcMain: {} }));
 vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn(async () => token.value) }));
 
 import { createCloudCpProxy } from "./cloud-cp-proxy";
@@ -742,4 +742,13 @@ describe("cloud control-plane proxy", () => {
 		await expect(request("GET", "/api/cloud/v1/orgs/o/sessions/s/artifacts")).resolves.toMatchObject({ status: 200 });
 		expect(fetchImpl).toHaveBeenCalledTimes(2);
 	});
+});
+
+it("rethrows a Chromium network failure from the share request that made it", async () => {
+	const original = new Error("net::ERR_CONNECTION_CLOSED");
+	original.stack = "Error: net::ERR_CONNECTION_CLOSED\n    at node:electron/js2c/browser_init:2:113";
+	const api: CloudShareApi = { getToken: async () => "token-1", fetch: async () => { throw original; } };
+	const thrown = await listShareLinks(api, "https://cp.test").catch((error: unknown) => error);
+	expect(thrown).toMatchObject({ name: "Error", message: original.message, cause: original });
+	expect((thrown as Error).stack).toContain("cloud-share");
 });

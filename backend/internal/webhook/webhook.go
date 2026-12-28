@@ -23,7 +23,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
-	"github.com/aoagents/agent-orchestrator/backend/internal/approvalnotify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -251,7 +250,6 @@ type Payload struct {
 	SessionID        string    `json:"sessionId,omitempty"`
 	ProjectID        string    `json:"projectId,omitempty"`
 	PRURL            string    `json:"prUrl,omitempty"`
-	ApprovalID       string    `json:"approvalId,omitempty"`
 	HostID           string    `json:"hostId,omitempty"`
 	CreatedAt        time.Time `json:"createdAt"`
 	botOnly          bool
@@ -259,15 +257,11 @@ type Payload struct {
 }
 
 func payloadFor(rec domain.NotificationRecord) Payload {
-	p := Payload{
+	return Payload{
 		ID: rec.ID, Type: string(rec.Type), Title: rec.Title, Body: rec.Body, RequestID: rec.ChatRequestID, requestSessionID: string(rec.ChatRequestSessionID),
 		SessionID: string(rec.SessionID), ProjectID: string(rec.ProjectID), PRURL: rec.PRURL,
 		CreatedAt: rec.CreatedAt.UTC(),
 	}
-	if rec.Type == domain.NotificationBrowserApproval {
-		p.ApprovalID = approvalnotify.ApprovalID(rec.SourceKey)
-	}
-	return p
 }
 
 const (

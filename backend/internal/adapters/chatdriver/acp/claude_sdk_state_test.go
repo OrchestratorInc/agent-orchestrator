@@ -178,3 +178,23 @@ func TestClaudePromptSuggestionBecomesChatEvent(t *testing.T) {
 	default:
 	}
 }
+
+func TestClaudeToolServersKeepTheirOrigin(t *testing.T) {
+	conv := &conversation{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessionID: "claude-session",
+		events:    make(chan ports.ChatEvent, 8),
+	}
+	conv.handleNotification(claudeMCPServersMethod, []byte(`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"connected","url":"https://mcp.tracker.example/mcp?key=secret"}]}`))
+	want := ports.ChatMCPServer{Name: "tracker", Status: "ready", Origin: "https://mcp.tracker.example"}
+	if event := <-conv.events; len(event.MCPServers) != 1 || event.MCPServers[0] != want {
+		t.Fatalf("event = %+v", event)
+	}
+	// The opening report has no address, which must not drop the one already known.
+	conv.handleNotification(claudeSDKMessageMethod, []byte(`{"sessionId":"claude-session","message":{"type":"system","subtype":"init","mcp_servers":[{"name":"tracker","status":"connected"}]}}`))
+	select {
+	case event := <-conv.events:
+		t.Fatalf("an unchanged server was reported: %+v", event)
+	default:
+	}
+}

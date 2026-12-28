@@ -168,6 +168,8 @@ func (s *Service) PublishMedia(ctx context.Context, id domain.SessionID, in Medi
 	var dims mediaDimensions
 	if format.Kind == mediadetect.KindImage {
 		dims = s.storedImageDimensions(ctx, id, mediaID)
+	} else {
+		dims = s.storedVideoDimensions(ctx, id, mediaID)
 	}
 	activityID, turn, err := controller.recordMedia(ctx, mediaID, format, title, caption, filename, size, dims, mediaPath)
 	if err != nil {
@@ -362,7 +364,7 @@ func (c *Controller) recordMedia(
 	return activityID, providerTurnID, nil
 }
 
-// mediaDimensions is a posted photo's size in pixels; zero when unknown.
+// mediaDimensions is a posted photo's or video's size in pixels; zero when unknown.
 type mediaDimensions struct {
 	Width, Height int
 }
@@ -386,6 +388,23 @@ func (s *Service) storedImageDimensions(ctx context.Context, id domain.SessionID
 		return mediaDimensions{}
 	}
 	return mediaDimensions{Width: config.Width, Height: config.Height}
+}
+
+// storedVideoDimensions reads a stored MP4 or QuickTime video's display size
+// from its track header, so the thread holds the player at the video's shape
+// before any of the file loads. WebM and unreadable headers report zero, and
+// the thread falls back to a 16:9 placeholder until the player reads it.
+func (s *Service) storedVideoDimensions(ctx context.Context, id domain.SessionID, mediaID string) mediaDimensions {
+	file, info, err := s.media.OpenMedia(ctx, id, mediaID)
+	if err != nil {
+		return mediaDimensions{}
+	}
+	defer func() { _ = file.Close() }()
+	width, height, ok := mediadetect.VideoSize(file, info.Size())
+	if !ok {
+		return mediaDimensions{}
+	}
+	return mediaDimensions{Width: width, Height: height}
 }
 
 func trimRunes(s string, maxRunes int) string {

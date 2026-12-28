@@ -227,10 +227,12 @@ describe("OrchestratorChildrenSection", () => {
 
 	test("arrow keys move between rows, / returns to search, and M opens the composer", async () => {
 		const user = userEvent.setup();
+		// Workers sort newest first; one shared time leaves bravo and charlie in id order.
+		const updatedAt = recent();
 		childrenQuery.data = [
 			childView({ id: "a", title: "alpha", status: "needs_input", activity: { state: "waiting_input", lastActivityAt: "" } }),
-			childView({ id: "b", title: "bravo" }),
-			childView({ id: "c", title: "charlie" }),
+			childView({ id: "b", title: "bravo", updatedAt }),
+			childView({ id: "c", title: "charlie", updatedAt }),
 		];
 		renderSection();
 		const search = screen.getByRole("textbox", { name: "Search workers" });
