@@ -10,7 +10,7 @@ import (
 	gmtext "github.com/yuin/goldmark/text"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/citation"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
