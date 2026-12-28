@@ -211,6 +211,39 @@ describe("BrowserImportDialog", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
+	it("imports again under a free name, refuses a used one, and says when only history came across", async () => {
+		const existing = { id: "11111111-1111-4111-8111-111111111111", name: "Google Chrome", createdAt: "2026-01-01", updatedAt: "2026-01-01" };
+		aoBridge.browserProfiles = {
+			...originalBridge,
+			list: vi.fn(async () => ({ profiles: [existing], defaultProfileId: existing.id })),
+			discoverImportSources: vi.fn(async () => ({ sources: [source] })),
+			import: vi.fn(async () => ({ sourceName: source.name, entries: [{
+				sourceProfileNames: ["Default"],
+				destinationProfile: { ...existing, id: "22222222-2222-4222-8222-222222222222", name: "Work" },
+				importedCookies: 0, importedHistoryEntries: 34, skippedCookies: 12,
+				warnings: [{ code: "encrypted-cookies-skipped" as const, count: 12 }],
+			}] })),
+			onImportProgress: vi.fn(() => () => undefined),
+		};
+		render(<BrowserImportDialog onImported={() => undefined} onOpenChange={() => undefined} open />);
+		const name = await screen.findByRole("textbox", { name: "Destination profile name" });
+		const start = screen.getByRole("button", { name: "Start import" });
+		expect(name).toHaveValue("Google Chrome 2");
+		expect(start).toBeEnabled();
+
+		await userEvent.clear(name);
+		await userEvent.type(name, " google chrome");
+		expect(name).toHaveAccessibleDescription("This name is already used. Use a different name.");
+		expect(start).toBeDisabled();
+
+		await userEvent.clear(name);
+		await userEvent.type(name, "Work");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		await userEvent.click(start);
+		expect(await screen.findByRole("heading", { name: "Only history was imported" })).toBeInTheDocument();
+		expect(screen.getByText(/^Sign-ins couldn't be copied from Google Chrome/)).toBeInTheDocument();
+	});
+
 	it("reports an empty result without a success banner", async () => {
 		aoBridge.browserProfiles = {
 			...originalBridge,
