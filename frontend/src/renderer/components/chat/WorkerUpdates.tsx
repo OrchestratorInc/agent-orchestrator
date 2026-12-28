@@ -1005,7 +1005,7 @@ export function OpeningBrief({ message, queued, status, open, onOpenChange }: {
 	return (
 		<div className="min-w-0" data-chat-focus-id={message.id}>
 			{orchestrator && workspace.identity && href ? (
-				<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={message.createdAt} fallback={row}>
+				<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={message.createdAt} queued={queued} fallback={row}>
 					{summary}
 				</OrchestratorSender>
 			) : row}
