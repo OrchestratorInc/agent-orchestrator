@@ -111,7 +111,7 @@
 				{
 					"android": {
 						"usesCleartextTraffic": true,
-						"enableMinifyInReleaseBuilds": false
+						"enableMinifyInReleaseBuilds": true
 					}
 				}
 			],
