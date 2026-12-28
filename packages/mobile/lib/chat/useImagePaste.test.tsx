@@ -56,6 +56,9 @@ it("attaches to the field's tag, takes only its own pastes, and detaches when pa
 	expect(latest.mock.calls[2]![1]).toBeUndefined();
 	act(() => renderer.update(<Composer onPaste={null} />));
 	expect(native.detach).toHaveBeenCalledWith(42);
+	for (const listener of listeners) listener({ tag: 42, images: [{ data: "QQ==" }] });
+	expect(latest).toHaveBeenCalledTimes(3);
+	act(() => renderer.unmount());
 	expect(listeners.size).toBe(0);
 });
 
@@ -150,4 +153,37 @@ it("releases a stalled paste on last removal and ignores its late terminal event
 	expect(accepted).not.toHaveBeenCalled();
 	expect(tray.items).toEqual([]);
 	act(() => renderer.unmount());
+});
+
+it.each(["disabled", "reconnected", "detached"])("settles only the original paste when the field is %s", async (phase) => {
+	const paste = vi.fn();
+	let renderer!: ReturnType<typeof create>;
+	act(() => { renderer = create(<Composer onPaste={paste} />); });
+	const layout = (tag: number) => act(() => renderer.root.findByType(NativeInput).props.onLayout({ currentTarget: { tag } }));
+	const emit = (event: Partial<PasteEvent>) => listeners.forEach(listener => listener({ tag: 47, batch: "original", ...event }));
+	const images = [{ mimeType: "image/png", bytes: 42 }];
+	try {
+		layout(47);
+		emit({ pending: true, images });
+		const [slot] = paste.mock.calls[0][0];
+		const ready = slot.prepare();
+		act(() => renderer.update(<Composer onPaste={null} />));
+		expect(native.detach).toHaveBeenCalledWith(47);
+		emit({ pending: true, batch: "ignored", images });
+		emit({ index: 0, uri: "file:///preview.png" });
+		if (phase === "detached") layout(48);
+		if (phase !== "disabled") act(() => renderer.update(<Composer onPaste={paste} />));
+		emit({ images: [{ data: "QQ==", bytes: 1 }] });
+		expect(paste).toHaveBeenCalledOnce();
+		const final = await ready;
+		if (phase === "detached") {
+			expect(final.base64).toBeUndefined();
+			expect(final.fileSize).toBeUndefined();
+		} else {
+			expect(final.base64).toBe("QQ==");
+			expect(await slot.preview).toBe("file:///preview.png");
+		}
+	} finally {
+		act(() => renderer.unmount());
+	}
 });

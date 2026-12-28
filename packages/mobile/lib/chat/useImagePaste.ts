@@ -29,7 +29,9 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 	const enabled = Boolean(onPaste);
 	useEffect(() => {
 		const native = NativeModules.AOImagePaste;
-		if (!native || !tag || !enabled) return;
+		// Native preparation outlives a temporary loss of paste eligibility.
+		// Keep the event listener for this field until the actual tag changes.
+		if (!native || !tag) return;
 		const batches = new Map<string, { finish(images: ComposerImageAsset[]): void; preview(index: number, uri: string): void }>();
 		const subscription = new NativeEventEmitter<{ AOImagePaste: [PasteEvent] }>(native).addListener("AOImagePaste", (event) => {
 			// Native stops at the composer's batch limits and says which one it hit.
@@ -51,7 +53,7 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 				if (overflow) assets[0].overflow = overflow;
 				return batches.get(batch)?.finish(assets);
 			}
-			if (batches.has(batch)) return;
+			if (!callback.current || batches.has(batch)) return;
 			let complete!: (images: ComposerImageAsset[]) => void;
 			const result = new Promise<ComposerImageAsset[]>((resolve) => { complete = resolve; });
 			const previews: ((uri: string) => void)[] = [];
@@ -75,16 +77,21 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 				preview: new Promise<string>((resolve) => { previews.push(resolve); }),
 				prepare: async () => {
 					const ready = await result;
-					return ready[index] ?? { ...asset, overflow: ready[0]?.overflow };
+					// Pending iOS bytes describe the input, not a size rejection.
+					return ready[index] ?? { ...asset, fileSize: undefined, overflow: ready[0]?.overflow };
 				},
 			})), overflow);
 		});
-		native.attach(tag);
 		return () => {
 			subscription.remove();
 			batches.forEach((batch) => batch.finish([]));
-			native.detach(tag);
 		};
+	}, [tag]);
+	useEffect(() => {
+		const native = NativeModules.AOImagePaste;
+		if (!native || !tag || !enabled) return;
+		native.attach(tag);
+		return () => { native.detach(tag); };
 	}, [tag, enabled]);
 	return useCallback((event: LayoutChangeEvent) => {
 		// RN exposes a Fabric host instance here; its findNodeHandle typings still
