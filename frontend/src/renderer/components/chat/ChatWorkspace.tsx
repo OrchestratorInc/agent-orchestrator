@@ -173,6 +173,7 @@ import {
 	CompactionMarker,
 	LiveWorkingMarkOverride,
 	ReportChatSetUp,
+	QUIET_SETUP_MS,
 	STALLED_SETUP_MS,
 	TurnActionsCopyOnly,
 	OrchestratorV1Marker,
@@ -2461,13 +2462,17 @@ function ChatWorkspaceContent({
 		snapshot.turns.some((entry) => entry.state !== "queued" && entry.state !== "running") ||
 		snapshot.items.some((item) => (item.kind === "message" && item.role === "assistant") || (item.kind === "activity" && item.activityKind === "error"));
 	// A chat that is up with nothing coming: waited out rather than covered for good.
-	const chatStalled = !startupState && !historyPending && !(session?.cloud && !session.runtimeConnected) &&
-		(controllerStopped || (snapshot.controller.state === "ready" && snapshot.turns.length === 0));
+	const chatQuiet = snapshot.controller.state === "ready" && snapshot.turns.length === 0;
+	const chatStalled = !startupState && !historyPending && !(session?.cloud && !session.runtimeConnected) && (controllerStopped || chatQuiet);
+	// Said nothing before a person wrote, or nothing at all. Cloud knows by itself which of its chats greet.
+	const opening = snapshot.items.find((item) => item.kind === "message");
+	const noHello = !session?.cloud && (chatAnswered ? opening?.role === "user" && opening.origin === "human" : chatQuiet);
+	const setUpWait = chatAnswered ? 0 : noHello ? QUIET_SETUP_MS : STALLED_SETUP_MS;
 	useEffect(() => {
 		if (!reportSetUp || (!chatAnswered && !chatStalled)) return;
-		const timer = window.setTimeout(reportSetUp, chatAnswered ? 0 : STALLED_SETUP_MS);
+		const timer = window.setTimeout(() => reportSetUp(noHello), setUpWait);
 		return () => window.clearTimeout(timer);
-	}, [reportSetUp, chatAnswered, chatStalled]);
+	}, [reportSetUp, chatAnswered, chatStalled, noHello, setUpWait]);
 	const stableSettings = useStableValue(snapshot.settings);
 	// Claude Code compacts at the window picked for it, well before its model's full context.
 	const compactsAt = snapshot.harness === "claude-code" ? snapshot.settings?.autoCompactWindow : undefined;

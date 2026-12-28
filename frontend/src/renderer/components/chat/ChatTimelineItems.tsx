@@ -1723,10 +1723,12 @@ function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?:
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
 
-/** Set while a loader covers a new orchestrator's chat: the chat calls it once it has something to read. */
-export const ReportChatSetUp = createContext<(() => void) | undefined>(undefined);
+/** Set for a new orchestrator's chat: the chat calls it once it has something to read, or with `quiet` once it is up with nothing coming. */
+export const ReportChatSetUp = createContext<((quiet?: boolean) => void) | undefined>(undefined);
 /** How long a chat with nothing coming stays behind that loader. */
 export const STALLED_SETUP_MS = 30_000;
+/** A daemon that says hello starts it within a second of its chat being ready. */
+export const QUIET_SETUP_MS = 5_000;
 
 export { ChatBotIdentity } from "./BotMessageActions";
 

@@ -17,7 +17,7 @@ import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { onComposerSent } from "../../lib/guided-tour-signals";
-import { AssistantMessage, BubbleReplies, ChatBotIdentity, HideTurnChanges, HumanMessage, LiveWorkingMarkOverride, OriginMessage, ReportChatSetUp } from "./ChatTimelineItems";
+import { AssistantMessage, BubbleReplies, ChatBotIdentity, HideTurnChanges, HumanMessage, LiveWorkingMarkOverride, OriginMessage, QUIET_SETUP_MS, ReportChatSetUp } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
 import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { ChatLinkProvider } from "./ChatMarkdown";
@@ -11045,6 +11045,31 @@ describe("a new orchestrator's loader", () => {
 		const done = startingSnapshot("running");
 		rerender(view({ ...done, controller: { state: "ready" }, turns: done.turns.map((turn) => ({ ...turn, state: "completed" as const })) }));
 		await waitFor(() => expect(report).toHaveBeenCalled());
+	});
+
+	it("is cleared early by a chat that is up and says nothing, and a person's own first message is not taken for a late hello", () => {
+		vi.useFakeTimers();
+		const report = vi.fn();
+		const view = (snapshot: ConversationSnapshot) => (
+			<ReportChatSetUp.Provider value={report}>
+				<ChatWorkspace snapshot={snapshot} />
+			</ReportChatSetUp.Provider>
+		);
+		const { rerender } = render(view({ ...chatFixtureEmpty, controller: { state: "ready" } }));
+		act(() => vi.advanceTimersByTime(QUIET_SETUP_MS - 1));
+		expect(report).not.toHaveBeenCalled();
+		act(() => vi.advanceTimersByTime(1));
+		expect(report).toHaveBeenLastCalledWith(true);
+		const written = startingSnapshot("running");
+		rerender(view({ ...written, controller: { state: "ready" }, turns: written.turns.map((turn) => ({ ...turn, state: "completed" as const })) }));
+		act(() => vi.advanceTimersByTime(1));
+		expect(report).toHaveBeenCalledTimes(2);
+		expect(report).toHaveBeenLastCalledWith(true);
+		const note = { ...humanMessage("Say hello"), id: "note", origin: "daemon" as const, clientMessageId: "orchestrator-greeting:p1", turnId: "hello-turn", sequence: 0 };
+		rerender(view({ ...written, controller: { state: "ready" }, items: [note, ...written.items], turns: written.turns.map((turn) => ({ ...turn, state: "completed" as const })) }));
+		act(() => vi.advanceTimersByTime(1));
+		expect(report).toHaveBeenLastCalledWith(false);
+		vi.useRealTimers();
 	});
 });
 

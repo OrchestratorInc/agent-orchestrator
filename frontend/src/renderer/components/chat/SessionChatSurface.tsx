@@ -1345,7 +1345,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		Boolean(unavailable || error || !renderSnapshot);
 	useEffect(() => {
 		if (!reportSetUp || !noChat) return;
-		const timer = window.setTimeout(reportSetUp, STALLED_SETUP_MS);
+		const timer = window.setTimeout(() => reportSetUp(), STALLED_SETUP_MS);
 		return () => window.clearTimeout(timer);
 	}, [reportSetUp, noChat]);
 
