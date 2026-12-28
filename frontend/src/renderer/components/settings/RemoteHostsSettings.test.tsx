@@ -547,14 +547,14 @@ async function withCloudHosts(levels: Record<string, string>, run: (cloud: { put
 
 it("sets what Cloud agents may do on the picked host only, and shows it even if the list can't be read again", async () => {
 	await withCloudHosts({ "box-a": "off", studio: "start" }, async (cloud) => {
-		await userEvent.click(await screen.findByRole("button", { name: "Cloud agents: Off, Box A" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Remote execution: Off, Box A" }));
 		cloud.listDown = true;
 		await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Always allow/ }));
 
-		await waitFor(() => expect(screen.getByRole("button", { name: "Cloud agents: Always allow, Box A" })).toBeEnabled());
+		await waitFor(() => expect(screen.getByRole("button", { name: "Remote execution: Always allow, Box A" })).toBeEnabled());
 		expect(cloud.puts).toEqual(['/api/cloud/v1/me/hosts/box-a/cloud-sessions {"level":"full"}']);
-		expect(screen.getByRole("button", { name: "Cloud agents: Ask first, Studio Mac" })).toBeEnabled();
-		expect(screen.queryByRole("button", { name: /^Cloud agents: .*, Loose$/ })).toBeNull();
+		expect(screen.getByRole("button", { name: "Remote execution: Ask first, Studio Mac" })).toBeEnabled();
+		expect(screen.queryByRole("button", { name: /^Remote execution: .*, Loose$/ })).toBeNull();
 	});
 });
 
@@ -562,11 +562,11 @@ it("says so and keeps the host's level when Cloud refuses the change", async () 
 	await withCloudHosts({ "box-a": "full" }, async (cloud) => {
 		cloud.refuse = true;
 		cloud.listDown = true;
-		await userEvent.click(await screen.findByRole("button", { name: "Cloud agents: Always allow, Box A" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Remote execution: Always allow, Box A" }));
 		await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Off/ }));
 
-		expect(await screen.findByRole("alert")).toHaveTextContent("Could not change what Cloud agents can do on Box A.");
-		expect(screen.getByRole("button", { name: "Cloud agents: Always allow, Box A" })).toBeEnabled();
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not change remote execution on Box A.");
+		expect(screen.getByRole("button", { name: "Remote execution: Always allow, Box A" })).toBeEnabled();
 		expect(cloud.puts).toEqual(['/api/cloud/v1/me/hosts/box-a/cloud-sessions {"level":"off"}']);
 	});
 });

@@ -30,7 +30,7 @@ import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { fetchMobileStatus } from "./ConnectMobileContent";
 import { MobileDevicesSection } from "./MobileDevicesSection";
-import { CloudAgentsMenu } from "./CloudAgentsMenu";
+import { RemoteExecutionMenu } from "./RemoteExecutionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { ThisComputerAccess } from "./ThisComputerAccess";
@@ -309,7 +309,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 							{version ? <span className="tabular-nums">{` · v${version.replace(/^v/i, "")}`}{target && appHost ? ` · ${t("remote.thisComputerVersion", { version: localVersion?.replace(/^v/i, "") })}` : null}{target && !appHost ? <>{" → "}<span className="text-foreground">{`v${target}`}</span></> : null}</span> : null}
 							{update?.kind === "manual" ? <span className="mt-0.5 block text-warning">{t("shell.updateOnThatComputer")}</span> : null}
 							{update?.kind === "failed" ? <span className="mt-0.5 block text-error" role="alert">{update.error || (update.unconfirmed ? t("remote.updateUnconfirmed") : t("shell.updateFailed"))}</span> : null}
-							{cloudChange?.isError ? <span className="mt-0.5 block text-error" role="alert">{t("remote.hostCloudAgentsFailed", { label: host.label })}</span> : null}
+							{cloudChange?.isError ? <span className="mt-0.5 block text-error" role="alert">{t("remote.hostExecutionFailed", { label: host.label })}</span> : null}
 							{shareSkills ? <SkillSharingNote sharing={skillSharing.find((entry) => entry.hostId === host.hostId)} /> : null}
 						</>
 					) : (
@@ -334,7 +334,7 @@ function RemoteHostsPage({ titleHidden }: { titleHidden?: boolean }) {
 						) : null}
 						<div className="flex min-w-0 max-w-full items-center gap-1">
 							{cloudLevel ? (
-								<CloudAgentsMenu
+								<RemoteExecutionMenu
 									label={host.label}
 									level={cloudChange?.isPending ? cloudChange.variables.level : cloudLevel}
 									disabled={cloudAccess.isPending}
