@@ -1320,6 +1320,24 @@ describe("MCP tool rows", () => {
 		});
 	});
 
+	it("recognizes a JSON text copy of structured images without discarding unrelated asset data", () => {
+		const data = "iVBORw0KGgo=";
+		const source = { type: "sensor", data: "camera" };
+		const asset = { type: "image", data: { width: 1024, height: 768, caption: "sample" } };
+		const structuredContent = { preview: { type: "image", mimeType: "image/png", data, source }, asset };
+		const result = { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }, { type: "text", text: "Summary" }] };
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "capture", status: "completed", summary: "Capture", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Capture/ }));
+		expect(screen.getByRole("img")).toHaveAttribute("src", `data:image/png;base64,${data}`);
+		expect(container.textContent).not.toContain(data);
+		const kept = JSON.parse(container.querySelector("pre code")!.textContent!);
+		expect(kept.structuredContent).toEqual({ preview: { source }, asset });
+		expect(JSON.parse(kept.content[0].text)).toEqual(kept.structuredContent);
+		expect(kept.content[1]).toEqual({ type: "text", text: "Summary" });
+	});
+
 	it("keeps text and unified diffs in their respective output views", () => {
 		const { container } = render(
 			<>

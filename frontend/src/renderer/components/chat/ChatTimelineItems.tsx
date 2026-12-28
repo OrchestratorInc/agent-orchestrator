@@ -19,7 +19,7 @@ import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactElement, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
 import { getI18n, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
@@ -4656,24 +4656,26 @@ function splitToolImages(value: unknown) {
 		}
 		const record = block as Record<string, unknown>;
 		const source = record.source && typeof record.source === "object" ? record.source as Record<string, unknown> : undefined;
-		const inlineSource = typeof source?.data === "string" && typeof source.media_type === "string" && /^image\//i.test(source.media_type);
-		const imageBlock = record.type === "image" && ("data" in record || "bytes" in record || "mimeType" in record || source?.media_type !== undefined);
+		const imageSource = typeof source?.media_type === "string" && /^image\//i.test(source.media_type)
+			&& (typeof source.data === "string" || (record.type === "image" && source.data == null && record.data == null));
+		const imageBlock = record.type === "image" && (typeof record.data === "string"
+			|| (record.data == null && (imageSource || typeof record.mimeType === "string" || typeof record.bytes === "number")));
 		let rest: Record<string, unknown> | undefined;
-		if (imageBlock || inlineSource) {
-			const mimeType = inlineSource ? source.media_type : record.mimeType ?? source?.media_type;
+		if (imageBlock || imageSource) {
+			const mimeType = imageSource ? source.media_type : record.mimeType;
 			const mime = typeof mimeType === "string" && /^image\/[a-z0-9.+-]{1,64}$/i.test(mimeType) ? mimeType : undefined;
-			const raw = inlineSource ? source.data : record.data ?? source?.data;
+			const raw = imageSource ? source.data : record.data;
 			const data = typeof raw === "string" ? raw : "";
 			const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
 			const bytes = imageBlock && typeof record.bytes === "number" ? record.bytes
 				: data ? Math.max(0, Math.floor(data.length * 3 / 4) - padding) : undefined;
-			const src = mime && data && !record.truncated && !source?.truncated ? `data:${mime};base64,${data}` : undefined;
+			const src = mime && data && !record.truncated && !(imageSource && source.truncated) ? `data:${mime};base64,${data}` : undefined;
 			images.push({ src, mime, bytes });
 			rest = { ...record };
 			if (imageBlock) {
 				for (const key of ["type", "data", "mimeType", "bytes", "truncated"]) delete rest[key];
 			}
-			if (source) {
+			if (imageSource) {
 				const metadata = { ...source };
 				for (const key of ["type", "data", "media_type", "truncated"]) delete metadata[key];
 				if (Object.keys(metadata).length) rest.source = metadata;
@@ -4689,6 +4691,17 @@ function splitToolImages(value: unknown) {
 			else rest[key] = kept;
 		}
 		if (!rest) return record;
+		const structured = record.structuredContent;
+		if (structured && rest.structuredContent !== structured && Array.isArray(rest.content)) {
+			const sanitized = rest.structuredContent;
+			rest.content = rest.content.map((item) => {
+				if (item?.type !== "text" || typeof item.text !== "string") return item;
+				const text = item.text.trim();
+				const parsed = leadingJsonObject(text);
+				if (!parsed || parsed.end !== text.length || replaceEqualDeep(structured, parsed.value) !== structured) return item;
+				return { ...item, text: JSON.stringify(sanitized ?? {}) };
+			});
+		}
 		const keys = Object.keys(rest);
 		if (!keys.length || (keys.length === 1 && rest.type === "content")) return undefined;
 		return rest;
