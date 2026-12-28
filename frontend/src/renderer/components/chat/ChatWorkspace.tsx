@@ -5963,7 +5963,7 @@ export function Timeline({
 			if (placed.some((group) => group.items.some(repeats))) {
 				cleaned = placed
 					.map((group) => group.items.some(repeats) ? { ...group, items: group.items.filter((item) => !repeats(item)) } : group)
-					.filter((group) => group.live || group.items.length > 0);
+					.filter((group) => group.live || group.items.length > 0 || (group.outcome !== undefined && group.outcome.state !== "completed"));
 			}
 		}
 		if (!workerUpdates) return { listed: cleaned, every };

@@ -666,8 +666,9 @@ describe("orchestrator worker updates", () => {
 	});
 
 	it("keeps how a turn that read queued reports failed, after the turn they arrived in", () => {
+		const [ask, ...rest] = auditWithTwoReports();
 		renderQueued(
-			auditWithTwoReports(),
+			[ask!, spawnRecord("proj-9", "t1", 10.5), ...rest],
 			[turn("t1", at(1), at(4)), turn("t2", at(5), at(5), { state: "failed", errorMessage: "The provider crashed." }), turn("t3", at(5), at(5))],
 			[{ turnId: "t3", deliveredWithTurnId: "t2" }],
 		);
