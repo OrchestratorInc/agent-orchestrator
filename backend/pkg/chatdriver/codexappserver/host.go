@@ -3,7 +3,6 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"time"
 
@@ -11,11 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver"
 )
 
-type Transport struct {
-	Input  io.WriteCloser
-	Output io.Reader
-	Stop   func() error
-}
+type Transport = chatdriver.Transport
 
 type ApprovalRequest struct {
 	ID        string
@@ -33,7 +28,7 @@ type RequestPolicy interface {
 
 type HostOptions struct {
 	Binary            string
-	StartProcess      func(context.Context, string, string, []string) (Transport, error)
+	StartProcess      func(context.Context, string, string, []string) (chatdriver.Transport, error)
 	FilterFrame       func(json.RawMessage) json.RawMessage
 	MaxFrameBytes     int
 	PrepareConnection func(context.Context, *Connection) error

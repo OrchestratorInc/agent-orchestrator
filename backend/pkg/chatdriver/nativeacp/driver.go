@@ -146,6 +146,10 @@ func New(plugin Plugin, cfg Config, log *slog.Logger) ports.ChatDriver {
 	return acpdriver.New(buildConfig(plugin, cfg, log), log)
 }
 
+func NewHosted(plugin Plugin, cfg Config, host acpdriver.HostOptions, log *slog.Logger) ports.ChatDriver {
+	return acpdriver.NewHosted(buildConfig(plugin, cfg, log), host, log)
+}
+
 func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 	capabilities := ports.ChatCapabilities{
 		ports.ChatCapabilityStreaming: true,

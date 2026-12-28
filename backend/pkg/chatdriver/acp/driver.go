@@ -390,6 +390,7 @@ type SessionOption struct {
 
 // Driver opens ACP conversations for a single harness.
 type Driver struct {
+	host        *HostOptions
 	cfg         Config
 	log         *slog.Logger
 	spawn       spawnFunc // short-lived catalog discovery only
@@ -784,6 +785,9 @@ func (d *Driver) sessionPolicy(
 func (d *Driver) launch(ctx context.Context, cfg LaunchConfig) (Launch, error) {
 	if d.asksForEdits(cfg) {
 		cfg.Permissions = askingPermission(cfg.Permissions)
+	}
+	if d.host != nil && d.host.Launch != nil {
+		return d.host.Launch(ctx, cfg)
 	}
 	return d.cfg.Launch(ctx, cfg)
 }
@@ -1239,7 +1243,11 @@ func (d *Driver) resumeSession(
 		return nil, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
 	}
 
-	resumeCtx, cancel := context.WithTimeout(ctx, d.handshakeTimeout)
+	timeout := d.handshakeTimeout
+	if d.host != nil && d.host.ResumeTimeout > 0 {
+		timeout = d.host.ResumeTimeout
+	}
+	resumeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	meta := map[string]any(nil)
 	if d.cfg.SessionMeta != nil {

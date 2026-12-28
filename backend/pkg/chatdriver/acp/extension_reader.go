@@ -11,6 +11,8 @@ import (
 
 const maxACPFrameSize = 10 * 1024 * 1024
 
+var errACPFrameLimit = errors.New("ACP frame exceeds configured byte limit")
+
 var errACPFrameTooLarge = errors.New("ACP frame exceeds 10 MiB limit")
 
 // extensionMethodReader aliases explicitly configured legacy method names into
@@ -57,23 +59,26 @@ func (r *extensionMethodReader) Read(dst []byte) (int, error) {
 }
 
 func (r *extensionMethodReader) readFrame() ([]byte, error) {
-	maxFrame := r.maxFrame
-	if maxFrame <= 0 {
-		maxFrame = maxACPFrameSize
+	limit := r.maxFrame
+	if limit <= 0 {
+		limit = maxACPFrameSize
 	}
-	frame := make([]byte, 0, min(maxFrame, r.reader.Size()))
+	frame, err := readACPFrame(r.reader, limit)
+	if errors.Is(err, errACPFrameLimit) {
+		return nil, errACPFrameTooLarge
+	}
+	return frame, err
+}
+
+func readACPFrame(reader *bufio.Reader, limit int) ([]byte, error) {
+	frame := make([]byte, 0, reader.Size())
 	for {
-		fragment, err := r.reader.ReadSlice('\n')
-		if len(frame)+len(fragment) > maxFrame {
-			return nil, errACPFrameTooLarge
+		fragment, err := reader.ReadSlice('\n')
+		if limit > 0 && len(frame)+len(fragment) > limit {
+			return nil, errors.Errorf("%w: %d", errACPFrameLimit, limit)
 		}
 		frame = append(frame, fragment...)
-		switch {
-		case err == nil:
-			return frame, nil
-		case errors.Is(err, bufio.ErrBufferFull):
-			continue
-		default:
+		if err == nil || !errors.Is(err, bufio.ErrBufferFull) {
 			return frame, err
 		}
 	}

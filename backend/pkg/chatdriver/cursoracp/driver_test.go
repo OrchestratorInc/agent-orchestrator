@@ -377,5 +377,5 @@ func TestConfigureRemovesTheOldPluginFolders(t *testing.T) {
 
 func TestFailureOriginStack(t *testing.T) {
 	err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Model: "claude-opus-4-6[fast=maybe]"})
-	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/cursoracp")
+	errorstest.RequireOriginStack(t, err, "pkg/chatdriver/cursoracp")
 }

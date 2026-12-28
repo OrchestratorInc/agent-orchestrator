@@ -103,6 +103,7 @@ type nestedMessageState struct {
 }
 
 type conversation struct {
+	host *HostOptions
 	// rejectedEffort is a saved effort the agent refused; turns leave it out until another is picked.
 	rejectedEffort string
 	// restoredEffort is the saved effort a live reattach sends again with its first turn.
@@ -502,6 +503,7 @@ func newConversation(
 	}
 	c := &conversation{
 		proc:             proc,
+		host:             proc.host,
 		log:              log,
 		providerScopeID:  providerScopeID,
 		pending:          make(map[string]*parkedPermission),
@@ -2667,6 +2669,13 @@ func (c *conversation) emit(event ports.ChatEvent) {
 	c.eventMu.RLock()
 	defer c.eventMu.RUnlock()
 	if c.eventsClosed {
+		return
+	}
+	if c.host != nil {
+		select {
+		case c.events <- event:
+		case <-c.closing:
+		}
 		return
 	}
 	if c.proc != nil && c.proc.terminate != nil {

@@ -13,11 +13,11 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
 )
 
 // New launches `cursor-agent acp` from the exact binary resolved by the
@@ -25,7 +25,15 @@ import (
 // session advertisements. Cursor owns tools, project rules, and auth; AO adds a
 // session-scoped standing rule and resolves permissions through ACP.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
-	return nativeacp.New(plugin, nativeacp.Config{
+	return nativeacp.New(plugin, config(), log)
+}
+
+func NewHosted(plugin nativeacp.Plugin, host acpdriver.HostOptions, log *slog.Logger) ports.ChatDriver {
+	return nativeacp.NewHosted(plugin, config(), host, log)
+}
+
+func config() nativeacp.Config {
+	return nativeacp.Config{
 		Harness:          domain.HarnessCursor,
 		HideCommand:      hiddenCommands,
 		Configure:        configure,
@@ -45,7 +53,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		// Cursor has no session/close and ignores stdin closing; it exits on
 		// SIGTERM in about 50ms.
 		QuickStop: true,
-	}, log)
+	}
 }
 
 func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {

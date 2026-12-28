@@ -17,6 +17,7 @@ import (
 )
 
 type process struct {
+	host      *HostOptions
 	stdin     io.WriteCloser
 	stdout    io.Reader
 	stop      func() error

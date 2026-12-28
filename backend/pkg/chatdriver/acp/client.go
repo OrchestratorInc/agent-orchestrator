@@ -75,11 +75,17 @@ func (c *conversation) RequestPermission(
 	if isQwenUserQuestion(params.ToolCall) {
 		return c.handleQwenUserQuestion(ctx, params)
 	}
+	policyParams := params
+	if c.proc != nil {
+		if stream, ok := c.proc.stdin.(*hostStream); ok {
+			policyParams.ToolCall = stream.permissionTool(params.ToolCall)
+		}
+	}
 	skipAutoAllow := false
 	if noFileEdits {
 		// AO decides for a V2 orchestrator and does not ask the user: what it leaves
 		// to workers is refused with the reason, and the rest runs.
-		if reason := c.blockedForOrchestrator(params.ToolCall, localshell.Policy(workDir, writableDir)); reason != "" {
+		if reason := c.blockedForOrchestrator(policyParams.ToolCall, localshell.Policy(workDir, writableDir)); reason != "" {
 			if c.log != nil {
 				// Only the call's shape is logged: its input and a free-text title can carry credentials.
 				title := pointerValue(params.ToolCall.Title)
@@ -93,21 +99,21 @@ func (c *conversation) RequestPermission(
 			c.noteBlocked(params.ToolCall.ToolCallId, reason)
 			return refuseWithReason(params, reason), nil
 		}
-		kind := pointerValue(params.ToolCall.Kind)
+		kind := pointerValue(policyParams.ToolCall.Kind)
 		// The provider runs ask-first here, so an allowed edit or command in a mode
 		// that accepts it runs without asking the user.
-		if (changesFiles(params.ToolCall.Kind) && acceptsEdits(mode)) ||
+		if (changesFiles(policyParams.ToolCall.Kind) && acceptsEdits(mode)) ||
 			(kind == acpsdk.ToolKindExecute && ports.NormalizePermissionMode(mode) == ports.PermissionModeAuto) {
 			if allow, ok := allowOnceOption(params); ok {
 				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected(allow)}, nil
 			}
 		}
 		// A call that says nothing about itself could be an edit.
-		input, _ := params.ToolCall.RawInput.(map[string]any)
+		input, _ := policyParams.ToolCall.RawInput.(map[string]any)
 		skipAutoAllow = kind == "" && len(input) == 0
 	}
 	if !skipAutoAllow && policy != nil {
-		if selected, handled := policy(mode, params); handled {
+		if selected, handled := policy(mode, policyParams); handled {
 			if selected == CancelPermission {
 				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 			}
@@ -401,6 +407,15 @@ func (c *conversation) requestApproval(
 	for _, option := range params.Decisions {
 		options[option.ID] = append(json.RawMessage(nil), option.Raw...)
 	}
+	if c.host != nil && c.host.Decide != nil {
+		selected, err := c.host.Decide(ctx, params)
+		if err == nil && selected != "" {
+			if _, offered := options[selected]; !offered {
+				return "", ports.ErrChatDecisionNotOffered
+			}
+		}
+		return selected, err
+	}
 	request := &parkedPermission{
 		options: options, result: make(chan string, 1), ready: make(chan struct{}),
 	}
@@ -534,6 +549,13 @@ func (c *conversation) requestInputWithMode(
 	request ports.ChatInputRequest,
 	localOnly bool,
 ) (ports.ChatInputResponse, error) {
+	if c.host != nil && c.host.Ask != nil {
+		response, err := c.host.Ask(ctx, request)
+		if err == nil {
+			err = validateInputResponse(request, response)
+		}
+		return response, err
+	}
 	if requestID == "" {
 		requestID = uuid.NewString()
 	}

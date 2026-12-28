@@ -1,10 +1,16 @@
 package chatdriver
 
 import (
+	"io"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+type ConfigOptionController = ports.ChatConfigOptionController
+type ConfigOptionValue = ports.ChatConfigOptionValue
+type AgentAuthStatus = ports.AgentAuthStatus
+type DeferredTurnStarter = ports.ChatDeferredTurnStarter
 type Driver = ports.ChatDriver
 type Conversation = ports.ChatConversation
 type StartConfig = ports.ChatStartConfig
@@ -33,3 +39,10 @@ var (
 	ErrReplyUndelivered        = ports.ErrChatReplyUndelivered
 	ErrReplyUnconfirmed        = ports.ErrChatReplyUnconfirmed
 )
+
+type Transport struct {
+	Input     io.WriteCloser
+	Output    io.Reader
+	Stop      func() error
+	Terminate func() error
+}

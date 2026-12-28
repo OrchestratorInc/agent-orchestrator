@@ -257,7 +257,7 @@ func TestFailureOriginStack(t *testing.T) {
 	if !errors.Is(err, ports.ErrChatDriverUnavailable) {
 		t.Fatalf("error = %v, want wrapped cause", err)
 	}
-	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/nativeacp")
+	errorstest.RequireOriginStack(t, err, "pkg/chatdriver/nativeacp")
 }
 
 // Background calls (task naming) ask for a text-only turn. A binding that can't

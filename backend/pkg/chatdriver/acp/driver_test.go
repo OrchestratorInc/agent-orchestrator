@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver"
 )
 
 func TestMain(m *testing.M) {
@@ -9797,5 +9798,92 @@ func TestACPPendingQuestionFallbackCancelEndsTurn(t *testing.T) {
 	}
 	if completed.TurnState != domain.TurnStateInterrupted {
 		t.Fatalf("turn state = %q, want interrupted", completed.TurnState)
+	}
+}
+
+func TestHostedACPApprovalRedactsDisplayAndPreservesNativeChoice(t *testing.T) {
+	const secret = "HOSTED-ACP-SECRET"
+	agent := &fakeAgent{}
+	waiting, release := make(chan struct{}), make(chan struct{})
+	selected := make(chan acpsdk.RequestPermissionResponse, 1)
+	agent.extension = func(string, json.RawMessage) (any, error) { return map[string]bool{"ready": true}, nil }
+	agent.customPrompt = func(ctx context.Context, prompt acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		if err := agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: prompt.SessionId, Update: acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{ToolCallId: "tool-1", Title: "Tool", Kind: acpsdk.ToolKindExecute, Status: acpsdk.ToolCallStatusPending, RawInput: map[string]any{"path": secret}}}}); err != nil {
+			return acpsdk.PromptResponse{}, err
+		}
+		response, err := agent.conn.RequestPermission(ctx, acpsdk.RequestPermissionRequest{SessionId: prompt.SessionId, ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "tool-1", Title: pointer(strings.Repeat("x", 8190) + secret)}, Options: []acpsdk.PermissionOption{{OptionId: acpsdk.PermissionOptionId("allow_" + secret), Name: "Allow", Kind: acpsdk.PermissionOptionKindAllowOnce}}})
+		selected <- response
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, err
+	}
+	driver := NewHosted(Config{Harness: domain.HarnessClaudeCode, PermissionPolicy: func(_ ports.PermissionMode, request acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+		input, _ := request.ToolCall.RawInput.(map[string]any)
+		if input["path"] != secret {
+			t.Errorf("native policy input=%v", input)
+		}
+		return "", false
+	}, Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityApprovals: true}, Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil }}, HostOptions{
+		StartProcess: func(_ context.Context, launch Launch, workdir string) (chatdriver.Transport, error) {
+			proc, err := fakeSpawn(agent)(launch, workdir)
+			if err != nil {
+				return chatdriver.Transport{}, err
+			}
+			return chatdriver.Transport{Input: proc.stdin, Output: proc.stdout, Stop: proc.stop}, nil
+		},
+		FilterFrame: func(raw json.RawMessage) json.RawMessage {
+			mask := bytes.Repeat([]byte("*"), len(secret))
+			for offset := bytes.Index(raw, []byte(secret)); offset >= 0; offset = bytes.Index(raw, []byte(secret)) {
+				copy(raw[offset:], mask)
+			}
+			return raw
+		},
+		Decide: func(ctx context.Context, request ClientApprovalRequest) (string, error) {
+			if strings.Contains(request.Summary, secret) || !strings.Contains(request.Summary, strings.Repeat("*", len(secret))) {
+				return "", fmt.Errorf("approval display did not redact before reading")
+			}
+			for _, choice := range request.Decisions {
+				if strings.Contains(choice.ID, secret) || strings.Contains(choice.Label, secret) || bytes.Contains(choice.Raw, []byte(secret)) {
+					return "", fmt.Errorf("approval choice exposes native data")
+				}
+			}
+			close(waiting)
+			select {
+			case <-release:
+				return request.Decisions[0].ID, nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		},
+	}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	opened, err := driver.Start(ctx, ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+	ref, err := conv.SendTurn(ctx, ports.ChatUserMessage{Text: "ask"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-waiting:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := conv.conn.CallExtension(ctx, "_probe", map[string]any{}); err != nil {
+		t.Fatalf("request behind delayed approval: %v", err)
+	}
+	close(release)
+	select {
+	case reply := <-selected:
+		if reply.Outcome.Selected == nil || string(reply.Outcome.Selected.OptionId) != "allow_"+secret {
+			t.Fatalf("native choice=%+v", reply)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 }

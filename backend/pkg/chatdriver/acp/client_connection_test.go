@@ -248,3 +248,98 @@ func readWireResponse(t *testing.T, reader *bufio.Reader) wireResponse {
 	}
 	return wireResponse{}
 }
+
+func TestHostedStreamKeepsNativeQuestionChoiceAndFrameBound(t *testing.T) {
+	const secret = "NATIVE-OPTION-SECRET"
+	var wire strings.Builder
+	raw := `{"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{"requestedSchema":{"properties":{"choice":{"enum":["` + secret + `"]}}}}}` + "\n"
+	stream := &hostStream{input: hostTestWriter{&wire}, output: bufio.NewReader(strings.NewReader(raw)), filter: func(data json.RawMessage) json.RawMessage {
+		return []byte(strings.ReplaceAll(string(data), secret, "[REDACTED]"))
+	}, limit: len(raw)}
+	display, err := bufio.NewReader(stream).ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(display), secret) || !strings.Contains(string(display), "[REDACTED]") {
+		t.Fatalf("display=%s", display)
+	}
+	var filtered struct {
+		Params struct {
+			RequestedSchema struct {
+				Properties map[string]struct {
+					OneOf []struct {
+						Const string `json:"const"`
+					} `json:"oneOf"`
+				} `json:"properties"`
+			} `json:"requestedSchema"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(display, &filtered); err != nil {
+		t.Fatal(err)
+	}
+	chosen := filtered.Params.RequestedSchema.Properties["choice"].OneOf[0].Const
+	reply, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 9, "result": map[string]any{"action": "accept", "content": map[string]any{"choice": chosen}}})
+	reply = append(reply, '\n')
+	for len(reply) > 0 {
+		n := min(7, len(reply))
+		if _, err := stream.Write(reply[:n]); err != nil {
+			t.Fatal(err)
+		}
+		reply = reply[n:]
+	}
+	if !strings.Contains(wire.String(), secret) || strings.Contains(wire.String(), "[REDACTED]") {
+		t.Fatalf("native reply=%s", wire.String())
+	}
+	if len(stream.native) != 0 {
+		t.Fatal("native request retained after reply")
+	}
+	oversized := &hostStream{output: bufio.NewReader(strings.NewReader(raw)), limit: len(raw) - 1}
+	if _, err := io.ReadAll(oversized); err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("oversized frame error=%v", err)
+	}
+}
+
+type hostTestWriter struct{ io.Writer }
+
+func (hostTestWriter) Close() error { return nil }
+
+func TestHostedStreamKeepsCollidingChoicesDistinct(t *testing.T) {
+	for selected := range 2 {
+		var wire strings.Builder
+		raw := `{"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{"requestedSchema":{"properties":{"choice":{"type":"string","oneOf":[{"const":"SECRET-FIRST","title":"First"},{"const":"SECRET-SECOND","title":"Second"}]}}}}}` + "\n"
+		stream := &hostStream{input: hostTestWriter{&wire}, output: bufio.NewReader(strings.NewReader(raw)), filter: func(data json.RawMessage) json.RawMessage {
+			return []byte(strings.ReplaceAll(strings.ReplaceAll(string(data), "SECRET-FIRST", "[REDACTED]"), "SECRET-SECOND", "[REDACTED]"))
+		}}
+		display, err := bufio.NewReader(stream).ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var frame struct {
+			Params struct {
+				RequestedSchema struct {
+					Properties map[string]struct {
+						OneOf []struct {
+							Const string `json:"const"`
+							Title string `json:"title"`
+						} `json:"oneOf"`
+					} `json:"properties"`
+				} `json:"requestedSchema"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal(display, &frame); err != nil {
+			t.Fatal(err)
+		}
+		choices := frame.Params.RequestedSchema.Properties["choice"].OneOf
+		if len(choices) != 2 || choices[0].Const == choices[1].Const {
+			t.Fatalf("choices collapsed: %s", display)
+		}
+		reply, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 9, "result": map[string]any{"action": "accept", "content": map[string]any{"choice": choices[selected].Const}}})
+		if _, err := stream.Write(append(reply, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		expected := []string{"SECRET-FIRST", "SECRET-SECOND"}[selected]
+		if !strings.Contains(wire.String(), expected) {
+			t.Fatalf("selection %d sent %s", selected, wire.String())
+		}
+	}
+}
