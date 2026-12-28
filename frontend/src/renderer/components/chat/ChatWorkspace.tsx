@@ -10419,7 +10419,7 @@ function withOneLiveRow(groups: TimelineGroup[], quietWork: boolean): TimelineGr
 
 /** A live turn's working row goes under what arrived after the turn, as the chat's last row. */
 function withLiveRowLast(groups: TimelineGroup[], quietWork: boolean): TimelineGroup[] {
-	const at = groups.findLastIndex((group) => drawsLiveRow(group, quietWork));
+	const at = groups.findLastIndex((group) => !group.liveRowElsewhere && drawsLiveRow(group, quietWork));
 	const turn = groups[at];
 	if (!turn || turn.items.length === 0 || turn.liveStartupLabel) return groups;
 	if (!groups.slice(at + 1).some((group) => group.items.length > 0)) return groups;
