@@ -1272,8 +1272,11 @@ func (m *Manager) transferState(ctx context.Context, id domain.SessionID) (domai
 }
 
 // refuseMoved keeps a session that continues elsewhere from running here again.
-func (m *Manager) refuseMoved(ctx context.Context, id domain.SessionID) error {
-	state, ok, err := m.transferState(ctx, id)
+func (m *Manager) refuseMoved(ctx context.Context, rec domain.SessionRecord) error {
+	if rec.MovedTo != nil {
+		return ErrSessionMoved
+	}
+	state, ok, err := m.transferState(ctx, rec.ID)
 	switch {
 	case err != nil || !ok:
 		return err

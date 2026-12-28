@@ -338,10 +338,10 @@ describe("useFinishUnfinishedMoves", () => {
 		completeReply.current = { error: { code: "MOVE_FOLDER_BUSY", message }, response: { status: 503 } };
 		useUiStore.setState({ globalToast: null });
 		useUnfinishedMoveStore.setState({ moves: [] });
-		useUnfinishedMoveStore.getState().add(complete);
+		useUnfinishedMoveStore.getState().add({ ...complete, attempts: MAX_FINISH_ATTEMPTS - 1 });
 		const first = renderHook(() => useFinishUnfinishedMoves());
 		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe(message));
-		expect(useUnfinishedMoveStore.getState().moves).toMatchObject([{ sessionId: "app-1", attempts: 1 }]);
+		expect(useUnfinishedMoveStore.getState().moves).toMatchObject([{ sessionId: "app-1", attempts: MAX_FINISH_ATTEMPTS - 1 }]);
 		first.unmount();
 		resetFinishLoopForTests();
 		useUiStore.setState({ globalToast: null });

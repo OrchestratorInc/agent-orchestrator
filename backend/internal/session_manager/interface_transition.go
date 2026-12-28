@@ -215,7 +215,7 @@ func (m *Manager) StartInterfaceTransition(
 	if rec.IsTerminated {
 		return domain.SessionInterfaceTransition{}, ErrTerminated
 	}
-	if err := m.refuseMoved(ctx, id); err != nil {
+	if err := m.refuseMoved(ctx, rec); err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
 	source := domain.NormalizeSessionMode(rec.Mode)

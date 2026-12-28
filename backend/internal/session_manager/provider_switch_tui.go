@@ -39,7 +39,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	if rec.IsTerminated {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "terminated sessions must be restored before switching"}
 	}
-	if err := m.refuseMoved(ctx, id); err != nil {
+	if err := m.refuseMoved(ctx, rec); err != nil {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: err.Error(), Cause: err}
 	}
 	sameAgent := rec.Harness == target

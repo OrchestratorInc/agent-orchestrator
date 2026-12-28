@@ -4674,7 +4674,7 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 			return nil
 		}
 	}
-	if err := m.refuseMoved(ctx, id); err != nil {
+	if err := m.refuseMoved(ctx, rec); err != nil {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
 	}
 	if err := m.endMoveHere(ctx, rec); err != nil {
@@ -5148,10 +5148,7 @@ func (m *Manager) resumeAgentEndingMove(ctx context.Context, id domain.SessionID
 			return RestoreResult{}, errors.Errorf("resume agent %s: version move owner changed: %w", id, ErrResumeInProgress)
 		}
 	}
-	if rec.MovedTo != nil {
-		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrSessionMoved)
-	}
-	if err := m.refuseMoved(ctx, id); err != nil {
+	if err := m.refuseMoved(ctx, rec); err != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, err)
 	}
 	if err := endMove(ctx, rec); err != nil {
@@ -5431,7 +5428,7 @@ func (m *Manager) relaunchSessionWithPolicy(
 }
 
 func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, operation string, rec domain.SessionRecord, project domain.ProjectRecord, ws ports.WorkspaceInfo, restartHandle *ports.RuntimeHandle, forceFresh, requireNativeHistory bool, reservedGeneration string, historyPolicy domain.SessionInterfaceTransitionHistoryPolicy, promptOverride *string) (RestoreResult, error) {
-	if err := m.refuseMoved(ctx, rec.ID); err != nil {
+	if err := m.refuseMoved(ctx, rec); err != nil {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
 	}
 	// Relaunch dispatches from the currently committed persisted mode, never from

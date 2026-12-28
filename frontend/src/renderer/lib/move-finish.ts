@@ -476,11 +476,12 @@ export function useFinishUnfinishedMoves() {
 					} else if (outcome !== "retry" && "failed" in outcome) {
 						store().remove(move);
 						reportGaveUp(move, outcome.failed);
-					} else if (finishExpired({ ...move, attempts: (move.attempts ?? 0) + 1 })) {
+					} else if (finishExpired({ ...move, attempts: outcome === "retry" ? (move.attempts ?? 0) + 1 : 0 })) {
 						store().remove(move);
 						reportGaveUp(move, outcome === "retry" ? undefined : outcome.busy);
 					} else {
-						store().tried(move);
+						// Waits for the person to free the folder without counting tries.
+						if (outcome === "retry") store().tried(move);
 						tellBusy(move, outcome === "retry" ? undefined : outcome.busy);
 					}
 				}

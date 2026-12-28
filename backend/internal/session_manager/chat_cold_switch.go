@@ -45,6 +45,9 @@ func (m *Manager) LaunchColdChatSwitch(
 	if rec.IsTerminated {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "terminated sessions must be restored before switching", Cause: ErrTerminated}
 	}
+	if err := m.refuseMoved(ctx, rec); err != nil {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: err.Error(), Cause: err}
+	}
 	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "only a Chat session can switch without its agent"}
 	}
