@@ -14,6 +14,8 @@ export type WrappedSession = {
 	art: number;
 	/** Where it ran: 0 this computer, 1 another of the person's machines, 2 Orchestrator Cloud. */
 	w: 0 | 1 | 2;
+	/** The person started it themselves, rather than an orchestrator or a schedule. */
+	u?: 0 | 1;
 };
 
 export type WrappedStats = {
@@ -32,6 +34,8 @@ export type WrappedStats = {
 	commands: number;
 	prs: number;
 	prs_merged: number;
+	/** False when the person's login is unknown, so the counts cover every linked pull request. */
+	prs_mine?: boolean;
 	additions: number;
 	artifacts: number;
 	models: { id: string; tokens: number; cost: number; sessions: number }[];
@@ -39,6 +43,10 @@ export type WrappedStats = {
 	cached_share: number;
 	cost_usd: number;
 	asked_you: number;
+	/** Agent hours over the time questions were counted. */
+	asked_hours?: number;
+	/** The day question counting began, when that is after the first session. */
+	asked_since?: string | null;
 	per_session: WrappedSession[];
 	/** Pull requests from this computer's sessions; the counts above then cover every machine. */
 	prs_local?: number;

@@ -11,6 +11,7 @@ const { saveRepos, sources, asked } = vi.hoisted(() => ({
 	asked: { current: {} as { existing: string[]; onRepos: (urls: string[]) => void } },
 }));
 
+vi.mock("../../hooks/useProjectBot", () => ({ useOrchestratorRepoFolders: () => [] }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: [] }), useRemoteHostWorkspacesQuery: () => ({ data: undefined }) }));
 vi.mock("./BotRepoAdder", () => ({ useBotRepoAdding: () => ({ openFolder: vi.fn(), openClone: vi.fn(), elements: null }) }));
 vi.mock("./bot-ops", () => ({
