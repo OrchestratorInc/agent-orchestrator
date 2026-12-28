@@ -8680,7 +8680,7 @@ export interface components {
             method: string;
             nativeOptions?: string[];
             /** @enum {string} */
-            nativePrompt?: "waiting" | "menu" | "terminal_required";
+            nativePrompt?: "waiting" | "menu" | "terminal_required" | "connecting";
             panelOpensLink?: boolean;
             selectedOption?: string;
             /** @enum {string} */

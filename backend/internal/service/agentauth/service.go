@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -161,6 +162,9 @@ type Plan struct {
 	loginCommand       []string
 	loginCommandMethod string
 	loginCommandDone   string
+	// nativeShowsApproval marks a native command that prints its sign-in link
+	// and matching code, then exits once the browser approves them.
+	nativeShowsApproval bool
 	// accountFolders lets a guided method add an agent account: it runs in
 	// the account folder the account catalog describes, with that folder's
 	// arguments, and finishes on that folder's sign-in check (the CLI's own
@@ -348,9 +352,17 @@ func (s *Service) Connect(ctx context.Context, agentID string) (StartResult, err
 	if plan.ConnectCommand == "" {
 		return StartResult{}, apierr.Invalid("AGENT_CONNECT_UNSUPPORTED", "This harness does not have a supported connect command.", nil)
 	}
+	plan, err := connectPlan(plan)
+	if err != nil {
+		return StartResult{}, err
+	}
+	return s.start(ctx, plan)
+}
+
+func connectPlan(plan Plan) (Plan, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return StartResult{}, apierr.Internal("AGENT_CONNECT_HOME_UNAVAILABLE", "The home folder could not be found.")
+		return Plan{}, apierr.Internal("AGENT_CONNECT_HOME_UNAVAILABLE", "The home folder could not be found.")
 	}
 	// The connection outlives this terminal and keeps its folder as the default
 	// for web sessions, so it must not be the throwaway auth workspace.
@@ -358,7 +370,66 @@ func (s *Service) Connect(ctx context.Context, agentID string) (StartResult, err
 	plan.Action = ActionConnect
 	plan.title = plan.ConnectCommand
 	plan.Guidance = ""
-	return s.start(ctx, plan)
+	return plan, nil
+}
+
+var (
+	deviceConnectTimeout = 45 * time.Second
+	deviceConnectPoll    = 500 * time.Millisecond
+)
+
+const deviceConnectChecks = 4
+
+// connectAfterSignIn connects this computer in the background when a fresh
+// check says it is offline. A failure leaves the sign-in in place, and
+// Settings then offers Connect. The caller holds the harness's login exclusion.
+func (s *Service) connectAfterSignIn(ctx context.Context, agentID string, starting func()) {
+	plan := planByAgentID[agentID]
+	terminal, ok := s.terminals.(guidedAuthTerminal)
+	if plan.ConnectCommand == "" || !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, deviceConnectTimeout)
+	defer cancel()
+	if !s.deviceOffline(ctx, agentID) || ctx.Err() != nil {
+		return
+	}
+	plan, err := connectPlan(plan)
+	if err != nil {
+		return
+	}
+	plan.hiddenTerminal = true
+	starting()
+	result, err := s.startReserved(ctx, plan)
+	if err != nil {
+		return
+	}
+	defer closeLoginTerminal(context.WithoutCancel(ctx), terminal, result.Terminal.HandleID)
+	ticker := time.NewTicker(deviceConnectPoll)
+	defer ticker.Stop()
+	for checks := 0; checks < deviceConnectChecks; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if alive, err := terminal.IsShellTerminalChildAlive(ctx, result.Terminal.HandleID); err != nil || alive {
+			continue
+		}
+		if !s.deviceOffline(ctx, agentID) {
+			return
+		}
+		checks++
+	}
+}
+
+// deviceOffline is false when the check fails, which proves neither state.
+func (s *Service) deviceOffline(ctx context.Context, agentID string) bool {
+	auth, ok := s.nativeSignInObservation(ctx, agentID)
+	return ok && auth.State == domain.AgentAuthenticationAuthorized &&
+		slices.ContainsFunc(auth.Diagnostics, func(step domain.AgentAuthDiagnostic) bool {
+			return step.Code == "perplexity_not_connected"
+		})
 }
 
 // reserveLogin excludes both startup and live terminal commands. Runtime probes

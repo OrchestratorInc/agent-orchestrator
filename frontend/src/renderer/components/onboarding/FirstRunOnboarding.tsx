@@ -17,7 +17,7 @@ import {
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { MessageKey } from "../../i18n";
-import { useAgentAuthPlans, useStartAgentAuth } from "../../hooks/useAgentAuth";
+import { recordAgentSignIn, useAgentAuthPlans, useStartAgentAuth } from "../../hooks/useAgentAuth";
 import { useDocumentFlag } from "../../hooks/useElementFlag";
 import {
 	type AgentReadiness,
@@ -1241,8 +1241,11 @@ function ToolsStep({ onNext, onSkip, login, chosenAgent, onChooseAgent, onImport
 	useVerifyWhileSigningIn(signingInAgent, signingInReady, verify);
 	useEffect(() => {
 		if (!signingInAgent || !signingInReady || !workflow) return;
-		void closeLoginWorkflow(workflow, setWorkflow, t("settings.harness.authFailed"));
-	}, [signingInAgent, signingInReady, workflow, setWorkflow, t]);
+		const needsConnection = Boolean(authPlans.data?.find((plan) => plan.agentId === signingInAgent)?.connectCommand);
+		void closeLoginWorkflow(workflow, setWorkflow, t("settings.harness.authFailed")).then(async (closed) => {
+			if (closed && needsConnection) await recordAgentSignIn(signingInAgent).catch(() => undefined);
+		});
+	}, [authPlans.data, signingInAgent, signingInReady, workflow, setWorkflow, t]);
 
 	const signIn = async (agentId: string) => {
 		setAuthError(null);

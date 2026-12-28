@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1849,5 +1850,89 @@ func TestHiddenClaudeLoginCannotReplaceItsOwnSetupToken(t *testing.T) {
 	got, readErr := os.ReadFile(claudecode.LocalOAuthTokenPath(dataDir))
 	if err != nil || result.Status != "failed" || readErr != nil || string(got) != string(token) {
 		t.Fatalf("exit without replacement: status=%q err=%v token read=%v", result.Status, err, readErr)
+	}
+}
+
+type deviceProberFake struct {
+	mu   sync.Mutex
+	auth domain.AgentAuthenticationObservation
+}
+
+func (f *deviceProberFake) ResolveAgentBinary(_ context.Context, agentID string) (string, error) {
+	return "/test/bin/" + agentID, nil
+}
+func (f *deviceProberFake) ProbeLoginAuthentication(context.Context, string) (domain.AgentAuthenticationObservation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.auth, nil
+}
+func (f *deviceProberFake) set(state domain.AgentAuthenticationState, code string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.auth = domain.AgentAuthenticationObservation{State: state, Freshness: domain.AgentReadinessFresh}
+	if code != "" {
+		f.auth.Diagnostics = []domain.AgentAuthDiagnostic{{Code: code}}
+	}
+}
+
+// Connecting lets the account's web sessions use this computer, so it follows
+// only a confirmed sign-in, and only while the computer is known to be offline.
+func TestPerplexityConnectsOnlyAfterAConfirmedSignIn(t *testing.T) {
+	poll := deviceConnectPoll
+	deviceConnectPoll = 10 * time.Millisecond
+	t.Cleanup(func() { deviceConnectPoll = poll })
+	const link = "https://www.perplexity.ai/api/oauth2/authorize?client_id=0a1b2c3d-1234-4567-8901-aabbccddeeff&state=b&poll_key=c"
+	const screen = "  Terms of Service: https://www.perplexity.ai/hub/legal/terms-of-service\r\n\r\n  " + link + "\r\n\r\nCheck that the page shows the code ABV5-Z0VW.\r\nWaiting for approval…"
+	for _, tc := range []struct {
+		name, code, want string
+		state            domain.AgentAuthenticationState
+		opens            int
+	}{
+		{"offline", "perplexity_not_connected", "succeeded", domain.AgentAuthenticationAuthorized, 2},
+		{"already connected", "perplexity_connected", "succeeded", domain.AgentAuthenticationAuthorized, 1},
+		{"device unknown", "", "succeeded", domain.AgentAuthenticationAuthorized, 1},
+		{"signed out", "", "failed", domain.AgentAuthenticationUnauthorized, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			terminal := &guidedTerminalFake{output: screen}
+			prober := &deviceProberFake{}
+			prober.set(tc.state, tc.code)
+			svc := NewWithAgentResolver(nil, prober, terminal, t.TempDir())
+			started, err := svc.StartLogin(t.Context(), "perplexity", "native", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wait := func(what string, done func(LoginSnapshot) bool) LoginSnapshot {
+				t.Helper()
+				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+					if got, err := svc.Login(t.Context(), "perplexity", started.ID); err == nil && done(got) {
+						return got
+					}
+				}
+				t.Fatalf("timed out waiting for %s", what)
+				return LoginSnapshot{}
+			}
+			wait("the approval link and code", func(s LoginSnapshot) bool { return s.LoginURL == link && s.DeviceCode == "ABV5-Z0VW" })
+			exit := func() { terminal.mu.Lock(); terminal.alive = false; terminal.mu.Unlock() }
+			exit()
+			if tc.opens == 2 {
+				wait("the connection", func(s LoginSnapshot) bool {
+					terminal.mu.Lock()
+					defer terminal.mu.Unlock()
+					return s.NativePrompt == "connecting" && s.LoginURL == "" && terminal.opens == 2 && terminal.alive
+				})
+				prober.set(tc.state, "perplexity_connected")
+				exit()
+			}
+			wait(tc.want, func(s LoginSnapshot) bool { return s.Status == tc.want })
+			terminal.mu.Lock()
+			defer terminal.mu.Unlock()
+			if terminal.opens != tc.opens || !terminal.input.HideFromList {
+				t.Fatalf("terminals opened = %d (hidden %v), want %d", terminal.opens, terminal.input.HideFromList, tc.opens)
+			}
+			if tc.opens == 2 && !slices.Equal(terminal.input.Argv[:3], []string{"/test/bin/perplexity", "connect", "--cwd"}) {
+				t.Fatalf("connect argv = %v", terminal.input.Argv)
+			}
+		})
 	}
 }

@@ -27,10 +27,14 @@ the account's email and plan. Computer has to be available on the account.
 
 The computer AO runs on must also be connected with `perplexity connect`. It is
 separate from signing in, keeps running in the background, and also lets the
-account's sessions on the web use that computer, so AO never runs it unasked:
-**Connect** in Settings explains the access and asks first. It passes the home
-folder as `--cwd`, the default folder for web sessions, because login terminals
-run in a folder AO deletes. Signing in again
+account's sessions on the web use that computer. After a login started in
+Settings, AO confirms the sign-in and, if the computer is offline, runs it in
+the background; Settings states the access while signing in, and so does
+Perplexity's own login screen. AO never runs it at any other time unasked, so a
+computer you disconnected stays disconnected: **Connect** in Settings explains
+the access and asks first. Both pass the home folder as `--cwd`, the default
+folder for web sessions, because login terminals run in a folder AO deletes.
+Signing in again
 [can stop it](https://github.com/perplexityai/perplexity/blob/main/docs/troubleshooting/troubleshooting.md).
 AO's login check also reads `perplexity device status --json`: when it says
 `offline`, Settings shows "Not connected" with the **Connect** button. A Chat turn without

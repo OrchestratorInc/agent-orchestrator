@@ -124,7 +124,7 @@ type LoginSnapshot struct {
 	LoginURL       string   `json:"loginUrl,omitempty"`
 	DeviceCode     string   `json:"deviceCode,omitempty"`
 	AcceptsCode    bool     `json:"acceptsCode,omitempty"`
-	NativePrompt   string   `json:"nativePrompt,omitempty" enum:"waiting,menu,terminal_required"`
+	NativePrompt   string   `json:"nativePrompt,omitempty" enum:"waiting,menu,terminal_required,connecting"`
 	SelectedOption string   `json:"selectedOption,omitempty"`
 	NativeOptions  []string `json:"nativeOptions,omitempty"`
 	// PanelOpensLink asks the panel to open LoginURL itself: the CLI was told
@@ -695,6 +695,14 @@ func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTermi
 			}
 			if s.signedIn(ctx, op) {
 				status = "succeeded"
+				s.connectAfterSignIn(ctx, op.snapshot.AgentID, func() {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					if op.snapshot.Status == "running" {
+						op.clearPromptsLocked()
+						op.snapshot.NativePrompt = "connecting"
+					}
+				})
 			}
 		}
 	}
@@ -728,8 +736,19 @@ const signInPollTicks = 4
 func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTerminal, op *loginOperation, output string) string {
 	if op.snapshot.Method == "native" {
 		kind, selected, options, digits := nativePrompt(output)
+		link, code := "", ""
+		if op.plan.nativeShowsApproval {
+			if link = printedLoginURL(op.snapshot.AgentID, output); link != "" {
+				if match := approvalCodePattern.FindStringSubmatch(terminalui.PlainTerminalText(output)); match != nil {
+					code = match[1]
+				}
+			}
+		}
 		s.mu.Lock()
 		if op.snapshot.Status == "running" && op.cancelInput == nil {
+			if link != "" {
+				op.snapshot.LoginURL, op.snapshot.DeviceCode = link, code
+			}
 			op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = kind, selected, options
 			op.nativeDigits = digits
 		}
@@ -1757,8 +1776,9 @@ func (s *Service) recordCompletedLogin(agentID, method string, withdrawFailed bo
 // the harness's own terminal login ran it, as `ao claude-login` does: AO
 // stops passing the harness an API key saved from its own panel, which would
 // override the new sign-in, and for Claude Code it removes an earlier setup
-// token. The key stays saved for other harnesses. It returns the variable
-// whose claim it withdrew, or "".
+// token. The key stays saved for other harnesses. A harness that also needs
+// this computer connected is connected here. It returns the variable whose
+// claim it withdrew, or "".
 func (s *Service) RecordSignIn(ctx context.Context, agentID string) (string, error) {
 	if _, ok := planByAgentID[agentID]; !ok {
 		return "", apierr.Invalid("AGENT_AUTH_TARGET_UNKNOWN", fmt.Sprintf("unknown agent authentication target %q", agentID), nil)
@@ -1770,6 +1790,12 @@ func (s *Service) RecordSignIn(ctx context.Context, agentID string) (string, err
 	if agentID == "claude-code" && s.dataDir != "" {
 		if err := claudecode.RemoveLocalOAuthToken(s.dataDir); err != nil {
 			return "", apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO could not remove the earlier Claude Code setup token.")
+		}
+	}
+	if planByAgentID[agentID].ConnectCommand != "" {
+		if release, err := s.reserveLogin(ctx, agentID); err == nil {
+			defer release()
+			s.connectAfterSignIn(ctx, agentID, func() {})
 		}
 	}
 	return released, nil
@@ -1861,6 +1887,8 @@ var (
 	loginURLPattern   = regexp.MustCompile(`https://[^\s\x1b<>"']+`)
 	loginANSIPattern  = regexp.MustCompile(`\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
 	deviceCodePattern = regexp.MustCompile(`\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b`)
+	// Anchored to its wording: the sign-in link's IDs can look like a code.
+	approvalCodePattern = regexp.MustCompile(`\bcode\s+([A-Z0-9]{4}-[A-Z0-9]{4,5})\b`)
 )
 
 // loginOutput consumes a bounded rolling window, including prompts split over
