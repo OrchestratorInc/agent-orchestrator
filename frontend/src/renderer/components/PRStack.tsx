@@ -11,6 +11,7 @@ import { useNavigateToSession } from "../lib/navigate-to-session";
 import { canStackOn, stackLayerToRebase, stackRebaseMessage, type PRStack, type PRStackInfo, type PRStackLayer } from "../lib/pr-stack";
 import { openPR } from "../lib/pr-tabs";
 import { cn } from "../lib/utils";
+import { pullRequestDragProps } from "../lib/reference-drag";
 import type { WorkspaceSession } from "../types/workspace";
 import { AppLink } from "./AppLink";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -55,7 +56,7 @@ function LayerName({ layer }: { layer: PRStackLayer }) {
 
 /**
  * One layer of the stack. This PR is plain text, a layer with an AO session opens
- * in that session (its right sidebar with the modular sidebar on, else a tab), and
+ * in that session’s right sidebar, and
  * the rest open on GitHub.
  */
 function LayerRow({ current, hostId, layer, session }: { current: boolean; hostId?: string; layer: PRStackLayer; session: WorkspaceSession }) {
@@ -70,7 +71,7 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 		if (owner !== session.id) navigateToSession(session.workspaceId, owner, hostId);
 	};
 	return (
-		<li aria-current={current ? "true" : undefined} className={rowClass} title={title}>
+		<li aria-current={current ? "true" : undefined} className={rowClass} title={title} {...(layer.url ? pullRequestDragProps(layer.url) : {})}>
 			<state.icon aria-hidden="true" className={cn(markClass, state.className)} />
 			<span className="sr-only">{t(`pr.tab.state.${layer.state}`)}</span>
 			{current ? (

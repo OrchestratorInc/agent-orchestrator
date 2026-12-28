@@ -172,8 +172,8 @@ function ProjectChats({ projectId, onClose, onImporting }: { projectId: string; 
 				<Button variant="secondary" disabled={importing} onClick={onClose}>
 					{t("sessionImport.cancel")}
 				</Button>
-				<Button variant="primary" disabled={importing || !selected.length} onClick={() => void run(selected.map((chat) => chat.id))}>
-					{importing ? t("sessionImport.importing") : t("sessionImport.importChats", { count: selected.length })}
+				<Button loading={importing} loadingLabel={t("sessionImport.importing")} variant="primary" disabled={!selected.length} onClick={() => void run(selected.map((chat) => chat.id))}>
+					{t("sessionImport.importChats", { count: selected.length })}
 				</Button>
 			</div>
 		</>
@@ -308,8 +308,9 @@ export function FolderImport({
 					{cancelLabel}
 				</Button>
 				<Button
+					loading={importing} loadingLabel={t("sessionImport.importing")}
 					variant="primary"
-					disabled={importing || !chosen.length}
+					disabled={!chosen.length}
 					onClick={() => {
 						setPicked(selected);
 						void run(
@@ -318,7 +319,7 @@ export function FolderImport({
 						);
 					}}
 				>
-					{importing ? t("sessionImport.importing") : t("sessionImport.importFolders", { count: chosen.length })}
+					{t("sessionImport.importFolders", { count: chosen.length })}
 				</Button>
 			</div>
 		</>
@@ -434,7 +435,7 @@ function FolderRow({
 				</span>
 			</span>
 			<span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-				<span className="flex items-center gap-0.5" role="img" aria-label={folder.agents.map(agentLabel).join(", ")}>
+				<span className="flex items-center gap-0.5" role="img" aria-label={folder.agents.map((id) => agentLabel(id)).join(", ")}>
 					{folder.agents.slice(0, MAX_FOLDER_LOGOS).map((agent) => (
 						<AgentAvatar key={agent} className="size-icon-sm" decorative provider={agent} />
 					))}

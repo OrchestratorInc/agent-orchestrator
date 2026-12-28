@@ -1,29 +1,30 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot } from "../../hooks/useBots";
 import type { BotSetupRecord } from "../../lib/bot-setup";
 
-const { replaceRepos, openClone, checkRepo, state } = vi.hoisted(() => ({
+const { replaceRepos, openClone, checkRepo, clone, state } = vi.hoisted(() => ({
 	replaceRepos: vi.fn(),
 	openClone: vi.fn(),
 	checkRepo: vi.fn(),
-	state: { bots: [] as unknown[], workspaces: [] as unknown[] },
+	clone: { fake: undefined as object | undefined },
+	state: { bots: [] as unknown[], workspaces: [] as unknown[], hostWorkspaces: [] as unknown[] },
 }));
 
-vi.mock("../../hooks/useBots", async (importOriginal) => ({
-	botRepoInputs: (await importOriginal<typeof import("../../hooks/useBots")>()).botRepoInputs,
-	useBots: () => ({ data: state.bots }),
-	useReplaceBotRepos: () => ({ mutateAsync: replaceRepos, isPending: false }),
-	useUpdateBot: () => ({ mutate: vi.fn(), isPending: false, error: null }),
-	useBotSessions: () => ({ data: [] }),
-}));
+
 vi.mock("../../hooks/useRepoSetup", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useRepoSetup")>()),
 	checkRepo,
 }));
-vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: state.workspaces }) }));
+vi.mock("../../hooks/usePreparedClone", async (importOriginal) => {
+	const { usePreparedClone } = await importOriginal<typeof import("../../hooks/usePreparedClone")>();
+	return { usePreparedClone: (hostId?: string) => ({ ...usePreparedClone(hostId), ...clone.fake }) };
+});
+vi.mock("../../hooks/useWorkspaceQuery", () => ({
+	useWorkspaceQuery: () => ({ data: state.workspaces }),
+	useRemoteHostWorkspacesQuery: () => ({ data: state.hostWorkspaces }),
+}));
 vi.mock("./BotRepoAdder", () => ({
 	useBotRepoAdding: ({ onAdd }: { onAdd: (path: string) => void }) => ({ openFolder: () => onAdd("/src/new"), openClone, elements: null }),
 }));
@@ -47,10 +48,11 @@ vi.mock("./BotRepoSetup", () => ({
 
 import { TooltipProvider } from "../ui/tooltip";
 import { BubbleReplies } from "../chat/ChatTimelineItems";
-import { BotOpsProvider, StandaloneBotOpsProvider, useStandaloneBotOps } from "./bot-ops";
+import type { BotView } from "./bot-ops";
+import { TestBotOps } from "./bot-ops.test-utils";
 import { BotSetup, BotSetupReady } from "./BotSetup";
 
-const bot: Bot = {
+const bot: BotView & Record<string, unknown> = {
 	id: "b1",
 	name: "Bot 2",
 	color: "blue",
@@ -65,16 +67,15 @@ const bot: Bot = {
 const usedRepo = (path: string, name: string, addedAt: string) => ({ id: path, name, path, addedAt, setup: {} });
 
 let latest: BotSetupRecord = {};
-function Harness({ initial = {}, withBot = bot }: { initial?: BotSetupRecord; withBot?: Bot }) {
+function Harness({ initial = {}, withBot = bot }: { initial?: BotSetupRecord; withBot?: BotView }) {
 	const [record, setRecord] = useState<BotSetupRecord>(initial);
 	latest = record;
-	return <TooltipProvider><StandaloneBotOpsProvider bot={withBot}><BotSetup bot={withBot} record={record} onRecord={setRecord} /></StandaloneBotOpsProvider></TooltipProvider>;
+	return <TooltipProvider><TestBotOps bot={withBot} saveRepos={replaceRepos} recentRepos={(state.bots as BotView[]).flatMap((other) => other.repos)}><BotSetup bot={withBot} record={record} onRecord={setRecord} /></TestBotOps></TooltipProvider>;
 }
 
 /** The bot's operations as a self-hosted orchestrator's on Box B. */
 function OnBoxB({ children }: { children: ReactNode }) {
-	const ops = useStandaloneBotOps(bot);
-	return <BotOpsProvider ops={{ ...ops, host: { id: "box-b", label: "Box B" } }}>{children}</BotOpsProvider>;
+	return <TestBotOps bot={bot} saveRepos={replaceRepos} host={{ id: "box-b", label: "Box B" }}>{children}</TestBotOps>;
 }
 function HostHarness() {
 	const [record, setRecord] = useState<BotSetupRecord>({});
@@ -89,8 +90,10 @@ describe("BotSetup", () => {
 		replaceRepos.mockReset().mockResolvedValue({});
 		checkRepo.mockReset().mockImplementation(async (path: string) => ({ path, name: path.split("/").pop(), ready: true }));
 		openClone.mockReset();
+		clone.fake = undefined;
 		state.bots = [{ ...bot, id: "b0", repos: [usedRepo("/src/web", "web", "2026-11-30T00:00:00Z")] }];
 		state.workspaces = [{ id: "p1", name: "api", path: "/src/api", kind: "local", sessions: [] }];
+		state.hostWorkspaces = [{ id: "p9", name: "box-api", path: "/srv/box-api", kind: "local", sessions: [], hostId: "box-b" }];
 		latest = {};
 	});
 
@@ -107,9 +110,9 @@ describe("BotSetup", () => {
 		);
 		expect(screen.getByText(greeting)).toHaveClass("chat-bubble");
 		expect(screen.getByText("Let's get started. What should I work on?")).toHaveClass("chat-bubble");
-		// Each setup line is its own response, with the face beside it; the question lines up under the bubbles.
-		expect(screen.getByText(greeting).parentElement?.querySelector("[data-bot-character]")).toBeInTheDocument();
-		expect(reposCard().closest(".pl-7")).toBeInTheDocument();
+		// The face shows only beside the thinking bubble: setup lines and the question sit at the replies' edge.
+		expect(document.querySelector("[data-bot-character]")).toBeNull();
+		expect(reposCard().closest(".pl-7")).toBeNull();
 	});
 
 	it("greets by name and asks only the repos: every bot is an orchestrator, no role is asked", () => {
@@ -126,7 +129,7 @@ describe("BotSetup", () => {
 		const choices = within(card).getAllByRole("button").map((button) => button.textContent);
 		expect(choices[0]).toBe("AwebLast used");
 		expect(choices[1]).toBe("Bapi");
-		expect(choices.slice(2)).toEqual(["Open a local folder", "Clone a repo", "Add later", "Continue"]);
+		expect(choices.slice(2)).toEqual(["Add a local folder", "Clone a repo", "Add later", "Continue"]);
 	});
 
 	it("never suggests a folder Orchestrator owns, such as another orchestrator's", () => {
@@ -145,7 +148,7 @@ describe("BotSetup", () => {
 			{ id: "p1", name: "api", path: "/src/api", kind: "local", sessions: [] },
 			{ id: "self", name: "Self", path: "/src/self", kind: "local", sessions: [] },
 		];
-		render(<Harness withBot={{ ...bot, id: "self", orchestrator: true } as Bot} />);
+		render(<Harness withBot={{ ...bot, id: "self" }} />);
 		const choices = within(reposCard()).getAllByRole("button").map((button) => button.textContent);
 		expect(choices).toContain("Bapi");
 		expect(choices.some((choice) => choice?.includes("Self"))).toBe(false);
@@ -160,7 +163,7 @@ describe("BotSetup", () => {
 		card.focus();
 		await userEvent.keyboard("b");
 		expect(within(card).getByRole("button", { name: /api/ })).toHaveAttribute("aria-pressed", "true");
-		await userEvent.click(within(card).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(card).getByRole("button", { name: /Add a local folder/ }));
 		expect(within(card).getByRole("button", { name: /new/ })).toHaveAttribute("aria-pressed", "true");
 		expect(replaceRepos).not.toHaveBeenCalled();
 		await userEvent.click(continueButton);
@@ -168,32 +171,36 @@ describe("BotSetup", () => {
 		expect(latest).toMatchObject({ repos: { names: ["web", "api", "new"] }, done: true });
 	});
 
-	it("offers a self-hosted orchestrator only folders on its own machine, checked by its daemon", async () => {
+	it("offers a self-hosted orchestrator its own machine's projects, folders and clone, checked by its daemon", async () => {
 		render(<HostHarness />);
 		const choices = within(reposCard()).getAllByRole("button").map((button) => button.textContent);
-		// Neither this machine's projects nor its recent folders, and no clone onto this machine.
-		expect(choices.some((choice) => choice?.includes("api") || choice?.includes("web"))).toBe(false);
-		expect(choices).not.toContain("Clone a repo");
-		await userEvent.click(within(reposCard()).getByRole("button", { name: "Open a folder on Box B" }));
+		// Neither this machine's projects nor its recent folders.
+		expect(choices).toEqual(["Abox-api", "Add a folder on Box B", "Clone a repo", "Add later", "Continue"]);
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Add a folder on Box B" }));
 		expect(checkRepo).toHaveBeenCalledWith("/src/new", "box-b");
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		expect(replaceRepos).toHaveBeenCalled();
 	});
 
-	it("says a host's folder must be set up on that host, rather than setting it up from here", async () => {
+	it("says a self-hosted orchestrator's clone uses that machine's Git credentials", async () => {
+		render(<HostHarness />);
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Clone a repo" }));
+		expect(screen.getByText("Private repositories use credentials already configured for Git on Box B.")).toBeInTheDocument();
+	});
+
+	it("sets up a self-hosted orchestrator's folder that isn't a Git repo yet, as on this computer", async () => {
 		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: false }));
 		render(<HostHarness />);
-		await userEvent.click(within(reposCard()).getByRole("button", { name: "Open a folder on Box B" }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Add a folder on Box B" }));
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
-		expect(await screen.findByText("new on Box B isn't a Git repo on GitHub yet. Set it up on Box B, then add it again.")).toBeInTheDocument();
-		expect(screen.queryByText("Set up /src/new")).not.toBeInTheDocument();
+		expect(await screen.findByText("Set up /src/new")).toBeInTheDocument();
 		expect(replaceRepos).not.toHaveBeenCalled();
 	});
 
 	it("sets up a picked folder that isn't a Git repo on a remote before saving anything", async () => {
 		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: path !== "/src/new" }));
 		render(<Harness />);
-		await userEvent.click(within(reposCard()).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: /Add a local folder/ }));
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		expect(await screen.findByText("Set up /src/new")).toBeInTheDocument();
 		expect(replaceRepos).not.toHaveBeenCalled();
@@ -220,6 +227,40 @@ describe("BotSetup", () => {
 		// Back leaves the clone and the repos question returns.
 		await userEvent.click(within(linkCard()).getByRole("button", { name: "Back" }));
 		expect(reposCard()).toBeInTheDocument();
+	});
+
+	const cloneWedFlow = async () => {
+		await userEvent.click(within(reposCard()).getByRole("button", { name: "Clone a repo" }));
+		await userEvent.type(screen.getByRole("textbox"), "https://github.com/acme/wed-flow.git{Enter}");
+		await userEvent.click(screen.getByRole("button", { name: /~\/ao\/projects/ }));
+	};
+
+	it("picks nothing when a clone is cancelled while its folder is handed over", async () => {
+		let handOver = () => {};
+		const cleanup = vi.fn(() => new Promise<void>((resolve) => { handOver = resolve; }));
+		clone.fake = { checkDestination: async () => ({ exists: false }), prepare: async () => ({ path: "/srv/wed-flow" }), cleanup };
+		render(<HostHarness />);
+		await cloneWedFlow();
+		await waitFor(() => expect(cleanup).toHaveBeenCalled());
+		await userEvent.click(screen.getByRole("button", { name: "Cancel clone" }));
+		// Back at the folder question at once, and still there after the hand-over settles.
+		expect(screen.getByRole("group", { name: "Where should I clone it?" })).toBeInTheDocument();
+		await act(async () => handOver());
+		expect(screen.getByRole("group", { name: "Where should I clone it?" })).toBeInTheDocument();
+	});
+
+	it("finishes a clone whose hand-over failed instead of cloning again", async () => {
+		let prepared: object | null = null;
+		const prepare = vi.fn(async () => (prepared = { path: "/srv/wed-flow" }));
+		const cleanup = vi.fn().mockRejectedValueOnce(new Error("host dropped")).mockResolvedValue(undefined);
+		clone.fake = { checkDestination: async () => ({ exists: false }), prepare, cleanup, matches: () => prepared !== null, current: () => prepared };
+		render(<HostHarness />);
+		await cloneWedFlow();
+		await screen.findByRole("alert");
+		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+		await userEvent.click(screen.getByRole("button", { name: /~\/ao\/projects/ }));
+		await waitFor(() => expect(within(reposCard()).getByRole("button", { name: /wed-flow/ })).toBeInTheDocument());
+		expect(prepare).toHaveBeenCalledTimes(1);
 	});
 
 	it("finishes with Add later, saving nothing", async () => {
@@ -331,7 +372,7 @@ describe("BotSetup", () => {
 		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: path !== "/src/new" }));
 		replaceRepos.mockRejectedValueOnce({ code: "INTERNAL", message: "Couldn't save" });
 		render(<Harness />);
-		await userEvent.click(within(reposCard()).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: /Add a local folder/ }));
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		await userEvent.click(await screen.findByRole("button", { name: "finish repo setup" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save");
@@ -348,7 +389,7 @@ describe("BotSetup", () => {
 		checkRepo.mockImplementation(async (path: string) => ({ path, name: "new", ready: false }));
 		render(<Harness />);
 		await userEvent.click(within(reposCard()).getByRole("button", { name: /^api/ }));
-		await userEvent.click(within(reposCard()).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(reposCard()).getByRole("button", { name: /Add a local folder/ }));
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));
 		await userEvent.click(await screen.findByRole("button", { name: "pick another for the last" }));
 		// api is set up now and checks ready; the save still names where it went.

@@ -12,6 +12,7 @@ const fixtures = vi.hoisted(() => ({
 	// The board poll's last failure: none after an app switch.
 	error: null as string | null,
 	errorStatus: null as number | null,
+	refreshHost: vi.fn(async (_hostId: string) => {}),
 }));
 
 vi.mock("react-native", async () => {
@@ -19,6 +20,7 @@ vi.mock("react-native", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		ActivityIndicator: host("ActivityIndicator"), FlatList: host("FlatList"), Pressable: host("Pressable"),
+		AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
 		RefreshControl: host("RefreshControl"), Text: host("Text"), View: host("View"),
 		StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
 		useWindowDimensions: () => ({ width: 390, height: 844 }),
@@ -38,10 +40,10 @@ vi.mock("./useArtifactsBackend", () => ({ useArtifactsBackend: () => ({ backend:
 vi.mock("./useSessionArtifacts", () => ({
 	useSessionArtifacts: () => ({ artifacts: null, loading: false, error: undefined, reload: vi.fn(), markDeleted: vi.fn() }),
 }));
-vi.mock("./store", () => ({
-	HostScope: ({ children }: { children: React.ReactNode }) => children,
-	useApp: () => ({
+vi.mock("./store", () => {
+	const currentApp = () => ({
 		currentHostId: "host-1",
+		refreshHost: fixtures.refreshHost,
 		// What an app switch leaves behind: never read as offline (see machineState).
 		connection: "closed",
 		unreachable: fixtures.unreachable,
@@ -49,8 +51,14 @@ vi.mock("./store", () => ({
 		error: fixtures.error,
 		errorStatus: fixtures.errorStatus,
 		config: null,
-	}),
-}));
+	});
+	return {
+		HostScope: ({ children }: { children: React.ReactNode }) => children,
+		useApp: currentApp,
+		useAppSnapshot: () => currentApp,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof currentApp>) => T) => selector(currentApp()),
+	};
+});
 vi.mock("./ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#888" });
 	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
@@ -61,6 +69,7 @@ vi.mock("./ui", async () => {
 });
 
 import SessionArtifactsScreen from "../app/artifacts/[sessionId]";
+import { MachineOfflineState } from "./MachineOfflineState";
 
 let screen: ReactTestRenderer;
 const nodes = (name: string) => screen.root.findAll((node) => (node.type as unknown) === name);
@@ -101,6 +110,9 @@ describe("session artifacts while the connection is away", () => {
 		fixtures.unreachable = true;
 		await openArtifacts();
 		expect(titles()).toEqual(["Machine offline"]);
+		// Retry asks that machine again rather than waiting for the next reconnect.
+		await act(async () => nodes("EmptyState")[0].props.action.props.onPress());
+		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
 		act(() => { screen.unmount(); });
 		fixtures.unreachable = false;
 		fixtures.paired = false;
@@ -121,6 +133,17 @@ describe("session artifacts while the connection is away", () => {
 		expect(buttons.map((button) => button.props.title)).toEqual(["Scan new code"]);
 		act(() => buttons[0]!.props.onPress());
 		expect(fixtures.router.push).toHaveBeenCalledWith({ pathname: "/pair", params: { repairHostId: "host-1" } });
+	});
+
+	// Screens that gate on a closed connection (project, device) reach the
+	// offline state for a refusal too; its Retry would resend the rejected
+	// credential toward the lockout.
+	it("shows the refusal, not Retry, when the offline state's machine rejected this phone", async () => {
+		fixtures.error = "Your machine rejected this phone's password.";
+		fixtures.errorStatus = 401;
+		await act(async () => { screen = create(<MachineOfflineState message="This project loads once the app reconnects." />); });
+		expect(titles()).toEqual(["Your machine rejected this phone"]);
+		expect([nodes("EmptyState")[0]!.props.action].flat().map((button) => button.props.title)).toEqual(["Scan new code"]);
 	});
 
 	it("says the machine is pausing this phone under the lockout, with nothing to press", async () => {

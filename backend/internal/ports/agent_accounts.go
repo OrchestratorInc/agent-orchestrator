@@ -14,7 +14,6 @@ var (
 	ErrAgentAccountUnknown          = errors.New("agent account not found")
 	ErrAgentAccountProviderMismatch = errors.New("the account belongs to another provider")
 	ErrAgentAccountSignedOut        = errors.New("the account's config folder is not signed in")
-	ErrAgentAccountDuplicate        = errors.New("that login is already an account")
 	ErrAgentAccountLoginUnknown     = errors.New("agent account sign-in not found")
 	ErrAgentAccountDeviceFixed      = errors.New("the computer's own login cannot be removed here")
 	ErrAgentAccountUnchanged        = errors.New("the session already uses this account")
@@ -25,6 +24,9 @@ var (
 	ErrAgentAccountColorInvalid     = errors.New("the account color is not in the palette")
 	ErrAgentAccountColorTaken       = errors.New("another account of the provider already uses that color")
 )
+
+// ErrAgentAccountLimitsUnverified marks a conflicting usage report for an unchanged login.
+var ErrAgentAccountLimitsUnverified = errors.Errorf("usage does not match the saved login: %w", ErrAgentAccountChanged)
 
 // ErrAgentAccountImportPinned refuses a move of an imported conversation whose
 // agent resumes in the import's own folder, which names the login it runs on.
@@ -115,6 +117,7 @@ type AgentAccountStore interface {
 	// provider from now on. Earlier bindings are kept for usage attribution.
 	BindSessionAgentAccount(ctx context.Context, sessionID domain.SessionID, provider domain.AgentAccountProvider, accountID string, at time.Time) error
 	GetSessionAgentAccount(ctx context.Context, sessionID domain.SessionID, provider domain.AgentAccountProvider) (string, bool, error)
+	RunningAgentAccounts(ctx context.Context) (map[string]bool, error)
 	// AgentAccountUsageSince sums each account's model usage since the time,
 	// attributing every usage event to the account its session used then.
 	AgentAccountUsageSince(ctx context.Context, since time.Time) ([]domain.AgentAccountUsage, error)

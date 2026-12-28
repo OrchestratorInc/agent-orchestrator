@@ -1,4 +1,4 @@
-import { BookOpen, Check, Copy, ExternalLink, LoaderCircle, LogOut } from "@/components/app-icons";
+import { BookOpen, Check, Copy, ExternalLink, LogOut } from "@/components/app-icons";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountProviderFor } from "../../../hooks/useAgentAccounts";
@@ -10,26 +10,25 @@ import { aoBridge } from "../../../lib/bridge";
 import { labelForHost } from "../../../lib/host-clients";
 import { MiddleTruncatedText } from "../../MiddleTruncatedText";
 import { Button } from "../../ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { AgentAccountsPanel } from "../AgentAccountsSection";
+import { KeyWarning } from "../providerKeyUi";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import { installStage, showsInstallProgress, type HarnessDetails } from "./describe-harness";
 import { HarnessAuthTerminalPanel } from "./HarnessAuthTerminalPanel";
-import { HarnessCloudLine, type HarnessCloudState } from "./HarnessCloudLine";
 import { HarnessInstallProgress, useInstallJustFinished } from "./HarnessInstallProgress";
 import { HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot, HarnessTimestamp } from "./harness-ui";
 
 /** Install, update and login each own one row. While a job or login runs,
 	* the row that started it shows progress instead. */
-export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, signedIn, loginPanel, savedKeys, copied, updateError, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onUpdate, onCloudUpdate, onCloudReset, onLogin, onLogout, onVerify, onCloseAuth, onRetryAuth, onTerminalState, onViewSessions }: {
+export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedIn, keyWarning, loginPanel, savedKeys, copied, updateError, diagnosticsExpanded, onToggleDiagnostics, onCopyDiagnostics, onInstall, onSelectMethod, onCopyCommand, onUpdate, onLogin, onConnect, onLogout, onVerify, onCloseAuth, onRetryAuth, onClearOverrideAndRecheck, onRecheckAuth, onTerminalState, onViewSessions }: {
 	details: HarnessDetails;
 	hostId?: string;
-	/** AO Cloud's side of this harness, when AO Cloud runs it: a second line of the installation row. */
-	cloud?: HarnessCloudState;
 	/** A login or logout terminal is open for any harness. */
 	authWorkflowActive: boolean;
 	/** A verified sign-in just closed the login panel. */
 	signedIn?: boolean;
+	/** A removed override key that apps outside AO can still see. */
+	keyWarning?: string;
 	loginPanel?: ReactNode;
 	/** Keys AO saved for this harness while it is not installed, so they can still be removed. */
 	savedKeys?: ReactNode;
@@ -42,17 +41,15 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 	onInstall: (methodId: string) => void;
 	onSelectMethod: (methodId: string) => void;
 	onCopyCommand: (command: string) => void;
-	/** Updates every place that has an update: this host and, for an admin, AO Cloud. */
 	onUpdate: () => void;
-	/** Updates AO Cloud alone (the harness is not installed here). */
-	onCloudUpdate?: () => void;
-	/** Has AO Cloud run the AO-tested release again. */
-	onCloudReset?: () => void;
 	onLogin: () => void;
+	onConnect: () => void;
 	onLogout: () => void;
 	onVerify: () => void;
 	onCloseAuth: () => void;
 	onRetryAuth: () => void;
+	onClearOverrideAndRecheck?: () => Promise<void>;
+	onRecheckAuth?: () => Promise<void>;
 	onTerminalState: (state: TerminalSessionState) => void;
 	/** Lists sessions an update waits for. */
 	onViewSessions?: (inUse: HarnessInUse) => void;
@@ -80,23 +77,19 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 	const justFinished = useInstallJustFinished(job) && isInstalled && !failed;
 	const stage = justFinished ? "done" : installStage(job);
 	// Progress reads as a solid state, not a greyed-out action.
-	const progress = (label: string) => <span role="status"><Button type="button" size="default" variant="secondary" className="min-w-20 disabled:opacity-100" aria-busy="true" disabled><LoaderCircle className="animate-spin" aria-hidden="true" />{label}</Button></span>;
+	const progress = (label: string) => <span role="status"><Button type="button" size="default" variant="secondary" className="min-w-20 disabled:opacity-100" loading>{label}</Button></span>;
 	const progressAction = progress(details.progressLabel);
-	// One Update covers every place with an update: this host, and AO Cloud
-	// for someone who may change it. Which places it covers shows on hover.
 	const localUpdate = details.showUpdate && !details.needsLogin && details.canUpdate;
-	const cloudUpdate = Boolean(cloud?.details?.actionable) && !cloud?.pending;
-	const updateButton = <Button type="button" data-harness-primary-action="" size="default" variant={updateBlocked && !cloudUpdate ? "secondary" : undefined} className="min-w-20" onClick={onUpdate}>
-		{blockedBy && !cloudUpdate ? t("settings.harness.viewSessions", { count: blockedBy.count })
+	const updateButton = <Button type="button" data-harness-primary-action="" size="default" variant={updateBlocked ? "secondary" : undefined} className="min-w-20" onClick={onUpdate}>
+		{blockedBy ? t("settings.harness.viewSessions", { count: blockedBy.count })
 			: t(failed && details.currentOperation === "update" ? "settings.harness.retryUpdate" : "settings.harness.update")}
 	</Button>;
 
-	const authBusyAction = <Button type="button" size="default" className="min-w-20" disabled>
-		{rowAuthWorkflow && !["running", "verifying", "closing"].includes(rowAuthWorkflow.phase) ? null : <LoaderCircle className="animate-spin" aria-hidden="true" />}
-		{rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin") : rowAuthWorkflow?.action === "logout" ? t("settings.harness.logout") : details.isSetupAction ? t("settings.harness.setup") : t("settings.harness.login")}
+	const authBusyAction = <Button type="button" size="default" className="min-w-20" disabled
+		loading={!rowAuthWorkflow || ["running", "verifying", "closing"].includes(rowAuthWorkflow.phase)}>
+		{rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin") : rowAuthWorkflow?.action === "logout" ? t("settings.harness.logout") : rowAuthWorkflow?.action === "connect" ? t("settings.harness.perplexityConnect") : details.isSetupAction ? t("settings.harness.setup") : t("settings.harness.login")}
 	</Button>;
 	const installationAction = details.busy ? progressAction
-		: isInstalled && cloud?.pending ? progress(t("settings.harness.updating"))
 		: authBusy ? null
 		: !isInstalled ? (
 			!details.installationPending && installMethod ? <span className="flex items-center gap-2">
@@ -117,12 +110,7 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 			</Button> : !details.installationPending && plan?.documentationUrl ? <Button type="button" data-harness-primary-action="" size="default" variant="secondary" className="min-w-20" onClick={() => void aoBridge.app.openExternal(plan.documentationUrl)}>
 				<ExternalLink aria-hidden="true" />{t("settings.harness.installGuide")}
 			</Button> : null
-		) : cloudUpdate ? <Tooltip>
-			<TooltipTrigger asChild>{updateButton}</TooltipTrigger>
-			<TooltipContent>{!localUpdate ? t("settings.harness.cloud.updatesCloud")
-				: hostId ? t("settings.harness.cloud.updatesBoth", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.cloud.updatesBothLocal")}</TooltipContent>
-		</Tooltip>
-		: localUpdate ? updateButton
+		) : localUpdate ? updateButton
 		: details.showUpdate && !details.needsLogin && plan?.documentationUrl ? <Button type="button" data-harness-primary-action="" size="default" variant="secondary" className="min-w-20" onClick={() => void aoBridge.app.openExternal(plan.documentationUrl)}>{t("settings.harness.manualUpdate")}</Button>
 		: null;
 	const canStartUnknownLogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && details.authStatus === "unknown");
@@ -131,6 +119,7 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 		: details.needsLogin || details.showSetup ? <Button type="button" data-harness-primary-action="" data-terminal-focus-handoff="true" size="default" className="min-w-20" disabled={!authPlan?.available || authWorkflowActive} onClick={onLogin}>
 			{t(details.isDocumentationAction ? "settings.harness.viewDocumentation" : details.isSetupAction ? "settings.harness.setup" : details.authState?.error ? "settings.harness.retryLogin" : "settings.harness.login")}
 		</Button>
+		: details.canConnect ? <Button type="button" data-harness-primary-action="" data-terminal-focus-handoff="true" size="default" className="min-w-20" disabled={authWorkflowActive} onClick={onConnect}>{t("settings.harness.perplexityConnect")}</Button>
 		: details.canRelogin || canStartUnknownLogin ? <Button type="button" data-terminal-focus-handoff="true" size="default" variant="secondary" className="min-w-20" disabled={authWorkflowActive} onClick={onLogin}>
 			{t(details.isDocumentationAction ? "settings.harness.viewDocumentation" : details.isSetupAction ? details.canRelogin ? "settings.harness.openSetup" : "settings.harness.setup" : details.canRelogin ? "settings.harness.loginAgain" : "settings.harness.login")}
 		</Button> : null;
@@ -139,6 +128,8 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 		hostId={hostId}
 		onClose={onCloseAuth}
 		onRetry={onRetryAuth}
+		onClearOverrideAndRecheck={onClearOverrideAndRecheck}
+		onRecheckAuth={onRecheckAuth}
 		onTerminalState={onTerminalState}
 	/> : null;
 	return <div ref={rootRef} className="flex flex-col gap-6">
@@ -147,12 +138,11 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 		<p aria-live="polite" data-signed-in-announcer="" className="sr-only">{showSignedIn ? t("settings.harness.loginUi.connected") : ""}</p>
 		<HarnessDetailGroup title={t("settings.harness.installation")}>
 			<HarnessDetailRow
-				label={isInstalled ? t(details.versionUnverified ? "settings.harness.lastObservedVersion" : "settings.harness.installedVersion")
+				label={details.isBuiltIn ? t("settings.harness.builtIn") : isInstalled ? t(details.versionUnverified ? "settings.harness.lastObservedVersion" : "settings.harness.installedVersion")
 					: details.installationPending ? t("settings.harness.installationUnknown") : t("settings.harness.notInstalled")}
 				description={isInstalled ? (details.maintenanceMethod?.label ? t("settings.harness.installedWith", { method: details.maintenanceMethod.label }) : undefined) : details.installNote}
-				secondary={cloud ? <HarnessCloudLine state={cloud} standaloneUpdate={!isInstalled} onUpdate={() => onCloudUpdate?.()} onReset={() => onCloudReset?.()} /> : undefined}
 			>
-				{isInstalled ? <span className="break-all font-mono text-xs text-settings-label">{details.currentVersion ? <MiddleTruncatedText className="whitespace-nowrap" text={details.versionText} /> : details.versionText}{details.versionUnverified && details.currentVersion ? ` · ${t("settings.harness.unverified")}` : ""}</span> : null}
+				{isInstalled && !details.isBuiltIn ? <span className="break-all font-mono text-xs text-settings-label">{details.currentVersion ? <MiddleTruncatedText className="whitespace-nowrap" text={details.versionText} /> : details.versionText}{details.versionUnverified && details.currentVersion ? ` · ${t("settings.harness.unverified")}` : ""}</span> : null}
 				{isInstalled && details.updateAvailable ? <MiddleTruncatedText className="whitespace-nowrap text-xs font-medium text-settings-accent" text={versionLabel(details.advisory!.latestVersion!)} format={(version) => t("settings.harness.versionAvailable", { version })} /> : null}
 				{isInstalled && !details.updateUnknown && !details.updateAvailable && !details.busy ? <span className="text-xs text-settings-muted">{t(details.advisory?.status === "ahead_of_latest" ? "settings.harness.aheadOfLatest" : "settings.harness.latest")}</span> : null}
 				{installationAction}
@@ -171,7 +161,7 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 		{/* With accounts listed, the CLI's own login is a row there, not a card of its own. */}
 		{(isInstalled || rowAuthWorkflow) && !accountProvider ? <HarnessDetailGroup title={t("settings.harness.account")}>
 			{!loginPanel && <HarnessDetailRow
-				label={authBusy && rowAuthWorkflow ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.logoutInProgress" : "settings.harness.loginInProgress")
+				label={authBusy && rowAuthWorkflow ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.logoutInProgress" : rowAuthWorkflow.action === "connect" ? "settings.harness.perplexityConnecting" : "settings.harness.loginInProgress")
 					: !authBusy && details.authTone === "ok" ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{details.authSummary}</span>
 					: details.authSummary}
 				description={authBusy ? undefined : details.accountDescription}
@@ -189,8 +179,10 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 			onLogout,
 		}} /> : null}
 		{details.loginUnconfirmed && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{t("settings.harness.loginUnconfirmedHint")}</p> : null}
+		{details.perplexityNotConnected && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{hostId ? t(details.canConnect ? "settings.harness.perplexityConnectHintRemote" : "settings.harness.perplexityNotConnectedHintRemote", { host: labelForHost(hostId) ?? hostId }) : t(details.canConnect ? "settings.harness.perplexityConnectHint" : "settings.harness.perplexityNotConnectedHint")}</p> : null}
 		{authPlan?.action === "instructions" && authPlan.documentationUrl ? <div><Button type="button" size="sm" variant="secondary" onClick={() => void aoBridge.app.openExternal(authPlan.documentationUrl)}><BookOpen aria-hidden="true" />{t("settings.harness.instructions")}</Button></div> : null}
 		{rowAuthWorkflow && !accountProvider ? authTerminal : null}
+		{keyWarning ? <div role="status"><KeyWarning>{keyWarning}</KeyWarning></div> : null}
 
 		{details.rowError ? <p role="alert" className="text-xs text-error">{details.rowError}</p> : null}
 		{details.installWarning ? <p role="status" className="text-xs text-settings-label">{details.installWarning}</p> : null}

@@ -2,7 +2,6 @@ package lifecycle
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -62,7 +61,7 @@ const (
 // attempt. Each retry after a failure uses a new id, because the old one
 // already names the failed message.
 func reviewNoticeClientID(run domain.ReviewRun, attempt int) string {
-	return fmt.Sprintf("review-done:%s:%d", run.ID, attempt)
+	return fmt.Sprintf(domain.ReviewDoneClientIDPrefix+"%s:%d", run.ID, attempt)
 }
 
 // chatNoticeDeliveryState checks every delivery attempt of run so far. A
@@ -119,20 +118,9 @@ func (m *Manager) DeliverReviewDoneNotices(ctx context.Context, id domain.Sessio
 	chat, chatOK := m.store.(reviewNoticeChatStore)
 	isChat := chatOK && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat
 	for _, run := range runs {
-		if run.Status == domain.ReviewRunCompleted && !run.AutoInjectReview {
-			if _, err := store.ClearReviewRunNotice(ctx, run.ID); err != nil {
-				return err
-			}
-			continue
-		}
-		reviewed, reviewedOK, err := m.store.GetSession(ctx, run.SessionID)
-		if err != nil {
+		if cleared, err := m.clearDisabledReviewNotice(ctx, store, run); err != nil {
 			return err
-		}
-		if !reviewedOK || !reviewed.AutoInjectReview {
-			if _, err := store.ClearReviewRunNotice(ctx, run.ID); err != nil {
-				return err
-			}
+		} else if cleared {
 			continue
 		}
 		// Keep notices in the order the passes were requested: a later pass
@@ -262,8 +250,10 @@ func (m *Manager) reviewNoticeRetryDue(run domain.ReviewRun) bool {
 	return !m.clock().Before(run.WorkerNoticeAttemptedAt.Add(delay))
 }
 
-// SweepReviewDoneNotices retries every worker's pending notices once.
+// SweepReviewDoneNotices retries every worker's pending notices once, and
+// re-runs the PRs whose comment-only review waited for a review pass.
 func (m *Manager) SweepReviewDoneNotices(ctx context.Context) {
+	defer m.RelayHeldFeedback(ctx)
 	store, ok := m.store.(reviewNoticeStore)
 	if !ok {
 		return
@@ -284,32 +274,45 @@ func (m *Manager) SweepReviewDoneNotices(ctx context.Context) {
 // interval (DefaultReviewNoticeSweepInterval when not positive) until ctx is
 // cancelled. The returned channel closes on exit.
 func (m *Manager) StartReviewDoneSweep(ctx context.Context, interval time.Duration) <-chan struct{} {
+	return m.StartReviewDoneSweepStaggered(ctx, interval, 0)
+}
+
+// StartReviewDoneSweepStaggered is StartReviewDoneSweep with startDelay added before the first periodic tick.
+func (m *Manager) StartReviewDoneSweepStaggered(ctx context.Context, interval, startDelay time.Duration) <-chan struct{} {
 	if interval <= 0 {
 		interval = DefaultReviewNoticeSweepInterval
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
+		firstWait := interval
+		if startDelay > 0 {
+			firstWait += startDelay
+		}
+		timer := time.NewTimer(firstWait)
+		defer timer.Stop()
 		for {
 			m.SweepReviewDoneNotices(ctx)
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-timer.C:
+				timer.Reset(interval)
 			}
 		}
 	}()
 	return done
 }
 
-func reviewFeedbackClientID(key, sig string, attempt int) string {
-	return fmt.Sprintf("review-feedback:%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
-}
-
 func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (delivered, queued bool, err error) {
 	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, id, reviewFeedbackClientID(key, sig, attempt))
+	if err == nil && !found {
+		// An attempt an older daemon made was recorded under the legacy id.
+		turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, legacyReviewFeedbackClientID(key, sig, attempt))
+	}
+	// A cancelled message counts as delivered: either the user withdrew it or
+	// Chat dropped it because the feedback no longer applied, and in neither
+	// case should the same feedback be sent again.
 	delivered = found && (started || turn == domain.TurnStateRunning || turn == domain.TurnStateCompleted || turn == domain.TurnStateRecovered || turn == domain.TurnStateCancelled)
 	return delivered, found && !delivered && turn == domain.TurnStateQueued, err
 }
@@ -489,4 +492,23 @@ func reviewDoneVerdict(run domain.ReviewRun) string {
 		return "changes requested"
 	}
 	return "approved"
+}
+
+// clearDisabledReviewNotice drops run's pending notice when its review or the
+// reviewed session no longer auto-injects review feedback, and reports whether
+// it did.
+func (m *Manager) clearDisabledReviewNotice(ctx context.Context, store reviewNoticeStore, run domain.ReviewRun) (bool, error) {
+	disabled := run.Status == domain.ReviewRunCompleted && !run.AutoInjectReview
+	if !disabled {
+		reviewed, found, err := m.store.GetSession(ctx, run.SessionID)
+		if err != nil {
+			return false, err
+		}
+		disabled = !found || !reviewed.AutoInjectReview
+	}
+	if !disabled {
+		return false, nil
+	}
+	_, err := store.ClearReviewRunNotice(ctx, run.ID)
+	return true, err
 }

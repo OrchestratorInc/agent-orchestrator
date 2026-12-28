@@ -50,6 +50,20 @@ func TestCanHibernateRequiresAnEmptyBackgroundTerminalInventory(t *testing.T) {
 	}
 }
 
+// Codex keeps working on an active goal by itself, so the chat is not idle.
+func TestAnActiveGoalBlocksHibernation(t *testing.T) {
+	const inventory = "thread/backgroundTerminals/list"
+	conv, srv := openConversation(t)
+	srv.reply(inventory, `{"data":[]}`)
+	srv.reply("thread/goal/get", activeGoal)
+	if _, err := conv.Goal(context.Background()); err != nil {
+		t.Fatalf("Goal: %v", err)
+	}
+	if ready, err := conv.CanHibernate(context.Background()); ready || err != nil || srv.sentMethod(inventory) {
+		t.Fatalf("active goal: CanHibernate = %v, %v", ready, err)
+	}
+}
+
 func TestLateTurnRepliesDoNotBlockHibernation(t *testing.T) {
 	ctx := t.Context()
 	d, srv := newTestDriver(t)

@@ -1,9 +1,10 @@
 import type { BrowserWindow, IpcMainEvent, WebContents } from "electron";
 import type { TrayController } from "./tray";
-import { TRAY_OPEN_SESSION_CHANNEL, type TrayAttentionState, type TrayOpenSessionTarget } from "../shared/tray";
+import { OPEN_SETTINGS_SHORTCUT_CHANNEL } from "../shared/shortcuts";
+import { TRAY_OPEN_ORCHESTRATOR_CHANNEL, type TrayAttentionState, type TrayOpenOrchestratorTarget } from "../shared/tray";
 
 export function isTrayEnabled(platform: NodeJS.Platform): boolean {
-	return platform === "darwin";
+	return platform === "darwin" || platform === "win32" || platform === "linux";
 }
 
 export type TrayLifecycleDeps = {
@@ -14,7 +15,8 @@ export type TrayLifecycleDeps = {
 };
 
 export type TrayLifecycle = {
-	openSession(target: TrayOpenSessionTarget): void;
+	openOrchestrator(target: TrayOpenOrchestratorTarget): void;
+	openSettings(): void;
 	handleSetAttentionState(event: IpcMainEvent, state: TrayAttentionState): void;
 	handleRendererReady(event: IpcMainEvent): void;
 	clearPendingTarget(): void;
@@ -22,8 +24,10 @@ export type TrayLifecycle = {
 	dispose(): void;
 };
 
+type PendingMessage = { channel: string; args: unknown[] };
+
 export function createTrayLifecycle(deps: TrayLifecycleDeps): TrayLifecycle {
-	let pendingTarget: TrayOpenSessionTarget | null = null;
+	let pending: PendingMessage | null = null;
 
 	function getContents(): WebContents | null {
 		return deps.getContents?.() ?? deps.getWindow()?.webContents ?? null;
@@ -35,18 +39,25 @@ export function createTrayLifecycle(deps: TrayLifecycleDeps): TrayLifecycle {
 	}
 
 	function clearPendingTarget(): void {
-		pendingTarget = null;
+		pending = null;
+	}
+
+	function deliver(channel: string, ...args: unknown[]): void {
+		const contents = getContents();
+		deps.focusWindow();
+		if (contents && !contents.isLoading()) {
+			contents.send(channel, ...args);
+			return;
+		}
+		pending = { channel, args };
 	}
 
 	return {
-		openSession(target) {
-			const contents = getContents();
-			deps.focusWindow();
-			if (contents && !contents.isLoading()) {
-				contents.send(TRAY_OPEN_SESSION_CHANNEL, target);
-				return;
-			}
-			pendingTarget = target;
+		openOrchestrator(target) {
+			deliver(TRAY_OPEN_ORCHESTRATOR_CHANNEL, target);
+		},
+		openSettings() {
+			deliver(OPEN_SETTINGS_SHORTCUT_CHANNEL);
 		},
 		handleSetAttentionState(event, state) {
 			const tray = deps.getTrayController();
@@ -55,9 +66,9 @@ export function createTrayLifecycle(deps: TrayLifecycleDeps): TrayLifecycle {
 		},
 		handleRendererReady(event) {
 			if (!isFromMainWindow(event)) return;
-			const target = pendingTarget;
-			pendingTarget = null;
-			if (target) getContents()?.send(TRAY_OPEN_SESSION_CHANNEL, target);
+			const message = pending;
+			pending = null;
+			if (message) getContents()?.send(message.channel, ...message.args);
 		},
 		clear() {
 			clearPendingTarget();

@@ -1,5 +1,7 @@
+import { Image } from "expo-image";
+import { useIsFocused } from "expo-router";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, FadeIn, scrollTo, useAnimatedRef, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useFrameCallback, useReducedMotion, useSharedValue, withSpring, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -10,11 +12,19 @@ import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { duration, easingCurve, fontScaleCap, gutter, radius, space, type } from "./tokens";
 import { CloudMark } from "./CloudMark";
 import { isCloudHost } from "./cloud/mapping";
+import { useExperiment } from "./experiments/store";
 import { Dot } from "./ui";
-import { rowDividerWidth } from "./divider";
 import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
+import { moveSlot, slotOrder } from "./slotOrder";
 import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
+import { orchestratorListState } from "./orchestrator/orchestratorList";
+import { QuestionMark } from "./orchestrator/QuestionMark";
+import { UnreadCount } from "./orchestrator/UnreadCount";
+import { unreadLabel, unreadReplies, useCloudReadMarks } from "./orchestrator/unreadReplies";
+import { useLatestMessage } from "./orchestrator/useLatestMessages";
+import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "./orchestrator/useOrchestratorPresentation";
+import { WorkingOrchestratorFace } from "./orchestrator/WorkingOrchestratorFace";
 
 /** Two-letter monogram from a project name: "docs-site" → "DS", "ao" → "AO". */
 export function projectMonogram(name: string): string {
@@ -71,27 +81,6 @@ const seenSquares = new Set<string>();
 
 preloadStripOrder();
 
-/** The keys in their slots' order. */
-function slotOrder(positions: Record<string, number>): string[] {
-	"worklet";
-	return Object.keys(positions).sort((a, b) => positions[a] - positions[b]);
-}
-
-/** Moves one key to a slot, shifting the ones between along by one. */
-function moveSlot(positions: Record<string, number>, key: string, to: number): Record<string, number> {
-	"worklet";
-	const from = positions[key];
-	const next: Record<string, number> = {};
-	for (const other of Object.keys(positions)) {
-		const at = positions[other];
-		if (other === key) next[other] = to;
-		else if (from < to && at > from && at <= to) next[other] = at - 1;
-		else if (from > to && at >= to && at < from) next[other] = at + 1;
-		else next[other] = at;
-	}
-	return next;
-}
-
 const clamp = (value: number, min: number, max: number) => {
 	"worklet";
 	return Math.min(max, Math.max(min, value));
@@ -139,7 +128,6 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	busyProjects,
 	selectedProjectKey,
 	scope,
-	minRows = 2,
 	onOpen,
 }: {
 	rows: readonly HostedProjectRow[];
@@ -147,8 +135,6 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	selectedProjectKey?: string;
 	/** What the rows are filtered to (a machine's chip); a new one draws without animating. */
 	scope?: string;
-	/** How many squares make a strip: one when the board is filtered to a project. */
-	minRows?: number;
 	onOpen: (row: OrchestratorProjectRow) => void;
 }) {
 	const styles = useThemedStyles(makeStyles);
@@ -163,14 +149,16 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const rowsByKey = useMemo(() => new Map(rows.map((row) => [hostedProjectKey(row.project), row])), [rows]);
 	// Projects shown more than once under one name (the same repo on two
 	// machines): those squares also name their machine.
+	const nameOf = useOrchestratorNames();
 	const twinNames = useMemo(() => {
 		const counts = new Map<string, number>();
 		for (const row of rows) {
-			const name = `${isCloudHost(row.project.hostId)}\n${row.project.name}`;
+			const name = `${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`;
 			counts.set(name, (counts.get(name) ?? 0) + 1);
 		}
 		return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
-	}, [rows]);
+	}, [nameOf, rows]);
+	const v2 = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
 	const order = keys.join("\n");
 
 	const scrollRef = useAnimatedRef<Animated.ScrollView>();
@@ -189,6 +177,8 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const translation = useSharedValue(0);
 	const finger = useSharedValue(0);
 	const [dragging, setDragging] = useState(false);
+	// The one that needs the user, kept in view as squares load around it until the strip is touched.
+	const reveal = useRef<{ key?: string; needing: string }>({ needing: "" });
 	// The squares drawn with the strip don't fade in; only ones that come later
 	// do, and not ones a new scope brought.
 	const drawn = useRef(false);
@@ -244,6 +234,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 
 	const lift = useCallback(() => {
 		haptics.press();
+		reveal.current.key = undefined;
 		setDragging(true);
 		edgeScroll.setActive(true);
 	}, [edgeScroll]);
@@ -288,6 +279,28 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		save(next);
 	}, [keys, save]);
 
+	// The squares keep the user's order, so one that starts needing them may be past either end.
+	const needing = keys.filter((key) => {
+		const row = rowsByKey.get(key);
+		return v2 && row?.project.identity && orchestratorListState(row.link) === "needs-you";
+	}).join("\n");
+	const stripShown = loaded && rows.length > 0;
+	const showNeeding = useCallback((animated: boolean) => {
+		const index = reveal.current.key ? keys.indexOf(reveal.current.key) : -1;
+		if (index < 0) return;
+		const end = 2 * ROW_INSET + keys.length * SLOT - windowWidth;
+		scrollRef.current?.scrollTo({ x: Math.max(0, Math.min(ROW_INSET + (index + 0.5) * SLOT - windowWidth / 2, end)), animated });
+	}, [keys, scrollRef, windowWidth]);
+	const touched = useCallback(() => { reveal.current.key = undefined; }, []);
+	useEffect(() => {
+		if (!stripShown || dragging) return;
+		const now = needing.split("\n").filter(Boolean);
+		const before = new Set(reveal.current.needing.split("\n"));
+		const kept = reveal.current.key && now.includes(reveal.current.key) ? reveal.current.key : undefined;
+		reveal.current = { key: now.find((key) => !before.has(key)) ?? kept, needing };
+		showNeeding(!reduceMotion);
+	}, [dragging, needing, reduceMotion, showNeeding, stripShown]);
+
 	// A drag's release is not a tap, wherever the platform leaves the press.
 	const open = useCallback((row: OrchestratorProjectRow) => {
 		if (dragKey.value || Date.now() - droppedAt.current < 400) return;
@@ -301,7 +314,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			<SortableSquare key={key} id={key} index={index} drag={drag} fade={drawn.current && !rescoped && !seenSquares.has(key)}>
 				<OrchestratorSquare
 					row={row}
-					machine={twinNames.has(`${isCloudHost(row.project.hostId)}\n${row.project.name}`) ? row.project.hostName : undefined}
+					machine={twinNames.has(`${isCloudHost(row.project.hostId)}\n${nameOf(row.project)}`) ? row.project.hostName : undefined}
 					picture={pictures.get(key)}
 					busy={busyProjects.has(key)}
 					selected={key === selectedProjectKey}
@@ -312,7 +325,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			</SortableSquare>
 		);
 	});
-	const shown = loaded && rows.length >= minRows;
+	const shown = stripShown;
 	useEffect(() => {
 		drawn.current = shown;
 		shownScope.current = scope;
@@ -325,13 +338,6 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	if (!shown) return null;
 	return (
 		<View style={styles.strip} accessibilityRole="toolbar" accessibilityLabel="Orchestrators">
-			{/* A divider with its name set in the middle, so the squares read as
-			    each project's orchestrator rather than more workers. */}
-			<View style={styles.divider} accessibilityRole="header" accessible accessibilityLabel="Orchestrators">
-				<View style={styles.rule} />
-				<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.dividerLabel}>Orchestrators</Text>
-				<View style={styles.rule} />
-			</View>
 			<Animated.ScrollView
 				ref={scrollRef}
 				horizontal
@@ -340,7 +346,11 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 				onScroll={onScroll}
 				scrollEventThrottle={16}
 				onLayout={(event) => { viewWidth.value = event.nativeEvent.layout.width; }}
-				onContentSizeChange={(width) => { contentWidth.value = width; }}
+				onScrollBeginDrag={touched}
+				onContentSizeChange={(width) => {
+					contentWidth.value = width;
+					showNeeding(!reduceMotion);
+				}}
 				contentContainerStyle={styles.content}
 				// The board under it keeps the status bar's scroll to top: iOS gives
 				// it to no list when two on screen want it.
@@ -572,18 +582,27 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const focused = useIsFocused();
 	const status = orchestratorStatus(t, row.link);
 	const running = row.action === "open";
 	const cloud = isCloudHost(row.project.hostId);
+	// On a V2 machine the square is the orchestrator's face, under its own name.
+	const presentation = useOrchestratorPresentation(row.project.hostId, row.project.name, row.project.identity);
+	const face = presentation.kind === "orchestrator" ? presentation : undefined;
+	const name = presentation.name;
+	const state = face && orchestratorListState(row.link);
+	const needsYou = state === "needs-you" && !busy;
+	const replies = unreadReplies(row, useLatestMessage(row.project.hostId, face ? row.link?.id : undefined), useCloudReadMarks());
+	const unread = face && replies.count ? unreadLabel(replies) : undefined;
 	// Per source, as the picture moves from its URL to its kept file: once any
 	// has drawn, the initials stay hidden while the next one loads.
 	const [loadedUri, setLoadedUri] = useState<string | undefined>(() => (picture && drawnPictures.has(picture) ? picture : undefined));
 	const [failedUri, setFailedUri] = useState<string>();
-	const logo = picture && failedUri !== picture ? picture : undefined;
+	const logo = !face && picture && failedUri !== picture ? picture : undefined;
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={`${row.project.name} orchestrator${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}`}
+			accessibilityLabel={`${face ? name : `${name} orchestrator`}${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}${unread ? `, ${unread} unread` : ""}`}
 			accessibilityHint={hint ?? (running ? "Opens the orchestrator" : "Starts the orchestrator")}
 			accessibilityState={{ busy, disabled: busy, selected }}
 			accessibilityActions={[
@@ -600,9 +619,21 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 		>
 			{({ pressed }) => (
 				<>
-					<View style={[styles.square, selected && styles.squareSelected, pressed && styles.squarePressed]}>
+					<View
+						style={[
+							styles.square,
+							face && styles.faceSquare,
+							selected && (face ? styles.faceSelected : styles.squareSelected),
+							pressed && (face ? styles.facePressed : styles.squarePressed),
+						]}
+					>
 						{busy ? (
 							<ActivityIndicator size="small" color={t.textSecondary} />
+						) : face ? (
+							// A stopped or never-started orchestrator rests dimmed, as a logo does.
+							<View style={!running && !selected && styles.logoIdle}>
+								<WorkingOrchestratorFace look={face.look} size={SQUARE} working={focused && state === "working"} />
+							</View>
 						) : logo && loadedUri ? null : (
 							<Text
 								maxFontSizeMultiplier={fontScaleCap.chrome}
@@ -614,6 +645,9 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 						{logo && !busy ? (
 							<Image
 								source={{ uri: logo }}
+								contentFit="cover"
+								cachePolicy="memory"
+								recyclingKey={logo}
 								onLoad={() => {
 									drawnPictures.add(logo);
 									setLoadedUri(logo);
@@ -636,20 +670,28 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 								<CloudMark size={18} color={t.textSecondary} halo={t.bgBase} />
 							</View>
 						) : null}
-						<View style={styles.dotSlot}>
-							{running ? (
-								<Dot color={status.color} size={8} breathing={status.breathing} />
-							) : (
-								<View style={styles.hollowDot} />
-							)}
-						</View>
+						{needsYou ? (
+							<View style={styles.question}>
+								<QuestionMark size={28} halo={t.bgBase} testID="orchestrator-needs-you" />
+							</View>
+						) : (
+							<View style={[styles.dotSlot, unread && styles.unreadSlot]}>
+								{unread ? (
+									<UnreadCount label={unread} />
+								) : running ? (
+									<Dot color={status.color} size={8} breathing={status.breathing} />
+								) : (
+									<View style={styles.hollowDot} />
+								)}
+							</View>
+						)}
 					</View>
 					<Text
 						maxFontSizeMultiplier={fontScaleCap.chrome}
 						numberOfLines={1}
 						style={[styles.name, selected && styles.nameSelected]}
 					>
-						{row.project.name}
+						{name}
 					</Text>
 					{machine ? (
 						<Text maxFontSizeMultiplier={fontScaleCap.chrome} numberOfLines={1} style={styles.machine}>
@@ -667,14 +709,11 @@ const NO_MOVES = { left: false, right: false };
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		strip: { flexGrow: 0 },
-		divider: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: gutter, paddingTop: space.xs, paddingBottom: space.sm },
-		rule: { flex: 1, height: rowDividerWidth, backgroundColor: t.borderDefault },
-		dividerLabel: { fontFamily: "DMSans_500Medium", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500", color: t.textTertiary },
 		// The squares line up with the board's gutter (ROW_INSET); the tile's
 		// own side room (SLOT - SQUARE) holds the name under each.
 		// Once the squares overflow, the content outgrows the view and scrolls
 		// from the start; while they fit, the row's offset centres them.
-		content: { flexGrow: 1, paddingHorizontal: ROW_INSET, paddingTop: space.xxs, paddingBottom: space.md },
+		content: { flexGrow: 1, paddingHorizontal: ROW_INSET, paddingTop: space.sm, paddingBottom: space.md },
 		row: { flexDirection: "row" },
 		leavingRow: { position: "absolute", top: 0, left: 0 },
 		tile: { width: SLOT, paddingHorizontal: space.xxs, alignItems: "center", gap: space.xs },
@@ -689,6 +728,10 @@ const makeStyles = (t: Theme) =>
 		},
 		squareSelected: { backgroundColor: t.bgElevatedHover, borderWidth: 1.5, borderColor: t.accent, borderCurve: "continuous" },
 		squarePressed: { backgroundColor: t.bgElevatedHover, transform: [{ scale: 0.96 }] },
+		// An orchestrator's face is its own avatar: no square behind it.
+		faceSquare: { backgroundColor: "transparent" },
+		faceSelected: { borderWidth: 1.5, borderColor: t.accent, borderCurve: "continuous" },
+		facePressed: { transform: [{ scale: 0.96 }] },
 		// Inset by the selection ring, so the ring stays visible around the logo.
 		logo: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.md - 1.5, borderCurve: "continuous", overflow: "hidden" },
 		logoIdle: { opacity: 0.45 },
@@ -702,6 +745,8 @@ const makeStyles = (t: Theme) =>
 			borderRadius: radius.pill,
 			backgroundColor: t.bgBase,
 		},
+		question: { position: "absolute", top: -9, right: -11 },
+		unreadSlot: { top: -6, right: -6 },
 		hollowDot: { width: 8, height: 8, borderRadius: radius.pill, borderWidth: 1.25, borderColor: t.textFaint },
 		name: { ...type.caption2, color: t.textSecondary },
 		// Under the name, closer than the tile's gap: one label in two lines.

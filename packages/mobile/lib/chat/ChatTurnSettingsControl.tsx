@@ -72,7 +72,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	// Another agent's model only records the pick; the switch runs with the
 	// next message. Another model of the agent already picked keeps what was
 	// turned on for it (see repickedSwitch).
-	const pick = (agentId: string, model: { id: string; label: string }, defaultLabel?: string) => {
+	const pick = (agentId: string, model: { id: string; label: string; unavailableReason?: string }, defaultLabel?: string) => {
 		close();
 		haptics.select();
 		otherAgents?.onPick(repickedSwitch({
@@ -114,7 +114,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 					contentDescription={pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model"}
 				>
 					{modelChoices.latest.map((choice) => (
-						<MenuRow key={choice.value} label={choice.label} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
+						<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
 					))}
 					{modelChoices.older.length ? (
 						<>
@@ -130,7 +130,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 								</DropdownMenu.Trigger>
 								<DropdownMenu.Items>
 									{modelChoices.older.map((choice) => (
-										<MenuRow key={choice.value} label={choice.label} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
+										<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
 									))}
 								</DropdownMenu.Items>
 							</DropdownMenu>
@@ -141,7 +141,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 					{otherAgents?.agents.length ? <HorizontalDivider color={t.borderDefault} /> : null}
 					{otherAgents?.agents.map((agent) => {
 						const list = otherAgents.models[agent.id];
-						const row = (model: { id: string; label: string }) => <MenuRow key={model.id} label={model.label} selected={pending?.harness === agent.id && (pending.model ?? AUTOMATIC_MODEL) === model.id} width={MENU_WIDTH} onClick={() => pick(agent.id, model, list?.defaultLabel)} />;
+						const row = (model: { id: string; label: string; unavailableReason?: string }) => <MenuRow key={model.id} label={model.label} unavailableReason={model.unavailableReason} selected={pending?.harness === agent.id && (pending.model ?? AUTOMATIC_MODEL) === model.id} width={MENU_WIDTH} onClick={() => pick(agent.id, model, list?.defaultLabel)} />;
 						return (
 							<DropdownMenu key={agent.id} expanded={openMenu === `agent:${agent.id}` || openMenu === `agent-older:${agent.id}`} properties={SUBMENU} onDismissRequest={() => setOpenMenu("model")} color={t.bgElevated}>
 								<DropdownMenu.Trigger>
@@ -195,7 +195,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 							</DropdownMenu.Trigger>
 							<DropdownMenu.Items>
 								{row.choices.map((choice) => (
-									<MenuRow key={choice.value} label={choice.label} selected={choice.selected} width={MENU_WIDTH} onClick={() => choose(row, choice.value)} />
+									<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={choice.selected} width={MENU_WIDTH} onClick={() => choose(row, choice.value)} />
 								))}
 							</DropdownMenu.Items>
 						</DropdownMenu>

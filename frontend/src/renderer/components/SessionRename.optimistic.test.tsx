@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetOptimisticRenamesForTest } from "../hooks/optimistic-renames";
 import { useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
@@ -31,12 +31,6 @@ vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => null }));
 vi.mock("./TerminalPane", () => ({ TerminalPane: () => <div>terminal body</div> }));
 vi.mock("motion/react", () => ({
 	motion: { div: ({ layoutScroll: _layoutScroll, ...props }: ComponentProps<"div"> & { layoutScroll?: boolean }) => <div {...props} /> },
-	Reorder: {
-		Group: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-		Item: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-	},
-	useDragControls: () => ({ start: vi.fn() }),
-	useMotionValue: () => ({ get: () => 0, set: vi.fn(), on: () => () => {} }),
 }));
 vi.mock("../lib/bridge", () => ({
 	aoBridge: {

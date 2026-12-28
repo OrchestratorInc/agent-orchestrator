@@ -22,6 +22,31 @@ export const GLASS_HEADER_OPTIONS: NativeStackNavigationOptions | null = SYSTEM_
 	: null;
 
 /**
+ * `unstable_nativeProps` as react-native-screens reads it: the stack spreads
+ * it onto each page's `ScreenStackItem`, whose `unstable_safeAreaEdges` the
+ * navigator's own option types leave out.
+ */
+type SafeAreaNativeProps = NonNullable<NativeStackNavigationOptions["unstable_nativeProps"]> & {
+	unstable_safeAreaEdges?: { left?: boolean; right?: boolean };
+};
+
+function sideSafeArea(inset: boolean): NativeStackNavigationOptions {
+	if (Platform.OS !== "ios") return {};
+	const unstable_nativeProps: SafeAreaNativeProps = { unstable_safeAreaEdges: { left: inset, right: inset } };
+	return { unstable_nativeProps };
+}
+
+/**
+ * A page that only holds another navigator: the tabs, and the stacks pushed
+ * over the board. It keeps its full width, so the tab bar stays in the column
+ * iOS gives it, and the inner stack's own pages take the sides' inset (see
+ * `stackScreenOptions`).
+ */
+export function navigatorHostOptions(): NativeStackNavigationOptions {
+	return sideSafeArea(false);
+}
+
+/**
  * The native-stack defaults every stack in the app shares: the root stack and
  * any stack nested in it (a tab's, Settings'). Spread them first and add what a
  * stack needs on top, so each one pushes, tints and titles its pages the same
@@ -40,6 +65,16 @@ export const GLASS_HEADER_OPTIONS: NativeStackNavigationOptions | null = SYSTEM_
  * underneath through it for the length of every push and pop, such as the
  * board's own header behind a session's back button. A large-title page
  * spreads `largeTitleScreenOptions()` on top.
+ *
+ * A page keeps its content clear of the bars at the screen's sides. iOS 27 on
+ * a foldable iPhone's cover screen stands the status bar, the navigation
+ * bar's buttons and the tab bar in a column down the right edge, and reports
+ * the column as the page's right safe area. React Native laid pages out under
+ * it, so rows' trailing times, cards' buttons and chat bubbles sat beneath
+ * Back, Settings and the clock. react-native-screens wraps every page from
+ * iOS 26 in a native view inset by the page's own safe area, the top only by
+ * default; the sides join it here. Elsewhere the sides' safe area is 0 in
+ * portrait, so nothing moves.
  */
 export function stackScreenOptions(t: Theme): NativeStackNavigationOptions {
 	return {
@@ -60,6 +95,7 @@ export function stackScreenOptions(t: Theme): NativeStackNavigationOptions {
 		// Android takes iOS's back chevron rather than Material's arrow.
 		...headerBackOptions(),
 		contentStyle: { backgroundColor: t.bgBase },
+		...sideSafeArea(true),
 	};
 }
 

@@ -165,4 +165,26 @@ describe("a held artifacts backend", () => {
 		slot.set(artifactsFor("tunnel"));
 		expect(held.webSource("s", "page.html")?.uri).toBe("http://tunnel/s/page.html");
 	});
+
+	it("forwards a machine's version history and saved media versions through the live connection", async () => {
+		const slot = createLiveSlot<ArtifactsBackend>();
+		const withVersions = (host: string) => ({
+			...artifactsFor(host),
+			history: async () => ({ versions: [{ version: 3, size: 1, source: "agent", createdAt: host }], media: true }),
+			savedVersionSource: (sessionId: string, path: string, version: number) => ({ uri: `http://${host}/${sessionId}/${path}?artifactVersion=${version}` }),
+		}) as unknown as ArtifactsBackend;
+		slot.set(withVersions("lan"));
+		const held = holdArtifactsBackend(slot, slot.get()!, "machine-a");
+		slot.set(withVersions("tunnel"));
+		expect(await held.history?.("s", "clip.mp4")).toEqual({ versions: [{ version: 3, size: 1, source: "agent", createdAt: "tunnel" }], media: true });
+		expect(held.savedVersionSource?.("s", "clip.mp4", 3)?.uri).toBe("http://tunnel/s/clip.mp4?artifactVersion=3");
+	});
+
+	it("offers neither where the machine's backend has none", () => {
+		const slot = createLiveSlot<ArtifactsBackend>();
+		slot.set(artifactsFor("lan"));
+		const held = holdArtifactsBackend(slot, slot.get()!, "machine-a");
+		expect(held.history).toBeUndefined();
+		expect(held.savedVersionSource).toBeUndefined();
+	});
 });

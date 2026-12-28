@@ -9,7 +9,8 @@ the review commands default to the calling session (`AO_SESSION_ID`), so
 the implementation worker's session id.
 
 For a requested review of someone else's PR, spawn a normal worker for that
-review alone with `ao spawn --claim-pr <pr-ref> --no-takeover --review`.
+PR with `ao spawn --claim-pr <pr-ref> --no-takeover --review`.
+Route authorized follow-ups to the same worker. A request to run the app leaves PR automation unchanged.
 A review claim is a normal claim made with the session's automatic CI and
 review-comment fixing and native auto-review turned off first, so Orchestrator
 never sends it the PR's CI failures, merge conflicts, or review comments, and
@@ -55,6 +56,11 @@ ao review ls [worker-session-id] [flags]
 |---|---|---|
 | `--json` | Output reviews as JSON | - |
 
+`--json` prints `{reviewerHandleId, reviews[]}`. Each review has `prUrl`,
+`prNumber`, `status` and `latestRun` (`status`, `verdict` (`approved` or
+`changes_requested`, or empty while the run is still going or when it
+failed, was cancelled or was superseded), `body`, `failureReason`).
+
 **Example:**
 
 ```bash
@@ -77,6 +83,7 @@ ao review submit [worker-session-id] [flags]
 | Flag | Meaning | Default / Required |
 |---|---|---|
 | `--body string` | Review body: a path to a Markdown file, or `-` to read from stdin | - |
+| `--body-json string` | Review body as one JSON string (a path, or `-` for stdin), so a shell-restricted reviewer can write any character as a JSON escape. Cannot be combined with `--body` | - |
 | `--review-id string` | Id of the GitHub PR review just posted (the `.id` from the `gh api` POST that created the review) | - |
 | `--reviews string` | JSON review results array or object: a path, or `-` to read from stdin | - |
 | `--run string` | Review run id | Required |

@@ -14,6 +14,7 @@ import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
 import { MoveCloudAccess } from "../MoveCloudAccess";
 import { MoveWarnings } from "../MoveWarnings";
+import { formatBytes } from "../ReadOnlyFileView";
 import { Button } from "../ui/button";
 import {
 	Dialog,
@@ -32,10 +33,12 @@ interface RowState {
 	changes: number;
 	untracked: number;
 	withheld: number;
+	artifactFiles: number;
+	artifactBytes: number;
 	/** What this session's move needs first (sign in, GitHub access), asked for once above the rows. */
 	access?: MoveAccess;
-	/** The repository (owner/name) the access is for. */
-	repo?: string;
+	/** The repositories (owner/name) the access is for, one per line. */
+	repos?: string;
 	/** Moved, but finishing the session here failed (MoveResult.completeError). */
 	completeFailed?: boolean;
 	/** Moved, but leaving something behind it said would move (MoveResult.warnings). */
@@ -82,7 +85,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		setRows((current) => {
 			const previous = current[id];
 			if (previous && previous.status === state.status && previous.changes === state.changes && previous.untracked === state.untracked && previous.withheld === state.withheld &&
-				previous.access === state.access && previous.repo === state.repo && previous.completeFailed === state.completeFailed &&
+				previous.artifactFiles === state.artifactFiles && previous.artifactBytes === state.artifactBytes &&
+				previous.access === state.access && previous.repos === state.repos && previous.completeFailed === state.completeFailed &&
 				previous.warned === state.warned) return current;
 			return { ...current, [id]: state };
 		});
@@ -95,6 +99,9 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const failedCount = states.filter((state) => state?.status === "failed").length;
 	const anyChanges = states.some((state) => (state?.changes ?? 0) > 0);
 	const anyWithheld = states.some((state) => (state?.withheld ?? 0) > 0);
+	const movable = states.filter((state) => state?.status === "ready" || state?.status === "moving");
+	const artifactFiles = movable.reduce((sum, state) => sum + (state?.artifactFiles ?? 0), 0);
+	const artifactBytes = movable.reduce((sum, state) => sum + (state?.artifactBytes ?? 0), 0);
 	const anyUntracked = states.some((state) => (state?.untracked ?? 0) > 0);
 	// Signing in comes first and covers every row; then GitHub access, for each repository that needs it.
 	const access: MoveAccess | undefined = states.some((state) => state?.access === "sign_in")
@@ -102,7 +109,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		: states.some((state) => state?.access === "github") ? "github" : undefined;
 	// Rows that could move when the move started: those moved or ready, never the unavailable ones.
 	const movableCount = states.filter((state) => state !== undefined && state.status !== "unavailable" && state.status !== "checking").length;
-	const accessRepos = [...new Set(states.flatMap((state) => (state?.access === "github" && state.repo ? [state.repo] : [])))];
+	const accessRepos = [...new Set(states.flatMap((state) => (state?.access === "github" && state.repos ? state.repos.split("\n") : [])))];
 
 	const start = async () => {
 		setRunning(true);
@@ -172,6 +179,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 							</p>
 							{anyUntracked ? <p className="text-sm text-warning">{t("move.untrackedNote")}</p> : null}
 							{anyWithheld ? <p className="text-sm text-settings-muted">{t("cloudSuggest.batch.withheld")}</p> : null}
+							{artifactFiles > 0 ? <p className="text-sm text-warning">{t("move.noteArtifacts", { count: artifactFiles, size: formatBytes(artifactBytes) })}</p> : null}
 						</>
 					) : failedCount > 0 ? (
 						<p role="alert" className="text-sm text-settings-label">
@@ -189,9 +197,9 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 							<Button type="button" variant="secondary" onClick={close} disabled={running}>
 								{finished ? t("cloudSuggest.batch.close") : t("confirm.cancel")}
 							</Button>
-							<Button type="button" variant="primary" onClick={() => void start()} disabled={running || checking || ready.length === 0} data-testid="move-sessions-submit">
+							<Button loading={running} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={checking || ready.length === 0} data-testid="move-sessions-submit">
 								{/* The title says how many; the button says what it does, as the single move does. */}
-								{running ? t("move.moving") : failedCount > 0 ? t("move.retry") : t("move.submit")}
+								{failedCount > 0 ? t("move.retry") : t("move.submit")}
 							</Button>
 						</>
 					)}
@@ -215,12 +223,15 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 	const changes = move.changes.length;
 	const untracked = move.changes.filter((change) => change.untracked).length;
 	const withheld = move.withheld.length;
+	// Only the files that stay: the rest are copied with their session.
+	const artifactFiles = move.copiesArtifacts ? 0 : (move.artifacts?.files ?? 0);
+	const artifactBytes = move.copiesArtifacts ? 0 : (move.artifacts?.bytes ?? 0);
 	const access = status === "unavailable" ? move.access : undefined;
-	const repo = move.repo ? move.repo.split("/").slice(1).join("/") : undefined;
+	const repos = move.accessRepos.join("\n");
 	const completeFailed = Boolean(move.result?.completeError);
 	const warned = (move.result?.warnings?.length ?? 0) > 0;
 	useEffect(() => {
-		onState(session.id, move, { status, changes, untracked, withheld, access, repo, completeFailed, warned });
+		onState(session.id, move, { status, changes, untracked, withheld, artifactFiles, artifactBytes, access, repos, completeFailed, warned });
 	});
 	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
 	const detail =
@@ -232,7 +243,7 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 				: status === "moving"
 					? move.step
 						? move.step === "project"
-							? t("move.step.project", { repo: move.repo.split("/").slice(1).join("/") })
+							? t("move.step.project", { repo: move.repoName })
 							: move.step === "clone"
 								? t("move.moving")
 								: t(`move.step.${move.step}`, { branch: move.branch })
@@ -268,7 +279,7 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 				>
 					{detail}
 				</span>
-				{status === "moved" ? <MoveWarnings warnings={move.result?.warnings} /> : null}
+				{status === "moved" ? <MoveWarnings sessionId={session.id} warnings={move.result?.warnings} /> : null}
 			</span>
 			{move.branch ? <span className="min-w-0 max-w-[40%] shrink truncate font-mono text-xs text-settings-muted">{move.branch}</span> : null}
 		</li>

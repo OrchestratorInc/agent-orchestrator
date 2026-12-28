@@ -279,12 +279,11 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 							{t("sessionImport.scanAgain")}
 						</Button>
 						<Button
+							loading={importing} loadingLabel={t("sessionImport.importing")}
 							onClick={() => void importSelected()}
-							disabled={!selectedVisible.length || importing}
+							disabled={!selectedVisible.length}
 						>
-							{importing
-								? t("sessionImport.importing")
-								: t("sessionImport.import", { count: selectedVisible.length })}
+							{t("sessionImport.import", { count: selectedVisible.length })}
 						</Button>
 					</div>
 				</div>

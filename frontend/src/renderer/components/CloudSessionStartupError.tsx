@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronRight, Copy, Loader2, RotateCcw } from "@/components/app-icons";
+import { Check, ChevronDown, ChevronRight, Copy, RotateCcw } from "@/components/app-icons";
 import type { TFunction } from "i18next";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -245,16 +245,15 @@ export function CloudSessionStartupError({
 						<p className="text-xs text-muted-foreground">{t("cloud.startupError.restoreToRetry")}</p>
 					) : failed ? (
 						<Button
+							loading={retry.isPending || rerunning} loadingLabel={t("cloud.startupError.retrying")}
 							type="button"
 							variant="secondary"
 							className="mt-1"
-							disabled={retry.isPending || rerunning || startRequestInFlight}
+							disabled={startRequestInFlight}
 							onClick={() => retry.mutate()}
 						>
-							{retry.isPending || rerunning
-								? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-								: <RotateCcw aria-hidden="true" className="size-icon-sm" />}
-							{retry.isPending || rerunning ? t("cloud.startupError.retrying") : t("cloud.startupError.retry")}
+							<RotateCcw aria-hidden="true" className="size-icon-sm" />
+							{t("cloud.startupError.retry")}
 						</Button>
 					) : null}
 					{ownedFailure ? <SessionComputeFailureAction orgId={orgId} compute={compute} startupError={startupError} /> : null}

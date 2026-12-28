@@ -23,12 +23,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 )
 
-// The AuthKit client the desktop signs in with. It is public configuration.
+// The production AuthKit client. It is public configuration.
 // Release builds stamp the desktop's VITE_WORKOS_CLIENT_ID here (see
 // frontend/scripts/build-daemon.mjs) so the CLI signs in to the same WorkOS
 // environment, and so the same AO account, as the desktop it ships with.
 // AO_WORKOS_CLIENT_ID overrides it at run time.
-var defaultWorkOSClientID = "client_01KZ3VRKC374HS91XGRDPT3671"
+var defaultWorkOSClientID = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X"
 
 // workOSAPIBase is a variable so tests can point it at a fake.
 var workOSAPIBase = "https://api.workos.com"
@@ -604,23 +604,24 @@ func (e *cloudError) Error() string {
 }
 
 func cloudJSON(ctx context.Context, client *http.Client, method, target, bearer, idempotencyKey string, body, out any) error {
-	var reader io.Reader
-	if body != nil {
+	payload, upload := body.(*daemonBody)
+	if body != nil && !upload {
 		data, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		reader = bytes.NewReader(data)
+		payload = &daemonBody{data: data}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, reader)
+	req, err := newJSONRequest(ctx, method, target, payload, nil)
 	if err != nil {
 		return err
 	}
+	if upload {
+		uploadTimeouts(client)
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	if idempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", idempotencyKey)
 	}

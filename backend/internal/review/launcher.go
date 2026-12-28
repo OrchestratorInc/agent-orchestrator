@@ -2,8 +2,10 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
+	"github.com/aoagents/agent-orchestrator/backend/internal/review/terminal"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -109,6 +112,8 @@ type LaunchSpec struct {
 	ReviewQueue            []ports.ReviewTask
 	ReviewIndex            int
 	InterfaceMode          domain.ReviewerInterfaceMode
+
+	ReplaceTerminalHandleID string
 	// DeferInitialMessage starts the reviewer without dispatching its review
 	// prompt. The engine uses this while replacing a live reviewer so the old
 	// process can be stopped before the replacement receives executable work.
@@ -117,6 +122,7 @@ type LaunchSpec struct {
 
 // LaunchResult is the terminal/runtime state created by a reviewer launch.
 type LaunchResult struct {
+	// HandleID can accompany an error when the new pane still needs cleanup.
 	HandleID       string
 	LaunchID       string
 	AgentSessionID string
@@ -155,11 +161,10 @@ type ReviewerChatController interface {
 	StopReviewChat(context.Context, string) error
 }
 
-const reviewerChatHandlePrefix = "review-chat:"
+const reviewerChatHandlePrefix = domain.ReviewerChatHandlePrefix
 
 // reviewerRuntime is the runtime surface the launcher needs: create a pane,
-// inject a message into a running pane, and probe liveness. The tmux runtime
-// satisfies it.
+// inject a message into a running pane, and probe liveness.
 type reviewerRuntime interface {
 	Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error)
 	Destroy(ctx context.Context, handle ports.RuntimeHandle) error
@@ -623,18 +628,7 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		}
 	}
 	handleID := reviewerHandleID(spec.WorkerID)
-	// A task still waiting for the previous reviewer on this handle belongs to
-	// work this launch replaces.
 	l.pending.dropReviewer(handleID)
-	// The reviewer handle is stable per worker, so a still-live pane from a
-	// previous pass would otherwise block `tmux new-session` (duplicate name) or,
-	// worse, keep serving under its old harness. Destroy any stale pane on this
-	// handle first so the reviewer always (re)launches under spec.Harness's
-	// sandbox/permissions/env — which are applied only here at Create, never by
-	// Notify. Destroy is idempotent when no pane exists (first spawn / dead pane).
-	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
-		return LaunchResult{}, errors.Errorf("reviewer replace stale pane: %w", err)
-	}
 	workingDirectory := cmd.WorkingDirectory
 	if workingDirectory == "" {
 		workingDirectory = spec.WorkspacePath
@@ -646,13 +640,19 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		if resolveErr != nil {
 			return LaunchResult{}, errors.Errorf("resolve Orchestrator executable: %w", resolveErr)
 		}
-		env[sessionmanager.EnvSupervisedProcess] = "1"
 		supervisorArgv := []string{executable, "agent-process", "supervise", "--session", handleID}
 		if reviewID := strings.TrimSpace(spec.ReviewSessionID); reviewID != "" {
 			supervisorArgv = append(supervisorArgv, "--activity-review", reviewID)
 		}
 		supervisorArgv = append(supervisorArgv, "--launch", spec.LaunchID, "--")
 		argv = agentlaunch.WrapCommand(supervisorArgv, argv)
+	}
+	previousHandleID := handleID
+	if spec.ReplaceTerminalHandleID != "" {
+		previousHandleID = spec.ReplaceTerminalHandleID
+	}
+	if err := l.Destroy(ctx, previousHandleID); err != nil {
+		return LaunchResult{}, errors.Errorf("reviewer replace stale pane: %w", err)
 	}
 	handle, err := l.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     domain.SessionID(handleID),
@@ -662,6 +662,19 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	})
 	if err != nil {
 		return LaunchResult{}, errors.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
+	}
+	if vp, ok := reviewer.(ports.ReviewerPolicyVersion); ok {
+		if version := strings.TrimSpace(vp.ReviewPolicyVersion()); version != "" {
+			if err := l.recordLaunchPolicy(ctx, handle.ID, strings.TrimSpace(spec.LaunchID), version); err != nil {
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+				defer cancel()
+				policyErr := errors.Errorf("record reviewer launch policy: %w", err)
+				if cleanupErr := l.Destroy(cleanupCtx, handle.ID); cleanupErr != nil {
+					return LaunchResult{HandleID: handle.ID}, errors.Join(policyErr, errors.Errorf("destroy unstamped reviewer: %w", cleanupErr))
+				}
+				return LaunchResult{}, policyErr
+			}
+		}
 	}
 	if spec.DeferInitialMessage {
 		if err := l.gateDeferredTask(ctx, reviewer, handle, spec.WorkerID, strings.TrimSpace(spec.LaunchID)); err != nil {
@@ -1133,11 +1146,6 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // the raw ring's completed lines; runtimes without a rendered view fall back
 // to raw output.
 func (l *agentLauncher) readinessOutput(ctx context.Context, handle ports.RuntimeHandle, lines int, rendered, requireRendered bool) (string, error) {
-	if requireRendered {
-		if reader, ok := l.runtime.(ports.StyledTerminalViewportReader); ok {
-			return reader.GetStyledViewport(ctx, handle, lines)
-		}
-	}
 	if rendered {
 		if reader, ok := l.runtime.(ports.StyledTerminalOutputReader); ok {
 			output, err := reader.GetStyledOutput(ctx, handle, lines)
@@ -1327,27 +1335,7 @@ func (l *agentLauncher) Alive(ctx context.Context, handleID, launchID string) (b
 	if reviewID, ok := reviewerChatID(handleID); ok && l.chat != nil {
 		return l.chat.ReviewChatAlive(reviewID), nil
 	}
-	if strings.TrimSpace(launchID) != "" {
-		handle := ports.RuntimeHandle{ID: handleID}
-		ref := ports.SupervisedProcessRef{
-			SessionID: domain.SessionID(handleID),
-			LaunchID:  launchID,
-		}
-		tracked, err := l.runtime.HasSupervisedProcessRecord(ctx, handle)
-		if err != nil {
-			return false, err
-		}
-		if !tracked {
-			if probe, ok := l.runtime.(interface {
-				IsUnsupervisedReviewerAlive(context.Context, ports.RuntimeHandle) (bool, error)
-			}); ok {
-				return probe.IsUnsupervisedReviewerAlive(ctx, handle)
-			}
-			return l.runtime.IsChildAlive(ctx, handle)
-		}
-		return l.runtime.IsExactSupervisedProcessAlive(ctx, handle, ref)
-	}
-	return l.runtime.IsChildAlive(ctx, ports.RuntimeHandle{ID: handleID})
+	return terminal.Alive(ctx, l.runtime, handleID, launchID)
 }
 
 func (l *agentLauncher) Reusable(harness domain.ReviewerHarness) bool {
@@ -1357,6 +1345,93 @@ func (l *agentLauncher) Reusable(harness domain.ReviewerHarness) bool {
 	}
 	policy, ok := reviewer.(ports.ReviewerReusePolicy)
 	return !ok || policy.ReviewProcessReusable()
+}
+
+type launchPolicyStamp struct {
+	LaunchID      string `json:"launchId"`
+	PolicyVersion string `json:"policyVersion"`
+}
+
+func (l *agentLauncher) PolicyCurrent(ctx context.Context, harness domain.ReviewerHarness, handleID, launchID string) bool {
+	reviewer, ok := l.reviewers.Reviewer(harness)
+	if !ok {
+		return true
+	}
+	vp, ok := reviewer.(ports.ReviewerPolicyVersion)
+	if !ok {
+		return true
+	}
+	want := strings.TrimSpace(vp.ReviewPolicyVersion())
+	if want == "" {
+		return true
+	}
+	handleID = strings.TrimSpace(handleID)
+	launchID = strings.TrimSpace(launchID)
+	if handleID == "" || launchID == "" {
+		return false
+	}
+	stamp, ok := l.readLaunchPolicy(ctx, handleID)
+	return ok && stamp.LaunchID == launchID && stamp.PolicyVersion == want
+}
+
+func (l *agentLauncher) launchPolicyPath(handleID string) string {
+	if strings.TrimSpace(l.dataDir) == "" {
+		return ""
+	}
+	// Native handles contain a colon, which cannot appear in a Windows file name.
+	return filepath.Join(l.dataDir, "reviewer-runtime", "launch-policies", url.QueryEscape(handleID)+".json")
+}
+
+func (l *agentLauncher) recordLaunchPolicy(ctx context.Context, handleID, launchID, version string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	handleID = strings.TrimSpace(handleID)
+	if handleID == "" || launchID == "" {
+		return errors.New("missing reviewer handle or launch ID")
+	}
+	path := l.launchPolicyPath(handleID)
+	if path == "" {
+		return errors.New("missing reviewer data directory")
+	}
+	raw, err := json.Marshal(launchPolicyStamp{LaunchID: launchID, PolicyVersion: version})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return harnessendpoint.WriteFileAtomic(path, raw)
+}
+
+func (l *agentLauncher) readLaunchPolicy(ctx context.Context, handleID string) (launchPolicyStamp, bool) {
+	path := l.launchPolicyPath(handleID)
+	if path == "" || ctx.Err() != nil {
+		return launchPolicyStamp{}, false
+	}
+	raw, err := os.ReadFile(path) // #nosec G304 -- path uses the AO data directory and an escaped handle.
+	if err != nil {
+		return launchPolicyStamp{}, false
+	}
+	var stamp launchPolicyStamp
+	if err := json.Unmarshal(raw, &stamp); err != nil {
+		return launchPolicyStamp{}, false
+	}
+	return stamp, true
+}
+
+func (l *agentLauncher) deleteLaunchPolicy(ctx context.Context, handleID string) {
+	handleID = strings.TrimSpace(handleID)
+	if handleID == "" {
+		return
+	}
+	path := l.launchPolicyPath(handleID)
+	if path == "" {
+		return
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		slog.WarnContext(ctx, "review: failed to remove launch policy stamp", "handle", handleID, "err", err)
+	}
 }
 
 // ReportsActivity reports whether the harness's terminal reviewer reliably
@@ -1459,7 +1534,11 @@ func (l *agentLauncher) Destroy(ctx context.Context, handleID string) error {
 		return l.chat.StopReviewChat(ctx, reviewID)
 	}
 	l.pending.drop(handleID)
-	return l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID})
+	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
+		return err
+	}
+	l.deleteLaunchPolicy(ctx, handleID)
+	return nil
 }
 
 func reviewerChatID(handleID string) (string, bool) {

@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"syscall"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -103,7 +105,133 @@ func TestBatchFollowerRetainsProviderAcceptance(t *testing.T) {
 	}
 }
 
+type expiringSendConversation struct {
+	*deferredConversation
+	expire context.CancelFunc
+}
+
+func (c *expiringSendConversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if c.expire != nil {
+		c.expire()
+		c.expire = nil
+		return ports.ChatTurnRef{}, ctx.Err()
+	}
+	return c.deferredConversation.SendTurn(ctx, msg)
+}
+
+func TestExpiredSendDoesNotFailTheNextMessage(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := newHarnessWithConversation(t, &expiringSendConversation{
+		deferredConversation: &deferredConversation{
+			fakeConversation: newFakeConversation(), start: func(string) error { return nil },
+		},
+		expire: cancel,
+	})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first", ClientMessageID: "first"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first send = %v, want context canceled", err)
+	}
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{Text: "second", ClientMessageID: "second"}); err != nil {
+		t.Fatalf("second send = %v", err)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["second"] == domain.TurnStateRunning
+	})
+	if state := turnStateByText(t, snapshot)["first"]; state != domain.TurnStateFailed {
+		t.Fatalf("expired turn = %s, want failed", state)
+	}
+}
+
+type requestEndsAfterSend struct {
+	ports.ChatConversation
+	cancel context.CancelFunc
+}
+
+func (c *requestEndsAfterSend) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	defer c.cancel()
+	return c.ChatConversation.SendTurn(ctx, msg)
+}
+
+type requestEndsAfterDeferredSend struct {
+	*deferredConversation
+	cancel context.CancelFunc
+}
+
+func (c *requestEndsAfterDeferredSend) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	defer c.cancel()
+	return c.deferredConversation.SendTurn(ctx, msg)
+}
+
+type contextBoundConversation struct{ ports.ChatConversation }
+
+func (c *contextBoundConversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.ChatTurnRef{}, err
+	}
+	return c.ChatConversation.SendTurn(ctx, msg)
+}
+
+func TestAcceptedTurnIsBoundAfterItsRequestEnds(t *testing.T) {
+	for _, deferred := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deferred=%v", deferred), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			provider := newFakeConversation()
+			start := func(id string) error {
+				provider.emit(
+					ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: id},
+					ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: id, TurnState: domain.TurnStateCompleted},
+				)
+				return nil
+			}
+			var conv ports.ChatConversation = &requestEndsAfterSend{ChatConversation: provider, cancel: cancel}
+			if deferred {
+				conv = &requestEndsAfterDeferredSend{
+					deferredConversation: &deferredConversation{fakeConversation: provider, start: start}, cancel: cancel,
+				}
+			}
+			h := newHarnessWithConversation(t, conv)
+			_, sendErr := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "hello", ClientMessageID: "hello", Origin: domain.MessageOriginHuman})
+			if !deferred {
+				_ = start("provider-turn-1")
+			}
+			snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return turnStateByText(t, s)["hello"] == domain.TurnStateCompleted
+			})
+			if sendErr != nil || len(snapshot.Turns) != 1 {
+				t.Fatalf("send = %v with %d turns, want one accepted turn", sendErr, len(snapshot.Turns))
+			}
+		})
+	}
+}
+
+type requestEndsBeforeDispatchStore struct {
+	*sqlite.Store
+	cancel context.CancelFunc
+}
+
+func (s *requestEndsBeforeDispatchStore) RecordProviderInput(ctx context.Context, turnID, text string) error {
+	defer s.cancel()
+	return s.Store.RecordProviderInput(ctx, turnID, text)
+}
+
+func TestTurnIsNotLeftQueuedWhenItsRequestEndsBeforeDispatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	provider := newFakeConversation()
+	h := newHarnessWithConversationAndStore(t, &contextBoundConversation{provider}, func(st *sqlite.Store) chatsvc.Store {
+		return &requestEndsBeforeDispatchStore{Store: st, cancel: cancel}
+	})
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "hello", ClientMessageID: "hello", Origin: domain.MessageOriginHuman}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("send = %v, want the request's end", err)
+	}
+	if state := turnStateByText(t, h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return true }))["hello"]; state != domain.TurnStateFailed {
+		t.Fatalf("turn = %s, want failed so the user can retry it", state)
+	}
+}
+
 func TestQueuedReviewTurnsCancelledWhenAutoInjectDisabled(t *testing.T) {
+	clientID := domain.PRNudgeClientID("comment:https://github.com/org/repo/pull/1:42", "0123456789abcdef:0")
 	ctx := context.Background()
 	h := newHarness(t)
 
@@ -118,7 +246,7 @@ func TestQueuedReviewTurnsCancelledWhenAutoInjectDisabled(t *testing.T) {
 	}
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 		Text:            "queued review feedback",
-		ClientMessageID: "review-feedback:abc:0",
+		ClientMessageID: clientID,
 		Origin:          domain.MessageOriginAutomation,
 	}); err != nil {
 		t.Fatal(err)
@@ -158,6 +286,7 @@ func TestQueuedReviewTurnsCancelledWhenAutoInjectDisabled(t *testing.T) {
 }
 
 func TestSteeringDoesNotDeliverQueuedReviewFeedbackAfterDisable(t *testing.T) {
+	clientID := domain.PRNudgeClientID("comment:https://github.com/org/repo/pull/1:42", "0123456789abcdef:0")
 	for _, path := range []string{"steer", "fallback"} {
 		t.Run(path, func(t *testing.T) {
 			ctx := context.Background()
@@ -167,7 +296,7 @@ func TestSteeringDoesNotDeliverQueuedReviewFeedbackAfterDisable(t *testing.T) {
 			}
 			queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
 				Text:            "private queued review feedback",
-				ClientMessageID: "review-feedback:steer-check:0",
+				ClientMessageID: clientID,
 				Origin:          domain.MessageOriginAutomation,
 			})
 			if err != nil || queued.State != domain.TurnStateQueued {
@@ -201,7 +330,7 @@ func TestSteeringDoesNotDeliverQueuedReviewFeedbackAfterDisable(t *testing.T) {
 				}
 			}
 
-			message, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), "review-feedback:steer-check:0")
+			message, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), clientID)
 			if err != nil || !found {
 				t.Fatalf("load queued feedback: found=%v err=%v", found, err)
 			}
