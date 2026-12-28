@@ -30,8 +30,8 @@ const (
 )
 
 // SuggestObjective shows an orchestrator's suggested objective as a question in its chat and returns at once. The
-// objective is saved here, and only when the user says yes, so the orchestrator cannot give itself one. Any other words
-// go to the orchestrator, which may suggest once more; a no, a skip or a message instead ends it.
+// objective is saved here, and only when the user says yes, so the orchestrator cannot give itself one. The answer
+// goes to the orchestrator: after other words it may suggest once more; a no, a skip or a message instead ends it.
 func (s *Service) SuggestObjective(ctx context.Context, id domain.SessionID, objective string, prWatch bool) error {
 	record, err := s.requireChatSession(ctx, id)
 	if err != nil {
@@ -58,17 +58,18 @@ func (s *Service) SuggestObjective(ctx context.Context, id domain.SessionID, obj
 			Question: "Should I make this my ongoing objective: \"" + objective + "\"?",
 			Options:  []askuser.Option{{Label: acceptObjectiveLabel, Description: promise}, {Label: declineObjectiveLabel}},
 		}},
-		settle: func(ctx context.Context, answers []askuser.Answer) (bool, error) {
+		settle: func(ctx context.Context, answers []askuser.Answer) error {
 			// The save and its restart must finish even if the window that answered goes away.
 			ctx = context.WithoutCancel(ctx)
 			given := answers[0].Answers
 			switch {
 			case slices.Equal(given, []string{acceptObjectiveLabel}):
-				return true, s.objectiveSuggestions.AcceptObjectiveSuggestion(ctx, project, objective, prWatch)
+				return s.objectiveSuggestions.AcceptObjectiveSuggestion(ctx, project, objective, prWatch)
 			case slices.Equal(given, []string{declineObjectiveLabel}):
-				return false, nil
+				// Saves nothing; the orchestrator says where to set one later.
+				return nil
 			default:
-				return true, s.objectiveSuggestions.ReturnObjectiveSuggestion(ctx, project)
+				return s.objectiveSuggestions.ReturnObjectiveSuggestion(ctx, project)
 			}
 		},
 	})

@@ -44,7 +44,7 @@ func TestSuggestedObjectiveIsSavedOnlyOnYes(t *testing.T) {
 		returned  int
 	}{
 		"yes":         {ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Yes, make it your objective"}}, objective, "Yes, make it your objective", 0},
-		"no":          {ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "No, just focus on today"}}, "", "", 0},
+		"no":          {ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "No, just focus on today"}}, "", "No, just focus on today", 0},
 		"other words": {ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0_custom": "Only my own PRs"}}, "", "Only my own PRs", 1},
 		"skip":        {ports.ChatInputResponse{Action: ports.ChatInputActionCancel}, "", "", 0},
 	} {

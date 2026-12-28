@@ -20,9 +20,9 @@ type askQuestion struct {
 	answered  chan askuser.Response
 	waiting   bool
 	announced bool
-	// settle acts on the user's answer before the question closes; an error keeps it open. It reports whether the answer
-	// still goes to the agent. Nil for the agent's own questions, whose answers always do.
-	settle func(ctx context.Context, answers []askuser.Answer) (tellAgent bool, err error)
+	// settle acts on the user's answer before the question closes; an error keeps it open. Nil for the
+	// agent's own questions.
+	settle func(ctx context.Context, answers []askuser.Answer) error
 }
 
 // AskQuestions shows an agent's ask_user questions in the session's chat and
@@ -151,13 +151,9 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 		c.mu.Unlock()
 	}
 	if question.settle != nil && result.Status == askuser.StatusAnswered {
-		tellAgent, err := question.settle(ctx, result.Answers)
-		if err != nil {
+		if err := question.settle(ctx, result.Answers); err != nil {
 			reopen()
 			return true, err
-		}
-		if !tellAgent {
-			result.Status = askuser.StatusSkipped
 		}
 	}
 	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})

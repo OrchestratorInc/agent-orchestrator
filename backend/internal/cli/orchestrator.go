@@ -175,7 +175,7 @@ func newOrchestratorSuggestObjectiveCommand(ctx *commandContext) *cobra.Command 
 			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), map[string]string{"status": "asked", "objective": req.Objective})
 			}
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), "The user sees the question in your chat. Carry on with your work; do not ask it again. If they answer yes or with other words, that comes as their message.")
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "The user sees the question in your chat. Carry on with your work; do not ask it again. Their answer comes as their message.")
 			return err
 		},
 	}
