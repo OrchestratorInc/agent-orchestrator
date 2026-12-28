@@ -124,6 +124,10 @@ type sessionGetter interface {
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 }
 
+type prSubscriptionChecker interface {
+	HasActivePRSubscriptionsForPR(ctx context.Context, prURL string) (bool, error)
+}
+
 type sessionLock struct {
 	mu   sync.Mutex
 	refs int
@@ -641,7 +645,7 @@ func (o *Observer) refreshSessionOnce(parentCtx, ctx context.Context, sessionID 
 	}
 	tracked := make([]domain.PullRequest, 0, len(prs))
 	for _, pr := range prs {
-		if pr.Number > 0 && (!pr.Merged || o.hasPendingLifecycle(pr)) {
+		if pr.Number > 0 && (!pr.Merged || o.hasPendingLifecycle(pr) || o.hasActivePRSubscriptions(ctx, pr.URL, pr.HTMLURL)) {
 			tracked = append(tracked, pr)
 		}
 	}
@@ -933,6 +937,9 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 		// failed details read), carrying a conversation comment to relay. A
 		// failed relay stays pending, since later polls carry no details.
 		relay := open && o.hasPendingLifecycle(local)
+		if !relay && o.hasActivePRSubscriptions(writeCtx, local.URL, prepared.PR.URL, prepared.PR.HTMLURL) {
+			relay = true
+		}
 		if prepared.PR.Details != nil {
 			pr, _, _, _, _ := domainFromObservation(subj.session.ID, subj.session, prepared, local, opts, now)
 			if err := o.store.WriteSCMObservation(writeCtx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
@@ -1033,6 +1040,30 @@ func (o *Observer) takeForcedReviews() map[string]bool {
 // forcedFor reports whether a forced refresh names this tracked PR.
 func forcedFor(forced map[string]bool, pr domain.PullRequest) bool {
 	return forced[pr.URL] || (pr.HTMLURL != "" && forced[pr.HTMLURL])
+}
+
+func (o *Observer) hasActivePRSubscriptions(ctx context.Context, urls ...string) bool {
+	checker, ok := o.store.(prSubscriptionChecker)
+	if !ok {
+		return false
+	}
+	seen := make(map[string]bool, len(urls))
+	for _, u := range urls {
+		u = strings.TrimSpace(u)
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		has, err := checker.HasActivePRSubscriptionsForPR(ctx, u)
+		if err != nil {
+			o.logger.Debug("scm observer: check active PR subscriptions failed", "pr", u, "err", err)
+			continue
+		}
+		if has {
+			return true
+		}
+	}
+	return false
 }
 
 // Poll runs one synchronous SCM observation cycle.
@@ -2123,7 +2154,8 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		}
 		key := keyForTrackedPR(s.known, s.repo)
 		selection.subjectsByPR[key] = s
-		candidate := missingLocalState(s.known) || forcedFor(forced, s.known) || o.hasPendingLifecycle(s.known)
+		candidate := missingLocalState(s.known) || forcedFor(forced, s.known) || o.hasPendingLifecycle(s.known) ||
+			(s.known.CI == domain.CIUnknown && o.hasActivePRSubscriptions(ctx, s.known.URL, s.known.HTMLURL))
 		repoCursor := o.Cache.LastSyncCursor[prKey(s.repo, 0)]
 		hasCursor := !repoCursor.IsZero()
 		g := guards[prKey(s.repo, 0)]

@@ -288,6 +288,9 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 			}
 			if outcome == sendOnceAccounted {
 				sent[n.key] = n.sig
+				if n.subID != "" {
+					m.markPRSubscriptionFired(ctx, n.subID, n.subEvent, n.subSummary)
+				}
 				// Only a conflict that went out now may reach a waiting agent.
 				conflict = conflict || (n.urgent && due[n.key])
 			} else {
@@ -427,6 +430,9 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 		outcome, err := m.sendOnce(ctx, id, d.pr.url, d.n.key, d.n.sig, msg, d.n.maxAttempts, d.n.urgent, d.n.fb)
 		if err == nil && outcome == sendOnceAccounted {
 			sent[d.n.key] = d.n.sig
+			if d.n.subID != "" {
+				m.markPRSubscriptionFired(ctx, d.n.subID, d.n.subEvent, d.n.subSummary)
+			}
 		}
 		m.forget(id, prs, sent, false, false)
 		// The guard refuses a waiting-on-the-user session for good until it
@@ -542,6 +548,9 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 	}
 	m.react.mu.Unlock()
 	for _, d := range due {
+		if d.n.subID != "" {
+			m.markPRSubscriptionFired(ctx, d.n.subID, d.n.subEvent, d.n.subSummary)
+		}
 		m.feedbackDelivered(ctx, rec, d.n.key, d.n.sig, d.n.fb)
 	}
 	if store, ok := m.store.(reviewNoticeStore); ok {

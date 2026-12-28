@@ -97,6 +97,11 @@ type pendingNudge struct {
 	threadID string
 	// fb carries the nudge's latency facts to ao.pr_feedback.delivered.
 	fb feedbackFacts
+	// subID, subEvent, and subSummary identify a worker PR event subscription
+	// that should be marked fired once this nudge is delivered.
+	subID      string
+	subEvent   domain.PRSubscriptionEvent
+	subSummary string
 }
 
 // ApplyPRObservation reacts to a fetched PR observation after the PR service has
@@ -126,21 +131,29 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		delete(m.teardownAdmitted, id)
 		m.mu.Unlock()
 	}
+	ident := prIdentity(o)
+	ownerSubNudges, otherSubNudges, subErr := m.collectPRSubscriptionNudges(ctx, id, o, scm)
+	otherSubErr := m.dispatchOtherPRSubscriptionNudges(ctx, o.URL, ident, otherSubNudges)
 	// A PR reaching a terminal state (merged or closed) no longer ends the
 	// session on its own: a session may own several PRs. Terminate only when no
 	// open PR remains and at least one of them merged. The observer persists the
 	// PR row before calling lifecycle, so the store already reflects this
 	// transition when sessionComplete reads it.
 	if o.Merged || o.Closed {
+		if len(ownerSubNudges) > 0 {
+			if err := m.queueFeedback(ctx, id, o.URL, ident, ownerSubNudges); err != nil {
+				return errors.Join(err, subErr, otherSubErr)
+			}
+		}
 		rec, ok, err := m.store.GetSession(ctx, id)
 		if err != nil || !ok {
-			return err
+			return errors.Join(err, subErr, otherSubErr)
 		}
 		retry, err := m.archiveMerged(ctx, id, rec.ControllerOwner())
 		if retry {
 			m.scheduleDeferredMerge(ctx, id, rec.ControllerOwner())
 		}
-		return err
+		return errors.Join(err, subErr, otherSubErr)
 	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil || !ok {
@@ -166,7 +179,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// return once the non-delivery re-arm above has run.
 	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
 		m.setHeldFeedback(o.URL, false, heldObservation{})
-		return rearmErr
+		return errors.Join(rearmErr, subErr, otherSubErr)
 	}
 	// cannotNudge's remaining condition, needs-input, defers CI-failure and
 	// review-feedback nudges until the agent is active again: both are
@@ -189,8 +202,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// failure suppressed review feedback on the same PR. Each nudge self-dedups
 	// via sendOnce; a send error short-circuits, and nudges already sent have
 	// persisted their own dedup signature so the next poll retries only the rest.
-	ident := prIdentity(o)
 	var nudges []pendingNudge
+	nudges = append(nudges, ownerSubNudges...)
 	var ciPolicyErr, discussionErr error
 	var discussionHeld bool
 	// The observation facts every SCM feedback nudge carries to its send.
@@ -399,9 +412,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		return discussionErr
 	}
 	if blockedCheckErr != nil {
-		return blockedCheckErr
+		return errors.Join(blockedCheckErr, subErr, otherSubErr)
 	}
-	return rearmErr
+	return errors.Join(rearmErr, subErr, otherSubErr)
 }
 
 // dropResolvedThreads re-reads the PR's review threads from the provider when

@@ -769,6 +769,22 @@ type PRReviewThread struct {
 	Side         string
 }
 
+type PRSubscription struct {
+	ID           string
+	SessionID    string
+	PRURL        string
+	PRNumber     int64
+	EventsJson   string
+	Note         string
+	HeadSha      string
+	BaselineJson string
+	Status       string
+	FiredEvent   string
+	FiredSummary string
+	CreatedAt    time.Time
+	ClosedAt     sql.NullTime
+}
+
 type PRURLAlias struct {
 	AliasURL     string
 	CanonicalURL string
