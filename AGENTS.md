@@ -144,7 +144,7 @@ When a PR adds, changes or removes something users see or rely on (a feature, co
 2. List the docs pages updated and the orchestrator.inc pages to change under **Site impact** in the PR description, with the new fact and suggested wording for each site page. Write `none` when no such fact changes. The site is a separate private repo; if you have access, open a companion PR there that links back to this one.
 3. Unless it is `none`, post one PR comment that tags @somewherelostt and @illegalcall with that list. Edit that comment if the list changes.
 
-Describe what has shipped: write "in nightly" until a stable release has it.
+Mark a feature "Unreleased" on these pages until a stable release has it.
 
 ## PR hygiene
 

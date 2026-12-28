@@ -32,7 +32,7 @@ The copy is in the private `OrchestratorInc/ao-landing` repository.
 
 | If the change touches | Pages | Copy |
 | --- | --- | --- |
-| A headline feature, or one moving from nightly to stable | Home hero and features, `/llms.txt`, `/llms-full.txt`, `/index.md`, `/agents.md` | `ao-landing/src/lib/product.ts`, `ao-landing/src/app/components/{HeroSection,FeaturesSection}/` |
+| A headline feature, or one reaching stable | Home hero and features, `/llms.txt`, `/llms-full.txt`, `/index.md`, `/agents.md` | `ao-landing/src/lib/product.ts`, `ao-landing/src/app/components/{HeroSection,FeaturesSection}/` |
 | Supported agents, platforms, store links, taglines | Every page | `ao-landing/packages/shared/src/constants.ts` |
 | Anything the home FAQ answers | Home FAQ, `/llms.txt`, `/llms-full.txt`, `/index.md` | `ao-landing/src/app/components/FAQSection/constants.ts` |
 | Plans, prices, limits, billing, offers | Home pricing, `/upgrade`, `/refunds`, `/spawn` | `ao-landing/src/lib/pricing.ts`, `ao-landing/src/lib/pricing-messages.ts`, `ao-landing/src/app/components/PricingSection/constants.ts`, `ao-landing/src/app/[lang]/refunds/page.tsx`, `ao-landing/src/lib/spawn.ts` |
