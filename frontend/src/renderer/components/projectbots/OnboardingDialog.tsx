@@ -46,8 +46,10 @@ function usePreviewGlide() {
  * ✕, the step's question as its heading, the step and its footer. It keeps one
  * size on every step, and its preview glides when a step moves it.
  */
-export function OnboardingDialog({ step, preview, heading, subheading, footer, onClose, closeDisabled, keepOverSettings, children }: {
+export function OnboardingDialog({ step, title, preview, heading, subheading, footer, onClose, closeDisabled, keepOverSettings, children }: {
 	step: OnboardingStep;
+	/** The pop-up's name for screen readers, when it is not a new orchestrator's. */
+	title?: string;
 	preview: ReactNode;
 	heading: string;
 	subheading?: string;
@@ -77,7 +79,7 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 				style={continued ? { animation: "none" } : undefined}
 				data-onboarding-dialog={step}
 			>
-				<DialogTitle className="sr-only">{t("projectBots.create.title")}</DialogTitle>
+				<DialogTitle className="sr-only">{title ?? t("projectBots.create.title")}</DialogTitle>
 				<div className="-m-1 flex h-135">
 					<div className="flex w-70 shrink-0 flex-col items-center justify-center overflow-hidden rounded-lg bg-muted px-6 py-6 text-center" data-onboarding-preview="">
 						<div ref={glide} className="flex w-full flex-col items-center">{preview}</div>

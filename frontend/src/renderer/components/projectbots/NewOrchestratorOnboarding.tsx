@@ -1,7 +1,7 @@
 import { PencilLine } from "@/components/app-icons";
 import { useNavigate } from "@tanstack/react-router";
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject } from "../../hooks/useProjectBot";
@@ -63,8 +63,8 @@ function IdentityPreview({ look, title, description, name, onName, onEnter }: {
 	description: string;
 	/** On the identity step: the name, edited in place. */
 	name?: string;
-	onName: (name: string) => void;
-	onEnter: () => void;
+	onName?: (name: string) => void;
+	onEnter?: () => void;
 }) {
 	const { t } = useTranslation();
 	const editing = name !== undefined;
@@ -77,9 +77,9 @@ function IdentityPreview({ look, title, description, name, onName, onEnter }: {
 					value={name}
 					maxLength={64}
 					autoFocus
-					onChange={(event) => onName(event.target.value)}
+					onChange={(event) => onName?.(event.target.value)}
 					onKeyDown={(event) => {
-						if (event.key === "Enter") onEnter();
+						if (event.key === "Enter") onEnter?.();
 					}}
 					className="mt-5 w-full rounded-md bg-transparent px-2 py-1 text-center text-subtitle font-semibold text-foreground outline-none hover:bg-interactive-hover focus-visible:bg-interactive-hover"
 				/>
@@ -154,6 +154,109 @@ function CharacterGrid({ color, value, onChange }: { color: BotColor; value: Bot
 	);
 }
 
+const objectiveIsTooLong = (text: string) => new TextEncoder().encode(text.trim()).length > ORCHESTRATOR_OBJECTIVE_MAX_LENGTH;
+
+/** What the orchestrator works toward: a ready objective, or one written on the next step. */
+export function ObjectiveStep({ dialogTitle, look, title, description, value, onChange, footer, onClose }: {
+	dialogTitle?: string;
+	look: string;
+	title: string;
+	description: string;
+	value: OrchestratorObjectiveId;
+	onChange: (id: OrchestratorObjectiveId) => void;
+	footer: ReactNode;
+	onClose: () => void;
+}) {
+	const { t } = useTranslation();
+	return (
+		<OnboardingDialog
+			step="objective"
+			title={dialogTitle}
+			preview={<IdentityPreview look={look} title={title} description={description} />}
+			heading={t("projectBots.objective.placeholder")}
+			onClose={onClose}
+			footer={footer}
+		>
+			<RadioGroupPrimitive.Root
+				value={value}
+				onValueChange={(next) => onChange(next as OrchestratorObjectiveId)}
+				aria-label={t("projectBots.objective.title")}
+				className="flex flex-col"
+			>
+				<ScratchRow checked={value === "own"} />
+				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === value} />)}
+			</RadioGroupPrimitive.Root>
+		</OnboardingDialog>
+	);
+}
+
+/** The orchestrator's objective in words, its character, name and colour. */
+export function CharacterStep({ dialogTitle, title, description, name, onName, objective, onObjective, color, onColor, character, onCharacter, saving = false, error, onBack, onContinue, onClose }: {
+	dialogTitle?: string;
+	title: string;
+	description: string;
+	name: string;
+	onName: (name: string) => void;
+	objective: string;
+	onObjective: (objective: string) => void;
+	color: BotColor;
+	onColor: (color: BotColor) => void;
+	character: BotCharacter;
+	onCharacter: (character: BotCharacter) => void;
+	saving?: boolean;
+	error?: string;
+	onBack: () => void;
+	onContinue: () => void;
+	onClose: () => void;
+}) {
+	const { t } = useTranslation();
+	// The swatch under the pointer, shown on the bot until the pointer leaves the palette.
+	const [hoverColor, setHoverColor] = useState<BotColor>();
+	const shownColor = hoverColor ?? color;
+	// The daemon caps an objective in UTF-8 bytes, which maxLength (UTF-16 units) does not.
+	const tooLong = objectiveIsTooLong(objective);
+	const blocked = saving || !name.trim() || tooLong;
+	const next = () => {
+		if (!blocked) onContinue();
+	};
+	return (
+		<OnboardingDialog
+			step="character"
+			title={dialogTitle}
+			preview={<IdentityPreview look={botLookToken(shownColor, character)} title={title} description={description} name={name} onName={onName} onEnter={next} />}
+			heading={t("projectBots.create.identityTitle")}
+			onClose={onClose}
+			closeDisabled={saving}
+			footer={
+				<>
+					<OnboardingBack disabled={saving} onClick={onBack} />
+					<Button variant="primary" disabled={blocked} onClick={next}>
+						{t("bots.setup.continue")}
+					</Button>
+				</>
+			}
+		>
+			<Label htmlFor="new-orchestrator-objective" className="mb-2.5">{t("projectBots.objective.title")}</Label>
+			<Textarea
+				id="new-orchestrator-objective"
+				value={objective}
+				placeholder={t("projectBots.objectives.writeOwn")}
+				maxLength={OBJECTIVE_INPUT_MAX_LENGTH}
+				rows={3}
+				aria-invalid={tooLong || undefined}
+				onChange={(event) => onObjective(event.target.value)}
+				className="min-h-0 resize-none placeholder:text-passive"
+			/>
+			<p className="mt-1.5 text-right text-xs text-muted-foreground tabular-nums">{objective.length}/{OBJECTIVE_INPUT_MAX_LENGTH}</p>
+			{tooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
+			<p className="mt-6 mb-2.5 text-sm font-medium text-foreground">{t("bots.character")}</p>
+			<CharacterGrid color={shownColor} value={character} onChange={onCharacter} />
+			<BotColorPicker size="lg" value={color} onChange={onColor} onPreview={setHoverColor} className="mt-5 justify-center gap-3" />
+			{error ? <p role="alert" className="mt-4 text-sm text-error">{error}</p> : null}
+		</OnboardingDialog>
+	);
+}
+
 /**
  * Orchestrator V2's "+" as one pop-up over the open page, in three steps: what
  * it works toward (a ready objective or one written from scratch), its
@@ -189,8 +292,6 @@ export function NewOrchestratorOnboarding() {
 	const templateDescription = t(objective ? objective.subtitle : "projectBots.objectives.writeOwn");
 	const objectiveValue = edited ?? templateText;
 	const objectiveText = objectiveValue.trim();
-	// The daemon caps an objective in UTF-8 bytes, which maxLength (UTF-16 units) does not.
-	const objectiveTooLong = new TextEncoder().encode(objectiveText).length > ORCHESTRATOR_OBJECTIVE_MAX_LENGTH;
 
 	const taken = projects.flatMap((project) => [project.name, project.identity?.name ?? ""]).filter(Boolean);
 	// Until the name is edited it follows the objective: a ready one names it, from scratch it is "Orchestrator N".
@@ -204,9 +305,6 @@ export function NewOrchestratorOnboarding() {
 	const [color, setColor] = useState<BotColor>(freeColor);
 	const [character, setCharacter] = useState<BotCharacter>(DEFAULT_BOT_CHARACTER);
 	const look = botLookToken(color, character);
-	// The swatch under the pointer, shown on the bot until the pointer leaves the palette.
-	const [hoverColor, setHoverColor] = useState<BotColor>();
-	const shownColor = hoverColor ?? color;
 	// A template brings its own bot; from scratch starts from the next free colour and the Bandleader.
 	const pickObjective = (id: OrchestratorObjectiveId) => {
 		if (id === objectiveId) return;
@@ -275,69 +373,40 @@ export function NewOrchestratorOnboarding() {
 		);
 	}
 
-	const toRepos = () => {
-		if (shownName.trim() && !objectiveTooLong) setStep("repos");
-	};
 	if (step === "character") {
 		return (
-			<OnboardingDialog
-				step="character"
-				preview={<IdentityPreview look={botLookToken(shownColor, character)} title={templateTitle} description={templateDescription} name={shownName} onName={setName} onEnter={toRepos} />}
-				heading={t("projectBots.create.identityTitle")}
+			<CharacterStep
+				title={templateTitle}
+				description={templateDescription}
+				name={shownName}
+				onName={setName}
+				objective={objectiveValue}
+				onObjective={setEdited}
+				color={color}
+				onColor={setColor}
+				character={character}
+				onCharacter={setCharacter}
+				onBack={() => setStep("objective")}
+				onContinue={() => setStep("repos")}
 				onClose={close}
-				footer={
-					<>
-						<OnboardingBack onClick={() => setStep("objective")} />
-						<Button variant="primary" disabled={!shownName.trim() || objectiveTooLong} onClick={toRepos}>
-							{t("bots.setup.continue")}
-						</Button>
-					</>
-				}
-			>
-				<Label htmlFor="new-orchestrator-objective" className="mb-2.5">{t("projectBots.objective.title")}</Label>
-				<Textarea
-					id="new-orchestrator-objective"
-					value={objectiveValue}
-					placeholder={t("projectBots.objectives.writeOwn")}
-					maxLength={OBJECTIVE_INPUT_MAX_LENGTH}
-					rows={3}
-					aria-invalid={objectiveTooLong || undefined}
-					onChange={(event) => setEdited(event.target.value)}
-					className="min-h-0 resize-none placeholder:text-passive"
-				/>
-				<p className="mt-1.5 text-right text-xs text-muted-foreground tabular-nums">{objectiveValue.length}/{OBJECTIVE_INPUT_MAX_LENGTH}</p>
-				{objectiveTooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
-				<p className="mt-6 mb-2.5 text-sm font-medium text-foreground">{t("bots.character")}</p>
-				<CharacterGrid color={shownColor} value={character} onChange={setCharacter} />
-				<BotColorPicker size="lg" value={color} onChange={setColor} onPreview={setHoverColor} className="mt-5 justify-center gap-3" />
-			</OnboardingDialog>
+			/>
 		);
 	}
 
 	return (
-		<OnboardingDialog
-			step="objective"
-			preview={
-				<IdentityPreview look={look} title={templateTitle} description={templateDescription} onName={setName} onEnter={toRepos} />
-			}
-			heading={t("projectBots.objective.placeholder")}
+		<ObjectiveStep
+			look={look}
+			title={templateTitle}
+			description={templateDescription}
+			value={objectiveId}
+			onChange={pickObjective}
 			onClose={close}
 			footer={
 				<Button variant="primary" className="ml-auto" onClick={() => setStep("character")}>
 					{t("bots.setup.continue")}
 				</Button>
 			}
-		>
-			<RadioGroupPrimitive.Root
-				value={objectiveId}
-				onValueChange={(next) => pickObjective(next as OrchestratorObjectiveId)}
-				aria-label={t("projectBots.objective.title")}
-				className="flex flex-col"
-			>
-				<ScratchRow checked={objectiveId === "own"} />
-				{ORCHESTRATOR_OBJECTIVES.map((item) => <ObjectiveRow key={item.id} objective={item} checked={item.id === objectiveId} />)}
-			</RadioGroupPrimitive.Root>
-		</OnboardingDialog>
+		/>
 	);
 }
 

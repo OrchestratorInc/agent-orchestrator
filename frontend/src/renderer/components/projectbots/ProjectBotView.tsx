@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { type OrchestratorTarget, orchestratorTargetKey, useEnsureChatOrchestrator, useProjectRepos, useSetOrchestratorIdentity, type OrchestratorIdentityView } from "../../hooks/useProjectBot";
@@ -15,13 +16,15 @@ import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { useShellMaybe } from "../../lib/shell-context";
 import { useUiStore } from "../../stores/ui-store";
-import { newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
+import { isOrchestratorSession, isProjectBotWorkspace, newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
 import { BotMascot } from "../bots/BotMascot";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
 import { HostReconnectingEmpty } from "../HostOfflineStatus";
 import { Button } from "../ui/button";
+import { FirstOpenSetup } from "./FirstOpenSetup";
+import { type BotWorkspace, isOwnOrchestrator } from "./ProjectBotsSidebar";
 
 /** Where a project's orchestrator lives: its host's daemon, this machine's, or Orchestrator Cloud. */
 export function orchestratorTargetOf(workspace: Pick<WorkspaceSummary, "kind" | "cloudOrgId"> | undefined, hostId?: string): OrchestratorTarget {
@@ -50,23 +53,49 @@ function listedCloudHomeKept(session: WorkspaceSession): boolean {
 	return !session.cloud || ["running", "paused"].includes(session.cloud.desiredState ?? "running");
 }
 
+/** False while KeepRecentAlive hides this page: it runs no effects then, but a pop-up it opened would stay up. */
+function usePageShown(): boolean {
+	const [shown, setShown] = useState(false);
+	useLayoutEffect(() => {
+		setShown(true);
+		return () => setShown(false);
+	}, []);
+	return shown;
+}
+
 /**
- * The first time a project opens in V2 its orchestrator keeps the look and name
- * it was given (the project's name, a colour and the first character) and is
- * marked set up, with nothing asked: they change in its panel.
+ * The first time a project opens in V2, its owner is asked what its orchestrator
+ * should work toward; an answer or Skip marks it set up, so it is asked once.
+ * Anyone else's is marked set up with nothing asked.
  */
-function useMarkOrchestratorSetUp(bot: OrchestratorIdentityView | undefined, projectId: string, target: OrchestratorTarget) {
+function useFirstOpenSetup(workspace: WorkspaceSummary | undefined, bot: OrchestratorIdentityView | undefined, projectId: string, target: OrchestratorTarget) {
 	const { mutate } = useSetOrchestratorIdentity(projectId, target);
-	const needed = Boolean(bot && !bot.setUp);
-	// Once per orchestrator: a failed save is asked again on its next open, not in a loop.
+	const needed = Boolean(workspace && bot && !bot.setUp);
+	const cloudUserId = useCloudMeUserId(needed && Boolean(target.cloudOrgId));
+	const own = Boolean(workspace && isProjectBotWorkspace(workspace) && isOwnOrchestrator(workspace as BotWorkspace, cloudUserId));
+	// Until Cloud says who is signed in, a project with a creator may be theirs.
+	const ownerKnown = own || !workspace?.cloudCreatedByUserId || Boolean(cloudUserId);
 	// Keyed by host as well: a local and a host orchestrator can share a project id.
 	const key = `${orchestratorTargetKey(target)}:${projectId}`;
+	const [skipped, setSkipped] = useState<{ key: string; failed: boolean }>();
+	const skippedHere = skipped?.key === key;
+	const silent = needed && !own && ownerKnown;
+	// Once per orchestrator: a failed save is asked again on its next open, not in a loop.
 	const marked = useRef("");
 	useEffect(() => {
-		if (!needed || marked.current === key) return;
+		if (!silent || marked.current === key) return;
 		marked.current = key;
 		mutate({ setUp: true });
-	}, [needed, key, mutate]);
+	}, [silent, key, mutate]);
+	return {
+		asking: needed && own && !skippedHere,
+		// One that never ran waits for the answer, so it starts on its objective instead of restarting for it.
+		holdsStart: needed && own && !(skippedHere && skipped.failed) && !workspace?.sessions.some(isOrchestratorSession),
+		skip: () => {
+			setSkipped({ key, failed: false });
+			mutate({ setUp: true }, { onError: () => setSkipped({ key, failed: true }) });
+		},
+	};
 }
 
 /**
@@ -97,8 +126,9 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	// A guest can't start the orchestrator, only join the one that is running.
 	const guest = Boolean(workspace?.shared);
 	const switchesToV2 = mode === "v2" && workspace?.cloudOrchestratorMode === "v1";
-	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, switchesToV2);
-	useMarkOrchestratorSetUp(offline || guest ? undefined : bot, projectId, target);
+	const setup = useFirstOpenSetup(workspace, offline || guest ? undefined : bot, projectId, target);
+	const pageShown = usePageShown();
+	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest && !setup.holdsStart, switchesToV2);
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
 	// Until ensure-chat answers, or while the host is away, the orchestrator it would answer with: the newest live one, already in Chat.
 	// A Cloud project it first switches to V2 waits for its answer.
@@ -203,6 +233,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
 			/>
+			{setup.asking && pageShown ? <FirstOpenSetup projectId={projectId} target={target} bot={bot} onSkip={setup.skip} /> : null}
 		</>
 	);
 }

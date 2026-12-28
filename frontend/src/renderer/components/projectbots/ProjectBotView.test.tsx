@@ -12,6 +12,7 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 		hosts: [] as object[],
 		hostsSettled: false,
 		cloudLoading: false,
+		cloudUserId: undefined as string | undefined,
 	},
 	navigate: vi.fn(),
 	setBot: vi.fn(),
@@ -21,6 +22,7 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v2" }));
 vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ isSuccess: true, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }) }));
+vi.mock("../../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => state.cloudUserId }));
 vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ selfServeBilling: true, canManageBilling: true }) }));
 vi.mock("../../hooks/useHostConnection", () => ({
 	useConnectedHosts: () => (state.hosts as Array<{ hostId: string; status: string }>).filter((host) => host.status === "connected").map((host) => host.hostId),
@@ -35,7 +37,7 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useRemoteHostWorkspacesQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
 }));
 vi.mock("../../hooks/useProjectBot", async (importOriginal) => ({
-	orchestratorTargetKey: (await importOriginal<typeof import("../../hooks/useProjectBot")>()).orchestratorTargetKey,
+	...(await importOriginal<typeof import("../../hooks/useProjectBot")>()),
 	useEnsureChatOrchestrator: (_id: string, _target: object, enabled: boolean) => {
 		ensureEnabled(enabled);
 		return { ...state.ensure, refetch };
@@ -168,13 +170,58 @@ describe("ProjectBotView", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Choose the agent this orchestrator runs on.");
 	});
 
-	it("keeps an existing orchestrator's own look and name on first open and marks it set up, with no pop-up", () => {
-		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: { ...bot, setUp: false } };
-		state.ensure.data = { state: "switching" };
-		show();
-		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-		expect(setBot).toHaveBeenCalledTimes(1);
-		expect(setBot).toHaveBeenCalledWith({ setUp: true });
+	describe("on the first open of a project V2 converted", () => {
+		beforeEach(() => useUiStore.setState({ settingsModal: null }));
+		const unopened = (extra: object = {}) => ({ id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: { ...bot, setUp: false }, ...extra });
+		const history = { id: "ao-orchestrator-1", kind: "orchestrator", mode: "chat", isTerminated: false };
+
+		it("asks what it works toward with its name and look kept, and saves only the objective picked", async () => {
+			state.workspace = unopened();
+			show();
+			expect(ensureEnabled).toHaveBeenLastCalledWith(false);
+			expect(setBot).not.toHaveBeenCalled();
+			await userEvent.click(screen.getByRole("radio", { name: /PR Reviewer/ }));
+			await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+			expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Ops");
+			await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+			expect(setBot.mock.calls.map(([body]) => body)).toEqual([{ setUp: true, objective: "Keep my PR review queue clear and tell me which reviews need me.", objectiveTemplate: "pr-reviewer" }]);
+		});
+
+		it("skips with nothing but the set-up mark, and does not ask again", async () => {
+			state.workspace = unopened();
+			const view = show();
+			await userEvent.click(screen.getByRole("button", { name: "Skip" }));
+			expect(setBot.mock.calls.map(([body]) => body)).toEqual([{ setUp: true }]);
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			state.workspace = unopened({ identity: bot });
+			view.rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			expect(ensureEnabled).toHaveBeenLastCalledWith(true);
+		});
+
+		it("opens existing history behind the question instead of holding it", () => {
+			state.workspace = unopened({ sessions: [history] });
+			show();
+			expect(screen.getByRole("dialog")).toBeInTheDocument();
+			expect(screen.getByText("chat ao-orchestrator-1")).toBeInTheDocument();
+			expect(ensureEnabled).toHaveBeenLastCalledWith(true);
+		});
+
+		it("asks only a Cloud project's creator, and nobody until it knows who is signed in", () => {
+			state.workspace = unopened({ kind: "cloud", cloudOrgId: "org-1", cloudCreatedByUserId: "user-me" });
+			state.cloudUserId = undefined;
+			const view = show();
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			expect(setBot).not.toHaveBeenCalled();
+			state.cloudUserId = "user-me";
+			view.rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
+			expect(screen.getByRole("dialog")).toBeInTheDocument();
+			view.unmount();
+			state.cloudUserId = "teammate";
+			show();
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			expect(setBot.mock.calls.map(([body]) => body)).toEqual([{ setUp: true }]);
+		});
 	});
 
 	it("tells the user to update a host whose daemon predates V2", () => {
