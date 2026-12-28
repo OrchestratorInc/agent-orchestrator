@@ -6318,8 +6318,10 @@ export function Timeline({
 			return added ? indexes.sort((a, b) => a - b) : indexes;
 		},
 	});
+	const migratingPadding = useRef(false);
 	virtualizer.shouldAdjustScrollPositionOnItemSizeChange = virtualized
 		? (item, _delta, instance) => {
+			if (migratingPadding.current) return false;
 			const scrollOffset = instance.scrollElement
 				? instance.scrollElement.scrollTop
 				: (instance.scrollOffset ?? 0) + instance.scrollAdjustments;
@@ -6334,9 +6336,14 @@ export function Timeline({
 		if (prevPaddedRows.current === paddedRows) return;
 		const delta = paddedRows ? CHAT_TURN_GAP : -CHAT_TURN_GAP;
 		prevPaddedRows.current = paddedRows;
-		for (let index = 1; index < groupKeys.length; index += 1) {
-			const cached = virtualizer.itemSizeCache.get(groupKeys[index]!);
-			if (cached !== undefined) virtualizer.resizeItem(index, Math.max(0, cached + delta));
+		migratingPadding.current = true;
+		try {
+			for (let index = 1; index < groupKeys.length; index += 1) {
+				const cached = virtualizer.itemSizeCache.get(groupKeys[index]!);
+				if (cached !== undefined) virtualizer.resizeItem(index, Math.max(0, cached + delta));
+			}
+		} finally {
+			migratingPadding.current = false;
 		}
 		if (virtualContent.current) {
 			for (const child of Array.from(virtualContent.current.children)) {
