@@ -1285,6 +1285,11 @@ export function artifactImageSource(cfg: ServerConfig, sessionId: string, path: 
 	return { uri: version ? `${url}?v=${encodeURIComponent(version)}` : url, headers: authHeaders(cfg) };
 }
 
+export function artifactThumbnailSource(cfg: ServerConfig, sessionId: string, path: string, version: string | undefined, edge: number): { uri: string; headers: Record<string, string> } | undefined {
+	const source = artifactImageSource(cfg, sessionId, path, version);
+	return source && { ...source, uri: `${source.uri}${source.uri.includes("?") ? "&" : "?"}thumb=${edge}` };
+}
+
 /**
  * What an image a markdown artifact names should load: a file of the artifact
  * folder (beside the document, or by its absolute path into the folder, as an

@@ -1,6 +1,7 @@
 import {
 	artifactFileUrl,
 	artifactImageSource,
+	artifactThumbnailSource,
 	artifactMarkdownImageSource,
 	artifactSavedVersionSource,
 	artifactStreamSource,
@@ -53,6 +54,8 @@ export type ArtifactsBackend = {
 	/** Where an image file loads from; undefined for a path that cannot be requested. */
 	imageSource(sessionId: string, path: string, version?: string): ArtifactSource | undefined;
 	imageStatus?(path: string, signal: AbortSignal): Promise<number>;
+	/** A copy of an image scaled to fit `edge` pixels; absent where only the whole file can be read. */
+	thumbnailSource?(sessionId: string, path: string, version: string | undefined, edge: number): ArtifactSource | undefined;
 	/** Where a web view loads a file by itself: a page, or media. */
 	webSource(sessionId: string, path: string): ArtifactSource | undefined;
 	/**
@@ -104,6 +107,7 @@ export function daemonArtifactsBackend(config: ServerConfig): ArtifactsBackend {
 		text: (sessionId, path, signal) => getArtifactText(config, sessionId, path, { signal }),
 		page: (sessionId, path, signal) => getArtifactPage(config, sessionId, path, { signal }),
 		imageSource: (sessionId, path, version) => artifactImageSource(config, sessionId, path, version),
+		thumbnailSource: (sessionId, path, version, edge) => artifactThumbnailSource(config, sessionId, path, version, edge),
 		webSource: (sessionId, path) => {
 			const uri = artifactFileUrl(config, sessionId, path);
 			return uri ? { uri, headers: authHeaders(config) } : undefined;
