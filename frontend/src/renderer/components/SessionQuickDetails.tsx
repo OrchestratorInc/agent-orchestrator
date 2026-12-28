@@ -552,7 +552,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<div className="flex flex-col gap-0.5" data-testid="quick-details-prs-section">
 						{visiblePrs.map((pr) => {
 							const summary = prSummary(pr);
-							const effectiveState = pr.state === "open" && summary?.state === "merged" ? "merged" : pr.state;
+							const effectiveState = summary?.state === "merged" ? "merged" : pr.state;
 							const PrIcon = prIcons[effectiveState].icon;
 							const effectiveFacts = summary
 								? {
