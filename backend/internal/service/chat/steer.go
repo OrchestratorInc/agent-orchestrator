@@ -14,7 +14,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // Steering: guidance delivered into a turn that is already running.
@@ -386,25 +385,24 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	providerMessage = c.providerImages(excerptDeliveryMessage(providerMessage))
 	sentAt := c.now()
 	ref, err := steerer.Steer(ctx, target, providerMessage)
-	var classified error
 	if err != nil {
-		classified = classify(err)
-	}
-	refused := errors.Is(err, ports.ErrChatNoSteerableTurn) || errors.Is(err, ports.ErrChatTurnNotSteerable) || errors.Is(err, ports.ErrChatSteerContentUnsupported) || errors.Is(classified, ErrProviderRefused)
-	switch chatflow.SteerResult(err == nil, refused) {
-	case chatflow.SteerHeld:
-		return PromoteQueuedTurnResult{}, settleUncertain(errors.Errorf("steer queued turn %s: %w", turnID, err))
-	case chatflow.SteerReleased:
-		release()
+		classified := classify(err)
 		switch {
 		case errors.Is(err, ports.ErrChatNoSteerableTurn):
+			release()
 			return PromoteQueuedTurnResult{}, ErrNoActiveTurn
 		case errors.Is(err, ports.ErrChatTurnNotSteerable):
+			release()
 			return PromoteQueuedTurnResult{}, errors.Errorf("%w: %w", ErrTurnNotSteerable, err)
 		case errors.Is(err, ports.ErrChatSteerContentUnsupported):
+			release()
 			return PromoteQueuedTurnResult{}, errors.Errorf("%w: %w", ErrSteerContentUnsupported, err)
-		default:
+		case errors.Is(classified, ErrProviderRefused):
+			release()
 			return PromoteQueuedTurnResult{}, classified
+		default:
+			return PromoteQueuedTurnResult{}, settleUncertain(
+				errors.Errorf("steer queued turn %s: %w", turnID, err))
 		}
 	}
 	landed := ref.ProviderTurnID

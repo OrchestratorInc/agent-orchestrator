@@ -3,14 +3,15 @@ package chat
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 // clientPayloadHash binds a client message ID to the request as received,
@@ -37,7 +38,7 @@ func clientPayloadHash(msg ports.ChatUserMessage) (string, error) {
 	if err != nil {
 		return "", errors.Errorf("encode client message payload: %w", err)
 	}
-	return chatflow.PayloadHash(payload), nil
+	return fmt.Sprintf("%x", sha256.Sum256(payload)), nil
 }
 
 // Prompt formatting is server-owned, so changing it must not change the identity
@@ -94,8 +95,11 @@ func sentMessageReceipt(ctx context.Context, st Store, conversationID string, ms
 			if err != nil {
 				return domain.ConversationTurn{}, false, err
 			}
-			if !chatflow.DuplicateMatches(existing.ClientPayloadHash, hash,
-				existing.ClientPayloadHash == "" && legacyMessageMatches(existing, msg)) {
+			if existing.ClientPayloadHash != "" {
+				if existing.ClientPayloadHash != hash {
+					return domain.ConversationTurn{}, false, domain.ErrClientMessageConflict
+				}
+			} else if !legacyMessageMatches(existing, msg) {
 				return domain.ConversationTurn{}, false, domain.ErrClientMessageConflict
 			}
 		}

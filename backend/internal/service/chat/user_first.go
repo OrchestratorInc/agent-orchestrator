@@ -10,7 +10,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
@@ -355,7 +354,13 @@ func (c *Controller) orderUserFirst(ctx context.Context) {
 	}
 	before := queuedBatchIDs(queue)
 	rank := func(q domain.QueuedTurn) int {
-		return chatflow.QueuePriority(typedByUser(q), resumesUser(q))
+		switch {
+		case typedByUser(q):
+			return 0
+		case resumesUser(q):
+			return 1
+		}
+		return 2
 	}
 	slices.SortStableFunc(queue, func(a, b domain.QueuedTurn) int { return rank(a) - rank(b) })
 	if after := queuedBatchIDs(queue); !slices.Equal(before, after) {
@@ -368,13 +373,11 @@ func (c *Controller) orderUserFirst(ctx context.Context) {
 // userRun is how many leading messages a turn takes: the user's own go without what waits behind them, and an earlier
 // request of theirs goes alone, since the user sees that turn's reply.
 func userRun(queue []domain.QueuedTurn) int {
-	return chatflow.BatchSize(batchEntries(queue, false), true)
-}
-
-func batchEntries(queue []domain.QueuedTurn, boundaries bool) []chatflow.BatchEntry {
-	entries := make([]chatflow.BatchEntry, len(queue))
-	for i, message := range queue {
-		entries[i] = chatflow.BatchEntry{Boundary: boundaries && message.ProviderSwitchJSON != "", UserSent: typedByUser(message), Resumed: resumesUser(message)}
+	if len(queue) > 0 && resumesUser(queue[0]) {
+		return 1
 	}
-	return entries
+	if i := slices.IndexFunc(queue, func(q domain.QueuedTurn) bool { return !typedByUser(q) }); i > 0 {
+		return i
+	}
+	return len(queue)
 }

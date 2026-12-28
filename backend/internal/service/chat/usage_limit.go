@@ -13,7 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatqueue"
 )
 
 // ErrUsageLimitAutoResumeInvalid rejects a source that cannot safely resume.
@@ -410,7 +410,7 @@ func (s *Service) backfillUsageLimitReset(ctx context.Context, conversationID, p
 }
 
 func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, sessionID domain.SessionID) error {
-	if !chatflow.RetrySourceEligible(string(source.State), source.RolledBackAt != nil) || source.UsageLimit == nil || source.HandledBySessionID != sessionID {
+	if source.State != domain.TurnStateFailed || source.RolledBackAt != nil || source.UsageLimit == nil || source.HandledBySessionID != sessionID {
 		return errors.Errorf("%w: this turn is not an actionable usage-limit failure", ErrUsageLimitAutoResumeInvalid)
 	}
 	if source.UsageLimit.ResetsAt == nil {
@@ -424,8 +424,14 @@ func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitS
 	if err != nil {
 		return err
 	}
-	if err := retryPromptRefusal(prompt.ActiveLineage, prompt.Origin, source.ProviderTurnID != "", events); err != nil {
-		return err
+	if !prompt.ActiveLineage {
+		return ErrRetryStaleBranch
+	}
+	if prompt.Origin != domain.MessageOriginHuman && (!events || prompt.Origin != domain.MessageOriginAutomation) {
+		return ErrTurnNotRetryable
+	}
+	if source.ProviderTurnID == "" {
+		return ErrRetryDeliveryUncertain
 	}
 	if _, retried, err := turns.RetryTurnIDForSource(ctx, source.ConversationID, source.ID); err != nil {
 		return err
@@ -466,7 +472,7 @@ func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string, arm
 	if err := validateUsageLimitSource(ctx, c.store, store, source, c.sessionID); err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	if source.UsageLimit.ArmVersion != armVersion || !chatflow.UsageResumeDue(source.UsageLimit.AutoResume, source.UsageLimit.ResetsAt, source.UsageLimit.RequiresVerification, c.now()) {
+	if source.UsageLimit.ArmVersion != armVersion || !chatqueue.UsageResumeDue(source.UsageLimit.AutoResume, source.UsageLimit.ResetsAt, source.UsageLimit.RequiresVerification, c.now()) {
 		return domain.ConversationTurn{}, domain.ErrConversationAutoResumeNotDue
 	}
 	return c.retryTurnLocked(ctx, turnID, &armVersion, LimitResolvedAutoResumed)

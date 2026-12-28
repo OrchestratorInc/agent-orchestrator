@@ -32,7 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatqueue"
 )
 
 const (
@@ -2166,7 +2166,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 	if source.ConversationID != c.conversation.ID {
 		return domain.ConversationTurn{}, errors.Errorf("%w: %s", domain.ErrNoConversationTurn, turnID)
 	}
-	if !chatflow.RetrySourceEligible(string(source.State), source.RolledBackAt != nil) {
+	if source.State != domain.TurnStateFailed || source.RolledBackAt != nil {
 		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
 	}
 
@@ -2177,19 +2177,25 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 	if err != nil {
 		return domain.ConversationTurn{}, errors.Errorf("read retry prompt %s: %w", turnID, err)
 	}
-
-	// A dispatch the provider never acknowledged may still have been accepted:
-	// settling it failed was AO's safe guess, not a fact about delivery.
-	// Re-dispatching such a prompt could run the work twice, which is the one
-	// outcome a retry must never have. Refuse until the caller confirms.
-	if err := retryPromptRefusal(prompt.ActiveLineage, prompt.Origin, source.ProviderTurnID != "", true); err != nil {
-		return domain.ConversationTurn{}, errors.Errorf("%w: %s", err, turnID)
+	if !prompt.ActiveLineage {
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrRetryStaleBranch, turnID)
 	}
 	// An event's prompt (a review comment, a CI failure, an orchestrator message)
 	// is sent again as it was, like a human one: a turn it started that failed on
 	// a timeout or a dropped connection is otherwise stuck with no way to finish.
 	// A limited one resumes through its continuation below instead.
 	limitedEvent := prompt.Origin == domain.MessageOriginAutomation && source.UsageLimit != nil
+	if prompt.Origin != domain.MessageOriginHuman && prompt.Origin != domain.MessageOriginAutomation {
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrTurnNotRetryable, turnID)
+	}
+
+	// A dispatch the provider never acknowledged may still have been accepted:
+	// settling it failed was AO's safe guess, not a fact about delivery.
+	// Re-dispatching such a prompt could run the work twice, which is the one
+	// outcome a retry must never have. Refuse until the caller confirms.
+	if source.ProviderTurnID == "" {
+		return domain.ConversationTurn{}, errors.Errorf("%w: %s", ErrRetryDeliveryUncertain, turnID)
+	}
 
 	// The replay check comes before the busy check on purpose: returning an
 	// already-recorded attempt must stay true even while that attempt runs.
@@ -2955,7 +2961,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	c.queuedSwitchAsked = false
 	c.mu.Unlock()
 
-	if !chatflow.ClaimQueuedAllowed(false, busy, pauseDrain) {
+	if busy || pauseDrain {
 		// Something already claimed the agent, or SwitchAndContinue is holding the
 		// queue until the replacement turn is dispatched ahead of it.
 		return nil
@@ -2978,7 +2984,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	if !allowDispatch || c.waitingForResume(ctx) {
 		return nil
 	}
-	if held, err := c.queueHeld(ctx); err != nil || !chatflow.ClaimQueuedAllowed(held, false, false) {
+	if held, err := c.queueHeld(ctx); err != nil || held {
 		return err
 	}
 	// The provider cannot take a prompt while a rollback is unsettled. Queued work
@@ -5365,7 +5371,7 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		c.mu.Lock()
 		stoppedByDaemon := c.daemonStoppedTurn != "" && c.daemonStoppedTurn == event.ProviderTurnID
 		c.mu.Unlock()
-		releaseQueue := chatflow.ReleaseQueueAfterTurn(string(settledTurnState(event)), stoppedByDaemon, errors.Is(event.Err, ports.ErrChatPromptStalled))
+		releaseQueue := chatqueue.ReleaseQueueAfterTurn(string(settledTurnState(event)), stoppedByDaemon, errors.Is(event.Err, ports.ErrChatPromptStalled))
 		if !releaseQueue && !reauthRequired && c.userWaits(ctx) {
 			_, background := c.backgroundTurn(ctx, event.ProviderTurnID)
 			if background || stoppedByDaemon {
@@ -6193,20 +6199,4 @@ func commandDetailCreatedPRs(detail []byte) []string {
 		return nil
 	}
 	return domain.CreatedPRURLs(d.Command, d.Output)
-}
-
-func retryPromptRefusal(active bool, origin domain.MessageOrigin, delivered, events bool) error {
-	if !events && origin == domain.MessageOriginAutomation {
-		origin = ""
-	}
-	switch chatflow.RetryPromptDecision(active, string(origin), delivered) {
-	case chatflow.RetryStaleBranch:
-		return ErrRetryStaleBranch
-	case chatflow.RetryNotAuthored:
-		return ErrTurnNotRetryable
-	case chatflow.RetryUncertain:
-		return ErrRetryDeliveryUncertain
-	default:
-		return nil
-	}
 }

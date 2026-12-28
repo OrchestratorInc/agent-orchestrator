@@ -14,7 +14,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatflow"
 )
 
 type batchInputError struct {
@@ -146,7 +145,14 @@ func queuedBatchIDs(batch []domain.QueuedTurn) []string {
 // (the claim puts those first, see domain.TypedFirst). It stops before a message sent to
 // another agent, which waits for its switch.
 func drainRun(queue []domain.QueuedTurn) int {
-	return chatflow.BatchSize(batchEntries(queue, true), false)
+	if len(queue) == 0 {
+		return 0
+	}
+	n := 1
+	for n < len(queue) && queue[n].ProviderSwitchJSON == "" {
+		n++
+	}
+	return n
 }
 
 func (c *Controller) overflowable(item batchInputItem) bool {
