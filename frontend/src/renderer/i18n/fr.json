@@ -753,7 +753,7 @@
 	"cloudCredential.googleLoginDescription": "Connectez-vous dans le navigateur avec le compte Google que vous utilisez avec Antigravity.",
 	"cloudCredential.sessionSignIn": "Se connecter dans chaque session",
 	"cloudCredential.sessionSignInDescription": "{{agent}} vous demande d’approuver la connexion dans le terminal de chaque session cloud. Toute personne pouvant utiliser cette session peut utiliser cette connexion.",
-	"cloudCredential.sessionSignInRemove": "Les nouvelles sessions cloud ne pourront plus utiliser {{agent}}. Les sessions où vous êtes déjà connecté conservent leur connexion jusqu’à leur suppression.",
+	"cloudCredential.sessionSignInRemove": "Les nouvelles sessions cloud ne pourront plus utiliser {{agent}}. Les sessions en cours continuent, mais si l’une d’elles redémarre, il faudra reconnecter {{agent}}. La connexion reste dans chaque session jusqu’à sa suppression.",
 	"cloudCredential.googleLoginUnavailable": "La connexion à Antigravity n’est pas disponible dans cette version.",
 	"cloudCredential.chatgptLoginUnavailable": "Une fenêtre de navigateur s’ouvrira afin que vous puissiez vous connecter avec le compte ChatGPT associé à votre abonnement Codex. Aucun jeton d’accès n’est collé ni affiché.",
 	"cloudCredential.failed": "Impossible de connecter l'identifiant. Veuillez réessayer.",

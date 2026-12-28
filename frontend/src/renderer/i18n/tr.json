@@ -1051,7 +1051,7 @@
 	"cloudCredential.googleLoginDescription": "Tarayıcıda Antigravity ile kullandığınız Google hesabıyla oturum açın.",
 	"cloudCredential.sessionSignIn": "Her oturumda giriş yap",
 	"cloudCredential.sessionSignInDescription": "{{agent}}, her bulut oturumunun terminalinde girişi onaylamanızı ister. O oturumu kullanabilen herkes bu girişi kullanabilir.",
-	"cloudCredential.sessionSignInRemove": "Yeni bulut oturumları artık {{agent}} kullanamaz. Zaten giriş yaptığınız oturumlar, siz silene kadar girişlerini korur.",
+	"cloudCredential.sessionSignInRemove": "Yeni bulut oturumları artık {{agent}} kullanamaz. Çalışan oturumlar devam eder, ancak yeniden başlayan bir oturum için {{agent}} yeniden bağlanmalıdır. Giriş bilgisi, siz silene kadar her oturumda kalır.",
 	"cloudCredential.googleLoginUnavailable": "Bu sürümde Antigravity ile oturum açma kullanılamıyor.",
 	"cloudCredential.failed": "Kimlik bilgisi bağlanamadı. Lütfen yeniden deneyin.",
 	"cloudCredential.invalid": "Kontrol düzlemi bu kimlik bilgisini doğrulayamadı (durum: {{state}}). Jetonu denetleyip yeniden deneyin.",

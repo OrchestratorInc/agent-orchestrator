@@ -242,7 +242,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** @description Removes an account. 409 AGENT_ACCOUNT_IN_USE while a live session runs on it: move or end those sessions first. Removing an agent's default makes its most recently checked other account the default. */
+        /** @description Removes an account, also while live sessions run on it. Such a session then uses the agent's default account, or needs the agent signed in again when none is left. A running session_sign_in session carries on with the login in its sandbox, and needs the opt-in again once it restarts. Removing an agent's default makes its most recently checked other account the default. */
         delete: operations["removeAgentAccount"];
         options?: never;
         head?: never;
