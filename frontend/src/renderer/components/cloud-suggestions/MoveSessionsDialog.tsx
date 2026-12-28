@@ -58,7 +58,7 @@ function rowStatus(move: SessionMove): RowStatus {
  * cloud, Move N). Each row runs the same checks and the same move as the
  * single-session dialog (useSessionMove); the sessions move one after another
  * so a failure is reported on its own row and the rest still move. Mounted
- * once, by CloudSuggestionsHost.
+ * once, beside the shell.
  */
 export function MoveSessionsDialog() {
 	const request = useCloudSuggestionsStore((state) => state.batchMove);
@@ -234,6 +234,11 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 		onState(session.id, move, { status, changes, untracked, withheld, artifactFiles, artifactBytes, access, repos, completeFailed, warned });
 	});
 	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
+	const step = !move.step || move.step === "clone"
+		? t("move.moving")
+		: move.step === "project"
+			? t("move.step.project", { repo: move.repoName })
+			: t(`move.step.${move.step}`, { branch: move.branch });
 	const detail =
 		status === "checking"
 			? t("move.loading")
@@ -241,13 +246,7 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 				// Signing in or connecting GitHub is asked for once, above the rows.
 				? access ? t("move.waitingForAccess") : move.unavailable ?? ""
 				: status === "moving"
-					? move.step
-						? move.step === "project"
-							? t("move.step.project", { repo: move.repoName })
-							: move.step === "clone"
-								? t("move.moving")
-								: t(`move.step.${move.step}`, { branch: move.branch })
-						: t("move.moving")
+					? [step, move.progress?.text].filter(Boolean).join(" · ")
 					: status === "moved"
 						? completeFailed ? t("move.completeFailed") : t("move.done")
 						: status === "failed" && move.error
@@ -273,9 +272,11 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 			</span>
 			<span className="min-w-0 flex-1">
 				<span className="block truncate text-settings-label">{session.title}</span>
+				<span role="status" className="sr-only">{status === "moving" ? [step, move.progress?.announced].filter(Boolean).join(" · ") : null}</span>
 				<span
 					className={cn("block text-xs", status === "failed" ? "text-destructive" : completeFailed ? "text-warning" : "text-settings-muted")}
 					role={status === "failed" || completeFailed ? "alert" : undefined}
+					aria-hidden={status === "moving"}
 				>
 					{detail}
 				</span>

@@ -34,6 +34,12 @@ func ConfigureTreeCancellation(cmd *exec.Cmd) {
 	cmd.Cancel = func() error { return killProcessTree(cmd) }
 }
 
+// ConfigureTreeTermination is ConfigureTreeCancellation that first gives the tree grace to exit, except on Windows.
+func ConfigureTreeTermination(cmd *exec.Cmd, grace time.Duration) {
+	configureProcessGroup(cmd)
+	cmd.Cancel = func() error { return terminateProcessTree(cmd, grace) }
+}
+
 // CleanupTree kills any process still running in cmd's process group on Unix,
 // so helpers a command started cannot outlive it even when the command exits
 // successfully. Call after Run or Wait returns. A command that never started,

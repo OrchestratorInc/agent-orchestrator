@@ -535,7 +535,7 @@ export function cloudInputActivity(event: CloudClientEvent, turnID: string | und
 		requestId,
 		detail: {
 			inputMode: mode,
-			...(payload.async === true ? { inputAsync: true } : {}),
+			...(payload.async === true ? { inputAsync: true, askedInTurnId: turnID } : {}),
 			message,
 			...(schema ? { schema } : {}),
 			...(mode === "url" && typeof payload.url === "string" ? { url: payload.url } : {}),
@@ -1360,6 +1360,7 @@ export function cloudConversationSnapshot(
 					text: steerText,
 					...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
 					...steerOrigin(payload),
+					authorName: promptAuthorName(payload, viewerUserId),
 					clientMessageId: typeof clientMessageID === "string" ? clientMessageID : undefined,
 					// Deleted while the agent was taking it: it got the message anyway.
 					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
@@ -1448,7 +1449,7 @@ export function cloudConversationSnapshot(
 				origin: "human",
 				clientMessageId: message?.clientMessageId ?? key,
 				...(message
-					? { queuedTurnId: queuedTurnID, cloudAttachments: message.cloudAttachments, mentions: message.mentions, asideId: message.asideId, content: message.content }
+					? { queuedTurnId: queuedTurnID, authorName: message.authorName, cloudAttachments: message.cloudAttachments, mentions: message.mentions, asideId: message.asideId, content: message.content }
 					: mentionsOf(payload)),
 			},
 			createdAt: event.createdAt,
