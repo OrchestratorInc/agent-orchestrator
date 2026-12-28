@@ -31,8 +31,9 @@ import { ChatImageDialog } from "./ChatImage";
 import { readAttachmentNames } from "../../lib/chat-attachment-names";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
-import { withoutAnnotationPlaceholder } from "./ChatTimelineItems";
+import { USER_BODY_CLASS, withoutAnnotationPlaceholder } from "./ChatTimelineItems";
 import { markdownPreviewLines } from "./AsideMarker";
+import { UserMarkdown } from "./ChatMarkdown";
 import { AutomationMessage, automationOf, pullRequestBursts, pullRequestFeedbackOf, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { AgentFiles, agentParts, AgentProse, relayedVia, workerUpdatesOf } from "./WorkerUpdates";
@@ -428,12 +429,12 @@ function QueuedMessageRowContent({
 /** The glyph that says what kind of row a relayed message is. */
 const relayGlyph = (lead: ConversationMessage) => (pullRequestFeedbackOf(lead) ? GitPullRequest : lead.senderSessionId ? Bot : CircleAlert);
 
-/** Who sent a relayed message, and what it says and attaches, without the sender prefix its text may carry. */
-function relayParts(message: ConversationMessage): { name?: string; said: Parameters<typeof AgentFiles>[0]["files"] } {
+/** Who sent a relayed message, and what it says and attaches, without the sender prefix its text may carry. `typed` marks an automation's prompt, which a person wrote. */
+function relayParts(message: ConversationMessage): { name?: string; said: Parameters<typeof AgentFiles>[0]["files"]; typed?: boolean } {
 	const updates = workerUpdatesOf(message);
 	if (updates.length === 1) return { name: updates[0]!.name, said: updates[0]! };
 	const via = relayedVia(message);
-	return { name: via?.name || message.senderLabel, said: agentParts(via?.body ?? message.text, message.cloudAttachments) };
+	return { name: via?.name || message.senderLabel, said: agentParts(via?.body ?? message.text, message.cloudAttachments), typed: via?.automation };
 }
 
 /**
@@ -553,11 +554,11 @@ function QueuedRelayRow({ relay, lead, burst, hiddenFromView, portalContainer, d
 				<div className="flex min-w-0 flex-col gap-3 p-3">
 					{relay.messages.map((message) => {
 						if (automationOf(message)) return <AutomationMessage key={message.id} message={message} queued fallback={null} />;
-						const { said } = relayParts(message);
+						const { said, typed } = relayParts(message);
 						return (
 							<div key={message.id} className="min-w-0">
 								<AgentFiles files={said} />
-								<AgentProse text={said.body} />
+								{typed ? <div className={USER_BODY_CLASS}><UserMarkdown text={said.body} /></div> : <AgentProse text={said.body} />}
 							</div>
 						);
 					})}
