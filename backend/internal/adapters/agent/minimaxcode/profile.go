@@ -305,7 +305,7 @@ func refreshProfileCredentials(ctx context.Context, target, source string) error
 	// sign-out. A source without one never signed in, so a sign-in made inside
 	// the session stays, with its region.
 	keepSignIn := false
-	if hasSourceAuth && oauthAuthStatus(target) == ports.AgentAuthStatusConfigured {
+	if oauthAuthStatus(target) == ports.AgentAuthStatusConfigured {
 		used, err := hasAuthState(stagedAuth)
 		if err != nil {
 			return err

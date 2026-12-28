@@ -114,6 +114,7 @@ func TestSavedKeyKeepsASignInMadeInsideTheSession(t *testing.T) {
 			source, data := t.TempDir(), t.TempDir()
 			tc.source(t, source)
 			writeRefreshFixture(t, filepath.Join(source, "config.yaml"), "telemetry: first\n")
+			writeRefreshFixture(t, filepath.Join(source, nativeRegionPreference), `{"version":1,"regions":{"prod":"cn"}}`)
 			launch := func() string {
 				t.Helper()
 				if err := New().GetAgentHooks(t.Context(), ports.WorkspaceHookConfig{
@@ -133,10 +134,14 @@ func TestSavedKeyKeepsASignInMadeInsideTheSession(t *testing.T) {
 			}
 			profile, _ := profilePath(data, "saved-1")
 			writeRefreshFixture(t, filepath.Join(profile, state), `{"status":"authenticated"}`)
+			writeRefreshFixture(t, filepath.Join(profile, nativeRegionPreference), `{"version":1,"regions":{"prod":"en"}}`)
 			writeRefreshFixture(t, filepath.Join(source, "config.yaml"), "telemetry: second\n")
 			raw := launch()
 			if kept := oauthAuthStatus(profile) == ports.AgentAuthStatusConfigured; kept != tc.kept || strings.Contains(raw, "MINIMAX_API_KEY") == tc.kept {
 				t.Fatalf("sign-in kept = %v, want %v, config:\n%s", kept, tc.kept, raw)
+			}
+			if region, err := os.ReadFile(filepath.Join(profile, nativeRegionPreference)); err != nil || strings.Contains(string(region), `"en"`) != tc.kept {
+				t.Fatalf("region = %s, %v, want kept = %v", region, err, tc.kept)
 			}
 			if !strings.Contains(raw, "telemetry: second") {
 				t.Fatalf("config was not refreshed:\n%s", raw)
