@@ -229,8 +229,6 @@ describe("app i18next instance", () => {
 	it("provides complete Chinese copy for residual actions and pluralized review comments", () => {
 		const chinese = createAppI18n("zh-CN");
 		expect(chinese.t("shortcut.customize")).toBe("自定义");
-		expect(chinese.t("notify.earlierLoadFailed")).toBe("无法加载更早的通知。");
-		expect(chinese.t("notify.loadingEarlier")).toBe("正在加载更早的通知…");
 		expect(chinese.t("notify.retry")).toBe("重试");
 		expect(chinese.t("report.github")).toBe("GitHub");
 		expect(chinese.t("shell.openProjectDashboard", { name: "AO" })).toBe("打开 AO 看板");

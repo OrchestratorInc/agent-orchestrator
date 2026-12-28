@@ -384,7 +384,7 @@ vi.mock("../hooks/useAgentInventoryTelemetry", async (importOriginal) => ({
 	useSetupCheckedTelemetry: () => undefined,
 }));
 
-vi.mock("../components/NotificationRuntime", () => ({ NotificationRuntime: () => null }));
+vi.mock("../components/NotificationRuntime", () => ({ NotificationRuntime: () => null, readAllNotifications: () => undefined }));
 vi.mock("../components/cloud-suggestions/CloudSuggestionsHost", () => ({ CloudSuggestionsHost: () => null }));
 vi.mock("../components/HarnessUpdateNotice", () => ({
 	HarnessUpdateNotice: ({ enabled }: { enabled: boolean }) => {

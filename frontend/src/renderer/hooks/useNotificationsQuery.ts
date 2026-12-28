@@ -26,10 +26,7 @@ export function useNotificationsQuery(status: NotificationListStatus, enabled = 
 	});
 }
 
-/**
- * Opening the notification panel is the acknowledgement — there is no manual
- * "mark all read" control any more, so this mutation is fired on open.
- */
+/** Marks notifications read: a clicked desktop notification, or every one from the command palette. */
 export function useMarkAllNotificationsReadMutation() {
 	const queryClient = useQueryClient();
 	return useMutation({

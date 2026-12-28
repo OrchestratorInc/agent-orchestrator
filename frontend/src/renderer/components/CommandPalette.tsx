@@ -3,7 +3,7 @@ import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeft, Check, ChevronRight, CircleAlert, Coffee, Loader2, Smartphone } from "@/components/app-icons";
+import { ArrowLeft, Bell, Check, ChevronRight, CircleAlert, Coffee, Loader2, Smartphone } from "@/components/app-icons";
 import { effectiveShortcutBindings, shortcutBindingKeys, type AppShortcutId } from "../../shared/shortcuts";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -54,6 +54,7 @@ import {
 import { iconForCommand } from "../lib/command-palette-icons";
 import { pullRequestPreviewQueryOptions } from "../hooks/usePullRequestPreview";
 import { queryClient as sharedQueryClient } from "../lib/query-client";
+import { readAllNotifications } from "./NotificationRuntime";
 import { prStateIcon } from "./PRPills";
 import { pickerArtifacts, rankArtifacts, searchArtifacts, type PickerArtifact } from "../lib/artifact-picker";
 import { readOpenedArtifacts } from "../lib/opened-artifacts";
@@ -666,7 +667,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					: {}),
 			}),
 			...buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, windows: isWindowsPlatform(), notificationsEnabled, prefs }),
-			// The footer's Connect mobile, which has no route.
+			// Reading notifications and the footer's Connect mobile, which have no route.
+			{ id: "global-read-notifications", group: "global" as const, title: t("notify.markAllRead"), icon: <Bell aria-hidden="true" />, keywords: ["notifications", "alerts", "badge", "unread", "clear"], searchOnly: true, action: { kind: "run" as const, run: readAllNotifications } },
 			...(isMac && stayAwake.supported
 				? [{ id: "global-stay-awake", group: "global" as const, title: t("awake.title"), icon: <Coffee aria-hidden="true" />, keywords: ["awake", "sleep", "caffeinate", "lid closed", "keep awake"], searchOnly: true, toggled: stayAwake.on, keepOpen: true, action: { kind: "run" as const, run: () => stayToggleRef.current() } }]
 				: []),

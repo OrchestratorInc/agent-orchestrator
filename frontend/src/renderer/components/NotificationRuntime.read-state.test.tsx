@@ -13,7 +13,7 @@ vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionRepo
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}) }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => vi.fn() }));
 vi.mock("../hooks/useCloudNotifications", () => ({
-	useCloudNotifications: () => ({ items: [], unreadCount: 0 }),
+	useCloudNotifications: () => ({ items: [], unreadCount: 0, markRead: async () => undefined }),
 }));
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ userId: "user-1", baseUrl: "https://cloud.test", ready: false, client: {} }),

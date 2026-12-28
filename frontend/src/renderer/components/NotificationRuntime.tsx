@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useNotificationsQuery } from "../hooks/useNotificationsQuery";
+import { useMarkAllNotificationsReadMutation, useNotificationsQuery } from "../hooks/useNotificationsQuery";
 import { useRemoteComputerUseAlerts } from "../hooks/useRemoteComputerUseAlerts";
 import { useDesktopAttentionReporter } from "../hooks/useDesktopAttentionReporter";
 import { aoBridge } from "../lib/bridge";
@@ -17,7 +17,7 @@ import { useNotificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useCloudNotifications } from "../hooks/useCloudNotifications";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
-import { connectRemoteNotificationStreams, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "../hooks/useRemoteNotifications";
+import { connectRemoteNotificationStreams, markRemoteNotificationsRead, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "../hooks/useRemoteNotifications";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import { ASIDE_REPLY, MENTIONED } from "../lib/cloud-notifications";
 import { CloudMentionRuntime } from "./CloudMentionRuntime";
@@ -26,6 +26,13 @@ const REMOTE_NOTIFICATION_PREFIX = "remote-notification:";
 const CLOUD_NOTIFICATION_PREFIX = "cloud-notification:";
 const EMPTY_CLOUD_NOTIFICATIONS: CloudCpNotification[] = [];
 const notificationKey = (hostId: HostId, id: string) => refKey({ host: hostId, id });
+
+let readAllHandler: (() => void) | undefined;
+
+/** Marks every unread notification the person's settings let through as read, on every machine and Cloud. */
+export function readAllNotifications(): void {
+	readAllHandler?.();
+}
 
 /**
  * This device's notification settings (Settings > Notifications), not the Cloud
@@ -38,7 +45,7 @@ function useDeliveryPreferences(): NotificationPreferences {
 }
 
 /**
- * The person's own settings, for the bell's count. The revamp's kinds are not
+ * The person's own settings, for the badge's count. The revamp's kinds are not
  * muted here: the daemon keeps none of them while the revamp is off, and
  * muting them would leave the count's fast path, which also counts a host
  * whose inbox failed to load, so the badge would differ from main.
@@ -50,7 +57,7 @@ function useOwnPreferences(): NotificationPreferences {
 }
 
 /**
- * The bell's count: what the servers report unread, less the unread rows the
+ * The badge's count: what the servers report unread, less the unread rows the
  * person's preferences ignore. Only the first unread page is loaded, and
  * nothing loads the rest into it, so with more than a page of unread ignored
  * rows on one machine the count stays high by the ignored rows past that page.
@@ -182,6 +189,9 @@ export function NotificationRuntime() {
 	const cloudItems = cloudAll.items ?? EMPTY_CLOUD_NOTIFICATIONS;
 	const cloudItemsRef = useRef(cloudItems);
 	cloudItemsRef.current = cloudItems;
+	const markLocalRead = useMarkAllNotificationsReadMutation().mutateAsync;
+	const readersRef = useRef({ markLocalRead, markCloudRead: cloudAll.markRead, remoteHosts: remoteUnread.hosts });
+	readersRef.current = { markLocalRead, markCloudRead: cloudAll.markRead, remoteHosts: remoteUnread.hosts };
 	const { userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
 	// Whose Cloud inbox is loaded; a new account or organization is a new inbox.
@@ -198,7 +208,7 @@ export function NotificationRuntime() {
 		const { preferences: current, loaded } = preferencesRef.current;
 		return loaded && isNotificationAllowed(current, type, source);
 	}, []);
-	// The same count as the bell's: nothing until the saved preferences load, so
+	// The badge's count: nothing until the saved preferences load, so
 	// a count they would hide never reaches the launcher badge.
 	const unreadCount = preferencesLoaded ? badgeUnreadCount(
 		countPreferences,
@@ -330,11 +340,35 @@ export function NotificationRuntime() {
 	}, [cloudItems, cloudScope, shouldAlert]);
 
 	useEffect(() => {
+		const readAll = () => {
+			const { markLocalRead: readLocal, markCloudRead, remoteHosts } = readersRef.current;
+			const unreadIds = (rows: readonly { id: string; type: string; status: string }[], source: NotificationSource) =>
+				rows.filter((row) => row.status === "unread" && shouldAlert(row.type, source)).map((row) => row.id);
+			const reads: Promise<unknown>[] = [];
+			const local = unreadIds(getCachedNotifications(queryClient.getQueryData<NotificationsCache>(unreadNotificationsQueryKey)), "local");
+			if (local.length > 0) reads.push(readLocal(local));
+			for (const host of remoteHosts) {
+				const ids = unreadIds(host.data?.notifications ?? [], remoteNotificationSource(host.hostId));
+				if (ids.length > 0) reads.push(markRemoteNotificationsRead(host.hostId, ids, queryClient));
+			}
+			const cloud = unreadIds(cloudItemsRef.current, "cloud");
+			if (cloud.length > 0) reads.push(markCloudRead(cloud));
+			void Promise.allSettled(reads);
+			void captureRendererEvent("ao.notifications.read", { scope: "all" });
+		};
+		readAllHandler = readAll;
+		return () => {
+			if (readAllHandler === readAll) readAllHandler = undefined;
+		};
+	}, [queryClient, shouldAlert]);
+
+	useEffect(() => {
 		return aoBridge.notifications.onClick((id) => {
 			if (id.startsWith(CLOUD_NOTIFICATION_PREFIX)) {
 				const notificationId = id.slice(CLOUD_NOTIFICATION_PREFIX.length);
 				const notification = shownCloudNotifications.current.get(id) ??
 					cloudItemsRef.current.find((item) => item.id === notificationId);
+				if (notification?.status === "unread") void readersRef.current.markCloudRead([notification.id]).catch(() => undefined);
 				if (notification?.sessionId && notification.projectId) {
 					recordManualWorkerOpen(notification.sessionId);
 					void captureRendererEvent("ao.notifications.opened", { target: "session" });
@@ -348,7 +382,9 @@ export function NotificationRuntime() {
 					const unread = queryClient.getQueryData<NotificationsPage>(remoteNotificationsQueryKey(host, "unread"));
 					const all = queryClient.getQueryData<NotificationsPage>(remoteNotificationsQueryKey(host, "all"));
 					const notification = shownRemoteNotifications.current.get(id) ?? [...(unread?.notifications ?? []), ...(all?.notifications ?? [])].find((item) => item.id === notificationId);
-					if (notification) openPrimary(notification, host, "desktop_os");
+					if (!notification) return;
+					if (notification.status === "unread") void markRemoteNotificationsRead(host, [notification.id], queryClient).catch(() => undefined);
+					openPrimary(notification, host, "desktop_os");
 				} catch { /* Ignore malformed or obsolete OS notification IDs. */ }
 				return;
 			}
@@ -357,7 +393,9 @@ export function NotificationRuntime() {
 			const notification = [...getCachedNotifications(unread), ...getCachedNotifications(recent)].find(
 				(item) => item.id === id,
 			);
-			if (notification) openPrimary(notification, LOCAL_HOST, "desktop_os");
+			if (!notification) return;
+			if (notification.status === "unread") void readersRef.current.markLocalRead([notification.id]).catch(() => undefined);
+			openPrimary(notification, LOCAL_HOST, "desktop_os");
 		});
 	}, [navigateToSession, openPrimary, queryClient]);
 

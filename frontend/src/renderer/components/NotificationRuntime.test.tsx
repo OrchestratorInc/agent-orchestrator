@@ -2,9 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
-import type { NotificationDTO, NotificationsCache } from "../lib/notifications";
+import { unreadNotificationsQueryKey, type NotificationDTO, type NotificationsCache } from "../lib/notifications";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
-import { NotificationRuntime } from "./NotificationRuntime";
+import { NotificationRuntime, readAllNotifications } from "./NotificationRuntime";
 
 const notifications: NotificationDTO[] = [
 	{
@@ -38,11 +38,13 @@ const unreadCache: NotificationsCache = {
 	pageParams: [""],
 };
 
-const { setBadge, show, clickListeners, navigateToSession, cloud } = vi.hoisted(() => ({
+const { setBadge, show, clickListeners, navigateToSession, markCloudRead, markLocalRead, cloud } = vi.hoisted(() => ({
 	setBadge: vi.fn(),
 	show: vi.fn(),
 	clickListeners: new Set<(id: string) => void>(),
 	navigateToSession: vi.fn(),
+	markCloudRead: vi.fn(async (_ids: string[]) => undefined),
+	markLocalRead: vi.fn(async (_ids: string[]) => 0),
 	// The Cloud inbox CloudNotificationRuntime keeps live; absent until a test loads one.
 	cloud: { data: undefined as { items: CloudCpNotification[]; unreadCount: number } | undefined, orgId: "org-1" },
 }));
@@ -52,7 +54,7 @@ vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionRepo
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}) }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => navigateToSession }));
 vi.mock("../hooks/useCloudNotifications", () => ({
-	useCloudNotifications: () => ({ data: cloud.data, items: cloud.data?.items, unreadCount: cloud.data?.unreadCount ?? 0 }),
+	useCloudNotifications: () => ({ data: cloud.data, items: cloud.data?.items, unreadCount: cloud.data?.unreadCount ?? 0, markRead: markCloudRead }),
 }));
 // The whole shape: the runtime also mounts CloudMentionRuntime, which reads the
 // base URL and client. Not ready, so it loads no notification settings.
@@ -63,6 +65,7 @@ vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: cloud.
 
 vi.mock("../hooks/useNotificationsQuery", () => ({
 	useNotificationsQuery: () => ({ data: unreadCache, isError: false }),
+	useMarkAllNotificationsReadMutation: () => ({ mutateAsync: markLocalRead }),
 }));
 
 vi.mock("../lib/notifications", async (importOriginal) => ({
@@ -140,6 +143,23 @@ function cloudNotification(id: string, overrides: Partial<CloudCpNotification> =
 }
 
 describe("NotificationRuntime Cloud notifications", () => {
+	it("reads a clicked desktop notification, and every unread one from Mark all notifications as read", () => {
+		markLocalRead.mockClear();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(unreadNotificationsQueryKey, unreadCache);
+		const view = render(
+			<QueryClientProvider client={queryClient}>
+				<NotificationRuntime />
+			</QueryClientProvider>,
+		);
+		act(() => { for (const listener of clickListeners) listener("ntf_2"); });
+		expect(markLocalRead).toHaveBeenCalledWith(["ntf_2"]);
+
+		readAllNotifications();
+		expect(markLocalRead).toHaveBeenLastCalledWith(["ntf_1", "ntf_2"]);
+		view.unmount();
+	});
+
 	it("counts Cloud unread in the launcher badge", async () => {
 		setBadge.mockClear();
 		cloud.data = { items: [cloudNotification("c1")], unreadCount: 3 };
@@ -151,9 +171,10 @@ describe("NotificationRuntime Cloud notifications", () => {
 		}
 	});
 
-	it("raises an OS notification for a new Cloud row without replaying the loaded inbox, and opens its session on click", () => {
+	it("raises an OS notification for a new Cloud row without replaying the loaded inbox, and opens and reads its session on click", () => {
 		show.mockClear();
 		navigateToSession.mockClear();
+		markCloudRead.mockClear();
 		cloud.orgId = "org-1";
 		cloud.data = { items: [cloudNotification("old")], unreadCount: 1 };
 		try {
@@ -171,6 +192,7 @@ describe("NotificationRuntime Cloud notifications", () => {
 
 			act(() => { for (const listener of clickListeners) listener("cloud-notification:new"); });
 			expect(navigateToSession).toHaveBeenCalledWith("cloud-proj", "cloud-sess");
+			expect(markCloudRead).toHaveBeenCalledWith(["new"]);
 
 			// Another organization's inbox is a new inbox, not a burst of new rows.
 			cloud.orgId = "org-2";
