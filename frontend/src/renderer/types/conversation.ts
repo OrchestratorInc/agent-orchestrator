@@ -1161,6 +1161,7 @@ export interface ConversationSnapshot {
 	latestSequence: number;
 	oldestSequence: number;
 	hasMoreBefore: boolean;
+	hasUnresolvedTurnReference?: boolean;
 	/** The first provider-backed prompt in the active provider scope. */
 	nativeForkAvailableAfterSequence?: number;
 	activeBranchId?: string;

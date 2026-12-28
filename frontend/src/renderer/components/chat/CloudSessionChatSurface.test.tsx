@@ -5538,6 +5538,26 @@ describe("CloudSessionChatSurface", () => {
 			expect(toSnapshot({ ...session, isTerminated: true, runtimeConnected: true, cloud: { orgId: "org-1", desiredState: "running", observedState: "running" } }, queuedOnly).turns[0].state).toBe("queued");
 		});
 
+		it("never promotes a send that waited past the claim deadline behind a running turn", async () => {
+			const { recordCloudSend } = await import("../../lib/cloud-sent-messages");
+			vi.useFakeTimers({ toFake: ["Date"] });
+			onTestFinished(() => { vi.useRealTimers(); });
+			const started = { ...queuedOnly[0], type: "chat.turn_started", payload: { turnId: "busy" } };
+			const events = [started, { ...queuedOnly[0], sequence: 2 }];
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 2 });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			recordCloudSend(client, "org-1", session.id, { clientMessageId: "mine", kind: "message", turnId: "turn-q", sequence: 2, payload: { text: "Continue" }, createdAt: new Date().toISOString() });
+			render(<QueryClientProvider client={client}><CloudSessionChatSurface session={{ ...starting, kind: "orchestrator" }} /></QueryClientProvider>);
+			const turns = () => cloudMocks.chatProps.mock.lastCall?.[0].snapshot.turns;
+			await waitFor(() => expect(turns()).toMatchObject([{ state: "running" }, { state: "queued" }]));
+			vi.setSystemTime(Date.now() + CHAT_EVENTS_SAFETY_POLL_MS + 500);
+			cloudMocks.chatProps.mockClear();
+			act(() => { client.setQueryData(["cloud-chat-events", "org-1", session.id], [...events, { ...started, sequence: 3, type: "chat.turn_completed" }]); });
+			await waitFor(() => expect(turns()?.[0].state).toBe("completed"));
+			for (const [props] of cloudMocks.chatProps.mock.calls) expect(props.snapshot.turns[1].state).toBe("queued");
+		});
+
 		it.each([-60_000, 60_000])("times the claim wait locally with %i ms of server skew", async (skew) => {
 			const { recordCloudSend } = await import("../../lib/cloud-sent-messages");
 			vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -6332,6 +6352,17 @@ AssertionError: expected refusal telemetry to match
 			mount(history(0, 400));
 			await waitFor(() => expect(props()).toMatchObject({ historyPending: false, hasOlder: false }), { timeout: 5_000 });
 			expect(readBacks().length).toBeLessThan(CLOUD_CHAT_READ_BACK_PAGES);
+		});
+
+		it("reads back for a running turn referenced beside a visible queued prompt", async () => {
+			const events = history(0, 400);
+			events[199] = { ...events[199], type: "chat.turn_started", payload: { turnId: "active" } };
+			events[398] = { ...events[398], type: "chat.user_message", payload: { turnId: "next", text: "Next" } };
+			events[399] = { ...events[399], type: "chat.input_resolved", payload: { turnId: "active", requestId: "q", action: "accept" } };
+			mount(events);
+			await waitFor(() => expect(props().snapshot.turns).toMatchObject([{ id: "active", state: "running" }, { id: "next", state: "queued" }]));
+			expect(readBacks()).toHaveLength(1);
+			expect(props().canInterrupt).toBe(true);
 		});
 
 		it("does not read back when the newest page holds the conversation", async () => {

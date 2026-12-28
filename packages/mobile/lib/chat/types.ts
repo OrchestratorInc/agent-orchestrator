@@ -345,6 +345,7 @@ export type ConversationSnapshot = {
 	latestSequence: number;
 	oldestSequence: number;
 	hasMoreBefore: boolean;
+	hasUnresolvedTurnReference?: boolean;
 	turns: ConversationTurn[];
 	items: ConversationItem[];
 	/** Absent on older hosts. */

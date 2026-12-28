@@ -2483,14 +2483,7 @@ export function CloudSessionChatSurface({
 	const caughtUp = activation.id === session.id && activation.caughtUp;
 	const steerNow = caughtUp ? queueClock : undefined;
 	const steerHistoryRead = caughtUp && historySettled && !history?.recentUnread;
-	const log = useMemo(() => {
-		if (!isOrchestratorSession(session)) return { ...sentLog, recentSends: undefined };
-		const recentSends = new Map<string, string>();
-		for (const send of sends) {
-			if (send.kind === "message" && !send.unanswered && Date.parse(send.createdAt) + CHAT_EVENTS_SAFETY_POLL_MS > queueClock) recentSends.set(send.clientMessageId, send.createdAt);
-		}
-		return { ...sentLog, recentSends };
-	}, [sentLog, session, sends, queueClock]);
+	const log = useMemo(() => ({ ...sentLog, sends, queueClock }), [sentLog, sends, queueClock]);
 	const steerDeadline = useMemo(() => nextQueuedSteerDeadline(log.events, queueClock), [log.events, queueClock]);
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const cloudSwitch = useCloudAgentSwitch(session);
@@ -2526,10 +2519,17 @@ export function CloudSessionChatSurface({
 		? bound?.validationState === "invalid"
 		: identityConfirmed && providerConnections.isSuccess && !connection;
 	const snapshot = useMemo(() => {
+		const recentSends = new Map<string, string>();
+		if (isOrchestratorSession(session)) {
+			const now = Math.max(log.queueClock, Date.now());
+			for (const send of log.sends) {
+				if (send.kind === "message" && !send.unanswered && Date.parse(send.createdAt) + CHAT_EVENTS_SAFETY_POLL_MS > now) recentSends.set(send.clientMessageId, send.createdAt);
+			}
+		}
 		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
 		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : withEndedTurns(log.events, activeEndedTurns(endedTurns[session.id])), me, {
 			partial: history?.hasOlder || Boolean(fallbackEvents), branches: chatControls.branches, editable: chatControls.editable,
-			sentIds: log.sentIds, wakingTurnIds: log.wakingTurnIds, now: steerNow, recentSends: log.recentSends,
+			sentIds: log.sentIds, wakingTurnIds: log.wakingTurnIds, now: steerNow, recentSends,
 		});
 		// A failed Setup is reported by the checklist while the start is failed, as a
 		// failed local start does; once a retry passes, only the Setup that passed stays.
@@ -2577,14 +2577,19 @@ export function CloudSessionChatSurface({
 	// remains; "Load earlier messages" reads on from there. Until the read back
 	// ends the history reads as pending, never as a new chat's.
 	const quietPage = Boolean(eventsQuery.data && history?.hasOlder && !showsConversation(snapshot.items));
-	const readingBack = history?.readBack === "running" || (quietPage && !history?.readBack);
-	const readBackReady = quietPage && !history?.readBack && !recentPending && !history?.recentPending && !olderInFlight;
-	const conversationOf = useRef({ session, me });
-	conversationOf.current = { session, me };
+	const missingTurn = eventsQuery.data && history?.hasOlder && snapshot.hasUnresolvedTurnReference;
+	const readingBack = quietPage && history?.readBack !== "ended";
+	const readBackReady = (quietPage || missingTurn) && !history?.readBack && !recentPending && !history?.recentPending && !olderInFlight;
+	const conversationOf = useRef({ session, me, branches: chatControls.branches });
+	conversationOf.current = { session, me, branches: chatControls.branches };
 	useEffect(() => {
 		if (!readBackReady || !cloud) return;
 		void readBackToCloudChat(queryClient, client, cloud.orgId, session.id, {
-			holdsConversation: (events) => showsConversation(toSnapshot(conversationOf.current.session, events, conversationOf.current.me, { partial: true }).items),
+			holdsConversation: (events) => {
+				const { session, me, branches } = conversationOf.current;
+				const page = toSnapshot(session, events, me, { partial: true, branches });
+				return !page.hasUnresolvedTurnReference && showsConversation(page.items);
+			},
 		}).catch(() => {});
 	}, [client, cloud, queryClient, readBackReady, session.id]);
 	// Refusals present when this chat opened are history; a new refusal while

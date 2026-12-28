@@ -1524,6 +1524,7 @@ export function cloudConversationSnapshot(
 		latestSequence: lastSequence,
 		oldestSequence: events[0]?.sequence ?? 1,
 		hasMoreBefore: partial,
+		...(partial && !activeTurn && turnEnds.size > turns.size ? { hasUnresolvedTurnReference: true } : {}),
 		capabilities: activeTurn && steerableTurns.has(activeTurn.id) ? ["steer"] : [],
 		continueTurnId: cloudContinueTurnId(orderedTurns, turnEnds),
 		...(usage ? { usage } : {}),
