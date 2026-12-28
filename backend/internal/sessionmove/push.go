@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -38,6 +39,11 @@ func (e *FileTooLargeError) Error() string {
 }
 
 func (e *FileTooLargeError) Unwrap() error { return ErrFileTooLarge }
+
+// IndexLockedError reports the lock of a git command that runs in the worktree, or that one left behind.
+type IndexLockedError struct{ Lock string }
+
+func (e *IndexLockedError) Error() string { return "the index is locked: " + e.Lock }
 
 // pushedRef names the commit PushBranch last made of branch's uncommitted work:
 // proof that what origin has up to it came from here.
@@ -116,6 +122,12 @@ func PushBranch(ctx context.Context, worktree string, c Capture, maxFileBytes in
 // ErrOperationInProgress: git can call such a folder clean, and the archive
 // would remove it.
 func SettlePushed(ctx context.Context, worktree string) error {
+	var exit *exec.ExitError
+	if _, err := gitLine(ctx, worktree, "rev-parse", "--git-dir"); errors.As(err, &exit) {
+		return ctx.Err() // no folder or no repository is left to settle
+	} else if err != nil {
+		return err
+	}
 	if err := refuseOperation(ctx, worktree); err != nil {
 		return err
 	}
@@ -159,6 +171,9 @@ func adoptPushed(ctx context.Context, worktree, branch, pushed string) error {
 		mode = info.Mode().Perm()
 	}
 	lock, err := os.OpenFile(index+".lock", os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if errors.Is(err, os.ErrExist) {
+		return &IndexLockedError{Lock: index + ".lock"}
+	}
 	if err != nil {
 		return errors.Errorf("lock the index: %w", err)
 	}

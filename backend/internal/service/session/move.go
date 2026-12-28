@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -663,8 +664,13 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 		// The branch continues in AO Cloud, with the uncommitted work the move
 		// pushed. A worktree the archive keeps for files the move left here (an
 		// untracked .env) must not hold it.
-		if err := s.eachMovedWorktree(ctx, rec, sessionmove.SettlePushed); err != nil {
-			return domain.Session{}, errMoveNotSettled
+		var busy error
+		if err := s.eachMovedWorktree(ctx, rec, func(ctx context.Context, worktree string) error {
+			err := sessionmove.SettlePushed(ctx, worktree)
+			busy = cmp.Or(busy, moveFolderBusy(worktree, err))
+			return err
+		}); err != nil {
+			return domain.Session{}, cmp.Or(busy, error(errMoveNotSettled))
 		}
 		_ = s.eachMovedWorktree(ctx, rec, sessionmove.ReleaseBranch)
 		if _, err := s.manager.RequestKill(ctx, id); err != nil {

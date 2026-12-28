@@ -478,7 +478,7 @@ func TestCompletingAMoveTakesOnlyWhatOriginHas(t *testing.T) {
 	}
 	done := MoveCompleteInput{Destination: domain.SessionMove{MoveID: "m-1", OrgID: "o", SessionID: "cloud-1"}}
 	_, err = c.svc.CompleteMove(context.Background(), "ws-1", done)
-	if got := moveRefusal(t, err); got.Code != "MOVE_NOT_SETTLED" || got.Kind != apierr.KindUnavailable || len(c.fc.killed) != 0 {
+	if got := moveRefusal(t, err); got.Code != "MOVE_FOLDER_BUSY" || got.Kind != apierr.KindUnavailable || !strings.Contains(got.Message, lock) || len(c.fc.killed) != 0 {
 		t.Fatalf("completing in a locked folder = %v, archived %v", err, c.fc.killed)
 	}
 	if err := os.Remove(lock); err != nil {
@@ -490,6 +490,27 @@ func TestCompletingAMoveTakesOnlyWhatOriginHas(t *testing.T) {
 	}
 	if moveRead(t, filepath.Join(api, "work.txt")) != "written since\n" || moveGit(t, api, "show", ":work.txt") != "exported" || len(c.fc.killed) != 1 {
 		t.Fatalf("the later work is not left uncommitted, or archived %v", c.fc.killed)
+	}
+}
+
+// A repository that left the project can have lost its folder here: there is nothing to settle in it.
+func TestCompletingAMoveWithoutARemovedRepositorysFolder(t *testing.T) {
+	origins := newOrigins(t)
+	c := newComputer(t, origins)
+	c.start("ws-1", movedBranch, false)
+	api, docs := c.dir("api"), c.dir("docs")
+	moveWrite(t, filepath.Join(api, "work.txt"), "exported\n")
+	c.repos = slices.DeleteFunc(c.repos, func(repo domain.WorkspaceRepoRecord) bool { return repo.Name == "docs" })
+	c.svc = NewWithDeps(Deps{Manager: c.fc, Store: workspaceStore{moveStore{fakeStore: c.st}, c.repos}})
+	if err := os.RemoveAll(docs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.export(); err != nil {
+		t.Fatal(err)
+	}
+	c.complete()
+	if len(c.fc.killed) != 1 || moveGit(t, api, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD" {
+		t.Fatalf("archived %v, api on %s", c.fc.killed, moveGit(t, api, "rev-parse", "--abbrev-ref", "HEAD"))
 	}
 }
 

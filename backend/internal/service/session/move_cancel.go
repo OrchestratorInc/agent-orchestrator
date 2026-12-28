@@ -27,6 +27,20 @@ var (
 	errMoveAgentRunning = apierr.Unavailable("MOVE_AGENT_RUNNING", "The agent this move started on this computer could not be stopped yet, so the move is not cancelled. Try again in a moment.")
 )
 
+// moveFolderBusy says what someone has to end in the folder before the archive
+// can go on, or is nil when a later try can work by itself.
+func moveFolderBusy(worktree string, err error) error {
+	var locked *sessionmove.IndexLockedError
+	switch {
+	case errors.Is(err, sessionmove.ErrOperationInProgress):
+		return apierr.Unavailable("MOVE_FOLDER_BUSY", "The session runs in Orchestrator Cloud, but a merge or rebase is unfinished in its folder here, "+worktree+". Finish or abort it before you archive the session.")
+	case errors.As(err, &locked):
+		return apierr.Unavailable("MOVE_FOLDER_BUSY", "The session runs in Orchestrator Cloud, but git is locked in its folder here. If no git command is running there, delete "+locked.Lock+".")
+	default:
+		return nil
+	}
+}
+
 type moveCancelStore interface {
 	CancelMove(ctx context.Context, moveID string, at time.Time) error
 	CancelSessionMove(ctx context.Context, id domain.SessionID, moveID string, at time.Time) (bool, error)

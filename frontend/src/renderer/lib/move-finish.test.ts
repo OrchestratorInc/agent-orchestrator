@@ -331,6 +331,28 @@ describe("useFinishUnfinishedMoves", () => {
 		unmount();
 	});
 
+	it("names the folder only the person can free, at once and when it stops trying", async () => {
+		const message = "A rebase is unfinished in /w/app-1.";
+		completeReply.current = { error: { code: "MOVE_FOLDER_BUSY", message }, response: { status: 503 } };
+		useUiStore.setState({ globalToast: null });
+		useUnfinishedMoveStore.setState({ moves: [] });
+		useUnfinishedMoveStore.getState().add(complete);
+		const first = renderHook(() => useFinishUnfinishedMoves());
+		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe(message));
+		expect(useUnfinishedMoveStore.getState().moves).toMatchObject([{ sessionId: "app-1", attempts: 1 }]);
+		first.unmount();
+		resetFinishLoopForTests();
+		useUiStore.setState({ globalToast: null });
+		useUnfinishedMoveStore.setState({ moves: [{ ...complete, addedAt: Date.now() - MAX_FINISH_AGE_MS }] });
+		const { unmount } = renderHook(() => useFinishUnfinishedMoves());
+		await waitFor(() => expect(useUnfinishedMoveStore.getState().moves).toEqual([]));
+		expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Orchestrator stopped trying to archive a session that moved to the cloud. Archive it on this computer.",
+			body: message,
+		});
+		unmount();
+	});
+
 	it("stops retrying and says so once when the Cloud copy was used again", async () => {
 		const deleteSession = vi.fn(async () => { throw new CloudCpError("used again", { status: 409, code: "MOVE_COPY_IN_USE" }); });
 		cloudCp.current = { client: { deleteSession }, userId: "user-a" };

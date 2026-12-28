@@ -153,10 +153,10 @@ export const useUnfinishedMoveStore = create<UnfinishedMoveStore>((set, get) => 
 
 /**
  * One try of a move's last step: "done" when it is done or no longer needed,
- * "retry" when it may work later, or a permanent failure (a refusal such as
- * 403, 409 or 422) with its reason.
+ * "retry" when it may work later, busy when it also waits for the person, or a
+ * permanent failure (a refusal such as 403, 409 or 422) with its reason.
  */
-export type FinishOutcome = "done" | "retry" | "other-account" | "kept" | { failed: string };
+export type FinishOutcome = "done" | "retry" | "other-account" | "kept" | { busy: string } | { failed: string };
 
 /** Refusals that retrying will not change. */
 const PERMANENT_STATUSES = new Set([400, 401, 403, 409, 422]);
@@ -185,8 +185,10 @@ export async function finishMove(
 		if (!error) return "done";
 		// A session that is gone, or moved under another move, has nothing left to record.
 		if (["SESSION_NOT_FOUND", "SESSION_MOVED"].includes(apiErrorCode(error) ?? "")) return "done";
+		const reason = apiErrorMessage(error, "Could not mark the session as moved");
+		if (apiErrorCode(error) === "MOVE_FOLDER_BUSY") return { busy: reason };
 		const status = (response as { status?: number } | undefined)?.status;
-		return permanent(status, apiErrorCode(error)) ? { failed: apiErrorMessage(error, "Could not mark the session as moved") } : "retry";
+		return permanent(status, apiErrorCode(error)) ? { failed: reason } : "retry";
 	}
 	if (move.accountId && move.accountId !== deps.accountId) return "other-account";
 	if (!deps.cloud) return "retry";
@@ -470,14 +472,18 @@ export function useFinishUnfinishedMoves() {
 						useUiStore.getState().showGlobalToast(appI18n.t("moveHere.finishKeptInUse"), undefined, { tone: "info" });
 					} else if (outcome === "done") {
 						store().remove(move);
-					} else if (outcome !== "retry") {
+					} else if (outcome !== "retry" && "failed" in outcome) {
 						store().remove(move);
 						reportGaveUp(move, outcome.failed);
 					} else if (finishExpired({ ...move, attempts: (move.attempts ?? 0) + 1 })) {
 						store().remove(move);
-						reportGaveUp(move);
+						reportGaveUp(move, outcome === "retry" ? undefined : outcome.busy);
 					} else {
 						store().tried(move);
+						if (outcome !== "retry" && !toldBusy.has(key(move))) {
+							toldBusy.add(key(move));
+							useUiStore.getState().showGlobalToast(appI18n.t("move.completeFailed"), outcome.busy, { tone: "info", durationMs: 0, dismissible: true });
+						}
 					}
 				}
 			} finally {
@@ -513,10 +519,14 @@ let finishLoopRunning = false;
 /** The moves already said to wait for another account, so that is said once each. */
 const toldOtherAccount = new Set<string>();
 
+/** The moves already said to wait for the person, so that is said once each. */
+const toldBusy = new Set<string>();
+
 /** Resets the loop's module state; tests only. */
 export function resetFinishLoopForTests() {
 	finishLoopRunning = false;
 	toldOtherAccount.clear();
+	toldBusy.clear();
 	cancelledMoves.clear();
 }
 

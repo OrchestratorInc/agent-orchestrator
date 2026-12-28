@@ -555,6 +555,17 @@ func TestSettlingKeepsWhatTheMoveDidNotTake(t *testing.T) {
 		g(t, f.src, "commit", "-q", "-am", "mine")
 		unchanged(t, f)
 	})
+	t.Run("without its folder or its repository", func(t *testing.T) {
+		for _, gone := range []string{"", ".git"} {
+			f, _ := edited(t)
+			if err := os.RemoveAll(filepath.Join(f.src, gone)); err != nil {
+				t.Fatal(err)
+			}
+			if err := SettlePushed(t.Context(), f.src); err != nil {
+				t.Fatalf("without %q: %v", gone, err)
+			}
+		}
+	})
 	t.Run("merging since", func(t *testing.T) {
 		f, _ := edited(t)
 		g(t, f.src, "branch", "other", g(t, f.src, "commit-tree", "-m", "other", "-p", "HEAD", "HEAD^{tree}"))
