@@ -5456,6 +5456,16 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	padding-bottom: 2px;
 }
 
+.chat-sender-label {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: minmax(0, max-content);
+}
+
+.chat-sender-label[data-named-for-role] {
+	grid-template-columns: max-content;
+}
+
 /* A worker the bot started, as a card in the reply column: the reply bubble's fill, every corner round. */
 .chat-agent-card {
 	border-radius: var(--radius-chat-bubble);

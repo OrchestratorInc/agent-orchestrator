@@ -921,9 +921,9 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 	const { session, workspace } = source;
 	const name = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title || update.name;
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });
-	const kind = senderKind(t, source, projectId, name);
+	const label = senderLabel(t, source, projectId, name);
 	const row = (
-		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={kind} createdAt={update.createdAt} queued={queued}>
+		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} {...label} createdAt={update.createdAt} queued={queued}>
 			<AgentBody files={update} />
 		</SenderBubble>
 	);
@@ -996,9 +996,9 @@ export function OpeningBrief({ message, queued, status, open, onOpenChange }: {
 	const orchestrator = session.kind === "orchestrator";
 	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
 	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
-	const kind = senderKind(t, source, projectId, name);
+	const label = senderLabel(t, source, projectId, name);
 	const row = (
-		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={kind} createdAt={message.createdAt} queued={queued}>
+		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} {...label} createdAt={message.createdAt} queued={queued}>
 			{summary}
 		</SenderBubble>
 	);
@@ -1063,7 +1063,7 @@ function OrchestratorSender({ source, href, createdAt, fallback, children }: { s
 	const projectId = useContext(ChatProject);
 	const bot = useProjectOrchestratorBot(source.workspace);
 	if (!bot) return <>{fallback}</>;
-	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} kind={senderKind(t, source, projectId, bot.name)} createdAt={createdAt}>{children}</SenderBubble>;
+	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} {...senderLabel(t, source, projectId, bot.name)} createdAt={createdAt}>{children}</SenderBubble>;
 }
 
 // The name a sender gets once `ao send` (sender) and the daemon (senderName) have cleaned and cut it.
@@ -1152,10 +1152,10 @@ function RemoteSessionSender({ hostId, hostLabel, source, createdAt, queued, chi
 	);
 	const name = bot?.name || (orchestrator ? t("shell.orchestrator") : session.title || session.id);
 	const avatar = mascot ? <BotMascot color={mascot.color} size="sm" /> : <SenderAvatar provider={session.provider} />;
-	const kind = hostLabel ? t("shell.runsOnHost", { host: hostLabel }) : senderKind(t, source, undefined, name);
+	const label = hostLabel ? { kind: t("shell.runsOnHost", { host: hostLabel }) } : senderLabel(t, source, undefined, name);
 	return (
 		<ChatSessionLinkOpener projectId={workspace.id} sessionId={session.id} open={open}>
-			<SenderBubble avatar={avatar} name={name} href={sessionHref({ sessionId: session.id, projectId: workspace.id })} linkHostId={hostId} kind={kind} createdAt={createdAt} queued={queued}>
+			<SenderBubble avatar={avatar} name={name} href={sessionHref({ sessionId: session.id, projectId: workspace.id })} linkHostId={hostId} {...label} createdAt={createdAt} queued={queued}>
 				{children}
 			</SenderBubble>
 		</ChatSessionLinkOpener>
@@ -1169,17 +1169,21 @@ function SenderAvatar({ provider, terminal }: { provider?: string; terminal?: bo
 		: <Icon aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />;
 }
 
-function senderKind(t: TFunction, { session, workspace }: SenderSource, projectId: string | undefined, name: string): string | undefined {
+function senderLabel(t: TFunction, { session, workspace }: SenderSource, projectId: string | undefined, name: string): { kind?: string; kindTitle?: string } {
 	const project = projectId && workspace.id !== projectId ? workspace.name : undefined;
 	const agent = agentLabel(session.provider);
-	if (!session.kind) return project ? t("chat.sender.sessionInProject", { agent, project }) : t("chat.sender.session", { agent });
+	if (!session.kind) return { kind: project ? t("chat.sender.sessionInProject", { agent, project }) : t("chat.sender.session", { agent }) };
 	const role = session.kind === "orchestrator" ? t("shell.orchestrator") : t("settings.models.workerRole");
 	const named = name.trim().toLowerCase() === role.toLowerCase();
-	const sender = [named ? undefined : role, session.agentUnknown ? undefined : agent].filter(Boolean).join(" · ");
-	return sender && project ? t("chat.sender.inProject", { sender, project }) : sender || project;
+	const describe = (parts: (string | undefined)[]) => {
+		const sender = parts.filter(Boolean).join(" · ");
+		return sender && project ? t("chat.sender.inProject", { sender, project }) : sender || project;
+	};
+	const knownAgent = session.agentUnknown ? undefined : agent;
+	return { kind: describe([named ? undefined : role, knownAgent]), kindTitle: named ? describe([role, knownAgent]) : undefined };
 }
 
-function SenderBubble({ avatar, name, href, linkHostId, kind, createdAt, queued, children }: { avatar: ReactNode; name: string; href?: string; linkHostId?: string; kind?: string; createdAt: string; queued?: boolean; children: ReactNode }) {
+function SenderBubble({ avatar, name, href, linkHostId, kind, kindTitle, createdAt, queued, children }: { avatar: ReactNode; name: string; href?: string; linkHostId?: string; kind?: string; kindTitle?: string; createdAt: string; queued?: boolean; children: ReactNode }) {
 	const link = href ? (
 		<SessionLabelLink href={href} className="min-w-0 truncate font-medium text-foreground decoration-foreground/40 underline-offset-2 hover:underline">
 			{name}
@@ -1190,8 +1194,10 @@ function SenderBubble({ avatar, name, href, linkHostId, kind, createdAt, queued,
 			<div className={cn(REPLY_BUBBLE_CLASS, "min-w-0")} data-testid="agent-message">
 				<div className="mb-1 flex min-w-0 items-center gap-2">
 					{avatar}
-					{link ? (linkHostId ? <ChatLinkHost hostId={linkHostId}>{link}</ChatLinkHost> : link) : <span className="min-w-0 truncate font-medium text-foreground">{name}</span>}
-					{kind ? <span title={kind} className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">{kind}</span> : null}
+					<div className="chat-sender-label min-w-0 items-center gap-2" data-named-for-role={kindTitle ? "" : undefined}>
+						{link ? (linkHostId ? <ChatLinkHost hostId={linkHostId}>{link}</ChatLinkHost> : link) : <span className="min-w-0 truncate font-medium text-foreground">{name}</span>}
+						{kind ? <span title={kindTitle ?? kind} className="min-w-0 truncate text-xs text-muted-foreground">{kind}</span> : null}
+					</div>
 					<span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">{formatMessageTimestamp(createdAt)}</span>
 				</div>
 				{children}
