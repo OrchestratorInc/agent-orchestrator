@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { Query } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,7 +16,10 @@ vi.mock("./api-client", () => ({
 	hasTrustedApiBaseUrl: hasTrustedApiBaseUrlMock,
 	subscribeApiBaseUrl: subscribeApiBaseUrlMock,
 }));
-vi.mock("../hooks/useWorkspaceQuery", () => ({ workspaceQueryKey: ["workspaces"] }));
+vi.mock("../hooks/useWorkspaceQuery", () => ({
+	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
+}));
+vi.mock("./host-clients", () => ({ baseUrlForHost: vi.fn(), subscribeConnectedHosts: vi.fn(() => () => {}) }));
 vi.mock("./sse-backoff", () => ({ computeSseRetryDelayMs: () => 5_000 }));
 
 import { subscribeArtifactFileChanges } from "./artifact-file-events";
@@ -163,7 +167,7 @@ describe("subscribeArtifactFileChanges", () => {
 	});
 
 	it("rebuilds a stream the daemon refused, after a backoff", () => {
-		const { client } = fakeQueryClient();
+		const { client, listRefreshes } = fakeQueryClient();
 		const unsubscribe = subscribe("ao-1", client);
 		const refused = EventSourceStub.instances[0];
 
@@ -173,6 +177,9 @@ describe("subscribeArtifactFileChanges", () => {
 		vi.advanceTimersByTime(5_000);
 		expect(EventSourceStub.instances).toHaveLength(2);
 		expect(EventSourceStub.instances[1].url).toBe(refused.url);
+		// Ready on the replacement stream rereads a file written during the gap.
+		EventSourceStub.instances[1].dispatch("ready");
+		expect(listRefreshes()).toBe(1);
 		unsubscribe();
 		expect(EventSourceStub.instances[1].closed).toBe(true);
 	});

@@ -3,7 +3,7 @@
 // the same split as orchestratorView.ts / projectFilter.ts.
 import type { DashboardSession, OrchestratorLink } from "../api";
 import { isSessionGone, shouldKeepPolling } from "../connectionError";
-import { hostRouteMatches } from "../hostRoute";
+import { hostRouteMatches, machineState } from "../hostRoute";
 import type { ConnStatus } from "../store";
 
 export type RouteSession = DashboardSession | OrchestratorLink;
@@ -23,6 +23,7 @@ export type SessionRouteView =
 	| { kind: "wrongHost" }
 	| { kind: "unpaired" }
 	| { kind: "offline" }
+	| { kind: "rejected" }
 	| { kind: "ended" }
 	| { kind: "missing" }
 	| { kind: "failed" };
@@ -38,6 +39,56 @@ export type SessionRouteView =
 export function isRuntimeGone(session: RouteSession): boolean {
 	if ("projectName" in session) return session.isTerminal === true || session.hasRuntime === false;
 	return session.isTerminated === true || session.status === "terminated";
+}
+
+/**
+ * The route an archived row opens: its conversation, read-only, with Restore.
+ * A session shared from another organization opens in that organization, as a
+ * live row's does.
+ */
+export function archivedSessionHref(session: DashboardSession, fallbackHostId: string | null | undefined) {
+	return {
+		pathname: "/session/[id]" as const,
+		params: { id: session.id, projectId: session.projectId, hostId: ("hostId" in session && typeof session.hostId === "string" ? session.hostId : undefined) ?? fallbackHostId ?? undefined, archived: "1", ...(session.cloudShare ? { orgId: session.cloudShare.orgId } : {}) },
+	};
+}
+
+// The rows last opened from the archive, by machine and id. A paged archive row
+// is in neither of the board's lists, and the route only asks the daemon while
+// connected, so offline it had nothing to show and said the machine was offline
+// instead of showing the conversation (with Restore disabled and saying why).
+const openedArchive = new Map<string, DashboardSession>();
+const OPENED_ARCHIVE_LIMIT = 20;
+const openedArchiveKey = (hostId: string | undefined, id: string) => `${hostId ?? ""}|${id}`;
+
+/** Remembers the row an archived route was opened from (see `archivedRouteSession`). */
+export function rememberArchivedRow(session: DashboardSession, hostId: string | undefined): void {
+	const key = openedArchiveKey(hostId, session.id);
+	openedArchive.delete(key);
+	openedArchive.set(key, session);
+	if (openedArchive.size > OPENED_ARCHIVE_LIMIT) openedArchive.delete(openedArchive.keys().next().value!);
+}
+
+/**
+ * The row an archived route was opened from, while the daemon has not answered
+ * for it: still pending (always so offline), or failed for a reason other than
+ * the session being gone. An answer, when there is one, is the fresher copy.
+ */
+export function archivedRouteSession(archivedParam: string | string[] | undefined, hostId: string | undefined, id: string, lookup: SessionLookup): DashboardSession | undefined {
+	if (archivedParam !== "1") return undefined;
+	if (lookup.state === "found" || (lookup.state === "failed" && isSessionGone(lookup.status))) return undefined;
+	return openedArchive.get(openedArchiveKey(hostId, id));
+}
+
+/**
+ * Whether the route shows a session as an archived, read-only conversation:
+ * opened from the archive, still a terminated worker, and a chat. Once it is
+ * restored it is a live session again and the ordinary chat takes over. A
+ * terminal session keeps its own screen, which offers Restore over the
+ * terminal it no longer has.
+ */
+export function showsArchivedChat(session: RouteSession, archivedParam: string | string[] | undefined): session is DashboardSession {
+	return archivedParam === "1" && !("projectName" in session) && session.mode === "chat" && isRuntimeGone(session);
 }
 
 const pending: SessionLookup = { state: "pending" };
@@ -133,11 +184,24 @@ export function sessionLookupDue(args: {
  * route that read it as "unknown" swapped a listed chat for this loader and
  * then remounted it, which was the resume flicker. `loading` is the store's:
  * true from each start of its poll until that poll's first tick.
+ *
+ * Nor is a closed connection read as offline: the app closes it on purpose every
+ * time it goes to the background, so a session the lists do not hold (opened
+ * from a notification, say) flashed "offline" during every reconnect. The
+ * machine is offline, or has refused this phone, only by the shared rule
+ * (`machineState`, over the store's `unreachable` and the poll's `error` and
+ * `errorStatus`); until then the route waits. A refused poll (a rejected
+ * pairing, the lockout) stops for good, so waiting on it would spin forever:
+ * the route shows the board's own copy for it instead (`rejected`).
  */
 export function sessionRouteView(args: {
 	listed: RouteSession | undefined;
 	paired: boolean | null;
+	unreachable: boolean;
 	connection: ConnStatus;
+	/** The board poll's last failure and its HTTP status (the store's). */
+	error: string | null;
+	errorStatus: number | null;
 	loading: boolean;
 	lookup: SessionLookup;
 	routeHostId: string | undefined;
@@ -145,7 +209,8 @@ export function sessionRouteView(args: {
 }): SessionRouteView {
 	if (args.paired === null && args.loading) return { kind: "loading" };
 	if (!hostRouteMatches(args.routeHostId, args.currentHostId)) return { kind: "wrongHost" };
-	if (args.paired === null) return args.connection === "connecting" ? { kind: "loading" } : { kind: "offline" };
+	const machine = machineState(args);
+	if (args.paired === null) return machine === "ok" ? { kind: "loading" } : { kind: machine };
 	if (!args.paired) return { kind: "unpaired" };
 	if (args.listed) return { kind: "screen", session: args.listed };
 	const { lookup } = args;
@@ -155,9 +220,15 @@ export function sessionRouteView(args: {
 			: { kind: "screen", session: lookup.session };
 	}
 	if (lookup.state === "failed" && isSessionGone(lookup.status)) return { kind: "missing" };
-	if (args.connection !== "open") {
-		return args.loading || args.connection === "connecting" ? { kind: "loading" } : { kind: "offline" };
-	}
+	// The board's own poll was refused (a rejected pairing, the lockout), so it
+	// has stopped and no reconnect is coming: say so, as the board does.
+	if (machine === "rejected") return { kind: "rejected" };
+	// A rejected lookup (401/403/429) is the daemon's own answer, not an app
+	// switch: it is handed to the board, with no Retry, connected or not. Waiting
+	// instead would spin for good, since the board's poll stops on the same
+	// rejection and nothing asks again until it is open.
+	if (lookup.state === "failed" && !shouldKeepPolling(lookup.status)) return { kind: "offline" };
+	if (args.connection !== "open") return machine === "offline" ? { kind: "offline" } : { kind: "loading" };
 	if (lookup.state === "pending") return { kind: "loading" };
-	return shouldKeepPolling(lookup.status) ? { kind: "failed" } : { kind: "offline" };
+	return { kind: "failed" };
 }

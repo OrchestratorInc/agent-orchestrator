@@ -2,14 +2,111 @@ package session
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+type blockedManifestStore struct {
+	*fakeStore
+	blocked context.Context
+	started chan struct{}
+}
+
+func (s *blockedManifestStore) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if ctx == s.blocked {
+		close(s.started)
+		<-ctx.Done()
+	}
+	return s.fakeStore.GetSession(ctx, id)
+}
+
+func TestManifestRefreshIsolatesCallerCancellation(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceFile(t, root, "note.txt", "readable")
+	synctest.Test(t, func(t *testing.T) {
+		leader, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		st := &blockedManifestStore{fakeStore: newFakeStore(), blocked: leader, started: make(chan struct{})}
+		const id = "standalone-1"
+		st.sessions[id] = domain.SessionRecord{ID: id, Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: root}}
+		svc := NewWithDeps(Deps{Store: st})
+		leaderErr := make(chan error, 1)
+		go func() {
+			_, err := svc.GetWorkspaceManifest(leader, id)
+			leaderErr <- err
+		}()
+		<-st.started
+		joined, stop := context.WithCancel(t.Context())
+		defer stop()
+		joinedErr := make(chan error, 1)
+		go func() {
+			_, err := svc.RefreshWorkspaceManifest(joined, id)
+			joinedErr <- err
+		}()
+		ready := make(chan WorkspaceManifest, 1)
+		go func() {
+			manifest, err := svc.ReconcileWorkspaceManifest(t.Context(), id)
+			if err != nil {
+				t.Errorf("live stream reconciliation: %v", err)
+			}
+			ready <- manifest
+		}()
+		synctest.Wait()
+		stop()
+		synctest.Wait()
+		select {
+		case err := <-joinedErr:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("canceled waiter returned %v", err)
+			}
+		default:
+			t.Error("canceled waiter is still blocked on the leader")
+		}
+		if err := <-leaderErr; !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("leader returned %v", err)
+		}
+		if m := <-ready; m.Stale || len(m.Files) != 1 || m.Files[0].Path != "note.txt" {
+			t.Errorf("live waiter received %+v, want fresh note.txt", m)
+		}
+	})
+}
+
+func TestReconcileScratchManifestKeepsReadableSiblings(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceFile(t, root, "a-locked/hidden.txt", "hidden")
+	writeWorkspaceFile(t, root, "b-unreadable.txt", "hidden")
+	writeWorkspaceFile(t, root, "z-visible.txt", "visible")
+	for _, name := range []string{"a-locked", "b-unreadable.txt"} {
+		path := filepath.Join(root, name)
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
+	}
+	if _, err := os.ReadDir(filepath.Join(root, "a-locked")); !errors.Is(err, fs.ErrPermission) {
+		t.Skip("requires a user subject to directory read permissions")
+	}
+	st := newFakeStore()
+	st.sessions["standalone-1"] = domain.SessionRecord{
+		ID: "standalone-1", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: root},
+	}
+	svc := NewWithDeps(Deps{Store: st})
+	manifest, err := svc.ReconcileWorkspaceManifest(t.Context(), "standalone-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Files) != 1 || manifest.Files[0].Path != "z-visible.txt" {
+		t.Fatalf("manifest files = %+v, want only z-visible.txt", manifest.Files)
+	}
+}
 
 func TestWorkspaceManifestIndexServesStaleSnapshotWhileRefreshing(t *testing.T) {
 	repo := newWorkspaceRepo(t)
@@ -99,6 +196,81 @@ func TestWorkspaceManifestIndexRejectsSnapshotInvalidatedDuringRefresh(t *testin
 	got, ok := index.get("ao-1")
 	if !ok || !got.Stale || got.Refreshing {
 		t.Fatalf("published snapshot = %+v, %v; want usable stale snapshot", got, ok)
+	}
+}
+
+// invalidatingStore runs onListPRs inside a manifest computation, which reads
+// the session's PRs once per run, and counts those runs.
+type invalidatingStore struct {
+	*fakeStore
+	prReads   int
+	onListPRs func()
+}
+
+func (s *invalidatingStore) ListPRsBySession(ctx context.Context, id domain.SessionID) ([]domain.PullRequest, error) {
+	s.prReads++
+	if hook := s.onListPRs; hook != nil {
+		s.onListPRs = nil
+		hook()
+	}
+	return s.fakeStore.ListPRsBySession(ctx, id)
+}
+
+// The workspace stream reconciles as it connects, the moment Files first reads.
+func TestWorkspaceManifestReaderServesSnapshotInvalidatedDuringItsRead(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	writeWorkspaceFile(t, repo, "README.md", "hello\nchanged\n")
+	st := &invalidatingStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	svc := NewWithDeps(Deps{Store: st})
+	var pending []func()
+	svc.runBackground = func(work func()) { pending = append(pending, work) }
+	st.onListPRs = func() { svc.InvalidateWorkspaceCache("ao-1") }
+
+	read, err := svc.GetWorkspaceManifest(t.Context(), "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.prReads != 1 {
+		t.Fatalf("reader computed the manifest %d times, want once", st.prReads)
+	}
+	if !read.Stale || !read.Refreshing || len(read.Files) == 0 {
+		t.Fatalf("interrupted read = %+v, want a complete snapshot marked stale and refreshing", read)
+	}
+	if len(pending) != 1 {
+		t.Fatalf("background refreshes = %d, want 1", len(pending))
+	}
+	pending[0]()
+	if st.prReads != 2 {
+		t.Fatalf("background refresh computed the manifest %d times, want once more", st.prReads-1)
+	}
+	fresh, err := svc.GetWorkspaceManifest(t.Context(), "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Stale || fresh.Refreshing || fresh.WorkspaceVersion != read.WorkspaceVersion {
+		t.Fatalf("refreshed manifest = %+v, want fresh at version %q", fresh, read.WorkspaceVersion)
+	}
+}
+
+// The stream may only report ready with a snapshot no invalidation interrupted.
+func TestWorkspaceManifestRefreshRecomputesSnapshotInvalidatedDuringItsRead(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	st := &invalidatingStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	svc := NewWithDeps(Deps{Store: st})
+	svc.runBackground = func(func()) {}
+	st.onListPRs = func() {
+		writeWorkspaceFile(t, repo, "README.md", "hello\nedited during the read\n")
+		svc.InvalidateWorkspaceCache("ao-1")
+	}
+
+	refreshed, err := svc.RefreshWorkspaceManifest(t.Context(), "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.prReads != 2 || refreshed.Stale || refreshed.Refreshing || len(refreshed.Files) == 0 {
+		t.Fatalf("refresh after %d reads = %+v, want a second, fresh read that includes the edit", st.prReads, refreshed)
 	}
 }
 

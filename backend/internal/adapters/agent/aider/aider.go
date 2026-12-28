@@ -11,7 +11,6 @@ package aider
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -169,7 +169,7 @@ func ResolveAiderBinary(ctx context.Context) (string, error) {
 				return "", err
 			}
 		}
-		return "", fmt.Errorf("aider: %w", ports.ErrAgentBinaryNotFound)
+		return "", errors.Errorf("aider: %w", ports.ErrAgentBinaryNotFound)
 	}
 
 	if path, err := exec.LookPath("aider"); err == nil && path != "" {
@@ -194,7 +194,7 @@ func ResolveAiderBinary(ctx context.Context) (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("aider: %w", ports.ErrAgentBinaryNotFound)
+	return "", errors.Errorf("aider: %w", ports.ErrAgentBinaryNotFound)
 }
 
 func (p *Plugin) aiderBinary(ctx context.Context) (string, error) {

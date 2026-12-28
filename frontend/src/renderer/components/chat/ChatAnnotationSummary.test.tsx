@@ -3,9 +3,37 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
+import { ChatAnnotationSummary, SentAnnotations } from "./ChatAnnotationSummary";
 
 describe("ChatAnnotationSummary", () => {
+	it("pages through the composer card's annotations one at a time, removing the one shown", async () => {
+		const user = userEvent.setup();
+		const first = { id: "one", text: "celebratory feel." };
+		const second = { id: "two", text: "nice touches", comment: "hi" };
+		function Harness() {
+			const [items, setItems] = useState([first, second]);
+			return <ChatAnnotationSummary appearance="card" annotations={items} onRemove={(gone) => setItems((list) => list.filter((item) => item.id !== gone.id))} onRemoveAll={() => setItems([])} />;
+		}
+		render(<Harness />);
+		const trigger = screen.getByRole("button", { name: "2 annotations" });
+		expect(trigger).toHaveTextContent("“celebratory feel.”");
+		await user.click(trigger);
+		expect(screen.getByText("Selected text")).toBeVisible();
+		expect(screen.getByText("1 of 2")).toBeVisible();
+		expect(screen.getByRole("button", { name: "Previous annotation" })).toBeDisabled();
+		expect(screen.queryByText("hi")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Next annotation" }));
+		expect(screen.getByText("2 of 2")).toBeVisible();
+		expect(screen.getByRole("button", { name: "nice touches" })).toHaveTextContent("“nice touches”");
+		expect(screen.getByText("hi")).toBeVisible();
+		await user.keyboard("{ArrowLeft}");
+		expect(screen.getByText("1 of 2")).toBeVisible();
+		await user.click(screen.getByRole("button", { name: "Remove annotation 1" }));
+		expect(screen.getByRole("button", { name: "nice touches" })).toBeVisible();
+		expect(screen.queryByText(/of 2/)).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Close" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "1 annotation" })).toHaveAttribute("aria-expanded", "false"));
+	});
 	it("navigates from the preview body and keeps a standalone keyboard-accessible header", async () => {
 		const user = userEvent.setup();
 		const onSelect = vi.fn();
@@ -179,7 +207,7 @@ describe("ChatAnnotationSummary", () => {
 		expect(remove).toHaveClass("absolute", "right-1", "top-1");
 		expect(remove.parentElement).toHaveClass("relative");
 		expect(screen.getByRole("button", { name: "selected text" }).parentElement?.parentElement).toHaveClass("pr-7");
-		expect(remove.querySelector("svg")).toHaveClass("size-3");
+		expect(remove.querySelector("svg")).toHaveClass("size-icon-xs");
 		expect(screen.getByRole("button", { name: "selected text" })).toBeDisabled();
 		await user.click(remove);
 		expect(onRemove).not.toHaveBeenCalled();
@@ -215,7 +243,7 @@ describe("ChatAnnotationSummary", () => {
 		const clear = screen.getByRole("button", { name: "Remove all annotations" });
 		expect(clear).toHaveClass("absolute", "right-1", "top-1/2", "-translate-y-1/2");
 		expect(clear.parentElement).toHaveClass("relative", "inline-flex");
-		expect(clear.querySelector("svg")).toHaveClass("size-3");
+		expect(clear.querySelector("svg")).toHaveClass("size-icon-xs");
 		expect(clear).toBeDisabled();
 		await userEvent.click(clear);
 		expect(onRemoveAll).not.toHaveBeenCalled();
@@ -288,4 +316,28 @@ it("does not bubble preview clicks to the composer and steal selection focus", a
  await user.click(screen.getByText("captured();"));
  expect(focusComposer).not.toHaveBeenCalled();
  expect(screen.getByRole("dialog")).toBeVisible();
+});
+
+it("shows a sent message's quotes and comments, numbered only when there are several", async () => {
+	const user = userEvent.setup();
+	const onSelect = vi.fn();
+	const { rerender } = render(<SentAnnotations annotations={[{ id: "one", text: "first\n\nline", comment: "Why?" }]} onSelect={onSelect} />);
+	expect(screen.getByRole("button", { name: "first line" })).toHaveTextContent("“first line”");
+	expect(screen.getByText("Why?")).toBeVisible();
+	expect(screen.queryByText("1")).toBeNull();
+	const quote = screen.getByRole("button", { name: "first line" });
+	const range = document.createRange(); range.selectNodeContents(quote);
+	window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range);
+	fireEvent.click(quote, { detail: 1 });
+	expect(onSelect).not.toHaveBeenCalled();
+	window.getSelection()!.removeAllRanges();
+	await user.click(quote);
+	expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "one" }));
+	const many = ["d", "c", "b", "a"].map((text, index) => ({ id: text, text, order: 4 - index }));
+	rerender(<SentAnnotations annotations={many} onSelect={onSelect} />);
+	expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["“a”", "“b”", "“c”", "Show 1 more"]);
+	expect(screen.getByText("3")).toBeVisible();
+	await user.click(screen.getByRole("button", { name: "Show 1 more" }));
+	expect(screen.getByRole("button", { name: "Annotation 4: d" })).toBeVisible();
+	expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
 });

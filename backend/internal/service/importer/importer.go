@@ -8,14 +8,14 @@ package importer
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
@@ -199,6 +199,9 @@ func (m *Manager) Validate(ctx context.Context, in ImportValidationInput) (Impor
 		NextStep:       ImportNextStepContinue,
 	}
 	info, statErr := os.Stat(path)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return invalidImportResult(importKind, path, "PATH_NOT_FOUND"), nil
+	}
 	if statErr != nil {
 		return invalidImportResult(importKind, path, "INVALID_PATH"), nil //nolint:nilerr // validation failures are reported in-band so the UI can show blocking errors
 	}
@@ -369,6 +372,9 @@ func validatePreparationTarget(target gitPreparationTarget) error {
 		if owner == "" || name == "" {
 			return apierr.Invalid("IMPORT_GITHUB_REPOSITORY_REQUIRED", "GitHub repository owner and name are required before Orchestrator can create an origin remote.", map[string]any{"repoPath": target.Status.RepoPath})
 		}
+		if !validGitHubRepositoryName(name) {
+			return apierr.Invalid("IMPORT_GITHUB_REPOSITORY_NAME_INVALID", "\""+name+"\" is not a valid GitHub repository name. Use only A–Z, a–z, 0–9, \".\", \"-\" and \"_\" (no spaces or commas), up to 100 characters. A name cannot end in \".git\" or be \".\" or \"..\".", map[string]any{"repoPath": target.Status.RepoPath, "name": name})
+		}
 	}
 	if required[GitPreparationActionSetRemote] && strings.TrimSpace(target.Input.RemoteURL) == "" {
 		return apierr.Invalid("IMPORT_REMOTE_URL_REQUIRED", "remoteUrl is required before Orchestrator can add an origin remote.", map[string]any{"repoPath": target.Status.RepoPath})
@@ -538,10 +544,10 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 	case GitPreparationActionInit:
 		_, err := importGitOutput(ctx, path, "init", "-b", domain.DefaultBranchName)
 		if err != nil {
-			return fmt.Errorf("initialize repository: %w", err)
+			return errors.Errorf("initialize repository: %w", err)
 		}
 		if _, err := importGitOutput(ctx, path, "config", "--local", gitdefault.ManagedDefaultConfigKey, domain.DefaultBranchName); err != nil {
-			return fmt.Errorf("record default branch: %w", err)
+			return errors.Errorf("record default branch: %w", err)
 		}
 	case GitPreparationActionCommit:
 		// Empty clones already have .git and skip the init action. Record their
@@ -550,14 +556,14 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 			return err
 		}
 		if _, err := importGitOutput(ctx, path, "add", "-A"); err != nil {
-			return fmt.Errorf("stage files: %w", err)
+			return errors.Errorf("stage files: %w", err)
 		}
 		msg := strings.TrimSpace(in.InitialCommitMsg)
 		if msg == "" {
 			msg = "initial commit"
 		}
 		if _, err := importGitOutput(ctx, path, "-c", "user.name=Agent Orchestrator", "-c", "user.email=ao@example.com", "commit", "--allow-empty", "-m", msg); err != nil {
-			return fmt.Errorf("create initial commit: %w", err)
+			return errors.Errorf("create initial commit: %w", err)
 		}
 	case GitPreparationActionSetRemote:
 		if resolveImportOriginURL(path) != "" {
@@ -582,7 +588,7 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 					visibility = "--public"
 				}
 				if _, err := importGhOutputFunc(ctx, path, "repo", "create", repository, visibility); err != nil {
-					return fmt.Errorf("create GitHub repository: %w", err)
+					return errors.Errorf("create GitHub repository: %w", err)
 				}
 				if err := setImportOriginURL(ctx, path, remoteURL); err != nil {
 					return err
@@ -591,10 +597,10 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 				return nil
 			}
 			if _, err := importGitOutputFunc(ctx, path, "config", "--local", importGitHubRepositoryConfigKey, repository); err != nil {
-				return fmt.Errorf("record GitHub repository preparation: %w", err)
+				return errors.Errorf("record GitHub repository preparation: %w", err)
 			}
 			if _, err := importGitOutputFunc(ctx, path, "push", "-u", "origin", "HEAD"); err != nil {
-				return fmt.Errorf("push initial commit: %w", err)
+				return errors.Errorf("push initial commit: %w", err)
 			}
 			return nil
 		}
@@ -606,7 +612,7 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 			return err
 		}
 	default:
-		return fmt.Errorf("unsupported action %q", action)
+		return errors.Errorf("unsupported action %q", action)
 	}
 	return nil
 }
@@ -614,12 +620,12 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 func setImportOriginURL(ctx context.Context, path, remoteURL string) error {
 	if importRemoteExists(path, "origin") {
 		if _, err := importGitOutputFunc(ctx, path, "remote", "set-url", "origin", remoteURL); err != nil {
-			return fmt.Errorf("set origin remote: %w", err)
+			return errors.Errorf("set origin remote: %w", err)
 		}
 		return nil
 	}
 	if _, err := importGitOutputFunc(ctx, path, "remote", "add", "origin", remoteURL); err != nil {
-		return fmt.Errorf("add origin remote: %w", err)
+		return errors.Errorf("add origin remote: %w", err)
 	}
 	return nil
 }
@@ -634,7 +640,12 @@ func importGitHubPreparationIncomplete(ctx context.Context, path string) bool {
 }
 
 func normalizeImportPath(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
+	// A folder's name may start or end with whitespace ("test   "), so keep a
+	// path that names an existing entry as given; trim only one that does not,
+	// such as a pasted path with a stray space or newline around it.
+	if _, err := os.Lstat(raw); err != nil || strings.TrimSpace(raw) == "" {
+		raw = strings.TrimSpace(raw)
+	}
 	if raw == "" {
 		return "", errors.New("path is required")
 	}
@@ -700,8 +711,15 @@ func isImportGitRepo(path string) bool {
 	if err != nil {
 		return false
 	}
-	top := normalizeImportGitPath(path, strings.TrimSpace(string(out)))
+	top := normalizeImportGitPath(path, gitPathOutput(string(out)))
 	return sameImportPath(top, comparableImportPath(path))
+}
+
+// gitPathOutput is a path git printed, without the one "\n" git ends it
+// with. TrimSpace (or trimming every CR/LF) would also strip whitespace the
+// folder name itself ends with ("test   ", or even a trailing newline).
+func gitPathOutput(out string) string {
+	return strings.TrimSuffix(out, "\n")
 }
 
 func isBareImportRepo(ctx context.Context, path string) bool {
@@ -720,6 +738,16 @@ func importRepoHasDetachedHead(ctx context.Context, path string) bool {
 }
 
 var importScpRemotePattern = regexp.MustCompile(`^[^/@:\s]+@[^/:\s]+:(.+)$`)
+
+var importGitHubRepositoryNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+
+// validGitHubRepositoryName reports whether GitHub accepts name for a new
+// repository as given. GitHub rewrites other characters (a space or comma
+// becomes "-"), so gh would create a repository whose URL is not the origin
+// Orchestrator sets; refuse such a name up front instead.
+func validGitHubRepositoryName(name string) bool {
+	return importGitHubRepositoryNamePattern.MatchString(name) && name != "." && name != ".." && !strings.HasSuffix(strings.ToLower(name), ".git")
+}
 
 func validateImportRemoteURL(raw string) error {
 	value := strings.TrimSpace(raw)
@@ -785,7 +813,7 @@ func importGhOutput(ctx context.Context, dir string, args ...string) (string, er
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return string(out), fmt.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return string(out), errors.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
 }
@@ -860,7 +888,7 @@ func importGitOutput(ctx context.Context, dir string, args ...string) (string, e
 	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git -C %s %s: %w: %s", dir, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return "", errors.Errorf("git -C %s %s: %w: %s", dir, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
 }

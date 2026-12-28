@@ -1,8 +1,8 @@
 import {
 	attentionZone,
+	isOrchestratorSession,
 	sessionNeedsAttention,
 	sortedWorkerSessions,
-	workerSessions,
 	ownScratchpadWorkspaces,
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
@@ -40,6 +40,87 @@ export function pinnedFirst<T>(items: readonly T[], idOf: (item: T) => string, p
 	return [...items.filter((item) => pinned.has(idOf(item))), ...items.filter((item) => !pinned.has(idOf(item)))];
 }
 
+export function orderedSidebarProjects(workspaces: readonly WorkspaceSummary[], projectOrder: readonly string[], pinnedProjectIds: readonly string[]) {
+	return pinnedFirst(applyOrder(workspaces, (item) => item.id, projectOrder, "start"), (item) => item.id, pinnedProjectIds);
+}
+
+/** A worker the user pinned. Pins live in the session's own sidebar group. */
+export function isPinnedWorker(session: WorkspaceSession): boolean {
+	return session.isPinned === true && !isOrchestratorSession(session);
+}
+
+/**
+ * A group's saved drag order, kept per part. A row that gains or loses its pin
+ * after the drag is new to its part, so a fresh pin still lands on top instead
+ * of taking the slot it had while unpinned.
+ */
+export type GroupOrder = { readonly pinned: readonly string[]; readonly rest: readonly string[] };
+
+export const EMPTY_GROUP_ORDER: GroupOrder = { pinned: [], rest: [] };
+
+/** Splits a group's shown order into its parts, by each session's pin now. */
+export function splitGroupOrder(order: readonly string[], sessions: readonly WorkspaceSession[]): GroupOrder {
+	const pinned = new Set(sessions.filter(isPinnedWorker).map((session) => session.id));
+	return { pinned: order.filter((id) => pinned.has(id)), rest: order.filter((id) => !pinned.has(id)) };
+}
+
+/**
+ * Drops each listed session from the saved part it no longer belongs to, so a
+ * session that loses or regains its pin is new to its part and is not put back
+ * in its old slot. Sessions that kept their pin state keep their drag order.
+ * Returns `order` itself when nothing changed.
+ */
+export function pruneGroupOrder(order: GroupOrder, sessions: readonly WorkspaceSession[]): GroupOrder {
+	const listed = new Set(sessions.map((session) => session.id));
+	const pinnedNow = new Set(sessions.filter(isPinnedWorker).map((session) => session.id));
+	const pinned = order.pinned.filter((id) => !listed.has(id) || pinnedNow.has(id));
+	const rest = order.rest.filter((id) => !listed.has(id) || !pinnedNow.has(id));
+	return pinned.length === order.pinned.length && rest.length === order.rest.length ? order : { pinned, rest };
+}
+
+/**
+ * One sidebar group's sessions (a project's, or the Sessions section's) in
+ * the order the group lists them: its pinned workers on top, newest pin first,
+ * then everything else. A drag order reorders each part within itself, so a
+ * drag never moves a row across the pin boundary. `arrangeRest` sorts the
+ * unpinned part further (a project floats sessions that need attention).
+ */
+export function orderGroupSessions(
+	sessions: readonly WorkspaceSession[],
+	order: GroupOrder,
+	arrangeRest: (rest: WorkspaceSession[]) => WorkspaceSession[] = (rest) => rest,
+): WorkspaceSession[] {
+	const pinned = sessions.filter(isPinnedWorker).sort((a, b) => pinnedTime(b) - pinnedTime(a));
+	const rest = sessions.filter((session) => !isPinnedWorker(session));
+	const idOf = (session: WorkspaceSession) => session.id;
+	return [...applyOrder(pinned, idOf, order.pinned, "start"), ...arrangeRest(applyOrder(rest, idOf, order.rest, "start"))];
+}
+
+/**
+ * A project's sessions in the order its list shows them: pinned sessions outside
+ * folders, then its folders, then the rest. Each part keeps the incoming order.
+ * Folder keys without a listed session (archived, deleted, offline) are skipped.
+ */
+export function arrangeProjectSessions<T extends { key: string; session: WorkspaceSession }, F extends { sessionKeys: readonly string[] }>(
+	entries: readonly T[],
+	folders: readonly F[],
+): { pinned: T[]; folders: { folder: F; entries: T[] }[]; rest: T[] } {
+	const grouped = folders.map((folder) => ({ folder, entries: [] as T[] }));
+	const folderOf = new Map(grouped.flatMap((group) => group.folder.sessionKeys.map((key) => [key, group] as const)));
+	const pinned: T[] = [];
+	const rest: T[] = [];
+	for (const entry of entries) (folderOf.get(entry.key)?.entries ?? (isPinnedWorker(entry.session) ? pinned : rest)).push(entry);
+	return { pinned, folders: grouped, rest };
+}
+
+/**
+ * `sessionOrders` key the Sessions list publishes under while it is not grouped
+ * by project: every listed session's `sessionUiKey`, in the
+ * order shown. Keyboard navigation then follows that list instead.
+ */
+export const FLAT_SESSION_ORDER_KEY = "@sidebar/flat";
+export const FLAT_ATTENTION_ORDER_KEY = "@sidebar/attention";
+
 export type SidebarNavSession = {
 	sessionId: string;
 	projectId: string;
@@ -48,6 +129,7 @@ export type SidebarNavSession = {
 };
 
 export type SidebarOrderInput = {
+	includeCollapsed?: boolean;
 	workspaces: readonly WorkspaceSummary[];
 	remoteWorkspaces?: readonly WorkspaceSummary[];
 	/** Saved drag order of the project list. */
@@ -58,23 +140,29 @@ export type SidebarOrderInput = {
 	sessionOrders?: Readonly<Record<string, readonly string[]>>;
 };
 
-/** Sessions the sidebar lists for one project: workers only, terminated ones dropped. */
+/**
+ * Sessions the sidebar lists for one project: workers only, terminated ones
+ * and bot sessions dropped (the Bots section lists those).
+ */
 function listedSessions(
 	workspace: WorkspaceSummary,
 	sessionOrders: SidebarOrderInput["sessionOrders"],
 ): WorkspaceSession[] {
 	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true);
-	return applyOrder(visible, (session) => session.id, sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [], "start");
+	// The published order is what the group shows now, so splitting it by each
+	// session's current pin reproduces that list exactly.
+	return orderGroupSessions(visible, splitGroupOrder(sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [], visible));
 }
 
 /**
  * Every session reachable from the sidebar, in the order the sidebar shows
- * them: pinned sessions, then Sessions (the projectless agents), then projects
- * (pinned first) in the user's order, then remote hosts. A session that appears
- * twice (pinned and under its project) counts once, at its first position. Keyboard navigation and the
- * ⌘1–9 jump both walk this list so they always agree with what is on screen.
+ * them: Sessions (the projectless agents), then projects (pinned first) in the
+ * user's order, then remote hosts. Each group lists its own pinned sessions
+ * first. A session is listed once, keyed by host. Keyboard navigation and the
+ * V1 ⌘1–9 jump both walk this list so they always agree with what is on screen.
  */
 export function buildSidebarSessionOrder({
+	includeCollapsed = false,
 	workspaces,
 	remoteWorkspaces = [],
 	projectOrder = [],
@@ -95,12 +183,6 @@ export function buildSidebarSessionOrder({
 		});
 	};
 
-	const pinned = [...workspaces, ...remoteWorkspaces]
-		.flatMap((workspace) => workerSessions(workspace.sessions).map((session) => ({ workspace, session })))
-		.filter(({ session }) => session.isPinned && session.isTerminated !== true)
-		.sort((a, b) => pinnedTime(b.session) - pinnedTime(a.session));
-	for (const { workspace, session } of pinned) add(session, workspace);
-
 	const scratchpads = ownScratchpadWorkspaces(workspaces);
 	// The Sessions section, above Projects, lists its local sessions and the
 	// person's Cloud standalone agents as one list, in its own order; each agent
@@ -113,14 +195,21 @@ export function buildSidebarSessionOrder({
 	};
 	for (const session of listedSessions(scratchpad, sessionOrders)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
 	const projects = workspaces.filter((workspace) => !scratchpads.includes(workspace));
-	const orderedProjects = pinnedFirst(applyOrder(projects, (item) => item.id, projectOrder, "start"), (item) => item.id, pinnedProjectIds);
+	const orderedProjects = orderedSidebarProjects(projects, projectOrder, pinnedProjectIds);
 	for (const workspace of orderedProjects) {
 		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
 	}
 	for (const workspace of remoteWorkspaces) {
 		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
 	}
-	return entries;
+	const flatOrder = (includeCollapsed && sessionOrders?.[FLAT_ATTENTION_ORDER_KEY]) || sessionOrders?.[FLAT_SESSION_ORDER_KEY];
+	if (!flatOrder) return entries;
+	// Flat list: walk the rows in the order shown.
+	const byKey = new Map(entries.map((entry) => [sessionUiKey(entry.sessionId, entry.hostId), entry]));
+	return flatOrder.flatMap((key) => {
+		const entry = byKey.get(key);
+		return entry ? [entry] : [];
+	});
 }
 
 function pinnedTime(session: WorkspaceSession): number {

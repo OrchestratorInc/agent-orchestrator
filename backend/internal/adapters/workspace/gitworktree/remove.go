@@ -2,9 +2,10 @@ package gitworktree
 
 import (
 	"context"
-	"errors"
 	"os"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 var errRemoveRetryExhausted = errors.New("worktree removal retry exhausted")

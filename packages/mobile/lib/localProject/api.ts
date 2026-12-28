@@ -1,4 +1,4 @@
-import { apiRequest } from "../api";
+import { ApiError, apiRequest } from "../api";
 import type { ServerConfig } from "../config";
 
 // The daemon routes the desktop already uses to add a project on another
@@ -58,7 +58,7 @@ export async function addFolderProject(cfg: ServerConfig, input: { path: string;
  */
 export async function initializeFolder(cfg: ServerConfig, path: string, options: { create?: boolean; createId?: string } = {}): Promise<void> {
 	const body = options.create ? { path, create: true, ...(options.createId ? { createId: options.createId } : {}) } : { path };
-	await apiRequest(cfg, "/api/v1/projects/initialize", { method: "POST", body: JSON.stringify(body) }, INITIALIZE_TIMEOUT_MS);
+	await apiRequest(cfg, "/api/v1/projects/initialize", { method: "POST", body: JSON.stringify(body) }, INITIALIZE_TIMEOUT_MS, { priority: "long" });
 }
 
 
@@ -103,14 +103,14 @@ export async function prepareImportGit(cfg: ServerConfig, input: {
 		stepwise: true,
 	};
 	// Creating a GitHub repository and pushing can outlast an ordinary request.
-	const res = await apiRequest(cfg, "/api/v1/imports/prepare-git", { method: "POST", body: JSON.stringify(body) }, INITIALIZE_TIMEOUT_MS);
+	const res = await apiRequest(cfg, "/api/v1/imports/prepare-git", { method: "POST", body: JSON.stringify(body) }, INITIALIZE_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json() as { events?: ImportEvent[]; validation: ImportValidation };
 	return { events: Array.isArray(data.events) ? data.events : [], validation: data.validation };
 }
 
 /** Clones without registering, as the desktop does, so the checkout is validated first. */
 export async function prepareClone(cfg: ServerConfig, input: { remoteUrl: string; destinationParent: string }): Promise<{ path: string; preparationId: string }> {
-	const res = await apiRequest(cfg, "/api/v1/projects/clone/prepare", { method: "POST", body: JSON.stringify(input) }, CLONE_TIMEOUT_MS);
+	const res = await apiRequest(cfg, "/api/v1/projects/clone/prepare", { method: "POST", body: JSON.stringify(input) }, CLONE_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json() as { path?: string; preparationId?: string };
 	if (!data.path || !data.preparationId) throw new Error("The machine didn't return the clone.");
 	return { path: data.path, preparationId: data.preparationId };
@@ -119,6 +119,24 @@ export async function prepareClone(cfg: ServerConfig, input: { remoteUrl: string
 /** Removes a prepared clone that will not become a project. */
 export async function cleanupClone(cfg: ServerConfig, input: { path: string; preparationId: string }): Promise<void> {
 	await apiRequest(cfg, "/api/v1/projects/clone/cleanup", { method: "POST", body: JSON.stringify(input) });
+}
+
+export type CloneDestination = { path: string; exists: boolean; canUseExisting: boolean };
+
+/** Where a clone would land and what is there; undefined from a machine too old to say. */
+export async function checkCloneDestination(cfg: ServerConfig, input: { remoteUrl: string; destinationParent: string }): Promise<CloneDestination | undefined> {
+	try {
+		const res = await apiRequest(cfg, "/api/v1/projects/clone/check", { method: "POST", body: JSON.stringify(input) });
+		return await res.json() as CloneDestination;
+	} catch (cause) {
+		if (cause instanceof ApiError && (cause.status === 404 || cause.status === 405)) return undefined;
+		throw cause;
+	}
+}
+
+/** Keeps a prepared clone as an ordinary folder. Only for a machine that answers checkCloneDestination: an older one would delete it. */
+export async function keepClone(cfg: ServerConfig, input: { path: string; preparationId: string }): Promise<void> {
+	await apiRequest(cfg, "/api/v1/projects/clone/cleanup", { method: "POST", body: JSON.stringify({ ...input, keepCheckout: true }) });
 }
 
 export type GitHubOwner = { login: string; avatarUrl: string };

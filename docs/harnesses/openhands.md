@@ -112,5 +112,5 @@ or a hook timeout never interrupts the OpenHands session.
 
 ## Chat Mode
 
-Not supported yet. `openhands acp` exists and is a candidate for a follow-up
-native ACP Chat driver.
+Chat uses OpenHands' native `openhands acp` server (1.14.0 advertises
+`session/load`); see [acp-bindings.md](acp-bindings.md).

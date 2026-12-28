@@ -80,11 +80,13 @@ func newSearchCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "search [query]",
 		Short: "Search past sessions by title, message, tool output, and touched files",
-		Long: "Search every past AO session — live, hibernated, and terminated — for a word, a phrase, or a PR URL.\n\n" +
+		Long: "Search every past Orchestrator session — live, hibernated, and terminated — for a word, a phrase, or a PR URL.\n\n" +
 			"Each session is listed once, at its best-matching message, with how many of its messages matched (--per-message lists\n" +
 			"every matching message). Ranking is BM25: words may be asked as a question (\"how did we fix the flaky\n" +
 			"login test\"); word forms match (\"failing\" finds \"failed\"). One score per session blends its name and\n" +
 			"branch with its content: the name weighs most, then your own words and the agent's reply, then tool output.\n" +
+			"Recently used sessions rank a little higher and very long ones a little lower. A mistyped word also matches\n" +
+			"session names one letter away.\n" +
 			"Operators work the same way they do in the desktop palette:\n\n" +
 			"  harness:codex  project:api  path:src/auth  status:killed\n" +
 			"  before:2026-08-01  after:2026-07-01  sort:recent\n" +
@@ -191,7 +193,7 @@ func newSearchCommand(ctx *commandContext) *cobra.Command {
 			return writeSessionSearchTable(cmd, response)
 		},
 	}
-	cmd.Flags().StringVar(&project, "project", "", "Only results from this project id")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Only results from this project id")
 	cmd.Flags().StringVar(&harness, "harness", "", "Only results from this harness, such as claude-code or codex")
 	cmd.Flags().StringVar(&status, "status", "", "Only sessions in this state: killed, live, or hibernated")
 	cmd.Flags().StringVar(&path, "path", "", "Only sessions that touched a path containing this text")
@@ -201,7 +203,7 @@ func newSearchCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().IntVar(&limit, "limit", 20, "Maximum results (1-100)")
 	cmd.Flags().IntVar(&offset, "offset", 0, "Skip this many results")
 	cmd.Flags().BoolVar(&perMessage, "per-message", false, "List every matching message instead of each session once")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	cmd.Flags().BoolVar(&indexStatus, "index-status", false, "Report what the index covers instead of searching")
 	cmd.Flags().BoolVar(&reindex, "reindex", false, "Empty the index and rebuild it from scratch (session data is untouched)")
 	cmd.MarkFlagsMutuallyExclusive("reindex", "index-status")

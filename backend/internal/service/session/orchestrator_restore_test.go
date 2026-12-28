@@ -85,7 +85,7 @@ type orchestratorRestoreCommander struct {
 	spawnHook    func()
 }
 
-func (m *orchestratorRestoreCommander) RestoreWithMode(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error) {
+func (m *orchestratorRestoreCommander) RestoreWithSettings(ctx context.Context, id domain.SessionID, _ RestoreSettings) (sessionmanager.RestoreResult, error) {
 	m.restoreCalls.Add(1)
 	if m.restoreHook != nil {
 		if err := m.restoreHook(ctx, id); err != nil {
@@ -162,7 +162,7 @@ func TestRestoreOrchestratorRejectsAnotherActiveOrchestrator(t *testing.T) {
 			active.Activity.State = domain.ActivityExited
 			store.put(active)
 
-			_, err := svc.Restore(context.Background(), old.ID)
+			_, err := svc.RestoreWithSettings(t.Context(), old.ID, RestoreSettings{Model: "test-model"})
 			requireOrchestratorConflict(t, err)
 			if got := manager.restoreCalls.Load(); got != 0 {
 				t.Fatalf("manager restore calls = %d, want zero", got)
@@ -220,11 +220,17 @@ func TestRestoreOrchestratorSharesSpawnAdmission(t *testing.T) {
 				if generic {
 					_, _, _, err = svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "project", Kind: domain.KindOrchestrator})
 				} else {
-					_, err = svc.SpawnOrchestrator(context.Background(), "project", false, "", "")
+					_, err = svc.SpawnOrchestrator(context.Background(), "project", true, "", "")
 				}
 				spawned <- err
 			}()
-			<-entered // Spawn has checked for an active coordinator, but not published its row.
+			select {
+			case <-entered:
+			case err := <-spawned:
+				t.Fatalf("spawn ended before launch: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("spawn did not reach launch")
+			}
 			restored := make(chan error, 1)
 			go func() {
 				_, err := svc.Restore(context.Background(), "old")
@@ -264,7 +270,13 @@ func TestRestoreOrchestratorHoldsAdmissionUntilPublished(t *testing.T) {
 				_, err := svc.Restore(context.Background(), "old")
 				restored <- err
 			}()
-			<-enteredRestore
+			select {
+			case <-enteredRestore:
+			case err := <-restored:
+				t.Fatalf("restore ended before launch: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("restore did not reach launch")
+			}
 			spawned := make(chan domain.Session, 1)
 			spawnErrors := make(chan error, 1)
 			go func() {

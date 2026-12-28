@@ -1,6 +1,8 @@
+// @vitest-environment node
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { contrastRatio } from "./theme-color";
 import { THEMES } from "./theme-palettes";
 import { buildThemeStylesheet, deriveThemeTokens } from "./theme-tokens";
 
@@ -20,6 +22,27 @@ describe("theme tokens", () => {
 			expect(tokens["--primary-foreground"]).toBe(label);
 			expect(tokens["--color-brand-logo-foreground"]).toBe(label);
 		}
+	});
+
+	it("gives each theme its own user bubble, readable in both modes", () => {
+		const css = buildThemeStylesheet();
+		const bubble = (selector: string) => {
+			const block = css.slice(css.indexOf(`${selector} {`));
+			return [/--color-chat-user-bubble: (#\w+);/, /--color-chat-user-bubble-foreground: (#\w+);/].map((line) => block.match(line)![1]);
+		};
+		for (const theme of THEMES.slice(1)) {
+			for (const selector of [`:root[data-style-theme="${theme.id}"]`, `:root[data-style-theme="${theme.id}"][data-theme="light"]`]) {
+				const [fill, text] = bubble(selector);
+				expect(contrastRatio(fill, text), selector).toBeGreaterThanOrEqual(4.5);
+			}
+		}
+		// Dark themes take their accent, but for the two picked as inverted text.
+		expect(bubble(':root[data-style-theme="one"]')[0]).toBe(THEMES[3].dark.accent);
+		// GitHub dark alone also moves the agent's bubble onto its card colour.
+		expect(css.match(/--color-chat-reply-bubble: #/g)).toHaveLength(1);
+		expect(css.slice(css.indexOf(':root[data-style-theme="github"] {'))).toContain(`--color-chat-reply-bubble: ${THEMES[2].dark.panel};`);
+		expect(bubble(':root[data-style-theme="vercel"]')[1]).toBe(THEMES[1].dark.bg);
+		expect(bubble(':root[data-style-theme="catppuccin"][data-theme="light"]')[1]).toBe(THEMES[4].light.text);
 	});
 
 	it("only derives tokens that tokens.css defines", () => {
@@ -49,6 +72,24 @@ describe("theme tokens", () => {
 				expect(validating, `${theme.id}/${mode}`).not.toBe(tokens["--color-status-ready"]);
 			}
 		}
+	});
+
+	// Add project, Clone repository and their pickers paint fields with the
+	// import-card surface on the import-modal surface. Dark lifts the field
+	// above the dialog; light must not paint both the same white, or the
+	// fields (folder, owner, repository URL) have no visible edge.
+	it("keeps light-theme import fields off the dialog surface", () => {
+		const block = tokensCss.match(/:root\[data-theme="light"\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+		const declared = new Map([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()]));
+		const resolve = (value: string, seen = new Set<string>()): string => {
+			const reference = value.match(/^var\((--[\w-]+)\)$/)?.[1];
+			if (!reference || seen.has(reference) || !declared.has(reference)) return value;
+			return resolve(declared.get(reference)!, new Set(seen).add(reference));
+		};
+		const field = resolve("var(--color-bg-import-card)");
+		const dialog = resolve("var(--color-bg-import-modal)");
+		expect(field).not.toBe("var(--color-bg-import-card)");
+		expect(field).not.toBe(dialog);
 	});
 
 	it("resolves every derived value to a concrete hex color for xterm", () => {

@@ -13,7 +13,7 @@ vi.mock("expo-router", () => ({
 	useRoute: () => ({ key: "chat" }),
 	useNavigation: () => navigation,
 }));
-vi.mock("react-native", () => ({ AppState: {
+vi.mock("react-native", () => ({ Platform: { OS: "ios" }, AppState: {
 	get currentState() { return fixture.appState; },
 	addEventListener: (_: string, callback: (state: string) => void) => { fixture.listener = callback; return { remove: () => { fixture.listener = undefined; } }; },
 } }));
@@ -186,7 +186,10 @@ it("treats an older daemon without chat-view support as best-effort", async () =
 it("counts the chat as covered only by sheets above it in its own stack", () => {
 	const chat = { key: "chat", name: "session/[id]" };
 	expect(coveredOnlyBySheets([chat], "chat")).toBe(true);
-	expect(coveredOnlyBySheets([chat, { key: "s", name: "sheets/composer-picker" }], "chat")).toBe(true);
+	expect(coveredOnlyBySheets([chat, { key: "s", name: "sheets/conversation-usage" }], "chat")).toBe(true);
+	expect(coveredOnlyBySheets([chat, { key: "a", name: "conversation-actions" }, { key: "m", name: "media" }], "chat")).toBe(true);
+	expect(coveredOnlyBySheets([chat, { key: "c", name: "cloud/share", params: { link: "x" } }], "chat")).toBe(true);
+	expect(coveredOnlyBySheets([chat, { key: "c", name: "cloud/share", params: { pending: "x" } }], "chat")).toBe(false);
 	expect(coveredOnlyBySheets([chat, { key: "p", name: "preview/[id]" }], "chat")).toBe(false);
 	expect(coveredOnlyBySheets([{ key: "tabs", name: "(tabs)" }], "chat")).toBe(false);
 	expect(coveredOnlyBySheets(undefined, "chat")).toBe(false);

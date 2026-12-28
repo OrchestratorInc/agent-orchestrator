@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getApiBaseUrl } from "../lib/api-client";
 import { useHostConnection } from "../hooks/useHostConnection";
+import { useHostMediaSrc } from "../hooks/useHostMediaSrc";
 import { IMAGE_CHECKERBOARD, isRasterImagePath } from "../lib/image-files";
 import { cn } from "../lib/utils";
 import type { WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
@@ -100,22 +101,23 @@ function ImageDiffPane({
 }) {
 	const { t } = useTranslation();
 	const { baseUrl: remoteBaseUrl } = useHostConnection(hostId);
+	const media = useHostMediaSrc(hostId, workspaceImageUrl(sessionId, path, side, version, hostId, remoteBaseUrl));
 	const [size, setSize] = useState<{ width: number; height: number } | null>(null);
 	const [failed, setFailed] = useState(false);
 	return (
 		<figure className="min-w-0 overflow-hidden rounded-md border border-border/60">
 			<figcaption className="flex items-center justify-between gap-2 border-b border-border/60 bg-background/60 px-2 py-1">
 				<span
-					className={cn("text-2xs font-medium uppercase tracking-wide", side === "before" ? "text-error" : "text-success")}
+					className={cn("text-caption font-medium uppercase tracking-wide", side === "before" ? "text-error" : "text-success")}
 				>
 					{label}
 				</span>
-				<span className="truncate font-mono text-2xs text-passive">
+				<span className="truncate font-mono text-caption text-passive">
 					{size ? t("files.imageDimensions", { height: size.height, width: size.width }) : null}
 				</span>
 			</figcaption>
 			<div className="grid min-h-24 place-items-center p-3 text-passive" style={{ background: IMAGE_CHECKERBOARD }}>
-				{failed ? (
+				{failed || media.failed ? (
 					<p className="text-center text-xs text-muted-foreground">{t("files.imagePreviewFailed")}</p>
 				) : (
 					<img
@@ -126,7 +128,7 @@ function ImageDiffPane({
 						onLoad={(event) =>
 							setSize({ height: event.currentTarget.naturalHeight, width: event.currentTarget.naturalWidth })
 						}
-						src={workspaceImageUrl(sessionId, path, side, version, hostId, remoteBaseUrl)}
+						src={media.src}
 					/>
 				)}
 			</div>

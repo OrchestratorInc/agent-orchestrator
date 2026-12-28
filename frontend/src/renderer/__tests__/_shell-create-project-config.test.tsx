@@ -27,4 +27,32 @@ describe("createProjectConfig", () => {
 			trackerIntake: { enabled: true, provider: "github", assignee: "octocat" },
 		});
 	});
+
+	it("adds how agents finish their work, as chosen in onboarding", () => {
+		expect(
+			createProjectConfig(
+				{ workerAgent: "codex", orchestratorAgent: "claude-code" },
+				{ review: true, reviewerAgent: "claude-code", assignedIssues: false, fixChecks: true, fixReviewComments: true },
+			),
+		).toEqual({
+			worker: { agent: "codex" },
+			orchestrator: { agent: "claude-code" },
+			autoInjectCI: true,
+			autoInjectReview: true,
+			autoReview: true,
+			reviewers: [{ harness: "claude-code" }],
+		});
+		expect(
+			createProjectConfig(
+				{ workerAgent: "codex", orchestratorAgent: "claude-code", reviewerAgent: "opencode" },
+				{ review: false, assignedIssues: false, fixChecks: false, fixReviewComments: false },
+			),
+		).toEqual({
+			worker: { agent: "codex" },
+			orchestrator: { agent: "claude-code" },
+			reviewers: [{ harness: "opencode" }],
+			autoInjectCI: false,
+			autoInjectReview: false,
+		});
+	});
 });

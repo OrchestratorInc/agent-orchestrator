@@ -5,13 +5,14 @@
 package multi
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
-	"fmt"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	scmobserve "github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // NamedProvider pairs a routing key with a provider. The Key must match the
@@ -45,7 +46,7 @@ func (m *Provider) resolve(key string) (scmobserve.Provider, error) {
 	if p, ok := m.byName[key]; ok {
 		return p, nil
 	}
-	return nil, fmt.Errorf("scm multi: unknown provider %q", key)
+	return nil, errors.Errorf("scm multi: unknown provider %q", key)
 }
 
 // ParseRepository tries each sub-provider in registration order. The first
@@ -86,7 +87,7 @@ func (m *Provider) ListOpenPRsByBranch(ctx context.Context, repo ports.SCMRepo, 
 	}
 	lister, ok := p.(branchPRLister)
 	if !ok {
-		return nil, fmt.Errorf("%w: branch PR listing for provider %q", ports.ErrSCMUnsupported, repo.Provider)
+		return nil, errors.Errorf("%w: branch PR listing for provider %q", ports.ErrSCMUnsupported, repo.Provider)
 	}
 	return lister.ListOpenPRsByBranch(ctx, repo, branch)
 }
@@ -211,7 +212,7 @@ func (m *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 // when that provider supports review-request mutations.
 func (m *Provider) RequestReview(ctx context.Context, request ports.SCMReviewRequest) error {
 	if m == nil {
-		return fmt.Errorf("%w: review request provider is unavailable", ports.ErrSCMUnsupported)
+		return errors.Errorf("%w: review request provider is unavailable", ports.ErrSCMUnsupported)
 	}
 	p, err := m.resolve(request.PR.Repo.Provider)
 	if err != nil {
@@ -219,7 +220,7 @@ func (m *Provider) RequestReview(ctx context.Context, request ports.SCMReviewReq
 	}
 	requester, ok := p.(ports.SCMReviewRequester)
 	if !ok {
-		return fmt.Errorf("%w: review requests for provider %q", ports.ErrSCMUnsupported, request.PR.Repo.Provider)
+		return errors.Errorf("%w: review requests for provider %q", ports.ErrSCMUnsupported, request.PR.Repo.Provider)
 	}
 	return requester.RequestReview(ctx, request)
 }
@@ -228,7 +229,7 @@ func (m *Provider) RequestReview(ctx context.Context, request ports.SCMReviewReq
 // when that provider supports review-thread resolve mutations.
 func (m *Provider) ResolveReviewThread(ctx context.Context, request ports.SCMReviewResolveRequest) error {
 	if m == nil {
-		return fmt.Errorf("%w: review thread resolver is unavailable", ports.ErrSCMUnsupported)
+		return errors.Errorf("%w: review thread resolver is unavailable", ports.ErrSCMUnsupported)
 	}
 	p, err := m.resolve(request.PR.Repo.Provider)
 	if err != nil {
@@ -236,7 +237,7 @@ func (m *Provider) ResolveReviewThread(ctx context.Context, request ports.SCMRev
 	}
 	resolver, ok := p.(ports.SCMReviewResolver)
 	if !ok {
-		return fmt.Errorf("%w: review thread resolve for provider %q", ports.ErrSCMUnsupported, request.PR.Repo.Provider)
+		return errors.Errorf("%w: review thread resolve for provider %q", ports.ErrSCMUnsupported, request.PR.Repo.Provider)
 	}
 	return resolver.ResolveReviewThread(ctx, request)
 }
@@ -245,7 +246,7 @@ func (m *Provider) ResolveReviewThread(ctx context.Context, request ports.SCMRev
 // request.PR.Repo.Provider when that provider supports PR state mutations.
 func (m *Provider) ChangePullRequestState(ctx context.Context, request ports.SCMPRStateRequest) error {
 	if m == nil {
-		return fmt.Errorf("%w: pull request state provider is unavailable", ports.ErrSCMUnsupported)
+		return errors.Errorf("%w: pull request state provider is unavailable", ports.ErrSCMUnsupported)
 	}
 	p, err := m.resolve(request.PR.Repo.Provider)
 	if err != nil {
@@ -253,15 +254,49 @@ func (m *Provider) ChangePullRequestState(ctx context.Context, request ports.SCM
 	}
 	changer, ok := p.(ports.SCMPRStateChanger)
 	if !ok {
-		return fmt.Errorf("%w: pull request state changes for provider %q", ports.ErrSCMUnsupported, request.PR.Repo.Provider)
+		return errors.Errorf("%w: pull request state changes for provider %q", ports.ErrSCMUnsupported, request.PR.Repo.Provider)
 	}
 	return changer.ChangePullRequestState(ctx, request)
+}
+
+// mergeQueuer returns the sub-provider for name when it has merge queues.
+func (m *Provider) mergeQueuer(name string) (ports.SCMMergeQueuer, error) {
+	if m == nil {
+		return nil, errors.Errorf("%w: merge queue provider is unavailable", ports.ErrSCMUnsupported)
+	}
+	p, err := m.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	queuer, ok := p.(ports.SCMMergeQueuer)
+	if !ok {
+		return nil, errors.Errorf("%w: merge queues for provider %q", ports.ErrSCMUnsupported, name)
+	}
+	return queuer, nil
+}
+
+// EnqueuePullRequest delegates to the sub-provider matching request.PR.Repo.Provider.
+func (m *Provider) EnqueuePullRequest(ctx context.Context, request ports.SCMEnqueueRequest) (domain.MergeQueueEntry, error) {
+	queuer, err := m.mergeQueuer(request.PR.Repo.Provider)
+	if err != nil {
+		return domain.MergeQueueEntry{}, err
+	}
+	return queuer.EnqueuePullRequest(ctx, request)
+}
+
+// DequeuePullRequest delegates to the sub-provider matching request.PR.Repo.Provider.
+func (m *Provider) DequeuePullRequest(ctx context.Context, request ports.SCMDequeueRequest) error {
+	queuer, err := m.mergeQueuer(request.PR.Repo.Provider)
+	if err != nil {
+		return err
+	}
+	return queuer.DequeuePullRequest(ctx, request)
 }
 
 // stacker returns the sub-provider for name when it supports stacks.
 func (m *Provider) stacker(name string) (ports.SCMStacker, error) {
 	if m == nil {
-		return nil, fmt.Errorf("%w: stack provider is unavailable", ports.ErrSCMUnsupported)
+		return nil, errors.Errorf("%w: stack provider is unavailable", ports.ErrSCMUnsupported)
 	}
 	p, err := m.resolve(name)
 	if err != nil {
@@ -269,7 +304,7 @@ func (m *Provider) stacker(name string) (ports.SCMStacker, error) {
 	}
 	stacker, ok := p.(ports.SCMStacker)
 	if !ok {
-		return nil, fmt.Errorf("%w: stacks for provider %q", ports.ErrSCMUnsupported, name)
+		return nil, errors.Errorf("%w: stacks for provider %q", ports.ErrSCMUnsupported, name)
 	}
 	return stacker, nil
 }
@@ -310,11 +345,20 @@ func (m *Provider) MergeStack(ctx context.Context, request ports.SCMStackMergeRe
 	return stacker.MergeStack(ctx, request)
 }
 
+// CommitsBehind delegates to the sub-provider matching repo.Provider.
+func (m *Provider) CommitsBehind(ctx context.Context, repo ports.SCMRepo, base, head string) (int, error) {
+	stacker, err := m.stacker(repo.Provider)
+	if err != nil {
+		return 0, err
+	}
+	return stacker.CommitsBehind(ctx, repo, base, head)
+}
+
 // HeadChecks delegates to the sub-provider matching repo.Provider when that
 // provider can read a commit's checks.
 func (m *Provider) HeadChecks(ctx context.Context, repo ports.SCMRepo, sha string) (ports.SCMHeadChecks, error) {
 	if m == nil {
-		return ports.SCMHeadChecks{}, fmt.Errorf("%w: head checks provider is unavailable", ports.ErrSCMUnsupported)
+		return ports.SCMHeadChecks{}, errors.Errorf("%w: head checks provider is unavailable", ports.ErrSCMUnsupported)
 	}
 	p, err := m.resolve(repo.Provider)
 	if err != nil {
@@ -322,16 +366,33 @@ func (m *Provider) HeadChecks(ctx context.Context, repo ports.SCMRepo, sha strin
 	}
 	reader, ok := p.(ports.SCMHeadChecksReader)
 	if !ok {
-		return ports.SCMHeadChecks{}, fmt.Errorf("%w: head checks for provider %q", ports.ErrSCMUnsupported, repo.Provider)
+		return ports.SCMHeadChecks{}, errors.Errorf("%w: head checks for provider %q", ports.ErrSCMUnsupported, repo.Provider)
 	}
 	return reader.HeadChecks(ctx, repo, sha)
+}
+
+// CanMergeAsAdmin delegates to the sub-provider matching pr.Repo.Provider when
+// that provider can tell whether the account may bypass branch rules.
+func (m *Provider) CanMergeAsAdmin(ctx context.Context, pr ports.SCMPRRef) (bool, error) {
+	if m == nil {
+		return false, errors.Errorf("%w: admin merge provider is unavailable", ports.ErrSCMUnsupported)
+	}
+	p, err := m.resolve(pr.Repo.Provider)
+	if err != nil {
+		return false, err
+	}
+	checker, ok := p.(ports.SCMAdminMergeChecker)
+	if !ok {
+		return false, errors.Errorf("%w: admin merge for provider %q", ports.ErrSCMUnsupported, pr.Repo.Provider)
+	}
+	return checker.CanMergeAsAdmin(ctx, pr)
 }
 
 // PostComment delegates to the sub-provider matching request.PR.Repo.Provider
 // when that provider supports posting comments.
 func (m *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequest) (ports.SCMCommentResult, error) {
 	if m == nil {
-		return ports.SCMCommentResult{}, fmt.Errorf("%w: comment provider is unavailable", ports.ErrSCMUnsupported)
+		return ports.SCMCommentResult{}, errors.Errorf("%w: comment provider is unavailable", ports.ErrSCMUnsupported)
 	}
 	p, err := m.resolve(request.PR.Repo.Provider)
 	if err != nil {
@@ -339,7 +400,7 @@ func (m *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequ
 	}
 	commenter, ok := p.(ports.SCMCommenter)
 	if !ok {
-		return ports.SCMCommentResult{}, fmt.Errorf("%w: comments for provider %q", ports.ErrSCMUnsupported, request.PR.Repo.Provider)
+		return ports.SCMCommentResult{}, errors.Errorf("%w: comments for provider %q", ports.ErrSCMUnsupported, request.PR.Repo.Provider)
 	}
 	return commenter.PostComment(ctx, request)
 }
@@ -348,7 +409,7 @@ func (m *Provider) PostComment(ctx context.Context, request ports.SCMCommentRequ
 // attachments.
 func (m *Provider) attachmentStore(name string) (ports.SCMAttachmentStore, error) {
 	if m == nil {
-		return nil, fmt.Errorf("%w: attachment provider is unavailable", ports.ErrSCMUnsupported)
+		return nil, errors.Errorf("%w: attachment provider is unavailable", ports.ErrSCMUnsupported)
 	}
 	p, err := m.resolve(name)
 	if err != nil {
@@ -356,7 +417,7 @@ func (m *Provider) attachmentStore(name string) (ports.SCMAttachmentStore, error
 	}
 	store, ok := p.(ports.SCMAttachmentStore)
 	if !ok {
-		return nil, fmt.Errorf("%w: attachments for provider %q", ports.ErrSCMUnsupported, name)
+		return nil, errors.Errorf("%w: attachments for provider %q", ports.ErrSCMUnsupported, name)
 	}
 	return store, nil
 }
@@ -471,7 +532,7 @@ func (m *Provider) AuthenticatedIdentityForProvider(ctx context.Context, provide
 	// Fall back to the non-host-scoped path (GitHub).
 	resolver, ok := p.(identityResolver)
 	if !ok {
-		return ports.SCMIdentity{}, fmt.Errorf("scm multi: provider %q does not implement AuthenticatedIdentity", provider)
+		return ports.SCMIdentity{}, errors.Errorf("scm multi: provider %q does not implement AuthenticatedIdentity", provider)
 	}
 	return resolver.AuthenticatedIdentity(ctx)
 }

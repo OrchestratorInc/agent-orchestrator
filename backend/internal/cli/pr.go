@@ -14,12 +14,21 @@ import (
 type mergePRRequest struct {
 	PRURL           string `json:"prUrl"`
 	ExpectedHeadSHA string `json:"expectedHeadSha"`
+	Admin           bool   `json:"admin,omitempty"`
 }
 
 type mergePRResponse struct {
 	OK       bool   `json:"ok"`
 	PRNumber int    `json:"prNumber"`
 	Method   string `json:"method"`
+	// Queue is set when the base branch requires a merge queue: the daemon
+	// added the PR to the queue instead of merging it.
+	Queue *mergePRQueueEntry `json:"queue,omitempty"`
+}
+
+type mergePRQueueEntry struct {
+	State    string `json:"state"`
+	Position int    `json:"position"`
 }
 
 type resolveCommentsRequest struct {
@@ -43,11 +52,14 @@ func newPRCommand(ctx *commandContext) *cobra.Command {
 
 func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 	var prURL, expectedHeadSHA string
+	var asJSON, admin bool
 	cmd := &cobra.Command{
 		Use:   "merge <pr-number>",
 		Short: "Merge a pull request",
 		Long: "Merge a tracked pull request at the exact head you reviewed. Both --url and " +
-			"--expected-head-sha are required; the daemon rechecks merge readiness and rejects a changed head.",
+			"--expected-head-sha are required. The daemon rejects a changed head. By default it checks " +
+			"readiness and uses the merge queue where required. With --admin, the CLI first confirms " +
+			"admin merge access, then requests a direct merge subject to provider enforcement.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			prNumber, err := normalizePRNumber(args[0])
@@ -57,12 +69,36 @@ func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 			req := mergePRRequest{
 				PRURL:           strings.TrimSpace(prURL),
 				ExpectedHeadSHA: strings.TrimSpace(expectedHeadSHA),
+				Admin:           admin,
 			}
 			if req.PRURL == "" || req.ExpectedHeadSHA == "" {
 				return usageError{errors.New("usage: --url and --expected-head-sha are required")}
 			}
+			path := "prs/" + url.PathEscape(prNumber)
+			if admin {
+				var access struct {
+					CanMergeAsAdmin bool `json:"canMergeAsAdmin"`
+				}
+				if err := ctx.getJSON(cmd.Context(), path+"/merge-access?prUrl="+url.QueryEscape(req.PRURL), &access); err != nil {
+					return err
+				}
+				if !access.CanMergeAsAdmin {
+					return errors.New("could not confirm admin merge access for this pull request")
+				}
+			}
 			var res mergePRResponse
-			if err := ctx.postJSON(cmd.Context(), "prs/"+url.PathEscape(prNumber)+"/merge", req, &res); err != nil {
+			if err := ctx.postJSON(cmd.Context(), path+"/merge", req, &res); err != nil {
+				return err
+			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
+			if res.Queue != nil {
+				if res.Queue.Position > 0 {
+					_, err = fmt.Fprintf(cmd.OutOrStdout(), "added PR #%d to the merge queue at position %d\n", res.PRNumber, res.Queue.Position)
+					return err
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "added PR #%d to the merge queue\n", res.PRNumber)
 				return err
 			}
 			if method := strings.TrimSpace(res.Method); method != "" {
@@ -75,11 +111,14 @@ func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&prURL, "url", "", "Full URL of the tracked pull request (required)")
 	cmd.Flags().StringVar(&expectedHeadSHA, "expected-head-sha", "", "Head commit SHA reviewed and approved for merge (required)")
+	cmd.Flags().BoolVar(&admin, "admin", false, "Skip readiness checks and the merge queue after confirming admin merge access")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
 func newPRResolveCommentsCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "resolve-comments <pr-number> [comment-id...]",
 		Short: "Resolve review threads on a pull request (by comment or thread id)",
 		Args:  usageArgs(cobra.MinimumNArgs(1)),
@@ -105,10 +144,15 @@ func newPRResolveCommentsCommand(ctx *commandContext) *cobra.Command {
 			); err != nil {
 				return err
 			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "resolved %d review thread(s) on PR #%s\n", res.Resolved, prNumber)
 			return err
 		},
 	}
+	ctx.bindJSON(cmd, &asJSON)
+	return cmd
 }
 
 func normalizePRNumber(raw string) (string, error) {

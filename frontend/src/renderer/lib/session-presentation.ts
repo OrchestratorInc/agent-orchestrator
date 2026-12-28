@@ -5,7 +5,6 @@ import {
 	boardKanbanColumnOrder,
 	getAgentActivityView as getPortableAgentActivityView,
 	getAttentionZoneView as getPortableAttentionZoneView,
-	getAttentionZoneViewForZone as getPortableAttentionZoneViewForZone,
 	getKanbanColumnView as getPortableKanbanColumnView,
 	getSessionStatusView as getPortableSessionStatusView,
 	getSessionTimelinePillView as getPortableSessionTimelinePillView,
@@ -50,17 +49,10 @@ export function getAttentionZoneView(
 	return getPortableAttentionZoneView(status, translator(t));
 }
 
-export function getAttentionZoneViewForZone(
-	zone: AttentionZone,
-	t: TFunction = appI18n.t,
-): AttentionZoneView {
-	return getPortableAttentionZoneViewForZone(zone, translator(t));
-}
-
 export type SessionStatusDotView = {
 	className: string;
 	breathe: boolean;
-	/** The agent is waiting on the user; the sidebar swaps the dot for an alert icon. */
+	/** The agent is waiting on the user; the sidebar swaps the dot for a question mark. */
 	needsInput?: true;
 };
 
@@ -109,13 +101,16 @@ export function getSessionStatusDotView(
  * The things a sidebar row may flag, in order of how much they ask of the
  * user. Everything else (working aside, which has its own spinner) is quiet, so
  * the few icons that appear stand out:
- *  - "attention", red: the session needs you now (input or blocked, CI failing,
- *    or changes requested)
+ *  - "input", amber question mark: the agent stopped to ask you something
+ *    (a question, a decision or a permission prompt)
+ *  - "attention", red: something went wrong that you have to fix (CI failing,
+ *    merge conflicts or changes requested)
  *  - "ready", green: a PR you can merge
- *  - "review", orange alert: a person's review is next
+ *  - "review", amber alert: a person's review is next (same amber as "input";
+ *    the shape tells them apart)
  *  - "merged", purple and dimmed: a PR that has landed, nothing left to do
  */
-export type SessionRowMarker = "attention" | "ready" | "review" | "merged";
+export type SessionRowMarker = "input" | "attention" | "ready" | "review" | "merged";
 
 /**
  * What a sidebar row says about its session, if anything, from the daemon's
@@ -134,7 +129,7 @@ export function getSessionRowMarker(session: {
 	const display = session.displayStatus;
 	if (display === "Terminated" || sectionStatus === "terminated" || display === "Closed without merge") return null;
 
-	if (sessionNeedsInput(session)) return "attention";
+	if (sessionNeedsInput(session)) return "input";
 	if (display === "CI failing" || display === "Merge conflicts" || display === "Changes requested") return "attention";
 	if (!display && (session.status === "ci_failed" || session.status === "changes_requested")) {
 		return "attention";
@@ -143,7 +138,9 @@ export function getSessionRowMarker(session: {
 	switch (toKanbanColumn(session.kanbanColumn, sectionStatus)) {
 		case "needs_review":
 			// The review lane is the person's turn, short of the red states above.
-			// A draft is still the author's, so it stays quiet.
+			// A draft is still the author's, and a PR waiting on its stack parent
+			// is waiting on another PR, so both stay quiet.
+			if (display === "Waiting on base PR") return null;
 			return (display ? display === "Draft" : sectionStatus === "draft") ? null : "review";
 		case "validating":
 			// AO's own review loop needs nothing from the user unless it failed.
@@ -172,15 +169,24 @@ export function isSessionRowWorking(session: {
 	return session.provisionState === "provisioning" || isAgentActivityWorking(session.activity);
 }
 
+export type SessionRowIndicator = "working" | "fixing_ci" | SessionRowMarker;
+
+export function isSessionRowWorkingIndicator(indicator: SessionRowIndicator | null): indicator is "working" | "fixing_ci" {
+	return indicator === "working" || indicator === "fixing_ci";
+}
+
 /**
- * The icon that leads a sidebar row: the working spinner while the agent works,
- * then what the user has to act on (input, CI, review), then the PR state.
- * Null leaves the quiet dot.
+ * The icon that leads a sidebar row: the working spinner while the agent works
+ * (tinted validating-pink while fixing CI failures), then what the user has to
+ * act on (input, CI, review), then the PR state. Null leaves the quiet dot.
  */
 export function getSessionRowIndicator(
 	session: Parameters<typeof getSessionRowMarker>[0] & Parameters<typeof isSessionRowWorking>[0],
-): "working" | SessionRowMarker | null {
-	return isSessionRowWorking(session) ? "working" : getSessionRowMarker(session);
+): SessionRowIndicator | null {
+	if (isSessionRowWorking(session)) {
+		return session.displayStatus === "Fixing CI failures" ? "fixing_ci" : "working";
+	}
+	return getSessionRowMarker(session);
 }
 
 // The agent has stopped and is waiting on the user (a question or a decision).
@@ -230,25 +236,6 @@ export function getSessionTimelinePillView(
 ): SessionTimelinePillView {
 	return getPortableSessionTimelinePillView(status, translator(t));
 }
-
-/** Live labels for the current locale (getters re-resolve on each access). */
-export const attentionZoneLabel: Record<AttentionZone, string> = {
-	get merge() {
-		return getAttentionZoneViewForZone("merge").label;
-	},
-	get action() {
-		return getAttentionZoneViewForZone("action").label;
-	},
-	get pending() {
-		return getAttentionZoneViewForZone("pending").label;
-	},
-	get working() {
-		return getAttentionZoneViewForZone("working").label;
-	},
-	get done() {
-		return getAttentionZoneViewForZone("done").label;
-	},
-};
 
 export {
 	attentionZone,

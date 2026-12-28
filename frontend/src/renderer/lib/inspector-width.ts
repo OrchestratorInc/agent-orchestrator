@@ -19,3 +19,7 @@ export function inspectorMaxWidthPx(
 export function inspectorMaxWidthCss(maxPercent: number, chatMinWidth: number): string {
 	return `min(${maxPercent}%, max(${WORKSPACE_ABSOLUTE_MIN_PX}px, calc(100% - ${chatMinWidth}px)))`;
 }
+
+/** Bubble from the inspector rail's gap when an open/close sweep starts and lands (SessionInspectorRail); the native Browser page tracks the sweep by them (useBrowserView). */
+export const INSPECTOR_SWEEP_START = "ao:inspector-sweep-start";
+export const INSPECTOR_SWEEP_END = "ao:inspector-sweep-end";

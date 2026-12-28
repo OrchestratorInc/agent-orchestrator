@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SITE_POLICY, evaluateUrl, hostMatches, parseHostList, parsePolicy, trustedInputAllowed } from "./policy";
 

@@ -1,5 +1,4 @@
-import { Host } from "@expo/ui";
-import { Image, Menu, Section } from "@expo/ui/swift-ui";
+import { Button, Image, Menu, Section } from "@expo/ui/swift-ui";
 import { accessibilityIdentifier, accessibilityLabel, buttonStyle, contentShape, frame, menuOrder, shapes } from "@expo/ui/swift-ui/modifiers";
 import { Stack } from "expo-router";
 import { startTransition, type ReactElement } from "react";
@@ -8,6 +7,7 @@ import { useTheme, useThemeState } from "./ThemeProvider";
 import { iconSize, touchTarget } from "./tokens";
 import { ALL_WORKER_PROJECTS, workerProjectLabel, workerProjectOptions } from "./worker-controls";
 import type { WorkerFilterMenuOptions } from "./worker-filter-menu";
+import { InlineHost } from "./native-host";
 
 export type { WorkerFilterMenuOptions } from "./worker-filter-menu";
 
@@ -16,7 +16,8 @@ export type { WorkerFilterMenuOptions } from "./worker-filter-menu";
  * 44pt target, held in the bar as a custom view. No glass and no fill behind
  * it: DESIGN.md keeps glass out of the working UI. Not `Stack.Toolbar.Menu`: UIKit sizes a bar
  * button's frame under the touch target and offers no way to grow it. Inside
- * are the projects, with the system's check on the current choice. Machines are
+ * are Search, then the projects (where there is more than one), with the
+ * system's check on the current choice. Machines are
  * not in it: the board's row of machine chips is the one place to choose one.
  *
  * Still a function handing Stack.Toolbar its own item type; memoise the result.
@@ -29,13 +30,13 @@ export function workerFilterMenu(options: WorkerFilterMenuOptions): ReactElement
 	);
 }
 
-function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId, onSelectProject }: WorkerFilterMenuOptions) {
+function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId, onSelectProject, onSearch }: WorkerFilterMenuOptions) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const projectLabel = workerProjectLabel(projects, selectedProjectId, selectedEnvironmentId);
 	const filtered = selectedProjectId !== ALL_WORKER_PROJECTS;
 	return (
-		<Host style={{ width: touchTarget, height: touchTarget }} colorScheme={scheme}>
+		<InlineHost style={{ width: touchTarget, height: touchTarget }} colorScheme={scheme}>
 			<Menu
 				// In the ink and size of the bar's own buttons (the bell, the gear),
 				// nothing behind it. A filtered board fills the circle, so the state
@@ -55,8 +56,9 @@ function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId
 					accessibilityIdentifier("workers-filter"),
 				]}
 			>
+				<Button label="Search" systemImage="magnifyingglass" onPress={onSearch} />
 				{/* The projects themselves, under a title saying what they filter. */}
-				<Section title="Project">
+				{projects.length > 1 ? <Section title="Project">
 					{workerProjectOptions(projects, selectedEnvironmentId).map((project) => (
 						<Choice
 							key={project.id}
@@ -67,8 +69,8 @@ function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId
 							onChoose={() => startTransition(() => onSelectProject(project.id))}
 						/>
 					))}
-				</Section>
+				</Section> : null}
 			</Menu>
-		</Host>
+		</InlineHost>
 	);
 }

@@ -9,7 +9,7 @@ Agents. It owns the draft, inline fields, role rows, approval controls,
 validation, and debounced autosave. Separate adapters load and save through
 the control plane or daemon and provide each project's supported capabilities.
 Local readiness, scratch/workspace fields, orchestrator replacement, Issue
-Intake, session prefix, and Cues retain their existing local behavior. Pending
+Intake, and session prefix retain their existing local behavior. Pending
 writes disable the shared editor, and the dialog waits for completion before
 closing. Save errors retain the draft and allow retry. Model catalogs come
 from the existing agent discovery API, without a local project lookup or a
@@ -71,9 +71,11 @@ not alter that run. Older runs without a snapshot retain their session agent.
 Missing reviewer config uses the session agent, model, and permissions.
 
 `autoReview` seeds each new worker session's automatic-review toggle, as local
-projects do; missing means off. Afterwards the session's own toggle alone
-decides whether automatic reviews start. Session `autoInjectReview` controls
+projects do; missing means off. Changing it also updates the project's live
+workers whose own toggle was never set; a worker toggled for itself keeps its
+value. The session's toggle decides whether automatic reviews start. An
+automatic review never wakes a paused session that counts against the plan:
+it starts when the session next runs. Session `autoInjectReview` controls
 delivery of review feedback to the worker; disabling injection does not disable
 reviews. Issue Intake and session prefix are not
 exposed because the Cloud settings launch path does not consume them.
-Local Cues settings stay in local project settings because Cloud does not consume them.

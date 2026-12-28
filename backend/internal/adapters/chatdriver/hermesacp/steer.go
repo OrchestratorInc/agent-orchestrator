@@ -1,7 +1,6 @@
 package hermesacp
 
 import (
-	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -9,6 +8,7 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // hermesAgentName is the agentInfo.name Hermes' ACP server reports.

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { annotationDiagramBlock, annotationReferenceRange } from "../../lib/chat-annotation-navigation";
 import {
@@ -56,6 +56,7 @@ export function ChatAnnotationMarkers({
 	viewportRef,
 	activeId,
 	onOpen,
+	onActiveRemoved,
 }: {
 	markers: readonly ChatAnnotationMarker[];
 	conversationId: string;
@@ -63,6 +64,8 @@ export function ChatAnnotationMarkers({
 	viewportRef: RefObject<HTMLDivElement | null>;
 	activeId?: string;
 	onOpen: (reference: ChatDraftExcerptReference, range: Range) => void;
+	/** Called when the annotation being edited leaves the list (sent or removed). */
+	onActiveRemoved?: () => void;
 }) {
 	const { t } = useTranslation();
 	const layer = useRef<HTMLDivElement>(null);
@@ -70,6 +73,15 @@ export function ChatAnnotationMarkers({
 	const [placed, setPlaced] = useState<Placement[]>([]);
 	const own = markers.filter((marker) => marker.reference.conversationId === conversationId);
 	const ownKey = JSON.stringify(own);
+	// Only an annotation seen in the list can leave it: a list still loading
+	// must not close the editor of one it has yet to read.
+	const seenActive = useRef<string>(undefined);
+	const activePresent = Boolean(activeId && own.some((marker) => marker.reference.id === activeId));
+	useEffect(() => {
+		if (!activeId) { seenActive.current = undefined; return; }
+		if (activePresent) seenActive.current = activeId;
+		else if (seenActive.current === activeId) { seenActive.current = undefined; onActiveRemoved?.(); }
+	}, [activeId, activePresent, onActiveRemoved]);
 	useLayoutEffect(() => {
 		const own = JSON.parse(ownKey) as ChatAnnotationMarker[];
 		const content = contentRef.current;

@@ -88,6 +88,14 @@ func (p SessionInterfaceTransitionPhase) Terminal() bool {
 // installed harness adapter never declared a compatible TUI+Chat identity pair.
 const SessionInterfaceTransitionDegradedIdentityReset = "identity-reset"
 
+// SessionInterfaceTransitionBoundaryMessageID is the outbox client message id
+// of a degraded handoff's boundary notice. The notice is a timeline row for the
+// user, not input for the agent, so delivery recognizes it by this id and
+// records it instead of sending it.
+func SessionInterfaceTransitionBoundaryMessageID(transitionID string) string {
+	return "interface-transition:" + transitionID + ":context-boundary"
+}
+
 // SessionInterfaceTransition is the durable controller-handoff record, for a
 // move between interfaces or between provider accounts. The session row (and
 // its account binding) remains the authority for what is committed; this row
@@ -144,12 +152,14 @@ func (t SessionInterfaceTransition) AccountMoveAwaitsTarget() bool {
 // SessionInterfaceTransitionMessage is an automation/lifecycle message held
 // while neither controller is allowed to accept work.
 type SessionInterfaceTransitionMessage struct {
-	SenderSessionID string    `json:"senderSessionId,omitempty"`
-	AuthoredByUser  bool      `json:"authoredByUser,omitempty"`
-	ID              int64     `json:"id"`
-	TransitionID    string    `json:"transitionId"`
-	ClientMessageID string    `json:"clientMessageId"`
-	Message         string    `json:"message"`
-	CreatedAt       time.Time `json:"createdAt"`
-	DeliveredAt     time.Time `json:"deliveredAt,omitempty"`
+	SenderSessionID string     `json:"senderSessionId,omitempty"`
+	SenderName      string     `json:"senderName,omitempty"`
+	SenderHost      SenderHost `json:"senderHost,omitzero"`
+	AuthoredByUser  bool       `json:"authoredByUser,omitempty"`
+	ID              int64      `json:"id"`
+	TransitionID    string     `json:"transitionId"`
+	ClientMessageID string     `json:"clientMessageId"`
+	Message         string     `json:"message"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	DeliveredAt     time.Time  `json:"deliveredAt,omitempty"`
 }

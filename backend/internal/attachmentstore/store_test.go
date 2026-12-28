@@ -7,7 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -362,34 +365,123 @@ func TestStorePutPreservesExistingAttachmentOnNameCollision(t *testing.T) {
 	}
 }
 
-func TestStorePutRetainsAttachmentSizeLimit(t *testing.T) {
+func TestStorePutRefusesEmptyAttachment(t *testing.T) {
 	store := New(t.TempDir())
 	workspace := t.TempDir()
-	if err := store.Put(context.Background(), "ao-1", workspace, "attachment-empty.bin", nil); err == nil {
-		t.Fatal("Put accepted an empty attachment")
-	}
-	if err := store.Put(context.Background(), "ao-1", workspace, "attachment-large.bin", make([]byte, MaxFileBytes+1)); err == nil {
-		t.Fatal("Put accepted an attachment larger than MaxFileBytes")
+	if err := store.Put(context.Background(), "ao-1", workspace, "attachment-empty.bin", nil); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("Put empty attachment error = %v, want ErrEmpty", err)
 	}
 }
 
-func TestStoreOpenDoesNotServeOversizedCanonicalFile(t *testing.T) {
+func TestStoreUploadLinksLargeFileWithoutACap(t *testing.T) {
+	dataDir := t.TempDir()
+	workspace := t.TempDir()
+	store := New(dataDir)
+	ctx := context.Background()
+	size := int64(MaxFileBytes + 1)
+	id, got, err := store.Upload(ctx, io.LimitReader(zeroReader{}, size))
+	if err != nil {
+		t.Fatalf("Upload: %v", err)
+	}
+	if got != size || ValidateUploadID(id) != nil {
+		t.Fatalf("Upload = %q, %d; want a valid id and %d bytes", id, got, size)
+	}
+	name := "attachment-large.bin"
+	if err := store.PutSource(ctx, "ao-1", workspace, name, Source{Upload: id}); err != nil {
+		t.Fatalf("PutSource from upload: %v", err)
+	}
+	uploadInfo, err := os.Stat(filepath.Join(dataDir, uploadsDir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonicalInfo, err := os.Stat(filepath.Join(dataDir, durableDir, "ao-1", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(uploadInfo, canonicalInfo) {
+		t.Fatal("canonical attachment is a copy, want a hard link to the upload")
+	}
+	workspaceInfo, err := os.Stat(filepath.Join(workspace, filepath.FromSlash(WorkspaceDir), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workspaceInfo.Size() != size || os.SameFile(workspaceInfo, canonicalInfo) {
+		t.Fatal("worktree attachment must be its own full copy")
+	}
+	file, info, err := store.Open(ctx, "ao-1", name)
+	if err != nil {
+		t.Fatalf("Open large attachment: %v", err)
+	}
+	_ = file.Close()
+	if info.Size() != size {
+		t.Fatalf("Open size = %d, want %d", info.Size(), size)
+	}
+}
+
+func TestStoreUploadRefusesUnknownAndMalformedIDs(t *testing.T) {
+	store := New(t.TempDir())
+	ctx := context.Background()
+	for _, upload := range []string{"upload-00000000000000000000000000000000", "../attachments/x", "upload-XYZ"} {
+		err := store.PutCanonicalSource(ctx, "ao-1", "attachment-x.bin", Source{Upload: upload})
+		if !errors.Is(err, ErrUploadNotFound) {
+			t.Fatalf("PutCanonicalSource(%q) error = %v, want ErrUploadNotFound", upload, err)
+		}
+	}
+	if _, _, err := store.Upload(ctx, strings.NewReader("")); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("empty Upload error = %v, want ErrEmpty", err)
+	}
+}
+
+func TestStoreUploadSweepsExpiredUploads(t *testing.T) {
+	dataDir := t.TempDir()
+	store := New(dataDir)
+	ctx := context.Background()
+	old, _, err := store.Upload(ctx, strings.NewReader("old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(-UploadTTL - time.Minute)
+	if err := os.Chtimes(filepath.Join(dataDir, uploadsDir, old), stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _, err := store.Upload(ctx, strings.NewReader("fresh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, uploadsDir, old)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expired upload still present: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, uploadsDir, fresh)); err != nil {
+		t.Fatalf("fresh upload removed: %v", err)
+	}
+}
+
+func TestStoreOpenServesLargeCanonicalFile(t *testing.T) {
 	dataDir := t.TempDir()
 	dir := filepath.Join(dataDir, durableDir, "ao-1")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	name := "attachment-oversized.bin"
-	if err := os.WriteFile(filepath.Join(dir, name), make([]byte, MaxFileBytes+1), 0o600); err != nil {
+	name := "attachment-large.bin"
+	// Sparse, so cheap.
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(dir, name), MaxFileBytes+1); err != nil {
 		t.Fatal(err)
 	}
 	file, _, err := New(dataDir).Open(context.Background(), "ao-1", name)
-	if file != nil {
-		_ = file.Close()
+	if err != nil {
+		t.Fatalf("Open large canonical attachment: %v", err)
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("Open oversized canonical attachment error = %v, want not exist", err)
-	}
+	_ = file.Close()
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
 }
 
 func TestStoreImportWorkspaceRetainsNameTypeAndSizeLimits(t *testing.T) {
@@ -585,5 +677,98 @@ func TestStoreRejectsUnsafeNamesAndDoesNotImportSymlinks(t *testing.T) {
 	}
 	if _, _, err := store.Open(context.Background(), "ao-1", "attachment-link.png"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("Open symlink import error = %v, want not exist", err)
+	}
+}
+
+func TestReserveUploadRejectsOverflowBeforeWriting(t *testing.T) {
+	store := New(t.TempDir())
+	ctx := context.Background()
+	if _, err := store.ReserveUpload(ctx, []int64{12, 1<<63 - 1}); err == nil || !strings.Contains(err.Error(), "attachment 2") {
+		t.Fatalf("invalid allocation: %v", err)
+	}
+	release, err := store.ReserveUpload(ctx, []int64{12, 15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if store.reserved != 0 {
+		t.Fatalf("storage still reserved: %d", store.reserved)
+	}
+}
+
+func TestReserveUploadSweepsBeforeRefusing(t *testing.T) {
+	dir := t.TempDir()
+	store := New(dir)
+	old, _, err := store.Upload(t.Context(), strings.NewReader("old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, uploadsDir, old)
+	stale := time.Now().Add(-UploadTTL - time.Minute)
+	if err := os.Chtimes(path, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReserveUpload(t.Context(), []int64{1<<63 - 1}); err == nil {
+		t.Fatal("expected reservation refusal")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expired upload remained: %v", err)
+	}
+}
+
+func TestAgentFileCancelledLockWait(t *testing.T) {
+	s := New(t.TempDir())
+	unlock, err := s.LockDelivery(t.Context(), "s1", "same")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	second, err := s.LockDelivery(t.Context(), "s2", "same")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.LockDelivery(ctx, "s2", "same"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("already cancelled: %v", err)
+	}
+}
+
+func TestAgentFileCancelWhileWaitingForLock(t *testing.T) {
+	s := New(t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		unlock, err := s.LockDelivery(t.Context(), "s1", "same")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			_, err := s.LockDelivery(ctx, "s1", "same")
+			result <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("waiting for another delivery: %v", err)
+			}
+		default:
+			t.Fatal("canceled waiter still blocked")
+		}
+	})
+}
+
+func TestAppendReferencesOmitsOnlyUnsuitableLabels(t *testing.T) {
+	refs := []string{".ao/attachments/attachment-1.txt", ".ao/attachments/attachment-2.txt"}
+	for _, invalid := range []string{"has\ttab.txt", "../other", "x\\z", ".", "..", "  ", "\uFEFF"} {
+		got := AppendReferences("Read", refs, invalid, "launch.txt")
+		if !strings.HasSuffix(got, "\n- "+refs[0]+"\n- "+refs[1]+` (name "launch.txt")`) {
+			t.Fatalf("label %q: %q", invalid, got)
+		}
 	}
 }

@@ -29,6 +29,8 @@
 package fake
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"fmt"
 	"os"
@@ -146,7 +148,7 @@ func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
 	}
 	path, err := exec.LookPath("sh")
 	if err != nil {
-		return "", fmt.Errorf("fake harness requires a POSIX shell (sh) on PATH: %w", err)
+		return "", errors.Errorf("fake harness requires a POSIX shell (sh) on PATH: %w", err)
 	}
 	return path, nil
 }

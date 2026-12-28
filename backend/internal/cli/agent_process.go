@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -86,7 +88,7 @@ func (c *commandContext) runSupervisedProcess(ctx context.Context, sessionID, re
 
 	if err := child.Start(); err != nil {
 		_, _ = fmt.Fprintf(c.deps.Err, "ao: start managed agent: %v\n", err)
-		c.reportSupervisedExit(sessionID, reviewID, launchID)
+		c.reportSupervisedExit(sessionID, reviewID, launchID, true)
 		return
 	}
 
@@ -95,18 +97,34 @@ func (c *commandContext) runSupervisedProcess(ctx context.Context, sessionID, re
 	// alive long enough to reap the child and publish the exit observation.
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
-	_ = child.Wait()
+	failed := crashed(child.Wait())
 	signal.Stop(interrupts)
 
-	c.reportSupervisedExit(sessionID, reviewID, launchID)
+	c.reportSupervisedExit(sessionID, reviewID, launchID, failed)
 }
 
-func (c *commandContext) reportSupervisedExit(sessionID, reviewID, launchID string) {
+func crashed(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return err != nil
+	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() && status.Signal() == syscall.SIGINT {
+		return false
+	}
+	code := exit.ExitCode()
+	return code != 130 && code != 0xC000013A
+}
+
+func (c *commandContext) reportSupervisedExit(sessionID, reviewID, launchID string, failed bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), supervisedExitReportTimeout)
 	defer cancel()
 	activityID := sessionID
 	path := "sessions/" + url.PathEscape(sessionID) + "/activity"
-	var req any = setActivityAPIRequest{State: "exited", Event: "process-exited", LaunchID: launchID}
+	event := "process-exited"
+	if failed {
+		event = "process-failed"
+	}
+	var req any = setActivityAPIRequest{State: "exited", Event: event, LaunchID: launchID}
 	if reviewID != "" {
 		activityID = reviewID
 		path = "reviews/" + url.PathEscape(reviewID) + "/activity"

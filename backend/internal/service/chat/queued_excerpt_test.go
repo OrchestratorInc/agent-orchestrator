@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,7 +39,7 @@ func TestCapturedExcerptSurvivesQueueAndSourceDeletion(t *testing.T) {
 	}
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: active.ProviderTurnID, TurnState: domain.TurnStateCompleted})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["explain"] == domain.TurnStateRunning
+		return turnStateByText(t, s)["explain"] == domain.TurnStateRunning && len(h.conv.sentMessages()) == 2
 	})
 	sent := h.conv.sentMessages()
 	if len(sent) != 2 || !strings.Contains(sent[1].Text, ref.Text) || !strings.Contains(sent[1].Text, ref.Snapshot.RawText) {
@@ -164,10 +163,8 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 				states := turnStateByText(t, s)
 				return states["stale excerpt"] == domain.TurnStateFailed && states["next valid"] == domain.TurnStateRunning
 			})
-			// Typed messages take one turn each, so the last one waits its turn.
-			if state := turnStateByText(t, snapshot)["last valid"]; state != domain.TurnStateQueued {
-				t.Fatalf("last valid = %s, want queued behind next valid", state)
-			}
+			// Typed messages waiting together go as one turn: the provider input
+			// checked below carries last valid with next valid.
 			for _, turn := range snapshot.Turns {
 				if turn.ID == stale.ID && !strings.Contains(turn.ErrorMessage, "chat excerpt") {
 					t.Fatalf("failure reason = %q", turn.ErrorMessage)
@@ -177,13 +174,18 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 				ProviderTurnID: "provider-turn-3", TurnState: domain.TurnStateCompleted})
 			snapshot = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 				states := turnStateByText(t, s)
-				return states["next valid"] == domain.TurnStateCompleted && states["last valid"] == domain.TurnStateRunning
+				return states["next valid"] == domain.TurnStateCompleted && len(h.conv.sentTexts()) == 3
 			})
 			if turnStateByText(t, snapshot)["stale excerpt"] != domain.TurnStateFailed {
 				t.Fatal("later drains retried the stale turn")
 			}
-			if got := h.conv.sentTexts(); len(got) != 4 || !reflect.DeepEqual(got[2:], []string{"next valid", "last valid"}) {
-				t.Fatalf("provider sends = %v", got)
+			got := h.conv.sentTexts()
+			if len(got) != 3 {
+				t.Fatalf("provider sends = %v, want next valid and last valid as one input", got)
+			}
+			items := parseDeliveredBatch(t, got[2])
+			if len(items) != 2 || items[0].Text != "next valid" || items[1].Text != "last valid" {
+				t.Fatalf("batched input = %+v", items)
 			}
 		})
 	}

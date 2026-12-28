@@ -1,6 +1,7 @@
 import { memo, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { DashboardSession } from "./api";
+import { canRestore } from "./sessionStatus";
 import { AgentLogo } from "./AgentLogo";
 import { AppSymbol } from "./AppSymbol";
 import { sessionMachineIdentity } from "./hostedRows";
@@ -16,15 +17,15 @@ import { iconSize, radius, space, stateOpacity, touchTarget, type } from "./toke
 import { workerActionSymbol } from "./worker-action-model";
 
 /**
- * An archived worker, as desktop's archive strip shows one: read-only, with
- * Restore as its only action.
+ * An archived worker, as desktop's archive strip shows one: a press opens its
+ * conversation read-only, and Restore is its only action.
  *
  * Deliberately not a WorkerListRow. A live row carries a native context menu (a
  * SwiftUI or Compose host on each platform), a swipe container and its gesture
  * handlers, and the archive is most of a long-running project's sessions:
  * opening it mounted a few hundred of those at once, which stalled the board and
- * could crash it. There is nothing to open, pin, rename or archive here, so none
- * of that is built.
+ * could crash it. There is nothing to pin, rename or archive here, so none of
+ * that is built: the row is two plain Pressables.
  */
 export const ArchivedWorkerRow = memo(function ArchivedWorkerRow({
 	session,
@@ -35,6 +36,7 @@ export const ArchivedWorkerRow = memo(function ArchivedWorkerRow({
 	offline,
 	restoreError,
 	onRestore,
+	onOpen,
 	showMachine = true,
 }: {
 	session: DashboardSession;
@@ -48,6 +50,8 @@ export const ArchivedWorkerRow = memo(function ArchivedWorkerRow({
 	offline: boolean;
 	restoreError?: string;
 	onRestore(session: DashboardSession): void;
+	/** Opens the archived conversation, read-only. */
+	onOpen(session: DashboardSession): void;
 	/** Off when the page already names the one machine every row is on. */
 	showMachine?: boolean;
 }) {
@@ -59,11 +63,18 @@ export const ArchivedWorkerRow = memo(function ArchivedWorkerRow({
 	const details = prs?.text ?? row.branch ?? "";
 	const machine = useMemo(() => showMachine ? sessionMachineIdentity(session) : undefined, [session, showMachine]);
 	const feedback = usePressFeedback("icon");
+	const rowFeedback = usePressFeedback("row");
 	const disabled = restoring || restoreDisabled || offline;
 
 	return (
 		<View style={styles.shell}>
-			<View accessible accessibilityLabel={`${row.title}. ${visual.label}. ${row.project}.`} style={styles.content}>
+			<Pressable
+				accessibilityRole="button"
+				accessibilityLabel={`${row.title}. ${visual.label}. ${row.project}.`}
+				android_ripple={rowFeedback.android_ripple}
+				onPress={() => onOpen(session)}
+				style={({ pressed }) => [styles.content, pressed && rowFeedback.pressed]}
+			>
 				<View style={styles.eyebrow}>
 					<AgentLogo harness={session.harness} size={14} />
 					<Text style={styles.project} numberOfLines={1}>
@@ -81,8 +92,18 @@ export const ArchivedWorkerRow = memo(function ArchivedWorkerRow({
 				</Text>
 				{details || machine ? (
 					<View style={styles.metadata}>
-						{details ? (
-							<Text style={[styles.details, prs?.tone && { color: toneColor(t, prs.tone) }]} numberOfLines={1}>
+						{prs ? (
+							// One Text of nested spans, each lifecycle group in its own
+							// color, so the line still truncates with a single ellipsis.
+							<Text style={styles.details} numberOfLines={1}>
+								{prs.segments.map((segment, index) => (
+									<Text key={index} style={segment.tone ? { color: toneColor(t, segment.tone) } : undefined}>
+										{segment.text}
+									</Text>
+								))}
+							</Text>
+						) : details ? (
+							<Text style={styles.details} numberOfLines={1}>
 								{details}
 							</Text>
 						) : <View style={styles.metadataSpacer} />}
@@ -90,8 +111,8 @@ export const ArchivedWorkerRow = memo(function ArchivedWorkerRow({
 					</View>
 				) : null}
 				{restoreError ? <Text accessibilityRole="alert" style={styles.restoreError}>{restoreError}</Text> : null}
-			</View>
-			<Pressable
+			</Pressable>
+			{canRestore(session) ? <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={`Restore ${row.title}`}
 				accessibilityHint={offline ? "Unavailable while this machine is offline." : undefined}
@@ -104,7 +125,7 @@ export const ArchivedWorkerRow = memo(function ArchivedWorkerRow({
 				{restoring
 					? <Spinner size={iconSize.lg} color={t.textPrimary} />
 					: <AppSymbol name={workerActionSymbol("restore")} size={iconSize.lg} color={t.textSecondary} />}
-			</Pressable>
+			</Pressable> : null}
 		</View>
 	);
 });
@@ -112,19 +133,19 @@ export const ArchivedWorkerRow = memo(function ArchivedWorkerRow({
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		// The same box as a live row, so the board keeps one rhythm across Archive.
+		// The content takes the row's left and vertical padding, so its press
+		// highlight reaches the row's edges up to Restore.
 		shell: {
 			minHeight: 76,
 			flexDirection: "row",
 			alignItems: "center",
 			gap: space.sm,
-			paddingLeft: space.lg,
 			paddingRight: space.sm,
-			paddingVertical: space.sm,
 			borderBottomWidth: rowDividerWidth,
 			borderBottomColor: t.borderDefault,
 			backgroundColor: t.bgBase,
 		},
-		content: { flex: 1, minWidth: 0, gap: space.hair },
+		content: { flex: 1, minWidth: 0, alignSelf: "stretch", justifyContent: "center", gap: space.hair, paddingLeft: space.lg, paddingVertical: space.sm },
 		eyebrow: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: type.footnote.lineHeight },
 		project: { fontFamily: "DMSans_500Medium", flex: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 		trailing: { fontFamily: "DMSans_500Medium", flexShrink: 0, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500", fontVariant: ["tabular-nums"] },

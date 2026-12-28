@@ -77,10 +77,12 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "pane",
-		Short: "Show or split the tabs of this session in the AO desktop window",
-		Long: "Show or change how this session's tabs are split in the AO desktop window.\n\n" +
+		Short: "Show or split the tabs of this session in the Orchestrator desktop window",
+		Long: "Show or change how this session's tabs are split in the Orchestrator desktop window.\n\n" +
 			"The window shows tabs side by side or stacked: the agent's own chat or\n" +
-			"terminal (key \"session\"), shell terminals, reviewers and open files.\n" +
+			"terminal (key \"session\"), shell terminals, reviewers and open files,\n" +
+			"and beside them other sessions on this computer (key \"session:<id>\"),\n" +
+			"such as an orchestrator's workers.\n" +
 			"Run `ao pane` to list the tabs, their keys and the current splits.\n" +
 			"Split panes are a Developer Mode preview; the window refuses changes\n" +
 			"while they are off, and only the session on screen can be changed.",
@@ -88,6 +90,7 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
   ao pane split terminal
   ao pane split terminal --side bottom
   ao pane split file:src/app.ts --beside session --side right
+  ao pane split session:<worker-session-id>
   ao pane split terminal --run "npm test"
   ao pane run <terminal-key> "ls -la"
   ao pane read <terminal-key>
@@ -101,7 +104,7 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 			return ctx.showPanes(cmd.Context(), cmd.OutOrStdout(), asJSON)
 		},
 	}
-	cmd.PersistentFlags().BoolVar(&asJSON, "json", false, "print the layout as JSON")
+	ctx.bindJSON(cmd, &asJSON)
 
 	cmd.AddCommand(&cobra.Command{
 		Use:     "ls",
@@ -117,7 +120,7 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 	var runWait runWaitFlags
 	split := &cobra.Command{
 		Use:   "split <tab>",
-		Short: "Show a tab beside another: a tab key, terminal (a new shell) or file:<path>",
+		Short: "Show a tab beside another: a tab key, terminal (a new shell), file:<path> or session:<id>",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			req := paneCommandAPIRequest{Action: "split", Tab: &args[0]}
@@ -135,8 +138,11 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 			if runAfterSplit == "" {
 				return ctx.paneCommand(cmd.Context(), cmd.OutOrStdout(), req, asJSON)
 			}
-			if args[0] == "session" || strings.HasPrefix(args[0], "file:") || strings.HasPrefix(args[0], "reviewer") {
+			if args[0] == "session" || strings.HasPrefix(args[0], "session:") || strings.HasPrefix(args[0], "file:") || strings.HasPrefix(args[0], "reviewer") {
 				return usageError{fmt.Errorf("--run needs a terminal: split terminal, or an existing terminal tab")}
+			}
+			if err := runWait.validate(); err != nil {
+				return err
 			}
 			layout, err := ctx.paneCommandLayout(cmd.Context(), req)
 			if err != nil {
@@ -177,6 +183,9 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 		Short: "Print what one of this session's terminal tabs shows",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if readLines < 1 {
+				return usageError{errors.New("--lines must be above zero")}
+			}
 			out, err := ctx.readPane(cmd.Context(), args[0], readLines)
 			if err != nil {
 				return err
@@ -195,7 +204,10 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			text := strings.Join(args[1:], " ")
 			enter := !noEnter
-			return ctx.sendPaneInput(cmd.Context(), paneInputAPIRequest{Tab: args[0], Text: &text, Enter: &enter})
+			if err := ctx.sendPaneInput(cmd.Context(), paneInputAPIRequest{Tab: args[0], Text: &text, Enter: &enter}); err != nil || !ctx.json {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"tab": args[0], "sent": true})
 		},
 	}
 	send.Flags().BoolVar(&noEnter, "no-enter", false, "type the text without pressing Enter (answers to prompts, TUI keys)")
@@ -210,8 +222,7 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.closePaneTerminal(cmd.Context(), args[0]); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Closed %s\n", args[0])
-			return err
+			return ctx.printResult(cmd.OutOrStdout(), map[string]any{"tab": args[0], "closed": true}, "Closed "+args[0])
 		},
 	})
 
@@ -220,7 +231,10 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 		Short: "Send Ctrl-C to a terminal tab",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.sendPaneInput(cmd.Context(), paneInputAPIRequest{Tab: args[0], Interrupt: true})
+			if err := ctx.sendPaneInput(cmd.Context(), paneInputAPIRequest{Tab: args[0], Interrupt: true}); err != nil || !ctx.json {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), map[string]any{"tab": args[0], "interrupted": true})
 		},
 	})
 
@@ -331,6 +345,16 @@ type runWaitFlags struct {
 	noWait  bool
 }
 
+func (f runWaitFlags) validate() error {
+	if !f.noWait && f.timeout <= 0 {
+		return usageError{errors.New("--timeout must be above zero (use --no-wait to skip waiting)")}
+	}
+	if !f.noWait && f.lines < 1 {
+		return usageError{errors.New("--lines must be above zero")}
+	}
+	return nil
+}
+
 func (f *runWaitFlags) register(cmd *cobra.Command) {
 	cmd.Flags().DurationVar(&f.timeout, "timeout", 15*time.Second, "longest to wait for the screen to settle")
 	cmd.Flags().IntVar(&f.lines, "lines", 60, "how many of the last lines to print")
@@ -344,6 +368,9 @@ var paneSettleInterval = 700 * time.Millisecond
 // runInPane types a command into a terminal tab, waits for its screen to
 // settle and prints its last lines.
 func (c *commandContext) runInPane(ctx context.Context, w io.Writer, tab, command string, wait runWaitFlags) error {
+	if err := wait.validate(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(command) == "" {
 		return usageError{errors.New("nothing to run")}
 	}
@@ -352,8 +379,11 @@ func (c *commandContext) runInPane(ctx context.Context, w io.Writer, tab, comman
 		return err
 	}
 	if wait.noWait {
-		_, _ = fmt.Fprintf(w, "Ran in %s: %s\n", tab, command)
-		return nil
+		return c.printResult(w, map[string]any{"tab": tab, "command": command, "sent": true}, fmt.Sprintf("Ran in %s: %s", tab, command))
+	}
+	note := w
+	if c.json {
+		note = c.deps.Err
 	}
 	deadline := time.Now().Add(wait.timeout)
 	previous, settledSince := "", time.Time{}
@@ -377,7 +407,7 @@ func (c *commandContext) runInPane(ctx context.Context, w io.Writer, tab, comman
 		if err != nil {
 			if ctx.Err() == nil && readExpired && haveOutput {
 				// The deadline passed mid-read: show the last screen we did get.
-				_, _ = fmt.Fprintf(w, "(timed out after %s; it may still be running. Check again with `ao pane read %s`.)\n", wait.timeout, tab)
+				_, _ = fmt.Fprintf(note, "(timed out after %s; it may still be running. Check again with `ao pane read %s`.)\n", wait.timeout, tab)
 				break
 			}
 			return err
@@ -390,11 +420,11 @@ func (c *commandContext) runInPane(ctx context.Context, w io.Writer, tab, comman
 			break
 		}
 		if now.After(deadline) {
-			_, _ = fmt.Fprintf(w, "(still changing after %s; it may still be running. Check again with `ao pane read %s`.)\n", wait.timeout, tab)
+			_, _ = fmt.Fprintf(note, "(still changing after %s; it may still be running. Check again with `ao pane read %s`.)\n", wait.timeout, tab)
 			break
 		}
 	}
-	return writePaneOutput(w, out, false)
+	return writePaneOutput(w, out, c.json)
 }
 
 func writePaneOutput(w io.Writer, out paneOutputDTO, asJSON bool) error {

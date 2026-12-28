@@ -2,6 +2,7 @@ package fake
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -397,4 +399,13 @@ func TestFullLifecycleSpawnToTermination(t *testing.T) {
 	if final.Activity.State != domain.ActivityExited {
 		t.Fatalf("terminal state = %q, want %q (not an incidental idle)", final.Activity.State, domain.ActivityExited)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, err := New().ResolveBinary(context.Background())
+	if !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("missing shell cause lost: %v", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/agent/fake")
 }

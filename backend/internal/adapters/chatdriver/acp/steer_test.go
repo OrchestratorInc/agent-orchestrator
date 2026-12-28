@@ -163,8 +163,8 @@ func TestACPSteerDrainReportsInjectedOnlyAfterTheAgentCollects(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("Steer: %v", got.err)
 	}
-	if got.ref.ProviderTurnID != turn {
-		t.Fatalf("steered turn = %q, want %q", got.ref.ProviderTurnID, turn)
+	if got.ref.ProviderTurnID != turn || !got.ref.Taken {
+		t.Fatalf("steer = %+v, want it taken by %q", got.ref, turn)
 	}
 	select {
 	case texts := <-agent.collected:
@@ -801,6 +801,31 @@ func TestACPSteerAfterAFailedStopIsAccepted(t *testing.T) {
 	_, err := conv.Steer(context.Background(), turn, ports.ChatUserMessage{Text: "parked again"})
 	if err == nil || !strings.Contains(err.Error(), "did not collect") {
 		t.Fatalf("Steer after the failed Stop = %v, want it parked for the agent like any steer", err)
+	}
+}
+
+// A Stop aimed at a turn that already ended withdraws nothing from the turn
+// that replaced it; aimed at the running turn it withdraws as usual.
+func TestACPTargetedWithdrawLeavesALaterTurnAlone(t *testing.T) {
+	agent := &fakeAgent{promptBlock: true}
+	conv, turn := startDrainConversation(t, agent, testDrain(50*time.Millisecond))
+	var withdrawer ports.ChatTurnSteerWithdrawer = conv
+	conv.mu.Lock()
+	conv.activeTurn = "next-turn" // the Stop's turn ends and the next starts
+	conv.mu.Unlock()
+	if restore := withdrawer.WithdrawPendingSteersFor(turn); restore != nil {
+		t.Fatal("a withdraw for the ended turn withdrew from the next one")
+	}
+	if _, err := conv.Steer(context.Background(), "next-turn", ports.ChatUserMessage{Text: "steers"}); err == nil || errors.Is(err, errSteerTurnStopping) {
+		t.Fatalf("Steer on the next turn = %v, want it parked, not refused", err)
+	}
+	restore := withdrawer.WithdrawPendingSteersFor("next-turn")
+	if restore == nil {
+		t.Fatal("a withdraw for the running turn withdrew nothing")
+	}
+	defer restore()
+	if _, err := conv.Steer(context.Background(), "next-turn", ports.ChatUserMessage{Text: "refused"}); !errors.Is(err, errSteerTurnStopping) {
+		t.Fatalf("Steer while its turn is being stopped = %v, want it refused", err)
 	}
 }
 

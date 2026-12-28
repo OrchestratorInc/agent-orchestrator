@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import { useUiStore } from "../../stores/ui-store";
 import { cloudMeQueryKey } from "../cloud-offering";
+import { freeCloudRefused, resetFreeCloudForTest } from "../cloud-free";
+import { takeUpgradeSource } from "../cloud-telemetry";
 import { queryClient } from "../query-client";
-import { cloudCpFetch, openUpgradeAfterPlanRefusal } from "./renderer-client";
+import { cloudCpFetch, createRendererCloudCpClient, handlePlanRefusal, openUpgradeAfterPlanRefusal } from "./renderer-client";
 
 function seedBillingMode(billingMode: "self_serve" | "contract" | "off") {
 	queryClient.setQueryData([...cloudMeQueryKey, "https://cp.test", "user-1"], {
@@ -45,7 +47,73 @@ describe("openUpgradeAfterPlanRefusal", () => {
 	});
 });
 
+describe("handlePlanRefusal", () => {
+	let now = 5_000_000_000;
+	beforeEach(async () => {
+		await appI18n.changeLanguage("en");
+		queryClient.clear();
+		resetFreeCloudForTest();
+		takeUpgradeSource();
+		useUiStore.setState({ settingsModal: null, globalToasts: [] });
+		now += 10 * 60_000;
+	});
+
+	it("keeps Settings closed when the free hour is used, and marks the session the call named", () => {
+		seedBillingMode("self_serve");
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		handlePlanRefusal("FREE_CLOUD_USED", { method: "POST", path: "/orgs/org-1/sessions/session-1/resume" }, now);
+		expect(useUiStore.getState().settingsModal).toBeNull();
+		expect(useUiStore.getState().globalToasts).toEqual([]);
+		expect(freeCloudRefused("org-1", "session-1", now)).toBe(true);
+		// Every surface reads the allowance and the session's pause again.
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-billing"] });
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-sessions"] });
+		invalidate.mockRestore();
+	});
+
+	it("does not spend the Upgrade cooldown on the free hour", () => {
+		seedBillingMode("self_serve");
+		handlePlanRefusal("FREE_CLOUD_USED", { method: "POST", path: "/orgs/org-1/sessions" }, now);
+		handlePlanRefusal("PLAN_REQUIRED", { method: "POST", path: "/orgs/org-1/sessions" }, now + 1);
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+	});
+
+	it("opens Upgrade for a plan refusal and records where it came from", () => {
+		seedBillingMode("self_serve");
+		handlePlanRefusal("PLAN_REQUIRED", { method: "POST", path: "/orgs/org-1/sessions" }, now);
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+		expect(takeUpgradeSource(now)).toBe("plan_refusal");
+	});
+
+	it("records a limit refusal apart from a plan refusal", () => {
+		seedBillingMode("self_serve");
+		handlePlanRefusal("WORKER_SLOTS_FULL", { method: "POST", path: "/orgs/org-1/sessions/session-1/resume" }, now);
+		expect(takeUpgradeSource(now)).toBe("limit_refusal");
+		expect(freeCloudRefused("org-1", "session-1", now)).toBe(false);
+	});
+});
+
 describe("cloudCpFetch", () => {
+	it("pins account reads to the user who started them when the bridge changes users", async () => {
+		const w = window as unknown as { ao?: { cloudCp?: { request: unknown } } };
+		const before = w.ao;
+		const request = vi.fn(async ({ account }: { account?: string }) => account === "first"
+			? { status: 409, headers: {}, body: JSON.stringify({ code: "account_changed" }) }
+			: { status: 200, headers: {}, body: JSON.stringify({ agentAccounts: [{ id: "second" }] }) });
+		w.ao = { ...before, cloudCp: { request } };
+		try {
+			const first = createRendererCloudCpClient("https://cp.test", "first");
+			const second = createRendererCloudCpClient("https://cp.test", "second");
+			await expect(second.listAgentAccounts()).resolves.toEqual({ agentAccounts: [{ id: "second" }] });
+			for (const read of [first.listAgentAccounts(), first.listUserProviderConnections(), first.getSessionAgentAccount("o", "s")]) {
+				await expect(read).rejects.toMatchObject({ status: 409 });
+			}
+			expect(request.mock.calls.map(([input]) => input.account)).toEqual(["second", "first", "first", "first"]);
+		} finally {
+			w.ao = before;
+		}
+	});
+
 	// The main process cannot be told to stop, but the caller stops waiting
 	// when its signal fires, as with fetch.
 	it("gives up when the caller's signal fires", async () => {
