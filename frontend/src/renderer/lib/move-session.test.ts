@@ -1255,21 +1255,48 @@ describe("moveSessionHere", () => {
 		it("clones it before anything in Cloud stops, then moves into the new project", async () => {
 			const cp = cloudFake();
 			const calls: string[] = [];
-			const local = fakeDaemon({ "/api/v1/projects/clone": ok({ project: { id: "app" } }), "/api/v1/sessions/move/import": imported }, calls) as unknown as MoveHereDeps["daemon"];
+			const local = fakeDaemon({ "/api/v1/sessions/move/clone": ok({ projectId: "app" }), "/api/v1/sessions/move/import": imported }, calls) as unknown as MoveHereDeps["daemon"];
 			const steps: string[] = [];
 			const onCloned = vi.fn();
 			const result = await moveSessionHere(cloneInput, { daemon: local, cloud: cp, onStep: (step) => steps.push(step), onCloned });
 			expect(result).toMatchObject({ projectId: "app", sessionId: "local-9" });
 			expect(steps).toEqual(["clone", "stop", "import", "complete"]);
 			expect(onCloned).toHaveBeenCalledWith("app");
-			expect((local.POST as ReturnType<typeof vi.fn>).mock.calls[0][1].body).toEqual({ remoteUrl: clone.remoteUrl, destinationParent: "~/ao/projects" });
+			expect((local.POST as ReturnType<typeof vi.fn>).mock.calls[0][1].body).toEqual({ moveId: input.moveId, remoteUrl: clone.remoteUrl, destinationParent: "~/ao/projects" });
 			expect((local.POST as ReturnType<typeof vi.fn>).mock.calls[1][1].body.projectId).toBe("app");
+		});
+
+		it("joins a clone that still runs or whose answer was lost, and stops asking an Orchestrator that is gone", async () => {
+			const answers: (() => Promise<Reply>)[] = [async () => ok({}), async () => { throw new Error("connection dropped"); }, async () => ok({ projectId: "app" }), async () => imported];
+			const post = vi.fn((_route: string, _init?: { body?: unknown }) => answers[post.mock.calls.length - 1]());
+			const wait = vi.fn(async () => undefined);
+			await expect(moveSessionHere(cloneInput, { daemon: { POST: post } as unknown as MoveHereDeps["daemon"], cloud: cloudFake(), wait })).resolves.toMatchObject({ projectId: "app" });
+			const asked = post.mock.calls.slice(0, 3);
+			expect(asked.map(([route]) => route)).toEqual(Array(3).fill("/api/v1/sessions/move/clone"));
+			expect(new Set(asked.map(([, init]) => JSON.stringify(init?.body))).size).toBe(1);
+
+			const gone = vi.fn(async () => { throw new Error("connection refused"); });
+			const cp = cloudFake();
+			const error = await moveSessionHere(cloneInput, { daemon: { POST: gone } as unknown as MoveHereDeps["daemon"], cloud: cp, wait }).catch((e: unknown) => e);
+			expect(error).toMatchObject({ step: "clone", rolledBack: true });
+			expect(cp.exportSessionMove).not.toHaveBeenCalled();
+		});
+
+		it("clones through an older Orchestrator, which has no clone for moves", async () => {
+			const calls: string[] = [];
+			const local = fakeDaemon({
+				"/api/v1/sessions/move/clone": fail("ROUTE_NOT_FOUND", "no handler", 404),
+				"/api/v1/projects/clone": ok({ project: { id: "app" } }),
+				"/api/v1/sessions/move/import": imported,
+			}, calls) as unknown as MoveHereDeps["daemon"];
+			await expect(moveSessionHere(cloneInput, { daemon: local, cloud: cloudFake() })).resolves.toMatchObject({ projectId: "app" });
+			expect((local.POST as ReturnType<typeof vi.fn>).mock.calls[1][1].body).toEqual({ remoteUrl: clone.remoteUrl, destinationParent: "~/ao/projects" });
 		});
 
 		it("uses a checkout of the same repository already where the clone would go", async () => {
 			const calls: string[] = [];
 			const local = fakeDaemon({
-				"/api/v1/projects/clone": exists,
+				"/api/v1/sessions/move/clone": exists,
 				"/api/v1/projects": ok({ project: { id: "app-2", repo: "git@github.com:Acme/App.git" } }),
 				"/api/v1/sessions/move/import": imported,
 			}, calls) as unknown as MoveHereDeps["daemon"];
@@ -1282,20 +1309,20 @@ describe("moveSessionHere", () => {
 			const cp = cloudFake();
 			const calls: string[] = [];
 			const local = fakeDaemon({
-				"/api/v1/projects/clone": exists,
+				"/api/v1/sessions/move/clone": exists,
 				"/api/v1/projects": ok({ project: { id: "app-2", repo: "https://github.com/acme/other" } }),
 				"/api/v1/projects/{id}": ok(),
 			}, calls) as unknown as MoveHereDeps["daemon"];
 			const error = await moveSessionHere(cloneInput, { daemon: local, cloud: cp }).catch((e: unknown) => e);
 			expect(error).toMatchObject({ step: "clone", rolledBack: true, message: "/Users/me/ao/projects/app holds another repository. Move or rename it, then try again." });
-			expect(calls).toEqual(["/api/v1/projects/clone", "/api/v1/projects", "/api/v1/projects/{id}"]);
+			expect(calls).toEqual(["/api/v1/sessions/move/clone", "/api/v1/projects", "/api/v1/projects/{id}"]);
 			expect(cp.exportSessionMove).not.toHaveBeenCalled();
 		});
 
 		it("refuses a folder there that is already a project for another repository", async () => {
 			const cp = cloudFake();
 			const local = fakeDaemon({
-				"/api/v1/projects/clone": exists,
+				"/api/v1/sessions/move/clone": exists,
 				"/api/v1/projects": fail("PATH_ALREADY_REGISTERED", "A project at this path is already registered"),
 			}, []) as unknown as MoveHereDeps["daemon"];
 			const error = await moveSessionHere(cloneInput, { daemon: local, cloud: cp }).catch((e: unknown) => e);
@@ -1305,7 +1332,7 @@ describe("moveSessionHere", () => {
 
 		it("leaves Cloud as it was when the clone fails", async () => {
 			const cp = cloudFake();
-			const local = fakeDaemon({ "/api/v1/projects/clone": fail("CLONE_EMPTY_REPOSITORY", "Orchestrator needs a repository with at least one commit.") }, []) as unknown as MoveHereDeps["daemon"];
+			const local = fakeDaemon({ "/api/v1/sessions/move/clone": fail("CLONE_EMPTY_REPOSITORY", "Orchestrator needs a repository with at least one commit.") }, []) as unknown as MoveHereDeps["daemon"];
 			const error = await moveSessionHere(cloneInput, { daemon: local, cloud: cp }).catch((e: unknown) => e);
 			expect(error).toMatchObject({ step: "clone", code: "CLONE_EMPTY_REPOSITORY", message: "Orchestrator needs a repository with at least one commit." });
 			expect(cp.exportSessionMove).not.toHaveBeenCalled();
