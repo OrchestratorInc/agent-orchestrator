@@ -687,6 +687,7 @@ func attachmentUploadRoute(req *http.Request) bool {
 	}
 	switch route {
 	case "/api/v1/sessions",
+		"/api/v1/cloud-spawns",
 		"/api/v1/orchestrators/delegate",
 		"/api/v1/sessions/{sessionId}/send",
 		"/api/v1/sessions/{sessionId}/conversation/messages",

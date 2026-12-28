@@ -398,7 +398,7 @@ func (c *conversation) childStep(update openCodeChildUpdate, sessionUpdate acpsd
 		emit(c.toolEvent("", tool, toolTerminal(tool.status)))
 		if turn != "" && turn == activeTurn {
 			// A turn's diff only counts edits made while it runs.
-			c.emitDiffs(turn, tool.id, tool.content, emit)
+			c.emitDiffs(turn, tool.id, c.toolDiffContent(tool), emit)
 		}
 		// A child can start a child of its own.
 		c.observeSubagentLaunch(turn, tool, emit)

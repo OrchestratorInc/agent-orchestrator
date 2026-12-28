@@ -2595,3 +2595,40 @@ func TestOpenCodeV2VerifyFollowsChangedInputs(t *testing.T) {
 		}
 	})
 }
+
+func TestProbeLoginAuthenticationRefreshesWithoutSessionHistory(t *testing.T) {
+	status := ports.AgentAuthStatusUnauthorized
+	a := &readinessTestAgent{
+		resolve: func(context.Context) (string, error) { return "/fake/gemini", nil },
+		auth:    func(context.Context) (ports.AgentAuthStatus, error) { return status, nil },
+	}
+	svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness("gemini", "Gemini", a)})
+	svc.sessions = forbiddenCatalogSessionLookup{}
+	for i, want := range []domain.AgentAuthenticationState{domain.AgentAuthenticationUnauthorized, domain.AgentAuthenticationAuthorized} {
+		auth, err := svc.ProbeLoginAuthentication(t.Context(), "gemini")
+		if err != nil || auth.State != want || auth.Freshness != domain.AgentReadinessFresh || a.authCalls.Load() != int32(i+1) {
+			t.Fatalf("probe %d = %+v, %v, calls %d", i, auth, err, a.authCalls.Load())
+		}
+		status = ports.AgentAuthStatusAuthorized
+	}
+}
+
+func TestSettingsProbeAndDisplayReadCurrentSessionUsage(t *testing.T) {
+	a := &readinessTestAgent{
+		resolve: func(context.Context) (string, error) { return "/fake/gemini", nil },
+		auth:    func(context.Context) (ports.AgentAuthStatus, error) { return ports.AgentAuthStatusAuthorized, nil },
+	}
+	svc := NewWithAgents([]agentregistry.HarnessAgent{readinessHarness("gemini", "Gemini", a)})
+	at := time.Date(2026, 12, 12, 14, 30, 0, 0, time.UTC)
+	usage := map[domain.AgentHarness]domain.HarnessSessionUsage{"gemini": {Count: 2, LastUsedAt: at}}
+	svc.sessions = fakeSessionUsageLookup{usage: usage}
+	probe, err := svc.Probe(t.Context(), "gemini")
+	if err != nil || probe.Agent.UsageCount != 2 || probe.Agent.LastUsedAt == nil || !probe.Agent.LastUsedAt.Equal(at) {
+		t.Fatalf("probe = %+v, %v", probe, err)
+	}
+	delete(usage, "gemini")
+	display, err := svc.EnsureReadiness(t.Context(), []string{"gemini"}, domain.AgentReadinessPurposeDisplay)
+	if err != nil || len(display.Agents) != 1 || display.Agents[0].UsageCount != 0 || display.Agents[0].LastUsedAt != nil {
+		t.Fatalf("display after removal = %+v, %v", display, err)
+	}
+}
