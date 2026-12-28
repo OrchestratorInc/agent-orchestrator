@@ -19,7 +19,10 @@ import (
 var (
 	errMoveCancelled = apierr.Conflict("MOVE_CANCELLED", "The move was cancelled.", nil)
 	errMoveTooLate   = apierr.Conflict("MOVE_TOO_LATE", "The session already continues in its new place, so the move can no longer be cancelled.", nil)
-	// The next try can find the agent gone, so this is no final refusal.
+	errSessionMoving = apierr.Conflict("SESSION_MOVING", "Another move of this session is in progress, so its agent stays stopped.", nil)
+	// The next try can work, so these are no final refusals.
+	errMoveSessionLeft  = apierr.Unavailable("MOVE_SESSION_LEFT", "The session this move started to make on this computer could not be removed yet, so the move is not cancelled. Try again in a moment.")
+	errMoveNotSettled   = apierr.Unavailable("MOVE_NOT_SETTLED", "The session runs in Orchestrator Cloud, but its folder here could not be put in order yet. Try again in a moment.")
 	errMoveAgentRunning = apierr.Unavailable("MOVE_AGENT_RUNNING", "The agent this move started on this computer could not be stopped yet, so the move is not cancelled. Try again in a moment.")
 )
 
@@ -36,8 +39,51 @@ type moveWork struct {
 	ended  chan struct{}
 }
 
-// placedBranch is a branch a move placed at tip in a repository here, and the commit it was at before.
-type placedBranch struct{ repo, branch, tip, was string }
+// movePlacementStore records the branches a move is placing here, so that they
+// can go back even after this daemon stopped.
+type movePlacementStore interface {
+	RecordMovePlacement(ctx context.Context, moveID string, placed domain.MovePlacement, at time.Time) error
+	ListMovePlacements(ctx context.Context, moveID string) ([]domain.MovePlacement, error)
+	ForgetMovePlacements(ctx context.Context, moveID string) error
+}
+
+// moveHere is one request that imports a move, and the branches it placed. A
+// retry of the same move is another, and never undoes this one's.
+type moveHere struct {
+	moveID  string
+	placed  []domain.MovePlacement
+	release func()
+}
+
+// holdBranch waits until no other import places branch or puts it back, so that
+// one that fails never takes back a branch the next one builds on.
+func (s *Service) holdBranch(ctx context.Context, branch string) (release func(), err error) {
+	c := &s.cloudMoves
+	for {
+		c.mu.Lock()
+		held, busy := c.branches[branch]
+		if !busy {
+			ended := make(chan struct{})
+			if c.branches == nil {
+				c.branches = map[string]chan struct{}{}
+			}
+			c.branches[branch] = ended
+			c.mu.Unlock()
+			return func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				delete(c.branches, branch)
+				close(ended)
+			}, nil
+		}
+		c.mu.Unlock()
+		select {
+		case <-held:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
 
 const (
 	// moveStopLimit bounds the wait for a cancelled request, which can change
@@ -111,6 +157,19 @@ func (s *Service) CancelMove(ctx context.Context, id domain.SessionID, moveID st
 	return nil
 }
 
+// ResumeAgentAfterMove is ResumeAgent for the cancelled move moveID. A newer
+// move, such as one another desktop started since, needs the agent stopped.
+func (s *Service) ResumeAgentAfterMove(ctx context.Context, id domain.SessionID, moveID string) (ResumeAgentOutcome, error) {
+	rec, found, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return ResumeAgentOutcome{}, err
+	}
+	if found && rec.MoveStarted != "" && rec.MoveStarted != moveID {
+		return ResumeAgentOutcome{}, errSessionMoving
+	}
+	return s.ResumeAgent(ctx, id)
+}
+
 // CancelMoveHere cancels a move from AO Cloud, and removes what it made here.
 func (s *Service) CancelMoveHere(ctx context.Context, moveID string) error {
 	store, err := s.moveCancelStore(moveID)
@@ -120,17 +179,12 @@ func (s *Service) CancelMoveHere(ctx context.Context, moveID string) error {
 	if err := s.stopUnrecordedAgent(ctx, moveID); err != nil {
 		return err
 	}
-	leftover, err := s.recordMoveHereCancelled(ctx, store, moveID)
-	if err != nil {
+	if err := s.recordMoveHereCancelled(ctx, store, moveID); err != nil {
 		return err
 	}
 	s.stopMove(ctx, moveID)
-	if leftover != "" {
-		// This daemon stopped during the import.
-		if _, err := s.RollbackSpawn(ctx, leftover); err != nil {
-			s.moveLog().WarnContext(ctx, "move: remove the cancelled import's session", "session", leftover, "err", err)
-		}
-		s.undoMoveHere(ctx, moveID, nil)
+	if err := s.removeMoveHere(ctx, moveID); err != nil {
+		return err
 	}
 	if dir := moveArtifactsDir(s.dataDir, moveID); dir != "" {
 		if err := os.RemoveAll(dir); err != nil {
@@ -181,33 +235,65 @@ func (c *cloudMoves) working(moveID string) bool {
 	return slices.ContainsFunc(c.work, func(w *moveWork) bool { return w.moveID == moveID })
 }
 
-func (s *Service) recordMoveHereCancelled(ctx context.Context, store moveCancelStore, moveID string) (leftover domain.SessionID, err error) {
+// removeMoveHere removes what a cancelled import left when this daemon stopped
+// during it. One still ending puts back what it made itself.
+func (s *Service) removeMoveHere(ctx context.Context, moveID string) error {
 	s.cloudMoves.mu.Lock()
-	defer s.cloudMoves.mu.Unlock()
-	if s.cloudMoves.starting[moveID] {
-		return "", errMoveTooLate
+	working := s.cloudMoves.working(moveID)
+	s.cloudMoves.mu.Unlock()
+	if working {
+		return nil
 	}
 	rec, found, err := s.store.GetSessionByClientRequestID(ctx, moveID)
 	if err != nil {
-		return "", err
+		return err
+	}
+	if found && !rec.IsTerminated {
+		if _, err := s.RollbackSpawn(ctx, rec.ID); err != nil {
+			s.moveLog().WarnContext(ctx, "move: remove the cancelled import's session", "session", rec.ID, "err", err)
+			return errMoveSessionLeft
+		}
+	}
+	var placed []domain.MovePlacement
+	if store, ok := s.store.(movePlacementStore); ok {
+		if placed, err = store.ListMovePlacements(ctx, moveID); err != nil {
+			return err
+		}
+	}
+	if len(placed) > 0 {
+		release, err := s.holdBranch(ctx, placed[0].Branch)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	s.undoMoveHere(ctx, &moveHere{moveID: moveID, placed: placed})
+	return nil
+}
+
+func (s *Service) recordMoveHereCancelled(ctx context.Context, store moveCancelStore, moveID string) error {
+	s.cloudMoves.mu.Lock()
+	defer s.cloudMoves.mu.Unlock()
+	for here := range s.cloudMoves.starting {
+		if here.moveID == moveID {
+			return errMoveTooLate
+		}
+	}
+	rec, found, err := s.store.GetSessionByClientRequestID(ctx, moveID)
+	if err != nil {
+		return err
 	}
 	if found && agentRecorded(rec) {
-		return "", errMoveTooLate
+		return errMoveTooLate
 	}
-	if err := store.CancelMove(ctx, moveID, s.clock().UTC()); err != nil {
-		return "", err
-	}
-	if found && !rec.IsTerminated && !s.cloudMoves.working(moveID) {
-		leftover = rec.ID
-	}
-	return leftover, nil
+	return store.CancelMove(ctx, moveID, s.clock().UTC())
 }
 
 // startMovedSession makes a move here final; it fails when a cancel came first.
-func (s *Service) startMovedSession(ctx context.Context, moveID string) error {
+func (s *Service) startMovedSession(ctx context.Context, here *moveHere) error {
 	s.cloudMoves.mu.Lock()
 	defer s.cloudMoves.mu.Unlock()
-	cancelled, err := s.moveCancelled(ctx, moveID)
+	cancelled, err := s.moveCancelled(ctx, here.moveID)
 	if err != nil {
 		return err
 	}
@@ -215,16 +301,16 @@ func (s *Service) startMovedSession(ctx context.Context, moveID string) error {
 		return errMoveCancelled
 	}
 	if s.cloudMoves.starting == nil {
-		s.cloudMoves.starting = map[string]bool{}
+		s.cloudMoves.starting = map[*moveHere]struct{}{}
 	}
-	s.cloudMoves.starting[moveID] = true
+	s.cloudMoves.starting[here] = struct{}{}
 	return nil
 }
 
-func (s *Service) movedSessionStarted(moveID string) {
+func (s *Service) movedSessionStarted(here *moveHere) {
 	s.cloudMoves.mu.Lock()
 	defer s.cloudMoves.mu.Unlock()
-	delete(s.cloudMoves.starting, moveID)
+	delete(s.cloudMoves.starting, here)
 }
 
 // stopMove ends what a cancelled move has running here, and waits for it.
@@ -259,17 +345,44 @@ func (s *Service) stopMove(ctx context.Context, moveID string) {
 	}
 }
 
+// recordPlacement keeps where a branch the move is about to place was.
+func (s *Service) recordPlacement(ctx context.Context, here *moveHere, repo, branch, tip string) func(was string) error {
+	return func(was string) error {
+		placed := domain.MovePlacement{Repo: repo, Branch: branch, Tip: tip, Was: was}
+		if store, ok := s.store.(movePlacementStore); ok {
+			if err := store.RecordMovePlacement(ctx, here.moveID, placed, s.clock().UTC()); err != nil {
+				return err
+			}
+		}
+		here.placed = append(here.placed, placed)
+		return nil
+	}
+}
+
+func (s *Service) forgetPlacements(ctx context.Context, moveID string) {
+	if store, ok := s.store.(movePlacementStore); ok {
+		if err := store.ForgetMovePlacements(ctx, moveID); err != nil {
+			s.moveLog().WarnContext(ctx, "move: forget the placed branches", "move", moveID, "err", err)
+		}
+	}
+}
+
 // undoMoveHere puts the branches of an import that failed back. A worktree its
 // spawn kept, as Setup left files in it, stays but no longer holds the branch.
-func (s *Service) undoMoveHere(ctx context.Context, moveID string, placed []placedBranch) {
+func (s *Service) undoMoveHere(ctx context.Context, here *moveHere) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), moveUndoLimit)
 	defer cancel()
-	if rec, found, err := s.store.GetSessionByClientRequestID(ctx, moveID); err == nil && found && rec.IsTerminated && !rec.ClientRequestCommitted {
-		s.eachMovedWorktree(ctx, rec, sessionmove.ReleaseBranch)
+	if rec, found, err := s.store.GetSessionByClientRequestID(ctx, here.moveID); err == nil && found && rec.IsTerminated && !rec.ClientRequestCommitted {
+		_ = s.eachMovedWorktree(ctx, rec, sessionmove.ReleaseBranch)
 	}
-	for _, branch := range placed {
-		if err := sessionmove.UnplaceBranch(ctx, branch.repo, branch.branch, branch.tip, branch.was); err != nil {
-			s.moveLog().WarnContext(ctx, "move: put a branch back", "move", moveID, "err", err)
-		}
+	var err error
+	for _, placed := range here.placed {
+		err = errors.Join(err, sessionmove.UnplaceBranch(ctx, placed.Repo, placed.Branch, placed.Tip, placed.Was))
+	}
+	switch {
+	case err != nil:
+		s.moveLog().WarnContext(ctx, "move: put the branches back", "move", here.moveID, "err", err)
+	case len(here.placed) > 0:
+		s.forgetPlacements(ctx, here.moveID)
 	}
 }

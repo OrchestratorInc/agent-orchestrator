@@ -392,6 +392,7 @@ var shippedMigrations = map[int64]string{
 	20261227083221414: "20261227083221414_cancelled_moves.sql",
 	20261227094250228: "20261227094250228_follow_up_needs_user.sql",
 	20261227111242049: "20261227111242049_usage_limit_verification.sql",
+	20261228130012445: "20261228130012445_move_placements.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

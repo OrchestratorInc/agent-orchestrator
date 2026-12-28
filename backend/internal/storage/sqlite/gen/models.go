@@ -583,6 +583,15 @@ type MoveCloneFolder struct {
 	CreatedAt time.Time
 }
 
+type MovePlacement struct {
+	MoveID   string
+	Repo     string
+	Branch   string
+	Tip      string
+	Was      string
+	PlacedAt time.Time
+}
+
 type Notification struct {
 	ID          string
 	SessionID   domain.SessionID

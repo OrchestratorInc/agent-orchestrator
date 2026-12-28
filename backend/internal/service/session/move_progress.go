@@ -32,7 +32,8 @@ type cloudMoves struct {
 	mu       sync.Mutex
 	clones   map[string]*moveClone // by folder and repositories
 	work     []*moveWork
-	starting map[string]bool // move ids whose session starts here now
+	starting map[*moveHere]struct{}   // imports whose session starts here now
+	branches map[string]chan struct{} // branches an import places or puts back now, closed once it ended
 }
 
 type moveRun struct {

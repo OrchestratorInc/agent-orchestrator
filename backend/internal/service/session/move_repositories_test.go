@@ -11,8 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -442,6 +444,55 @@ func TestMoveRetriesAfterAPushFailedHalfWay(t *testing.T) {
 	}
 }
 
+// A second export that origin refuses is no part of the move the first one made: nothing is marked
+// moved, and finishing the first takes only what origin has. A folder that cannot be put in order
+// keeps the session out of the archive until a retry can.
+func TestCompletingAMoveTakesOnlyWhatOriginHas(t *testing.T) {
+	origins := newOrigins(t)
+	c := newComputer(t, origins)
+	c.start("ws-1", movedBranch, false)
+	api := c.dir("api")
+	moveWrite(t, filepath.Join(api, "work.txt"), "exported\n")
+	if _, err := c.export(); err != nil {
+		t.Fatal(err)
+	}
+	first := originBranch(t, origins, "api", movedBranch)
+
+	hook := filepath.Join(origins, "api.git", "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	moveWrite(t, filepath.Join(api, "work.txt"), "written since\n")
+	before := moveState(t, api)
+	_, err := c.export()
+	if got := moveRefusal(t, err); got.Code != "MOVE_PUSH_REJECTED" {
+		t.Fatalf("the second export = %s", got.Code)
+	}
+	if rec := c.st.sessions["ws-1"]; rec.MovedTo != nil || len(c.fc.killed) != 0 || moveState(t, api) != before {
+		t.Fatalf("the refused export moved the session to %v, archived %v, or changed its folder", rec.MovedTo, c.fc.killed)
+	}
+
+	lock := moveGit(t, api, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := MoveCompleteInput{Destination: domain.SessionMove{MoveID: "m-1", OrgID: "o", SessionID: "cloud-1"}}
+	_, err = c.svc.CompleteMove(context.Background(), "ws-1", done)
+	if got := moveRefusal(t, err); got.Code != "MOVE_NOT_SETTLED" || got.Kind != apierr.KindUnavailable || len(c.fc.killed) != 0 {
+		t.Fatalf("completing in a locked folder = %v, archived %v", err, c.fc.killed)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	c.complete()
+	if tip := moveGit(t, api, "rev-parse", "refs/heads/"+movedBranch); tip != first {
+		t.Fatalf("the branch here is at %s, want %s, which origin has", tip, first)
+	}
+	if moveRead(t, filepath.Join(api, "work.txt")) != "written since\n" || moveGit(t, api, "show", ":work.txt") != "exported" || len(c.fc.killed) != 1 {
+		t.Fatalf("the later work is not left uncommitted, or archived %v", c.fc.killed)
+	}
+}
+
 func TestMoveOfSeveralRepositoriesRefusesAnOlderApp(t *testing.T) {
 	origins := newOrigins(t)
 	c := newComputer(t, origins)
@@ -848,6 +899,8 @@ type startingCommander struct {
 	// agentRuns is an agent an earlier daemon started; stopErr is why it cannot be stopped.
 	agentRuns domain.SessionID
 	stopErr   error
+	// rollbackErr is why the session an import left cannot be removed.
+	rollbackErr error
 }
 
 func (c *startingCommander) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
@@ -864,7 +917,11 @@ func (c *startingCommander) Spawn(ctx context.Context, cfg ports.SpawnConfig) (d
 }
 
 func (c *startingCommander) RollbackSpawn(_ context.Context, id domain.SessionID) (bool, bool, error) {
+	if c.rollbackErr != nil {
+		return false, false, c.rollbackErr
+	}
 	c.rolledBack = append(c.rolledBack, id)
+	delete(c.st.sessions, id)
 	return true, false, nil
 }
 
@@ -886,6 +943,18 @@ func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 		fc  *startingCommander
 		st  *fakeStore
 		run func(moveID string) error
+	}
+	// The import ends where a killed daemon would leave it: the branches are placed, and nothing puts them back.
+	stopDuring := func(t *testing.T, h here) {
+		t.Helper()
+		h.fc.settingUp = runtime.Goexit
+		var stopped sync.WaitGroup
+		stopped.Go(func() { _ = h.run("m-1") })
+		stopped.Wait()
+		h.fc.settingUp = nil
+		if len(h.st.movePlacements["m-1"]) == 0 {
+			t.Fatal("no branch was placed before the daemon stopped")
+		}
 	}
 	for name, prepare := range map[string]func(t *testing.T) (here, []string){
 		"one repository": func(t *testing.T) (here, []string) {
@@ -943,7 +1012,14 @@ func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 				}
 				h.fc.settingUp = nil
 			},
+			"after this daemon stopped before it had a session": func(t *testing.T, h here) {
+				stopDuring(t, h)
+				if err := h.svc.CancelMoveHere(ctx, "m-1"); err != nil {
+					t.Fatal(err)
+				}
+			},
 			"after this daemon stopped during it": func(t *testing.T, h here) {
+				stopDuring(t, h)
 				h.st.sessions["mer-8"] = domain.SessionRecord{ID: "mer-8", Kind: domain.KindWorker, ClientRequestID: "m-1"}
 				h.fc.agentRuns, h.fc.stopErr = "mer-8", errors.New("the agent's host does not answer")
 				if err := h.svc.CancelMoveHere(ctx, "m-1"); moveRefusal(t, err).Code != "MOVE_AGENT_RUNNING" {
@@ -952,7 +1028,11 @@ func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 				if cancelled, _ := h.svc.moveCancelled(ctx, "m-1"); cancelled || len(h.fc.rolledBack) > 0 {
 					t.Fatalf("cancelled = %t, removed %v before the agent was gone", cancelled, h.fc.rolledBack)
 				}
-				h.fc.stopErr = nil
+				h.fc.stopErr, h.fc.rollbackErr = nil, errors.New("the folder is in use")
+				if err := h.svc.CancelMoveHere(ctx, "m-1"); moveRefusal(t, err).Code != "MOVE_SESSION_LEFT" {
+					t.Fatalf("cancelling while the session cannot be removed = %v", err)
+				}
+				h.fc.rollbackErr = nil
 				if err := h.svc.CancelMoveHere(ctx, "m-1"); err != nil {
 					t.Fatal(err)
 				}
@@ -981,9 +1061,58 @@ func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 				}
 			})
 		}
+		t.Run(name+", as a newer move takes its branch", func(t *testing.T) {
+			h, repos := prepare(t)
+			ended, reached, newer := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+			var placed []string
+			h.fc.settingUp = func() {
+				for _, repo := range repos {
+					placed = append(placed, moveGit(t, repo, "for-each-ref", "refs/heads"))
+				}
+				h.fc.settingUp = func() {
+					close(reached)
+					<-ended
+					for i, repo := range repos {
+						if now := moveGit(t, repo, "for-each-ref", "refs/heads"); now != placed[i] {
+							t.Errorf("the newer move found in %s:\n%s\nwant:\n%s", filepath.Base(repo), now, placed[i])
+						}
+					}
+				}
+				go func() { newer <- h.run("m-2") }()
+				select {
+				case <-reached:
+				case <-time.After(300 * time.Millisecond):
+				}
+				if err := h.svc.recordMoveHereCancelled(ctx, moveStore{fakeStore: h.st}, "m-1"); err != nil {
+					t.Error(err)
+				}
+			}
+			if err := h.run("m-1"); err == nil {
+				t.Error("the cancelled move went on")
+			}
+			close(ended)
+			if err := <-newer; err != nil {
+				t.Fatalf("the newer move: %v", err)
+			}
+		})
 		t.Run(name+", as it starts", func(t *testing.T) {
-			h, _ := prepare(t)
+			h, repos := prepare(t)
 			h.fc.spawnHook = func(context.Context) {
+				var placed []string
+				for _, repo := range repos {
+					placed = append(placed, moveState(t, repo))
+				}
+				projects := h.st.projects
+				h.st.projects = nil
+				if err := h.run("m-1"); err == nil {
+					t.Error("the retry ran beside its first request")
+				}
+				h.st.projects = projects
+				for i, repo := range repos {
+					if moveState(t, repo) != placed[i] {
+						t.Errorf("a failed retry changed %s", filepath.Base(repo))
+					}
+				}
 				if err := h.svc.CancelMoveHere(ctx, "m-1"); moveRefusal(t, err).Code != "MOVE_TOO_LATE" {
 					t.Errorf("cancelling once the agent starts = %v", err)
 				}

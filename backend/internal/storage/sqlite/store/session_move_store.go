@@ -25,6 +25,9 @@ func cancelMove(ctx context.Context, q *gen.Queries, moveID string, at time.Time
 	if err := q.DeleteCancelledMovesBefore(ctx, at.Add(-cancelledMoveLife)); err != nil {
 		return err
 	}
+	if err := q.DeleteMovePlacementsBefore(ctx, at.Add(-cancelledMoveLife)); err != nil {
+		return err
+	}
 	return q.InsertCancelledMove(ctx, gen.InsertCancelledMoveParams{MoveID: moveID, CancelledAt: at})
 }
 
@@ -52,6 +55,32 @@ func (s *Store) MoveCancelled(ctx context.Context, moveID string) (bool, error) 
 		return false, errors.Errorf("read cancelled move: %w", err)
 	}
 	return cancelled, nil
+}
+
+// RecordMovePlacement keeps where a branch was that a move is about to place.
+func (s *Store) RecordMovePlacement(ctx context.Context, moveID string, placed domain.MovePlacement, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.UpsertMovePlacement(ctx, gen.UpsertMovePlacementParams{
+		MoveID: moveID, Repo: placed.Repo, Branch: placed.Branch, Tip: placed.Tip, Was: placed.Was, PlacedAt: at,
+	})
+}
+
+// ListMovePlacements returns what RecordMovePlacement kept for a move.
+func (s *Store) ListMovePlacements(ctx context.Context, moveID string) ([]domain.MovePlacement, error) {
+	rows, err := s.qr.ListMovePlacements(ctx, moveID)
+	placed := make([]domain.MovePlacement, 0, len(rows))
+	for _, row := range rows {
+		placed = append(placed, domain.MovePlacement{Repo: row.Repo, Branch: row.Branch, Tip: row.Tip, Was: row.Was})
+	}
+	return placed, err
+}
+
+// ForgetMovePlacements drops them once the branches stay, or are back.
+func (s *Store) ForgetMovePlacements(ctx context.Context, moveID string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.DeleteMovePlacements(ctx, moveID)
 }
 
 // AddMoveCloneFolder records a folder a move clones into until RemoveMoveCloneFolder.

@@ -220,9 +220,9 @@ const CANCEL_CALL_MS = 20_000;
 const AGENT_START_MS = 60_000;
 
 /** The answers of resume-agent that leave nothing to start. */
-const AGENT_SETTLED = new Set(["AGENT_NOT_EXITED", "AGENT_RESUME_IN_PROGRESS", "SESSION_TERMINATED", "SESSION_MOVED", "SESSION_NOT_FOUND"]);
+const AGENT_SETTLED = new Set(["AGENT_NOT_EXITED", "SESSION_MOVING", "SESSION_TERMINATED", "SESSION_MOVED", "SESSION_NOT_FOUND"]);
 /** The ones that ask to wait. */
-const AGENT_BUSY = new Set(["AGENT_EXIT_IN_PROGRESS", "SESSION_OPERATION_IN_PROGRESS", "INTERFACE_TRANSITION_IN_PROGRESS"]);
+const AGENT_BUSY = new Set(["AGENT_EXIT_IN_PROGRESS", "AGENT_RESUME_IN_PROGRESS", "SESSION_OPERATION_IN_PROGRESS", "INTERFACE_TRANSITION_IN_PROGRESS"]);
 
 /** Refusals Cloud gives a create only after it looked for a session under its key: none was made. */
 const NOTHING_CREATED = new Set(["branch_in_use", "SANDBOX_QUOTA_EXCEEDED", "artifact_import_incomplete", ...PLAN_REFUSAL_CODES]);
@@ -233,6 +233,11 @@ const cancelledMoves = new Set<string>();
 /** Whether the move is cancelled, which a session list read before that does not know: its id is refused from then on. */
 export function wasCancelled(moveId: string | undefined): boolean {
 	return moveId !== undefined && (cancelledMoves.has(moveId) || useUnfinishedMoveStore.getState().moves.some((move) => isCancelled(move) && move.moveId === moveId));
+}
+
+/** Whether a move was cancelled and its session is back: a late answer of it must not touch what a newer move saved. */
+export function cancelSettled(moveId: string): boolean {
+	return cancelledMoves.has(moveId) && !useUnfinishedMoveStore.getState().moves.some((move) => isCancelled(move) && move.moveId === moveId);
 }
 
 /** Asks the computer the move runs on to cancel it, which alone decides whether it still can be. */
@@ -290,7 +295,7 @@ async function putBackHere(move: CancelledMove & { kind: "cancel" }, { daemon, c
 	}
 	if (!move.agentWasRunning) return { agentStopped: false };
 	const { error, response } = await daemon(move.host).POST("/api/v1/sessions/{sessionId}/resume-agent", {
-		params: { path: { sessionId: move.sessionId } },
+		params: { path: { sessionId: move.sessionId }, query: { cancelledMoveId: move.moveId } },
 		signal: AbortSignal.timeout(AGENT_START_MS),
 	});
 	const code = apiErrorCode(error) ?? "";

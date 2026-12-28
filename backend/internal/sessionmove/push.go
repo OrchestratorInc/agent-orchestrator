@@ -42,6 +42,29 @@ func (e *FileTooLargeError) Unwrap() error { return ErrFileTooLarge }
 // proof that what origin has up to it came from here.
 func pushedRef(branch string) string { return "refs/ao/moved/" + url.PathEscape(branch) }
 
+// exportedRef names the branch the worktree's last export pushed, for this worktree alone.
+const exportedRef = "refs/worktree/ao-exported"
+
+// markExported records ref as the branch exported last; "" forgets it.
+func markExported(ctx context.Context, worktree, ref string) error {
+	args := []string{"symbolic-ref", exportedRef, ref}
+	if ref == "" {
+		args = []string{"symbolic-ref", "-d", exportedRef}
+	}
+	_, err := runGit(ctx, worktree, nil, nil, args...)
+	return err
+}
+
+// markPushed records commit for SettlePushed; "" forgets the one there.
+func markPushed(ctx context.Context, worktree, branch, commit string) error {
+	args := []string{"update-ref", "-d", pushedRef(branch)}
+	if commit != "" {
+		args = []string{"update-ref", pushedRef(branch), commit}
+	}
+	_, err := runGit(ctx, worktree, nil, nil, args...)
+	return err
+}
+
 // PushBranch publishes c to origin's branch for AO Cloud, which continues from
 // origin/<branch>. The worktree, its index and its branch stay as they are
 // until SettlePushed, so a move that ends before leaves them untouched. It
@@ -50,16 +73,25 @@ func PushBranch(ctx context.Context, worktree string, c Capture, maxFileBytes in
 	if err := CheckPush(ctx, worktree, c, maxFileBytes); err != nil {
 		return err
 	}
-	record := []string{"update-ref", "-d", pushedRef(c.Branch)}
-	if c.Commit != "" {
-		record = []string{"update-ref", pushedRef(c.Branch), c.Commit}
+	earlierBranch, _ := gitLine(ctx, worktree, "symbolic-ref", "-q", exportedRef)
+	if err := markExported(ctx, worktree, "refs/heads/"+c.Branch); err != nil {
+		return err
 	}
-	if _, err := runGit(ctx, worktree, nil, nil, record...); err != nil {
+	earlier, _ := resolveRef(ctx, worktree, pushedRef(c.Branch))
+	// Before the push: one cut short may have reached origin.
+	if err := markPushed(ctx, worktree, c.Branch, c.Commit); err != nil {
 		return err
 	}
 	tip := c.Tip()
 	ref := "refs/heads/" + c.Branch
 	if _, err := runRemoteGit(ctx, worktree, "push", "--porcelain", "--progress", "--no-verify", "origin", tip+":"+ref); err != nil {
+		refused := errors.Is(err, ErrRemoteAhead) || errors.Is(err, ErrRemoteRejected) || errors.Is(err, ErrRemoteAuth)
+		if marked, _ := resolveRef(ctx, worktree, pushedRef(c.Branch)); refused && marked == c.Commit {
+			// Origin still has what an earlier export pushed.
+			if err := errors.Join(markPushed(ctx, worktree, c.Branch, earlier), markExported(ctx, worktree, earlierBranch)); err != nil {
+				return err
+			}
+		}
 		if errors.Is(err, ErrRemoteAhead) {
 			return errors.Errorf("%w: %s", ErrRemoteAhead, c.Branch)
 		}
@@ -77,10 +109,15 @@ func PushBranch(ctx context.Context, worktree string, c Capture, maxFileBytes in
 
 // SettlePushed moves the worktree's branch and index to the commit PushBranch
 // made of its uncommitted work, once the move is final: what is left then is
-// only what the move did not take.
+// only what the move did not take. A worktree with a commit or staged content
+// the move does not have, on another branch than it exported, or whose work
+// never reached origin, stays as it is.
 func SettlePushed(ctx context.Context, worktree string) error {
 	branch, err := gitLine(ctx, worktree, "symbolic-ref", "-q", "--short", "HEAD")
 	if err != nil {
+		return ctx.Err()
+	}
+	if exported, err := gitLine(ctx, worktree, "symbolic-ref", "-q", exportedRef); err != nil || exported != "refs/heads/"+branch {
 		return ctx.Err()
 	}
 	pushed, ok := resolveRef(ctx, worktree, pushedRef(branch))
@@ -92,16 +129,64 @@ func SettlePushed(ctx context.Context, worktree string) error {
 		return err
 	}
 	ref := "refs/heads/" + branch
-	if tip, _ := resolveRef(ctx, worktree, ref); tip != pushed {
-		if _, err := runGit(ctx, worktree, nil, nil, "update-ref", "-m", "ao move: WIP commit", ref, pushed, base); err != nil {
-			return errors.Errorf("%w: %w", ErrBranchMoved, err)
-		}
-	}
-	if _, err := runGit(ctx, worktree, nil, nil, "reset", "-q"); err != nil {
+	tip, err := gitLine(ctx, worktree, "rev-parse", "--verify", ref)
+	if err != nil {
 		return err
 	}
-	_, err = runGit(ctx, worktree, nil, nil, "update-ref", "-d", pushedRef(branch), pushed)
-	return err
+	staged, err := onlyStaged(ctx, worktree, base, pushed)
+	if err != nil {
+		return err
+	}
+	if !staged && (tip == base || tip == pushed) {
+		if arrived, err := onOrigin(ctx, worktree, branch, pushed); err != nil || !arrived {
+			return err
+		}
+		if tip != pushed {
+			if _, err := runGit(ctx, worktree, nil, nil, "update-ref", "-m", "ao move: WIP commit", ref, pushed, base); err != nil {
+				return errors.Errorf("%w: %w", ErrBranchMoved, err)
+			}
+		}
+		if _, err := runGit(ctx, worktree, nil, nil, "reset", "-q"); err != nil {
+			return err
+		}
+	}
+	return markPushed(ctx, worktree, branch, "")
+}
+
+// onlyStaged reports whether the index holds a version of a file that is
+// nowhere else, neither in base or pushed nor in the file itself: one staged
+// and then edited further, as git add -p leaves it.
+func onlyStaged(ctx context.Context, worktree, base, pushed string) (bool, error) {
+	differs := map[string]int{}
+	for _, against := range [][]string{{"--cached", base}, {"--cached", pushed}, nil} {
+		out, err := runGit(ctx, worktree, nil, nil, append(append([]string{"diff", "--name-only", "--no-renames", "-z"}, against...), "--")...)
+		if err != nil {
+			return false, err
+		}
+		for _, path := range strings.Split(out, "\x00") {
+			differs[path]++
+			if path != "" && differs[path] == 3 {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// onOrigin reports whether origin's branch has commit. Whoever continues the
+// branch may have pushed more on top of it.
+func onOrigin(ctx context.Context, worktree, branch, commit string) (bool, error) {
+	tracking := "refs/remotes/origin/" + branch
+	if contains(ctx, worktree, tracking, commit) {
+		return true, nil
+	}
+	if remote, err := originTip(ctx, worktree, branch); err != nil || remote == "" {
+		return false, err
+	}
+	if _, err := runRemoteGit(ctx, worktree, "fetch", "--progress", "origin", "+refs/heads/"+branch+":"+tracking); err != nil {
+		return false, err
+	}
+	return contains(ctx, worktree, tracking, commit), ctx.Err()
 }
 
 func originTip(ctx context.Context, worktree, branch string) (string, error) {

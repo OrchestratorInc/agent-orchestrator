@@ -61,6 +61,8 @@ func TestMoveToCloudAndBack(t *testing.T) {
 		t.Fatalf("untracked = %v, want %v", untracked, want)
 	}
 
+	// Settling keeps a version of a file that is only staged; here it is the file's own.
+	g(t, f.src, "add", "src/b.go")
 	pushAndSettle(t, f.src, c)
 	if got := g(t, f.origin, "rev-parse", "refs/heads/feat/x"); got != c.Commit {
 		t.Fatalf("origin feat/x = %s, want %s", got, c.Commit)
@@ -91,7 +93,7 @@ func TestMoveToCloudAndBack(t *testing.T) {
 	// and the import fetches and places it.
 	dst := filepath.Join(f.tmp, "dst")
 	g(t, f.tmp, "clone", "-q", "--single-branch", "--branch", "main", "file://"+f.origin, dst)
-	if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); err != nil {
+	if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit, noRecord); err != nil {
 		t.Fatal(err)
 	}
 	checkout := filepath.Join(f.tmp, "dst-session")
@@ -138,7 +140,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 	t.Run("fast-forwards an older copy", func(t *testing.T) {
 		dst := clone("ff")
 		g(t, dst, "branch", "feat/x", f.c1)
-		if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); err != nil {
+		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit, noRecord); err != nil {
 			t.Fatal(err)
 		}
 		if got := g(t, dst, "rev-parse", "feat/x"); got != c.Commit {
@@ -148,11 +150,18 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 	t.Run("goes back where it was, unless it is in use", func(t *testing.T) {
 		dst := clone("undone")
 		place := func() string {
-			was, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit)
-			if err != nil {
-				t.Fatal(err)
+			recorded := "nothing"
+			err := ImportBranch(t.Context(), dst, "feat/x", c.Commit, func(was string) error {
+				if at, _ := gitTry(dst, "rev-parse", "-q", "--verify", "refs/heads/feat/x"); at != was {
+					t.Fatalf("recorded %q with the branch at %q", was, at)
+				}
+				recorded = was
+				return nil
+			})
+			if err != nil || recorded == "nothing" {
+				t.Fatalf("placed with %q recorded: %v", recorded, err)
 			}
-			return was
+			return recorded
 		}
 		if err := UnplaceBranch(t.Context(), dst, "feat/x", c.Commit, place()); err != nil {
 			t.Fatal(err)
@@ -180,7 +189,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 		g(t, dst, "commit", "-q", "-am", "theirs")
 		theirs := g(t, dst, "rev-parse", "HEAD")
 		g(t, dst, "switch", "-q", "main")
-		if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); !errors.Is(err, ErrDiverged) {
+		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit, noRecord); !errors.Is(err, ErrDiverged) {
 			t.Fatalf("err = %v, want ErrDiverged", err)
 		}
 		if got := g(t, dst, "rev-parse", "feat/x"); got != theirs {
@@ -190,7 +199,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 	t.Run("refuses a checked-out branch", func(t *testing.T) {
 		dst := clone("checked-out")
 		g(t, dst, "switch", "-q", "-c", "feat/x", f.c1)
-		if _, err := ImportBranch(t.Context(), dst, "feat/x", c.Commit); !errors.Is(err, ErrBranchCheckedOut) {
+		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit, noRecord); !errors.Is(err, ErrBranchCheckedOut) {
 			t.Fatalf("err = %v, want ErrBranchCheckedOut", err)
 		}
 	})
@@ -199,7 +208,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 		writeFile(t, filepath.Join(f.src, "local.txt"), "never pushed\n", 0o644)
 		g(t, f.src, "add", "local.txt")
 		g(t, f.src, "commit", "-q", "-m", "local only")
-		if _, err := ImportBranch(t.Context(), dst, "feat/x", g(t, f.src, "rev-parse", "HEAD")); !errors.Is(err, ErrMissingCommit) {
+		if err := ImportBranch(t.Context(), dst, "feat/x", g(t, f.src, "rev-parse", "HEAD"), noRecord); !errors.Is(err, ErrMissingCommit) {
 			t.Fatalf("err = %v, want ErrMissingCommit", err)
 		}
 	})
@@ -434,4 +443,148 @@ func TestFetchAndPushEndWhenOriginGoesQuiet(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The end of a move comes long after its push. What was staged or committed
+// here in between is nowhere else, and work that never reached origin is no
+// part of the move: either way the worktree stays as it is.
+func TestSettlingKeepsWhatTheMoveDidNotTake(t *testing.T) {
+	edited := func(t *testing.T) (fixture, Capture) {
+		t.Helper()
+		f := newFixture(t)
+		writeFile(t, filepath.Join(f.src, "README.md"), "exported\n", 0o644)
+		c, err := CaptureForPush(t.Context(), CaptureOptions{Worktree: f.src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := PushBranch(t.Context(), f.src, c, GitHubFileLimit); err != nil {
+			t.Fatal(err)
+		}
+		return f, c
+	}
+	retry := func(t *testing.T, f fixture, want error) {
+		t.Helper()
+		writeFile(t, filepath.Join(f.src, "README.md"), "written since\n", 0o644)
+		c, err := CaptureForPush(t.Context(), CaptureOptions{Worktree: f.src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := PushBranch(t.Context(), f.src, c, GitHubFileLimit); !errors.Is(err, want) {
+			t.Fatalf("the second export = %v, want %v", err, want)
+		}
+	}
+	unchanged := func(t *testing.T, f fixture) {
+		t.Helper()
+		before := stateOf(t, f.src)
+		if err := SettlePushed(t.Context(), f.src); err != nil {
+			t.Fatal(err)
+		}
+		if after := stateOf(t, f.src); after != before {
+			t.Fatalf("settling changed the worktree:\nbefore %+v\nafter  %+v", before, after)
+		}
+	}
+	t.Run("staged since", func(t *testing.T) {
+		f, _ := edited(t)
+		writeFile(t, filepath.Join(f.src, "README.md"), "staged since\n", 0o644)
+		g(t, f.src, "add", "README.md")
+		writeFile(t, filepath.Join(f.src, "README.md"), "written since\n", 0o644)
+		unchanged(t, f)
+		if got := g(t, f.src, "show", ":README.md"); got != "staged since" {
+			t.Fatalf("staged content = %q", got)
+		}
+	})
+	// As git add -p leaves it: one version staged, a later one in the file.
+	t.Run("partly staged before", func(t *testing.T) {
+		f := newFixture(t)
+		writeFile(t, filepath.Join(f.src, "README.md"), "staged part\n", 0o644)
+		g(t, f.src, "add", "README.md")
+		writeFile(t, filepath.Join(f.src, "README.md"), "staged part\nand the rest\n", 0o644)
+		c, err := CaptureForPush(t.Context(), CaptureOptions{Worktree: f.src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := stateOf(t, f.src)
+		if err := PushBranch(t.Context(), f.src, c, GitHubFileLimit); err != nil {
+			t.Fatal(err)
+		}
+		if after := stateOf(t, f.src); after.index != before.index || after.status != before.status {
+			t.Fatalf("the push changed the index:\nbefore %+v\nafter  %+v", before, after)
+		}
+		unchanged(t, f)
+		staged, file := g(t, f.src, "show", ":README.md"), g(t, f.src, "show", c.Commit+":README.md")
+		if staged != "staged part" || file != "staged part\nand the rest" {
+			t.Fatalf("staged %q, exported %q", staged, file)
+		}
+	})
+	t.Run("committed since", func(t *testing.T) {
+		f, _ := edited(t)
+		g(t, f.src, "commit", "-q", "-am", "mine")
+		unchanged(t, f)
+	})
+	t.Run("switched to a branch an earlier move pushed", func(t *testing.T) {
+		f, _ := edited(t)
+		g(t, f.src, "stash", "-q")
+		g(t, f.src, "switch", "-q", "-c", "feat/y")
+		writeFile(t, filepath.Join(f.src, "README.md"), "for feat/y\n", 0o644)
+		c, err := CaptureForPush(t.Context(), CaptureOptions{Worktree: f.src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := PushBranch(t.Context(), f.src, c, GitHubFileLimit); err != nil {
+			t.Fatal(err)
+		}
+		g(t, f.src, "switch", "-q", "feat/x")
+		unchanged(t, f)
+	})
+	t.Run("a later export origin refused", func(t *testing.T) {
+		f, first := edited(t)
+		hook := filepath.Join(f.origin, "hooks", "pre-receive")
+		writeFile(t, hook, "#!/bin/sh\nexit 1\n", 0o755)
+		retry(t, f, ErrRemoteRejected)
+		if err := SettlePushed(t.Context(), f.src); err != nil {
+			t.Fatal(err)
+		}
+		if tip, staged := g(t, f.src, "rev-parse", "HEAD"), g(t, f.src, "show", ":README.md"); tip != first.Commit || staged != "exported" {
+			t.Fatalf("settled at %s with %q, want %s, which origin has", tip, staged, first.Commit)
+		}
+		if got := g(t, f.src, "status", "--porcelain"); got != " M README.md" && got != "M README.md" {
+			t.Fatalf("status = %q, want the later work uncommitted", got)
+		}
+	})
+	t.Run("a later export that never arrived", func(t *testing.T) {
+		f, _ := edited(t)
+		away := f.origin + ".away"
+		if err := os.Rename(f.origin, away); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(f.src, "README.md"), "written since\n", 0o644)
+		c, err := CaptureWorktree(t.Context(), CaptureOptions{Worktree: f.src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := PushBranch(t.Context(), f.src, c, GitHubFileLimit); err == nil {
+			t.Fatal("pushed to a repository that is away")
+		}
+		if err := SettlePushed(t.Context(), f.src); err == nil {
+			t.Fatal("settled without asking origin")
+		}
+		if err := os.Rename(away, f.origin); err != nil {
+			t.Fatal(err)
+		}
+		unchanged(t, f)
+	})
+	t.Run("continued on origin", func(t *testing.T) {
+		f, c := edited(t)
+		cloud := filepath.Join(f.tmp, "cloud")
+		g(t, f.tmp, "clone", "-q", "--branch", "feat/x", f.origin, cloud)
+		g(t, cloud, "commit", "-q", "--allow-empty", "-m", "the agent went on")
+		g(t, cloud, "push", "-q", "origin", "feat/x")
+		g(t, f.src, "update-ref", "-d", "refs/remotes/origin/feat/x")
+		if err := SettlePushed(t.Context(), f.src); err != nil {
+			t.Fatal(err)
+		}
+		if tip := g(t, f.src, "rev-parse", "HEAD"); tip != c.Commit || g(t, f.src, "status", "--porcelain") != "" {
+			t.Fatalf("settled at %s, want %s and nothing left", tip, c.Commit)
+		}
+	})
 }

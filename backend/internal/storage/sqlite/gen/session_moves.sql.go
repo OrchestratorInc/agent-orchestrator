@@ -30,6 +30,24 @@ func (q *Queries) DeleteMoveCloneFolder(ctx context.Context, path string) error 
 	return err
 }
 
+const deleteMovePlacements = `-- name: DeleteMovePlacements :exec
+DELETE FROM move_placements WHERE move_id = ?
+`
+
+func (q *Queries) DeleteMovePlacements(ctx context.Context, moveID string) error {
+	_, err := q.db.ExecContext(ctx, deleteMovePlacements, moveID)
+	return err
+}
+
+const deleteMovePlacementsBefore = `-- name: DeleteMovePlacementsBefore :exec
+DELETE FROM move_placements WHERE placed_at < ?
+`
+
+func (q *Queries) DeleteMovePlacementsBefore(ctx context.Context, placedAt time.Time) error {
+	_, err := q.db.ExecContext(ctx, deleteMovePlacementsBefore, placedAt)
+	return err
+}
+
 const endCancelledSessionMove = `-- name: EndCancelledSessionMove :execrows
 UPDATE sessions SET
     move_started = CASE WHEN move_started = ?1 THEN '' ELSE move_started END,
@@ -116,4 +134,69 @@ func (q *Queries) ListMoveCloneFolders(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const listMovePlacements = `-- name: ListMovePlacements :many
+SELECT repo, branch, tip, was FROM move_placements WHERE move_id = ? ORDER BY repo, branch
+`
+
+type ListMovePlacementsRow struct {
+	Repo   string
+	Branch string
+	Tip    string
+	Was    string
+}
+
+func (q *Queries) ListMovePlacements(ctx context.Context, moveID string) ([]ListMovePlacementsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMovePlacements, moveID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMovePlacementsRow{}
+	for rows.Next() {
+		var i ListMovePlacementsRow
+		if err := rows.Scan(
+			&i.Repo,
+			&i.Branch,
+			&i.Tip,
+			&i.Was,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const upsertMovePlacement = `-- name: UpsertMovePlacement :exec
+INSERT INTO move_placements (move_id, repo, branch, tip, was, placed_at) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (move_id, repo, branch) DO UPDATE SET tip = excluded.tip, was = excluded.was, placed_at = excluded.placed_at
+`
+
+type UpsertMovePlacementParams struct {
+	MoveID   string
+	Repo     string
+	Branch   string
+	Tip      string
+	Was      string
+	PlacedAt time.Time
+}
+
+func (q *Queries) UpsertMovePlacement(ctx context.Context, arg UpsertMovePlacementParams) error {
+	_, err := q.db.ExecContext(ctx, upsertMovePlacement,
+		arg.MoveID,
+		arg.Repo,
+		arg.Branch,
+		arg.Tip,
+		arg.Was,
+		arg.PlacedAt,
+	)
+	return err
 }

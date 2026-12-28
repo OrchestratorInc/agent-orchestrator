@@ -26,16 +26,15 @@ func FetchOrigin(ctx context.Context, repo string) error {
 }
 
 // ImportBranch fetches origin and makes branch in repo point at tip, which
-// AO Cloud pushed. It only creates or fast-forwards the branch, and returns
-// the commit it was at, "" when there was none.
-func ImportBranch(ctx context.Context, repo, branch, tip string) (was string, err error) {
+// AO Cloud pushed. It only creates or fast-forwards the branch, as PlaceBranch.
+func ImportBranch(ctx context.Context, repo, branch, tip string, record func(was string) error) error {
 	if err := FetchOrigin(ctx, repo); err != nil {
-		return "", err
+		return err
 	}
 	if _, err := runGit(ctx, repo, nil, nil, "cat-file", "-e", tip+"^{commit}"); err != nil {
-		return "", errors.Errorf("%w: %s", ErrMissingCommit, tip)
+		return errors.Errorf("%w: %s", ErrMissingCommit, tip)
 	}
-	return PlaceBranch(ctx, repo, branch, tip)
+	return PlaceBranch(ctx, repo, branch, tip, record)
 }
 
 // ErrLocalAhead reports a branch here with commits origin's lacks, which a
@@ -78,23 +77,28 @@ func resolveRef(ctx context.Context, repo, ref string) (string, bool) {
 	return id, err == nil
 }
 
-// PlaceBranch creates branch at tip, or fast-forwards it from the commit it
-// returns. It refuses a branch with commits tip lacks, and one checked out in a
-// worktree, whose files would no longer match it.
-func PlaceBranch(ctx context.Context, repo, branch, tip string) (was string, err error) {
-	was, err = placeableFrom(ctx, repo, branch, tip)
+// PlaceBranch creates branch at tip, or fast-forwards it. Before it changes the
+// branch it records the commit it is at, "" when there is none. It refuses a
+// branch with commits tip lacks, and one checked out in a worktree, whose files
+// would no longer match it.
+func PlaceBranch(ctx context.Context, repo, branch, tip string, record func(was string) error) error {
+	was, err := placeableFrom(ctx, repo, branch, tip)
 	if err != nil || was == tip {
-		return was, err
+		return err
+	}
+	if err := record(was); err != nil {
+		return err
 	}
 	_, err = runGit(ctx, repo, nil, nil, "update-ref", "refs/heads/"+branch, tip, was)
-	return was, err
+	return err
 }
 
-// UnplaceBranch puts branch back where PlaceBranch found it, unless it has
-// moved on since or a worktree has it checked out.
+// UnplaceBranch puts branch back where PlaceBranch found it. One no longer at
+// tip stays: it was never placed, or has moved on since. It refuses one a
+// worktree has checked out.
 func UnplaceBranch(ctx context.Context, repo, branch, tip, was string) error {
-	if was == tip {
-		return nil
+	if at, _ := resolveRef(ctx, repo, "refs/heads/"+branch); at != tip {
+		return ctx.Err()
 	}
 	if err := RefuseCheckedOut(ctx, repo, branch); err != nil {
 		return err

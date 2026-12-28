@@ -76,6 +76,23 @@ func (m moveStore) CancelSessionMove(ctx context.Context, id domain.SessionID, m
 	return true, m.CancelMove(ctx, moveID, at)
 }
 
+func (m moveStore) RecordMovePlacement(_ context.Context, moveID string, placed domain.MovePlacement, _ time.Time) error {
+	if m.movePlacements == nil {
+		m.movePlacements = map[string][]domain.MovePlacement{}
+	}
+	m.movePlacements[moveID] = append(m.movePlacements[moveID], placed)
+	return nil
+}
+
+func (m moveStore) ListMovePlacements(_ context.Context, moveID string) ([]domain.MovePlacement, error) {
+	return m.movePlacements[moveID], nil
+}
+
+func (m moveStore) ForgetMovePlacements(_ context.Context, moveID string) error {
+	delete(m.movePlacements, moveID)
+	return nil
+}
+
 func (m moveStore) MoveCancelled(_ context.Context, moveID string) (bool, error) {
 	return m.cancelledMoves[moveID], nil
 }
@@ -1256,6 +1273,21 @@ func TestAbandonMoveEndsOnlyThisMove(t *testing.T) {
 // An abandon of move A that overlaps a newer export recording move B, after
 // A was read and before the write, leaves B in progress: the write itself
 // compares the move id, so B's completion still finds its move.
+// A cancel's resume can come late, when another desktop already moves the session again: that move
+// needs the agent stopped, or it would run here and in AO Cloud.
+func TestResumeAfterACancelledMoveLeavesANewerMoveAlone(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker,
+		MoveStarted: "move-2", Activity: domain.Activity{State: domain.ActivityExited}}
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
+	if _, err := svc.ResumeAgentAfterMove(context.Background(), "mer-1", "move-1"); moveRefusal(t, err).Code != "SESSION_MOVING" {
+		t.Fatalf("resumed during a newer move: %v", err)
+	}
+	if got := st.sessions["mer-1"].MoveStarted; got != "move-2" {
+		t.Fatalf("move in progress = %q, want the newer one", got)
+	}
+}
+
 func TestAbandonMoveDoesNotClearANewerMove(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, MoveStarted: "move-a",

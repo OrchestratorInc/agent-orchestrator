@@ -375,17 +375,39 @@ func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped b
 // the session it already created. An import that fails puts the branch back.
 func (s *Service) ImportMove(ctx context.Context, in MoveImportInput) (MoveImportOutcome, error) {
 	return cancellable(ctx, s, in.MoveID, func(ctx context.Context) (MoveImportOutcome, error) {
-		defer s.movedSessionStarted(in.MoveID)
-		var placed []placedBranch
-		out, err := s.importMove(ctx, in, &placed)
+		here := &moveHere{moveID: in.MoveID, release: func() {}}
+		defer func() { here.release() }()
+		defer s.movedSessionStarted(here)
+		out, err := s.importMove(ctx, in, here)
 		if err != nil {
-			s.undoMoveHere(ctx, in.MoveID, placed)
+			s.undoMoveHere(ctx, here)
+			return out, err
 		}
-		return out, err
+		s.forgetPlacements(ctx, in.MoveID)
+		return out, nil
 	})
 }
 
-func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]placedBranch) (MoveImportOutcome, error) {
+// replayMoveImport answers a repeated import with the session it already made.
+func (s *Service) replayMoveImport(ctx context.Context, in MoveImportInput, hash string) (MoveImportOutcome, bool, error) {
+	rec, found, err := s.replayClientRequest(ctx, in.MoveID, hash)
+	if err != nil || !found {
+		return MoveImportOutcome{}, false, err
+	}
+	// Before the session is read, so the reply lists the files placed now.
+	missing, warnings := s.placeMovedArtifacts(ctx, rec, in)
+	sess, err := s.toSession(ctx, rec)
+	if err != nil {
+		return MoveImportOutcome{}, false, err
+	}
+	s.clearMovedArtifacts(ctx, in, missing)
+	// Only a placement recorded after the spawn counts: a crash or a failed
+	// write in between leaves the source's copy in place.
+	incomplete := carriesConversation(in) && (!rec.MoveConversationPlaced || conversationNotPlaced(in, sess))
+	return MoveImportOutcome{Session: sess, Warnings: warnings, ConversationIncomplete: incomplete, ArtifactsMissing: missing}, true, nil
+}
+
+func (s *Service) importMove(ctx context.Context, in MoveImportInput, here *moveHere) (MoveImportOutcome, error) {
 	// Orchestrator Cloud's opencode is OpenCode 2, which this machine runs as opencode-v2.
 	if in.Manifest.Harness == domain.HarnessOpenCode {
 		in.Manifest.Harness = domain.HarnessOpenCodeV2
@@ -411,20 +433,8 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 		return MoveImportOutcome{}, apierr.Invalid("MOVE_MANIFEST_INVALID", "tip must be a full commit id", nil)
 	}
 	hash := moveRequestHash(in)
-	if rec, found, err := s.replayClientRequest(ctx, in.MoveID, hash); err != nil {
-		return MoveImportOutcome{}, err
-	} else if found {
-		// Before the session is read, so the reply lists the files placed now.
-		missing, warnings := s.placeMovedArtifacts(ctx, rec, in)
-		sess, err := s.toSession(ctx, rec)
-		if err != nil {
-			return MoveImportOutcome{}, err
-		}
-		s.clearMovedArtifacts(ctx, in, missing)
-		// Only a placement recorded after the spawn counts: a crash or a failed
-		// write in between leaves the source's copy in place.
-		incomplete := carriesConversation(in) && (!rec.MoveConversationPlaced || conversationNotPlaced(in, sess))
-		return MoveImportOutcome{Session: sess, Warnings: warnings, ConversationIncomplete: incomplete, ArtifactsMissing: missing}, nil
+	if out, found, err := s.replayMoveImport(ctx, in, hash); err != nil || found {
+		return out, err
 	}
 	project, found, err := s.store.GetProject(ctx, string(in.ProjectID))
 	if err != nil {
@@ -433,10 +443,18 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 	if !found {
 		return MoveImportOutcome{}, apierr.NotFound("PROJECT_NOT_FOUND", "Project not found")
 	}
+	if here.release, err = s.holdBranch(ctx, m.Branch); err != nil {
+		here.release = func() {}
+		return MoveImportOutcome{}, err
+	}
+	// The import it waited for can be an earlier request of this move.
+	if out, found, err := s.replayMoveImport(ctx, in, hash); err != nil || found {
+		return out, err
+	}
 	notice := moveWIPNotice(m)
 	switch {
 	case len(m.Repositories) > 0:
-		if notice, err = s.placeMovedRepositories(ctx, project, in.MoveID, m, placed); err != nil {
+		if notice, err = s.placeMovedRepositories(ctx, project, here, m); err != nil {
 			return MoveImportOutcome{}, err
 		}
 	case !s.moveRepoMatcher(ctx, m.RepoKey)(project.RepoOriginURL):
@@ -444,12 +462,11 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 			"This project is a different repository from the moved session's.", map[string]any{"repoKey": domain.RepositoryKey(project.RepoOriginURL), "want": m.RepoKey})
 	default:
 		run, hide := s.showMove(in.MoveID, repositoryLabel(project.RepoOriginURL))
-		was, err := sessionmove.ImportBranch(run.following(ctx, 0), project.Path, m.Branch, m.Tip)
+		err := sessionmove.ImportBranch(run.following(ctx, 0), project.Path, m.Branch, m.Tip, s.recordPlacement(ctx, here, project.Path, m.Branch, m.Tip))
 		hide()
 		if err != nil {
 			return MoveImportOutcome{}, s.moveAPIError(ctx, err)
 		}
-		*placed = append(*placed, placedBranch{project.Path, m.Branch, m.Tip, was})
 	}
 
 	// A session that moved from here to this Cloud session supplies what Cloud
@@ -526,7 +543,7 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 	missingArtifacts := artifactPaths(in.Artifacts)
 	var artifactWarnings []string
 	cfg.BeforeStart = func(ctx context.Context, rec domain.SessionRecord) error {
-		if err := s.startMovedSession(ctx, in.MoveID); err != nil {
+		if err := s.startMovedSession(ctx, here); err != nil {
 			return err
 		}
 		missingArtifacts, artifactWarnings = s.placeMovedArtifacts(ctx, rec, in)
@@ -646,8 +663,10 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 		// The branch continues in AO Cloud, with the uncommitted work the move
 		// pushed. A worktree the archive keeps for files the move left here (an
 		// untracked .env) must not hold it.
-		s.eachMovedWorktree(ctx, rec, sessionmove.SettlePushed)
-		s.eachMovedWorktree(ctx, rec, sessionmove.ReleaseBranch)
+		if err := s.eachMovedWorktree(ctx, rec, sessionmove.SettlePushed); err != nil {
+			return domain.Session{}, errMoveNotSettled
+		}
+		_ = s.eachMovedWorktree(ctx, rec, sessionmove.ReleaseBranch)
 		if _, err := s.manager.RequestKill(ctx, id); err != nil {
 			return domain.Session{}, toAPIError(err)
 		}

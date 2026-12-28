@@ -22,3 +22,16 @@ DELETE FROM move_clone_folders WHERE path = ?;
 
 -- name: ListMoveCloneFolders :many
 SELECT path FROM move_clone_folders ORDER BY path;
+
+-- name: UpsertMovePlacement :exec
+INSERT INTO move_placements (move_id, repo, branch, tip, was, placed_at) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (move_id, repo, branch) DO UPDATE SET tip = excluded.tip, was = excluded.was, placed_at = excluded.placed_at;
+
+-- name: ListMovePlacements :many
+SELECT repo, branch, tip, was FROM move_placements WHERE move_id = ? ORDER BY repo, branch;
+
+-- name: DeleteMovePlacements :exec
+DELETE FROM move_placements WHERE move_id = ?;
+
+-- name: DeleteMovePlacementsBefore :exec
+DELETE FROM move_placements WHERE placed_at < ?;

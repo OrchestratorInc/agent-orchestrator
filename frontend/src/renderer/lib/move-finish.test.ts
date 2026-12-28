@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { CloudCpError } from "./cloud-cp";
 import {
-	MAX_FINISH_AGE_MS, MAX_FINISH_ATTEMPTS, cancelText, finishCancel, finishExpired, finishMove, resetFinishLoopForTests, useFinishUnfinishedMoves, useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore, wasCancelled,
+	MAX_FINISH_AGE_MS, MAX_FINISH_ATTEMPTS, cancelSettled, cancelText, dropCancel, finishCancel, finishExpired, finishMove, resetFinishLoopForTests, useFinishUnfinishedMoves, useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore, wasCancelled,
 	type CancelledMove, type UnfinishedMove,
 } from "./move-finish";
 
@@ -207,8 +207,10 @@ describe("finishCancel", () => {
 		expect(await finishCancel(toCloud, refused.deps)).toEqual({ agentStopped: true });
 		const running = sides({}, { "resume-agent": { error: { code: "AGENT_NOT_EXITED" }, response: { status: 409 } } });
 		expect(await finishCancel(toCloud, running.deps)).toEqual({ agentStopped: false });
-		const busy = sides({}, { "resume-agent": { error: { code: "SESSION_OPERATION_IN_PROGRESS" }, response: { status: 409 } } });
-		expect(await finishCancel(toCloud, busy.deps)).toBe("retry");
+		for (const code of ["SESSION_OPERATION_IN_PROGRESS", "AGENT_RESUME_IN_PROGRESS"]) {
+			const busy = sides({}, { "resume-agent": { error: { code }, response: { status: 409 } } });
+			expect(await finishCancel(toCloud, busy.deps)).toBe("retry");
+		}
 	});
 
 	it("starts the Cloud agent again only once this computer has cancelled the move", async () => {
@@ -240,6 +242,20 @@ describe("finishCancel", () => {
 			expect(await finishCancel(move, { ...side.deps, accountId: "user-b" })).toBe("other-account");
 			expect(side.asked).toEqual(["cancel"]);
 		}
+	});
+
+	it("leaves the agent stopped for a newer move another desktop started", async () => {
+		const side = sides({}, { "resume-agent": { error: { code: "SESSION_MOVING" }, response: { status: 409 } } });
+		expect(await finishCancel(toCloud, side.deps)).toEqual({ agentStopped: false });
+		expect(side.POST).toHaveBeenLastCalledWith(expect.stringContaining("resume-agent"), expect.objectContaining({ params: { path: { sessionId: "app-1" }, query: { cancelledMoveId: "m-1" } } }));
+	});
+
+	it("lets a late answer change what the move saved only until its session is back", async () => {
+		useUnfinishedMoveStore.getState().add(toCloud);
+		await finishCancel(toCloud, sides().deps);
+		expect(cancelSettled("m-1")).toBe(false);
+		dropCancel(toCloud);
+		expect(cancelSettled("m-1")).toBe(true);
 	});
 
 	it("puts a session back once, however many ask", async () => {

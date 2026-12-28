@@ -278,6 +278,21 @@ func TestPartlyClonedFolderOfAMoveIsRemoved(t *testing.T) {
 	}
 }
 
+func TestCloneFolderThatCannotBeRemovedStaysRecorded(t *testing.T) {
+	store := sqlitetest.MustOpen(t)
+	m := projectsvc.New(store)
+	cloneTestGit(t, "for folder; do :; done; mkdir -p \"$folder/sealed/in\"; chmod 500 \"$folder/sealed\"; echo 'fatal: refused' >&2; exit 128")
+	_, err := m.CloneForMove(t.Context(), projectsvc.CloneInput{RemoteURL: "https://example.test/acme/app.git", DestinationParent: t.TempDir()}, func(int, projectsvc.CloneProgress) {})
+	wantCode(t, err, "GIT_CLONE_FAILED")
+	recorded, err := store.ListMoveCloneFolders(t.Context())
+	if err != nil || len(recorded) != 1 {
+		t.Fatalf("recorded %v (%v), want the folder that is still there", recorded, err)
+	}
+	if err := os.Chmod(filepath.Join(recorded[0], "sealed"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCloneCancellationStopsRetryAndRemovesStaging(t *testing.T) {
 	m := newManager(t)
 	source := gitRepo(t)
