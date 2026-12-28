@@ -69,7 +69,7 @@ import { interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from
 import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
 import { apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
-import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { useBackgroundTasks, useReleaseTaskOutputs } from "../hooks/useBackgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTaskPanel";
 import { supportsBackgroundTasks } from "./BackgroundTasks";
@@ -106,9 +106,11 @@ import {
 } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useSharedSelections } from "../hooks/useSharedSelections";
+import { SharedSelectionsContext } from "./SharedArtifactSelection";
+import { useCachedQueryData } from "../hooks/useCloudScriptRuns";
 import { cloudPRDetailsQueryKey, mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
-import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
-import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
+import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
@@ -119,7 +121,6 @@ import {
 	openPRs,
 	resolveNextNavigationAfterSessionKill,
 	sessionDeliverables,
-	sessionWorkspaceReady,
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
@@ -446,28 +447,12 @@ export const SessionInspector = memo(function SessionInspector({
 	});
 	const computerUseEntries = computerUseTimeline.data ?? [];
 	const hasComputerUse = computerUseEntries.length > 0;
+	const shared = useSharedSelections(session?.cloud?.orgId, session?.id, Boolean(session?.cloud && session.isTerminated !== true));
 	// An imported chat has no AO workspace until it is opened and resumes.
-	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
-		orchestrator || session?.cloud || session?.needsResume || (session && !sessionWorkspaceReady(session)) ? undefined : session?.id,
-		hostId,
-		isInspectorVisible,
-	);
-	const localWorkspaceData = session ? inspectorQueryClient.getQueryData<{ files?: unknown[] }>(sessionWorkspaceFilesQueryKey(session.id, hostId)) : undefined;
-	const { client: cloudCpClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
-	const cloudOrgId = session?.cloud?.orgId;
-	const cloudWorkspaceReady = useCloudWorkspaceReady(session);
-	const cloudReview = useQuery({
-		...cloudWorkspaceReviewSummaryQueryOptions({
-			client: cloudCpClient, baseUrl: cloudBaseUrl, orgId: cloudOrgId ?? "", sessionId: session?.id ?? "",
-			// Only a worker with its workspace ready answers for its files, as in
-			// the Files panel: a waking or starting session's count is not polled
-			// until it is, and the count read before stays on the tab meanwhile.
-			enabled: cloudReady && session?.cloud !== undefined && cloudOrgId !== undefined && cloudWorkspaceReady,
-		}),
-	});
-	const cloudFilesChangedCount = cloudReview.data?.summary.files;
-	const filesChangedCount = session?.cloud ? (cloudFilesChangedCount ? cloudFilesChangedCount : undefined) : localFilesChangedCount;
-	const hasWorkspaceInventory = session?.cloud ? Boolean(cloudReview.data?.files.length) : Boolean(localWorkspaceData?.files?.length);
+	const filesHostId = sessionHostId(session, hostId);
+	const filesReady = useSessionFilesReady(session);
+	const filesChangedCount = useSessionWorkspaceFilesChangedCount(orchestrator && !session?.cloud ? undefined : session?.id, filesHostId, isInspectorVisible, filesReady);
+	const hasWorkspaceInventory = Boolean(session && inspectorQueryClient.getQueryData<{ files?: unknown[] }>(sessionWorkspaceFilesQueryKey(session.id, filesHostId))?.files?.length);
 	// An artifact link can open the Artifacts tab before a session refresh lists
 	// the file. The request keeps the tab available until the file is listed or
 	// another tab is picked.
@@ -655,6 +640,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// local worker sessions only until remote and cloud providers exist.
 	const deviceAvailable = session !== undefined && !session.cloud && !hostId && !orchestrator;
 	// Isolated Linux virtual desktop runs inside Cloud sandboxes only; local and remote sessions stay untouched.
+	const { ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
 	const cloudDesktopAvailable = Boolean(session?.cloud && cloudReady && cloudBaseUrl && cloudDesktopOffered);
 	const cloudDesktopOn = useCloudDesktopStats(
 		session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? { baseUrl: cloudBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
@@ -1282,6 +1268,7 @@ export const SessionInspector = memo(function SessionInspector({
 		// shell is raised for an overlay). `contents` keeps this wrapper out of
 		// layout/flex entirely — it exists purely as a CSS selector anchor.
 		<div className="session-inspector contents">
+			<SharedSelectionsContext.Provider value={shared.selections}>
 			<InspectorPanelVisibleContext.Provider value={isInspectorVisible}>
 			<SessionInspectorShellView
 				sideChatView={dockedSet.has("sideChat") ? undefined : panelNodes.sideChat}
@@ -1301,6 +1288,7 @@ export const SessionInspector = memo(function SessionInspector({
 							isActive={isInspectorVisible && view === "desktop"}
 							key={session.id}
 							orgId={session.cloud.orgId}
+							people={shared.people}
 							sessionId={session.id}
 						/>
 					) : undefined
@@ -1413,6 +1401,7 @@ export const SessionInspector = memo(function SessionInspector({
 					docked,
 				);
 			})}
+			</SharedSelectionsContext.Provider>
 		</div>
 	);
 });
@@ -2487,28 +2476,18 @@ const TIMELINE_COMMIT_LIMIT = 5;
 
 export function ActivityTimeline({ hostId, prs, session }: { hostId?: string; prs: SessionPRSummary[]; session: WorkspaceSession }) {
 	// Keyed on the daemon's commit count, not the shared history query that every
-	// file edit invalidates, so only a new commit refetches.
-	const commitCount = session.branchState?.commits ?? 0;
+	// file edit invalidates, so only a new commit refetches. Cloud sends no count.
+	const filesHostId = sessionHostId(session, hostId);
+	const filesReady = useSessionFilesReady(session);
+	const cloudVersion = useCachedQueryData<{ workspaceVersion?: string }>(sessionWorkspaceFilesQueryKey(session.id, filesHostId), Boolean(session.cloud))?.workspaceVersion;
 	const history = useQuery({
-		queryKey: ["session-activity-commits", hostId ?? "", session.id, commitCount],
-		queryFn: sessionWorkspaceHistoryQueryOptions(session.id, undefined, hostId).queryFn,
+		queryKey: ["session-activity-commits", filesHostId ?? "", session.id, session.cloud ? cloudVersion : session.branchState?.commits ?? 0],
+		queryFn: sessionWorkspaceHistoryQueryOptions(session.id, undefined, filesHostId).queryFn,
 		staleTime: Infinity,
 		placeholderData: (previous) => previous,
-		enabled: !session.cloud && session.kind !== "orchestrator" && !session.needsResume && sessionWorkspaceReady(session),
+		enabled: session.kind !== "orchestrator" && filesReady,
 	});
-	// A Cloud session's commits come from its worker's workspace review, the
-	// same read (and cache entry) the inspector polls for its Files count.
-	const { client: cloudCpClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
-	const cloudOrgId = session.cloud?.orgId;
-	const cloudWorkspaceReady = useCloudWorkspaceReady(session);
-	const cloudReview = useQuery({
-		...cloudWorkspaceReviewSummaryQueryOptions({
-			client: cloudCpClient, baseUrl: cloudBaseUrl, orgId: cloudOrgId ?? "", sessionId: session.id, visible: false,
-			enabled: cloudReady && cloudOrgId !== undefined && cloudWorkspaceReady && session.kind !== "orchestrator",
-		}),
-		placeholderData: (previous) => previous,
-	});
-	const commits = session.cloud ? cloudReview.data?.commits : history.data?.commits;
+	const commits = history.data?.commits;
 	const events: SortableTimelineEvent[] = [];
 	const pushEvent = (event: InspectorTimelineEvent, timestamp?: string | null) => {
 		events.push({ ...event, sortTime: timelineSortTime(timestamp) });
