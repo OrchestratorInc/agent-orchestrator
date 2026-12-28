@@ -18,7 +18,7 @@ import { usePressFeedback } from "./pressFeedback";
 import { refreshControlColors } from "./refreshControlColors";
 import { Spinner } from "./Spinner";
 import { useApp } from "./store";
-import { machineBlocks, type MachineIssue } from "./machineFreshness";
+import { machineBlocks, machineIssueTitle, type MachineIssue } from "./machineFreshness";
 import { useMachineIssues } from "./useMachineFreshness";
 import type { Theme } from "./theme";
 import { statusVisual } from "./theme";
@@ -279,6 +279,17 @@ function WorkerBoard({
 		inline: fresh.archived,
 		refreshToken: archiveRefresh,
 	});
+	// The machine a page waits on, unless another one failed for a reason of its own.
+	const archiveIssue = pagedArchive.pending.some(({ hostId, error }) => error && !issues.has(hostId))
+		? undefined
+		: pagedArchive.pending.map(({ hostId }) => issues.get(hostId)).find(Boolean);
+	const retryArchive = pagedArchive.retry;
+	const heldBy = useRef<string>(undefined);
+	useEffect(() => {
+		// Back: the page that failed meanwhile loads by itself.
+		if (heldBy.current && !archiveIssue) retryArchive();
+		heldBy.current = archiveIssue?.machine;
+	}, [archiveIssue, retryArchive]);
 	// A restored session is live by the next poll, before the archive refreshes.
 	const liveKeys = useMemo(() => new Set(freshLive.map(hostedSessionKey)), [freshLive]);
 	const archived = useMemo(
@@ -601,7 +612,7 @@ function WorkerBoard({
 	const firstHeading = listData.find((item) => item.kind === "header")?.key;
 	const renderItem = useCallback(({ item }: { item: BoardRow }) => {
 		if (item.kind === "archive") return <ArchiveHeader count={archiveHeaderCount} open={archiveShown} onToggle={toggleArchive} />;
-		if (item.kind === "archive-status") return <ArchiveStatusRow loading={pagedArchive.loading} error={pagedArchive.error}
+		if (item.kind === "archive-status") return <ArchiveStatusRow issue={archiveIssue} loading={pagedArchive.loading} error={pagedArchive.error}
 			hasMore={pagedArchive.hasMore} onRetry={pagedArchive.retry} onLoadMore={pagedArchive.loadMore} />;
 		if (item.kind === "header") return <ListSectionHeader label={item.label} open={item.open} bare icon={SECTION_ICONS[item.key.replace("header:", "")]}
 			trailing={item.key === firstHeading ? listAge : undefined}
@@ -618,7 +629,7 @@ function WorkerBoard({
 			isRenaming={renamingWorkerId === item.key}
 			onSwipeOpen={openExclusiveSwipe} onSwipeClose={closeExclusiveSwipe} actions={actions} showMachine={showMachine}
 			issue={issues.get(sessionHostId(item.session) ?? currentHostId ?? "")} /></BoardRowScope>;
-	}, [archiveHeaderCount, archiveShown, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
+	}, [archiveHeaderCount, archiveIssue, archiveShown, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
 		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreInFlight, restoreErrors, restoreArchived, openArchived, machineOffline, issues, ownerOf, listAge, firstHeading]);
 
 	// An empty board's message is centred in what the bars leave of the page.
@@ -747,9 +758,10 @@ const BoundWorkerRow = memo(function BoundWorkerRow({ actions, showMachine, ...p
 	return <WorkerListRow {...props} rowKey={rowKey} machine={machine} {...handlers} />;
 });
 
-// Below a paged archive: the next page loading, a failure to retry, or a way to
-// ask for more when the end of the list was reached before a page arrived.
-const ArchiveStatusRow = memo(function ArchiveStatusRow({ loading, error, hasMore, onRetry, onLoadMore }: {
+// Below a paged archive: the machine it waits on, the next page loading, a failure
+// to retry, or a way to ask for more when the end of the list was reached before a page arrived.
+const ArchiveStatusRow = memo(function ArchiveStatusRow({ issue, loading, error, hasMore, onRetry, onLoadMore }: {
+	issue?: MachineIssue;
 	loading: boolean;
 	error: string | null;
 	hasMore: boolean;
@@ -760,6 +772,7 @@ const ArchiveStatusRow = memo(function ArchiveStatusRow({ loading, error, hasMor
 	const styles = useThemedStyles(makeStyles);
 	const buttonFeedback = usePressFeedback("button");
 	const rowFeedback = usePressFeedback("row");
+	if (issue) return <View style={styles.archiveStatus}><Text style={styles.archiveStatusText} numberOfLines={1}>{machineIssueTitle(issue)}</Text></View>;
 	if (error) {
 		return (
 			<View style={styles.archiveStatus}>

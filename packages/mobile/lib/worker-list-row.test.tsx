@@ -841,6 +841,24 @@ describe("a machine that pages its archive", () => {
 		act(() => renderer.unmount());
 	});
 
+	// It said "This machine is offline" with a Retry of its own, and kept saying so once the machine was back.
+	it("names the machine a page waits on, and loads the page once it is back", async () => {
+		archivePages.requests.length = 0;
+		const mac = { hostId: "mac", name: "Mac", connection: "open", loading: false, error: null, errorStatus: null, lastSyncAt: 0 };
+		const scoped = (host: object) => <appContext.Provider value={{ currentHostId: "host-1", notificationsUnread: 0, hostStates: [host] } as never}>{board([live])}</appContext.Provider>;
+		const labels = () => renderer.root.findAllByType("Text" as never).map((node) => node.props.children);
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(scoped({ ...mac, connection: "closed", error: "rejected the password", errorStatus: 401 })); });
+		act(() => { archiveHeader(renderer).props.onPress(); });
+		await act(async () => { archivePages.requests.shift()!.reject(new Error("socket hang up")); });
+		expect(labels()).toContain("Can't reach Mac");
+		expect(renderer.root.findAll((node) => node.props.accessibilityLabel === "Retry loading archived sessions")).toHaveLength(0);
+		await act(async () => { renderer.update(scoped(mac)); });
+		await answer({ sessions: [arch("a1", 1)], nextCursor: null });
+		expect(archivedIds(renderer)).toEqual(["a1"]);
+		act(() => renderer.unmount());
+	});
+
 	it("offers a retry when a page fails", async () => {
 		archivePages.requests.length = 0;
 		let renderer!: ReactTestRenderer;

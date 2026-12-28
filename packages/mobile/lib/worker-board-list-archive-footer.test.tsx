@@ -42,7 +42,7 @@ vi.mock("./archived-worker-row", () => ({ ArchivedWorkerRow: "ArchivedWorkerRow"
 // Inline archive only, as from a machine that still sends it with the poll.
 vi.mock("./archive/useArchivedSessions", () => ({
 	useArchivedSessions: (_sources: unknown, options: { inline: DashboardSession[]; active: boolean }) => (fixtures.archiveActive.push(options.active), {
-		rows: options.inline, total: options.inline.length, loading: false, error: null, hasMore: false, loadMore: vi.fn(), retry: vi.fn(),
+		rows: options.inline, total: options.inline.length, loading: false, error: null, hasMore: false, pending: [], loadMore: vi.fn(), retry: vi.fn(),
 	}),
 }));
 

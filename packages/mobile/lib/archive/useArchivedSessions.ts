@@ -251,6 +251,11 @@ export function useArchivedSessions(
 		total,
 		loading: ordered.some((stream) => stream?.loading),
 		error: ordered.find((stream) => stream?.error)?.error ?? null,
+		/** The machines a page has yet to come from, and why where one failed. */
+		pending: sources.flatMap((source, index) => {
+			const stream = ordered[index];
+			return stream && (stream.loading || stream.error) ? [{ hostId: source.hostId, error: stream.error }] : [];
+		}),
 		hasMore: ordered.some((stream) => stream && !stream.done && !stream.error),
 		loadMore,
 		retry,
