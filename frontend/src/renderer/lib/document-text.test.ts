@@ -36,6 +36,12 @@ describe("RTF", () => {
 		expect(await rtf(String.raw`{\rtf1\ansicpg932 \'93\'fa\'96\'7b{\*\x\bin3 }}}}ok}`)).toBe("日本ok");
 	});
 
+	it("separates adjacent values for margin- and indent-relative position tabs", async () => {
+		for (const word of ["pmartabql", "pmartabqc", "pmartabqr", "pindtabql", "pindtabqc", "pindtabqr"]) {
+			expect(await rtf(`{\\rtf1 120\\${word} 45}`)).toBe("120\t45");
+		}
+	});
+
 	it("reads a long multi-byte paragraph whole, and stops at the limit", async () => {
 		const long = bytes(`{\\rtf1\\ansicpg932 x${"\x93\xfa".repeat(70_000)}}`);
 		expect(await readDocumentText(long, "rtf", 3 * LIMIT)).toEqual({ text: `x${"日".repeat(70_000)}`, more: false });
