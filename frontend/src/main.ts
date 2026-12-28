@@ -5609,6 +5609,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// the plan when it mounts. Queue while the shell is missing or still
 	// loading — flushed on renderer ready like the other pending links.
 	if (isBillingDeepLink(url)) {
+		pendingRemoteHostAddLink = null;
 		const contents = getShellWebContents();
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) {
 			pendingSettingsSection = null;
