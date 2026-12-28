@@ -159,7 +159,7 @@ func (m *Manager) ciStillSteerable(ctx context.Context, id domain.SessionID, c s
 		return false
 	}
 	pr, found, err := m.store.GetPR(ctx, c.prURL)
-	if err != nil || !found {
+	if err != nil || !found || !pr.AutoInjectCI {
 		return false
 	}
 	for _, check := range c.checks {
