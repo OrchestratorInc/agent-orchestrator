@@ -226,6 +226,9 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 			return ProviderSwitchSendResult{}, err
 		}
 		if !delivered {
+			if err := s.refuseQueuedResume(ctx, id, request.ResumeTurnID); err != nil {
+				return ProviderSwitchSendResult{}, err
+			}
 			resume := &switchResume{}
 			defer resume.done.Store(true)
 			ctx = context.WithValue(ctx, resumeSwitchKey{}, resume)
@@ -266,19 +269,24 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	if err != nil {
 		return result, err
 	}
-	// Read the position before another switch can commit. A metadata read failure
-	// cannot change the outcome of a message the daemon has already accepted.
+	result.State = s.acceptedSwitchState(ctx, id)
+	return result, nil
+}
+
+// acceptedSwitchState reads the position before another switch can commit. A
+// metadata read failure cannot change the outcome of a message the daemon has
+// already accepted.
+func (s *Service) acceptedSwitchState(ctx context.Context, id domain.SessionID) *domain.ProviderSwitchState {
 	record, sessionErr := s.requireChatSession(ctx, id)
 	conversation, conversationErr := s.store.ConversationForSession(ctx, id)
 	if err := errors.Join(sessionErr, conversationErr); err != nil {
 		s.log.Warn("read accepted provider switch state", "session", id, "error", err)
-	} else {
-		result.State = &domain.ProviderSwitchState{
-			Harness: record.Harness, ConversationID: conversation.ID,
-			ActiveBranchID: conversation.ActiveBranchID, LatestSequence: conversation.LatestSequence,
-		}
+		return nil
 	}
-	return result, nil
+	return &domain.ProviderSwitchState{
+		Harness: record.Harness, ConversationID: conversation.ID,
+		ActiveBranchID: conversation.ActiveBranchID, LatestSequence: conversation.LatestSequence,
+	}
 }
 
 // queuedProviderSwitch is the switch a queued message waits for, as its turn stores it.

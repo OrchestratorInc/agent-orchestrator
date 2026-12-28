@@ -143,6 +143,7 @@ type Store interface {
 	QueuedEditDelivery(ctx context.Context, conversationID, clientMessageID string) (string, bool, error)
 	UpdateQueuedTurnMessage(ctx context.Context, conversationID, turnID, text, contentJSON string, revision int64, now time.Time, delivery domain.ConversationQueuedEditDelivery) error
 	ReorderQueuedTurns(ctx context.Context, conversationID string, turnIDs []string) error
+	PutQueuedTurnFirst(ctx context.Context, conversationID, turnID string) error
 
 	RetryPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error)
 	RunningTurnPrompt(ctx context.Context, conversationID, turnID string) (domain.RetryPrompt, error)

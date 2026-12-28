@@ -99,9 +99,18 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 			})
 			return
 		}
-		message = ports.ChatUserMessage{Text: chatsvc.ResumeSwitchPrompt, Origin: domain.MessageOriginHuman, ClientMessageID: request.IdempotencyKey}
+		resumed, err := resumer.ResumeOnAgent(ctx, sessionID, request)
+		if err != nil {
+			if resumed.Switched {
+				markProviderSwitched(w)
+			}
+			writeUsageLimitResumeError(w, r, err)
+			return
+		}
+		writeSwitchAndSend(w, resumed, warnings)
+		return
 	}
-	if req.Message == nil && !req.ResumeUsageLimit {
+	if req.Message == nil {
 		result, err := c.Svc.SwitchProviderReport(ctx, sessionID, request)
 		if err != nil {
 			writeProviderSwitchError(w, r, err)
@@ -117,17 +126,25 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 	result, err := c.Svc.SwitchProviderAndSend(ctx, sessionID, request, message)
 	if err != nil {
 		if result.Switched {
-			// A send that fails now is not a switch failure: the header tells the
-			// client the switch went through.
-			w.Header().Set(providerSwitchedHeader, "1")
-			// The renderer calls the daemon cross-origin, so it reads the header only if exposed.
-			w.Header().Set("Access-Control-Expose-Headers", providerSwitchedHeader)
+			markProviderSwitched(w)
 			writeConversationError(w, r, err)
 			return
 		}
 		writeProviderSwitchError(w, r, err)
 		return
 	}
+	writeSwitchAndSend(w, result, warnings)
+}
+
+// markProviderSwitched tells the client that the failure it gets is the send's:
+// the switch went through.
+func markProviderSwitched(w http.ResponseWriter) {
+	w.Header().Set(providerSwitchedHeader, "1")
+	// The renderer calls the daemon cross-origin, so it reads the header only if exposed.
+	w.Header().Set("Access-Control-Expose-Headers", providerSwitchedHeader)
+}
+
+func writeSwitchAndSend(w http.ResponseWriter, result chatsvc.ProviderSwitchSendResult, warnings []string) {
 	response := sendConversationMessageResponse(result.Turn)
 	envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok", Message: &response, State: result.State, Warnings: warnings, SwitchPending: !result.Switched})
 }

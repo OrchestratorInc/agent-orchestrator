@@ -3296,6 +3296,11 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 			}
 		}
 		if dispatch && len(batch) > 0 {
+			// A send that failed before it left the queue may have saved its input.
+			cleared, err := q.SetConversationProviderInputText(ctx, gen.SetConversationProviderInputTextParams{ID: batch[0].TurnID})
+			if checkErr := expectBatchRow("clear unsent input of", batch[0].TurnID, cleared, err); checkErr != nil {
+				return checkErr
+			}
 			rows, err := q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: batch[0].TurnID})
 			if checkErr := expectBatchRow("dispatch queued batch turn", batch[0].TurnID, rows, err); checkErr != nil {
 				return checkErr
@@ -3853,6 +3858,52 @@ func (s *Store) ReorderQueuedTurns(
 		return errors.Errorf("commit queued turn reorder: %w", err)
 	}
 	return nil
+}
+
+// PutQueuedTurnFirst moves one queued turn ahead of the rest, in the order the
+// queue runs and in the order the chat shows it.
+func (s *Store) PutQueuedTurnFirst(ctx context.Context, conversationID, turnID string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "put queued turn first", func(q *gen.Queries) error {
+		queue, err := q.SelectQueuedConversationTurnOrder(ctx, conversationID)
+		if err != nil {
+			return errors.Errorf("list queued turns of %s: %w", conversationID, err)
+		}
+		at := slices.IndexFunc(queue, func(row gen.SelectQueuedConversationTurnOrderRow) bool { return row.ID == turnID })
+		if at < 0 {
+			return errors.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
+		}
+		ids := []string{turnID}
+		for i, row := range queue {
+			if i != at {
+				ids = append(ids, row.ID)
+			}
+		}
+		var last time.Time
+		for i, id := range ids {
+			place := queue[i].RequestedAt
+			if i > 0 && !place.After(last) {
+				place = last.Add(time.Microsecond)
+			}
+			last = place
+			if _, err := q.UpdateQueuedConversationTurnRequestedAt(ctx, gen.UpdateQueuedConversationTurnRequestedAtParams{
+				RequestedAt: place, ID: id, ConversationID: conversationID,
+			}); err != nil {
+				return errors.Errorf("move queued turn %s: %w", id, err)
+			}
+		}
+		conversation, err := q.SelectConversationByID(ctx, conversationID)
+		if err != nil {
+			return errors.Errorf("read conversation %s: %w", conversationID, err)
+		}
+		if err := q.MarkQueuedTurnsReleasedAfter(ctx, gen.MarkQueuedTurnsReleasedAfterParams{
+			Sequence: sql.NullInt64{Int64: conversation.LatestSequence, Valid: true}, ConversationID: conversationID,
+		}); err != nil {
+			return errors.Errorf("place queued turns of %s: %w", conversationID, err)
+		}
+		return nil
+	})
 }
 
 // QueuedTurnMessage reads the durable text and content without exposing image

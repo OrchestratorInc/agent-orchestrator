@@ -103,6 +103,7 @@ type usageLimitResumeService interface {
 	UsageLimitedTurn(context.Context, domain.SessionID) (domain.ConversationTurn, error)
 	ResumeUsageLimitedTurn(context.Context, domain.SessionID, chatsvc.UsageLimitResume) (domain.ConversationTurn, error)
 	ResumeWithPicks(context.Context, domain.SessionID, domain.ProviderSwitchRequest, []string) (domain.ProviderSwitchResult, bool, error)
+	ResumeOnAgent(context.Context, domain.SessionID, domain.ProviderSwitchRequest) (chatsvc.ProviderSwitchSendResult, error)
 }
 
 type switchAndContinueService interface {

@@ -2,12 +2,14 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // ErrNoUsageLimitedTurn is a chat whose latest request did not stop at a usage limit.
@@ -76,9 +78,7 @@ func resumeLocked(ctx context.Context, controller *Controller, turnID string) (d
 		turn, err = controller.sendQueuedRetryLocked(ctx, turnID, turn)
 	}
 	if err != nil && !errors.Is(err, ErrControllerHandoff) {
-		if retry, _, readErr := recordedRetry(context.WithoutCancel(ctx), controller.store, controller.conversation.ID, turnID); readErr == nil && retry.State == domain.TurnStateQueued {
-			err = errors.Join(ErrResumeQueued, err)
-		}
+		err = controller.resumeErrorLocked(ctx, turnID, err)
 	}
 	if err != nil {
 		return turn, err
@@ -90,6 +90,123 @@ func resumeLocked(ctx context.Context, controller *Controller, turnID string) (d
 		return turn, ErrResumeStopped
 	}
 	return turn, nil
+}
+
+// ResumeOnAgent switches to request's agent and runs the usage-limited turn it
+// names there, ahead of the messages queued behind it. The resume is that turn's
+// one retry: a retry still in the queue is the one sent, and a turn that already
+// ran again, or was cancelled, refuses the switch.
+func (s *Service) ResumeOnAgent(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest) (ProviderSwitchSendResult, error) {
+	unlock, err := s.lockProviderSwitch(ctx, id)
+	if err != nil {
+		return ProviderSwitchSendResult{}, err
+	}
+	defer unlock()
+	turn, err := s.UsageLimitedTurn(ctx, id)
+	if err == nil && turn.ID != request.ResumeTurnID {
+		err = ErrNoUsageLimitedTurn
+	}
+	if err != nil {
+		return ProviderSwitchSendResult{}, err
+	}
+	if retry, retried, err := recordedRetry(ctx, s.store, turn.ConversationID, turn.ID); err != nil {
+		return ProviderSwitchSendResult{}, err
+	} else if retried && retry.State != domain.TurnStateQueued {
+		return ProviderSwitchSendResult{}, ErrNoUsageLimitedTurn
+	}
+	msg, err := s.resumeSwitchMessage(ctx, id, request, ports.ChatUserMessage{Text: ResumeSwitchPrompt, Origin: domain.MessageOriginHuman}, false)
+	if err != nil {
+		return ProviderSwitchSendResult{}, err
+	}
+	resume := &switchResume{}
+	defer resume.done.Store(true)
+	ctx = context.WithValue(ctx, resumeSwitchKey{}, resume)
+	if err := s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}, true); err != nil {
+		return ProviderSwitchSendResult{}, err
+	}
+	result := ProviderSwitchSendResult{Switched: true}
+	controller, release, err := s.workingController(ctx, id)
+	if err != nil {
+		return result, err
+	}
+	defer release()
+	controller.sendMu.Lock()
+	defer controller.sendMu.Unlock()
+	retry, err := controller.recordResumeLocked(ctx, turn.ID, msg)
+	if err == nil {
+		retry, err = controller.sendQueuedRetryLocked(ctx, turn.ID, retry)
+	}
+	if err != nil {
+		return result, controller.resumeErrorLocked(ctx, turn.ID, err)
+	}
+	result.Turn, result.State = retry, s.acceptedSwitchState(ctx, id)
+	return result, nil
+}
+
+// recordResumeLocked saves msg as sourceID's one retry, unless it has one, and
+// puts that retry ahead of the messages behind the source.
+func (c *Controller) recordResumeLocked(ctx context.Context, sourceID string, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
+	if c.handoffActive() {
+		return domain.ConversationTurn{}, ErrControllerHandoff
+	}
+	retry, retried, err := recordedRetry(ctx, c.store, c.conversation.ID, sourceID)
+	if err != nil {
+		return retry, err
+	}
+	if !retried {
+		content := ""
+		if len(msg.Content) > 0 {
+			encoded, err := json.Marshal(msg.Content)
+			if err != nil {
+				return retry, errors.Errorf("encode resumed request: %w", err)
+			}
+			content = string(encoded)
+		}
+		turnID := c.newID()
+		created, err := c.store.AppendRetryUserMessage(ctx, c.conversation.ID, c.sessionID, c.generation, domain.ConversationMessage{
+			ID: c.newID(), Text: msg.Text, Origin: msg.Origin, DeliveryContentJSON: content,
+			ClientMessageID: retryClientMessagePrefix + turnID, ProviderSwitchJSON: msg.QueuedProviderSwitch,
+		}, turnID, sourceID, c.now())
+		if err != nil {
+			return retry, errors.Errorf("record resumed request: %w", err)
+		}
+		if !created {
+			return retry, ErrNoUsageLimitedTurn
+		}
+		if retry, err = c.store.TurnByID(ctx, turnID); err != nil {
+			return retry, err
+		}
+	}
+	if retry.State != domain.TurnStateQueued {
+		return retry, ErrNoUsageLimitedTurn
+	}
+	c.pendingResume = nil
+	return retry, c.store.PutQueuedTurnFirst(ctx, c.conversation.ID, retry.ID)
+}
+
+// resumeErrorLocked adds to err that turnID's retry was saved but never sent.
+func (c *Controller) resumeErrorLocked(ctx context.Context, turnID string, err error) error {
+	if retry, _, readErr := recordedRetry(context.WithoutCancel(ctx), c.store, c.conversation.ID, turnID); readErr == nil && retry.State == domain.TurnStateQueued {
+		return errors.Join(ErrResumeQueued, err)
+	}
+	return err
+}
+
+// refuseQueuedResume refuses to send turnID again beside its own retry.
+func (s *Service) refuseQueuedResume(ctx context.Context, id domain.SessionID, turnID string) error {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	retry, retried, err := recordedRetry(ctx, s.store, conversation.ID, turnID)
+	if err != nil || !retried || retry.State != domain.TurnStateQueued {
+		return err
+	}
+	return &domain.ProviderSwitchError{
+		Kind:   domain.ProviderSwitchRefusalUnsupported,
+		Detail: "the request already waits in the queue to run again. Switch without resuming, then send a message: the queue goes with it",
+		Cause:  ErrResumeQueued,
+	}
 }
 
 func recordedRetry(ctx context.Context, store Store, conversationID, turnID string) (domain.ConversationTurn, bool, error) {

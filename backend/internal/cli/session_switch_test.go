@@ -572,7 +572,7 @@ func TestSessionSwitchResume(t *testing.T) {
 	}
 
 	calls, _, err = run(t, http.StatusGatewayTimeout, "SWITCH_STILL_RUNNING", none, "codex", "--resume", "-m", "Mind the schema.")
-	if err == nil || !strings.Contains(err.Error(), "may still have completed") || len(calls.switches) != 1 || len(calls.resumes) != 0 || len(calls.sends) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "may still have completed and resumed the request") || !strings.Contains(err.Error(), "the chat before") || len(calls.switches) != 1 || len(calls.resumes) != 0 || len(calls.sends) != 0 {
 		t.Fatalf("timed out: calls = %+v err = %v", calls, err)
 	}
 
@@ -604,9 +604,25 @@ func TestSessionSwitchResume(t *testing.T) {
 		t.Fatalf("switched meanwhile: calls = %+v err = %v", calls, err)
 	}
 
-	_, _, err = run(t, http.StatusConflict, "CHAT_BUSY", func(c *switchCommandCalls) { c.postSwitch = true }, "codex", "--resume")
-	if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "switched demo-1 to codex, but its request was not resumed") {
-		t.Fatalf("failed after the switch: err = %v", err)
+	for _, tc := range []struct {
+		code   string
+		status int
+		unsent bool
+	}{
+		{"CHAT_RESUME_QUEUED", http.StatusConflict, true},
+		{"CHAT_RETRY_BUSY", http.StatusConflict, true},
+		{"CHAT_USAGE_LIMIT_NOT_HELD", http.StatusConflict, false},
+		{"INTERNAL", http.StatusInternalServerError, false},
+		{"CHAT_PROVIDER_FAILED", http.StatusBadGateway, false},
+	} {
+		calls, out, err = run(t, tc.status, tc.code, func(c *switchCommandCalls) { c.postSwitch = true }, "codex", "--resume", "-m", "Mind the schema.", "--json")
+		if ExitCode(err) != 1 || !strings.Contains(out, `"outcome": "switched"`) || !strings.Contains(out, `"messageDelivery": "not_sent"`) || strings.Contains(out, `"resumed"`) || len(calls.sends) != 0 {
+			t.Fatalf("%s after the switch: calls = %+v out = %s err = %v", tc.code, calls, out, err)
+		}
+		again, check := strings.Contains(err.Error(), "run ao session switch demo-1 --resume"), strings.Contains(err.Error(), "Check the chat before resuming it or sending it again")
+		if again != tc.unsent || check == tc.unsent {
+			t.Fatalf("%s after the switch: err = %v", tc.code, err)
+		}
 	}
 
 	calls, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.resumeCode = "CHAT_USAGE_LIMIT_NOT_HELD" }, "--resume", "-m", "go on")

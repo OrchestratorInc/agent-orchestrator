@@ -444,7 +444,15 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 		return switched, fmt.Errorf("%w; wait for it to go idle, or rerun with --force to stop it, cancel its queued messages and switch", err)
 	case hasResponseErr && responseErr.ProviderSwitched:
 		switched.Outcome = "switched"
-		return switched, fmt.Errorf("switched %s to %s, but its request was not resumed: %w; run ao session switch %[1]s --resume", id, agent, err)
+		if opts.message != "" {
+			switched.MessageDelivery = "not_sent"
+		}
+		if code := responseErr.ErrorBody.Code; code == "CHAT_RESUME_QUEUED" || code == "CHAT_RETRY_BUSY" {
+			return switched, fmt.Errorf("switched %s to %s, but its request was not resumed: %w; run ao session switch %[1]s --resume", id, agent, err)
+		}
+		return switched, fmt.Errorf("switched %s to %s, but the resume of its request is unconfirmed: %w. Check the chat before resuming it or sending it again", id, agent, err)
+	case switchOutcomeUnknown(err) && opts.resume:
+		return switched, fmt.Errorf("%w. The switch may still have completed and resumed the request. Check %s and the chat before resuming it or sending it again", err, c.sessionGetCommand(id))
 	case switchOutcomeUnknown(err):
 		return switched, fmt.Errorf("%w. The switch may still have completed. Check %s", err, c.sessionGetCommand(id))
 	default:

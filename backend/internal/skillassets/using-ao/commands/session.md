@@ -419,21 +419,34 @@ Chat settings change, `--force` stops the current turn so the next one runs on
 the new settings.
 
 `--resume` is for a worker stopped at its usage limit. The new agent gets the
-stopped request in its handoff note and carries on with it, and messages queued
-behind it are kept. A `-m` message is sent after it as a request of its own, once
-the switch has resumed the stopped one. If the new agent queued the stopped
-request, the command says so and `--json` leaves out `resumed`: it runs when its
-turn comes. `--resume` does not go with `--force` or
-`--from`. With no agent or setting named, it runs the stopped request again
-where the session is. That is refused while the session is moving: rerun it once
-the move ends.
+stopped request in its handoff note and runs it first, on its own. The messages
+queued behind it run after it, whoever sent them. A `-m` message comes last; the
+agent can get it together with messages still in the queue. If an earlier resume is still waiting in the queue, that
+one is sent, so the request runs once. If the request already ran again, or its
+resume was cancelled, the switch is refused and nothing changes. `--resume` does
+not go with `--force` or `--from`. With no agent or setting named, it runs the
+stopped request again where the session is. That is refused while the session is
+moving: rerun it once the move ends.
+
+If the agent changed and the resume then failed, the command fails and says
+which of these happened:
+
+- "was not resumed" (`CHAT_RESUME_QUEUED`, `CHAT_RETRY_BUSY`): the request was
+  not sent. Run `ao session switch <id> --resume` to send it.
+- "unconfirmed": the new agent may have the request. Check the chat before you
+  resume it or send it again.
+
+In both cases a `-m` message is not sent and the queue waits. If the new agent
+stopped, messages queued by other agents fail, as after any agent stop: send them
+again.
 
 With `--model`, `--effort` or `--permission` on the same agent, `--resume` makes
 the change and runs the stopped request on it once, ahead of the messages queued
 behind it. If either cannot be done, neither is, unless the daemon stops in
 between: then the new settings can stay with the request still stopped. They also
 stay if the request is left in the queue (`CHAT_RESUME_QUEUED`), so that it runs
-on them: run `--resume` again to send it. A model outside the agent's
+on them: run `--resume` again to send it. The chat can show a message queued
+before the resume above it, although the request runs first. A model outside the agent's
 list is refused, and so is a session that has ended: restore it first. Running
 the same command again after it worked is refused and changes nothing.
 
@@ -446,7 +459,8 @@ To keep the agent and change its account, use
 `ao account switch <id> <account-id> --resume` ([account.md](account.md)).
 
 If a switch times out or its answer is lost, it may still complete. Check
-`ao session get <id>` before you run it or send its message again.
+`ao session get <id>` before you run it or send its message again. With
+`--resume`, check the chat too: the request may be running.
 
 In Orchestrator V2 an agent can switch only itself and the workers it started.
 Any other session is refused with `NOT_YOUR_WORKER`, and `--from` skips it.

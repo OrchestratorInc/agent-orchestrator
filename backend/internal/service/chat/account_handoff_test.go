@@ -1590,7 +1590,15 @@ func TestResumeLeavesAnOrdinaryRetryAlone(t *testing.T) {
 
 type undispatchedStore struct {
 	*sqlite.Store
-	fail atomic.Bool
+	fail     atomic.Bool
+	failBind atomic.Bool
+}
+
+func (s *undispatchedStore) BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error {
+	if s.failBind.Load() {
+		return errors.New("disk full")
+	}
+	return s.Store.BindTurnToProvider(ctx, turnID, providerTurnID, now)
 }
 
 func (s *undispatchedStore) MarkTurnDispatching(ctx context.Context, turnID string) error {
