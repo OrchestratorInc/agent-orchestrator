@@ -13,17 +13,18 @@ import { formatPlanName } from "../settings/AgentAccountsSection";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Pressable } from "../ui/pressable";
+import { LocalCursorLimits } from "./CursorLimits";
 
 export function usedTone(used: number): string | null {
 	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
 }
 
-export function UsageLimits({ accounts, now, illustration = true }: { accounts: readonly AgentAccount[]; now: Date; illustration?: boolean }) {
+export function UsageLimits({ accounts, cursorSignedIn = false, now, illustration = true }: { accounts: readonly AgentAccount[]; cursorSignedIn?: boolean; now: Date; illustration?: boolean }) {
 	const { t, i18n } = useTranslation();
 	const providers = useMemo(() => groupAccounts(accounts), [accounts]);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 
-	if (providers.length === 0) {
+	if (providers.length === 0 && !cursorSignedIn) {
 		return (
 			<EmptyState
 				className="flex-1 justify-center pb-empty-offset-y"
@@ -56,6 +57,8 @@ export function UsageLimits({ accounts, now, illustration = true }: { accounts: 
 					</div>
 				</section>
 			))}
+			{cursorSignedIn ? <LocalCursorLimits /> : null}
+			{providers.length === 0 && accounts.length > 0 ? <p className="text-xs text-muted-foreground">{t("usage.limits.emptyBody")}</p> : null}
 		</div>
 	);
 }

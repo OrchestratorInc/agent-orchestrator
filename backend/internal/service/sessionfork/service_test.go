@@ -164,7 +164,9 @@ func TestOptionsRefusals(t *testing.T) {
 		CodeNotGit:           func(_ *domain.SessionRecord, s *Service) { s.deps.Seeds = fakeSeeds{err: ErrNotRepository} },
 		CodeAgentUnsupported: func(_ *domain.SessionRecord, s *Service) { s.deps.Sources = fakeSources{refusal: CodeAgentUnsupported} },
 		CodeNativeMissing:    func(_ *domain.SessionRecord, s *Service) { s.deps.Sources = fakeSources{refusal: CodeNativeMissing} },
-		CodeWalled:           func(r *domain.SessionRecord, _ *Service) { r.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/p/p-1" },
+		CodeSandboxRemoved: func(r *domain.SessionRecord, _ *Service) {
+			r.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/p/p-1"
+		},
 	}
 	for code, mutate := range cases {
 		t.Run(code, func(t *testing.T) {

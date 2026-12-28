@@ -2,6 +2,7 @@ import { type CSSProperties, type DragEvent, type ReactNode, memo, useContext } 
 import { ChatPROwners, useChatPROwners } from "../../hooks/usePullRequestPreview";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../../hooks/useHostConnection";
+import { useReportSessionRead } from "../../hooks/useReportSessionRead";
 import { botChatItems } from "../../lib/bot-chat";
 import { botBubbleColorVar } from "../../lib/bot-palette";
 import { botFaceKey, useShareBotFace } from "../../stores/bot-face-store";
@@ -30,7 +31,7 @@ export type BotChatReaderProps = {
 	/** Setup's question or answers, drawn at the top of the thread. */
 	timelineStart?: ReactNode;
 	setupActive: boolean;
-	hideStartup: boolean;
+	hideStartup: boolean | "all";
 	/** Called once the chat has something to read, while a loader covers it. */
 	onSetUp?: () => void;
 	/** The box in the rail's Subagents tab, where the chat lists its subagents. */
@@ -63,6 +64,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 	// A host's chat reads through the host's own address; without it the chat shows as offline.
 	const { baseUrl: hostBase } = useHostConnection(hostId);
 	useMarkBotChatRead(home, assistantMessageTimes);
+	useReportSessionRead(home, hostId);
 	// What a bot's chat changes in a session chat, local or Cloud alike.
 	const chat = {
 		itemFilter: botChatItems,

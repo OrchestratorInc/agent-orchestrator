@@ -83,7 +83,6 @@ function useSettingsLayer(
 	// Diagnostics (memory and CPU) is listed only with its toggle on in Developer mode.
 	const diagnostics = useUiStore((state) => state.developerMode && state.diagnostics);
 
-	const localProjectInstructions = useUiStore((state) => state.developerMode && state.projectInstructions);
 	const developerMode = useUiStore((state) => state.developerMode);
 	// Reads the daemon settings the dialog tree already queries; no extra fetch.
 	const { cloudEnabled } = useCloudGate();
@@ -196,11 +195,7 @@ function useSettingsLayer(
 	const projectHistory = useSectionHistory<ProjectSettingsSection>("general");
 	const [pendingProjectSection, setPendingProjectSection] = useState<{ navigate: () => void } | null>(null);
 	const [projectSaveState, setProjectSaveState] = useState<ProjectSettingsSaveState>(initialProjectSaveState);
-	const keepDirtyInstructions = !remoteHostId && projectHistory.current === "instructions" &&
-		(projectSaveState.dirty === true || projectSaveState.requestPending === true || projectSaveState.phase === "saving");
-	const canShowInstructions = isCloudProjectSettings || (!remoteHostId && localProjectInstructions) || keepDirtyInstructions;
-	const requestedProjectSection: ProjectSettingsSection =
-		projectHistory.current === "instructions" && !canShowInstructions ? "general" : projectHistory.current;
+	const requestedProjectSection = projectHistory.current;
 
 	const projectSections: Array<{
 		id: ProjectSettingsSection;
@@ -227,7 +222,7 @@ function useSettingsLayer(
 		if (cloudSettingsProject && (!orchestratorWorkspace || workingFolder)) projectSections.push({ id: "repositories", label: workspace ? t("settings.cloudProject.workspaceRepositories", { defaultValue: "Workspace repositories" }) : t("settings.project.repositories", { defaultValue: "Repositories" }), icon: FolderGit2 });
 		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 		projectSections.push({ id: "sandbox", label: t("settings.project.sandbox.title"), icon: Box });
-	} else if (canShowInstructions) {
+	} else {
 		projectSections.push({ id: "instructions", label: t("settings.project.instructions", { defaultValue: "Instructions" }), icon: ScrollText });
 	}
 	// Orchestrator V2 moves pull request settings off General onto their own page.
@@ -473,10 +468,10 @@ function useSettingsLayer(
 			if (displaySettings?.scope === "project" && canShareProject && cloudOrgId !== undefined && activeProjectSection === "sharing") {
 				return <CloudProjectSharingSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} />;
 			}
-			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "instructions" && canShowInstructions) {
+			if (displaySettings?.scope === "project" && activeProjectSection === "instructions") {
 				return isCloudProjectSettings && cloudOrgId !== undefined
 					? <CloudProjectInstructionsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
-					: <ProjectInstructionsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
+					: <ProjectInstructionsSettings projectId={displaySettings.projectId} hostId={remoteHostId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "scripts") {
 				return isCloudProjectSettings && cloudOrgId !== undefined
@@ -909,7 +904,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 						<div className="mt-auto"><SettingsSaveStatus layer={layer} /></div>
 					</aside>
 					<div className="flex min-w-0 flex-1 flex-col">
-						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-[calc(var(--size-modal-padding)+var(--settings-row-inset))] pr-3")}>
+						<DialogHeader className={cn(settingsDialogHeaderClass, "flex h-auto shrink-0 flex-row items-center justify-between border-b-0 py-3 pl-(--size-modal-padding) pr-3")}>
 							<DialogTitle className="settings-dialog-title">{layer.title}{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}</DialogTitle>
 							<DialogDescription className="sr-only">{layer.orchestratorTitle ? t("settings.orchestrator.dialogDescription") : t("settings.project.dialogDescription")}</DialogDescription>
 							<CloseButton aria-label={t("settings.close")} onClick={layer.close} />
