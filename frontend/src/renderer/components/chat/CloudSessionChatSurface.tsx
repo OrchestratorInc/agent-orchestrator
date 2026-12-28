@@ -95,7 +95,7 @@ import { AdaptiveStreamPacingContext, PendingSteerDelete } from "./ChatTimelineI
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudBackgroundTasks } from "./CloudBackgroundTasks";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
-import { LOCAL_TURN_PREFIX, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useAcceptedCloudTurns, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
+import { LOCAL_TURN_PREFIX, cloudSendAttempt, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useAcceptedCloudTurns, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { CommandRunsContext, useCommandRuns } from "./CommandRuns";
 import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment} from "../../lib/cloud-attachments";
@@ -2283,10 +2283,12 @@ export function CloudSessionChatSurface({
 			const message = cloudMessageBody(text, display);
 			// A session whose work is moving takes no messages; the user is told
 			// why in their language (SESSION_MOVING).
-			const post = (body: typeof request) =>
-				client.sendSessionMessage(orgId, sessionId, body, { idempotencyKey: clientMessageId, ...(quotesComment(text) ? { quotesOthers: true } : {}) }).catch((error: unknown) => {
+			const post = (body: typeof request) => {
+				settleSend(orgId, sessionId, clientMessageId, { post: cloudSendAttempt(queryClient, orgId, sessionId) });
+				return client.sendSessionMessage(orgId, sessionId, body, { idempotencyKey: clientMessageId, ...(quotesComment(text) ? { quotesOthers: true } : {}) }).catch((error: unknown) => {
 					throw withMoveStateText(error);
 				});
+			};
 			try {
 				if (!message.content) return await post(request);
 				try {
@@ -2524,10 +2526,17 @@ export function CloudSessionChatSurface({
 		const recentSends = new Map<string, string>();
 		if (isOrchestratorSession(session)) {
 			const now = Math.max(log.queueClock, Date.now());
-			const sentAt = new Map(log.sends.filter((send) => send.kind === "message" && !send.unanswered).map((send) => [send.clientMessageId, send.createdAt]));
+			const byId = new Map(log.sends.map((send) => [send.clientMessageId, send]));
 			for (const [turnId, clientId] of log.sentIds) {
-				const at = sentAt.get(clientId);
-				if (at && Date.parse(at) + CHAT_EVENTS_SAFETY_POLL_MS > now) recentSends.set(turnId, at);
+				const sent = byId.get(clientId);
+				if (!sent || sent.kind !== "message" || sent.unanswered) continue;
+				const at = sent.post?.at ?? sent.createdAt;
+				if (!turnId.startsWith(LOCAL_TURN_PREFIX)) {
+					if (Date.parse(at) + CHAT_EVENTS_SAFETY_POLL_MS <= now) continue;
+					const sequence = sent.sequence ?? log.events.findLast((event) => event.type === "chat.user_message" && eventTurnID(event) === turnId)?.sequence;
+					if (sent.post && sequence !== undefined && sequence <= sent.post.after) continue;
+				}
+				recentSends.set(turnId, at);
 			}
 			for (const [turnId, at] of log.acceptedTurns ?? []) {
 				if (Date.parse(at) + CHAT_EVENTS_SAFETY_POLL_MS > now) recentSends.set(turnId, at);
@@ -2685,7 +2694,7 @@ export function CloudSessionChatSurface({
 		return startup ? { ...session, ...startup } : session;
 	}, [eventsQuery.data, heldQueueNotice, rerunning, session, workspaceFailure]);
 	const activeTurn = snapshot.turns.find((turn) => turn.state === "running");
-	const awaitingClaimSince = activeTurn?.unclaimed && isOrchestratorSession(session) ? activeTurn.startedAt : undefined;
+	const awaitingClaimSince = activeTurn?.unclaimed && !activeTurn.id.startsWith(LOCAL_TURN_PREFIX) && isOrchestratorSession(session) ? activeTurn.startedAt : undefined;
 	useEffect(() => {
 		const claimDeadline = awaitingClaimSince ? Date.parse(awaitingClaimSince) + CHAT_EVENTS_SAFETY_POLL_MS : undefined;
 		const deadline = Math.min(steerDeadline ?? Infinity, claimDeadline || Infinity);

@@ -5596,6 +5596,53 @@ describe("CloudSessionChatSurface", () => {
 			for (const [props] of cloudMocks.chatProps.mock.calls) expect(props.snapshot.turns[1].state).toBe("queued");
 		});
 
+		it.each(["upload", "retry", "replay"])("only starts a claim window for a new orchestrator submission after a delay (%s)", async (scenario) => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			onTestFinished(() => { vi.useRealTimers(); });
+			const event = { ...queuedOnly[0], payload: { text: "Continue", turnId: "turn-q", authorUserId: "user-1" } };
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+			const response = Promise.withResolvers<{ event: CloudCpClientEvent }>();
+			cloudMocks.sendSessionMessage.mockReset().mockReturnValue(response.promise);
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			const key = ["cloud-chat-events", "org-1", session.id];
+			render(<QueryClientProvider client={client}><CloudSessionChatSurface session={{ ...starting, kind: "orchestrator" }} /></QueryClientProvider>);
+			const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+			const submit = () => props().onSend("Continue", [], "mine");
+			await waitFor(() => expect(client.getQueryData(key)).toEqual([]));
+			if (scenario === "upload") {
+				act(() => { props().onPrepareSend("mine", { text: "Continue", files: [{ id: "f", name: "test.png", mimeType: "image/png" }], steer: false }); });
+				await waitFor(() => expect(props().snapshot.turns).toMatchObject([{ state: "running", unclaimed: true }]));
+			} else {
+				cloudMocks.sendSessionMessage.mockRejectedValueOnce(new CloudCpError("offline", { status: 0 }));
+				await act(async () => { await expect(submit()).rejects.toThrow("offline"); });
+			}
+			await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS + 500); });
+			if (scenario === "upload") expect(props().snapshot.turns).toMatchObject([{ state: "running", unclaimed: true }]);
+			if (scenario === "replay") {
+				act(() => { client.setQueryData(key, [event]); });
+				await waitFor(() => expect(props().snapshot.turns).toMatchObject([{ id: "turn-q", state: "queued" }]));
+				const before = cloudMocks.chatProps.mock.calls.length;
+				response.resolve({ event });
+				await act(async () => { await submit(); });
+				await waitFor(() => expect(cloudMocks.chatProps.mock.calls.length).toBeGreaterThan(before));
+				for (const [call] of cloudMocks.chatProps.mock.calls.slice(before)) expect(call.snapshot.turns).toMatchObject([{ id: "turn-q", state: "queued" }]);
+				return;
+			}
+			let sent!: Promise<unknown>;
+			await act(async () => { sent = submit(); });
+			await waitFor(() => expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(scenario === "upload" ? 1 : 2));
+			if (scenario === "upload") {
+				act(() => { client.setQueryData(key, [event]); });
+				await waitFor(() => expect(props().snapshot.turns).toMatchObject([{ id: "turn-q", state: "running", unclaimed: true }]));
+			}
+			await act(async () => { response.resolve({ event }); await sent; });
+			await waitFor(() => expect(props().snapshot.turns).toMatchObject([{ id: "turn-q", state: "running", unclaimed: true }]));
+			expect(props().canInterrupt).toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS + 500); });
+			expect(props().snapshot.turns).toMatchObject([{ id: "turn-q", state: "queued" }]);
+		});
+
 		it.each([-60_000, 60_000])("times the claim wait locally with %i ms of server skew", async (skew) => {
 			const { recordCloudSend } = await import("../../lib/cloud-sent-messages");
 			vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -6413,7 +6460,7 @@ AssertionError: expected refusal telemetry to match
 			expect(readBacks()).toHaveLength(1);
 		});
 
-		it.each(["running", "completed", "unavailable"])("checks a referenced turn beyond the read-back bound without skipping older messages (%s)", async (state) => {
+		it.each(["running", "completed", "unavailable", "rate limited"])("checks a referenced turn beyond the read-back bound without skipping older messages (%s)", async (state) => {
 			const ended = state === "completed";
 			const events = history(0, 3000);
 			events[199] = { ...events[199], type: "chat.turn_started", payload: { turnId: "prior" } };
@@ -6426,12 +6473,13 @@ AssertionError: expected refusal telemetry to match
 				if (args[2].types?.includes("chat.turn_started")) {
 					attempts++;
 					if (state === "unavailable" && attempts === 1) throw new CloudCpError("Unavailable", { status: 503 });
+					if (state === "rate limited" && attempts === 1) throw new CloudCpError("Rate limited", { status: 429, retryAfterMs: 50 });
 				}
 				return read(...args);
 			});
 			await waitFor(() => expect(readBacks()).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES));
 			await waitFor(() => expect(props()).toMatchObject({ historyPending: false, loadingOlder: false, hasOlder: true, canInterrupt: !ended }), { timeout: 5_000 });
-			expect(attempts).toBe(state === "unavailable" ? 2 : 1);
+			expect(attempts).toBe(state === "unavailable" || state === "rate limited" ? 2 : 1);
 			expect(readBacks()).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES);
 			expect(props().snapshot.turns).toMatchObject([
 				...(ended ? [] : [{ id: "prior", state: "running", startedAt: minute(200) }]),

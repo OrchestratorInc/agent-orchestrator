@@ -108,7 +108,7 @@ export async function readBackToCloudChat(
 		try {
 			earlierTurnStart = await recover();
 		} catch (error) {
-			if (!(error instanceof CloudCpError) || (error.status !== 0 && error.status !== 408 && error.status < 500)) throw error;
+			if (!(error instanceof CloudCpError) || (error.status !== 0 && error.status !== 408 && error.status !== 429 && error.status < 500)) throw error;
 			const delay = error.retryAfterMs ?? 1_000;
 			if (waited + delay > waitMs) throw error;
 			await new Promise((resolve) => setTimeout(resolve, delay));

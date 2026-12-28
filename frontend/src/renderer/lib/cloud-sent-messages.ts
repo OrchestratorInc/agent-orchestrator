@@ -11,6 +11,7 @@ export interface CloudSentMessage {
 	kind: "message" | "steer";
 	payload: Record<string, unknown>;
 	createdAt: string;
+	post?: { at: string; after: number };
 	/** The newest event the chat held when it was sent; unset while its history was unread. */
 	after?: number;
 	sequence?: number;
@@ -60,9 +61,15 @@ export function useCloudSends(orgId: string | undefined, sessionId: string): Clo
 
 const acceptedKey = (orgId: string, sessionId: string) => [...sentKey(orgId, sessionId), "accepted"] as const;
 
+export function cloudSendAttempt(queryClient: QueryClient, orgId: string, sessionId: string) {
+	return {
+		at: new Date().toISOString(),
+		after: queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsKey(orgId, sessionId))?.at(-1)?.sequence ?? 0,
+	};
+}
+
 export async function trackCloudTurn<T extends { event: CloudCpClientEvent }>(queryClient: QueryClient, orgId: string, sessionId: string, request: Promise<T>): Promise<T> {
-	const sentAt = new Date().toISOString();
-	const before = queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsKey(orgId, sessionId))?.at(-1)?.sequence ?? 0;
+	const { at: sentAt, after: before } = cloudSendAttempt(queryClient, orgId, sessionId);
 	const result = await request;
 	const event = result?.event;
 	if (event?.type !== "chat.user_message" || event.sessionId !== sessionId || event.sequence <= before) return result;
