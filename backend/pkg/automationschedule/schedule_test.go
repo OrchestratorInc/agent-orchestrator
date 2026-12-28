@@ -14,9 +14,10 @@ func TestScheduleOptions(t *testing.T) {
 		code       string
 		next       time.Time
 	}{
-		{"minimum excludes minutely frequency", "FREQ=MINUTELY;INTERVAL=120", Options{MinimumInterval: 2 * time.Hour, ScanLimit: 8}, "interval", time.Time{}},
-		{"minimum rejects shorter cadence", "FREQ=HOURLY", Options{MinimumInterval: 2 * time.Hour, ScanLimit: 8}, "interval", time.Time{}},
-		{"minimum accepts equal cadence", "FREQ=HOURLY;INTERVAL=2", Options{MinimumInterval: 2 * time.Hour, ScanLimit: 8}, "", now.Add(2 * time.Hour)},
+		{"five-minute cadence accepted", "FREQ=MINUTELY;INTERVAL=5", Options{MinimumInterval: 5 * time.Minute, ScanLimit: 128}, "", now.Add(5 * time.Minute)},
+		{"one-minute cadence refused", "FREQ=MINUTELY", Options{MinimumInterval: 5 * time.Minute, ScanLimit: 128}, "interval", time.Time{}},
+		{"hour minimum refuses minutely frequency", "FREQ=MINUTELY;INTERVAL=60", Options{MinimumInterval: time.Hour, ScanLimit: 8}, "interval", time.Time{}},
+		{"hour minimum accepts hourly frequency", "FREQ=HOURLY", Options{MinimumInterval: time.Hour, ScanLimit: 8}, "", now.Add(time.Hour)},
 		{"scan stops before future tick", "FREQ=HOURLY", Options{ScanLimit: 3}, "scan", time.Time{}},
 		{"scan reaches future tick", "FREQ=HOURLY", Options{ScanLimit: 4}, "", now.Add(time.Hour)},
 	} {

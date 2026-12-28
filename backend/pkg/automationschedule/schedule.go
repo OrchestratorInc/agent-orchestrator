@@ -70,7 +70,7 @@ func Canonicalize(input Input, now time.Time, options Options) (Schedule, error)
 	if err != nil {
 		return Schedule{}, coded("parse", fmt.Errorf("parse rrule: %w", err))
 	}
-	if option.Freq == rrule.SECONDLY || (minimum > time.Minute && option.Freq == rrule.MINUTELY) {
+	if option.Freq == rrule.SECONDLY || (minimum >= time.Hour && option.Freq == rrule.MINUTELY) {
 		return Schedule{}, coded("interval", fmt.Errorf("schedule frequency cannot be faster than one minute"))
 	}
 	if option.Count > 0 || !option.Until.IsZero() {
