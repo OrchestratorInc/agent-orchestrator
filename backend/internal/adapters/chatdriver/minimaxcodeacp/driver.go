@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/minimaxcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
@@ -23,11 +24,28 @@ var launch = nativeacp.RefuseDisabledTools("MiniMax Code ACP", configure)
 // New launches `mcode acp`.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
-		Harness:          domain.HarnessMiniMaxCode,
+		Harness: domain.HarnessMiniMaxCode,
+		ValidateEnvironment: func(ctx context.Context, env map[string]string) error {
+			return validateSavedKey(ctx, plugin, env)
+		},
 		Configure:        launch,
 		SessionOptions:   acpdriver.ModelOption,
 		PermissionPolicy: acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
 	}, log)
+}
+
+// validateSavedKey refuses a release too old for a saved key before a session
+// exists. A missing binary is left to the driver's own probe.
+func validateSavedKey(ctx context.Context, plugin nativeacp.Plugin, env map[string]string) error {
+	if _, ok, err := minimaxcode.SavedKeyConfig(env); err != nil || !ok {
+		return err
+	}
+	if binary, err := plugin.ResolveBinary(ctx); err == nil {
+		if err := minimaxcode.CheckSavedKeyChat(ctx, binary); err != nil {
+			return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+		}
+	}
+	return nil
 }
 
 // configure appends AO's standing instructions to MiniMax Code's own identity prompt through its documented --append-system-prompt-file flag.

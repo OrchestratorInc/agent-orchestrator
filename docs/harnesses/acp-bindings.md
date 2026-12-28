@@ -141,7 +141,7 @@ one advertises `loadSession`.
 | Harness | Version probed | Launch | Permissions | Standing instructions |
 | --- | --- | --- | --- | --- |
 | Gemini CLI | 0.73.0 | `gemini --acp --skip-trust --approval-mode <mode> [--model]` | `--approval-mode` fixed at launch (`auto` is `auto_edit` like the TUI; only `bypass` is `yolo`) and chosen only with AO's permission picker, since Gemini's own mode list is suppressed; ACP requests | first-prompt preamble |
-| MiniMax Code | 0.8.7 | `mcode acp` | ACP requests; `auto`/`bypass` allow once | `--append-system-prompt-file` |
+| MiniMax Code | 0.8.7; 0.9.0 with a key saved in AO, which needs `--config` | `mcode acp` | ACP requests; `auto`/`bypass` allow once | `--append-system-prompt-file` |
 | MiMo Code | 0.1.18 | `mimo acp` | ACP requests; `auto`/`bypass` allow once | first-prompt preamble |
 | Devin for Terminal | 3000.16.16 | `devin acp [--model]` | `DEVIN_PERMISSION_MODE` (`normal`/`accept-edits`/`smart`/`dangerous`) fixed at launch | first-prompt preamble |
 | Muse Code | 1.4.28 / 1.5.1 | `muse acp --trust-workspace [--disable-sandbox] [--model]` (`MUSE_EXPERIMENTAL_ACP=on`) | `session/set_mode` (`onRequest` for `default`/`accept-edits`, `allowAll` for `auto`/`bypass`, provider mode list suppressed); in 1.5.1 `onRequest` uses Muse's `:auto-review` profile (sandboxed workspace ops run without prompting; escalated commands defer to `session/request_permission` when the judge escalates) while `auto` (`allowAll`, sandboxed) denies unsandboxed escalation and `bypass` launches with `--disable-sandbox` (fixed at launch); ACP requests allow once (`accept-edits` for file edits, `auto`/`bypass` for any); live model switching via `SessionOptions` | first-prompt preamble |

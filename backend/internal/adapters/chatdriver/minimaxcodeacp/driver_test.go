@@ -66,3 +66,41 @@ func TestConfigureGivesChatTheSavedKeyThroughAPrivateConfig(t *testing.T) {
 		t.Fatalf("old release err = %v", err)
 	}
 }
+
+type fakePlugin struct{ binary string }
+
+func (p fakePlugin) ResolveBinary(context.Context) (string, error) { return p.binary, nil }
+
+func (fakePlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
+	return ports.AgentAuthStatusConfigured, nil
+}
+
+// Chat preflight runs only this check before a session and its worktree exist.
+func TestValidateEnvironmentRefusesAReleaseTooOldForTheSavedKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake mcode is a shell script")
+	}
+	for _, tc := range []struct {
+		name, version, config string
+		tooOld                bool
+	}{
+		{name: "old release", version: "0.8.7", tooOld: true},
+		{name: "new release", version: "0.9.0"},
+		{name: "old release with the user's own key", version: "0.8.7", config: "minimax_api:\n  apiKey: own-key\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile, binary := t.TempDir(), filepath.Join(t.TempDir(), "mcode")
+			if err := os.WriteFile(binary, []byte("#!/bin/sh\necho "+tc.version+"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(profile, "config.yaml"), []byte(tc.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := New(fakePlugin{binary}, nil).(ports.ChatEnvironmentValidator).ValidateEnvironment(
+				t.Context(), map[string]string{"MINIMAX_DATA_DIR": profile, "MINIMAX_API_KEY": "test-secret"})
+			if errors.Is(err, ports.ErrChatAgentUpdateRequired) != tc.tooOld || (err != nil) != tc.tooOld {
+				t.Fatalf("err = %v, want too old %v", err, tc.tooOld)
+			}
+		})
+	}
+}
