@@ -135,14 +135,14 @@ func TestAsyncScheduledStartFailuresCount(t *testing.T) {
 	runID := domain.AutomationRunID("run-1")
 	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator, AutomationRunID: &runID}
 	for i := 0; i < autoSpawnFailureLimit; i++ {
-		svc.settleAutoSpawn(openBreakerAttempt(t, svc, cfg), false, sessionmanager.ErrUnsupportedModel)
+		svc.settleAutoSpawn(t.Context(), openBreakerAttempt(t, svc, cfg), false, sessionmanager.ErrUnsupportedModel)
 	}
 	if _, _, _, err := svc.Spawn(t.Context(), cfg); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
 		t.Fatalf("scheduled start = %v", err)
 	}
 	svc2, _, _, _ := newBreakerService(t)
 	for i := 0; i < 5; i++ {
-		svc2.settleAutoSpawn(openBreakerAttempt(t, svc2, cfg), false, context.Canceled)
+		svc2.settleAutoSpawn(t.Context(), openBreakerAttempt(t, svc2, cfg), false, context.Canceled)
 	}
 	if _, _, _, err := svc2.Spawn(t.Context(), intakeStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
 		t.Fatal("canceled starts paused intake")
@@ -315,7 +315,7 @@ func TestAutoSpawnLateManualSuccessKeepsNewerPause(t *testing.T) {
 	for i := 0; i < autoSpawnFailureLimit; i++ {
 		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
 	}
-	svc.settleAutoSpawn(manual, true, nil)
+	svc.settleAutoSpawn(t.Context(), manual, true, nil)
 	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
 		t.Fatalf("intake after a stale manual success = %v, want still paused", err)
 	}
@@ -428,7 +428,7 @@ func TestAutoSpawnCooldownAdmitsOnlyOneProbeAndRepauses(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Go(func() {
-			if _, pause := svc.autoSpawns.begin(autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}, autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}), true, now); pause == nil {
+			if _, pause := svc.autoSpawns.begin(t.Context(), autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}, autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}), true, now); pause == nil {
 				admitted.Add(1)
 			}
 		})
@@ -440,7 +440,7 @@ func TestAutoSpawnCooldownAdmitsOnlyOneProbeAndRepauses(t *testing.T) {
 	// A slow probe remains the only probe even beyond another cooldown.
 	key := autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}
 	settings := autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}})
-	if _, pause := svc.autoSpawns.begin(key, settings, true, now.Add(time.Hour)); pause == nil {
+	if _, pause := svc.autoSpawns.begin(t.Context(), key, settings, true, now.Add(time.Hour)); pause == nil {
 		t.Fatal("an in-flight probe admitted another automatic start")
 	}
 }
@@ -489,10 +489,10 @@ func TestAutoSpawnStaleAsyncOutcomesCannotAffectNewGeneration(t *testing.T) {
 			project.Config.AgentConfig.Mode = "repaired"
 			st.projects["mer"] = project
 			for i := 0; i < 3; i++ {
-				svc.settleAutoSpawn(openBreakerAttempt(t, svc, intakeStart), false, sessionmanager.ErrUnsupportedModel)
+				svc.settleAutoSpawn(t.Context(), openBreakerAttempt(t, svc, intakeStart), false, sessionmanager.ErrUnsupportedModel)
 			}
 			for _, attempt := range old {
-				svc.settleAutoSpawn(attempt, ready, ports.ErrUnsupportedEffort)
+				svc.settleAutoSpawn(t.Context(), attempt, ready, ports.ErrUnsupportedEffort)
 			}
 			pauses := svc.AutoSpawnPauses(t.Context(), project)
 			if len(pauses) != 1 || pauses[0].Failures != 3 || pauses[0].ErrorCode != "UNSUPPORTED_MODEL" {
