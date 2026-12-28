@@ -44,7 +44,6 @@ export function UsageLimits({ accounts, now, refreshFailed, illustration = !refr
 					</LimitProvider>
 				);
 			})}
-			{providers.length === 0 && accounts.length > 0 ? <p className="text-xs text-muted-foreground">{t("usage.limits.emptyBody")}</p> : null}
 		</div>
 	);
 }

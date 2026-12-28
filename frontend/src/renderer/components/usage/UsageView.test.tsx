@@ -236,6 +236,26 @@ describe("UsageView", () => {
 		expect(mocks.localRefresh).not.toHaveBeenCalled();
 	});
 
+	it("isolates account errors when Cloud has no limits endpoint and Local recovers", async () => {
+		const user = userEvent.setup();
+		mocks.localAccounts = undefined;
+		mocks.localError = new Error("Local accounts unavailable");
+		mocks.cloudAvailable = true;
+		mocks.cloudAccounts = undefined;
+		mocks.cloudAccountsError = new Error("Cloud accounts unavailable");
+		mocks.cloudLimits = null;
+		renderView();
+		expect(screen.getByRole("alert")).toHaveTextContent("Local accounts unavailable");
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		expect(screen.getByRole("alert")).toHaveTextContent("Cloud accounts unavailable");
+		expect(screen.getByText("Limits aren't available")).toBeInTheDocument();
+		mocks.localAccounts = [];
+		mocks.localError = null;
+		await user.click(screen.getByRole("button", { name: "Local" }));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.getByText("No accounts report limits yet")).toBeInTheDocument();
+	});
+
 	it("says when the control plane does not report plan limits", async () => {
 		mocks.cloudAvailable = true;
 		mocks.cloudLimits = null;

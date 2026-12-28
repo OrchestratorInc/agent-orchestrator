@@ -108,7 +108,7 @@ describe("CloudUsageLimits", () => {
 		expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Grok");
 		expect(screen.getByText("grok@example.com")).toBeInTheDocument();
 		expect(screen.queryByText("key@example.com")).not.toBeInTheDocument();
-		expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "43");
+		expect(screen.getByRole("progressbar", { name: /42\.5% used/ })).toHaveAttribute("aria-valuenow", "42.5");
 		expect(screen.getByText(/^SuperGrok plan/)).toBeInTheDocument();
 	});
 
