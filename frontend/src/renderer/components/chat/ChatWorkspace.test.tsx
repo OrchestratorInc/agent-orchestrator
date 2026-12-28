@@ -8186,7 +8186,8 @@ describe("automation reports", () => {
 				{ kind: "message", id: "queued-own-message", turnId: "queued-own", sequence: 20, revision: 0, role: "user", origin: "human", text: "Then update the changelog.", streaming: false, createdAt: "2026-09-28T12:00:05Z" },
 				{
 					kind: "message", id: "queued-agent-message", turnId: "queued-agent", sequence: 21, revision: 0, role: "user", origin: "automation",
-					senderSessionId: "orch-1", senderDisplayName: "Planner", text: "Hold the release until the tabs land.", streaming: false, createdAt: "2026-09-28T12:00:06Z",
+					senderSessionId: "orch-1", senderDisplayName: "Planner", streaming: false, createdAt: "2026-09-28T12:00:06Z",
+					text: 'Hold the release until the tabs land.\n\nAttached files (read these files in the workspace for context):\n- .ao/attachments/attachment-b.txt (name "launch.txt")',
 				},
 				...queued.map((text, index): ConversationMessage => ({
 					kind: "message",
@@ -8220,6 +8221,9 @@ describe("automation reports", () => {
 		fireEvent.click(within(rows[0]!).getByRole("button", { name: /3 comments from/ }));
 		fireEvent.click(within(screen.getByTestId("queued-relay-details-queued-review-0")).getByRole("button", { name: "styles.css:12" }));
 		expect(onLinkOpen).toHaveBeenCalledWith("https://github.com/o/r/pull/9120/files");
+		// What an agent attached waits with its message, as files.
+		fireEvent.click(within(rows[1]!).getByRole("button", { name: /Planner/ }));
+		expect(within(screen.getByTestId("queued-relay-details-queued-agent")).getByTitle("launch.txt")).toBeInTheDocument();
 	});
 
 	it("keeps queued Cloud feedback on the same number in two repositories as two rows", () => {

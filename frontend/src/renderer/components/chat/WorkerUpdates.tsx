@@ -62,12 +62,12 @@ export interface WorkerUpdate {
 	createdAt: string;
 }
 
-function agentParts(text: string, cloudAttachments?: ConversationMessage["cloudAttachments"]) {
+export function agentParts(text: string, cloudAttachments?: ConversationMessage["cloudAttachments"]) {
 	const { body, attachments, names } = stagedAttachmentParts(text);
 	return { body, paths: attachments.length ? attachments : undefined, names, cloudAttachments };
 }
 
-function AgentFiles({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
+export function AgentFiles({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
 	const { t } = useTranslation();
 	const source = useChatAttachmentSource();
 	if (!files.paths?.length && !files.cloudAttachments?.length) return null;

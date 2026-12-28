@@ -35,7 +35,7 @@ import { withoutAnnotationPlaceholder } from "./ChatTimelineItems";
 import { markdownPreviewLines } from "./AsideMarker";
 import { AutomationMessage, automationOf, pullRequestBursts, pullRequestFeedbackOf, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
-import { AgentProse, relayedVia, workerUpdatesOf } from "./WorkerUpdates";
+import { AgentFiles, agentParts, AgentProse, relayedVia, workerUpdatesOf } from "./WorkerUpdates";
 import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationItem } from "../../../shared/browser-annotations";
 import { formatFileChatReference } from "../../../shared/file-annotations";
 
@@ -425,12 +425,12 @@ function QueuedMessageRowContent({
 	);
 }
 
-/** Who sent a relayed message and what it says, without the sender prefix its text may carry. */
-function relayParts(message: ConversationMessage): { name?: string; body: string } {
+/** Who sent a relayed message, and what it says and attaches, without the sender prefix its text may carry. */
+function relayParts(message: ConversationMessage): { name?: string; said: Parameters<typeof AgentFiles>[0]["files"] } {
 	const updates = workerUpdatesOf(message);
-	if (updates.length === 1) return updates[0]!;
+	if (updates.length === 1) return { name: updates[0]!.name, said: updates[0]! };
 	const via = relayedVia(message);
-	return { name: via?.name || message.senderLabel, body: via?.body ?? message.text };
+	return { name: via?.name || message.senderLabel, said: agentParts(via?.body ?? message.text, message.cloudAttachments) };
 }
 
 /**
@@ -524,7 +524,8 @@ function QueuedRelayRow({ relay, lead, burst, hiddenFromView, portalContainer }:
 			/>
 		);
 	}
-	const { name, body } = relayParts(lead);
+	const { name, said } = relayParts(lead);
+	const fileNames = [...(said.paths ?? []).map((path) => said.names?.[path] ?? attachmentName(path)), ...(said.cloudAttachments ?? []).map((file) => file.fileName)];
 	return (
 		<QueuedRelayFrame
 			turnId={relay.turnId}
@@ -535,15 +536,22 @@ function QueuedRelayRow({ relay, lead, burst, hiddenFromView, portalContainer }:
 				<>
 					<span className="max-w-1/2 shrink-0 truncate font-medium text-foreground">{name || t("composerMenu.automation")}</span>
 					<span className="min-w-0 truncate group-hover/queued-relay:text-foreground">
-						{oneLine(markdownPreviewLines(body).join(" "), ROW_QUOTE_LENGTH)}
+						{oneLine(markdownPreviewLines(said.body).join(" ") || fileNames.join(", "), ROW_QUOTE_LENGTH)}
 					</span>
 				</>
 			}
 			details={
 				<div className="flex min-w-0 flex-col gap-3 p-3">
-					{relay.messages.map((message) => automationOf(message)
-						? <AutomationMessage key={message.id} message={message} queued fallback={null} />
-						: <AgentProse key={message.id} text={relayParts(message).body} />)}
+					{relay.messages.map((message) => {
+						if (automationOf(message)) return <AutomationMessage key={message.id} message={message} queued fallback={null} />;
+						const { said } = relayParts(message);
+						return (
+							<div key={message.id} className="min-w-0">
+								<AgentFiles files={said} />
+								<AgentProse text={said.body} />
+							</div>
+						);
+					})}
 				</div>
 			}
 		/>
