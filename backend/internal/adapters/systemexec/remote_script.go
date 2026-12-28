@@ -106,7 +106,7 @@ func (a Adapter) RunInstallScript(ctx context.Context, command ports.InstallScri
 	// writes to relative paths stay private and are removed with it.
 	_, _ = fmt.Fprintln(stdout, "[installer] Installing harness.")
 	// Execution is never retried; its error is returned unchanged.
-	err = a.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: command.Env, Dir: jobDir, Isolated: command.Isolated}, stdout, stderr)
+	err = a.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: command.Env, Dir: jobDir, Isolated: command.Isolated, DropEnvPrefix: command.DropEnvPrefix}, stdout, stderr)
 	return result, err
 }
 

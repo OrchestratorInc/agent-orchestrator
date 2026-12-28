@@ -29,6 +29,8 @@ type officialManagedRecipe struct {
 	// command, when set, replaces the vendor's script: AO downloads the
 	// release itself because the script cannot run beside live sessions.
 	command func(dir, pin, goos, goarch string) ([]string, error)
+	// dropEnvPrefix keeps the user's own settings for the vendor's script out.
+	dropEnvPrefix string
 }
 
 // managedInstallerPath is the PATH an official installer runs with: system
@@ -232,11 +234,12 @@ var officialManagedWindowsRecipes = map[Target]officialManagedRecipe{
 				"QWEN_INSTALL_METHOD=standalone",
 				"QWEN_NO_MODIFY_PATH=1",
 				// The installer moves its unpacked folder out of TEMP, which fails across drives.
-				"TEMP=" + filepath.Join(dir, ".install-home"),
-				"TMP=" + filepath.Join(dir, ".install-home"),
+				"TEMP=" + dir,
+				"TMP=" + dir,
 			}
 		},
-		args: noArgs,
+		args:          noArgs,
+		dropEnvPrefix: "QWEN_INSTALL",
 	},
 }
 
@@ -352,11 +355,13 @@ func (s *Service) runOfficialManagedInstall(ctx context.Context, plan Plan, reci
 	command := *plan.Script
 	command.Env = append(append(append([]string(nil), env...), command.Env...), recipeEnv...)
 	command.Args = recipe.args(dir, pin)
-	// Only the recipe's environment reaches the installer: a variable the
+	// The user's own settings must not reach the installer: a variable the
 	// user exported, such as KIMI_CODE_HOME or OPENCODE_INSTALL_DIR, would
 	// otherwise send the install into the user's own files. PowerShell needs
-	// the system variables that isolation drops.
+	// system variables that isolation drops, so Windows recipes name the
+	// vendor's variables to drop instead.
 	command.Isolated = s.goos != "windows"
+	command.DropEnvPrefix = recipe.dropEnvPrefix
 	_, _ = fmt.Fprintf(out, "Installing %s with its official installer into %s\n", plan.Target, dir)
 	result, err := s.installScripts.RunInstallScript(ctx, command, out, out)
 	if result.SHA256 != "" {

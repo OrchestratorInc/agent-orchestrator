@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -375,8 +376,11 @@ func TestWindowsQwenUpdatesBesideTheUsersCopy(t *testing.T) {
 		}
 		return ports.InstallScriptResult{}, os.WriteFile(filepath.Join(bin, "qwen.cmd"), []byte(envValue(command.Env, "QWEN_INSTALL_VERSION")+"\n"), 0o755)
 	})
-	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, stdout, _ io.Writer) error {
+	s.commands = commandRunnerFunc(func(ctx context.Context, argv []string, stdout, _ io.Writer) error {
 		if len(argv) == 6 && argv[2] == "mklink" {
+			if runtime.GOOS == "windows" {
+				return exec.CommandContext(ctx, argv[0], argv[1:]...).Run()
+			}
 			return os.Symlink(argv[5], argv[4])
 		}
 		if len(argv) == 2 && argv[1] == "--version" {
@@ -397,11 +401,14 @@ func TestWindowsQwenUpdatesBesideTheUsersCopy(t *testing.T) {
 	for key, want := range map[string]string{
 		"QWEN_INSTALL_ROOT": release, "QWEN_INSTALL_LIB_DIR": filepath.Join(release, "lib"),
 		"QWEN_INSTALL_VERSION": "0.32.0", "QWEN_INSTALL_METHOD": "standalone", "QWEN_NO_MODIFY_PATH": "1",
-		"TEMP": filepath.Join(release, ".install-home"),
+		"TEMP": release,
 	} {
 		if got := envValue(ran.Env, key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
+	}
+	if ran.DropEnvPrefix != "QWEN_INSTALL" {
+		t.Errorf("DropEnvPrefix = %q, want the user's own installer settings dropped", ran.DropEnvPrefix)
 	}
 	if ran.Isolated {
 		t.Error("PowerShell cannot start without the system variables isolation drops")

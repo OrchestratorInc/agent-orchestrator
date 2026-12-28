@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,6 +81,11 @@ func (Adapter) RunInstall(ctx context.Context, command ports.InstallCommand, std
 	env := os.Environ()
 	if command.Isolated {
 		env = installerSafeEnv(env)
+	}
+	if command.DropEnvPrefix != "" {
+		env = slices.DeleteFunc(env, func(entry string) bool {
+			return strings.HasPrefix(strings.ToUpper(entry), command.DropEnvPrefix)
+		})
 	}
 	env = append(env, command.Env...)
 	cmd.Env = env
