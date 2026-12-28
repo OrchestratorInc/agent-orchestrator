@@ -3993,7 +3993,7 @@
 	"settings.cloudSkills.removeConfirm": "Remover",
 	"settings.cloudSkills.removeFailed": "Não foi possível remover {{name}}. Tente de novo.",
 	"settings.sessionRetention.label": "Excluir sessões arquivadas",
-	"settings.sessionRetention.description": "Sessões arquivadas com o worktree limpo são excluídas de vez depois desse tempo. Branches, pull requests e totais de uso são mantidos. Os artefatos delas ficam na página Artefatos: não podem ser editados, e os comentários neles não vão para nenhum agente.",
+	"settings.sessionRetention.description": "Sessões arquivadas com o worktree limpo são excluídas de vez depois desse tempo. Branches, pull requests e totais de uso são mantidos. Os artefatos delas ficam na página Artefatos: não podem ser editados, e os comentários neles não vão para nenhum agente. Só a versão final de cada um é mantida. As versões anteriores são excluídas.",
 	"settings.sessionRetention.never": "Nunca",
 	"settings.sessionRetention.afterDays": "Após {{days}} dias",
 	"chat.versionSwitch.chip": "Atualização pronta",

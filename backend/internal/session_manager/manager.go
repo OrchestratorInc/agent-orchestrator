@@ -465,7 +465,8 @@ type Manager struct {
 	// ownedRoots rebuilds a missing Orchestrator-owned project root at spawn.
 	ownedRoots OwnedRootRepairer
 	// forkSeeds copies a fork source's files into the fork's worktree.
-	forkSeeds forkSeedApplier
+	forkSeeds       forkSeedApplier
+	artifactScanner ArtifactScanner
 	// claudeSessionFork copies a Claude session into a fork's worktree. It is
 	// late-bound by SetClaudeSessionForker.
 	claudeSessionFork    ClaudeSessionForker

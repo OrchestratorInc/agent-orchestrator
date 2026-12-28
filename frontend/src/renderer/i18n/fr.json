@@ -3993,7 +3993,7 @@
 	"settings.cloudSkills.removeConfirm": "Retirer",
 	"settings.cloudSkills.removeFailed": "Impossible de retirer {{name}}. Réessayez.",
 	"settings.sessionRetention.label": "Supprimer les sessions archivées",
-	"settings.sessionRetention.description": "Les sessions archivées dont le worktree est nettoyé sont supprimées pour de bon après ce délai. Les branches, les pull requests et les totaux d’utilisation sont conservés. Leurs artefacts restent sur la page Artefacts : ils ne sont pas modifiables et leurs commentaires ne sont envoyés à aucun agent.",
+	"settings.sessionRetention.description": "Les sessions archivées dont le worktree est nettoyé sont supprimées pour de bon après ce délai. Les branches, les pull requests et les totaux d’utilisation sont conservés. Leurs artefacts restent sur la page Artefacts : ils ne sont pas modifiables et leurs commentaires ne sont envoyés à aucun agent. Seule la version finale de chacun est conservée. Les versions antérieures sont supprimées.",
 	"settings.sessionRetention.never": "Jamais",
 	"settings.sessionRetention.afterDays": "Après {{days}} jours",
 	"chat.versionSwitch.chip": "Mise à jour prête",

@@ -2704,7 +2704,7 @@
 	"settings.cloudSkills.removeConfirm": "Удалить",
 	"settings.cloudSkills.removeFailed": "Не удалось удалить {{name}}. Повторите попытку.",
 	"settings.sessionRetention.label": "Удалять архивные сессии",
-	"settings.sessionRetention.description": "Архивные сессии с очищенным worktree удаляются безвозвратно по истечении этого срока. Ветки, pull request и итоги использования сохраняются. Их артефакты остаются на странице «Артефакты»: их нельзя редактировать, а комментарии к ним не отправляются агенту.",
+	"settings.sessionRetention.description": "Архивные сессии с очищенным worktree удаляются безвозвратно по истечении этого срока. Ветки, pull request и итоги использования сохраняются. Их артефакты остаются на странице «Артефакты»: их нельзя редактировать, а комментарии к ним не отправляются агенту. Сохранится только последняя версия каждого. Более ранние версии будут удалены.",
 	"settings.sessionRetention.never": "Никогда",
 	"settings.sessionRetention.afterDays": "Через {{days}} дней",
 	"chat.versionSwitch.chip": "Обновление готово",
