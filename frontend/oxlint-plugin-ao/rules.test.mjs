@@ -330,6 +330,10 @@ describe("the plugin under Oxlint", () => {
 			["cond-full-and-important-ok.tsx", 0, 'export const C = ({ cond }) => <div><NavRowHighlight /><Button className={cond ? "rounded-full rounded-sm!" : "rounded-sm"} size="icon-xs" variant="quiet" /></div>;'],
 			["id-bound-cond-size-bad.tsx", 1, 'export function A({ cond }) { const size = cond ? "icon-xs" : "icon-sm"; return <Button data-telemetry-id="sidebar.a" size={size} variant="quiet" />; }'],
 			["id-bound-literal-size-bad.tsx", 1, 'export function A() { const size = "icon-xs"; return <Button data-telemetry-id="sidebar.a" size={size} variant="quiet" />; }'],
+			["same-value-assign-size-bad.tsx", 1, 'export function A() { let size: "icon-xs" | "icon-sm" = "icon-xs"; size = "icon-xs"; return <Button data-telemetry-id="sidebar.a" size={size} />; }'],
+			["later-write-after-jsx-ok.tsx", 0, 'export function A() { let c = "sidebar-icon-action"; const btn = <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; c = ""; return btn; }'],
+			["cond-shadowed-id-bad.tsx", 1, 'const cond = false; const variant = cond ? "link" : "quiet"; export function A({ cond }: { cond: boolean }) { return <Button data-telemetry-id="sidebar.a" size={cond ? "icon-xs" : "icon-sm"} variant={variant} />; }'],
+			["cond-member-getter-bad.tsx", 1, 'export function A({ state }) { return <Button data-telemetry-id="sidebar.a" size={state.flag ? "icon-xs" : "icon-sm"} variant={state.flag ? "link" : "quiet"} />; }'],
 		];
 		for (const [name, , source] of cases) writeFileSync(join(dir, name), `${source}\n`);
 		const run = spawnSync(

@@ -287,6 +287,27 @@ function invalidateWrittenNames(pattern, scope) {
 	}
 }
 
+function handleAssignment(node, scope, conditional) {
+	if (node.operator === "=" && node.left.type === "Identifier") {
+		const name = node.left.name;
+		const bound = lookupBinding(scope, name);
+		if (!bound.found) return;
+		const assignedStatic = resolveStaticString(node.right, scope);
+		if (!conditional) {
+			bound.scope.bindings.set(name, assignedStatic !== null ? { type: "Literal", value: assignedStatic } : null);
+			if (assignedStatic === null) bound.scope.reassigned.add(name);
+			return;
+		}
+		const prevInit = bound.scope.bindings.get(name);
+		const prevStatic = prevInit ? resolveStaticString(prevInit, bound.scope) : null;
+		if (prevStatic !== null && assignedStatic !== null && prevStatic === assignedStatic) return;
+		bound.scope.bindings.set(name, null);
+		bound.scope.reassigned.add(name);
+		return;
+	}
+	invalidateWrittenNames(node.left, scope);
+}
+
 function lookupBinding(scope, name) {
 	for (let current = scope; current; current = current.parent) {
 		if (current.bindings.has(name)) {
@@ -658,40 +679,31 @@ function jsxAttr(openingElement, name) {
 
 const PURE_UNARY_OPERATORS = new Set(["!", "+", "-", "~", "typeof", "void"]);
 
-function stableConditionKey(node) {
+function stableConditionKey(node, scope) {
 	if (!node) return null;
 	switch (node.type) {
-		case "Identifier":
-			return `id:${node.name}`;
+		case "Identifier": {
+			const bound = lookupBinding(scope, node.name);
+			return bound.found ? `id:${bound.scope.id}:${node.name}` : `id:free:${node.name}`;
+		}
 		case "Literal":
 			return `lit:${typeof node.value}:${JSON.stringify(node.value)}`;
 		case "ThisExpression":
 			return "this";
-		case "ChainExpression":
-			return stableConditionKey(node.expression);
 		case "UnaryExpression": {
 			if (!PURE_UNARY_OPERATORS.has(node.operator)) return null;
-			const arg = stableConditionKey(node.argument);
+			const arg = stableConditionKey(node.argument, scope);
 			return arg === null ? null : `un:${node.operator}(${arg})`;
 		}
 		case "BinaryExpression": {
-			const left = stableConditionKey(node.left);
-			const right = stableConditionKey(node.right);
+			const left = stableConditionKey(node.left, scope);
+			const right = stableConditionKey(node.right, scope);
 			return left === null || right === null ? null : `bin:${node.operator}(${left},${right})`;
 		}
 		case "LogicalExpression": {
-			const left = stableConditionKey(node.left);
-			const right = stableConditionKey(node.right);
+			const left = stableConditionKey(node.left, scope);
+			const right = stableConditionKey(node.right, scope);
 			return left === null || right === null ? null : `log:${node.operator}(${left},${right})`;
-		}
-		case "MemberExpression": {
-			const obj = stableConditionKey(node.object);
-			if (obj === null) return null;
-			if (!node.computed) {
-				return node.property.type === "Identifier" ? `mem:${node.optional ? "?" : ""}(${obj},.${node.property.name})` : null;
-			}
-			const prop = stableConditionKey(node.property);
-			return prop === null ? null : `mem:${node.optional ? "?" : ""}(${obj},[${prop}])`;
 		}
 	}
 	return null;
@@ -725,7 +737,7 @@ function collectAttrBranches(node, scope, conditions = new Map(), out = [], seen
 		return out;
 	}
 	if (node.type === "ConditionalExpression") {
-		const key = stableConditionKey(node.test);
+		const key = stableConditionKey(node.test, scope);
 		const trueConds = new Map(conditions);
 		const falseConds = new Map(conditions);
 		if (key !== null) {
@@ -800,7 +812,6 @@ export default {
 		let currentScope = null;
 		const conditionalDepthStack = [0];
 		const jsxStack = [];
-		const buttons = [];
 
 		const isConditional = () => conditionalDepthStack[conditionalDepthStack.length - 1] > 0;
 		const enterConditional = () => {
@@ -908,7 +919,7 @@ export default {
 				exitConditional();
 			},
 			AssignmentExpression(node) {
-				invalidateWrittenNames(node.left, currentScope);
+				handleAssignment(node, currentScope, isConditional());
 			},
 			UpdateExpression(node) {
 				invalidateWrittenNames(node.argument, currentScope);
@@ -916,22 +927,14 @@ export default {
 			JSXElement(node) {
 				const opening = node.openingElement;
 				if (opening.name.type === "JSXIdentifier" && opening.name.name === "Button") {
-					buttons.push({ opening, scope: currentScope, ancestors: jsxStack.map((entry) => ({ ...entry })) });
-				}
-				jsxStack.push({ element: node, scope: currentScope });
-			},
-			"JSXElement:exit"() {
-				jsxStack.pop();
-			},
-			"Program:exit"() {
-				for (const { opening, scope, ancestors } of buttons) {
+					const scope = currentScope;
 					const classAttr = jsxAttr(opening, "className");
 					const collected = classAttr?.value ? collectClasses(classAttr.value, scope) : emptyCollected();
 					const telemetryBranches = attrBranches(opening, "data-telemetry-id", scope);
 					const sizeBranches = attrBranches(opening, "size", scope);
 					const variantBranches = attrBranches(opening, "variant", scope);
 					const shapeBranches = attrBranches(opening, "shape", scope);
-					const inNavRow = ancestors.some(({ element, scope: ancestorScope }) => isNavRowHost(element, ancestorScope));
+					const inNavRow = jsxStack.some(({ element, scope: ancestorScope }) => isNavRowHost(element, ancestorScope));
 
 					let reported = null;
 					outer: for (const sizeBranch of sizeBranches) {
@@ -971,8 +974,12 @@ export default {
 					}
 					if (reported) context.report({ node: opening, message: reported });
 				}
-				popScope();
+				jsxStack.push({ element: node, scope: currentScope });
 			},
+			"JSXElement:exit"() {
+				jsxStack.pop();
+			},
+			"Program:exit": popScope,
 		};
 	},
 };
