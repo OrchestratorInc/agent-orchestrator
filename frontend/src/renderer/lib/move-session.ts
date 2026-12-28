@@ -1,7 +1,9 @@
+import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
 import { clipCodeUnits } from "./clip-code-units";
 import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning } from "./cloud-cp";
 import type { clientForSessionHost } from "./host-clients";
+import { gitRefusalText } from "./cloud-move-state";
 import { isCloudWorkspaceProject, projectRepositoryUrls } from "./cloud-project-repos";
 import { repoKey } from "./repo-key";
 
@@ -120,6 +122,12 @@ function exportRunning(answer: CloudCpMoveExportResult): answer is CloudCpMoveEx
 /** How long to wait before asking for a running export again: Cloud's Retry-After, within 3 to 5 s. */
 export function exportPollDelay(retryAfterMs: number | undefined): number {
 	return Math.min(5_000, Math.max(3_000, retryAfterMs ?? 4_000));
+}
+
+const MAX_UNANSWERED_CLONE_ASKS = 20;
+
+function pause(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** The message of a move whose call to this computer's Orchestrator got no answer. */
@@ -559,7 +567,7 @@ async function waitForPlacedRepositories(
 	settle: string,
 	pushed?: MovePushed,
 ): Promise<{ code: string; message: string } | undefined> {
-	const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	const wait = deps.wait ?? pause;
 	const now = deps.now ?? Date.now;
 	const started = now();
 	for (;;) {
@@ -642,7 +650,7 @@ export interface MoveHereDeps {
 	onExportMove?: (moveId: string | undefined) => void;
 	/** Called while Orchestrator Cloud is still on the export, with how long it has run. */
 	onExportRunning?: (elapsedMs: number) => void;
-	/** Waits between asks for a running export; tests make it instant. */
+	/** Waits between asks for a running export or clone; tests make it instant. */
 	wait?: (ms: number) => Promise<void>;
 	now?: () => number;
 	onStep?: (step: MoveStep) => void;
@@ -743,7 +751,7 @@ export async function moveSessionHere(
 		// Nothing in Cloud has stopped yet, so a failed clone leaves the session as it was.
 		deps.onStep?.("clone");
 		try {
-			projectId = await cloneForMove(deps.daemon, input.clone);
+			projectId = await cloneForMove(deps, input.clone, input.moveId);
 		} catch (error) {
 			throw error instanceof MoveError ? error : new MoveError(apiErrorMessage(error, "Could not clone the repository"), "clone", undefined, true);
 		}
@@ -765,7 +773,7 @@ export async function moveSessionHere(
 	// Cloud answers within about 50 s, with the move or with the export still
 	// running (its moveId), which is asked again until done, within its lease.
 	deps.onStep?.("stop");
-	const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	const wait = deps.wait ?? pause;
 	const now = deps.now ?? Date.now;
 	const started = now();
 	let exportMoveId = input.exportMoveId;
@@ -893,13 +901,14 @@ export async function moveSessionHere(
 		);
 	});
 	if (imported.error || !imported.data) {
+		const message = daemonErrorText(imported.error, "Could not start the session on this computer");
 		// Only a refusal proves no session started here. A server error, or a
 		// replay that could not settle an earlier import, does not: an earlier
 		// attempt may have started it, so Cloud's agent stays stopped.
 		if (input.importUnsettled || !importRefused(imported)) {
 			deps.onImportUnsettled?.();
 			throw new MoveError(
-				`${apiErrorMessage(imported.error, "Could not start the session on this computer")} ${IMPORT_UNSETTLED}`,
+				`${message} ${IMPORT_UNSETTLED}`,
 				"import",
 				apiErrorCode(imported.error),
 				false,
@@ -907,13 +916,7 @@ export async function moveSessionHere(
 				"settle",
 			);
 		}
-		throw new MoveError(
-			apiErrorMessage(imported.error, "Could not start the session on this computer"),
-			"import",
-			apiErrorCode(imported.error),
-			await restart(),
-			pushed,
-		);
+		throw new MoveError(message, "import", apiErrorCode(imported.error), await restart(), pushed);
 	}
 
 	const notPlaced = new Set(imported.data.artifactsMissing ?? []);
@@ -1006,22 +1009,22 @@ async function listCloudProjects(cloud: Pick<CloudCpClient, "listProjects">, org
 	return projects;
 }
 
+function daemonErrorText(error: unknown, fallback: string): string {
+	return gitRefusalText(apiErrorCode(error), apiErrorMessage(error, fallback), apiErrorDetails(error));
+}
+
 /**
  * Clones the repository into destinationParent and adds it as a project. A
  * checkout of the same repository already at that path is added instead.
  */
-async function cloneForMove(daemon: DaemonClient, clone: MoveHereClone): Promise<string> {
+async function cloneForMove(deps: Pick<MoveHereDeps, "daemon" | "wait">, clone: MoveHereClone, moveId: string): Promise<string> {
+	const { daemon } = deps;
 	const fail = (error: unknown, fallback: string): never => {
-		throw new MoveError(apiErrorMessage(error, fallback), "clone", apiErrorCode(error), true);
+		throw new MoveError(daemonErrorText(error, fallback), "clone", apiErrorCode(error), true);
 	};
-	if (clone.workspace) {
-		const { data, error } = await daemon.POST("/api/v1/projects/clone", {
-			body: { remoteUrl: clone.remoteUrl, workspaceRemoteUrls: clone.workspace.remoteUrls, name: clone.workspace.name, destinationParent: clone.destinationParent },
-		});
-		return data ? data.project.id : fail(error, "Could not clone the repositories");
-	}
-	const cloned = await daemon.POST("/api/v1/projects/clone", { body: { remoteUrl: clone.remoteUrl, destinationParent: clone.destinationParent } });
-	if (cloned.data) return cloned.data.project.id;
+	const cloned = await runClone(deps, clone, moveId);
+	if (cloned.projectId) return cloned.projectId;
+	if (clone.workspace) return fail(cloned.error, "Could not clone the repositories");
 	const existing = apiErrorCode(cloned.error) === "CLONE_DESTINATION_EXISTS" ? apiErrorDetails(cloned.error)?.path : undefined;
 	if (typeof existing !== "string") return fail(cloned.error, "Could not clone the repository");
 	const otherRepository = `${existing} holds another repository. Move or rename it, then try again.`;
@@ -1034,6 +1037,30 @@ async function cloneForMove(daemon: DaemonClient, clone: MoveHereClone): Promise
 		return fail(undefined, otherRepository);
 	}
 	return added.data.project.id;
+}
+
+/** The clone outlives its request, so asking again after no answer joins it. */
+async function runClone({ daemon, wait = pause }: Pick<MoveHereDeps, "daemon" | "wait">, clone: MoveHereClone, moveId: string): Promise<{ projectId?: string; error?: unknown }> {
+	const body = { remoteUrl: clone.remoteUrl, destinationParent: clone.destinationParent, ...(clone.workspace ? { workspaceRemoteUrls: clone.workspace.remoteUrls, name: clone.workspace.name } : {}) };
+	for (let unanswered = 0; unanswered < MAX_UNANSWERED_CLONE_ASKS; ) {
+		let answer;
+		try {
+			answer = await daemon.POST("/api/v1/sessions/move/clone", { body: { moveId, ...body } });
+		} catch {
+			unanswered++;
+			await wait(3_000);
+			continue;
+		}
+		unanswered = 0;
+		if (answer.response?.status === 404) {
+			// An older Orchestrator clones within the request.
+			const cloned = await daemon.POST("/api/v1/projects/clone", { body });
+			return { projectId: cloned.data?.project.id, error: cloned.error };
+		}
+		if (!answer.data) return { error: answer.error };
+		if (answer.data.projectId) return { projectId: answer.data.projectId };
+	}
+	throw new MoveError(appI18n.t("moveHere.noAnswer"), "clone", undefined, true);
 }
 
 /** Said when a session may already run here under this move: Cloud's agent stays stopped. */

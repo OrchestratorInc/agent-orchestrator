@@ -1665,14 +1665,29 @@ describe("messages an outside tool relayed", () => {
 			reply("t1", 2, "Done."),
 			{ ...automation("t2", 3, ask), clientMessageId: "automation-run-2" },
 			reply("t2", 4, "Done again."),
+			{ ...automation("t3", 5, ask), senderLabel: "Daily debt", clientMessageId: "automation-run-3" },
+			reply("t3", 6, "Done on Cloud."),
 		], vi.fn(), [], "worker");
 
-		const [named, older] = screen.getAllByTestId("agent-message");
+		const [named, older, cloud] = screen.getAllByTestId("agent-message");
+		expect(within(cloud!).getByRole("link", { name: "Daily debt" })).toHaveAttribute("href", "ao://automations");
 		expect(within(named!).getByRole("link", { name: "Nightly triage" })).toHaveAttribute("href", "ao://automations");
 		expect(named).toHaveTextContent(ask);
 		expect(within(older!).getByRole("link", { name: "Automation" })).toBeInTheDocument();
 		expect(named!.closest("[data-find-message-id]")?.querySelector("[data-chat-message-body]")).toHaveTextContent(ask);
 		expect(older!.closest("[data-find-message-id]")).toBeNull();
+	});
+
+	it("draws a spawn brief whose orchestrator is not listed as an unlinked orchestrator row, never as its person's", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "## Task\nFix the build"), origin: "human", authorName: "Ada", senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Juniper" },
+			reply("t1", 2, "On it."),
+		], vi.fn(), [], "worker");
+
+		const row = screen.getByTestId("agent-message");
+		expect(row).toHaveTextContent("Orchestrator");
+		expect(row).not.toHaveTextContent("Ada");
+		expect(within(row).queryByRole("link")).toBeNull();
 	});
 
 	it("leaves a named AO Cloud automation to its own row", () => {

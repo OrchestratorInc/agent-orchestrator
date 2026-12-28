@@ -5,11 +5,11 @@ import { cn } from "@/lib/utils";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { cloudSessionConnectorsQueryKey } from "../../hooks/useCloudConnectors";
 import { useUiStore } from "../../stores/ui-store";
+import { PageTopbarActions } from "../PageTopbar";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import { CHAT_MENU_CLASS, TRIGGER_CLASS } from "./TurnSettingsBar";
 
-export function CloudChatConnectorsMenu({ orgId, sessionId, owned }: { orgId: string; sessionId: string; owned: boolean }) {
+export function CloudChatConnectorsMenu({ orgId, sessionId, owned, fullscreenSurface }: { orgId: string; sessionId: string; owned: boolean; fullscreenSurface: HTMLElement | null }) {
 	const { t } = useTranslation();
 	const { client, ready, baseUrl, userId } = useCloudCp();
 	const query = useQuery({
@@ -25,13 +25,15 @@ export function CloudChatConnectorsMenu({ orgId, sessionId, owned }: { orgId: st
 	const label = t("chat.connectors.chip", { count: connectors.length });
 	return (
 		<DropdownMenu>
-			<DropdownMenuTrigger asChild>
-				<Button type="button" variant="ghost" size="sm" className={cn(TRIGGER_CLASS, "px-2")} aria-label={label} title={label} data-chat-connectors>
-					<Plug className={cn("size-icon-sm", attention && "text-warning")} aria-hidden="true" />
-					<span className="tabular-nums">{connectors.length}</span>
-				</Button>
-			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" className={cn(CHAT_MENU_CLASS, "min-w-64 max-w-80")}>
+			<PageTopbarActions>
+				<DropdownMenuTrigger asChild>
+					<Button type="button" variant="quiet" size="sm" aria-label={label} title={label} data-chat-connectors>
+						<Plug className={cn("size-icon-sm", attention && "text-warning")} aria-hidden="true" />
+						<span className="tabular-nums">{connectors.length}</span>
+					</Button>
+				</DropdownMenuTrigger>
+			</PageTopbarActions>
+			<DropdownMenuContent portalContainer={fullscreenSurface} align="end" className="min-w-64 max-w-80">
 				<DropdownMenuLabel>{t("chat.connectors.cloudOwner")}</DropdownMenuLabel>
 				<div role="list" aria-label={label} className="flex max-h-80 flex-col overflow-y-auto">
 					{connectors.map((connector) => (
