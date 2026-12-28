@@ -74,3 +74,20 @@ export function limitWindowPace(window: Pick<AgentAccountLimitWindow, "resetsAt"
 	const reset = Date.parse(window.resetsAt);
 	return paceToReset(reset - window.durationMinutes * 60_000, reset, Date.parse(fetchedAt), window.usedPercent);
 }
+
+export function staleReading(at: string, now: Date) {
+	const age = now.getTime() - Date.parse(at);
+	return !Number.isFinite(age) || age > HOUR_MS;
+}
+
+type WindowReading = Pick<AgentAccountLimitWindow, "id" | "label" | "usedPercent" | "resetsAt" | "durationMinutes">;
+
+export function limitWindowState(window: WindowReading, now: Date) {
+	if (window.resetsAt && Date.parse(window.resetsAt) <= now.getTime()) return "reset";
+	if (!Number.isFinite(window.usedPercent) || (window.resetsAt && !Number.isFinite(Date.parse(window.resetsAt)))) return "unknown";
+	return "reported";
+}
+
+export function reportedWindows<T extends WindowReading>(windows: readonly T[], harness: string) {
+	return windows.filter((window) => !(harness === "codex" && window.label === "Limit" && window.usedPercent === 0 && !window.durationMinutes && !window.resetsAt));
+}

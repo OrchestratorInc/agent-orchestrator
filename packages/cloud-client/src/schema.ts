@@ -12860,9 +12860,19 @@ export interface components {
             endpointServiceName?: string;
             region?: string;
         };
+        /** @description Optional identity from the Claude Code OAuth exchange for an oauth_token login. Omit for a pasted token. This identifies the saved login for display and matching only and grants no access. */
+        AgentLoginAccount: {
+            /** Format: uuid */
+            accountUuid: string;
+            /** Format: uuid */
+            organizationUuid?: string;
+            /** Format: email */
+            email?: string;
+        };
         PutAgentProviderConnectionInput: {
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            account?: components["schemas"]["AgentLoginAccount"];
             secret: string;
         };
         WorkerCredentialResponse: {
@@ -12957,6 +12967,7 @@ export interface components {
             name?: string;
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            account?: components["schemas"]["AgentLoginAccount"];
             secret: string;
         };
         RenameAgentAccountInput: {

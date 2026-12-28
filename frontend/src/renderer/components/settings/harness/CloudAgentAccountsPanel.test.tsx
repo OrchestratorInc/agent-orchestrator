@@ -9,6 +9,7 @@ import { CloudAgentAccountsPanel } from "./CloudAgentAccountsPanel";
 
 const cloud = vi.hoisted(() => ({
 	listAgentAccounts: vi.fn(),
+	getAgentAccountTokenUsage: vi.fn(),
 	makeAgentAccountDefault: vi.fn(),
 	removeAgentAccount: vi.fn(),
 	updateAgentAccount: vi.fn(),
@@ -29,10 +30,10 @@ const account = (overrides: Partial<CloudCpAgentAccount>): CloudCpAgentAccount =
 	createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z", ...overrides,
 });
 
-function renderPanel(addFirst = false) {
+function renderPanel(addFirst = false, agent: "codex" | "claude-code" | "agy" = "codex") {
 	render(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<TooltipProvider><CloudAgentAccountsPanel agent="codex" addFirst={addFirst} /></TooltipProvider>
+			<TooltipProvider><CloudAgentAccountsPanel agent={agent} addFirst={addFirst} /></TooltipProvider>
 		</QueryClientProvider>,
 	);
 }
@@ -43,6 +44,7 @@ describe("CloudAgentAccountsPanel", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		for (const mock of Object.values(cloud)) mock.mockReset();
+		cloud.getAgentAccountTokenUsage.mockResolvedValue({ agentAccountTokenUsage: [] });
 		cloud.listUserProviderConnections.mockResolvedValue({ providerConnections: [] });
 		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
 			accountId: "a-1", agent: "codex", status: "allowed", source: "usage_endpoint", observedAt: "2026-11-30T11:55:00Z",
@@ -69,11 +71,57 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(await within(row("a-1")).findByRole("progressbar", { name: "Weekly, 21% used" })).toBeInTheDocument();
 		expect(within(row("a-2")).queryByRole("progressbar")).toBeNull();
 		// A reading from days ago says so, as Usage → Cloud does.
-		expect(within(row("a-1")).getByText(/Checked .* · May be out of date/)).toHaveClass("text-warning");
+		expect(within(row("a-1")).getByText(/Usage last reported .* · May be out of date/)).toHaveClass("text-warning");
 		// Refresh asks the vendors for fresh readings and plans, then reloads the accounts.
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
 		await waitFor(() => expect(cloud.listAgentAccountLimits).toHaveBeenCalledWith({ refresh: true }, expect.objectContaining({ signal: expect.any(AbortSignal) })));
 		await waitFor(() => expect(cloud.listAgentAccounts.mock.calls.length).toBeGreaterThanOrEqual(2));
+	});
+
+	it("reloads Claude session readings per login, distinguishes unchanged and recovered limits, and keeps auth independent", async () => {
+		const user = userEvent.setup();
+		const agent = "claude-code";
+		const login = { agent, credentialType: "oauth_token" } as const;
+		const time = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [
+			account({ ...login, isDefault: true, name: "Team", email: "team@example.test" }),
+			account({ ...login, id: "a-2" }),
+			account({ ...login, id: "a-3", validatedAt: time(1) }),
+		] });
+		cloud.getAgentAccountTokenUsage.mockResolvedValue({ agentAccountTokenUsage: [
+			{ agent, accountId: "a-1", total: { requests: 2, totalTokens: 3000 } },
+			{ agent: "codex", accountId: "a-2", total: { requests: 1, totalTokens: 500 } },
+		] });
+		const current = { agent, accountId: "a-1", observedAt: time(16), windows: [{ id: "week", label: "Weekly", usedPercent: 0 }] };
+		const old = { agent, accountId: "a-2", observedAt: time(480), windows: [{ id: "session", label: "5-hour", usedPercent: 81, resetsAt: time(200) }] };
+		const initial = { agentAccountLimits: [old, current, { ...current, accountId: "a-3" }] };
+		cloud.listAgentAccountLimits.mockResolvedValue(initial);
+		renderPanel(false, agent);
+		await screen.findByText("Team");
+		expect(await within(row("a-1")).findByText(/team@example.test · 3K tokens/)).toBeInTheDocument();
+		expect(within(row("a-1")).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
+		expect(row("a-2")).toHaveTextContent("Email unavailable");
+		expect(row("a-2")).toHaveTextContent("Usage last reported 8 hours ago");
+		expect(row("a-2")).not.toHaveTextContent(/Signed out|tokens/);
+		expect(within(row("a-2")).queryByRole("progressbar")).toBeNull();
+		expect(row("a-3")).toHaveTextContent("No usage reported yet");
+		const pending = Promise.withResolvers<typeof initial>();
+		cloud.listAgentAccountLimits.mockReturnValueOnce(pending.promise);
+		const refresh = screen.getByRole("button", { name: "Refresh" });
+		await user.click(refresh);
+		expect(refresh).toBeDisabled();
+		expect(screen.getByRole("status")).toHaveTextContent("Refreshing");
+		expect(cloud.listAgentAccountLimits).toHaveBeenLastCalledWith(undefined, expect.anything());
+		pending.resolve(initial);
+		expect(await screen.findByText("No newer usage readings.")).toHaveAttribute("role", "status");
+		cloud.listAgentAccountLimits.mockRejectedValueOnce(new Error("offline"));
+		await user.click(refresh);
+		expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+		cloud.listAgentAccountLimits.mockResolvedValueOnce({ agentAccountLimits: [current, { ...old, observedAt: time(0), windows: [{ ...old.windows[0], usedPercent: 7, resetsAt: time(-200) }] }] });
+		await user.click(refresh);
+		expect(await screen.findByText("New usage readings received.")).toHaveAttribute("role", "status");
+		expect(within(row("a-2")).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "7");
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 
 	it("shows no plan usage on a signed-out login, whatever its last reading", async () => {

@@ -550,6 +550,22 @@ describe("native WorkOS authentication", () => {
       return handler({}, { baseUrl: "https://cloud.example", provider: "claude-code", persistLocalClaudeToken: true, account });
     };
 
+    it("uses only the exchange identity for add, reauthentication and default saves", async () => {
+      const accountId = "33333333-3333-4333-8333-333333333333";
+      const identity = { accountUuid: "11111111-1111-4111-8111-111111111111", email: "demo@example.test" };
+      const save = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ agentAccount: { id: accountId } }));
+      const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:connectProviderAuth")![1];
+      for (const account of ["new", accountId, undefined]) {
+        const login = { credentialType: "oauth_token", secret: "test-token", account: identity };
+        mocks.providerAuthenticate.mockResolvedValueOnce({ provider: "claude-code", ...login });
+        const result = await handler({}, { baseUrl: "https://cloud.example", provider: "claude-code", account, email: "other@example.test" });
+        expect(result).toStrictEqual(account ? { accountId } : undefined);
+        expect(JSON.parse(String(save.mock.calls.at(-1)?.[1]?.body))).toStrictEqual(account === "new" ? { agent: "claude-code", ...login } : login);
+      }
+      await connectAccount(accountId);
+      expect(JSON.parse(String(save.mock.calls.at(-1)?.[1]?.body))).not.toHaveProperty("account");
+    });
+
     it("keeps an added account's token only when the control plane made it the default", async () => {
       const answer = (isDefault: boolean) => new Response(JSON.stringify({ agentAccount: { id: "a", isDefault } }), { status: 201 });
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer(false));

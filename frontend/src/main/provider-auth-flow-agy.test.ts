@@ -92,6 +92,24 @@ describe("Cloud browser authentication lifecycle", () => {
 		expect(server.close).toHaveBeenCalledTimes(1);
 	});
 
+	const accountUuid = "11111111-1111-4111-8111-111111111111";
+	const organizationUuid = "22222222-2222-4222-8222-222222222222";
+	it.each([
+		[{ uuid: accountUuid, email_address: " demo@example.test ", extra: "unused" }, { uuid: organizationUuid }, { accountUuid, organizationUuid, email: "demo@example.test" }],
+		[{ uuid: accountUuid, email_address: "invalid" }, { uuid: "bad" }, { accountUuid }],
+		[{ email_address: "orphan@example.test" }, undefined, undefined],
+		[{ uuid: "bad", email_address: "orphan@example.test" }, { uuid: organizationUuid }, undefined],
+	] as const)("carries only the Claude exchange's well-formed login identity %j", async (account, organization, expected) => {
+		const login = providerAuthFlow("claude-code").authenticate("unused", cancellation.signal);
+		await callback();
+		const token = "sk-ant-oat01-fake-example";
+		finishExchange(Response.json({ access_token: token, account, organization, refresh_token: "unused" }));
+		await expect(login).resolves.toStrictEqual({
+			provider: "claude-code", credentialType: "oauth_token", secret: token, ...(expected && { account: expected }),
+		});
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
 	it("keeps a new Claude exchange separate from two earlier abandoned attempts", async () => {
 		const first = providerAuthFlow("claude-code").authenticate("unused", cancellation.signal);
 		const previousState = new URL(await browserUrl).searchParams.get("state")!;

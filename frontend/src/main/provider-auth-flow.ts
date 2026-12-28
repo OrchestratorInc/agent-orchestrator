@@ -13,6 +13,7 @@ import {
 	agyLoopbackRedirect,
 	buildAgyAuthorizeUrl,
 } from "../../../packages/shared/cloud/agy-sign-in";
+import type { AddAgentAccountInput } from "../../../packages/cloud-client/src/types";
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { createLoginShellRunner, type LoginShellRunnerOptions } from "./login-shell-runner";
@@ -170,6 +171,7 @@ function spawnAgentBinary(binaryPath: string, args: readonly string[], options: 
 }
 
 export interface ProviderAuthCredential {
+	account?: AddAgentAccountInput["account"];
 	provider: string;
 	credentialType: string;
 	secret: string;
@@ -458,6 +460,20 @@ function browserLogin(
 	});
 }
 
+function claudeLoginAccount({ account, organization }: Record<string, unknown>): AddAgentAccountInput["account"] {
+	const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+	if (!account || typeof account !== "object" || !("uuid" in account) || typeof account.uuid !== "string" || !uuid.test(account.uuid.trim())) return;
+	const identity: NonNullable<AddAgentAccountInput["account"]> = { accountUuid: account.uuid.trim() };
+	if (organization && typeof organization === "object" && "uuid" in organization && typeof organization.uuid === "string" && uuid.test(organization.uuid.trim())) {
+		identity.organizationUuid = organization.uuid.trim();
+	}
+	if ("email_address" in account && typeof account.email_address === "string") {
+		const email = account.email_address.trim();
+		if (email.length <= 254 && /^[a-z0-9!#$%&'*+/=?^_{|}~.-]+@[a-z0-9.-]+$/i.test(email) && !/(^\.|\.\.|\.@|@\.|\.$)/.test(email)) identity.email = email;
+	}
+	return identity;
+}
+
 const claudeAuthFlow: ProviderAuthFlow = {
 	provider: "claude-code",
 	authenticate(_dataDir, signal) {
@@ -483,7 +499,8 @@ const claudeAuthFlow: ProviderAuthFlow = {
 			if (typeof accessToken !== "string" || extractClaudeOAuthToken(accessToken) !== accessToken) {
 				throw new Error("Claude did not return a valid setup token.");
 			}
-			return { provider: "claude-code", credentialType: "oauth_token", secret: accessToken };
+			const account = claudeLoginAccount(tokenBody);
+			return { provider: "claude-code", credentialType: "oauth_token", secret: accessToken, ...(account && { account }) };
 		});
 	},
 };

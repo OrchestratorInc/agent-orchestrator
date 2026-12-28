@@ -128,7 +128,18 @@ export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUr
 	]);
 }
 
-export function useCloudAgentAccountActions() {
+export function useCloudAccountTokens(enabled: boolean) {
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
+	return useQuery({
+		queryKey: [...cloudAgentAccountsQueryKey, "tokens", baseUrl, userId],
+		enabled: ready && enabled,
+		staleTime: 60_000,
+		retry: false,
+		queryFn: async ({ signal }) => (await client.getAgentAccountTokenUsage({}, { signal })).agentAccountTokenUsage,
+	});
+}
+
+export function useCloudAgentAccountActions(askVendor = true) {
 	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const refresh = () => refreshCloudAgentAccounts(queryClient, baseUrl, userId);
@@ -138,7 +149,7 @@ export function useCloudAgentAccountActions() {
 			const deadline = new AbortController();
 			const timer = setTimeout(() => deadline.abort(new AoError("CLOUD_LIMITS_REFRESH_TIMEOUT", appI18n.t("settings.agentAccounts.problem.refreshSlow", { provider: "AO Cloud" }))), CLOUD_LIMITS_REFRESH_TIMEOUT_MS);
 			try {
-				return await fetchLimits(client, AbortSignal.any([signal, deadline.signal]), true);
+				return await fetchLimits(client, AbortSignal.any([signal, deadline.signal]), askVendor);
 			} finally {
 				clearTimeout(timer);
 			}
@@ -147,7 +158,7 @@ export function useCloudAgentAccountActions() {
 	);
 	return {
 		refresh,
-		refreshLimits: async () => { await refreshLimits(); },
+		refreshLimits,
 		makeDefault: async (accountId: string) => {
 			await client.makeAgentAccountDefault(accountId);
 			await refresh();

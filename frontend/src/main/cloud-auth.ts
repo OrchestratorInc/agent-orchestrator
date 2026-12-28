@@ -1286,11 +1286,16 @@ export function installCloudIPC(
 
       // Cloud agent credentials are always personal: the caller's own connection,
       // usable in every org they belong to.
+      const login = {
+        credentialType: credential.credentialType,
+        secret: credential.secret,
+        ...(provider === "claude-code" && credential.credentialType === "oauth_token" && credential.account && { account: credential.account }),
+      };
       const save = account === "new"
-        ? { method: "POST", path: "/me/agent-accounts", body: { agent: credential.provider, credentialType: credential.credentialType, secret: credential.secret } }
+        ? { method: "POST", path: "/me/agent-accounts", body: { agent: credential.provider, ...login } }
         : typeof account === "string"
-          ? { method: "PUT", path: `/me/agent-accounts/${account}/credential`, body: { credentialType: credential.credentialType, secret: credential.secret } }
-          : { method: "PUT", path: `/me/providers/${encodeURIComponent(credential.provider)}`, body: { credentialType: credential.credentialType, secret: credential.secret } };
+          ? { method: "PUT", path: `/me/agent-accounts/${account}/credential`, body: login }
+          : { method: "PUT", path: `/me/providers/${encodeURIComponent(credential.provider)}`, body: login };
       const target = new URL(`${base.origin}${basePath}/api/cloud/v1${save.path}`);
       const response = await fetch(target, {
         method: save.method,
