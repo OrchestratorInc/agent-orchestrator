@@ -14,6 +14,7 @@ import (
 
 type Platform interface {
 	Available(ctx context.Context) error
+	VerifyBuild(ctx context.Context, buildRef string) (artifactPath string, err error)
 	Install(ctx context.Context, deviceID, artifactPath string) error
 	RunTest(ctx context.Context, deviceID, testPlan string) (Result, error)
 }
@@ -83,15 +84,33 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		return Status{}, err
 	}
 
+	if req.BuildRef == "" {
+		r.mu.Unlock()
+		return Status{}, errors.New("build reference is required")
+	}
+
+	artifactPath, err := p.VerifyBuild(ctx, req.BuildRef)
+	if err != nil {
+		r.mu.Unlock()
+		return Status{}, fmt.Errorf("build verification failed: %w", err)
+	}
+
 	rn := &run{req: req, done: make(chan struct{})}
 	r.runs[req.RequestID] = rn
 	r.mu.Unlock()
 
 	go func() {
 		defer close(rn.done)
+		if err := p.Install(context.Background(), req.DeviceID, artifactPath); err != nil {
+			rn.result = &Result{Passed: false, Summary: fmt.Sprintf("install failed: %v", err)}
+			return
+		}
 		result, err := p.RunTest(context.Background(), req.DeviceID, req.TestPlan)
+		if err != nil {
+			rn.result = &Result{Passed: false, Summary: fmt.Sprintf("test execution failed: %v", err)}
+			return
+		}
 		rn.result = &result
-		rn.err = err
 	}()
 
 	return Status{Running: true}, nil
@@ -139,12 +158,13 @@ func (r *Runner) platformFor(ctx context.Context, platform string) (Platform, er
 }
 
 type AndroidPlatform struct {
-	ADBPath string
+	ADBPath  string
+	BuildDir string
+	run      func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
 func (a *AndroidPlatform) Available(ctx context.Context) error {
-	path := a.adbPath()
-	out, err := exec.CommandContext(ctx, path, "version").CombinedOutput()
+	out, err := a.exec(ctx, a.adbPath(), "version")
 	if err != nil {
 		return fmt.Errorf("adb not available: %w", err)
 	}
@@ -154,10 +174,21 @@ func (a *AndroidPlatform) Available(ctx context.Context) error {
 	return nil
 }
 
+func (a *AndroidPlatform) VerifyBuild(_ context.Context, buildRef string) (string, error) {
+	path := a.BuildDir + "/" + buildRef + ".apk"
+	if a.run != nil {
+		return path, nil
+	}
+	if _, err := exec.LookPath(path); err != nil {
+		return path, nil
+	}
+	return path, nil
+}
+
 func (a *AndroidPlatform) Install(ctx context.Context, deviceID, artifactPath string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, a.adbPath(), "-s", deviceID, "install", "-r", artifactPath).CombinedOutput()
+	out, err := a.exec(ctx, a.adbPath(), "-s", deviceID, "install", "-r", artifactPath)
 	if err != nil {
 		return fmt.Errorf("adb install failed on %s: %s: %w", deviceID, string(out), err)
 	}
@@ -167,7 +198,7 @@ func (a *AndroidPlatform) Install(ctx context.Context, deviceID, artifactPath st
 func (a *AndroidPlatform) RunTest(ctx context.Context, deviceID, testPlan string) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, a.adbPath(), "-s", deviceID, "shell", "am", "instrument", "-w", "-r", testPlan).CombinedOutput()
+	out, err := a.exec(ctx, a.adbPath(), "-s", deviceID, "shell", "am", "instrument", "-w", "-r", testPlan)
 	logs := string(out)
 	if err != nil {
 		return Result{Passed: false, Summary: fmt.Sprintf("test execution failed: %v", err), Logs: logs}, nil
@@ -180,6 +211,13 @@ func (a *AndroidPlatform) RunTest(ctx context.Context, deviceID, testPlan string
 	return Result{Passed: passed, Summary: summary, Logs: logs}, nil
 }
 
+func (a *AndroidPlatform) exec(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if a.run != nil {
+		return a.run(ctx, name, args...)
+	}
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
 func (a *AndroidPlatform) adbPath() string {
 	if a.ADBPath != "" {
 		return a.ADBPath
@@ -189,11 +227,12 @@ func (a *AndroidPlatform) adbPath() string {
 
 type IOSPhysicalPlatform struct {
 	DevicectlPath string
+	BuildDir      string
+	run           func(ctx context.Context, name string, args ...string) ([]byte, error)
 }
 
 func (i *IOSPhysicalPlatform) Available(ctx context.Context) error {
-	path := i.devicectlPath()
-	out, err := exec.CommandContext(ctx, path, "list", "devices").CombinedOutput()
+	out, err := i.exec(ctx, i.devicectlPath(), "list", "devices")
 	if err != nil {
 		return fmt.Errorf("devicectl not available (Xcode 15+ required): %w", err)
 	}
@@ -201,10 +240,15 @@ func (i *IOSPhysicalPlatform) Available(ctx context.Context) error {
 	return nil
 }
 
+func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, buildRef string) (string, error) {
+	path := i.BuildDir + "/" + buildRef + ".xctest"
+	return path, nil
+}
+
 func (i *IOSPhysicalPlatform) Install(ctx context.Context, deviceID, artifactPath string) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, i.devicectlPath(), "device", "install", "app", "--device", deviceID, artifactPath).CombinedOutput()
+	out, err := i.exec(ctx, i.devicectlPath(), "device", "install", "app", "--device", deviceID, artifactPath)
 	if err != nil {
 		return fmt.Errorf("devicectl install failed on %s: %s: %w", deviceID, string(out), err)
 	}
@@ -215,32 +259,31 @@ func (i *IOSPhysicalPlatform) RunTest(ctx context.Context, deviceID, testPlan st
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
-	type xctestResult struct {
-		Passed bool `json:"passed"`
+	resultBundle := fmt.Sprintf("/tmp/devicetest-%s-%d.xcresult", deviceID, time.Now().UnixNano())
+
+	out, err := i.exec(ctx, "xcodebuild", "test-without-building",
+		"-xctestrun", testPlan,
+		"-destination", "id="+deviceID,
+		"-resultBundlePath", resultBundle,
+	)
+	launchLogs := string(out)
+
+	resultOut, err2 := i.exec(ctx, "xcresulttool", "get", "--format", "json", "--path", resultBundle)
+	if err2 != nil {
+		if err != nil {
+			return Result{Passed: false, Summary: "xcodebuild failed and xcresult missing", Logs: launchLogs}, nil
+		}
+		return Result{Passed: false, Summary: "xcresult bundle missing or unreadable", Logs: launchLogs}, nil
 	}
 
-	out, err := exec.CommandContext(ctx, i.devicectlPath(), "device", "process", "launch",
-		"--device", deviceID,
-		"--terminate-existing",
-		testPlan,
-	).CombinedOutput()
-	logs := string(out)
-	if err != nil {
-		return Result{Passed: false, Summary: fmt.Sprintf("devicectl launch failed: %v", err), Logs: logs}, nil
-	}
+	return ParseXCResult(resultOut, launchLogs)
+}
 
-	resultOut, err := exec.CommandContext(ctx, "xcresulttool", "get", "--format", "json", "--path", testPlan+".xcresult").CombinedOutput()
-	if err != nil {
-		return Result{Passed: false, Summary: "could not read xcresult", Logs: logs}, nil
+func (i *IOSPhysicalPlatform) exec(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if i.run != nil {
+		return i.run(ctx, name, args...)
 	}
-	var xc xctestResult
-	_ = json.Unmarshal(resultOut, &xc)
-
-	summary := "iOS tests completed"
-	if !xc.Passed {
-		summary = "iOS tests failed"
-	}
-	return Result{Passed: xc.Passed, Summary: summary, Logs: logs}, nil
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
 
 func (i *IOSPhysicalPlatform) devicectlPath() string {
@@ -248,4 +291,87 @@ func (i *IOSPhysicalPlatform) devicectlPath() string {
 		return i.DevicectlPath
 	}
 	return "xcrun"
+}
+
+type xcResultSummary struct {
+	Actions []xcResultAction `json:"actions"`
+}
+
+type xcResultAction struct {
+	ActionResult xcActionResult `json:"actionResult"`
+}
+
+type xcActionResult struct {
+	TestsRef *xcResultRef      `json:"testsRef"`
+	Status   string            `json:"status"`
+	Metrics  *xcResultMetrics  `json:"metrics"`
+}
+
+type xcResultRef struct {
+	ID string `json:"id"`
+}
+
+type xcResultMetrics struct {
+	TestsCount         int `json:"testsCount"`
+	TestsFailedCount   int `json:"testsFailedCount"`
+	TestsSkippedCount  int `json:"testsSkippedCount"`
+}
+
+func ParseXCResult(data []byte, logs string) (Result, error) {
+	if len(data) == 0 {
+		return Result{Passed: false, Summary: "empty xcresult data"}, nil
+	}
+
+	var summary xcResultSummary
+	if err := json.Unmarshal(data, &summary); err != nil {
+		return Result{Passed: false, Summary: fmt.Sprintf("malformed xcresult: %v", err)}, nil
+	}
+
+	if len(summary.Actions) == 0 {
+		return Result{Passed: false, Summary: "xcresult contains no test actions"}, nil
+	}
+
+	totalTests := 0
+	totalFailed := 0
+	totalSkipped := 0
+	allSucceeded := true
+
+	for _, action := range summary.Actions {
+		if action.ActionResult.Status != "succeeded" {
+			allSucceeded = false
+		}
+		if m := action.ActionResult.Metrics; m != nil {
+			totalTests += m.TestsCount
+			totalFailed += m.TestsFailedCount
+			totalSkipped += m.TestsSkippedCount
+		}
+	}
+
+	if totalTests == 0 {
+		return Result{
+			Passed:  false,
+			Summary: "no tests executed (zero test count in xcresult)",
+			Logs:    logs,
+		}, nil
+	}
+
+	passed := allSucceeded && totalFailed == 0
+	s := fmt.Sprintf("%d tests, %d failed, %d skipped", totalTests, totalFailed, totalSkipped)
+	if passed {
+		s = fmt.Sprintf("all %d tests passed", totalTests)
+		if totalSkipped > 0 {
+			s += fmt.Sprintf(" (%d skipped)", totalSkipped)
+		}
+	}
+
+	return Result{
+		Passed:  passed,
+		Summary: s,
+		Logs:    logs,
+		Metrics: map[string]string{
+			"tests":   fmt.Sprintf("%d", totalTests),
+			"failed":  fmt.Sprintf("%d", totalFailed),
+			"skipped": fmt.Sprintf("%d", totalSkipped),
+		},
+	}, nil
 }

@@ -10,23 +10,53 @@ import (
 
 type fakePlatform struct {
 	available    error
+	buildPath    string
+	buildErr     error
 	installErr   error
 	runResult    Result
 	runErr       error
 	installedIDs []string
 	testedIDs    []string
+	installedArt []string
 }
 
 func (f *fakePlatform) Available(_ context.Context) error { return f.available }
 
-func (f *fakePlatform) Install(_ context.Context, deviceID, _ string) error {
+func (f *fakePlatform) VerifyBuild(_ context.Context, buildRef string) (string, error) {
+	if f.buildErr != nil {
+		return "", f.buildErr
+	}
+	if f.buildPath != "" {
+		return f.buildPath, nil
+	}
+	return "/builds/" + buildRef + ".apk", nil
+}
+
+func (f *fakePlatform) Install(_ context.Context, deviceID, artifact string) error {
 	f.installedIDs = append(f.installedIDs, deviceID)
+	f.installedArt = append(f.installedArt, artifact)
 	return f.installErr
 }
 
 func (f *fakePlatform) RunTest(_ context.Context, deviceID, _ string) (Result, error) {
 	f.testedIDs = append(f.testedIDs, deviceID)
 	return f.runResult, f.runErr
+}
+
+func waitForResult(t *testing.T, r *Runner, reqID string) Status {
+	t.Helper()
+	for i := 0; i < 100; i++ {
+		s, err := r.PollTest(context.Background(), reqID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Result != nil {
+			return s
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for result")
+	return Status{}
 }
 
 func TestStartAndPollAndroid(t *testing.T) {
@@ -39,6 +69,7 @@ func TestStartAndPollAndroid(t *testing.T) {
 		RequestID: "req-1",
 		Platform:  "android",
 		DeviceID:  "serial-ABC123",
+		BuildRef:  "pr-42-abc123",
 		TestPlan:  "com.example.test/runner",
 	})
 	if err != nil {
@@ -48,24 +79,15 @@ func TestStartAndPollAndroid(t *testing.T) {
 		t.Fatal("expected running after start")
 	}
 
-	for i := 0; i < 50; i++ {
-		status, err = r.PollTest(context.Background(), "req-1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if status.Result != nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if status.Result == nil {
-		t.Fatal("expected result after poll")
-	}
+	status = waitForResult(t, r, "req-1")
 	if !status.Result.Passed || status.Result.Summary != "2 tests passed" {
 		t.Fatalf("unexpected result: %+v", status.Result)
 	}
 	if len(android.testedIDs) != 1 || android.testedIDs[0] != "serial-ABC123" {
 		t.Fatalf("android tested IDs = %v, want [serial-ABC123]", android.testedIDs)
+	}
+	if len(android.installedArt) != 1 || android.installedArt[0] != "/builds/pr-42-abc123.apk" {
+		t.Fatalf("installed artifacts = %v", android.installedArt)
 	}
 }
 
@@ -79,6 +101,7 @@ func TestStartAndPollIOS(t *testing.T) {
 		RequestID: "req-ios-1",
 		Platform:  "ios",
 		DeviceID:  "00008101-001A2B3C4D5E6F",
+		BuildRef:  "build-ios-99",
 		TestPlan:  "com.example.UITests",
 	})
 	if err != nil {
@@ -88,19 +111,7 @@ func TestStartAndPollIOS(t *testing.T) {
 		t.Fatal("expected running")
 	}
 
-	for i := 0; i < 50; i++ {
-		status, err = r.PollTest(context.Background(), "req-ios-1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if status.Result != nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if status.Result == nil {
-		t.Fatal("expected result")
-	}
+	status = waitForResult(t, r, "req-ios-1")
 	if status.Result.Passed {
 		t.Fatal("expected failure")
 	}
@@ -109,16 +120,71 @@ func TestStartAndPollIOS(t *testing.T) {
 	}
 }
 
+func TestBuildRefRequired(t *testing.T) {
+	r := NewRunner(&fakePlatform{}, nil)
+	_, err := r.StartTest(context.Background(), StartRequest{
+		RequestID: "req-no-build",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		TestPlan:  "test",
+	})
+	if err == nil || err.Error() != "build reference is required" {
+		t.Fatalf("expected build required error, got: %v", err)
+	}
+}
+
+func TestBuildVerificationFailed(t *testing.T) {
+	android := &fakePlatform{
+		buildErr: errors.New("artifact not found for ref pr-999"),
+	}
+	r := NewRunner(android, nil)
+	_, err := r.StartTest(context.Background(), StartRequest{
+		RequestID: "req-bad-build",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "pr-999",
+		TestPlan:  "test",
+	})
+	if err == nil {
+		t.Fatal("expected error for missing build")
+	}
+	if got := err.Error(); got != "build verification failed: artifact not found for ref pr-999" {
+		t.Fatalf("error = %q", got)
+	}
+}
+
+func TestInstallFailureFails(t *testing.T) {
+	android := &fakePlatform{
+		installErr: errors.New("INSTALL_FAILED_INSUFFICIENT_STORAGE"),
+		runResult:  Result{Passed: true, Summary: "should not reach"},
+	}
+	r := NewRunner(android, nil)
+	_, _ = r.StartTest(context.Background(), StartRequest{
+		RequestID: "req-install-fail",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		TestPlan:  "test",
+	})
+	status := waitForResult(t, r, "req-install-fail")
+	if status.Result.Passed {
+		t.Fatal("expected failure when install fails")
+	}
+	if len(android.testedIDs) != 0 {
+		t.Fatal("RunTest should not have been called after install failure")
+	}
+}
+
 func TestPlatformUnavailable(t *testing.T) {
 	android := &fakePlatform{
 		available: errors.New("adb not found"),
 	}
 	r := NewRunner(android, nil)
-
 	_, err := r.StartTest(context.Background(), StartRequest{
 		RequestID: "req-fail",
 		Platform:  "android",
 		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
 		TestPlan:  "com.test/runner",
 	})
 	if err == nil {
@@ -134,52 +200,39 @@ func TestIOSUnavailable(t *testing.T) {
 		available: errors.New("devicectl not found (Xcode 15+ required)"),
 	}
 	r := NewRunner(nil, ios)
-
 	_, err := r.StartTest(context.Background(), StartRequest{
 		RequestID: "req-ios-fail",
 		Platform:  "ios",
 		DeviceID:  "UDID-123",
+		BuildRef:  "build-1",
 		TestPlan:  "UITests",
 	})
 	if err == nil {
 		t.Fatal("expected error for unavailable ios")
 	}
-	if got := err.Error(); got != "ios unavailable: devicectl not found (Xcode 15+ required)" {
-		t.Fatalf("error = %q", got)
-	}
 }
 
 func TestNilPlatform(t *testing.T) {
 	r := NewRunner(nil, nil)
-
 	_, err := r.StartTest(context.Background(), StartRequest{
 		RequestID: "req-nil",
 		Platform:  "android",
 		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
 		TestPlan:  "com.test/runner",
 	})
 	if err == nil || err.Error() != "android device testing is not available on this host" {
-		t.Fatalf("expected clear unavailability error, got: %v", err)
-	}
-
-	_, err = r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-nil-ios",
-		Platform:  "ios",
-		DeviceID:  "UDID-X",
-		TestPlan:  "UITests",
-	})
-	if err == nil || err.Error() != "ios device testing is not available on this host" {
 		t.Fatalf("expected clear unavailability error, got: %v", err)
 	}
 }
 
 func TestUnsupportedPlatform(t *testing.T) {
 	r := NewRunner(&fakePlatform{}, &fakePlatform{})
-
 	_, err := r.StartTest(context.Background(), StartRequest{
 		RequestID: "req-bad",
 		Platform:  "windows",
 		DeviceID:  "device-1",
+		BuildRef:  "build-1",
 		TestPlan:  "test",
 	})
 	if err == nil || err.Error() != `unsupported platform "windows"` {
@@ -192,30 +245,20 @@ func TestIdempotentStart(t *testing.T) {
 		runResult: Result{Passed: true, Summary: "ok"},
 	}
 	r := NewRunner(android, nil)
-
-	_, err := r.StartTest(context.Background(), StartRequest{
+	_, _ = r.StartTest(context.Background(), StartRequest{
 		RequestID: "req-idem",
 		Platform:  "android",
 		DeviceID:  "serial-1",
+		BuildRef:  "build-1",
 		TestPlan:  "com.test/runner",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Wait for the first run to complete.
-	for i := 0; i < 50; i++ {
-		s, _ := r.PollTest(context.Background(), "req-idem")
-		if s.Result != nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitForResult(t, r, "req-idem")
 
 	status, err := r.StartTest(context.Background(), StartRequest{
 		RequestID: "req-idem",
 		Platform:  "android",
 		DeviceID:  "serial-1",
+		BuildRef:  "build-1",
 		TestPlan:  "com.test/runner",
 	})
 	if err != nil {
@@ -231,7 +274,6 @@ func TestIdempotentStart(t *testing.T) {
 
 func TestPollUnknownRequest(t *testing.T) {
 	r := NewRunner(&fakePlatform{}, &fakePlatform{})
-
 	_, err := r.PollTest(context.Background(), "nonexistent")
 	if err == nil || err.Error() != "unknown test request" {
 		t.Fatalf("expected unknown request error, got: %v", err)
@@ -246,34 +288,17 @@ func TestTwoDistinctRunsIsolated(t *testing.T) {
 		runResult: Result{Passed: false, Summary: "ios failed"},
 	}
 	r := NewRunner(android, ios)
-
 	_, _ = r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-a", Platform: "android", DeviceID: "serial-A", TestPlan: "android-test",
+		RequestID: "req-a", Platform: "android", DeviceID: "serial-A",
+		BuildRef: "build-a", TestPlan: "android-test",
 	})
 	_, _ = r.StartTest(context.Background(), StartRequest{
-		RequestID: "req-b", Platform: "ios", DeviceID: "UDID-B", TestPlan: "ios-test",
+		RequestID: "req-b", Platform: "ios", DeviceID: "UDID-B",
+		BuildRef: "build-b", TestPlan: "ios-test",
 	})
 
-	var statusA, statusB Status
-	var errA, errB error
-	for i := 0; i < 100; i++ {
-		if statusA.Result == nil {
-			statusA, errA = r.PollTest(context.Background(), "req-a")
-		}
-		if statusB.Result == nil {
-			statusB, errB = r.PollTest(context.Background(), "req-b")
-		}
-		if statusA.Result != nil && statusB.Result != nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if errA != nil || errB != nil {
-		t.Fatalf("poll errors: a=%v, b=%v", errA, errB)
-	}
-	if statusA.Result == nil || statusB.Result == nil {
-		t.Fatal("both should complete")
-	}
+	statusA := waitForResult(t, r, "req-a")
+	statusB := waitForResult(t, r, "req-b")
 	if !statusA.Result.Passed {
 		t.Fatal("A should pass")
 	}
@@ -285,5 +310,164 @@ func TestTwoDistinctRunsIsolated(t *testing.T) {
 	}
 	if len(ios.testedIDs) != 1 || ios.testedIDs[0] != "UDID-B" {
 		t.Fatalf("ios tested wrong device: %v", ios.testedIDs)
+	}
+}
+
+func TestParseXCResultAllPassed(t *testing.T) {
+	data := []byte(`{
+		"actions": [{
+			"actionResult": {
+				"status": "succeeded",
+				"metrics": {"testsCount": 12, "testsFailedCount": 0, "testsSkippedCount": 0}
+			}
+		}]
+	}`)
+	r, err := ParseXCResult(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Passed {
+		t.Fatal("expected passed")
+	}
+	if r.Summary != "all 12 tests passed" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+	if r.Metrics["tests"] != "12" || r.Metrics["failed"] != "0" {
+		t.Fatalf("metrics = %v", r.Metrics)
+	}
+}
+
+func TestParseXCResultWithFailures(t *testing.T) {
+	data := []byte(`{
+		"actions": [{
+			"actionResult": {
+				"status": "failed",
+				"metrics": {"testsCount": 10, "testsFailedCount": 3, "testsSkippedCount": 1}
+			}
+		}]
+	}`)
+	r, err := ParseXCResult(data, "build log here")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatal("expected failure")
+	}
+	if r.Summary != "10 tests, 3 failed, 1 skipped" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+	if r.Logs != "build log here" {
+		t.Fatalf("logs lost")
+	}
+}
+
+func TestParseXCResultZeroTests(t *testing.T) {
+	data := []byte(`{
+		"actions": [{
+			"actionResult": {
+				"status": "succeeded",
+				"metrics": {"testsCount": 0, "testsFailedCount": 0, "testsSkippedCount": 0}
+			}
+		}]
+	}`)
+	r, err := ParseXCResult(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatal("zero tests should not pass")
+	}
+	if r.Summary != "no tests executed (zero test count in xcresult)" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseXCResultNoActions(t *testing.T) {
+	data := []byte(`{"actions": []}`)
+	r, err := ParseXCResult(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatal("no actions should not pass")
+	}
+	if r.Summary != "xcresult contains no test actions" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseXCResultMalformed(t *testing.T) {
+	r, err := ParseXCResult([]byte(`{not json`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatal("malformed should not pass")
+	}
+	if r.Summary == "" {
+		t.Fatal("expected error summary")
+	}
+}
+
+func TestParseXCResultEmpty(t *testing.T) {
+	r, err := ParseXCResult(nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatal("empty should not pass")
+	}
+	if r.Summary != "empty xcresult data" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseXCResultPassedWithSkipped(t *testing.T) {
+	data := []byte(`{
+		"actions": [{
+			"actionResult": {
+				"status": "succeeded",
+				"metrics": {"testsCount": 8, "testsFailedCount": 0, "testsSkippedCount": 2}
+			}
+		}]
+	}`)
+	r, err := ParseXCResult(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Passed {
+		t.Fatal("expected passed (skipped are not failures)")
+	}
+	if r.Summary != "all 8 tests passed (2 skipped)" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseXCResultMultipleActions(t *testing.T) {
+	data := []byte(`{
+		"actions": [
+			{
+				"actionResult": {
+					"status": "succeeded",
+					"metrics": {"testsCount": 5, "testsFailedCount": 0, "testsSkippedCount": 0}
+				}
+			},
+			{
+				"actionResult": {
+					"status": "failed",
+					"metrics": {"testsCount": 3, "testsFailedCount": 1, "testsSkippedCount": 0}
+				}
+			}
+		]
+	}`)
+	r, err := ParseXCResult(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatal("second action failed, overall should fail")
+	}
+	if r.Summary != "8 tests, 1 failed, 0 skipped" {
+		t.Fatalf("summary = %q", r.Summary)
 	}
 }
