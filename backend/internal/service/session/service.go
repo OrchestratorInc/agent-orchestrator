@@ -2714,6 +2714,7 @@ func withAPICause(mapped, cause error) error {
 }
 
 func mapSessionError(err error) error {
+	var workerLimit *domain.WorkerLimitError
 	var relaunchErr *sessionmanager.RelaunchError
 	var importRefusedErr *ports.ImportRefusedError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
@@ -2724,6 +2725,8 @@ func mapSessionError(err error) error {
 		return nil
 	case errors.Is(err, sessionmanager.ErrNotFound):
 		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	case errors.As(err, &workerLimit):
+		return apierr.Conflict("WORKER_LIMIT_REACHED", workerLimit.Error(), nil)
 	case errors.Is(err, ErrPRNotOpen):
 		return apierr.Conflict("PR_NOT_OPEN", "PR is not open", nil)
 	case errors.Is(err, ports.ErrAgentAccountUnknown):

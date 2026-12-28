@@ -50,7 +50,7 @@ type taskPreparation struct {
 // worktree work. The agent starts once the page names one (StartTaskAgent);
 // project post-create commands still wait for an explicit Start Task action.
 func (m *Manager) PrepareTaskWorkspace(ctx context.Context, project domain.ProjectRecord) (domain.TaskPreparationToken, error) {
-	if project.ID == "" {
+	if project.ID == "" || m.skipTaskPreparation {
 		return "", nil
 	}
 	m.noteTaskSpawnActivity()

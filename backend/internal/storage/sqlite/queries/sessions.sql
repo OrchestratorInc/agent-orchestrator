@@ -451,6 +451,12 @@ FROM sessions WHERE is_terminated = 0 ORDER BY +project_id, num;
 SELECT DISTINCT harness FROM sessions
 WHERE is_terminated = 0 AND activity_state <> 'exited';
 
+-- name: CountLiveWorkers :one
+SELECT COUNT(*) FROM sessions
+WHERE kind = 'worker' AND is_terminated = 0 AND is_task_preparation = 0
+    AND provision_state <> 'failed'
+    AND (import_source = '' OR json_extract(import_source, '$.adopted') = 1);
+
 -- name: ListPreviewSessions :many
 -- Live workers with only the columns the preview poller reads.
 SELECT id, workspace_path, preview_url, preview_revision

@@ -8,6 +8,9 @@ By default the project's orchestrator receives the task, plans it, and starts
 workers. With `--worker`, a single worker session takes it directly; use that
 for a small, one-off change.
 
+If `--worker` returns [`WORKER_LIMIT_REACHED`](spawn.md), keep the brief and
+retry after a local worker is archived. The task was not queued.
+
 ## Syntax
 
 ```

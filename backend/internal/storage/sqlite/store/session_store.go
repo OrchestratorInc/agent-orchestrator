@@ -16,6 +16,13 @@ import (
 
 // ---- sessions ----
 
+// SetWorkerLimit configures worker admission at daemon startup. Zero leaves it unlimited.
+func (s *Store) SetWorkerLimit(limit int) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.workerLimit = limit
+}
+
 // CreateSession assigns a per-project identity or a global standalone identity
 // and inserts the record. The next-num read and insert share writeMu, so two
 // concurrent creates cannot collide.
@@ -155,6 +162,16 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return domain.SessionRecord{}, false, errors.Errorf("find session for automation run %s: %w", *rec.AutomationRunID, err)
+		}
+	}
+
+	if s.workerLimit > 0 && rec.Kind == domain.KindWorker && !rec.IsTerminated && !rec.NeedsImportResume() {
+		count, err := q.CountLiveWorkers(ctx)
+		if err != nil {
+			return domain.SessionRecord{}, false, errors.Errorf("count live workers: %w", err)
+		}
+		if count >= int64(s.workerLimit) {
+			return domain.SessionRecord{}, false, &domain.WorkerLimitError{Limit: s.workerLimit}
 		}
 	}
 

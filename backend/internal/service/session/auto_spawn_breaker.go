@@ -323,7 +323,7 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	if code == "AUTO_SPAWN_PAUSED" {
 		return
 	}
-	if code == "SPAWN_CANCELLED" || errors.Is(err, context.Canceled) {
+	if code == "WORKER_LIMIT_REACHED" || code == "SPAWN_CANCELLED" || errors.Is(err, context.Canceled) {
 		s.autoSpawns.finish(attempt, "", "", s.now())
 		return
 	}

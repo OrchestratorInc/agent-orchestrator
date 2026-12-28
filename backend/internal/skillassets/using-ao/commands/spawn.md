@@ -15,6 +15,11 @@ To forward a file from this chat, give its `.ao/attachments/…` path.
 Repeat `--attach` for up to eight files. Retry the same files and text with
 the same `--client-message-id` if delivery is uncertain.
 
+If the daemon returns `WORKER_LIMIT_REACHED`, it started no new worker and
+queued no request. Keep the task and retry after a worker is archived.
+The daemon's `AO_MAX_CONCURRENT_SESSIONS` setting applies across local projects
+and standalone workers. Zero or unset allows unlimited workers.
+
 ## Syntax
 
 ```

@@ -456,6 +456,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		ReconcileWorkers:    startupReconcileWorkers,
 		CodexOperationGate:  codexOperationGate,
 		TerminateOnPRMerge:  cfg.TerminateOnPRMerge,
+		SkipTaskPreparation: cfg.MaxConcurrentSessions > 0,
 	})
 	mgr.SetAgentReadiness(agentReadiness)
 	scmProvider := newMultiSCMProvider(cfg.GitLab, log)

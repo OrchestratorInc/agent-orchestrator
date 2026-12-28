@@ -363,6 +363,22 @@ func TestAutoSpawnPauseShowsOnlyReadableMessages(t *testing.T) {
 	}
 }
 
+func TestWorkerLimitDoesNotPauseAutomaticStarts(t *testing.T) {
+	svc, _, fc, _ := newBreakerService(t)
+	fc.spawnErr = fmt.Errorf("spawn: %w: %w", sessionmanager.ErrSpawnCreate, &domain.WorkerLimitError{Limit: 2})
+	for range autoSpawnFailureLimit + 1 {
+		_, _, _, err := svc.Spawn(t.Context(), intakeStart)
+		var api *apierr.Error
+		if !errors.As(err, &api) || api.Kind != apierr.KindConflict || api.Code != "WORKER_LIMIT_REACHED" {
+			t.Fatalf("at capacity: %v", err)
+		}
+	}
+	fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil {
+		t.Fatalf("after a worker slot opens: %v", err)
+	}
+}
+
 func TestAutoSpawnCancelledStartsNeverCount(t *testing.T) {
 	svc, _, fc, attempts := newBreakerService(t)
 	fc.spawnErr = context.Canceled
