@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 	cloudAccounts: [] as unknown[] | undefined,
 	baseUrl: "https://cloud.example.org",
 	userId: "first",
+	orgId: "team",
 	localRefresh: vi.fn(),
 	cloudRefreshLimits: vi.fn(),
 	cloudLimits: [] as unknown[] | null | undefined,
@@ -39,6 +40,7 @@ vi.mock("../../hooks/useUsageReport", () => ({
 		return { data: undefined, isLoading: false, isFetching: false, error: null, isPlaceholderData: false, refetch: mocks.reportRefetch };
 	},
 }));
+vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: mocks.orgId } }) }));
 vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ baseUrl: mocks.baseUrl, userId: mocks.userId }) }));
 vi.mock("../../hooks/useAgentAccounts", async (original) => ({
 	...await original<typeof import("../../hooks/useAgentAccounts")>(),
@@ -91,6 +93,7 @@ describe("UsageView", () => {
 		mocks.cloudAccounts = [];
 		mocks.cloudAccountsError = null;
 		mocks.userId = "first";
+		mocks.orgId = "team";
 		mocks.baseUrl = "https://cloud.example.org";
 		mocks.cloudLimits = [];
 		mocks.cloudError = null;
@@ -540,9 +543,9 @@ describe("UsageView", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		first.unmount();
 		expect(useUiStore.getState().globalToasts).toEqual([]);
-		for (const field of ["userId", "baseUrl"] as const) {
+		for (const field of ["userId", "orgId", "baseUrl"] as const) {
 			const original = mocks[field];
-			mocks[field] = field === "userId" ? "second" : "https://other.example.org";
+			mocks[field] = field === "baseUrl" ? "https://other.example.org" : "second";
 			const other = renderView({ initialScope: "cloud" }, client);
 			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 			other.unmount();
@@ -597,7 +600,50 @@ describe("UsageView", () => {
 		expect(useUiStore.getState().globalToasts).toEqual([]);
 	});
 
-	it.each(["successful retry", "newer reading"])("keeps a failed Cloud refresh after account list recovery until a %s", async (recovery) => {
+	it.each(["local", "cloud"] as const)("keeps an earlier %s warning when a retry is abandoned on unmount", async (initialScope) => {
+		const user = userEvent.setup();
+		const client = new QueryClient();
+		mocks.cloudAvailable = true;
+		mocks.planAvailable = true;
+		const at = "2026-12-01T10:00:00Z";
+		mocks.localAccounts = [{ id: "work", provider: "codex", signedIn: true, limits: { fetchedAt: at } }];
+		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json" }];
+		mocks.cloudLimits = [{ accountId: "work", observedAt: at }];
+		const retry = Promise.withResolvers<void>();
+		const action = initialScope === "local" ? mocks.localRefresh : mocks.cloudRefreshLimits;
+		action.mockRejectedValueOnce(new Error("Vendor unavailable")).mockReturnValueOnce(retry.promise);
+		const first = renderView({ initialScope }, client);
+		const click = (name: string) => user.click(screen.getByRole("button", { name }));
+		await click("Refresh");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Vendor unavailable");
+		await click("Refresh");
+		expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+		first.unmount();
+		// The action returns normally after discarding the late response.
+		retry.resolve();
+		await waitFor(() => expect(client.isMutating()).toBe(0));
+		if (initialScope === "cloud") {
+			mocks.orgId = "other";
+			const other = renderView({ initialScope }, client);
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+			other.unmount();
+			mocks.orgId = "team";
+		}
+		renderView({ initialScope: "cloud", initialView: "aoCloud" }, client);
+		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		await click("Limits");
+		if (initialScope === "local") {
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+			await click("Local");
+		}
+		expect(screen.getByRole("alert")).toHaveTextContent("Vendor unavailable");
+		await click("Refresh");
+		await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+		expect(action).toHaveBeenCalledTimes(3);
+	});
+
+	it.each(["successful retry", "newer reading", "first reading for another subscription"])("keeps a failed Cloud refresh after account list recovery until a %s", async (recovery) => {
 		const user = userEvent.setup();
 		const client = new QueryClient();
 		mocks.cloudAvailable = true;
@@ -617,6 +663,9 @@ describe("UsageView", () => {
 		// The failed vendor refresh reloads accounts without replacing quotas.
 		mocks.cloudAccountsError = null;
 		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json", validationState: "valid" }];
+		if (recovery === "first reading for another subscription") {
+			mocks.cloudAccounts.push({ id: "home", agent: "codex", credentialType: "auth_json" });
+		}
 		await click("Cloud");
 		expect(screen.getByRole("alert")).toHaveTextContent("Quota refresh failed");
 		expect(screen.getByText(/^Showing numbers from/)).toBeInTheDocument();
@@ -627,11 +676,22 @@ describe("UsageView", () => {
 			await waitFor(() => expect(client.isMutating()).toBe(0));
 		} else {
 			await click("Local");
-			mocks.cloudLimits = [{ ...reading, observedAt: "2026-12-01T10:01:00Z" }];
+			const fresh = { ...reading, observedAt: "2026-12-01T10:01:00Z" };
+			mocks.cloudLimits = [fresh];
 			await click("Cloud");
+			if (recovery === "first reading for another subscription") {
+				expect(screen.getByRole("alert")).toHaveTextContent("Quota refresh failed");
+				await click("Local");
+				mocks.cloudLimits.push({ ...fresh, accountId: "home" });
+				await click("Cloud");
+			}
 		}
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(screen.queryByText(/^Showing numbers from/)).not.toBeInTheDocument();
+		await click("Local");
+		mocks.cloudAccounts.push({ id: "new", agent: "codex", credentialType: "auth_json" });
+		await click("Cloud");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(mocks.cloudRefreshLimits).toHaveBeenCalledTimes(recovery === "successful retry" ? 2 : 1);
 	});
 
@@ -653,7 +713,7 @@ describe("UsageView", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
-	it.each(["userId", "baseUrl"] as const)("discards Cloud errors and pending state when %s changes without unmounting", async (field) => {
+	it.each(["userId", "orgId", "baseUrl"] as const)("discards Cloud errors and pending state when %s changes without unmounting", async (field) => {
 		mocks.cloudAvailable = true;
 		const user = userEvent.setup();
 		const previous = Promise.withResolvers<void>();
@@ -666,7 +726,7 @@ describe("UsageView", () => {
 			await user.click(screen.getByRole("button", { name: "Limits" }));
 		};
 		const first = mocks[field];
-		const second = field === "userId" ? "second" : "https://other.example.org";
+		const second = field === "baseUrl" ? "https://other.example.org" : "second";
 		await user.click(refresh);
 		expect(await screen.findByRole("alert")).toHaveTextContent("First identity failed");
 		await changeIdentity(second);

@@ -1,10 +1,11 @@
 import { ChevronLeft, ChevronRight, Filter, Gauge, RefreshCw } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
 import { hashKey, isCancelledError, useIsFetching, useMutation, useMutationState, useQueryClient, type MutationState, type QueryKey } from "@tanstack/react-query";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountsQueryKey, useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { useNow } from "../../hooks/useNow";
 import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
@@ -55,14 +56,20 @@ const PERIODS = [
 ] as const;
 
 type ReadingTimes = Map<string, string | undefined>;
-type LimitSnapshot = { owner: string; viewId: string; times: ReadingTimes };
+type LimitSnapshot = {
+	owner: string;
+	viewId: string;
+	generation: number;
+	accountsKnown: boolean;
+	times: ReadingTimes;
+};
 
 // Cache polls advance dataUpdatedAt even when nothing changed. Subscriptions
 // covered by the request need a newer reading or their first one.
-function readingsSuperseded(before: ReadingTimes, current: ReadingTimes) {
+function readingsSuperseded({ times: before, accountsKnown }: LimitSnapshot, current: ReadingTimes) {
 	for (const [id, at] of current) {
 		// A new subscription must not inherit another account's failure.
-		if (before.size > 0 && !before.has(id)) continue;
+		if (accountsKnown && !before.has(id)) continue;
 		const observed = Date.parse(at ?? "");
 		const previous = before.get(id);
 		if (!Number.isFinite(observed) || (previous && observed <= Date.parse(previous))) return false;
@@ -75,18 +82,25 @@ function readingsSuperseded(before: ReadingTimes, current: ReadingTimes) {
 function useLimitRefresh(
 	key: QueryKey,
 	refresh: () => Promise<unknown>,
+	accountsKnown: boolean,
 	readingTimes: () => ReadingTimes,
 ) {
+	const client = useQueryClient();
 	const viewId = useId();
 	const owner = hashKey(key);
-	const mutationKey = ["usage-refresh", ...key];
+	const mutationKey = useMemo(() => ["usage-refresh", owner], [owner]);
+	const generation = useRef(0);
+	useEffect(() => () => { generation.current++; }, [owner]);
 	const mutation = useMutation({
 		mutationKey,
-		mutationFn: async (_snapshot: LimitSnapshot) => {
+		mutationFn: async (snapshot: LimitSnapshot) => {
 			try {
-				await refresh();
+				// An unmounted caller can return normally after discarding the
+				// response. Local can also return the accounts it actually wrote.
+				const result = await refresh();
+				return result !== undefined || snapshot.generation === generation.current;
 			} catch (error) {
-				if (isCancelledError(error)) return;
+				if (isCancelledError(error)) return false;
 				// This page handles the rejection inline. Mark our own error as
 				// expected for the renderer reporter without changing a shared error.
 				const message = error instanceof Error ? error.message : String(error);
@@ -94,19 +108,29 @@ function useLimitRefresh(
 			}
 		},
 	});
-	// Reopening Usage loses the observer, but the latest result for this
-	// source is still cached. Within one view, respect the observer's reset
-	// on sign-in changes. Pending state belongs to the initiating view.
-	const latest = useMutationState<MutationState<void, Error, LimitSnapshot>>({
+	// Only a confirmed result replaces an earlier failure. Pending and
+	// abandoned retries leave the last outcome intact across a remount.
+	const settled = useMutationState<MutationState<boolean, Error, LimitSnapshot>>({
 		filters: { mutationKey, exact: true },
-	}).at(-1);
-	const { variables: snapshot, error } = latest && latest.variables?.viewId !== viewId ? latest : mutation;
-	const active = snapshot?.owner === owner;
+	}).findLast((state) => state.error || state.data === true);
+	const snapshot = settled?.variables;
+	// Respect the observer reset on a sign-in change within the same view.
+	const active = snapshot?.owner === owner && (snapshot.viewId !== viewId || mutation.variables?.owner === owner);
+	const failure = active && settled?.error;
+	const recovered = Boolean(failure && accountsKnown && readingsSuperseded(snapshot, readingTimes()));
+	useEffect(() => {
+		if (!recovered) return;
+		// Once recovered, adding another unread account must not revive this
+		// error. Retire only this page's attempts through the recovered one.
+		const cache = client.getMutationCache();
+		const attempts = cache.findAll({ mutationKey, exact: true });
+		const index = attempts.findIndex((attempt) => attempt.state.variables === snapshot);
+		for (const attempt of attempts.slice(0, index + 1)) cache.remove(attempt);
+	}, [client, mutationKey, recovered, snapshot]);
 	return {
-		start: () => mutation.mutate({ owner, viewId, times: readingTimes() }),
+		start: () => mutation.mutate({ owner, viewId, generation: generation.current, accountsKnown, times: readingTimes() }),
 		pending: mutation.variables?.owner === owner && mutation.isPending,
-		error: active && error && !readingsSuperseded(snapshot.times, readingTimes())
-			? error : null,
+		error: failure && !recovered ? failure : null,
 	};
 }
 
@@ -161,7 +185,8 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const cloudActions = useCloudAgentAccountActions();
 
 	const { baseUrl, userId } = useCloudCp(false);
-	const localRefresh = useLimitRefresh(agentAccountsQueryKey, accountActions.refresh, () => {
+	const { org } = useCloudOrg(false);
+	const localRefresh = useLimitRefresh(agentAccountsQueryKey, accountActions.refresh, accounts.data !== undefined, () => {
 		const times: ReadingTimes = new Map();
 		for (const group of groupAccounts(accounts.data ?? [])) {
 			for (const account of group.accounts) {
@@ -172,7 +197,9 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 		}
 		return times;
 	});
-	const cloudRefresh = useLimitRefresh(cloudAgentAccountLimitsQueryKey(baseUrl, userId), cloudActions.refreshLimits, () => {
+	// Keep the page's warning and pending state with the requesting org.
+	const cloudRefreshKey = [...cloudAgentAccountLimitsQueryKey(baseUrl, userId), org?.id];
+	const cloudRefresh = useLimitRefresh(cloudRefreshKey, cloudActions.refreshLimits, cloudAccounts.data !== undefined, () => {
 		const readings = new Map(cloudLimits.data?.map((reading) => [reading.accountId, reading.observedAt]));
 		// Accounts may reload independently after a failed refresh. Keep cached
 		// timestamps until we know which subscriptions are still present.
