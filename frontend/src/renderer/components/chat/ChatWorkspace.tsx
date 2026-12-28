@@ -4519,6 +4519,8 @@ const CHAT_ESTIMATED_TURN_HEIGHT = 600;
 // Off the 1/64px layout grid, so no measured row equals it and goes uncached.
 const CHAT_ESTIMATED_BUBBLE_TURN_HEIGHT = 200.3;
 const CHAT_TURN_GAP = 18;
+/** The gap between rows inside one turn (`gap-2.5`). */
+const CHAT_ROW_GAP = 10;
 const CHAT_INITIAL_VIEWPORT_HEIGHT = 800;
 /**
  * Space the minimap needs between the text column and its track. The hovered
@@ -6227,7 +6229,8 @@ export function Timeline({
 			// started its hidden worker). It takes no room, not the estimate, and gives back
 			// the gap that follows it, so the turns around it sit one gap apart.
 			const drawsNothing = collapseEmptyTurns && element.childElementCount > 0 && element.textContent === "" && element.getBoundingClientRect().height - (parseFloat(getComputedStyle(element).paddingTop) || 0) <= 0;
-			const size = drawsNothing ? -turnGap : measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT;
+			const tucked = element.hasAttribute("data-continues-turn") ? CHAT_TURN_GAP - CHAT_ROW_GAP : 0;
+			const size = drawsNothing ? -turnGap : (measureElement(element, entry, instance) || CHAT_ESTIMATED_TURN_HEIGHT) - tucked;
 			// Rows re-measure at the new width a frame after the viewport's last
 			// resize, with no further resize to restore after them: one above the
 			// anchored row would push it a line. Fresh from a resize run, a row that
@@ -6416,20 +6419,23 @@ export function Timeline({
 	// while its members hold, so the row gaps and the stamped messages update only when a stamp comes or goes.
 	const timeStamped = useStableSet(useMemo(() => (bubbleReplies ? timeStampedMessageIds(groups.flatMap((group) => group.items.filter(stampable)), stampedSince) : NO_TIME_STAMPS), [bubbleReplies, groups, stampedSince]));
 	const timeStamps = useTimeStamps(timeStamped);
+	const continuesTurn = useMemo(() => groups.map((_, index) => continuesTurnAbove(groups, index)), [groups]);
 	const rowGapsAbove = useMemo(
 		() => (paddedRows
-			? groups.map((group, index): { gap: number; joined?: "user" | "bot" } => plainJoinedAbove[index]
-				? { gap: 4 }
-				: bubbleRowGapAbove(
+			? groups.map((group, index): { gap: number; joined?: "user" | "bot" } => {
+				if (plainJoinedAbove[index]) return { gap: 4 };
+				const above = bubbleRowGapAbove(
 					groups[index - 1],
 					group,
 					Boolean(bubbleChatEnabled && botEraGroups[index - 1]),
 					Boolean(bubbleChatEnabled && botEraGroups[index]),
 					timeStamped,
 					firstNewMessageId,
-				))
+				);
+				return continuesTurn[index] && above.gap === CHAT_TURN_GAP ? { ...above, gap: CHAT_ROW_GAP } : above;
+			})
 			: undefined),
-		[paddedRows, groups, plainJoinedAbove, bubbleChatEnabled, botEraGroups, timeStamped, firstNewMessageId],
+		[paddedRows, groups, plainJoinedAbove, bubbleChatEnabled, botEraGroups, timeStamped, firstNewMessageId, continuesTurn],
 	);
 	const renderedGroups = virtualized
 		? virtualRows.map((row) => ({ group: groups[row.index]!, row, index: row.index }))
@@ -7938,6 +7944,9 @@ export function Timeline({
 								data-bubble-bot-joins-below={rowGapsAbove?.[index + 1]?.joined === "bot" ? "" : undefined}
 								data-chat-scroll-anchor={groupHasHumanPrompt(group) && !waits(group) ? "" : undefined}
 								data-chat-turn={group.key}
+								// Drawn 8px up (18px turn gap less the 10px row gap); measureElement gives it back.
+								data-continues-turn={!paddedRows && continuesTurn[index] ? "" : undefined}
+								className="data-[continues-turn]:-mt-2"
 							>
 								{group.key === findGapGroupKey ? <div role="note" className="py-3 text-center text-caption text-muted-foreground">{t("chat.find.gap")}</div> : null}
 								<WorkerUpdateIndexContext.Provider value={workerUpdateIndex}>
@@ -10669,6 +10678,18 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		return own || merged.live || (merged.outcome !== undefined && merged.outcome.state !== "completed") ? [merged] : [];
 	});
 	return inDrawOrder(parts, placed, byTurn);
+}
+
+/** A report drawn where it arrived, or the rest of the turn it cut: a row of that turn, so a row's gap above it rather than a turn's. */
+function continuesTurnAbove(groups: readonly TimelineGroup[], index: number): boolean {
+	const group = groups[index];
+	if (!group || index === 0) return false;
+	if (group.arrivedMidTurn) return true;
+	let above = index - 1;
+	if (!groups[above]!.arrivedMidTurn) return false;
+	while (above > 0 && groups[above]!.arrivedMidTurn) above -= 1;
+	const cut = groups[above]!;
+	return !cut.arrivedMidTurn && cut.turnId !== undefined && cut.turnId === group.turnId;
 }
 
 /** A group with rows left, still running, or ending other than completed, so a failure never vanishes with its rows. */
