@@ -1443,7 +1443,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				dismissed={dismissedBanners}
 				onDismiss={dismissBanner}
 			/>
-			{conversation.error ? <DismissibleBanner copy={errorBanner("load", conversation.error)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="offline" action={conversationRetry.retrying ? "Retrying…" : "Retry"} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
+			{conversation.error ? <DismissibleBanner copy={errorBanner("load", conversation.error)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="offline" action="Retry" progress={conversationRetry.retrying ? "Refreshing conversation…" : undefined} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
 			{conversation.actionError && conversation.actionError !== conversation.error ? <DismissibleBanner copy={errorBanner("action", conversation.actionError)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="error" /> : null}
 			{rolledBack ? <DismissibleBanner copy={rolledBackBanner(rolledBack)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="muted" icon={{ ios: "arrow.uturn.backward", android: "undo" }} /> : null}
 		</>

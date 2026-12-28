@@ -1,7 +1,8 @@
+import { LoadingState } from "../../../lib/LoadingState";
 import { useFocusEffect, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewInstance } from "react-native";
+import { FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewInstance } from "react-native";
 import { useLargeTitle } from "../../../lib/largeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
@@ -469,7 +470,7 @@ export default function FleetScreen() {
 						<UnpairedState />
 					) : emptyView === "loading" ? (
 						<View style={styles.center}>
-							<ActivityIndicator color={t.accent} />
+							<LoadingState label="Loading workers" />
 						</View>
 					) : emptyView === "cloud" ? (
 						<EmptyState

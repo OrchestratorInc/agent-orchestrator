@@ -1,3 +1,4 @@
+import { LoadingState } from "../LoadingState";
 import { Stack, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight, useIsFocused } from "expo-router/react-navigation";
 import * as Crypto from "expo-crypto";
@@ -54,7 +55,6 @@ import {
 	mobileInterfaceTransitionRecoveryMessage,
 	useInterfaceTransitionWith,
 } from "../session/useInterfaceTransition";
-import { Spinner } from "../Spinner";
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import { useAppSnapshot } from "../store";
 import type { Theme } from "../theme";
@@ -994,7 +994,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const composerShown = current === "chat" && Boolean(snapshot);
 	const agentOnItsWay = sessionNotice?.kind === "waking" || sessionNotice?.kind === "retrying" || (sessionNotice?.kind === "stage" && Boolean(stageTitle));
 	const queuePlaceholder = agentOnItsWay ? `Queued until ${cloudAgentLabel(harness)} is ready` : undefined;
-	const retryAction = busyAction === "retry" ? "Retrying…" : "Retry";
+	const retryProgress = busyAction === "retry" ? "Starting session…" : undefined;
 	const failureBody = (message: string, detail: string | undefined) => [message, detail?.slice(-200)].filter(Boolean).join(" ");
 
 	const banners = (
@@ -1032,7 +1032,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 				// nothing to retry, as the desktop says.
 				<InlineBanner tone="muted" icon="warning" title="This session isn't running" body={sessionNotice.problem.message ?? "Its cloud workspace is no longer running."} />
 			) : sessionNotice?.kind === "start_failed" || sessionNotice?.kind === "workspace_failed" ? (
-				checklist ? null : <InlineBanner accessibilityRole="alert" tone="danger" icon="warning" title="The session failed to start" body={failureBody(sessionNotice.problem.message, "detail" in sessionNotice.problem ? sessionNotice.problem.detail : undefined)} action={retryAction} onPress={busyAction ? undefined : retryStart} />
+				checklist ? null : <InlineBanner accessibilityRole="alert" tone="danger" icon="warning" title="The session failed to start" body={failureBody(sessionNotice.problem.message, "detail" in sessionNotice.problem ? sessionNotice.problem.detail : undefined)} action="Retry" progress={retryProgress} onPress={busyAction ? undefined : retryStart} />
 			) : sessionNotice?.kind === "retrying" ? (
 				// A first start reads as the checklist; only a retry's reason joins it.
 				checklist ? <InlineBanner tone="muted" icon="busy" title="Still starting" body={sessionNotice.problem.message} />
@@ -1081,7 +1081,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					onSecondary={canSwitch ? requestSwitch : undefined}
 				/>
 			) : null}
-			{conversation.error && snapshot ? <InlineBanner tone="danger" icon="offline" title="Showing the last update" body={conversation.error} action={conversationRetry.retrying ? "Retrying…" : "Retry"} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
+			{conversation.error && snapshot ? <InlineBanner tone="danger" icon="offline" title="Showing the last update" body={conversation.error} action="Retry" progress={conversationRetry.retrying ? "Refreshing conversation…" : undefined} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
 		</>
 	);
 
@@ -1134,7 +1134,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 				{startup ? (
 					<View style={styles.startupLoading}><SessionStartupStatus startup={startup} onRetry={retryStart} retrying={busyAction === "retry"} /></View>
 				) : (
-					<View style={styles.center}><Spinner accessibilityLabel="Loading conversation" /></View>
+					<View style={styles.center}><LoadingState label="Loading conversation" /></View>
 				)}
 				{switchCard}
 			</View>

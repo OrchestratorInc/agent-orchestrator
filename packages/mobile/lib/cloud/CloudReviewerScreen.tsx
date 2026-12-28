@@ -1,3 +1,4 @@
+import { LoadingState } from "../LoadingState";
 import * as Crypto from "expo-crypto";
 import { useNavigation } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
@@ -9,7 +10,6 @@ import { ChatTimeline } from "../chat/ChatTimeline";
 import { CloudChatScope } from "../chat/cloudRenderSource";
 import { ReviewerComposer } from "../chat/ReviewerComposer";
 import { useChatKeyboard } from "../chat/useChatKeyboard";
-import { Spinner } from "../Spinner";
 import { SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
@@ -76,7 +76,7 @@ function CloudReviewerChat({ reviewId, sessionId, title }: { reviewId: string; s
 
 	if (status === "signed-out") return <CloudSignIn />;
 	if (!session && readError) return <EmptyState icon="chat" title="Reviewer chat unavailable" message={readError} action={<Button title="Try again" icon="refresh" onPress={() => setReadAttempt((count) => count + 1)} />} />;
-	if (conversation.loading && !conversation.snapshot) return <View style={styles.center}><Spinner size="large" accessibilityLabel="Loading reviewer chat" /></View>;
+	if (conversation.loading && !conversation.snapshot) return <View style={styles.center}><LoadingState label="Loading reviewer chat" /></View>;
 	if (!conversation.snapshot) return <EmptyState icon="chat" title="Reviewer chat unavailable" message={conversation.error || "The reviewer conversation has not started yet."} action={<Button title="Try again" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} />;
 
 	return <KeyboardAvoidingView style={[styles.screen, { paddingTop: glassInset }, chatKeyboard.rootStyle]} behavior={chatKeyboard.behavior} keyboardVerticalOffset={chatKeyboard.keyboardVerticalOffset}>

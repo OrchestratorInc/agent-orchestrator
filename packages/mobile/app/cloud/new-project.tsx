@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
@@ -16,7 +17,6 @@ import { placementFor } from "../../lib/localProject/placement";
 import { useNewLocalProject } from "../../lib/localProject/useNewLocalProject";
 import { useFormFocus } from "../../lib/formFocus";
 import { useLeaveSheetThen } from "../../lib/sheetHandoff";
-import { Spinner } from "../../lib/Spinner";
 import { useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
@@ -123,7 +123,7 @@ function CloudBody({ placement, onCreated, onCancel, onBusyChange, leaveFor }: B
 			/>
 		);
 	} else if (!project.org) {
-		body = <View style={styles.center}><Spinner size="large" accessibilityLabel="Loading Orchestrator Cloud" /></View>;
+		body = <View style={styles.center}><LoadingState label="Loading Orchestrator Cloud" /></View>;
 	} else {
 		body = <NewProjectForm project={project} onConnectAgent={connectAgent} placement={placement} focus={focus} />;
 	}

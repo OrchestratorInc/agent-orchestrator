@@ -16,6 +16,7 @@ import {
 import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
 import { retryDetail } from "../retryDetail";
+import { LoadingState } from "../LoadingState";
 import { Spinner } from "../Spinner";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { space } from "../tokens";
@@ -274,7 +275,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 
 	const loading = sharing.accessLoading && sharing.linksLoading;
 	const header = <Stack.Screen options={{ title: SHARE_COPY.title }} />;
-	if (loading) return <>{header}<View style={styles.center}><Spinner size="large" /></View></>;
+	if (loading) return <>{header}<View style={styles.center}><LoadingState label="Loading sharing settings" /></View></>;
 
 	const workspaceName = workspaceDisplayName(workspace?.displayName);
 	const others = sharing.links.length - 1;

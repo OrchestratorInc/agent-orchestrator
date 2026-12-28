@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, RefreshControl, SectionList, StyleSheet, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
@@ -293,7 +294,7 @@ function PRList() {
 				ListEmptyComponent={
 					(loading && prs.length === 0) || (archivedLoading && filtered.length === 0) ? (
 						<View style={styles.center}>
-							<Spinner color={t.accent} accessibilityLabel="Loading pull requests" />
+							<LoadingState label="Loading pull requests" />
 						</View>
 					) : filtered.length === 0 ? (
 						error ? (

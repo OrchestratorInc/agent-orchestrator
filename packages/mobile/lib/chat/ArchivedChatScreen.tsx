@@ -203,7 +203,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 			{/* A refresh that failed over saved history, as the live chat shows it:
 			    the machine can answer the board and still fail this conversation. */}
 			{snapshot && loadError && dismissedError !== loadError.key ? (
-				<InlineBanner tone="danger" icon="offline" title={loadError.title} body={loadError.body} action={conversationRetry.retrying ? "Retrying…" : "Retry"} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} onDismiss={() => setDismissedError(loadError.key)} />
+				<InlineBanner tone="danger" icon="offline" title={loadError.title} body={loadError.body} action="Retry" progress={conversationRetry.retrying ? "Refreshing conversation…" : undefined} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} onDismiss={() => setDismissedError(loadError.key)} />
 			) : null}
 			<View style={styles.conversation}>{content}</View>
 			{bar}

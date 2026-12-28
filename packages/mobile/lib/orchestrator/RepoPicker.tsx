@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Feather } from "../icons";
 import { retryDetail } from "../retryDetail";
+import { LoadingState } from "../LoadingState";
 import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
@@ -131,7 +132,7 @@ export function GitHubRepos({ source, cloud, open, picks, taken, busyKey, disabl
 	return (
 		<>
 			{open && (!cloud || repos.length > LONG_REPO_LIST || query) ? <RepoSearchField testID="github-repo-search" value={query} onChange={setQuery} placeholder={cloud ? "Search repos" : source.repos.length ? "Search or paste a link" : "Paste a link"} /> : null}
-			{open && source.loading ? <View style={styles.loading}><Spinner accessibilityLabel="Loading GitHub repos" /></View> : null}
+			{open && source.loading ? <View style={styles.loading}><LoadingState label="Loading GitHub repos" /></View> : null}
 			{rows.map(row)}
 			{open && query.trim() && !rows.length && !source.pending ? <Text style={styles.note}>{`No repos match “${query.trim()}”`}</Text> : null}
 			{open && cloud && source.connected && !source.pending && !repos.length && !source.awaiting.length ? <Text style={styles.note}>No repos to add</Text> : null}

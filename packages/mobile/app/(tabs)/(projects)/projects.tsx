@@ -1,3 +1,4 @@
+import { LoadingState } from "../../../lib/LoadingState";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useMemo, useRef } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, View } from "react-native";
@@ -18,7 +19,6 @@ import { useTabBarFrost } from "../../../lib/frost";
 import type { OrchestratorProjectRow } from "../../../lib/orchestratorView";
 import { ProjectCard } from "../../../lib/project-card";
 import { refreshControlColors } from "../../../lib/refreshControlColors";
-import { Spinner } from "../../../lib/Spinner";
 import { FreshnessLine } from "../../../lib/FreshnessLine";
 import { useMachineFreshness } from "../../../lib/useMachineFreshness";
 import { useApp } from "../../../lib/store";
@@ -231,7 +231,7 @@ export default function ProjectsScreen() {
 					{largeTitle.header}
 					{largeTitle.accessory}
 					<View style={styles.center}>
-						<Spinner color={t.accent} accessibilityLabel="Loading projects" />
+						<LoadingState label="Loading projects" />
 					</View>
 				</TabPageScroll>
 			) : (

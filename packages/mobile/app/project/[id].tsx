@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
@@ -7,7 +8,6 @@ import { hostRouteMatches } from "../../lib/hostRoute";
 import { useOrchestratorNames } from "../../lib/orchestrator/useOrchestratorPresentation";
 import { orchestratorProjectSections, projectDetailSessions, projectPageStats } from "../../lib/orchestratorView";
 import { ProjectMachineIndicator, ProjectPageHeader } from "../../lib/project-card";
-import { Spinner } from "../../lib/Spinner";
 import { FreshnessLine } from "../../lib/FreshnessLine";
 import { useMachineFreshness } from "../../lib/useMachineFreshness";
 import { rememberLastProject } from "../../lib/lastProject";
@@ -16,7 +16,7 @@ import { useCloud } from "../../lib/cloud/CloudProvider";
 import { CLOUD_HOST_ID, isCloudHost } from "../../lib/cloud/mapping";
 import { useSharedProjects } from "../../lib/cloud/useSharedProjects";
 import type { Theme } from "../../lib/theme";
-import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
+import { useThemedStyles } from "../../lib/ThemeProvider";
 import { useBoardTabBeneath } from "../../lib/useBoardTabBeneath";
 import { useOrchestratorLauncher } from "../../lib/useOrchestratorLauncher";
 import { useRefreshActions } from "../../lib/useRefreshActions";
@@ -56,7 +56,6 @@ export default function ProjectScreen() {
  * new task and no archive: the project is its organization's.
  */
 function SharedProjectScreenContent({ orgId }: { orgId: string }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
 	const navigation = useNavigation();
@@ -83,7 +82,7 @@ function SharedProjectScreenContent({ orgId }: { orgId: string }) {
 			{!entry ? (
 				!loaded ? (
 					<View style={styles.center}>
-						<Spinner color={t.accent} accessibilityLabel="Loading project" />
+						<LoadingState label="Loading project" />
 					</View>
 				) : error ? (
 					<EmptyState icon="warning" title="Couldn't load shared projects" message={error} action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={retrying} onPress={retry} />} />
@@ -115,7 +114,6 @@ function SharedProjectScreenContent({ orgId }: { orgId: string }) {
 }
 
 function ProjectScreenContent() {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
 	const navigation = useNavigation();
@@ -221,7 +219,7 @@ function ProjectScreenContent() {
 			{!hostMatches ? (
 				loading && !config ? (
 					<View style={styles.center}>
-						<Spinner color={t.accent} accessibilityLabel="Loading project" />
+						<LoadingState label="Loading project" />
 					</View>
 				) : (
 					<EmptyState
@@ -236,7 +234,7 @@ function ProjectScreenContent() {
 			) : !row ? (
 				loading ? (
 					<View style={styles.center}>
-						<Spinner color={t.accent} accessibilityLabel="Loading project" />
+						<LoadingState label="Loading project" />
 					</View>
 				) : connection !== "open" ? (
 					linkHealth === "phone-offline" ? (

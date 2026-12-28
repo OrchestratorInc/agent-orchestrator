@@ -213,7 +213,7 @@ describe("ArchivedChatScreen", () => {
 			expect(banner.props).toMatchObject({ title: "Couldn't refresh the conversation", body: "Request failed (500)", action: "Retry" });
 			act(() => { banner.props.onPress(); });
 			expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
-			expect(banner.props.action).toBe("Retrying…");
+			expect(banner.props.progress).toBe("Refreshing conversation…");
 			expect(banner.props.onPress).toBeUndefined();
 			expect(tree.root.findAllByType("ChatTimeline" as never)).toHaveLength(1);
 			await act(async () => { request.resolve(); });

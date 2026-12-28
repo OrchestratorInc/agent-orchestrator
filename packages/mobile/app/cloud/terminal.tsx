@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect } from "react";
 import { AppState, View } from "react-native";
@@ -8,7 +9,6 @@ import { useCloudSessionOrg } from "../../lib/cloud/sessionOrg";
 import { CloudTerminalView } from "../../lib/cloud/CloudTerminalView";
 import { CloudSignIn } from "../../lib/cloud/components";
 import type { CloudTerminalKind } from "../../lib/cloud/types";
-import { Spinner } from "../../lib/Spinner";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
@@ -62,7 +62,7 @@ export default function CloudTerminalRoute() {
 						action={<Button title="Try again" icon="refresh" loading={retrying} onPress={retry} />}
 					/>
 				) : (
-					<Spinner accessibilityLabel="Loading" />
+					<LoadingState label="Opening terminal" />
 				)}
 			</View>
 		);

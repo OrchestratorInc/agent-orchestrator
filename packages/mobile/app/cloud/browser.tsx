@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppState, View } from "react-native";
@@ -12,7 +13,6 @@ import { useCloudSessionOrg } from "../../lib/cloud/sessionOrg";
 import { browserAddress } from "../../lib/preview/browserAddress";
 import { BrowserHeaderTitle } from "../../lib/preview/BrowserHeaderTitle";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
-import { Spinner } from "../../lib/Spinner";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
@@ -89,7 +89,7 @@ export default function CloudBrowserRoute() {
 						action={<Button title="Try again" icon="refresh" loading={retrying} onPress={retry} />}
 					/>
 				) : (
-					<Spinner accessibilityLabel="Loading" />
+					<LoadingState label="Opening browser" />
 				)}
 			</View>
 		);

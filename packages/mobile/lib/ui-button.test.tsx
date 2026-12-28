@@ -80,6 +80,7 @@ describe("Button", () => {
 		const pressable = render(<Button title="Connect" loading onPress={() => {}} />);
 		expect(pressable.props.accessibilityRole).toBe("button");
 		expect(pressable.props.accessibilityLabel).toBe("Connect");
+		expect(pressable.findByType("Text" as never).props.children).toBe("Connect");
 		expect(pressable.props.accessibilityState).toEqual({ disabled: true, busy: true });
 		expect(renderer!.root.findAllByType("ActivityIndicator" as never)).toHaveLength(1);
 	});

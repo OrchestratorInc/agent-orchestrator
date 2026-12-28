@@ -20,6 +20,8 @@ import { turnSettingsParts } from "./turnSettingsModel";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { AppSymbol } from "../AppSymbol";
 import { InlineBanner } from "../InlineBanner";
+import { ConnectionRetry } from "../ConnectionRetry";
+import { Spinner } from "../Spinner";
 import { FreshnessDot } from "../FreshnessDot";
 import { rowDividerWidth } from "../divider";
 import { FLOATING_SHADOW_TIGHT } from "../floatingShadow";
@@ -1170,11 +1172,9 @@ function Composer({
 	const machineNote = requestShown && machineState ? (
 		<View style={styles.machineNote} testID="composer-machine-note">
 			<FreshnessDot tone={machineState.kind === "unreachable" ? "danger" : machineState.kind === "reconnecting" ? "warning" : "muted"} />
-			<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteText}>{machineState.text}</Text>
+			<Text numberOfLines={2} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteText}>{machineState.text}</Text>
 			{machineState.kind === "unreachable" && onRetryMachine ? (
-				<Pressable accessibilityRole="button" accessibilityLabel="Retry connection" disabled={retryingMachine} accessibilityState={{ busy: retryingMachine, disabled: retryingMachine }} hitSlop={12} onPress={() => { haptics.tap(); onRetryMachine(); }}>
-					<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.machineNoteRetry}>{retryingMachine ? "Retrying…" : "Retry"}</Text>
-				</Pressable>
+				<ConnectionRetry busy={retryingMachine} label="Retry connection" onRetry={onRetryMachine} />
 			) : null}
 		</View>
 	) : null;
@@ -1236,7 +1236,7 @@ function Composer({
 	// keeps its stop, so what was said still lands in the draft.
 	const retryFace = machineState?.kind === "unreachable" && onRetryMachine && primary !== "stopDictation" && primary !== "transcribing";
 	const roundButton = retryFace
-		? <Pressable accessibilityRole="button" accessibilityLabel="Retry connection" disabled={retryingMachine} accessibilityState={{ busy: retryingMachine, disabled: retryingMachine }} accessibilityHint={machineState.text} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onRetryMachine(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed]}><View style={[styles.roundDisc, styles.roundRetry]}>{retryingMachine ? <ActivityIndicator size="small" color={t.red} /> : <AppSymbol name="refresh" size={iconSize.sm} weight="bold" color={t.red} />}</View></Pressable>
+		? <Pressable accessibilityRole="button" accessibilityLabel="Retry connection" disabled={retryingMachine} accessibilityState={{ busy: retryingMachine, disabled: retryingMachine }} accessibilityHint={machineState.text} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onRetryMachine(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed]}><View style={[styles.roundDisc, styles.roundRetry]}>{retryingMachine ? <Spinner size={iconSize.md} color={t.accent} /> : <AppSymbol name="refresh" size={iconSize.md} weight="bold" color={t.accent} />}</View></Pressable>
 		: primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
@@ -1756,15 +1756,12 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	roundDisc: { width: COMPOSER_DISC, height: COMPOSER_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
 	roundAccent: { backgroundColor: t.accent },
 	roundStop: Platform.OS === "android" ? { backgroundColor: stopDiscFill(t) } : { backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
-	// Retry while the machine can't be reached: the danger tint, so the one
-	// thing that can be done reads at once.
-	roundRetry: { backgroundColor: t.tintRed },
+	roundRetry: { backgroundColor: t.accentTint },
 	dictating: { backgroundColor: t.red },
 	// The way back to a request the user pushed aside to type instead.
 	restore: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingVertical: space.xxs, paddingLeft: space.lg, paddingRight: space.xxs, borderRadius: radius.pill, borderCurve: "continuous", backgroundColor: t.tintAmber },
 	machineNote: { flexDirection: "row", alignItems: "center", gap: space.xs + 2, paddingHorizontal: space.lg },
 	machineNoteText: { ...type.footnote, flexShrink: 1, color: t.textSecondary },
-	machineNoteRetry: { ...type.footnote, fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.red },
 	restoreText: { fontFamily: "DMSans_600SemiBold", flex: 1, minWidth: 0, color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 	// The context meter's chip: the bar carries the reading, the label names it.
 	contextTrack: { width: 34, height: 4, borderRadius: radius.pill, overflow: "hidden", backgroundColor: t.bgSubtle },

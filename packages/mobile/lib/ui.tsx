@@ -321,9 +321,7 @@ export function Button({
 	const button = (
 		<Pressable
 			accessibilityRole="button"
-			// The label is pinned to the visible title rather than left to the child
-			// text: while a request is in flight the text is replaced by a spinner,
-			// and the control would otherwise announce with no name at all.
+			// Keep the accessible name stable throughout the request.
 			accessibilityLabel={title}
 			accessibilityState={{ disabled: disabled || loading, busy: loading }}
 			android_ripple={feedback.android_ripple}
@@ -343,13 +341,12 @@ export function Button({
 				Platform.OS === "android" ? undefined : style,
 			]}
 		>
-			<View style={[s.btnInner, loading && s.btnHidden]} accessibilityElementsHidden={loading} importantForAccessibility={loading ? "no-hide-descendants" : "auto"}>
-				{icon ? <ChromeGlyph icon={icon} size={iconSize.md} color={ink} /> : null}
+			<View style={[s.btnInner, loading && !icon && s.btnBusy]}>
+				{loading ? <Spinner size={iconSize.md} color={ink} /> : icon ? <ChromeGlyph icon={icon} size={iconSize.md} color={ink} /> : null}
 				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[s.btnText, { color: ink }]}>
 					{title}
 				</Text>
 			</View>
-			{loading ? <Spinner style={StyleSheet.absoluteFill} color={ink} /> : null}
 		</Pressable>
 	);
 	if (Platform.OS !== "android") return button;
@@ -612,10 +609,11 @@ const makeStyles = (t: Theme) =>
 		// Text only: just enough inset for the press state to frame the title.
 		btnGhost: { paddingHorizontal: space.md },
 		btnInactive: { opacity: stateOpacity.disabled },
-		btnHidden: { opacity: 0 },
+		// A text-only button borrows the spinner's width from its two insets.
+		btnBusy: { marginHorizontal: -(iconSize.md + space.xs) / 2 },
 		btnClip: { borderRadius: radius.pill, borderCurve: "continuous", overflow: "hidden" },
 		btnInner: { flexDirection: "row", alignItems: "center", gap: space.xs },
-		btnText: { fontFamily: "DMSans_600SemiBold", fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600", textAlign: "center" },
+		btnText: { flexShrink: 1, fontFamily: "DMSans_600SemiBold", fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600", textAlign: "center" },
 
 		step: {
 			flexDirection: "row",

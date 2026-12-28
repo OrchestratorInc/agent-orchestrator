@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -45,7 +46,6 @@ import { type Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { AgentLogo } from "../../lib/AgentLogo";
 import { rowDividerWidth } from "../../lib/divider";
-import { Spinner } from "../../lib/Spinner";
 import { SwipeToMerge } from "../../lib/SwipeToMerge";
 import { symbols } from "../../lib/symbols";
 import { toolbarIcon } from "../../lib/toolbarIcon";
@@ -285,7 +285,7 @@ function ReviewDetailContent() {
 
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon="git-pull-request" title="Review belongs to another machine" message="Open it from that machine's session." /></View>;
 	if (signedOut) return <View style={styles.center}><EmptyState icon="git-pull-request" title="Signed out of Orchestrator Cloud" message="Sign in from Settings to see this pull request." /></View>;
-	if (!data && !error) return <View style={styles.center}><Spinner size="large" accessibilityLabel="Loading review" /></View>;
+	if (!data && !error) return <View style={styles.center}><LoadingState label="Loading review" /></View>;
 	if (!data || !review) return <EmptyState icon={error ? "warning" : "git-pull-request"} iconColor={error ? t.red : undefined} title={error ? "Could not load review" : "No review found"} message={error || "Orchestrator has no review state for this pull request yet."} action={<Button title="Try again" icon="refresh" loading={reviewRetry.retrying} onPress={reviewRetry.retry} />} />;
 	// One button for the whole session, as on desktop. Automatic review does not lock it.
 	const primaryAction = reviewNowAction(data, review);

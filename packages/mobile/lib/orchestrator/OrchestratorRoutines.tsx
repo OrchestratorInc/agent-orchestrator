@@ -9,8 +9,7 @@ import { InlineHost } from "../native-host";
 import type { Theme } from "../theme";
 import { useThemedStyles, useThemeState } from "../ThemeProvider";
 import { radius, space, type } from "../tokens";
-import { retryDetail } from "../retryDetail";
-import { Button } from "../ui";
+import { InlineBanner } from "../InlineBanner";
 import type { OrchestratorBackend } from "./backend";
 
 /** What went wrong with a routine's last run, in the desktop's words; a run that went well says nothing. */
@@ -42,13 +41,17 @@ export function OrchestratorRoutines({ backend, projectId, revision = 0, readOnl
 	}, [backend, projectId]);
 	useEffect(() => read(), [read, revision]);
 	if (routines.length === 0) {
-		const detail = retryDetail("Routines", readError, "Retry") ?? "Couldn't load routines";
 		return readError ? (
-			<>
-				<Text style={styles.section}>Routines</Text>
-				<Text accessibilityRole="alert" style={styles.error}>{detail}</Text>
-				<Button title="Retry" variant="secondary" loading={retrying} onPress={() => { read(true); }} />
-			</>
+			<InlineBanner
+				tone="muted"
+				icon="history"
+				title="Couldn't load routines"
+				body={readError}
+				action="Retry"
+				progress={retrying ? "Loading routines…" : undefined}
+				onPress={retrying ? undefined : () => { read(true); }}
+				accessibilityRole="alert"
+			/>
 		) : null;
 	}
 

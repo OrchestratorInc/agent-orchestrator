@@ -8,6 +8,7 @@ const fixtures = vi.hoisted(() => ({
 	router: { push: vi.fn(), navigate: vi.fn() },
 	// No backend yet: a cold start from a notification, or the reconnect after an app switch.
 	backend: null as Partial<Pick<ArtifactsBackend, "list" | "versions">> | null,
+	unavailable: undefined as string | undefined,
 	unreachable: false,
 	paired: true as boolean | null,
 	// The board poll's last failure: none after an app switch.
@@ -45,7 +46,7 @@ vi.mock("./artifact-menu", () => ({ useArtifactActions: () => ({ openMenu: vi.fn
 vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn() } }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
-vi.mock("./useArtifactsBackend", () => ({ useArtifactsBackend: () => ({ backend: fixtures.backend, cloud: false }) }));
+vi.mock("./useArtifactsBackend", () => ({ useArtifactsBackend: () => ({ backend: fixtures.backend, unavailable: fixtures.unavailable, cloud: Boolean(fixtures.unavailable) }) }));
 vi.mock("./store", () => {
 	const currentApp = () => ({
 		currentHostId: "host-1",
@@ -91,6 +92,7 @@ async function openArtifacts() {
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.backend = null;
+	fixtures.unavailable = undefined;
 	fixtures.unreachable = false;
 	fixtures.paired = true;
 	fixtures.error = null;
@@ -103,17 +105,25 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
+it("explains unavailable Cloud history instead of waiting for a request that cannot start", async () => {
+	fixtures.unavailable = "Sign in to Orchestrator Cloud in Settings to see these files.";
+	await act(async () => { screen = create(<ArtifactHistorySheet sessionId="session-1" path="report.md" name="report.md" onSelect={vi.fn()} />); });
+	expect(nodes("Text").map((node) => node.props.children)).toContain(fixtures.unavailable);
+	expect(nodes("ActivityIndicator")).toHaveLength(0);
+	expect(nodes("Button")).toHaveLength(0);
+});
+
 it("keeps the history error until a backend can retry", async () => {
 	const versions = vi.fn().mockRejectedValueOnce(new Error("Service is busy.")).mockResolvedValueOnce([]);
 	fixtures.backend = { versions };
 	const sheet = () => <ArtifactHistorySheet sessionId="session-1" path="report.md" name="report.md" onSelect={vi.fn()} />;
 	await act(async () => { screen = create(sheet()); });
+	expect(nodes("Button")).toHaveLength(1);
 	fixtures.backend = null;
 	await act(async () => { screen.update(sheet()); });
-	const retry = nodes("Button")[0]!.props;
-	await act(async () => { retry.onPress(); });
-	expect(nodes("Text")[0]?.props.children).toBe("Service is busy.");
-	expect(retry.disabled).toBe(true);
+	expect(nodes("Button")).toHaveLength(0);
+	expect(nodes("Text").map((node) => node.props.children)).toContain("Service is busy.");
+	expect(nodes("ActivityIndicator")).toHaveLength(0);
 	expect(versions).toHaveBeenCalledTimes(1);
 
 	fixtures.backend = { versions };

@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
@@ -12,12 +13,11 @@ import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { relativeTime } from "../../lib/notificationView";
 import type { ArtifactsBackend } from "../../lib/artifactsBackend";
 import { useArtifactsBackend } from "../../lib/useArtifactsBackend";
-import { Spinner } from "../../lib/Spinner";
 import { HostScope, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { ToastHost } from "../../lib/Toast";
-import { fontScaleCap, press, radius, space, type } from "../../lib/tokens";
+import { font, fontScaleCap, press, radius, space, type } from "../../lib/tokens";
 import { Button, EmptyState } from "../../lib/ui";
 import { useSessionArtifacts } from "../../lib/useSessionArtifacts";
 import { MINUTE_MS, useNow } from "../../lib/useNow";
@@ -130,7 +130,7 @@ function SessionArtifactsContent() {
 	// that refused this phone says so rather than spinning (see machineState).
 	if (machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
 	if (machine === "offline") return <View style={styles.center}><MachineOfflineState message="Artifacts load once the app reconnects." /></View>;
-	if (!artifacts && (loading || !backend)) return <View style={styles.center}><Spinner accessibilityLabel="Loading artifacts" color={t.accent} /></View>;
+	if (!artifacts && (loading || !backend)) return <View style={styles.center}><LoadingState label="Loading artifacts" /></View>;
 	if (!artifacts) return <View style={styles.center}><EmptyState icon="fileText" title="Couldn't load artifacts" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={() => void onRefresh()} />} /></View>;
 
 	return (
@@ -207,14 +207,14 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	content: { paddingHorizontal: space.lg - space.xs, paddingTop: space.md, paddingBottom: space.xxxl },
 	emptyContent: { flexGrow: 1, justifyContent: "center" },
 	row: { marginBottom: space.md },
-	caption: { fontFamily: "Geist_500Medium", color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight, paddingHorizontal: space.xs, marginBottom: space.md },
+	caption: { fontFamily: font.medium, color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight, paddingHorizontal: space.xs, marginBottom: space.md },
 	center: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: space.xxxl, backgroundColor: t.bgBase },
 	card: { overflow: "hidden", borderRadius: radius.lg, borderCurve: "continuous", backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderSubtle },
 	poster: { aspectRatio: 4 / 3 },
 	pressed: { ...StyleSheet.absoluteFill, backgroundColor: t.bgBase, opacity: 1 - press.opacity },
 	label: { paddingHorizontal: space.md, paddingVertical: space.sm, gap: space.hair },
-	name: { fontFamily: "Geist_500Medium", color: t.textPrimary, fontSize: type.subheadline.fontSize, fontWeight: "500" },
-	meta: { fontFamily: "Geist_400Regular", color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	name: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.subheadline.fontSize, fontWeight: "500" },
+	meta: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 });
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
