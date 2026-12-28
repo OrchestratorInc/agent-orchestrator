@@ -1099,9 +1099,32 @@ export function toSnapshot(
 	const bySequence = new Map(
 		events.filter((event) => event.type === "chat.user_message" || event.type.startsWith("session.") || event.type === "workspace.setup").map((event) => [event.sequence, event]),
 	);
-	const steeringTurns = new Set(snapshot.turns.filter((turn) => (turn as ConversationTurn & { steering?: boolean }).steering).map((turn) => turn.id));
+	const planPausedTurns = new Set<string>();
+	const notice = latestPlanPauseNotice(events);
+	if (session.cloud?.desiredState === "paused" && (notice || isPlanPausedReason(session.cloud.pausedReason))) {
+		const starts = new Map(events.filter((event) => event.type === "chat.turn_started").map((event) => [eventTurnID(event), event]));
+		for (const turn of snapshot.turns) {
+			const start = starts.get(turn.id);
+			if (turn.state !== "running" || !start || (notice && start.sequence > notice.sequence)) continue;
+			planPausedTurns.add(turn.id);
+			turn.state = "interrupted";
+			turn.completedAt = notice?.createdAt ?? turn.completedAt;
+			delete turn.stoppedBy;
+		}
+		const ends = new Map<string, number>();
+		for (const event of events) {
+			const id = eventTurnID(event);
+			if (id && (TURN_OUTCOME_EVENTS.has(event.type) || !ends.has(id))) ends.set(id, event.sequence);
+		}
+		snapshot.continueTurnId = cloudContinueTurnId(snapshot.turns, ends);
+	}
+	const pausedSteeringTurns = new Set(planPausedTurns.size ? snapshot.items.flatMap((item) =>
+		item.kind === "activity" && item.detail?.event === "steer" && item.detail.pending && planPausedTurns.has(item.turnId ?? "") && typeof item.detail.queuedTurnId === "string" ? [item.detail.queuedTurnId] : [],
+	) : []);
+	const steeringTurns = new Set(snapshot.turns.filter((turn) => (turn as ConversationTurn & { steering?: boolean }).steering && !pausedSteeringTurns.has(turn.id)).map((turn) => turn.id));
 	snapshot.items = snapshot.items
 		.map((item): ConversationItem | undefined => {
+			if (item.kind === "activity" && item.detail?.event === "steer" && item.detail.pending && planPausedTurns.has(item.turnId ?? "")) return undefined;
 			if (item.kind === "message" && item.role === "user") {
 				if (item.turnId && steeringTurns.has(item.turnId)) return undefined;
 				const payload = eventPayload(bySequence.get(item.sequence)!);
@@ -1140,23 +1163,6 @@ export function toSnapshot(
 	for (const turn of snapshot.turns) {
 		turn.groupKey = `turn:${turn.id}`;
 		delete (turn as ConversationTurn & { steering?: boolean }).steering;
-	}
-	const notice = latestPlanPauseNotice(events);
-	if (session.cloud?.desiredState === "paused" && (notice || isPlanPausedReason(session.cloud.pausedReason))) {
-		const starts = new Map(events.filter((event) => event.type === "chat.turn_started").map((event) => [eventTurnID(event), event]));
-		for (const turn of snapshot.turns) {
-			const start = starts.get(turn.id);
-			if (turn.state !== "running" || !start || (notice && start.sequence > notice.sequence)) continue;
-			turn.state = "interrupted";
-			turn.completedAt = notice?.createdAt ?? turn.completedAt;
-			delete turn.stoppedBy;
-		}
-		const ends = new Map<string, number>();
-		for (const event of events) {
-			const id = eventTurnID(event);
-			if (id && (TURN_OUTCOME_EVENTS.has(event.type) || !ends.has(id))) ends.set(id, event.sequence);
-		}
-		snapshot.continueTurnId = cloudContinueTurnId(snapshot.turns, ends);
 	}
 	const held = session.cloud?.agentUsageLimit;
 	const heldLimit = held && snapshot.turns.some((turn) => turn.id === held.turnId && turn.state === "failed");

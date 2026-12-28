@@ -178,6 +178,7 @@ describe("cloud conversation projection", () => {
 		expect(decided.items[1]).toMatchObject({ status: "resolved" });
 		const ended = cloudConversationSnapshot(session(), [...requested, event("chat.turn_interrupted", { turnId: "t1" })]);
 		expect(ended.items[1]).toMatchObject({ status: "cancelled" });
+		expect(cloudConversationSnapshot(session(), [...requested, event("chat.turn_completed", { turnId: "t1", synthetic: true })]).items[1]).toMatchObject({ status: "cancelled" });
 	});
 
 	// The approval card picks its primary action by kind, so cloud keeps it too.
@@ -197,7 +198,7 @@ describe("cloud conversation projection", () => {
 		const diff = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,2 @@\n-old\n+new\n+more\n";
 		const snapshot = cloudConversationSnapshot(session(), [
 			event("chat.turn_started", { turnId: "t1" }),
-			event("chat.activity", { turnId: "t1", activity: { id: "c1", kind: "command", status: "running", summary: "npm test", detail: { command: "npm test", outputDelta: "ok 1\n" } } }),
+			event("chat.activity", { turnId: "t1", activity: { id: "c1", kind: "command", status: "running", summary: "npm test", detail: { event: 7, command: "npm test", outputDelta: "ok 1\n" } } }),
 			event("chat.activity", { turnId: "t1", activity: { id: "c1", kind: "command", status: "completed", detail: { outputDelta: "ok 2\n" } } }),
 			event("chat.activity", { turnId: "t1", activity: { id: "f1", kind: "file_change", status: "completed", summary: "Edited a.ts", detail: { files: [{ path: "a.ts", status: "modified", additions: 2, deletions: 1 }] } } }),
 			event("chat.activity", { turnId: "t1", activity: { id: "d", kind: "turn_diff", detail: { diff } } }),
