@@ -52,21 +52,25 @@ export function ArtifactPoster(props: Props) {
 	const styles = useThemedStyles(makeStyles);
 	const { width, height, scale, fontScale } = useWindowDimensions();
 	const key = backend && frameKey(backend, sessionId, artifact, JSON.stringify([scheme, themeStyle, width, height, scale, fontScale, StyleSheet.flatten(style)]));
+	const [versions, setVersions] = useState<{ current: typeof key; previous?: string }>({ current: key });
+	if (versions.current !== key || (!props.visible && versions.previous)) {
+		setVersions({ current: key, previous: props.visible ? versions.current ?? undefined : undefined });
+	}
 	const visual = artifactVisual(artifact, t);
 	return (
 		<View style={[styles.poster, { backgroundColor: visual.tint }, style]}>
 			<Feather name={visual.icon} size={iconSize} color={visual.color} />
 			<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.extension, { color: visual.color }]}>{artifactExtensionLabel(artifact.path)}</Text>
 			{backend && key && (hasContentThumbnail(artifact) || artifactViewKind(artifact) === "image") ?
-				<Preview key={key} {...props} backend={backend} cacheKey={key} /> : null}
+				<Preview key={key} {...props} backend={backend} cacheKey={key} previousKey={versions.previous} /> : null}
 		</View>
 	);
 }
 
-type PreviewProps = Props & { backend: ArtifactsBackend; cacheKey: string };
+type PreviewProps = Props & { backend: ArtifactsBackend; cacheKey: string; previousKey?: string };
 
 function Preview(props: PreviewProps) {
-	const { backend, sessionId, artifact, visible, retries, cacheKey } = props;
+	const { backend, sessionId, artifact, visible, retries, cacheKey, previousKey } = props;
 	const allowed = useVerifiedOnMount(backend);
 	const [layers, setLayers] = useState<{ attempt?: Attempt; previous?: Attempt; front: number }>({ front: 0 });
 	const setAttempt = useCallback((attempt?: Attempt, previous?: Attempt) => {
@@ -76,13 +80,13 @@ function Preview(props: PreviewProps) {
 			front: previous || (attempt && attempt === current.previous) ? 1 - current.front : current.front,
 		}));
 	}, []);
-	const image = useSyncExternalStore(subscribeFrames, () => readFrame(cacheKey, visible));
+	const image = useSyncExternalStore(subscribeFrames, () => readFrame(cacheKey, visible, previousKey));
 	const verified = useVerifiedFor(backend, visible ? cacheKey : null);
 	const path = artifact.path;
 	useLayoutEffect(() => {
 		if (!verified) return;
-		return refreshFrame(cacheKey, { backend, sessionId, path }, setAttempt);
-	}, [verified, backend, sessionId, path, cacheKey, setAttempt]);
+		return refreshFrame(cacheKey, { backend, sessionId, path }, setAttempt, { previous: previousKey, deferWarm: true });
+	}, [verified, backend, sessionId, path, cacheKey, previousKey, setAttempt]);
 
 	useLayoutEffect(() => {
 		if (retries) retryFrame(cacheKey, setAttempt);

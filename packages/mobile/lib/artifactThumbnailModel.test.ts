@@ -50,10 +50,10 @@ describe("painted posters", () => {
 	const key = frameKey(backend, file.sessionId, artifact, "light 72");
 	const image = { __expo_shared_object_id__: 1, bytes: 80000 };
 
-	function start(id = key) {
+	function start(id = key, options?: Parameters<typeof refreshFrame>[3]) {
 		let attempt: Attempt | undefined;
 		const receive = (next?: Attempt) => { attempt = next; };
-		const leave = refreshFrame(id, file, receive);
+		const leave = refreshFrame(id, file, receive, options);
 		return { leave, retry: () => retryFrame(id, receive), get current() { return attempt; } };
 	}
 
@@ -77,16 +77,71 @@ describe("painted posters", () => {
 		expect(readFrame(key)?.__expo_shared_object_id__).toBe(3);
 	});
 
+	it("bridges a visible version change without publishing old pixels as the new version", () => {
+		const first = start();
+		first.current!.finish(image);
+		first.leave();
+		const next = frameKey(backend, file.sessionId, { ...artifact, updatedAt: "2", size: 20 }, "light 72");
+		expect(readFrame(next, true, key)).toBe(image);
+		expect(readFrame(next, false, key)).toBeUndefined();
+		const second = start(next, { previous: key, deferWarm: true });
+		expect(second.current!.hasPreview).toBe(true);
+		second.current!.finish({ ...image, uniform: true });
+		expect(readFrame(next, true)).toBe(image);
+		expect(readFrame(next)).toBeUndefined();
+		second.retry();
+		const replacement = { ...image, __expo_shared_object_id__: 2 };
+		second.current!.finish(replacement);
+		expect(readFrame(next, true)).toBe(replacement);
+		second.retry();
+		second.current!.finish(undefined, { status: 403 });
+		expect(readFrame(next, true, key)).toBeUndefined();
+		expect(readFrame(key)).toBeUndefined();
+	});
+
+	it("skips fleeting warm returns, coalesces settled ones and refreshes immediately on demand", () => {
+		vi.useFakeTimers();
+		try {
+			const first = start();
+			first.current!.finish(image);
+			first.leave();
+			const warm = () => start(key, { deferWarm: true });
+			for (let i = 0; i < 10; i++) {
+				const tile = warm();
+				vi.advanceTimersByTime(100);
+				expect(readFrame(key, true)).toBe(image);
+				expect(tile.current).toBeUndefined();
+				tile.leave();
+			}
+			const tile = warm();
+			const sibling = warm();
+			vi.advanceTimersByTime(180);
+			expect(sibling.current).toBeUndefined();
+			tile.current!.finish(image);
+			tile.leave();
+			sibling.leave();
+			const explicit = warm();
+			explicit.retry();
+			explicit.current!.finish(image);
+			vi.advanceTimersByTime(500);
+			expect(explicit.current).toBeUndefined();
+			explicit.leave();
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("isolates grants even with the same host key, as well as sessions, paths, versions and appearance", () => {
 		start().current!.finish(image);
 		for (const other of [
 			frameKey({ ...backend }, file.sessionId, artifact, "light 72"),
 			frameKey(backend, "other", artifact, "light 72"),
 			frameKey(backend, file.sessionId, { ...artifact, path: "other" }, "light 72"),
-			frameKey(backend, file.sessionId, { ...artifact, updatedAt: "2" }, "light 72"),
+			frameKey(backend, file.sessionId, { ...artifact, kind: "file" }, "light 72"),
 			frameKey(backend, file.sessionId, artifact, "dark 72"),
 			frameKey(backend, file.sessionId, artifact, "light 120"),
-		]) expect(readFrame(other)).toBeUndefined();
+		]) expect(readFrame(other, true, key)).toBeUndefined();
 		const pending = start().current!;
 		forgetCloudAccountCaches();
 		pending.finish(image);
@@ -229,7 +284,7 @@ describe("painted posters", () => {
 	});
 
 	it("limits concurrent work and evicts by decoded bytes and recency", () => {
-		const jobs = ["a", "b", "c", "d"].map(start);
+		const jobs = ["a", "b", "c", "d"].map((id) => start(id));
 		expect(jobs[3].current).toBeUndefined();
 		jobs[0].leave();
 		expect(jobs[3].current).toBeDefined();

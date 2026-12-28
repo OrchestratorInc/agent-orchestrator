@@ -64,6 +64,21 @@ private final class ArtifactFrameView: ExpoView {
     CATransaction.commit()
   }
 
+  private static func isUniform(_ pixels: UnsafePointer<UInt8>) -> Bool {
+    let center = (48 * 96 + 48) * 4
+    for y in 1..<95 {
+      for x in 1..<95 {
+        let offset = (y * 96 + x) * 4
+        for channel in 0..<4 {
+          if abs(Int(pixels[offset + channel]) - Int(pixels[center + channel])) > 3 {
+            return false
+          }
+        }
+      }
+    }
+    return true
+  }
+
   func capture(page: Bool, promise: Promise) {
     let size = bounds.size
     let displayScale = max(1, traitCollection.displayScale)
@@ -76,14 +91,15 @@ private final class ArtifactFrameView: ExpoView {
             let context = CGContext(data: nil, width: 96, height: 96, bitsPerComponent: 8,
                                     bytesPerRow: 384, space: CGColorSpaceCreateDeviceRGB(),
                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-            let pixels = context.data?.assumingMemoryBound(to: UInt32.self) else {
+            let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else {
         promise.resolve(nil)
         return
       }
+      context.interpolationQuality = .none
       context.draw(cg, in: CGRect(x: 0, y: 0, width: 96, height: 96))
       let frame = PosterFrame(image)
       frame.viewport = size
-      frame.uniform = page && (1..<9216).allSatisfy { pixels[$0] == pixels[0] }
+      frame.uniform = page && Self.isUniform(pixels)
       promise.resolve(frame)
     }
     let format = UIGraphicsImageRendererFormat()

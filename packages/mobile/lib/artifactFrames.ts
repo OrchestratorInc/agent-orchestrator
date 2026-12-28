@@ -23,6 +23,7 @@ type Display = File & {
 	mounted: Map<Start, boolean>;
 	live: Map<Start, { controller: AbortController; attempt: Attempt }>;
 	owner?: Start;
+	delay?: ReturnType<typeof setTimeout>;
 	cancel?(): void;
 };
 
@@ -44,7 +45,8 @@ let nextAttempt = 0;
 
 export function frameKey(backend: ArtifactsBackend, sessionId: string, file: SessionArtifact, appearance: string): string {
 	if (!scopes.has(backend)) scopes.set(backend, ++nextScope);
-	return JSON.stringify([scopes.get(backend), sessionId, file.path, file.kind, file.updatedAt, file.size, appearance]);
+	const identity = JSON.stringify([scopes.get(backend), sessionId, file.path, file.kind, appearance]);
+	return identity + "\n" + JSON.stringify([file.updatedAt, file.size]);
 }
 
 export function subscribeFrames(listener: () => void) {
@@ -52,8 +54,15 @@ export function subscribeFrames(listener: () => void) {
 	return () => { listeners.delete(listener); };
 }
 
-export function readFrame(key: string, visible = false) {
-	return (visible ? displays.get(key)?.image : undefined) ?? frames.get(key)?.image;
+function cachedFrame(key: string, previous?: string) {
+	const exact = frames.get(key);
+	if (exact || !previous || !key.includes("\n") || previous.split("\n")[0] !== key.split("\n")[0]) return exact;
+	return frames.get(previous);
+}
+
+export function readFrame(key: string, visible = false, previous?: string) {
+	const display = visible && displays.get(key);
+	return display ? display.image : cachedFrame(key, visible ? previous : undefined)?.image;
 }
 
 export function fallbackImageKey(key: string, file: File) {
@@ -113,6 +122,8 @@ function invalidate(matches: (file: File, dependencies?: Dependencies) => boolea
 	for (const [key, display] of displays) {
 		if (!matches(display, display.dependencies)) continue;
 		if (mode === "remove") displays.delete(key);
+		clearTimeout(display.delay);
+		display.delay = undefined;
 		display.cancel?.();
 		display.image = undefined;
 		display.excluded = typeof mode === "function" ? new Set([...display.dependencies].filter(mode)) : undefined;
@@ -171,7 +182,7 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 function pump() {
 	for (const [key, display] of displays) {
 		if (running >= 3) break;
-		if (display.owner) continue;
+		if (display.owner || display.delay) continue;
 		const owner = [...display.mounted].find(([, requested]) => requested)?.[0];
 		if (!owner) continue;
 		const retryReserve = display.live.has(owner) ? 0 : 1;
@@ -254,7 +265,9 @@ function pump() {
 
 export function retryFrame(key: string, start: Start) {
 	const display = displays.get(key);
-	if (!display?.mounted.has(start) || display.owner || display.mounted.get(start)) return;
+	if (!display?.mounted.has(start) || display.owner || (display.mounted.get(start) && !display.delay)) return;
+	clearTimeout(display.delay);
+	display.delay = undefined;
 	display.excluded = undefined;
 	display.mounted.set(start, true);
 	displays.delete(key);
@@ -262,7 +275,7 @@ export function retryFrame(key: string, start: Start) {
 	pump();
 }
 
-export function refreshFrame(key: string, file: File, start: Start) {
+export function refreshFrame(key: string, file: File, start: Start, options?: { previous?: string; deferWarm?: boolean }) {
 	const cached = frames.get(key);
 	if (cached) {
 		frames.delete(key);
@@ -270,8 +283,16 @@ export function refreshFrame(key: string, file: File, start: Start) {
 	}
 	let display = displays.get(key);
 	if (!display) {
-		display = { ...file, image: cached?.image, dependencies: new Set(cached?.dependencies), mounted: new Map(), live: new Map() };
+		const source = cachedFrame(key, options?.previous);
+		display = { ...file, image: source?.image, dependencies: new Set(source?.dependencies), mounted: new Map(), live: new Map() };
 		displays.set(key, display);
+		if (cached && options?.deferWarm) {
+			const pending = display;
+			pending.delay = setTimeout(() => {
+				pending.delay = undefined;
+				pump();
+			}, 180);
+		}
 	}
 	display.mounted.set(start, true);
 	pump();
@@ -279,7 +300,10 @@ export function refreshFrame(key: string, file: File, start: Start) {
 		if (displays.get(key) !== display) return;
 		display.mounted.delete(start);
 		dropLive(display, start);
-		if (!display.mounted.size) displays.delete(key);
+		if (!display.mounted.size) {
+			clearTimeout(display.delay);
+			displays.delete(key);
+		}
 		if (display.owner === start) display.cancel?.();
 		pump();
 	};
