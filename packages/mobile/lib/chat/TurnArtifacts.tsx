@@ -59,16 +59,17 @@ const TILE_GAP = space.sm;
 export function TurnArtifacts({ artifacts, source }: { artifacts: TurnArtifact<SessionArtifact>[]; source: TurnArtifactSource }) {
 	const styles = useThemedStyles(makeStyles);
 	const { ref, visible } = useInChatView();
-	const { width } = useWindowDimensions();
+	const [stripWidth, setStripWidth] = useState(0);
 	const [offset, setOffset] = useState(0);
 	const label = artifacts.length === 1 ? "1 Artifact" : `${artifacts.length} Artifacts`;
 	return (
 		<View ref={ref} style={styles.section} accessibilityLabel={label}>
 			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.label}>{label}</Text>
 			<ScrollView horizontal showsHorizontalScrollIndicator={false}
-				scrollEventThrottle={64} onScroll={(event) => setOffset(event.nativeEvent.contentOffset.x)} contentContainerStyle={styles.row} style={styles.strip}>
+				onLayout={(event) => setStripWidth(event.nativeEvent.layout.width)}
+				scrollEventThrottle={32} onScroll={(event) => setOffset(event.nativeEvent.contentOffset.x)} contentContainerStyle={styles.row} style={styles.strip}>
 				{artifacts.map(({ artifact, status }, index) => {
-					const x = index * (TILE + TILE_GAP) - offset;
+					const x = space.xl + index * (TILE + TILE_GAP) - offset;
 					const verb = turnArtifactVerb(status);
 					return (
 						<Pressable
@@ -80,7 +81,7 @@ export function TurnArtifacts({ artifacts, source }: { artifacts: TurnArtifact<S
 						>
 							{({ pressed }) => <>
 								<View style={styles.frame}>
-									<ArtifactPoster artifact={artifact} backend={source.backend} sessionId={source.sessionId} visible={visible && x > -3 * TILE && x < width + TILE} versionOf={source.versionOf} iconSize={18} style={styles.poster} />
+									<ArtifactPoster artifact={artifact} backend={source.backend} sessionId={source.sessionId} visible={visible && x + TILE > 0 && x < stripWidth} versionOf={source.versionOf} iconSize={18} style={styles.poster} />
 									{/* A veil, not opacity: an Android WebView does not fade with its parent. */}
 									{pressed ? <View pointerEvents="none" style={styles.pressed} /> : null}
 								</View>
