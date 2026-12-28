@@ -13,6 +13,7 @@ import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { sideMainSettings } from "./sideConversation";
 import { useSideChatSurface } from "./sideChatSelection";
+import { ChatImageSourceProvider } from "./chat-image-source";
 import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 /**
  * The central surface for a chat-mode session.
@@ -25,6 +26,7 @@ import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from ".
 
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { hashKey, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { canResumeAgent } from "../../hooks/useCanResumeAgent";
 import { daemonTurnIds, isHumanSteer } from "./background-turns";
@@ -308,7 +310,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// The host is connecting or unreachable: the chat is its last saved copy, to read only.
 	const hostUnreachable = Boolean(hostId) && !daemonReady;
 	// Still connected but not answering its checks: a failed read waits out the grace calmly.
-	const hostMissedCheck = useSyncExternalStore(subscribeSavedRemoteHosts, () => Boolean(hostId) && savedRemoteHosts().some((host) => host.hostId === hostId && host.missedCheck === true));
+	const hostMissedCheck = useSyncExternalStore(subscribeSavedRemoteHosts, () => hostId ? savedRemoteHosts().find((host) => host.hostId === hostId)?.missedCheck : undefined);
+	const hostSilent = hostUnreachable || hostMissedCheck === "silent";
 	const restoreRunning = useSessionRestoreInFlight(session, hostId);
 	const restoreInFlight = restoreRunning && !sessionIsActive(session);
 	const {
@@ -833,6 +836,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		true,
 		onSideChatTabsChange,
 		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),
+		onOpenArtifact,
 	);
 	const { attachToSide, openSideInspector, panel: sideChatPanel, working: sideWork } = useSideChatSurface(
 		uiSessionId, snapshot?.conversationId, sideChats, {
@@ -1345,7 +1349,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		Boolean(unavailable || error || !renderSnapshot);
 	useEffect(() => {
 		if (!reportSetUp || !noChat) return;
-		const timer = window.setTimeout(reportSetUp, STALLED_SETUP_MS);
+		const timer = window.setTimeout(() => reportSetUp(), STALLED_SETUP_MS);
 		return () => window.clearTimeout(timer);
 	}, [reportSetUp, noChat]);
 
@@ -1358,6 +1362,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		);
 	}
 
+	// These screens mount no connectors menu, so Quick Details must stop waiting for its row.
+	const noConnectorsRow = connectorsContainer ? createPortal(<span hidden />, connectorsContainer) : null;
+
 	// A chat session whose controller has not started yet, or whose agent cannot
 	// run Chat is a state to explain rather than an error to spin on. A compatible
 	// session may switch interfaces, but retrying this failed controller by itself
@@ -1365,6 +1372,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if (unavailable && !renderShellFallback && !optimisticArrival) {
 		return (
 			<Centered>
+				{noConnectorsRow}
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-warning" />
 				<strong className="text-xs text-foreground">Conversation unavailable</strong>
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
@@ -1379,9 +1387,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}
 
 	if ((error && !optimisticArrival) || !renderSnapshot) {
-		if ((hostUnreachable || hostMissedCheck) && hostId) return <HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} />;
+		if ((hostUnreachable || hostMissedCheck) && hostId) return <>{noConnectorsRow}<HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} /></>;
 		return (
 			<Centered>
+				{noConnectorsRow}
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
 					{error ?? "Could not load this conversation."}
@@ -1397,7 +1406,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		{showingSavedPage ? <span role="status" className="sr-only">Loading conversation…</span> : null}
 		<div ref={surfaceRef} className="relative h-full min-h-0" inert={showingSavedPage ? true : undefined}>
 			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
-			{sideChatPanel}
+			<ChatImageSourceProvider sessionId={session.id} artifacts={session.artifactFiles} artifactsLoaded>{sideChatPanel}</ChatImageSourceProvider>
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
 			<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
@@ -1420,9 +1429,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
 				newWorkDisabled={newWorkDisabled || savedCopy}
 				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
-				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
+				sendBlockedReason={hostSilent && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
-				hostAway={Boolean(refreshError) && hostMissedCheck}
+				hostAway={hostMissedCheck !== undefined}
 				importBlock={importBlock}
 				onLinkOpen={openLinkInBrowser}
 				hostLocalLinks={loopbackReach && sessionIsActive(session)}
@@ -1553,7 +1562,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onResolveInput={commands.resolveInput}
 				onInterrupt={commands.interrupt}
 				stoppingTurn={commands.stoppingTurn}
-				onContinueTurn={() => {
+				onContinueTurn={hostSilent ? undefined : () => {
 					const turnId = `${renderSnapshot.conversationId}:${renderSnapshot.activeBranchId ?? ""}:${stoppedTurnId}`;
 					if (continueIntent.current?.turnId !== turnId) {
 						continueIntent.current = { turnId, clientMessageId: crypto.randomUUID(), sequence: renderSnapshot.latestSequence };

@@ -175,6 +175,7 @@ import {
 	LiveWorkingMarkOverride,
 	ReportChatSetUp,
 	HideLiveStartup,
+	QUIET_SETUP_MS,
 	STALLED_SETUP_MS,
 	TurnActionsCopyOnly,
 	OrchestratorV1Marker,
@@ -2163,7 +2164,7 @@ function ChatWorkspaceContent({
 					// as one, instead of leaving it in the composer with a note.
 					// A retry sends again with the same id, which the daemon takes once.
 					// A steered /btw went to the agent as text: sent now it would open a side chat instead.
-					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried && !/^\/btw(?:\s|$)/i.test(text)) {
+					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried?.ids.length && !/^\/btw(?:\s|$)/i.test(text)) {
 						setSteerRefusalSent(true);
 						// Saved as a send first, so a Retry resends the message rather than steering a later turn.
 						if (draftPersistenceAvailable) markChatComposerDeliveryAsSend(draftScope, id);
@@ -2171,7 +2172,8 @@ function ChatWorkspaceContent({
 							await sendWithRoute(undefined, text, undefined, id, undefined, excerpts, undefined, undefined, mentions, undefined, true);
 						} catch (error) {
 							const code = apiErrorCode(error);
-							if (!code || !SEND_REJECTIONS.has(code)) throw error;
+							// A recovery's first attempt may have landed: keep its id until that is known.
+							if (recoverOnly || !code || !SEND_REJECTIONS.has(code)) throw error;
 							setSteerRefusalSent(false);
 							return { status: "not-accepted", reason: apiErrorMessage(error, outcome.reason), code } as const;
 						}
@@ -2493,13 +2495,19 @@ function ChatWorkspaceContent({
 		snapshot.turns.some((entry) => entry.state !== "queued" && entry.state !== "running") ||
 		snapshot.items.some((item) => (item.kind === "message" && item.role === "assistant") || (item.kind === "activity" && item.activityKind === "error"));
 	// A chat that is up with nothing coming: waited out rather than covered for good.
-	const chatStalled = !startupState && !historyPending && !(session?.cloud && !session.runtimeConnected) &&
-		(controllerStopped || (snapshot.controller.state === "ready" && snapshot.turns.length === 0));
+	const chatQuiet = snapshot.controller.state === "ready" && snapshot.turns.length === 0;
+	const chatStalled = !startupState && !historyPending && !(session?.cloud && !session.runtimeConnected) && (controllerStopped || chatQuiet);
+	// Whether it opened without a hello. A chat that stopped, failed or waits for a sign-in doesn't say, and Cloud knows by itself which of its chats greet.
+	const opening = snapshot.items.find((item) => item.kind === "message");
+	const personOpened = opening?.role === "user" && opening.origin === "human";
+	const helloSeen = !personOpened && snapshot.items.some((item) => item.kind === "message" && item.role === "assistant");
+	const noHello = session?.cloud ? undefined : helloSeen ? false : (chatAnswered ? personOpened : chatQuiet) || undefined;
+	const setUpWait = chatAnswered ? 0 : noHello ? QUIET_SETUP_MS : STALLED_SETUP_MS;
 	useEffect(() => {
 		if (!reportSetUp || (!chatAnswered && !chatStalled)) return;
-		const timer = window.setTimeout(reportSetUp, chatAnswered ? 0 : STALLED_SETUP_MS);
+		const timer = window.setTimeout(() => reportSetUp(noHello), setUpWait);
 		return () => window.clearTimeout(timer);
-	}, [reportSetUp, chatAnswered, chatStalled]);
+	}, [reportSetUp, chatAnswered, chatStalled, noHello, setUpWait]);
 	const stableSettings = useStableValue(snapshot.settings);
 	// Claude Code compacts at the window picked for it, well before its model's full context.
 	const compactsAt = snapshot.harness === "claude-code" ? snapshot.settings?.autoCompactWindow : undefined;
@@ -3034,10 +3042,11 @@ function ChatWorkspaceContent({
 			},
 		};
 	}, [pendingReaction, stableReactions, removedReactions, removedReactionKey]);
+	useEffect(() => { if (!sendBlockedReason) setBotActionError((error) => error === "remote.notConnected" ? undefined : error); }, [sendBlockedReason]);
 	const translateBotError = useChatDraftTranslation();
 	const v1BotEra = Boolean(useContext(BotEraLook));
 	const botActionsEnabled = Boolean(bot && !v1BotEra && onSend && excerptsEnabled && draftPersistenceAvailable &&
-		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && !sendBlockedReason);
+		!hideComposer && !composerDisabled && !newWorkDisabled && !queueEdit && !chatLogin.locked && (!sendBlockedReason || hostAway));
 	const actOnBotMessage = useStableCallback(async ({ message, text, start }: BotMessageTarget, emoji?: string) => {
 		if (!botActionsEnabled || !onSend || message.streaming || !text.trim()) return;
 		const source = snapshot.items.find(item => item.id === message.id);
@@ -3068,6 +3077,7 @@ function ChatWorkspaceContent({
 		const sizeError = excerptSizeError(excerpts);
 		if (sizeError) return setBotActionError(sizeError);
 		if (emoji) {
+			if (sendBlockedReason) return setBotActionError("remote.notConnected");
 			const key = reactionKey(message.id, message.revision, start);
 			if (pendingReaction || message.role !== "assistant" || visibleReactions?.entries.get(key)?.emoji === emoji) return;
 			setPendingReaction({ key, emoji, id: excerpt.id });
@@ -3361,7 +3371,7 @@ function ChatWorkspaceContent({
 								data-chat-column="composer"
 								className={cn("mx-auto flex w-full max-w-3xl flex-col gap-2 data-[empty]:max-w-2xl", commentColumn && [COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS])}
 							>
-								{botActionError ? <p role="alert" className="text-xs text-destructive">{translateBotError(botActionError)}</p> : null}
+								{botActionError ? <p role="alert" className="text-xs text-destructive">{botActionError === "remote.notConnected" ? t(botActionError) : translateBotError(botActionError)}</p> : null}
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
 								{limitedTurn?.usageLimit && retryControl ? (
 									<UsageLimitNotice

@@ -491,6 +491,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	// Guard the typed nil some tests pass, so reads list files by path instead.
 	if artifactVersions != nil {
 		deps.ArtifactTracker = artifactVersions
+		mgr.SetArtifactScanner(artifactVersions)
 	}
 	sessionSvc := sessionsvc.NewWithDeps(deps)
 	mgr.SetBranchStateRecorder(sessionSvc)

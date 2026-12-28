@@ -615,7 +615,7 @@ describe("SessionQuickDetailsPanel", () => {
 			/>,
 		);
 		expect(slot).not.toBeNull();
-		expect(slot!.className).not.toContain("h-7");
+		expect(slot!.parentElement!.querySelector('[data-testid="quick-details-row-skeleton"]')).toBeNull();
 	});
 
 	it("folds a bot's extra artifacts under the same Show more row as its sessions", () => {
@@ -902,6 +902,37 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(row).toHaveTextContent("Keep row status current");
 		expect(row).toHaveTextContent("Ready to merge");
 		expect(row).not.toHaveTextContent("Open");
+	});
+
+	it("draws a PR's title, checks and diff from the session list before anything else has loaded", () => {
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({
+					prs: [{
+						url: "https://github.com/org/repo/pull/170",
+						number: 170,
+						state: "open",
+						ci: "pending",
+						review: "none",
+						mergeability: "unknown",
+						reviewComments: false,
+						updatedAt: "2026-11-23T08:15:00Z",
+						title: "fix(pr): name the row at once",
+						additions: 12,
+						deletions: 3,
+						changedFiles: 2,
+						checks: { passed: 2, failed: 0, running: 1, skipped: 1, cancelled: 0 },
+					}],
+				})}
+				subagentsAvailable={false}
+			/>,
+		);
+		const row = screen.getByTestId("quick-details-pr-row");
+		expect(row).toHaveTextContent("Name the row at once");
+		expect(row).toHaveTextContent("2/3 checks passed");
+		expect(screen.getByTestId("quick-details-diff-stats")).toHaveTextContent("+12");
 	});
 
 	it("says how far a PR's checks have got once the session's PR summary lists them", () => {

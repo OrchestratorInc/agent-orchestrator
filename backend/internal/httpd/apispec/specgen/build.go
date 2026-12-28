@@ -306,6 +306,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ChatSideRecoveryTurn":                                 "SideRecoveryTurn",
 	"DomainSideConversation":                               "SideConversation",
 	"DomainSideTurn":                                       "SideTurn",
+	"DomainConversationTurnArtifact":                       "SideTurnArtifact",
 	"DomainSideContent":                                    "SideContent",
 	"DomainSideMessage":                                    "SideMessage",
 	"DomainSideActivity":                                   "SideActivity",
@@ -667,6 +668,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersClaimPRResponse":                          "ClaimPRResponse",
 	"ControllersClaimPRRequest":                           "ClaimPRRequest",
 	"ControllersSessionPRFacts":                           "SessionPRFacts",
+	"ControllersSessionPRCheckCounts":                     "SessionPRCheckCounts",
 	"ControllersSessionPRSummary":                         "SessionPRSummary",
 	"ControllersSessionPRLabel":                           "SessionPRLabel",
 	"ControllersSessionPRRequestedReviewer":               "SessionPRRequestedReviewer",
@@ -3589,7 +3591,6 @@ func agentOperations() []operation {
 	// codexPluginErrors are the failures every Codex plugin route can answer.
 	codexPluginErrors := []respUnit{
 		{http.StatusBadRequest, envelope.APIError{}},
-		{http.StatusNotFound, envelope.APIError{}},
 		{http.StatusConflict, envelope.APIError{}},
 		{http.StatusServiceUnavailable, envelope.APIError{}},
 		{http.StatusNotImplemented, envelope.APIError{}},
@@ -3740,9 +3741,8 @@ func agentOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/agents/codex/plugins", id: "getCodexPlugins", tag: "agents",
-			summary:    "List Codex's installed plugins and its plugin marketplaces",
-			pathParams: []any{controllers.CodexPluginsOverviewQuery{}},
-			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginsOverviewResponse{}}}, codexPluginErrors...),
+			summary: "List Codex's installed plugins and the plugin marketplaces on this computer",
+			resps:   append([]respUnit{{http.StatusOK, controllers.CodexPluginsOverviewResponse{}}}, codexPluginErrors...),
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/agents/codex/plugins/search", id: "searchCodexPlugins", tag: "agents",
@@ -3753,7 +3753,7 @@ func agentOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/agents/codex/plugins/detail", id: "getCodexPluginDetail", tag: "agents",
 			summary:    "Read what one Codex plugin brings: skills, tool servers, apps and hooks",
-			pathParams: []any{controllers.CodexPluginIDQuery{}},
+			pathParams: []any{controllers.CodexPluginRefQuery{}},
 			resps:      append([]respUnit{{http.StatusOK, controllers.CodexPluginDetailResponse{}}}, codexPluginErrors...),
 		},
 		{
@@ -4239,6 +4239,17 @@ func mobileOperations() []operation {
 			method: http.MethodPost, path: "/api/v1/mobile/require-device-credentials", id: "setMobileRequireDeviceCredentials", tag: "mobile",
 			summary: "Refuse or accept the pairing password on the remote listener",
 			reqBody: controllers.SetRequireDeviceCredentialsRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.MobileStatusResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/mobile/view-only", id: "setMobileViewOnly", tag: "mobile",
+			summary: "Give the account's devices view only or full access to this machine",
+			reqBody: controllers.SetViewOnlyRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.MobileStatusResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

@@ -1716,10 +1716,10 @@ function ReplyCodeCard({ line: command, plain = false, action }: { line: string;
 	// The agent often runs it from another folder, as `cd app && npm run build`.
 	const run = plain ? undefined : runs.findLast((ran) => ran.command === command || ran.command.endsWith(`&& ${command}`));
 	return (
-		<div className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2" data-reply-command={run ? (run.failed ? "failed" : "passed") : ""}>
-			{plain ? null : <SquareTerminal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+		<div className="flex min-w-0 items-start gap-2 rounded-lg border border-border bg-surface px-3 py-2" data-reply-command={run ? (run.failed ? "failed" : "passed") : ""}>
+			{plain ? null : <SquareTerminal aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-muted-foreground" />}
 			{/* A code line keeps its indentation, which a YAML or Python line needs. */}
-			<code className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-pre font-mono text-xs text-foreground" title={command}>{command}</code>
+			<code className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-xs text-foreground wrap-anywhere">{command}</code>
 			{run ? (
 				<span className={cn("flex shrink-0 items-center gap-1 text-xs", run.failed ? "text-destructive" : "text-success")}>
 					{run.failed ? <X aria-hidden="true" className="size-icon-xs" /> : <Check aria-hidden="true" className="size-icon-xs" />}
@@ -1749,10 +1749,12 @@ function ReplyCodeCards({ lines, block, plain, start }: { lines: readonly string
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. "all" hides the whole working row, while a loader covers the chat. */
 export const HideLiveStartup = createContext<boolean | "all">(false);
 
-/** Set while a loader covers a new orchestrator's chat: the chat calls it once it has something to read. */
-export const ReportChatSetUp = createContext<(() => void) | undefined>(undefined);
+/** Set for a new orchestrator's chat: the chat calls it once its loader can go, with whether it opened without a hello when it can tell. */
+export const ReportChatSetUp = createContext<((quiet?: boolean) => void) | undefined>(undefined);
 /** How long a chat with nothing coming stays behind that loader. */
 export const STALLED_SETUP_MS = 30_000;
+/** A daemon that says hello starts it within a second of its chat being ready. */
+export const QUIET_SETUP_MS = 5_000;
 
 export { ChatBotIdentity } from "./BotMessageActions";
 
@@ -6270,16 +6272,18 @@ export function TurnArtifacts({
 	 */
 	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 }) {
+	const { t } = useTranslation();
 	const hostId = useContext(ChatHostId);
+	const heading = t("chat.turnArtifacts.count", { count: artifacts.length });
 	return (
-		<section aria-label={artifacts.length === 1 ? "Artifact" : `${artifacts.length} Artifacts`} className="flex min-w-0 flex-col gap-2">
+		<section aria-label={heading} className="flex min-w-0 flex-col gap-2">
 			<span className="text-xs text-muted-foreground">
-				{artifacts.length === 1 ? "1 Artifact" : `${artifacts.length} Artifacts`}
+				{heading}
 			</span>
 			<ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2.5">
 				{artifacts.map(({ artifact, status }) => {
 					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "", cloud, hostId };
-					const verb = fileChangeVerb(status);
+					const created = status === "added";
 					const body = (
 						<>
 							<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
@@ -6287,7 +6291,7 @@ export function TurnArtifacts({
 							</span>
 							<span className="flex min-w-0 flex-col">
 								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
-								<span className="truncate text-caption leading-4 text-passive">{verb}</span>
+								<span className="truncate text-caption leading-4 text-passive">{t(created ? "chat.turnArtifacts.created" : "chat.turnArtifacts.edited")}</span>
 							</span>
 						</>
 					);
@@ -6296,7 +6300,7 @@ export function TurnArtifacts({
 						<li key={artifact.path} className="min-w-0">
 							{onOpenArtifact ? (
 								<Pressable
-									aria-label={`Open ${artifact.name}, ${verb.toLowerCase()} in this turn`}
+									aria-label={t(created ? "chat.turnArtifacts.openCreated" : "chat.turnArtifacts.openEdited", { name: artifact.name })}
 									className={tileClass}
 									onClick={(event) => onOpenArtifact(opensInMainView(event) ? { fullscreen: true, path: artifact.path } : { path: artifact.path })}
 									onKeyDown={(event) => {

@@ -911,6 +911,11 @@ type ReviewRun struct {
 	RequesterSessionID      domain.SessionID
 }
 
+type ScmViewerLogin struct {
+	Scope string
+	Login string
+}
+
 type Session struct {
 	ID                               domain.SessionID
 	ProjectID                        *domain.ProjectID

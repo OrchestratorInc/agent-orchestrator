@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { checkHostUpdate, createLocalHostIdentity, IncompatibleRemoteVersionError, pairDevice, probeRemote, readAuthErrorCode, readHostUpdate, readRemoteIdentity, startHostUpdate } from "./remote-request";
+import { checkHostUpdate, createLocalHostIdentity, IncompatibleRemoteVersionError, pairDevice, checkRemote, probeRemote, readAuthErrorCode, readHostUpdate, readRemoteIdentity, startHostUpdate } from "./remote-request";
 
 const entry = { label: "workbox", url: "http://192.0.2.1:3011", password: "pw" };
 
@@ -142,6 +142,19 @@ describe("probeRemote", () => {
 			throw new TypeError("fetch failed");
 		});
 		await expect(probeRemote(entry, refused)).resolves.toBe("offline");
+	});
+
+	it.each([
+		["dns", new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } })],
+		["refused", new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } })],
+		["no-route", new TypeError("fetch failed", { cause: { code: "EHOSTUNREACH" } })],
+		["tls", new TypeError("fetch failed", { cause: { code: "DEPTH_ZERO_SELF_SIGNED_CERT" } })],
+		["timeout", new DOMException("timed out", "TimeoutError")],
+		["tunnel-down", 530],
+		["http-503", 503],
+	])("reports %s as the reason a host is offline", async (code, answer) => {
+		const fetchImpl = typeof answer === "number" ? fakeFetch(answer) : vi.fn<typeof fetch>(async () => { throw answer; });
+		await expect(checkRemote(entry, fetchImpl)).resolves.toEqual({ health: "offline", code });
 	});
 
 	it("bounds probes to sleeping hosts", async () => {

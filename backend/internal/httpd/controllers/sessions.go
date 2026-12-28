@@ -222,6 +222,12 @@ type UsageHookRecorder interface {
 	RecordHook(ctx context.Context, id domain.SessionID, signal usagesvc.HookSignal) error
 }
 
+// SideArtifactOwner maps a side chat's own session ID to the session its artifacts belong to.
+type SideArtifactOwner interface {
+	SideArtifactSession(hostID domain.SessionID) (domain.SessionID, bool)
+	ClaimSideArtifacts(ctx context.Context, hostID domain.SessionID, paths []string)
+}
+
 // SessionsController owns the session routes. Nil keeps routes registered but
 // returns OpenAPI-backed 501s.
 type SessionsController struct {
@@ -246,6 +252,8 @@ type SessionsController struct {
 	AgentBrowserToken string
 	// ArtifactVersions serves artifact version history; nil leaves those routes unimplemented.
 	ArtifactVersions ArtifactVersionService
+	// SideChats saves a side chat's artifacts to its parent session; nil leaves them unregistrable.
+	SideChats SideArtifactOwner
 	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
 	Canvas *canvas.Store
 	// Snapshots prepares artifacts for a client publishing them elsewhere;
@@ -3787,6 +3795,7 @@ func sessionView(r *http.Request, hostID string, s domain.Session) SessionView {
 		URL:                sessionLinkURL(hostID, s.ProjectID, s.ID),
 		Branch:             s.Metadata.Branch,
 		TerminalGeneration: terminalGeneration,
+		StartedByUser:      s.StartedByUser,
 		PreviewURL:         s.Metadata.PreviewURL,
 		PreviewRevision:    s.Metadata.PreviewRevision,
 		Model:              s.Metadata.Model,
@@ -3972,9 +3981,17 @@ func artifactRawURL(r *http.Request, id domain.SessionID, filePath string) (stri
 func sessionPRFacts(prs []domain.PRFacts) []SessionPRFacts {
 	out := make([]SessionPRFacts, 0, len(prs))
 	for _, pr := range prs {
-		out = append(out, SessionPRFacts{URL: pr.URL, Number: pr.Number, State: prState(pr), CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: pr.ReviewComments, UpdatedAt: pr.UpdatedAt, StackParent: pr.StackParent})
+		out = append(out, SessionPRFacts{URL: pr.URL, Number: pr.Number, State: prState(pr), CI: pr.CI, Review: pr.Review, Mergeability: pr.Mergeability, ReviewComments: pr.ReviewComments, UpdatedAt: pr.UpdatedAt, StackParent: pr.StackParent, Title: pr.Title, Additions: pr.Additions, Deletions: pr.Deletions, ChangedFiles: pr.ChangedFiles, Checks: sessionPRCheckCounts(pr.Checks)})
 	}
 	return out
+}
+
+func sessionPRCheckCounts(counts domain.PRCheckCounts) *SessionPRCheckCounts {
+	if counts == (domain.PRCheckCounts{}) {
+		return nil
+	}
+	out := SessionPRCheckCounts(counts)
+	return &out
 }
 
 func sessionPRSummaries(prs []sessionsvc.PRSummary) []SessionPRSummary {
