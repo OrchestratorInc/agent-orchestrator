@@ -297,6 +297,59 @@ func (s *Store) MarkFirstFocusAsked(ctx context.Context, id string) error {
 	return err
 }
 
+// AskFirstFocusAgain records that a converted orchestrator's first question never reached the user.
+func (s *Store) AskFirstFocusAgain(ctx context.Context, id string) error {
+	_, err := s.updateProjectIdentity(ctx, id, "ask first focus again", func(config *domain.ProjectConfig) (bool, error) {
+		if config.Identity.FirstFocus == domain.FirstFocusAsked && config.Identity.Objective == "" {
+			config.Identity.FirstFocus = domain.FirstFocusAsk
+		}
+		return false, nil
+	})
+	return err
+}
+
+// OpeningQuestion finds the note sent under clientMessageID that asks the user something. A note whose turn failed, as
+// when the app restarts, before it asked anything counts as not sent unless the user went on without it; its next id
+// comes from that turn, so it too is sent once.
+func (s *Store) OpeningQuestion(ctx context.Context, conversationID, clientMessageID string) (domain.OpeningQuestion, error) {
+	question := domain.OpeningQuestion{MessageID: clientMessageID}
+	for {
+		note, found, err := s.ConversationMessageByClientID(ctx, conversationID, question.MessageID)
+		if err != nil || !found {
+			return question, err
+		}
+		turn, err := s.qr.SelectConversationTurnByID(ctx, note.TurnID)
+		if err != nil {
+			return question, errors.Errorf("read the turn of %s: %w", question.MessageID, err)
+		}
+		if turn.State.Terminal() && turn.State != domain.TurnStateFailed {
+			question.Sent = true
+			return question, nil
+		}
+		activities, err := s.ConversationActivities(ctx, conversationID)
+		if err != nil {
+			return question, err
+		}
+		messages, err := s.ConversationMessages(ctx, conversationID)
+		if err != nil {
+			return question, err
+		}
+		if slices.ContainsFunc(activities, func(a domain.ConversationActivity) bool {
+			return a.TurnID == note.TurnID && a.Kind == domain.ActivityKindUserInput
+		}) || slices.ContainsFunc(messages, func(m domain.ConversationMessage) bool {
+			return m.Sequence > note.Sequence && m.Origin == domain.MessageOriginHuman
+		}) {
+			question.Sent = true
+			return question, nil
+		}
+		if !turn.State.Terminal() {
+			question.Sent, question.Running = true, true
+			return question, nil
+		}
+		question.MessageID, question.Lost = clientMessageID+":"+note.TurnID, true
+	}
+}
+
 // TakeObjectiveSuggestion uses up a converted orchestrator's one objective suggestion. It returns
 // domain.ErrNoObjectiveSuggestion when there is none left to make.
 func (s *Store) TakeObjectiveSuggestion(ctx context.Context, id string) error {

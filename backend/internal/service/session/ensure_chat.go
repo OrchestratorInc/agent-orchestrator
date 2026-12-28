@@ -182,6 +182,8 @@ func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.Proje
 	if project.Config.Identity != nil && project.Config.Identity.V2Marked {
 		if asksFirstFocus(project) {
 			s.GreetSetUpOrchestrator(ctx, projectID)
+		} else if project.Config.Identity.FirstFocus == domain.FirstFocusAsked {
+			s.reopenLostFirstFocus(ctx, projectID, sess.ID)
 		}
 		return
 	}

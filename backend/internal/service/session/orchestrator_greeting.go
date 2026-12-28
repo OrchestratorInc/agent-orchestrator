@@ -265,7 +265,11 @@ func (s *Service) askFirstFocus(ctx context.Context, project domain.ProjectRecor
 	go func() {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
 		defer cancel()
-		err := s.deliverOrchestratorNote(bg, id, orchestratorFirstFocusPrompt(project, history), OrchestratorGreetingMessagePrefix+project.ID+":focus")
+		// One id until the question reached the user: a retry after a restart never asks the chat twice.
+		question, err := s.firstFocusQuestion(bg, project.ID, id)
+		if err == nil && !question.Sent {
+			err = s.deliverOrchestratorNote(bg, id, orchestratorFirstFocusPrompt(project, history), question.MessageID)
+		}
 		if marker, ok := s.store.(firstFocusMarker); err == nil && ok {
 			err = marker.MarkFirstFocusAsked(bg, project.ID)
 		}
@@ -278,6 +282,63 @@ func (s *Service) askFirstFocus(ctx context.Context, project domain.ProjectRecor
 // firstFocusMarker records that a converted orchestrator asked its first question.
 type firstFocusMarker interface {
 	MarkFirstFocusAsked(ctx context.Context, id string) error
+}
+
+// firstFocusTracker finds a first question that was lost before the user saw it.
+type firstFocusTracker interface {
+	ConversationForSession(ctx context.Context, session domain.SessionID) (domain.ConversationRecord, error)
+	OpeningQuestion(ctx context.Context, conversationID, clientMessageID string) (domain.OpeningQuestion, error)
+	AskFirstFocusAgain(ctx context.Context, id string) error
+}
+
+func (s *Service) firstFocusQuestion(ctx context.Context, projectID string, session domain.SessionID) (domain.OpeningQuestion, error) {
+	question := domain.OpeningQuestion{MessageID: OrchestratorGreetingMessagePrefix + projectID + ":focus"}
+	tracker, ok := s.store.(firstFocusTracker)
+	if !ok {
+		return question, nil
+	}
+	conversation, err := tracker.ConversationForSession(ctx, session)
+	if errors.Is(err, domain.ErrNoConversation) {
+		return question, nil
+	}
+	if err != nil {
+		return question, err
+	}
+	return tracker.OpeningQuestion(ctx, conversation.ID, question.MessageID)
+}
+
+// reopenLostFirstFocus has a converted orchestrator ask again when the app stopped before its first question was shown.
+// Right after a start the turn it was lost in may still count as running, so this follows it until it asks or ends.
+func (s *Service) reopenLostFirstFocus(ctx context.Context, projectID domain.ProjectID, session domain.SessionID) {
+	tracker, ok := s.store.(firstFocusTracker)
+	if !ok {
+		return
+	}
+	if _, following := s.firstFocusFollowed.LoadOrStore(projectID, true); following {
+		return
+	}
+	go func() {
+		defer s.firstFocusFollowed.Delete(projectID)
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestratorGreetingBudget)
+		defer cancel()
+		question, err := s.firstFocusQuestion(bg, string(projectID), session)
+		for err == nil && question.Running {
+			select {
+			case <-bg.Done():
+				return
+			case <-time.After(orchestratorGreetingRetry):
+				question, err = s.firstFocusQuestion(bg, string(projectID), session)
+			}
+		}
+		if err == nil && question.Lost && !question.Sent {
+			if err = tracker.AskFirstFocusAgain(bg, string(projectID)); err == nil {
+				s.GreetSetUpOrchestrator(bg, projectID)
+			}
+		}
+		if err != nil && s.logger != nil {
+			s.logger.Warn("session: look for a lost first question", "projectID", projectID, "sessionID", session, "error", err)
+		}
+	}()
 }
 
 // asksFirstFocus reports whether the orchestrator came from a project on the

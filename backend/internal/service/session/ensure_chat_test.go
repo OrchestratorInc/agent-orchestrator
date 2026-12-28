@@ -953,3 +953,57 @@ func TestFirstFocusQuestionWaitsForV2(t *testing.T) {
 		t.Fatal("the question was lost")
 	}
 }
+
+// notingCommander is ensureChatCommander that also takes greetings.
+type notingCommander struct {
+	*ensureChatCommander
+	notes chan string
+}
+
+func (c *notingCommander) SendWithClientMessageID(_ context.Context, _ domain.SessionID, text, _ string) error {
+	c.notes <- text
+	return nil
+}
+
+// The first question waits for a terminal's history, so it can recap it, and is not lost by waiting.
+func TestFirstFocusQuestionWaitsForTheTerminalsHistory(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Identity: &domain.OrchestratorIdentity{
+		Name: "Ops", SetUp: true, FirstFocus: domain.FirstFocusAsk}}}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}
+	store := &firstFocusStore{&orchestratorV2MarkerStore{fakeStore: st, conversation: &domain.ConversationRecord{ID: "c1", LatestSequence: 14}}, make(chan struct{}, 4)}
+	c := &notingCommander{&ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{
+		Transition: &domain.SessionInterfaceTransition{SourceMode: domain.SessionModeTUI, TargetMode: domain.SessionModeChat,
+			Phase: domain.SessionInterfaceTransitionActivating}}}, make(chan string, 4)}
+	svc := &Service{manager: c, store: store}
+	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+	open := func(want EnsureChatState) {
+		t.Helper()
+		svc.GreetSetUpOrchestrator(t.Context(), "mer")
+		svc.AskPendingFirstFocus(t.Context())
+		if got, err := svc.EnsureChatOrchestrator(t.Context(), "mer", EnsureChatInput{}); err != nil || got.State != want {
+			t.Fatalf("EnsureChatOrchestrator = %+v, %v; want %s", got, err, want)
+		}
+	}
+	open(EnsureChatSwitching)
+	select {
+	case note := <-c.notes:
+		t.Fatalf("asked before the history came over: %v", note)
+	case <-time.After(100 * time.Millisecond):
+	}
+	c.status = sessionmanager.InterfaceTransitionStatus{}
+	open(EnsureChatReady)
+	select {
+	case note := <-c.notes:
+		if !strings.Contains(note, "What would you like me to focus on today?") {
+			t.Fatalf("note = %q", note)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the question was lost")
+	}
+	select {
+	case note := <-c.notes:
+		t.Fatalf("asked twice: %v", note)
+	case <-time.After(100 * time.Millisecond):
+	}
+}

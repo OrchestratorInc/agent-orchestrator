@@ -234,3 +234,14 @@ func OrchestratorNames(projects []ProjectRecord) map[string]string {
 	}
 	return names
 }
+
+// OpeningQuestion is where a note that has an orchestrator ask the user something stands.
+type OpeningQuestion struct {
+	// MessageID is the client message id it was sent under, or is to be sent under.
+	MessageID string
+	Sent      bool
+	// Running means its turn has not asked yet.
+	Running bool
+	// Lost means an earlier note ended before the user saw a question.
+	Lost bool
+}
