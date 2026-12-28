@@ -1,4 +1,4 @@
-import { autoUpdater as stockAutoUpdater } from "electron-updater";
+import { AppImageUpdater, autoUpdater as stockAutoUpdater } from "electron-updater";
 import { NoReleaseCandidateProvider, StableGitHubProvider } from "./stable-github-provider";
 import { MacDifferentialV2Updater } from "./mac-differential-v2-updater";
 import macV2TrustedKeys from "../../scripts/mac-differential-v2-trust.json";
@@ -6,7 +6,8 @@ import macDifferentialRollout from "../../scripts/mac-differential-rollout.json"
 import { CancellationToken } from "builder-util-runtime";
 import { app, powerMonitor, autoUpdater as nativeAutoUpdater } from "electron";
 import { hasInFlightMacUpdateRestart, startMacUpdateProgress } from "./mac-update-progress";
-import { markUpdateRelaunch } from "./update-relaunch-flag";
+import { getAppImageInstallBlocker, watchAppImageRelaunch } from "./linux-update-relaunch";
+import { markUpdateRelaunch, type RelaunchMarker } from "./update-relaunch-flag";
 import { createUpdateDiagnostics } from "./update-diagnostics";
 import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, readdirSync, statfsSync, writeFileSync } from "node:fs";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
@@ -282,6 +283,7 @@ let stagedInCurrentProcess = false;
 let macRestartPreparation: Promise<UpdateInstallResult> | undefined;
 let suppressFallbackCheckError: { emitted: boolean } | undefined;
 let updateRestartRequested = false;
+let appImageWatcher: ReturnType<typeof watchAppImageRelaunch>;
 let restartFailureHandler: (() => void) | undefined;
 let macRestartProgress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
 let nativeReadyVersion: string | undefined;
@@ -2255,6 +2257,11 @@ function wireUpdaterEvents(): void {
   wireUpdaterLogger();
   if (eventsWired) return;
   eventsWired = true;
+  if (appImagePath() !== undefined) {
+    app.once("quit", () => {
+      if (!updateRestartRequested && getAppImageInstallBlocker(appImagePath())) autoUpdater.autoInstallOnAppQuit = false;
+    });
+  }
   if (process.platform === "darwin") {
     powerMonitor.on("suspend", () => {
       if (preparationSuspendedAt === undefined) preparationSuspendedAt = Date.now();
@@ -3295,6 +3302,15 @@ export async function setMacDifferentialUpdates(
   }
 }
 
+function appImagePath(): string | undefined {
+  return process.platform === "linux" && process.env.APPIMAGE !== undefined && autoUpdater instanceof AppImageUpdater
+    ? process.env.APPIMAGE : undefined;
+}
+
+export function getInstallBlocker(): string | undefined {
+  return getMacInstallBlocker() ?? getAppImageInstallBlocker(appImagePath());
+}
+
 // getMacInstallBlocker is the macOS install preflight. An app launched straight
 // from where it was downloaded runs under App Translocation: a randomized
 // READ-ONLY mount beneath /private/var/folders/.../AppTranslocation. Squirrel
@@ -3311,7 +3327,7 @@ export async function setMacDifferentialUpdates(
 // equal-or-newer install rather than running from a stale location at all
 // (see main/relocation.ts); this catches what is left, such as a first launch
 // with nothing yet installed in /Applications.
-export function getMacInstallBlocker(): string | undefined {
+function getMacInstallBlocker(): string | undefined {
   if (process.platform !== "darwin") return undefined;
   // .../Agent Orchestrator.app/Contents/MacOS/<binary> -> the .app bundle root
   const bundle = path.resolve(process.execPath, "..", "..", "..");
@@ -3353,7 +3369,7 @@ export function getMacInstallBlocker(): string | undefined {
 // did, and #3527's dialog only ever covered the button. Turning it off makes
 // the staged build wait for a location it can actually install from.
 function applyInstallOnQuitPolicy(): void {
-  const blocker = getMacInstallBlocker();
+  const blocker = getInstallBlocker();
   autoUpdater.autoInstallOnAppQuit = blocker === undefined && !awaitingStagedReplacement && !nativePreparationBlocked && !stagingDiskShortfall;
   if (awaitingStagedReplacement) {
     console.info(
@@ -3376,6 +3392,8 @@ export function isUpdateRestartRequested(): boolean { return updateRestartReques
 
 export function clearUpdateRestartRequest(): void {
   if (!updateRestartRequested) return;
+  appImageWatcher?.kill();
+  appImageWatcher = undefined;
   updateRestartRequested = false;
   macRestartPreparation = undefined;
 }
@@ -3390,7 +3408,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
   if (awaitingStagedReplacement && !allowConfirmedReplacement) {
     throw new Error("Check for updates and download an update before restarting to install.");
   }
-  const blocker = getMacInstallBlocker();
+  const blocker = getInstallBlocker();
   if (blocker !== undefined) {
     throw new Error(blocker);
   }
@@ -3398,7 +3416,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     if ((!hasStagedBuild() && !allowConfirmedReplacement) || lastStatus.state === "downloading" || lastStatus.state === "preparing") {
       throw new Error("The update is not ready to install. Check for updates again.");
     }
-    const prepared: { confirmation?: UpdateInstallResult } = {};
+    const prepared: { confirmation?: UpdateInstallResult; marker?: RelaunchMarker } = {};
     try {
       await runSerializedUpdaterOperation("manual-install", async () => {
         prepared.confirmation = await prepareUpdateForRestart(confirmedVersion);
@@ -3421,11 +3439,12 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
         // shows "Updating / Restarting" copy. Kept inside manual-install so no
         // channel write or check can interleave before quitAndInstall below.
         if (escalationStateDir && stagedVersion) {
-          await Promise.race([
+          prepared.marker = await Promise.race([
             markUpdateRelaunch({ stateDir: escalationStateDir, version: stagedVersion }).catch((err) => {
               console.warn("failed to write post-update relaunch marker:", err);
+              return undefined;
             }),
-            new Promise<void>((resolve) => setTimeout(resolve, 750)),
+            new Promise<undefined>((resolve) => setTimeout(resolve, 750)),
           ]);
         }
         if (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) {
@@ -3442,13 +3461,24 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       throw userFacingInstallError(err);
     }
     if (prepared.confirmation) return prepared.confirmation;
+    let image = appImagePath();
+    const locationError = getAppImageInstallBlocker(image);
+    if (locationError) throw new Error(locationError);
+    const renamed = (destination: string) => { image = destination; };
+    if (image) autoUpdater.on("appimage-filename-updated", renamed);
     recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
     updateRestartRequested = true;
     try {
       autoUpdater.quitAndInstall(false, true);
+      if (image && updateRestartRequested) {
+        forgetPersistedStagedBuild(escalationStateDir);
+        if (prepared.marker) appImageWatcher = watchAppImageRelaunch(image, prepared.marker);
+      }
     } catch (error) {
       clearUpdateRestartRequest();
       throw error;
+    } finally {
+      if (image) autoUpdater.off("appimage-filename-updated", renamed);
     }
     return;
   }

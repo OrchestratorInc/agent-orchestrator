@@ -337,8 +337,10 @@ async function importAutoUpdater(
 ) {
   vi.resetModules();
   const updaterEvents = new Map<string, UpdaterEventHandler>();
-  const autoUpdater = createAutoUpdaterMock();
+  class AppImageUpdater {}
+  const autoUpdater = Object.assign(new AppImageUpdater(), createAutoUpdaterMock());
   const powerMonitor = new EventEmitter();
+  const appEvents = new EventEmitter();
   const nativeUpdaterEvents = new Map<string, UpdaterEventHandler>();
   const nativeAutoUpdater = new EventEmitter();
   // Record each native handler so a test can fire it directly with explicit
@@ -391,11 +393,12 @@ async function importAutoUpdater(
   vi.doMock("./mac-differential-v2-updater", () => ({
     MacDifferentialV2Updater: class { constructor() { return autoUpdater; } },
   }));
-  vi.doMock("electron-updater", () => ({ autoUpdater }));
+  vi.doMock("electron-updater", () => ({ autoUpdater, AppImageUpdater }));
   vi.doMock("electron", () => ({
     powerMonitor,
     autoUpdater: nativeAutoUpdater,
     app: {
+      once: appEvents.once.bind(appEvents),
       isPackaged: options.isPackaged ?? true,
       getVersion: () => options.version ?? "1.0.0",
     },
@@ -445,6 +448,7 @@ async function importAutoUpdater(
   // the staging preflight in tests that have nothing to do with disk space.
   module.__setStagingProbesForTesting({ stagingDiskIsFull: () => false });
   return {
+    appEvents,
     powerMonitor,
     nativeAutoUpdater,
     startMacUpdateProgress,
@@ -3708,6 +3712,23 @@ describe("quitAndInstallUpdate", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.resetModules();
+  });
+
+  it("blocks both restart and install on quit if a Linux AppImage disappears after staging", async () => {
+    const image = nodePath.join(stateDir, "Orchestrator.AppImage");
+    writeFileSync(image, "", { mode: 0o755 });
+    vi.stubEnv("APPIMAGE", image);
+    try {
+      const { module, appEvents, autoUpdater, updaterEvents } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
+      rmSync(image);
+      await expect(module.quitAndInstallUpdate()).rejects.toThrow(/AppImage/);
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+      appEvents.emit("quit");
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   async function requestQuit(preserveAgents: () => boolean) {
