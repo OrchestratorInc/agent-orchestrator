@@ -402,7 +402,7 @@ export interface CloudCpClient {
 	/** Pin or unpin a session in the caller's own sidebar. */
 	setSessionPinned(orgId: string, sessionId: string, pinned: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionPinResponse>;
 	/** Keeps the session's sandbox from its idle pause for minutes, or with null lets it pause as usual again (keep-awake feature). */
-	setSessionKeepAwake(orgId: string, sessionId: string, minutes: number | null, options?: CloudCpRequestOptions): Promise<CloudCpSessionKeepAwakeResponse>;
+	setSessionKeepAwake(orgId: string, sessionId: string, minutes: number | null, options?: CloudCpRequestOptions & { extendOnly?: boolean }): Promise<CloudCpSessionKeepAwakeResponse>;
 	/** Stop or turn back on the run of a turn its agent's usage limit holds, at the reset. */
 	setSessionAgentUsageLimitAutoResume(orgId: string, sessionId: string, turnId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
 	/** Run a turn its agent's usage limit holds again now, ahead of the queue. */
@@ -1514,7 +1514,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		setSessionKeepAwake: (orgId, sessionId, minutes, o) =>
 			minutes === null
 				? requestJson("DELETE", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/keep-awake`, { signal: o?.signal })
-				: requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/keep-awake`, { body: { minutes }, signal: o?.signal }),
+				: requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/keep-awake`, { body: { minutes, extendOnly: o?.extendOnly }, signal: o?.signal }),
 		setSessionAgentUsageLimitAutoResume: (orgId, sessionId, turnId, enabled, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled }, signal: o?.signal }),
 		resumeSessionAgentUsageLimit: (orgId, sessionId, turnId, o) =>

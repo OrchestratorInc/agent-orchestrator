@@ -1002,7 +1002,7 @@ export class CloudClient {
     orgId: string,
     sessionId: string,
     minutes: number | null | undefined,
-    options: RequestOptions = {},
+    options: RequestOptions & { extendOnly?: boolean } = {},
   ): Promise<SessionKeepAwakeResponse> {
     const path = this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/keep-awake`);
     if (minutes === null) {
@@ -1010,7 +1010,7 @@ export class CloudClient {
     }
     return this.request(path, {
       method: "POST",
-      body: minutes === undefined ? {} : { minutes },
+      body: { minutes, extendOnly: options.extendOnly },
       signal: options.signal,
     });
   }

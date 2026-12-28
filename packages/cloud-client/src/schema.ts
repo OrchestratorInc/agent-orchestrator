@@ -2041,7 +2041,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Keeps the session's sandbox from its idle pause for the given minutes from now (replacing any earlier keep-awake), for a dev server or a long job nobody is watching. The sandbox still pauses when the session is paused by hand, ends, or its plan's limits stop it, and the time it stays awake is billed as usual. Offered with the keep-awake feature; otherwise 404 KEEP_AWAKE_UNAVAILABLE. Anyone who may send to the session may keep it awake. */
+        /** @description Keeps the session's sandbox from its idle pause for the given minutes from now. By default this replaces the previous deadline. Set extendOnly to true to preserve a later deadline. The sandbox still pauses when the session is paused by hand, ends, or its plan's limits stop it, and the time it stays awake is billed as usual. Offered with the keep-awake feature; otherwise 404 KEEP_AWAKE_UNAVAILABLE. Anyone who may send to the session may keep it awake. */
         post: operations["keepSessionAwake"];
         /** @description The session pauses when idle again, as usual. */
         delete: operations["stopKeepingSessionAwake"];
@@ -10708,6 +10708,8 @@ export interface components {
         KeepSessionAwakeInput: {
             /** @description How long to keep the session awake; absent is 240 (4 hours). */
             minutes?: number;
+            /** @description If true, keep the later of the current deadline and the requested deadline. Defaults to false. */
+            extendOnly?: boolean;
         };
         SessionKeepAwakeResponse: {
             /** Format: uuid */

@@ -29,7 +29,7 @@ it("puts the new keep-awake time on the session wherever the menu can read it", 
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 	const { result } = renderHook(() => useKeepSessionAwake(), { wrapper });
 	await act(() => result.current.mutateAsync({ session, minutes: 240 }));
-	expect(h.setSessionKeepAwake).toHaveBeenCalledWith("org-1", "s-1", 240);
+	expect(h.setSessionKeepAwake).toHaveBeenCalledWith("org-1", "s-1", 240, { extendOnly: true });
 	expect(queryClient.getQueryData(listKey)).toEqual([{ id: "s-2" }]);
 	expect(queryClient.getQueryData(directKey)).toEqual({ id: "s-1", keepAwakeUntil: until });
 	const [shared] = queryClient.getQueryData<WorkspaceSummary[]>(sharedKey) ?? [];
