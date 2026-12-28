@@ -78,6 +78,23 @@ const (
 	UsageSourceError    UsageSourceState = "error"
 )
 
+// UsageDisposableCleanupState tracks post-ingestion cleanup of a disposable source.
+type UsageDisposableCleanupState string
+
+const (
+	UsageDisposablePending  UsageDisposableCleanupState = "pending"
+	UsageDisposableRetained UsageDisposableCleanupState = "retained"
+	UsageDisposableDeleted  UsageDisposableCleanupState = "deleted"
+)
+
+// UsageDisposableSource records whether a usage source may be removed after ingestion completes.
+type UsageDisposableSource struct {
+	SourceID     int64
+	HadConflict  bool
+	CleanupState UsageDisposableCleanupState
+	UpdatedAt    time.Time
+}
+
 // Usage error code constants are safe storage/display identifiers for
 // transcript discovery and ingestion failures.
 const (

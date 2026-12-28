@@ -2054,14 +2054,6 @@ func (c *Collector) registerValidatedSource(
 		}
 		record.ParserStateJSON = state
 	}
-	if kind == domain.UsageSourceClaudeMain && deleteAfterIngest &&
-		latest == nil && replaced == nil && identityMatch == nil {
-		state, err := initialBackgroundClaudeParserState()
-		if err != nil {
-			return false, err
-		}
-		record.ParserStateJSON = state
-	}
 	if latest == nil && identityMatch != nil {
 		resumeState := true
 		if kind == domain.UsageSourceCodexRollout {
@@ -2077,6 +2069,10 @@ func (c *Collector) registerValidatedSource(
 	var err error
 	if replaced != nil {
 		inserted, err = c.store.ReplaceUsageSource(ctx, replaced.ID, domain.UsageErrorArtifactReplaced, record, now)
+	} else if disposableStore, ok := c.store.(disposableUsageSourceStore); ok &&
+		kind == domain.UsageSourceClaudeMain && deleteAfterIngest &&
+		latest == nil && replaced == nil && identityMatch == nil {
+		inserted, err = disposableStore.InsertDisposableUsageSource(ctx, record, now)
 	} else {
 		inserted, err = c.store.InsertUsageSource(ctx, record)
 	}
@@ -2117,36 +2113,9 @@ func initialCodexParserState(nativeSessionID, directParentID string) (string, er
 	return string(encoded), nil
 }
 
-func initialBackgroundClaudeParserState() (string, error) {
-	state := struct {
-		Version    int                    `json:"version"`
-		SourceKind domain.UsageSourceKind `json:"source_kind"`
-		Integrity  struct{}               `json:"integrity"`
-		Claude     struct {
-			DeleteAfterIngest bool `json:"delete_after_ingest"`
-		} `json:"claude"`
-	}{
-		Version:    1,
-		SourceKind: domain.UsageSourceClaudeMain,
-	}
-	state.Claude.DeleteAfterIngest = true
-	encoded, err := json.Marshal(state)
-	if err != nil {
-		return "", errors.Errorf("encode background Claude parser state: %w", err)
-	}
-	return string(encoded), nil
-}
-
-func isDisposableClaudeSource(source domain.UsageSourceRecord) bool {
-	if source.Kind != domain.UsageSourceClaudeMain {
-		return false
-	}
-	var state struct {
-		Claude struct {
-			DeleteAfterIngest bool `json:"delete_after_ingest"`
-		} `json:"claude"`
-	}
-	return json.Unmarshal([]byte(source.ParserStateJSON), &state) == nil && state.Claude.DeleteAfterIngest
+type disposableUsageSourceStore interface {
+	InsertDisposableUsageSource(context.Context, domain.UsageSourceRecord, time.Time) (domain.UsageSourceRecord, error)
+	GetUsageDisposableSource(context.Context, int64) (domain.UsageDisposableSource, bool, error)
 }
 
 func (c *Collector) completedDisposableClaudeBinding(ctx context.Context, binding domain.UsageBindingRecord) (bool, error) {
@@ -2158,6 +2127,10 @@ func (c *Collector) completedDisposableClaudeBinding(ctx context.Context, bindin
 }
 
 func (c *Collector) allCompleteDisposableClaudeSources(ctx context.Context, bindingID int64) (bool, error) {
+	disposableStore, ok := c.store.(disposableUsageSourceStore)
+	if !ok {
+		return false, nil
+	}
 	sources, err := c.store.ListUsageSourcesForBinding(ctx, bindingID)
 	if err != nil {
 		return false, err
@@ -2166,7 +2139,14 @@ func (c *Collector) allCompleteDisposableClaudeSources(ctx context.Context, bind
 		return false, nil
 	}
 	for _, source := range sources {
-		if source.State != domain.UsageSourceComplete || !isDisposableClaudeSource(source) {
+		if source.State != domain.UsageSourceComplete || source.Kind != domain.UsageSourceClaudeMain {
+			return false, nil
+		}
+		disp, found, err := disposableStore.GetUsageDisposableSource(ctx, source.ID)
+		if err != nil {
+			return false, err
+		}
+		if !found || disp.HadConflict || disp.CleanupState == domain.UsageDisposableRetained {
 			return false, nil
 		}
 	}

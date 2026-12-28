@@ -1283,6 +1283,13 @@ type UsageCodexSourceDiscovery struct {
 	HasMixedChildTypes     int64
 }
 
+type UsageDisposableSource struct {
+	SourceID     int64
+	HadConflict  int64
+	CleanupState string
+	UpdatedAt    time.Time
+}
+
 type UsageMessageSummary struct {
 	SessionID    string
 	PendingCount int64

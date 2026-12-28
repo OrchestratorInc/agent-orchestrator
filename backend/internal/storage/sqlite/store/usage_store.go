@@ -239,6 +239,98 @@ func (s *Store) InsertUsageSource(ctx context.Context, rec domain.UsageSourceRec
 	return usageSourceFromGen(row), nil
 }
 
+// InsertDisposableUsageSource atomically registers a new source eligible for
+// post-ingestion cleanup in usage_disposable_sources without altering parser_state_json.
+func (s *Store) InsertDisposableUsageSource(ctx context.Context, rec domain.UsageSourceRecord, at time.Time) (domain.UsageSourceRecord, error) {
+	if err := validateParserStateObject(rec.ParserStateJSON); err != nil {
+		return domain.UsageSourceRecord{}, err
+	}
+	if err := validateUsageSourceKind(rec.Kind); err != nil {
+		return domain.UsageSourceRecord{}, err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var inserted domain.UsageSourceRecord
+	err := s.inTx(ctx, "insert disposable usage source", func(q *gen.Queries) error {
+		row, err := q.InsertUsageSource(ctx, usageSourceInsertParams(rec))
+		if err != nil {
+			return err
+		}
+		if err := q.InsertUsageDisposableSource(ctx, gen.InsertUsageDisposableSourceParams{
+			SourceID:  row.ID,
+			UpdatedAt: timeOrNow(at),
+		}); err != nil {
+			return err
+		}
+		inserted = usageSourceFromGen(row)
+		return nil
+	})
+	if err != nil {
+		return domain.UsageSourceRecord{}, errors.Errorf("insert disposable usage source for binding %d generation %d: %w", rec.BindingID, rec.Generation, err)
+	}
+	return inserted, nil
+}
+
+// GetUsageDisposableSource reads the cleanup record for one source, if any.
+func (s *Store) GetUsageDisposableSource(ctx context.Context, sourceID int64) (domain.UsageDisposableSource, bool, error) {
+	row, err := s.qr.GetUsageDisposableSource(ctx, sourceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.UsageDisposableSource{}, false, nil
+	}
+	if err != nil {
+		return domain.UsageDisposableSource{}, false, errors.Errorf("get disposable usage source %d: %w", sourceID, err)
+	}
+	return domain.UsageDisposableSource{
+		SourceID:     row.SourceID,
+		HadConflict:  row.HadConflict != 0,
+		CleanupState: domain.UsageDisposableCleanupState(row.CleanupState),
+		UpdatedAt:    row.UpdatedAt,
+	}, true, nil
+}
+
+// MarkUsageDisposableSourceConflict permanently retains a disposable source after a conflict.
+func (s *Store) MarkUsageDisposableSourceConflict(ctx context.Context, sourceID int64, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.qw.MarkUsageDisposableSourceConflict(ctx, gen.MarkUsageDisposableSourceConflictParams{
+		UpdatedAt: timeOrNow(at),
+		SourceID:  sourceID,
+	})
+	if err != nil {
+		return errors.Errorf("mark disposable usage source %d conflict: %w", sourceID, err)
+	}
+	return nil
+}
+
+// UpdateUsageDisposableSourceState updates cleanup state unless a conflict permanently retained it.
+func (s *Store) UpdateUsageDisposableSourceState(ctx context.Context, sourceID int64, state domain.UsageDisposableCleanupState, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.qw.UpdateUsageDisposableSourceState(ctx, gen.UpdateUsageDisposableSourceStateParams{
+		CleanupState: string(state),
+		UpdatedAt:    timeOrNow(at),
+		SourceID:     sourceID,
+	})
+	if err != nil {
+		return errors.Errorf("update disposable usage source %d state %q: %w", sourceID, state, err)
+	}
+	return nil
+}
+
+// RestoreUsageSourceComplete restores a deleted disposable source to complete after rollback recovery.
+func (s *Store) RestoreUsageSourceComplete(ctx context.Context, sourceID int64, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, err := s.qw.RestoreUsageSourceComplete(ctx, gen.RestoreUsageSourceCompleteParams{
+		UpdatedAt: timeOrNow(at),
+		ID:        sourceID,
+	})
+	if err != nil {
+		return errors.Errorf("restore usage source %d complete: %w", sourceID, err)
+	}
+	return nil
+}
+
 // ReplaceUsageSource atomically retires one source generation and inserts its
 // replacement so startup or watcher reconciliation can never observe a gap.
 func (s *Store) ReplaceUsageSource(
@@ -271,6 +363,13 @@ func (s *Store) ReplaceUsageSource(
 		}
 		if n == 0 {
 			return errors.Errorf("usage source %d not found", oldSourceID)
+		}
+		if _, err := q.UpdateUsageDisposableSourceState(ctx, gen.UpdateUsageDisposableSourceStateParams{
+			CleanupState: string(domain.UsageDisposableRetained),
+			UpdatedAt:    timeOrNow(at),
+			SourceID:     oldSourceID,
+		}); err != nil {
+			return err
 		}
 		row, err := q.InsertUsageSource(ctx, usageSourceInsertParams(rec))
 		if err != nil {

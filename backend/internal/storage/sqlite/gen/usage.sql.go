@@ -404,6 +404,24 @@ func (q *Queries) GetUsageBindingBySessionHarnessRoot(ctx context.Context, arg G
 	return i, err
 }
 
+const getUsageDisposableSource = `-- name: GetUsageDisposableSource :one
+SELECT source_id, had_conflict, cleanup_state, updated_at
+FROM usage_disposable_sources
+WHERE source_id = ?
+`
+
+func (q *Queries) GetUsageDisposableSource(ctx context.Context, sourceID int64) (UsageDisposableSource, error) {
+	row := q.db.QueryRowContext(ctx, getUsageDisposableSource, sourceID)
+	var i UsageDisposableSource
+	err := row.Scan(
+		&i.SourceID,
+		&i.HadConflict,
+		&i.CleanupState,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getUsageSourceWithBindingAndSession = `-- name: GetUsageSourceWithBindingAndSession :one
 SELECT
     us.id AS source_id,
@@ -647,6 +665,22 @@ func (q *Queries) InsertModelUsageEvent(ctx context.Context, arg InsertModelUsag
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertUsageDisposableSource = `-- name: InsertUsageDisposableSource :exec
+INSERT OR IGNORE INTO usage_disposable_sources (
+    source_id, had_conflict, cleanup_state, updated_at
+) VALUES (?, 0, 'pending', ?)
+`
+
+type InsertUsageDisposableSourceParams struct {
+	SourceID  int64
+	UpdatedAt time.Time
+}
+
+func (q *Queries) InsertUsageDisposableSource(ctx context.Context, arg InsertUsageDisposableSourceParams) error {
+	_, err := q.db.ExecContext(ctx, insertUsageDisposableSource, arg.SourceID, arg.UpdatedAt)
+	return err
 }
 
 const insertUsagePriceOverride = `-- name: InsertUsagePriceOverride :exec
@@ -1759,7 +1793,19 @@ SELECT us.id, us.binding_id, us.kind, us.native_session_id, us.subagent_id, us.a
 FROM usage_sources us
 JOIN usage_bindings ub ON ub.id = us.binding_id
 JOIN sessions s ON s.id = ub.session_id
-WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
+WHERE (
+    s.is_terminated = 0
+    OR ub.state = 'finalizing'
+    OR EXISTS (
+        SELECT 1
+        FROM usage_disposable_sources uds
+        WHERE uds.source_id = us.id
+          AND (
+              (uds.cleanup_state = 'pending' AND uds.had_conflict = 0)
+              OR (uds.cleanup_state = 'deleted' AND (us.state <> 'complete' OR us.last_error_code <> ''))
+          )
+    )
+)
   AND NOT (
       us.state = 'complete'
       AND us.last_error_code = 'artifact_replaced'
@@ -1813,6 +1859,25 @@ func (q *Queries) ListWatchableUsageSources(ctx context.Context) ([]UsageSource,
 		return nil, err
 	}
 	return items, nil
+}
+
+const markUsageDisposableSourceConflict = `-- name: MarkUsageDisposableSourceConflict :execrows
+UPDATE usage_disposable_sources
+SET had_conflict = 1, cleanup_state = 'retained', updated_at = ?
+WHERE source_id = ?
+`
+
+type MarkUsageDisposableSourceConflictParams struct {
+	UpdatedAt time.Time
+	SourceID  int64
+}
+
+func (q *Queries) MarkUsageDisposableSourceConflict(ctx context.Context, arg MarkUsageDisposableSourceConflictParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markUsageDisposableSourceConflict, arg.UpdatedAt, arg.SourceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const promoteInferredUsageEventToObserved = `-- name: PromoteInferredUsageEventToObserved :execrows
@@ -1901,6 +1966,25 @@ type RehomeOpenUsageEventToReplacementSourceParams struct {
 // that is a fact about how it was observed rather than a stale pointer.
 func (q *Queries) RehomeOpenUsageEventToReplacementSource(ctx context.Context, arg RehomeOpenUsageEventToReplacementSourceParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, rehomeOpenUsageEventToReplacementSource, arg.UsageSourceID, arg.ID, arg.ExpectedUsageSourceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const restoreUsageSourceComplete = `-- name: RestoreUsageSourceComplete :execrows
+UPDATE usage_sources
+SET state = 'complete', failure_count = 0, last_error_code = '', next_retry_at = NULL, updated_at = ?
+WHERE id = ? AND (state <> 'complete' OR last_error_code <> '' OR failure_count <> 0 OR next_retry_at IS NOT NULL)
+`
+
+type RestoreUsageSourceCompleteParams struct {
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) RestoreUsageSourceComplete(ctx context.Context, arg RestoreUsageSourceCompleteParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, restoreUsageSourceComplete, arg.UpdatedAt, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -2206,6 +2290,26 @@ func (q *Queries) UpdateUsageCostCandidate(ctx context.Context, arg UpdateUsageC
 	var binding_id int64
 	err := row.Scan(&binding_id)
 	return binding_id, err
+}
+
+const updateUsageDisposableSourceState = `-- name: UpdateUsageDisposableSourceState :execrows
+UPDATE usage_disposable_sources
+SET cleanup_state = ?, updated_at = ?
+WHERE source_id = ? AND had_conflict = 0
+`
+
+type UpdateUsageDisposableSourceStateParams struct {
+	CleanupState string
+	UpdatedAt    time.Time
+	SourceID     int64
+}
+
+func (q *Queries) UpdateUsageDisposableSourceState(ctx context.Context, arg UpdateUsageDisposableSourceStateParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateUsageDisposableSourceState, arg.CleanupState, arg.UpdatedAt, arg.SourceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateUsageSourceCursor = `-- name: UpdateUsageSourceCursor :exec

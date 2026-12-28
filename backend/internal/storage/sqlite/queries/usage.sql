@@ -97,7 +97,19 @@ SELECT us.*
 FROM usage_sources us
 JOIN usage_bindings ub ON ub.id = us.binding_id
 JOIN sessions s ON s.id = ub.session_id
-WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
+WHERE (
+    s.is_terminated = 0
+    OR ub.state = 'finalizing'
+    OR EXISTS (
+        SELECT 1
+        FROM usage_disposable_sources uds
+        WHERE uds.source_id = us.id
+          AND (
+              (uds.cleanup_state = 'pending' AND uds.had_conflict = 0)
+              OR (uds.cleanup_state = 'deleted' AND (us.state <> 'complete' OR us.last_error_code <> ''))
+          )
+    )
+)
   AND NOT (
       us.state = 'complete'
       AND us.last_error_code = 'artifact_replaced'
@@ -816,3 +828,28 @@ WHERE model_usage_events.created_at IS NOT NULL
   AND model_usage_events.created_at >= sqlc.arg(since_utc)
   AND model_usage_events.created_at < sqlc.arg(until_utc)
 ORDER BY model_usage_events.id;
+
+-- name: InsertUsageDisposableSource :exec
+INSERT OR IGNORE INTO usage_disposable_sources (
+    source_id, had_conflict, cleanup_state, updated_at
+) VALUES (?, 0, 'pending', ?);
+
+-- name: GetUsageDisposableSource :one
+SELECT source_id, had_conflict, cleanup_state, updated_at
+FROM usage_disposable_sources
+WHERE source_id = ?;
+
+-- name: MarkUsageDisposableSourceConflict :execrows
+UPDATE usage_disposable_sources
+SET had_conflict = 1, cleanup_state = 'retained', updated_at = ?
+WHERE source_id = ?;
+
+-- name: UpdateUsageDisposableSourceState :execrows
+UPDATE usage_disposable_sources
+SET cleanup_state = ?, updated_at = ?
+WHERE source_id = ? AND had_conflict = 0;
+
+-- name: RestoreUsageSourceComplete :execrows
+UPDATE usage_sources
+SET state = 'complete', failure_count = 0, last_error_code = '', next_retry_at = NULL, updated_at = ?
+WHERE id = ? AND (state <> 'complete' OR last_error_code <> '' OR failure_count <> 0 OR next_retry_at IS NOT NULL);

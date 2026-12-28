@@ -531,6 +531,17 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("conflicted transcript was deleted on later clean pass: %v", err)
 		}
+		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
+		mustNoError(t, err)
+		if !found || !disp.HadConflict || disp.CleanupState != domain.UsageDisposableRetained {
+			t.Fatalf("disposable conflict state = found:%v %+v, want had_conflict=true retained", found, disp)
+		}
+		sourcesAfter, err := store.ListUsageSourcesForBinding(ctx, source.BindingID)
+		mustNoError(t, err)
+		if strings.Contains(sourcesAfter[0].ParserStateJSON, "delete_after_ingest") ||
+			strings.Contains(sourcesAfter[0].ParserStateJSON, "had_conflict") {
+			t.Fatalf("parser_state_json leaked disposable tracking fields: %s", sourcesAfter[0].ParserStateJSON)
+		}
 	})
 
 	t.Run("launch-fenced FinalizeSession preserves completed disposable bindings and propagates list errors", func(t *testing.T) {
@@ -631,6 +642,219 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		}
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("transcript already owned by another session was deleted: %v", err)
+		}
+	})
+
+	t.Run("pending cleanup remains watchable and retries after session termination", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-term-retry", 13)
+		now := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }, ClaudeProjects: claudeRoot})
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if first.RetryAt == nil {
+			t.Fatal("expected finalization wait on first pass")
+		}
+		updated, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		mustNoError(t, store.ApplyUsageChunk(ctx, source.ID, updated[0].ByteOffset, updated[0].UpdatedAt, domain.SourceCursorState{
+			ByteOffset:      updated[0].ByteOffset,
+			State:           domain.UsageSourceComplete,
+			ParserStateJSON: updated[0].ParserStateJSON,
+			UpdatedAt:       now,
+		}, nil))
+		completed, err := store.CompleteUsageBindingIfSettled(ctx, binding.ID, now)
+		mustNoError(t, err)
+		if !completed {
+			t.Fatal("expected binding to complete")
+		}
+		loaded, ok, err := store.GetSession(ctx, session.ID)
+		if err != nil || !ok {
+			t.Fatalf("GetSession ok=%v err=%v", ok, err)
+		}
+		loaded.IsTerminated = true
+		loaded.UpdatedAt = now
+		mustNoError(t, store.UpdateSession(ctx, loaded))
+
+		watchable, err := store.ListWatchableUsageSources(ctx)
+		mustNoError(t, err)
+		foundWatchable := false
+		for _, item := range watchable {
+			if item.ID == source.ID {
+				foundWatchable = true
+			}
+		}
+		if !foundWatchable {
+			t.Fatalf("terminated pending disposable source %d missing from ListWatchableUsageSources", source.ID)
+		}
+
+		_, err = ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("post-termination retry left disposable transcript behind: %v", err)
+		}
+		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+			t.Fatalf("post-termination retry left empty project dir behind: %v", err)
+		}
+		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
+		mustNoError(t, err)
+		if !found || disp.CleanupState != domain.UsageDisposableDeleted {
+			t.Fatalf("disposable state after retry = found:%v %+v, want deleted", found, disp)
+		}
+		watchableAfter, err := store.ListWatchableUsageSources(ctx)
+		mustNoError(t, err)
+		for _, item := range watchableAfter {
+			if item.ID == source.ID {
+				t.Fatalf("deleted disposable source %d still returned by ListWatchableUsageSources", source.ID)
+			}
+		}
+	})
+
+	t.Run("deleted disposable source recovers from rollback artifact_missing", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-rollback", 15)
+		if strings.Contains(source.ParserStateJSON, "delete_after_ingest") ||
+			strings.Contains(source.ParserStateJSON, "had_conflict") {
+			t.Fatalf("parser_state_json must stay rollback-compatible: %s", source.ParserStateJSON)
+		}
+		current := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		current = *first.RetryAt
+		_, err = ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("expected disposable transcript removed: %v", err)
+		}
+		loaded, ok, err := store.GetSession(ctx, session.ID)
+		if err != nil || !ok {
+			t.Fatalf("GetSession ok=%v err=%v", ok, err)
+		}
+		loaded.IsTerminated = true
+		loaded.UpdatedAt = current
+		mustNoError(t, store.UpdateSession(ctx, loaded))
+		nextRetry := current.Add(time.Minute)
+		_, err = store.MarkUsageSourceFailure(ctx, source.ID, 1, domain.UsageErrorArtifactMissing, nextRetry, current)
+		mustNoError(t, err)
+
+		watchable, err := store.ListWatchableUsageSources(ctx)
+		mustNoError(t, err)
+		foundWatchable := false
+		for _, item := range watchable {
+			if item.ID == source.ID {
+				foundWatchable = true
+			}
+		}
+		if !foundWatchable {
+			t.Fatalf("rollback-errored deleted source %d missing from ListWatchableUsageSources", source.ID)
+		}
+
+		_, err = ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		sourcesAfter, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		if sourcesAfter[0].State != domain.UsageSourceComplete ||
+			sourcesAfter[0].LastErrorCode != "" ||
+			sourcesAfter[0].FailureCount != 0 ||
+			sourcesAfter[0].NextRetryAt != nil {
+			t.Fatalf("rollback recovery did not restore complete source: %+v", sourcesAfter[0])
+		}
+		watchableAfter, err := store.ListWatchableUsageSources(ctx)
+		mustNoError(t, err)
+		for _, item := range watchableAfter {
+			if item.ID == source.ID {
+				t.Fatalf("restored deleted source %d still returned by ListWatchableUsageSources", source.ID)
+			}
+		}
+	})
+
+	t.Run("atomic claim preserves external replacement before rename and never overwrites occupied path", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-claim-race", 16)
+		replacementContent := `{"type":"assistant","uuid":"ext1","message":{"id":"msg-ext","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":42,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}` + "\n"
+		movedOrig := filepath.Join(t.TempDir(), "orig.jsonl")
+
+		current := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
+		ingestor.beforeCleanupRename = func() {
+			mustNoError(t, os.Rename(path, movedOrig))
+			mustNoError(t, os.WriteFile(path, []byte(replacementContent), 0o600))
+		}
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		current = *first.RetryAt
+		second, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if !second.More {
+			t.Fatalf("expected More=true after external replacement swapped file size before rename: %+v", second)
+		}
+		got, err := os.ReadFile(path)
+		mustNoError(t, err)
+		if string(got) != replacementContent {
+			t.Fatalf("external replacement content changed: got %q, want %q", string(got), replacementContent)
+		}
+		entries, err := os.ReadDir(filepath.Dir(path))
+		mustNoError(t, err)
+		if len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
+			t.Fatalf("unexpected temp claim files left in project dir: %+v", entries)
+		}
+
+		ingestor.beforeCleanupRename = nil
+		replaced, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if replaced.ReplacementSourceID == 0 {
+			t.Fatalf("expected replacement source after external swap, got %+v", replaced)
+		}
+		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
+		mustNoError(t, err)
+		if !found || disp.CleanupState != domain.UsageDisposableRetained {
+			t.Fatalf("replaced disposable source state = found:%v %+v, want retained", found, disp)
+		}
+		sourcesAfter, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		if len(sourcesAfter) != 2 {
+			t.Fatalf("expected 2 source generations, got %d", len(sourcesAfter))
+		}
+
+		claimDir := t.TempDir()
+		claimFile := filepath.Join(claimDir, ".ao-cleanup-test.tmp")
+		occupiedPath := filepath.Join(claimDir, "occupied.jsonl")
+		mustNoError(t, os.WriteFile(claimFile, []byte("original-claim"), 0o600))
+		mustNoError(t, os.WriteFile(occupiedPath, []byte("new-occupant"), 0o600))
+		if restoreClaimedFile(claimFile, occupiedPath) {
+			t.Fatal("restoreClaimedFile unexpectedly overwrote an occupied path")
+		}
+		occupiedBytes, err := os.ReadFile(occupiedPath)
+		mustNoError(t, err)
+		claimBytes, err := os.ReadFile(claimFile)
+		mustNoError(t, err)
+		if string(occupiedBytes) != "new-occupant" || string(claimBytes) != "original-claim" {
+			t.Fatalf("restoreClaimedFile corrupted files: occupied=%q claim=%q", string(occupiedBytes), string(claimBytes))
+		}
+	})
+
+	t.Run("never-ingested missing disposable source stays error", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-never-read", 9)
+		mustNoError(t, os.Remove(path))
+		current := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
+		if _, err := ingestor.Ingest(ctx, source.ID); err == nil {
+			t.Fatal("expected artifact_missing error on first pass for unread disposable source")
+		}
+		if _, err := ingestor.Ingest(ctx, source.ID); err == nil {
+			t.Fatal("expected artifact_missing error on second pass for unread disposable source")
+		}
+		sourcesAfter, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		if sourcesAfter[0].State != domain.UsageSourceError || sourcesAfter[0].LastErrorCode != domain.UsageErrorArtifactMissing {
+			t.Fatalf("unread missing disposable source = %+v, want error/artifact_missing", sourcesAfter[0])
+		}
+		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
+		mustNoError(t, err)
+		if !found || disp.CleanupState != domain.UsageDisposablePending {
+			t.Fatalf("unread missing disposable state = found:%v %+v, want pending", found, disp)
 		}
 	})
 }
