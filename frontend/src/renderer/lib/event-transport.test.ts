@@ -1523,7 +1523,7 @@ describe("id-only session updates", () => {
 		}
 	});
 
-	it.each(["failure", "cancellation"])("retries a list covering a delayed row after %s", async (reason) => {
+	it.each(["failure", "cancellation", "cancelled fallback"])("retries a list covering a row update after %s", async (reason) => {
 		vi.useFakeTimers();
 		const client = new QueryClient();
 		const initial = [{ id: "p", name: "Project", sessions: [{ id: "a" }, { id: "b" }] }];
@@ -1537,6 +1537,7 @@ describe("id-only session updates", () => {
 		localGetMock.mockImplementation(() => new Promise((resolve) => {
 			finish = () => resolve({ data: { session: { id: "a", projectId: "p", displayName: "obsolete" } } });
 		}));
+		if (reason === "cancelled fallback") localGetMock.mockRejectedValueOnce(new Error("row unavailable"));
 		const disconnect = createEventTransport(client).connect();
 		try {
 			idOnly("a");
@@ -1545,9 +1546,9 @@ describe("id-only session updates", () => {
 			if (reason === "failure") finish();
 			await vi.advanceTimersByTimeAsync(200);
 			expect(queryFn).toHaveBeenCalledTimes(1);
-			if (reason === "cancellation") {
+			if (reason !== "failure") {
 				await markSessionArchived(client, "b");
-				finish();
+				if (reason === "cancellation") finish();
 				await vi.advanceTimersByTimeAsync(0);
 			}
 			expect(client.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.[0].sessions[0]).toEqual({ id: "a" });

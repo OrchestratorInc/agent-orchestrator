@@ -761,7 +761,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					}
 					if (workspaceInvalidationPending || summariesPending) {
 						if (workspaceInvalidationPending) {
-							deferredRows ||= pendingRows.size > 0;
+							deferredRows ||= pendingRows.size > 0 || (listFallbackPending && idOnlyWorkspaceTimer !== undefined);
 							pendingRows.clear();
 							if (rowTimer !== undefined) clearTimeout(rowTimer);
 							rowTimer = undefined;
