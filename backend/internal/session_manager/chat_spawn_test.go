@@ -2193,7 +2193,7 @@ func TestSendRoutesIntoTheChatConversation(t *testing.T) {
 				t.Fatalf("sendChat: handled=%v err=%v", handled, err)
 			}
 			last := len(launcher.relayed) - 1
-			if launcher.relayIDs[last] != key || launcher.relayOptions[last] != options {
+			if launcher.relayIDs[last] != key || !reflect.DeepEqual(launcher.relayOptions[last], options) {
 				t.Fatalf("relay lost delivery key/options: %q %+v", launcher.relayIDs[last], launcher.relayOptions[last])
 			}
 		}

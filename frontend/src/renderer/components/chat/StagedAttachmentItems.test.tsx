@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { aoBridge } from "../../lib/bridge";
 import { rememberSentAttachments, resetSentAttachmentPreviewsForTest } from "../../lib/sent-attachment-previews";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
-import { attachmentURL } from "./messageAttachments";
+import { attachmentURL, stagedAttachmentParts } from "./messageAttachments";
 
 const API = "http://127.0.0.1:4000";
 const IMAGE = ".ao/attachments/attachment-shot.png";
@@ -161,6 +162,7 @@ describe("StagedAttachmentItems opening a text file", () => {
 
 	afterEach(() => {
 		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
 	});
 
 	it("shows a sent text file's whole saved copy with Copy", async () => {
@@ -213,39 +215,56 @@ describe("StagedAttachmentItems opening a text file", () => {
 		expect(within(viewer).queryByRole("alert")).not.toBeInTheDocument();
 	});
 
-	it("reads at most 4 MB of a larger file, says so, and offers no Copy", async () => {
-		vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
-			new Response(tileRead(init) ? "first line" : "x".repeat(VIEWER_BYTES + 100), { status: 200 })));
+	it("copies all the text across a UTF-8 character cut by the preview limit, including its final newline", async () => {
+		const whole = "x".repeat(VIEWER_BYTES - 1) + "🌊\r\n  last line\n";
+		const bytes = new TextEncoder().encode(whole);
+		const write = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+			if (tileRead(init)) return new Response("first line");
+			return init?.headers
+				? new Response(bytes.slice(0, VIEWER_BYTES + 1), { status: 206, headers: { ETag: '"notes"', "Content-Range": `bytes 0-${VIEWER_BYTES}/${bytes.length}` } })
+				: new Response(bytes, { headers: { ETag: 'W/"notes"' } });
+		}));
 		render(<StagedAttachmentItems paths={[NOTES]} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
 
 		fireEvent.click(await screen.findByRole("button", { name: "attachment-notes.txt" }));
 
 		const viewer = await screen.findByRole("dialog", { name: "attachment-notes.txt" });
 		expect(await within(viewer).findByText("Showing the first 4.0 MB")).toBeInTheDocument();
-		expect(viewer.querySelector("pre")?.textContent).toHaveLength(VIEWER_BYTES);
-		expect(within(viewer).queryByRole("button", { name: "Copy text" })).not.toBeInTheDocument();
+		expect(viewer.querySelector("pre")?.textContent).toHaveLength(VIEWER_BYTES - 1);
+		fireEvent.click(within(viewer).getByRole("button", { name: "Copy text" }));
+		await waitFor(() => expect(write).toHaveBeenCalledWith(whole));
+	});
+
+	it.each(["partial", "changed"])("leaves the clipboard untouched if the whole-file response is %s", async (failure) => {
+		const write = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+			!init?.headers && failure === "changed"
+				? new Response("x".repeat(100))
+				: new Response("prefix", { status: 206, headers: { "Content-Range": "bytes 0-5/100" } })));
+		render(<StagedAttachmentItems paths={[NOTES]} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
+		fireEvent.click(await screen.findByRole("button", { name: "attachment-notes.txt" }));
+		fireEvent.click(await screen.findByRole("button", { name: "Copy text" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the whole file");
+		expect(write).not.toHaveBeenCalled();
 	});
 
 	it("saves the whole file from a viewer that showed only its start", async () => {
 		const whole = "x".repeat(VIEWER_BYTES + 100);
 		const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => new Response(tileRead(init) ? "first line" : whole, { status: 200 }));
 		vi.stubGlobal("fetch", fetch);
-		const saved: Blob[] = [];
-		vi.stubGlobal("URL", Object.assign(Object.create(URL), { createObjectURL: (blob: Blob) => (saved.push(blob), "blob:whole"), revokeObjectURL: () => undefined }));
-		const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+		const save = vi.spyOn(aoBridge.chatImage, "save").mockResolvedValue(false);
 		render(<StagedAttachmentItems paths={[NOTES]} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
 
 		fireEvent.click(await screen.findByRole("button", { name: "attachment-notes.txt" }));
 		const viewer = await screen.findByRole("dialog", { name: "attachment-notes.txt" });
-		fireEvent.click(await within(viewer).findByRole("button", { name: "Save the whole file" }));
+		fireEvent.click(await within(viewer).findByRole("button", { name: "Save file" }));
 
-		await vi.waitFor(() => expect(click).toHaveBeenCalledOnce());
-		const link = click.mock.contexts[0] as HTMLAnchorElement;
-		expect(link.download).toBe("attachment-notes.txt");
-		expect(link.href).toBe("blob:whole");
-		expect(saved[0]?.size).toBe(whole.length);
-		expect(fetch).toHaveBeenLastCalledWith(`${attachmentURL(API, "s1", NOTES)}?raw=true`);
-		click.mockRestore();
+		await waitFor(() => expect(save).toHaveBeenCalledOnce());
+		const saved = save.mock.calls[0]![0];
+		expect(saved.name).toBe("attachment-notes.txt");
+		expect(new TextDecoder().decode(saved.bytes)).toBe(whole);
+		expect(within(viewer).queryByRole("alert")).toBeNull();
 	});
 
 	it("opens a file by its original name when its staged copy lost the extension, and a Word file from its card", async () => {
@@ -265,4 +284,16 @@ describe("StagedAttachmentItems opening a text file", () => {
 		expect(await within(viewer).findByRole("alert", {}, { timeout: 10_000 })).toHaveTextContent("damaged or password protected");
 		expect(screen.queryByRole("button", { name: "attachment-c.zip" })).not.toBeInTheDocument();
 	}, 20_000);
+
+	it("opens the sender's named file from the generated path without a local composer entry", async () => {
+		const path = ".ao/attachments/attachment-1.txt";
+		const { attachments, names } = stagedAttachmentParts(`Check this\n\nAttached files (read these files in the workspace for context):\n- ${path} (name "launch.txt")`);
+		const fetch = vi.fn(async () => new Response("Friday", { status: 200 }));
+		vi.stubGlobal("fetch", fetch);
+		render(<StagedAttachmentItems paths={attachments} names={names} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
+		fireEvent.click(await screen.findByRole("button", { name: "launch.txt" }));
+		const viewer = await screen.findByRole("dialog", { name: "launch.txt" });
+		expect(await within(viewer).findByText("Friday")).toBeInTheDocument();
+		expect(fetch).toHaveBeenCalledWith(`${attachmentURL(API, "s1", path)}?raw=true`, expect.anything());
+	});
 });
