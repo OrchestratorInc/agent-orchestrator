@@ -371,6 +371,12 @@ SELECT id, project_id, num, issue_id, kind, harness,
     parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE project_id IS ? ORDER BY num;
 
+-- name: ListHarnessSessionUsage :many
+SELECT harness, COUNT(*) AS session_count, CAST(MAX(created_at) AS TEXT) AS last_used_at
+FROM sessions
+WHERE harness IN (sqlc.slice('harnesses'))
+GROUP BY harness;
+
 -- name: ListAllSessions :many
 SELECT id, project_id, num, issue_id, kind, harness,
     activity_state, activity_last_at, is_terminated, branch, workspace_path,
@@ -567,7 +573,10 @@ UPDATE sessions SET move_started = '', updated_at = ? WHERE id = ? AND moved_to 
 UPDATE sessions SET move_conversation_placed = 1, updated_at = ? WHERE id = ?;
 
 -- name: SetSessionMoveStarted :execrows
-UPDATE sessions SET move_started = ?, updated_at = ? WHERE id = ?;
+-- Never records a move the person cancelled.
+UPDATE sessions SET move_started = sqlc.arg(move_started), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id)
+    AND NOT EXISTS (SELECT 1 FROM cancelled_moves WHERE move_id = sqlc.arg(move_started));
 
 -- name: SetSessionPinned :execrows
 UPDATE sessions SET is_pinned = ?, pinned_at = ?, updated_at = ? WHERE id = ?;

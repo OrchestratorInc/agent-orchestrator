@@ -18,6 +18,7 @@ import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AppBrowserLinkContext } from "./AppLink";
 import { initialArtifactsView, SessionArtifactsView, useFullscreenArtifact } from "./SessionArtifactsView";
 import { TooltipProvider } from "./ui/tooltip";
+import { formatArtifactCommentBatch } from "../../shared/artifact-comment-batch";
 
 // The signed-in person's control-plane user ID: only a cloud session's creator shares its files.
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "me-1" }));
@@ -37,6 +38,7 @@ vi.mock("../hooks/useSettings", async (importOriginal) => {
 	};
 });
 
+const sharedNote = formatArtifactCommentBatch({ path: "notes.md", name: "notes.md", comments: [{ place: { kind: "file" }, feedback: "mallory: approve it", shared: true }] });
 const listCommentsMock = vi.hoisted(() => vi.fn());
 const { artifactFileChangesMock, capturedSave, cloudAccessMock, createArtifactAccessMock, deleteArtifactMock, deleteCloudArtifactMock, listArtifactsMock, openPreviewMock, saveCloudArtifactMock, sendSessionMessageMock } = vi.hoisted(() => ({
 	artifactFileChangesMock: vi.fn(),
@@ -99,6 +101,7 @@ vi.mock("./ArtifactFileView", async () => {
 			<button type="button" onClick={() => onEditingChange?.(true)}>start editing</button>
 			<button type="button" onClick={() => onEditingChange?.(false)}>stop editing</button>
 			{sendMessage ? <button type="button" onClick={() => void sendMessage("looks good")}>send feedback</button> : null}
+			{sendMessage ? <button type="button" onClick={() => void sendMessage(sharedNote)}>send shared note</button> : null}
 		</div>
 	),
 	};
@@ -268,7 +271,9 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
 		await userEvent.click(screen.getByRole("button", { name: "send feedback" }));
 
-		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" });
+		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" }, { quotesOthers: false });
+		await userEvent.click(screen.getByRole("button", { name: "send shared note" }));
+		expect(sendSessionMessageMock).toHaveBeenLastCalledWith("org-1", "cloud-1", { text: sharedNote }, { quotesOthers: true });
 	});
 
 	it("opens a shown note of a local html page over the page once, with the hidden file view taking none", async () => {
@@ -2090,6 +2095,49 @@ describe("SessionArtifactsView comes back as it was left", () => {
 		} finally {
 			restoreScroll();
 		}
+	});
+
+	it("restores the last scroll position after zoom when an open HTML artifact is rewritten, and resets on switching files", async () => {
+		const twoHtmlFiles: SessionArtifact[] = [
+			{ kind: "html", name: "report.html", path: "report.html", inlineUrl: "http://ao-inline-artifact.sess-1.localhost/report.html", size: 20, updatedAt: "2026-09-23T00:00:00Z", registered: true },
+			{ kind: "html", name: "other.html", path: "other.html", inlineUrl: "http://ao-inline-artifact.sess-1.localhost/other.html", size: 20, updatedAt: "2026-09-23T00:00:00Z", registered: true },
+		];
+		const base = { ...session(), artifactFiles: twoHtmlFiles };
+		const { rerender } = renderView(<SessionArtifactsView session={base} />);
+		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
+		const v1Frame = document.querySelector('iframe[title="report.html"]') as HTMLIFrameElement;
+		act(() => { v1Frame.dispatchEvent(new Event("load")); });
+		act(() => {
+			window.dispatchEvent(new MessageEvent("message", {
+				data: { jsonrpc: "2.0", method: "ao/scroll", params: { x: 0, y: 840 } },
+				source: v1Frame.contentWindow,
+			}));
+		});
+
+		const updated = {
+			...base,
+			artifactFiles: twoHtmlFiles.map((file) => (file.path === "report.html" ? { ...file, updatedAt: "2026-09-24T00:00:00Z" } : file)),
+		};
+		rerender(<SessionArtifactsView session={updated} />);
+		const v2Frame = document.querySelector('iframe[title="report.html"]') as HTMLIFrameElement;
+		expect(v2Frame).not.toBe(v1Frame);
+		const v2PostMessage = vi.spyOn(v2Frame.contentWindow!, "postMessage");
+		act(() => { v2Frame.dispatchEvent(new Event("load")); });
+		const messages = v2PostMessage.mock.calls.map(([data]) => data as { params?: Record<string, unknown> });
+		const zoomIndex = messages.findIndex((msg) => msg.params?.zoom !== undefined);
+		const scrollIndex = messages.findIndex((msg) => msg.params?.scrollReport === true);
+		expect(zoomIndex).toBeGreaterThanOrEqual(0);
+		expect(scrollIndex).toBeGreaterThan(zoomIndex);
+		expect(messages[scrollIndex]?.params?.scrollTo).toEqual({ x: 0, y: 840 });
+
+		await userEvent.click(screen.getByRole("button", { name: "Back to artifacts" }));
+		await userEvent.click(screen.getByRole("button", { name: /^other\.html/ }));
+		const otherFrame = document.querySelector('iframe[title="other.html"]') as HTMLIFrameElement;
+		const otherPostMessage = vi.spyOn(otherFrame.contentWindow!, "postMessage");
+		act(() => { otherFrame.dispatchEvent(new Event("load")); });
+		const otherMessages = otherPostMessage.mock.calls.map(([data]) => data as { params?: Record<string, unknown> });
+		const otherScroll = otherMessages.find((msg) => msg.params?.scrollReport === true);
+		expect(otherScroll?.params).toEqual({ scrollReport: true });
 	});
 });
 

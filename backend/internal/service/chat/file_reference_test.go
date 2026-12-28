@@ -257,3 +257,18 @@ func TestFileReferenceBlankRowsValidateAndDeliverWithoutExtraLines(t *testing.T)
 		}
 	}
 }
+
+func TestRetryStagedImageKeepsWorkspaceFallback(t *testing.T) {
+	image := ports.ChatContent{Type: "image", MIMEType: "image/png", Data: "cG5n", StagedImage: true}
+	raw := string(mustFileContentJSON(t, []ports.ChatContent{image}))
+	if got, err := retryPromptContent(raw, nil); err != nil || len(got) != 0 {
+		t.Fatalf("file-only provider got %+v: %v", got, err)
+	}
+	if got, err := retryPromptContent(raw, ports.ChatCapabilities{ports.ChatCapabilityImages: true}); err != nil || len(got) != 1 || got[0].Data != image.Data {
+		t.Fatalf("native provider got %+v: %v", got, err)
+	}
+	image.StagedImage = false
+	if _, err := retryPromptContent(string(mustFileContentJSON(t, []ports.ChatContent{image})), nil); !errors.Is(err, ErrRetryUnsupported) {
+		t.Fatalf("inline image error = %v", err)
+	}
+}

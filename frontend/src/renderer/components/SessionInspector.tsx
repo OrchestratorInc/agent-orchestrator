@@ -106,6 +106,8 @@ import {
 } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useSharedSelections } from "../hooks/useSharedSelections";
+import { SharedSelectionsContext } from "./SharedArtifactSelection";
 import { useCachedQueryData } from "../hooks/useCloudScriptRuns";
 import { cloudPRDetailsQueryKey, mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
 import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
@@ -445,6 +447,7 @@ export const SessionInspector = memo(function SessionInspector({
 	});
 	const computerUseEntries = computerUseTimeline.data ?? [];
 	const hasComputerUse = computerUseEntries.length > 0;
+	const shared = useSharedSelections(session?.cloud?.orgId, session?.id, Boolean(session?.cloud && session.isTerminated !== true));
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const filesHostId = sessionHostId(session, hostId);
 	const filesReady = useSessionFilesReady(session);
@@ -1265,6 +1268,7 @@ export const SessionInspector = memo(function SessionInspector({
 		// shell is raised for an overlay). `contents` keeps this wrapper out of
 		// layout/flex entirely — it exists purely as a CSS selector anchor.
 		<div className="session-inspector contents">
+			<SharedSelectionsContext.Provider value={shared.selections}>
 			<InspectorPanelVisibleContext.Provider value={isInspectorVisible}>
 			<SessionInspectorShellView
 				sideChatView={dockedSet.has("sideChat") ? undefined : panelNodes.sideChat}
@@ -1284,6 +1288,7 @@ export const SessionInspector = memo(function SessionInspector({
 							isActive={isInspectorVisible && view === "desktop"}
 							key={session.id}
 							orgId={session.cloud.orgId}
+							people={shared.people}
 							sessionId={session.id}
 						/>
 					) : undefined
@@ -1396,6 +1401,7 @@ export const SessionInspector = memo(function SessionInspector({
 					docked,
 				);
 			})}
+			</SharedSelectionsContext.Provider>
 		</div>
 	);
 });
