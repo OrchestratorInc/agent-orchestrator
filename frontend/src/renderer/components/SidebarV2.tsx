@@ -1439,12 +1439,11 @@ export const SidebarV2 = memo(function SidebarV2({
 										aria-label={t("usage.title")}
 										tabIndex={isCollapsed ? -1 : 0}
 										data-active={selection.isUsage || undefined}
-										className="relative [&_svg]:size-icon-md"
 										size="icon-sm"
 										type="button"
 										variant="quiet"
 									>
-										<Gauge aria-hidden="true" />
+										<Gauge aria-hidden="true" className="size-icon-md" />
 									</Button>
 								}
 							/>

@@ -102,7 +102,7 @@ export function QuickUsagePopover({
 			<PopoverContent
 				align="end"
 				aria-label={t("usage.quick.title")}
-				className="w-[22rem] max-w-[calc(100vw-1rem)] overflow-hidden p-0"
+				className="w-88 max-w-(--radix-popover-content-available-width) overflow-hidden"
 				collisionPadding={8}
 				side="right"
 				sideOffset={8}
@@ -174,7 +174,7 @@ function QuickUsagePanel({ onOpenUsage }: { onOpenUsage: () => void }) {
 					<RefreshCw className={cn("size-icon-sm", refreshing && "animate-spin")} aria-hidden="true" />
 				</Button>
 			</div>
-			<div className="board-scrollbar max-h-[min(60dvh,24rem)] overflow-y-auto overscroll-contain px-1.5 pb-1.5">
+			<div className="board-scrollbar max-h-96 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
 				{accounts.isLoading ? (
 					<p className="px-2.5 py-6 text-center text-xs text-muted-foreground">{t("common.loading")}</p>
 				) : accounts.error && providers.length === 0 ? (
@@ -233,12 +233,13 @@ function QuickAccountRow({ account, peers, harness, now }: {
 			<div className="flex min-w-0 items-center gap-2">
 				<AgentAvatar className="size-icon-md shrink-0" decorative provider={harness} />
 				<span className="min-w-0 flex-1 truncate text-control font-medium text-foreground">{agentAccountLabel(account, peers, t)}</span>
-				{plan ? <Badge className="px-1.5 text-caption" variant="neutral">{plan}</Badge> : null}
+				{plan ? <Badge variant="neutral">{plan}</Badge> : null}
 			</div>
 			{windows.length > 0 ? (
 				// One grid for every window in this account so the label column and the
 				// bar track are shared: a 100% bar is the same length in every row,
 				// whatever the label length or language.
+				// oxlint-disable-next-line shadcn/no-arbitrary-values -- the four limit columns (label up to 7.5rem, bar, percent, countdown) must stay aligned across every account row
 				<div className="grid grid-cols-[fit-content(7.5rem)_minmax(0,1fr)_2.25rem_3.75rem] items-center gap-x-2.5 gap-y-1.5 ps-6">
 					{windows.map((window) => <QuickWindowRow harness={harness} key={window.id} now={now} window={window} />)}
 				</div>
