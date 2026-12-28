@@ -49,6 +49,9 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 export const isOrchestratorMessage = (item: ConversationItem) =>
 	item.kind === "activity" && item.activityKind === "system" && (item.detail?.event === "orchestrator_message" || item.detail?.event === "bot_reply");
 
+/** A message the orchestrator sent in Slack. The user always sees that, but it is not said to them here. */
+export const isSlackSent = (item: ConversationItem) => item.kind === "activity" && item.detail?.event === "slack_sent";
+
 /** Orchestrator V2: a reply tagged for the digest or as silent. The daemon digests, tells or logs it; the chat never shows it. */
 export const isDigestReply = (item: ConversationItem) =>
 	item.kind === "message" && item.role === "assistant" && opensWithHiddenTag(item.text, item.streaming);
@@ -265,7 +268,7 @@ export function shownWakeItems(items: readonly ConversationItem[], outcome: Outc
 	const said = visible.length === items.length && visible.every((item, index) => item === items[index]) ? items : visible;
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;
-	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) return said.filter(isOrchestratorMessage);
+	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) return said.filter((item) => isOrchestratorMessage(item) || isSlackSent(item));
 	const answer = fromUserSteer(withoutRepeatedQuestion(said, answered), items, outcome);
 	const replies = answer.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
 	const shown = answer.flatMap((item) => tellBeyondReplies(item, replies) ?? []);

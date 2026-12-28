@@ -32,6 +32,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 | `folder` | Group a project's sessions into folders in the sidebar | When the user asks to organize, group, sort or tidy sessions: do it yourself, not as a code change | [commands/folder.md](commands/folder.md) |
 | `follow-up` | Be woken later, when a worker reports or when a PR changes (V2 orchestrators) | Checking back on a worker at a set time, or watching a PR for replies, commits, CI or merge | [commands/follow-up.md](commands/follow-up.md) |
 | `routine` | Add, list or remove scheduled orchestrator wakes (V2) | Only when the user asks for a recurring check, such as a morning brief | [commands/routine.md](commands/routine.md) |
+| `slack` | Send a message in Slack as the orchestrator's bot (V2 orchestrators) | Only when the user asks for that message to go to Slack | [commands/slack.md](commands/slack.md) |
 | `artifact` | Register files in the artifact directory as deliverables | Making a finished file appear as one of the session's artifacts | [commands/artifact.md](commands/artifact.md) |
 | `preview` | Start a session-owned app or open an exact URL/file | Running and showing the worker's relevant app, Markdown, HTML, PDF, or image | [commands/preview.md](commands/preview.md) |
 | `cloud` | Check whether this computer is strained and ask the desktop app to suggest Orchestrator Cloud | Before starting several workers or one long task (orchestrators) | [commands/cloud.md](commands/cloud.md) |

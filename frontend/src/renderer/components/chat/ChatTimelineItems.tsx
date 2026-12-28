@@ -225,6 +225,7 @@ import {
 	type TurnArtifactChange,
 	type TurnDiff,
 } from "../../types/conversation";
+import { isSlackMessageId, type SlackSent } from "../../../../../packages/shared/chat/slack";
 import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/turn-file-open-path";
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -2043,7 +2044,9 @@ export function HumanMessage({
 	compactGapAbove?: boolean;
 	joinedBelow?: boolean;
 }) {
-	const authorName = useContext(ShowMessageAuthors) ? message.authorName : undefined;
+	const fromSlack = isSlackMessageId(message.clientMessageId);
+	const showAuthors = useContext(ShowMessageAuthors);
+	const authorName = showAuthors || fromSlack ? message.authorName : undefined;
 	const { t } = useTranslation();
 	const {
 		carried,
@@ -2117,7 +2120,7 @@ export function HumanMessage({
 			className={cn("group/message relative flex flex-col items-end gap-1", !bubbleChat && compactGapAbove && "-mt-1.5")}
 			// Messages in a row read as one group (styles.css); one under a day stamp starts its own.
 			data-bubble-user={besideBubble ? "" : undefined}
-			data-bubble-starts={besideBubble && !timeStamped && !carried && !authorName ? "" : undefined}
+			data-bubble-starts={besideBubble && !timeStamped && !carried && !authorName && !fromSlack ? "" : undefined}
 			data-chat-message-id={!queued && !editing ? message.id : undefined}
 			data-chat-focus-id={message.id}
 			data-find-message-id={!queued && !editing && message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined}
@@ -2126,9 +2129,10 @@ export function HumanMessage({
 		>
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
-			{waits || (authorName && !aside && (!joinedAbove || bubbleChat)) ? (
+			{waits || ((fromSlack || (authorName && !aside)) && (!joinedAbove || bubbleChat)) ? (
 				<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
 					{authorName && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
+					{fromSlack && (!joinedAbove || bubbleChat) ? <span className="shrink-0">{t("chat.slack.from")}</span> : null}
 					{waits ? <span className="shrink-0 rounded-full bg-muted px-2 text-caption leading-4.5" data-after-this-turn>{t("chat.automation.afterThisTurn")}</span> : null}
 				</span>
 			) : null}
@@ -3124,6 +3128,7 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "bot_reply" && activity.detail.botReply) content = (
 		<BotReplyRow reply={activity.detail.botReply} createdAt={activity.createdAt} />
 	);
+	else if (activity.detail?.event === "slack_sent" && activity.detail.slackSent) content = <SlackSentRow sent={activity.detail.slackSent} />;
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
@@ -5583,6 +5588,11 @@ function OrchestratorMessageRow({ activity, message }: { activity: ConversationA
 	return <div data-orchestrator-message={message.kind}><AssistantMessage message={reply} showCopy /></div>;
 }
 
+function SlackSentRow({ sent }: { sent: SlackSent }) {
+	const { t } = useTranslation();
+	return <TwoRowTimelineMarker message={sent.to === "me" ? t("chat.slack.sentToYou") : t("chat.slack.sentTo", { to: sent.to })} detail={sent.text} />;
+}
+
 function AccountHandoffRow({ accountId, retry }: { accountId?: string; retry?: "sent" | "skipped" }) {
 	const { t } = useTranslation();
 	const label = useAgentAccountLabel();
@@ -5678,7 +5688,9 @@ export function SteerMessage({
 	hideFooter?: boolean;
 }) {
 	const { t } = useTranslation();
-	const authorName = useContext(ShowMessageAuthors) ? activity.detail?.authorName : undefined;
+	const fromSlack = isSlackMessageId(activity.detail?.clientMessageId);
+	const showAuthors = useContext(ShowMessageAuthors);
+	const authorName = showAuthors || fromSlack ? activity.detail?.authorName : undefined;
 	const steerDelete = useContext(PendingSteerDelete);
 	const [deleteError, setDeleteError] = useState<string>();
 	const queuedTurnId = activity.detail?.pending ? activity.detail.queuedTurnId : undefined;
@@ -5768,7 +5780,12 @@ export function SteerMessage({
 				</AutomationMessageFrame>
 			) : (
 				<>
-					{authorName && (!joinedAbove || bubbleChat) ? <span className="max-w-full min-w-0 truncate px-1 text-xs text-muted-foreground" data-chat-message-author>{authorName}</span> : null}
+					{(authorName || fromSlack) && (!joinedAbove || bubbleChat) ? (
+						<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
+							{authorName ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
+							{fromSlack ? <span className="shrink-0">{t("chat.slack.from")}</span> : null}
+						</span>
+					) : null}
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
 					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} />
 					{attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0 ? (

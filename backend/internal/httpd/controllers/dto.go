@@ -128,6 +128,17 @@ type CreateFollowUpRequest struct {
 	RequestedBy    string `json:"requestedBy,omitempty" enum:"user,orchestrator" description:"Whose idea it is: user when the user asked for this reminder or watch, orchestrator for the orchestrator's own check, which the user is not shown. Shown when omitted."`
 }
 
+// SendSlackMessageRequest is a message the user asked their orchestrator to send in Slack.
+type SendSlackMessageRequest struct {
+	To   string `json:"to" minLength:"1" description:"A channel the orchestrator's Slack bot is in, by name or ID, or me for the user's own direct messages."`
+	Text string `json:"text" minLength:"1" description:"The message."`
+}
+
+// SendSlackMessageResponse says where the message went.
+type SendSlackMessageResponse struct {
+	To string `json:"to" description:"The channel as #name, or me for the user's own direct messages."`
+}
+
 // FollowUpResponse is one orchestrator follow-up.
 type FollowUpResponse struct {
 	ID              string     `json:"id"`

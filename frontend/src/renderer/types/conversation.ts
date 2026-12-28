@@ -1,3 +1,4 @@
+import type { SlackSent } from "../../../../packages/shared/chat/slack";
 import type { TurnState, ActivityStatus, ActivityKind, SessionEndedBy, TurnStoppedBy, ConversationUsage } from "../../../../packages/shared/cloud/conversation-types";
 import type { ComposerMention, TimelineMention } from "../lib/cloud-mentions";
 import type { ChatExcerptSnapshot } from "../../shared/chat-excerpt";
@@ -721,8 +722,11 @@ export interface SystemEventDetail {
 		/** Orchestrator V2: the orchestrator's tell, or a "While you were away" digest, for the user. */
 		| "orchestrator_message"
 		/** The answer of another orchestrator the user mentioned in this chat. */
-		| "bot_reply";
+		| "bot_reply"
+		/** A message the orchestrator sent in Slack because the user asked. */
+		| "slack_sent";
 	botReply?: BotReplyDetail;
+	slackSent?: SlackSent;
 	/** orchestrator_message: what the user sees; never the wake prompt behind it. */
 	orchestratorMessage?: OrchestratorMessageDetail;
 	/** workspace.script.run: one Setup or Cleanup run, grouped from its workspace.script.step events. */

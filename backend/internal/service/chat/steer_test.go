@@ -1831,6 +1831,37 @@ func TestPromoteQueuedTurnFallsBackToStagedFile(t *testing.T) {
 	}
 }
 
+func TestSlackIsMarkedForTheAgentAndShownInTheChat(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := context.Background()
+	for range 2 {
+		if err := h.svc.RecordSlackSent(ctx, testSession, domain.SlackSent{ID: "m1", To: "#dev", Text: "It works"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := h.svc.Snapshot(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown []string
+	for _, a := range snapshot.Activities {
+		if strings.Contains(string(a.Detail), chatsvc.SlackSentEvent) {
+			shown = append(shown, a.Summary+" "+string(a.Detail))
+		}
+	}
+	if len(shown) != 1 || shown[0] != `Sent to #dev {"event":"slack_sent","slackSent":{"to":"#dev","text":"It works"}}` {
+		t.Fatalf("the chat shows %q", shown)
+	}
+
+	for id, want := range map[string]string{
+		"slack-message:b1:D1:1.0:1.0": "a Slack direct message", "slack-message:b1:C1:1.0:2.0": "a Slack channel", "typed": "",
+	} {
+		if note := domain.SlackMessageNote(id); (want == "") != (note == "") || !strings.Contains(note, want) {
+			t.Errorf("%s: note = %q, want %q", id, note, want)
+		}
+	}
+}
+
 func TestSteerQueuedCISteersPureCIBatchAndFiresTurnEndHook(t *testing.T) {
 	h, provider := steerHarness(t)
 	ctx := context.Background()

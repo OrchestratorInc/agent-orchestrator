@@ -271,7 +271,8 @@ import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motio
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredAutomation, steeredAutomationOf, SteeredBrowserFeedback, steeredBrowserFeedback, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
-import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
+import { isSlackMessageId } from "../../../../../packages/shared/chat/slack";
+import { accountFailure, daemonTurnIds, drawnText, isHumanSteer, isSlackSent, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnFacts, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
@@ -11044,8 +11045,11 @@ function userClusterAuthor(item: ConversationItem): string | undefined {
 	return undefined;
 }
 
+const sentFromSlack = (item: ConversationItem) => isSlackMessageId(item.kind === "message" ? item.clientMessageId : item.detail?.clientMessageId);
+
 function canClubUserPair(upper: ConversationItem, lower: ConversationItem): boolean {
 	if (userClusterAuthor(upper) !== userClusterAuthor(lower)) return false;
+	if (sentFromSlack(upper) !== sentFromSlack(lower)) return false;
 	if (isSteer(upper) && (lower.kind !== "activity" || !isSteer(lower) || Boolean(lower.detail?.pending))) return false;
 	return true;
 }
@@ -11205,7 +11209,7 @@ const outlived = new WeakSet<ConversationItem>();
 
 /** An AO action filed under a turn the timeline drops, as a turn-less row; anything else unchanged. */
 function outlivingAction(item: ConversationItem, dropped: ReadonlySet<string>): ConversationItem {
-	if (item.kind !== "activity" || (item.activityKind !== "ao_action" && item.detail?.event !== "bot_reply") || !item.turnId || !dropped.has(item.turnId)) return item;
+	if (item.kind !== "activity" || (item.activityKind !== "ao_action" && item.detail?.event !== "bot_reply" && !isSlackSent(item)) || !item.turnId || !dropped.has(item.turnId)) return item;
 	let detached = detachedActions.get(item);
 	if (!detached) {
 		detached = { ...item, turnId: undefined };

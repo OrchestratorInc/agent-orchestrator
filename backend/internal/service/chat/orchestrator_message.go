@@ -43,6 +43,32 @@ func (s *Service) RecordOrchestratorMessage(ctx context.Context, id domain.Sessi
 	}, s.now())
 }
 
+// SlackSentEvent is the system activity discriminator of a message an orchestrator sent in Slack.
+const SlackSentEvent = "slack_sent"
+
+// RecordSlackSent shows a message an orchestrator sent in Slack in its chat, where noticePlace puts it.
+func (s *Service) RecordSlackSent(ctx context.Context, id domain.SessionID, sent domain.SlackSent) error {
+	conversationID, providerTurnID, err := s.noticePlace(ctx, id, "")
+	if err != nil {
+		return err
+	}
+	detail, err := json.Marshal(struct {
+		Event     string           `json:"event"`
+		SlackSent domain.SlackSent `json:"slackSent"`
+	}{SlackSentEvent, sent})
+	if err != nil {
+		return errors.Errorf("encode sent Slack message: %w", err)
+	}
+	return s.store.UpsertActivity(ctx, conversationID, providerTurnID, domain.ConversationActivity{
+		ID:             s.newID(),
+		Kind:           domain.ActivityKindSystem,
+		Status:         domain.ActivityStatusCompleted,
+		Summary:        sent.Summary(),
+		Detail:         detail,
+		ProviderItemID: "slack-sent:" + sent.ID,
+	}, s.now())
+}
+
 func (s *Service) noticePlace(ctx context.Context, id domain.SessionID, turnID string) (string, string, error) {
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if err != nil {

@@ -2007,6 +2007,7 @@ func (s *Service) Send(
 	}
 	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, orchestratorNote)
 	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, msg.AgentNote)
+	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, domain.SlackMessageNote(msg.ClientMessageID))
 	var turn domain.ConversationTurn
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
 		// Keep messages on the durable queue until provisioning finishes so a

@@ -136,6 +136,25 @@ describe("SteerMessage in a bubbles chat", () => {
 	});
 });
 
+describe("Slack in the chat", () => {
+	const base = { turnId: "t", sequence: 1, revision: 1, createdAt: "2026-12-28T10:00:00Z" };
+
+	it("says where a message was sent, with its text", () => {
+		const row = (to: string) => ({ ...base, kind: "activity", id: to, activityKind: "system", status: "completed", summary: "x", detail: { event: "slack_sent", slackSent: { to, text: "It works" } } }) as const;
+		render(<><ActivityRow activity={row("#dev")} /><ActivityRow activity={row("me")} /></>);
+		expect(screen.getByText("Sent to #dev")).toBeInTheDocument();
+		expect(screen.getByText("Sent to you in Slack")).toBeInTheDocument();
+		expect(screen.getAllByText("It works")).toHaveLength(2);
+	});
+
+	it("labels only what the user wrote in Slack", () => {
+		const said = (id: string, clientMessageId: string): ConversationMessage => ({ ...base, kind: "message", id, role: "user", origin: "human", text: id, streaming: false, delivery: "accepted", clientMessageId });
+		const steer = { ...base, kind: "activity", id: "steer", activityKind: "system", status: "completed", summary: "x", detail: { event: "steer", text: "and now?", clientMessageId: "slack-message:b:D1:2" } } as const;
+		render(<><HumanMessage message={said("slack", "slack-message:b:D1:1")} sessionId="s" /><HumanMessage message={said("typed", "typed-1")} sessionId="s" /><SteerMessage activity={steer} sessionId="s" apiBaseUrl={null} /></>);
+		expect(screen.getAllByText("From Slack")).toHaveLength(2);
+	});
+});
+
 describe("TurnOutcome", () => {
 	it("keeps a recovered historical turn distinct from success", () => {
 		render(<TurnOutcome state="recovered" />);

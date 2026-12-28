@@ -64,7 +64,6 @@ export function ThisComputerAccess() {
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
 	const accountHostsKey = accountHostsQuery(cloudBaseUrl, accountId).queryKey;
-	const accountHostsKey = accountHostsQuery(cloudBaseUrl, accountId).queryKey;
 	const [pending, setPending] = useState<DeviceAccess | null>(null);
 	const [needsConnector, setNeedsConnector] = useState<DeviceAccess | null>(null);
 	const [error, setError] = useState("");

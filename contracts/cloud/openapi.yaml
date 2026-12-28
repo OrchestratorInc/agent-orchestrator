@@ -11888,6 +11888,50 @@ paths:
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/remote-hosts/{hostId}/slack-messages:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+    post:
+      operationId: sendRemoteHostSlackMessage
+      tags: [Remote Hosts]
+      security:
+        - hostDigest: []
+          hostSignature: []
+        - hostDigest: []
+      description: |
+        The machine sends a Slack message that the user asked an orchestrator
+        on it to send, as that orchestrator's Slack bot. A repeated `id` with
+        the same content is posted once and answers as the first did. A
+        deployment that predates this route answers 404 without an error
+        envelope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RemoteHostSlackMessage"
+      responses:
+        "200":
+          description: Slack has the message.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemoteHostSlackMessageSent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: "`unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired."
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "Not sent, and `message` says why: `SLACK_NO_BOT`, `SLACK_SEVERAL_BOTS`, `SLACK_NOT_IN_CHANNEL`, `SLACK_CHANNEL_NOT_ALLOWED` or another `SLACK_` code. `SLACK_UNCONFIRMED` means Slack may have it."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/remote-hosts/{hostId}/tunnel:
     parameters:
       - $ref: "#/components/parameters/RemoteHostId"
@@ -13090,6 +13134,34 @@ components:
         repair:
           type: boolean
           description: Replace the tunnel under the same address. A repair within a minute of the tunnel's last change returns the current tunnel with `repaired` unset.
+    RemoteHostSlackMessage:
+      type: object
+      additionalProperties: false
+      required: [id, projectId, to, text]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The machine's own id for this message.
+        projectId:
+          type: string
+          minLength: 1
+          description: The project on the machine whose orchestrator sends it.
+        to:
+          type: string
+          minLength: 1
+          description: A channel the bot is in, by name or ID, or `me` for the user's own direct messages.
+        text:
+          type: string
+          minLength: 1
+    RemoteHostSlackMessageSent:
+      type: object
+      required: [to]
+      properties:
+        to:
+          type: string
+          description: The channel as `#name`, or `me`.
     RemoteHostBot:
       type: object
       additionalProperties: false

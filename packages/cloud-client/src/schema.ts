@@ -6057,6 +6057,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/remote-hosts/{hostId}/slack-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The machine sends a Slack message that the user asked an orchestrator
+         *     on it to send, as that orchestrator's Slack bot. A repeated `id` with
+         *     the same content is posted once and answers as the first did. A
+         *     deployment that predates this route answers 404 without an error
+         *     envelope.
+         *      */
+        post: operations["sendRemoteHostSlackMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/remote-hosts/{hostId}/tunnel": {
         parameters: {
             query?: never;
@@ -6478,6 +6503,19 @@ export interface components {
         RemoteHostTunnelRequest: {
             /** @description Replace the tunnel under the same address. A repair within a minute of the tunnel's last change returns the current tunnel with `repaired` unset. */
             repair?: boolean;
+        };
+        RemoteHostSlackMessage: {
+            /** @description The machine's own id for this message. */
+            id: string;
+            /** @description The project on the machine whose orchestrator sends it. */
+            projectId: string;
+            /** @description A channel the bot is in, by name or ID, or `me` for the user's own direct messages. */
+            to: string;
+            text: string;
+        };
+        RemoteHostSlackMessageSent: {
+            /** @description The channel as `#name`, or `me`. */
+            to: string;
         };
         RemoteHostBot: {
             /** @description False once the bot's key is revoked, expired or no longer reaches this machine, or its webhook is removed. */
@@ -24309,6 +24347,40 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
             401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    sendRemoteHostSlackMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHostSlackMessage"];
+            };
+        };
+        responses: {
+            /** @description Slack has the message. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostSlackMessageSent"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
+            401: components["responses"]["Error"];
+            /** @description Not sent, and `message` says why: `SLACK_NO_BOT`, `SLACK_SEVERAL_BOTS`, `SLACK_NOT_IN_CHANNEL`, `SLACK_CHANNEL_NOT_ALLOWED` or another `SLACK_` code. `SLACK_UNCONFIRMED` means Slack may have it. */
+            409: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

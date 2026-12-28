@@ -2,6 +2,7 @@
 // and the line where its chat became an orchestrator's or went back. See
 // orchestratorChat.ts for which items reach the timeline.
 import { StyleSheet, Text, View } from "react-native";
+import type { SlackSent } from "../../../shared/chat/slack";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
 import { radius, space, type } from "../tokens";
@@ -26,6 +27,17 @@ export function OrchestratorMessageRow({ activity, conversationId, above, below 
 	);
 }
 
+/** A message the orchestrator sent in Slack, and where. */
+export function SlackSentMarker({ sent }: { sent: SlackSent }) {
+	const styles = useThemedStyles(makeStyles);
+	return (
+		<View style={styles.sent} testID="slack-sent">
+			<Text style={styles.markerText}>{sent.to === "me" ? "Sent to you in Slack" : `Sent to ${sent.to}`}</Text>
+			{sent.text ? <Text numberOfLines={2} style={styles.markerText}>{sent.text}</Text> : null}
+		</View>
+	);
+}
+
 /** Where the chat became an orchestrator's, or went back to its project's. */
 export function OrchestratorEraMarker({ era }: { era: "v1" | "v2" }) {
 	const styles = useThemedStyles(makeStyles);
@@ -44,6 +56,7 @@ function makeStyles(t: Theme) {
 		// Without its face it reads as the agent's reply does: on the page, not in a bubble.
 		plain: { alignSelf: "stretch" },
 		marker: { alignSelf: "center", marginVertical: space.sm, paddingHorizontal: space.sm, paddingVertical: space.xs, borderRadius: radius.pill, backgroundColor: t.bgSubtle },
+		sent: { alignSelf: "center", alignItems: "center", maxWidth: "88%", marginVertical: space.sm, gap: space.xxs },
 		markerText: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize },
 	});
 }

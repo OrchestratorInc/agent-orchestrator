@@ -22,5 +22,8 @@ func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
 		if strings.Contains(prompt, "{{") || strings.Contains(prompt, "\n\n\n") || !strings.Contains(prompt, "You are Ada,") {
 			t.Errorf("prompt renders badly:\n%s", prompt)
 		}
+		if !strings.Contains(prompt, "Send in Slack only when the user asked for that message to go there") {
+			t.Error("prompt lost the Slack rule")
+		}
 	}
 }

@@ -3576,6 +3576,22 @@ describe("CloudSessionChatSurface", () => {
 		expect(items[0]).toMatchObject({ turnId, activityKind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Preview is ready.", detail: "More." } } });
 	});
 
+	it("marks what came from Slack and shows what was sent there", () => {
+		const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent => ({ sessionId: session.id, sequence, type, createdAt: "2026-10-01T00:00:00Z", payload });
+		const [first, second] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+		const slack = (ts: string) => `slack-message:bot:D1:${ts}`;
+		const { items } = toSnapshot(session, [
+			event(1, "chat.user_message", { turnId: first, text: "is it out?", slackNote: "[Sent to you in Slack]", clientMessageId: slack("1") }),
+			event(2, "chat.activity", { turnId: first, attempt: 1, activity: { id: "slack-sent:1", kind: "system", status: "completed", summary: "Sent to #dev", detail: { event: "slack_sent", slackSent: { to: "#dev", text: "It works" } } } }),
+			event(3, "chat.user_message", { turnId: second, text: "and now?", clientMessageId: slack("2") }),
+			event(4, "chat.turn_steered", { turnId: first, queuedTurnId: second, text: "and now?", clientMessageId: "steer-key" }),
+			event(5, "chat.activity", { activity: { id: "slack-sent:2", kind: "system", status: "completed", summary: "Sent", detail: { event: "slack_sent", slackSent: { to: "me", text: "Report" } } } }),
+		]);
+		expect(items.find((item) => item.kind === "message")).toMatchObject({ text: "is it out?", clientMessageId: slack("1") });
+		expect(items.flatMap((item) => (item.kind === "activity" && item.detail?.event === "slack_sent" ? [item.detail.slackSent] : []))).toEqual([{ to: "#dev", text: "It works" }, { to: "me", text: "Report" }]);
+		expect(items.find((item) => item.kind === "activity" && item.detail?.event === "steer")).toMatchObject({ detail: { text: "and now?", clientMessageId: slack("2") } });
+	});
+
 	it("gives the chat both halves of a tell that was cut inside a link, to put back together", () => {
 		const cut = { kind: "tell", text: "Nothing merged: [before and…", detail: "after](ao://sessions/demo/demo-13/artifacts/pr-12322-before-after.png)." };
 		const [item] = toSnapshot(session, [{
