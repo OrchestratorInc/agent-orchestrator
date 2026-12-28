@@ -65,7 +65,7 @@ export type CloudAutoUpdateChange = { agentIds: AgentId[]; enabled: boolean };
 export interface CloudAutoUpdate {
 	/** The change being saved, also when it started before this page opened. */
 	pending?: CloudAutoUpdateChange;
-	/** The agents the last change did not reach, and the control plane's reason. */
+	/** The agents the last change did not reach, and the control plane's reason, also when it started before this page opened. */
 	failure?: CloudAutoUpdateChange & { reason?: string };
 	change: (change: CloudAutoUpdateChange) => void;
 }
@@ -99,11 +99,14 @@ export function useCloudAutoUpdate(): CloudAutoUpdate {
 			return { agentIds: failed.map(({ agentId }) => agentId), enabled, reason: error instanceof CloudCpError ? error.message : undefined };
 		},
 	});
-	const pending = useMutationState({
-		filters: { mutationKey, exact: true, status: "pending" },
-		select: (mutation) => mutation.state.variables as CloudAutoUpdateChange | undefined,
+	const latest = useMutationState({
+		filters: { mutationKey, exact: true },
+		select: ({ state }) => ({
+			pending: state.status === "pending" ? state.variables as CloudAutoUpdateChange : undefined,
+			failure: state.status === "success" ? (state.data as CloudAutoUpdate["failure"] | null) ?? undefined : undefined,
+		}),
 	}).at(-1);
-	return { pending, failure: save.data ?? undefined, change: save.mutate };
+	return { pending: latest?.pending, failure: latest?.failure, change: save.mutate };
 }
 
 /** The release new Cloud sessions run of one harness. */

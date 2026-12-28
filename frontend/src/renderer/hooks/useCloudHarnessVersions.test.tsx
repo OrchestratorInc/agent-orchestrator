@@ -120,6 +120,35 @@ describe("useCloudHarnessVersions", () => {
 			expect(await toggle()).not.toBeChecked();
 		});
 
+		it("names the agents a save did not reach when the page reopened while it was pending, until a newer save", async () => {
+			on = { "claude-code": false, codex: false, cursor: false };
+			let failSave = () => {};
+			const saved = new Promise<void>((_, reject) => { failSave = () => reject(new CloudCpError("Try again later.", { status: 503 })); });
+			let saving = saved;
+			const { page } = open(() => saving);
+			const { unmount } = page();
+			fireEvent.click(await toggle());
+			await waitFor(async () => expect(await toggle()).toBeDisabled());
+			unmount();
+			page();
+			expect(await toggle()).toBeDisabled();
+			expect(screen.queryByRole("alert")).toBeNull();
+
+			await act(async () => failSave());
+			const alert = await screen.findByRole("alert");
+			for (const name of ["Claude Code", "Codex", "Cursor", "Try again later."]) expect(alert).toHaveTextContent(name);
+			expect(await toggle()).toBeEnabled();
+			expect(await toggle()).not.toBeChecked();
+
+			let finishSave = () => {};
+			saving = new Promise<void>((resolve) => { finishSave = resolve; });
+			fireEvent.click(await toggle());
+			await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+			await act(async () => finishSave());
+			await waitFor(async () => { expect(await toggle()).toBeEnabled(); expect(await toggle()).toBeChecked(); });
+			expect(screen.queryByRole("alert")).toBeNull();
+		});
+
 		it("becomes read-only when the person is no longer an admin", async () => {
 			const { page } = open(async () => {
 				editable = false;
