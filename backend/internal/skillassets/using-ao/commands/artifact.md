@@ -10,9 +10,9 @@ share links.
 ao artifact add <path>...
 ao artifact ls <session> [--json]
 ao artifact get <session> <path> [-o FILE | -o -]
-ao artifact share <path> [--json]
-ao artifact unshare <path> [--json]
-ao artifact shares [--json]
+ao artifact share [<session>] <path> [--json]
+ao artifact unshare [<session>] <path> [--json]
+ao artifact shares [<session>] [--json]
 ```
 
 A path is absolute, or relative to the artifact directory. Run from a folder
@@ -103,6 +103,10 @@ with `ao render --artifact` or `artifact: true` in `html_render`: run
 `ao artifact add` on the path it returns.
 
 ## Share links
+
+Inside a session, omit the session argument to use the current session.
+Outside a session, supply its ID. An explicit empty or whitespace-only session
+argument is a usage error (exit 2) for `share`, `unshare` and `shares`.
 
 Saving or attaching a file does not authorize publishing it. Publish an
 artifact only when the user asks for a link, or the project's rules require one

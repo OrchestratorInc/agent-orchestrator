@@ -205,6 +205,16 @@ func (s *Service) saveSetupToken(ctx context.Context, p domain.AgentAccountProvi
 			}
 			return LoginStart{}, err
 		}
+		if previousErr != nil || previous != strings.TrimSpace(req.Secret) {
+			s.mu.Lock()
+			s.cancelRefreshLocked(account.ID)
+			delete(s.readings, account.ID)
+			if s.setupTokenReplaced == nil {
+				s.setupTokenReplaced = make(map[string]uint64)
+			}
+			s.setupTokenReplaced[account.ID] = s.readSeq
+			s.mu.Unlock()
+		}
 		updated := *account
 		updated.KeyHint = apiKeyHint(req.Secret)
 		if err := s.store.UpdateAgentAccountKeyHint(ctx, account.ID, updated.KeyHint); err != nil {

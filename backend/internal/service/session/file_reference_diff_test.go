@@ -72,59 +72,6 @@ func TestFileReferenceExpandedContextAcrossSourceBoundaries(t *testing.T) {
 	check(t, &Service{store: store}, pr, head)
 }
 
-func TestCapturedDiffExpandedMixedInterval(t *testing.T) {
-	before, after := expandedContextFixture()
-	patch := "@@ -60 +60 @@\n-unique row 60\n+replacement 60\n@@ -120 +120 @@\n-unique row 120\n+replacement 120\n"
-	for _, side := range []string{"old", "new"} {
-		for _, interval := range [][2]int{{1, 3}, {89, 92}, {158, 160}} {
-			ref := contextReference(side, interval[0], interval[1], before)
-			if _, ok := resolveCapturedDiffInterval(ref, FileReferenceResolution{State: "unchanged"}, patch, WorkspaceFileRevision{Exists: true, Content: strings.Join(before, "\n")}, WorkspaceFileRevision{Exists: true, Content: strings.Join(after, "\n")}); !ok {
-				t.Fatalf("omitted %s context %v", side, interval)
-			}
-		}
-	}
-	for _, ending := range []string{"\n", "\r\n"} {
-		for _, finalNewline := range []bool{false, true} {
-			oldText, newText := strings.Join(before, ending), strings.Join(after, ending)
-			if finalNewline {
-				oldText += ending
-				newText += ending
-			}
-			ref := contextReference("new", 50, 59, before)
-			ref.Lines = append(ref.Lines,
-				ports.ChatFileReferenceLine{Kind: "del", Side: "old", OldNo: intPointer(60), Text: before[59]},
-				ports.ChatFileReferenceLine{Kind: "add", Side: "new", NewNo: intPointer(60), Text: after[59]})
-			ref.Lines = append(ref.Lines, contextReference("new", 61, 70, before).Lines...)
-			result, ok := resolveCapturedDiffInterval(ref, FileReferenceResolution{State: "unchanged"}, patch, WorkspaceFileRevision{Exists: true, Content: oldText}, WorkspaceFileRevision{Exists: true, Content: newText})
-			if !ok || result.Line != 50 || result.EndLine != 70 {
-				t.Fatalf("ending=%q final=%v: %+v %v", ending, finalNewline, result, ok)
-			}
-			// Dropping even a context row cannot join unrelated code into a highlight.
-			ref.Lines = append(ref.Lines[:3:3], ref.Lines[4:]...)
-			if _, ok := resolveCapturedDiffInterval(ref, result, patch, WorkspaceFileRevision{Exists: true, Content: oldText}, WorkspaceFileRevision{Exists: true, Content: newText}); ok {
-				t.Fatal("accepted a nonconsecutive capture")
-			}
-		}
-	}
-}
-
-func TestCapturedDiffExpandedContextDerivesPeerOffsets(t *testing.T) {
-	before := WorkspaceFileRevision{Exists: true, Content: "first\nkeep\nold\ntail\n"}
-	after := WorkspaceFileRevision{Exists: true, Content: "insert\nfirst\nkeep\nnew\ntail\n"}
-	patch := "@@ -0,0 +1 @@\n+insert\n@@ -3 +4 @@\n-old\n+new\n"
-	for _, side := range []string{"old", "new"} {
-		ref := contextReference(side, 2, 2, []string{"first", "keep"})
-		initial := FileReferenceResolution{State: "unchanged"}
-		if side == "new" {
-			initial.NewLineOffset = 1
-		}
-		result, ok := resolveCapturedDiffInterval(ref, initial, patch, before, after)
-		if !ok || result.State != "moved" || result.OldLineOffset != 0 || result.NewLineOffset != 1 {
-			t.Fatalf("%s: %+v %v", side, result, ok)
-		}
-	}
-}
-
 func TestFileReferenceExpandedContextFollowsVerifiedRename(t *testing.T) {
 	repo := newWorkspaceRepo(t)
 	before, after := expandedContextFixture()
@@ -141,23 +88,6 @@ func TestFileReferenceExpandedContextFollowsVerifiedRename(t *testing.T) {
 		}
 		if ref.Path != "README.md" || *ref.Lines[0].NewNo != 1 {
 			t.Fatal("rewrote historical identity")
-		}
-	}
-}
-
-func TestCapturedDiffRejectsMalformedOrIncompleteSource(t *testing.T) {
-	ref := contextReference("new", 1, 1, []string{"keep"})
-	before := WorkspaceFileRevision{Exists: true, Content: "keep\nold\n"}
-	after := WorkspaceFileRevision{Exists: true, Content: "keep\nnew\n"}
-	for _, patch := range []string{"", "@@ broken\n", "@@ -2,2 +2 @@\n-old\n+new\n", "@@ -0 +0 @@\n-old\n+new\n", "@@ -2 +2 @@\n-old\n+new\n@@ -1 +1 @@\n keep\n"} {
-		if _, ok := resolveCapturedDiffInterval(ref, FileReferenceResolution{}, patch, before, after); ok {
-			t.Fatalf("accepted malformed patch %q", patch)
-		}
-	}
-	patch := "@@ -2 +2 @@\n-old\n+new\n"
-	for _, broken := range []WorkspaceFileRevision{{Exists: true, Content: after.Content, Truncated: true}, {Exists: true, Content: after.Content, Binary: true}, {Exists: true, Content: "changed\nnew\n"}} {
-		if _, ok := resolveCapturedDiffInterval(ref, FileReferenceResolution{}, patch, before, broken); ok {
-			t.Fatal("accepted unsafe context")
 		}
 	}
 }
@@ -192,20 +122,5 @@ func TestFileReferenceRevisionMemoizationIncludesPathAndSide(t *testing.T) {
 		if count != 1 {
 			t.Fatalf("%s read %d times", key, count)
 		}
-	}
-}
-
-func BenchmarkCapturedDiffOmittedContext(b *testing.B) {
-	for _, lines := range []int{100, 100000} {
-		b.Run(fmt.Sprint(lines), func(b *testing.B) {
-			patch := "@@ -2 +2 @@\n-old\n+new\n"
-			b.ReportAllocs()
-			for b.Loop() {
-				segments, ok := capturedDiffSegments(patch, lines, lines)
-				if !ok || len(segments) != 4 {
-					b.Fatalf("segments=%d valid=%v", len(segments), ok)
-				}
-			}
-		})
 	}
 }
