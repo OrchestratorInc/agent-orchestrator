@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 // steerPath is the one route this file owns, named once so the not-implemented
@@ -52,13 +53,27 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 			attachmentErr.code, attachmentErr.message, nil)
 		return
 	}
+	_, hasFiles := r.Context().Value(messageFilesKey{}).(*messagefiles.Bundle)
+	if hasFiles {
+		if c.Sessions == nil || c.Sessions.Svc == nil {
+			apispec.NotImplemented(w, r, "POST", steerOrSendPath)
+			return
+		}
+		var release func()
+		content, release, ok = c.Sessions.stageMessageFiles(w, r, req.ClientMessageID, req.RecoverOnly || len(content) > 0, &req.Text)
+		if !ok {
+			return
+		}
+		defer release()
+	}
 	result, err := svc.SteerOrSend(
 		r.Context(),
 		domain.SessionID(chi.URLParam(r, "sessionId")),
 		ports.ChatUserMessage{
-			Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID,
+			Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID, UploadedFiles: hasFiles,
 			SenderSessionID: req.SenderSessionID, Origin: domain.MessageOriginHuman,
 			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
+			SenderHost:        senderHost(r, req.SenderHost, req.SenderSessionID),
 		},
 		req.RecoverOnly,
 	)
@@ -125,14 +140,20 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	var excerpts []ports.ChatExcerptReference
+	if len(req.Excerpts) > 0 {
+		excerpts = chatExcerptReferences(req.Excerpts)
+	}
 	result, err := c.Svc.Steer(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")),
 		ports.ChatUserMessage{
 			Text:              req.Text,
 			Content:           content,
+			Excerpts:          excerpts,
 			ClientMessageID:   req.ClientMessageID,
 			SenderSessionID:   req.SenderSessionID,
 			Origin:            domain.MessageOriginHuman,
 			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
+			SenderHost:        senderHost(r, req.SenderHost, req.SenderSessionID),
 		})
 	if err != nil {
 		writeSteerError(w, r, err)
@@ -173,6 +194,9 @@ func writeQueuedTurnSteerError(w http.ResponseWriter, r *http.Request, err error
 	case errors.Is(err, chatsvc.ErrTurnNotQueued):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_TURN_NOT_QUEUED", "that message is no longer queued", nil)
+	case errors.Is(err, chatsvc.ErrTurnNotNextQueued):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_TURN_NOT_NEXT", "an earlier queued message is sent first", nil)
 	case errors.Is(err, chatsvc.ErrPromotionUncertain):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_PROMOTION_UNCERTAIN",

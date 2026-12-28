@@ -203,7 +203,19 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
  * A new orchestrator's name, look token and, when one was picked or written, its objective. A picked ready objective
  * keeps its setup even when the user adds to its text.
  */
-export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string };
+/** The agent a new orchestrator runs on, with the model (or launch mode) and effort it starts with; empty ones are the agent's own. */
+export type OrchestratorAgentPick = { harness: string; model: string; mode: string; effort: string };
+export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string; agent?: OrchestratorAgentPick };
+
+/** A project config's orchestrator role for the picked agent, sending only what was set. */
+export function orchestratorRoleConfig(agent: OrchestratorAgentPick, cloud = false) {
+	const agentConfig = {
+		...(agent.model ? { model: agent.model } : {}),
+		...(agent.mode && !cloud ? { mode: agent.mode } : {}),
+		...(agent.effort ? { effort: agent.effort } : {}),
+	};
+	return { agent: agent.harness, ...(Object.keys(agentConfig).length ? { agentConfig } : {}) };
+}
 
 /**
  * Creates a project for a new orchestrator: an Orchestrator-owned root with no
@@ -213,10 +225,10 @@ export type NewOrchestratorInput = { name: string; color: string; objective?: st
 export function useCreateOrchestratorProject(hostId?: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
+		mutationFn: async ({ name, color, objective, objectiveTemplate, agent }: NewOrchestratorInput) => {
 			const template = objectiveTemplate ? { objectiveTemplate } : {};
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects", {
-				body: { path: "", name, repos: [], config: { identity: { name, color, setUp: true, ...(objective ? { objective, ...template } : {}) } } },
+				body: { path: "", name, repos: [], config: { identity: { name, color, setUp: true, ...(objective ? { objective, ...template } : {}) }, ...(agent ? { orchestrator: orchestratorRoleConfig(agent) } : {}) } },
 			});
 			if (error) throw error;
 			return data.project.id;
@@ -234,7 +246,7 @@ export function useCreateCloudOrchestrator(orgId: string | undefined) {
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(orgId));
 	return useMutation({
-		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
+		mutationFn: async ({ name, color, objective, objectiveTemplate, agent }: NewOrchestratorInput) => {
 			if (!orgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
 			let template = {};
 			if (objective && objectiveTemplate) {
@@ -242,7 +254,7 @@ export function useCreateCloudOrchestrator(orgId: string | undefined) {
 				const me = await client.me();
 				if (resolveCloudOffering(me, undefined, false, orgId)?.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)) template = { objectiveTemplate };
 			}
-			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective, ...template } : {}) });
+			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective, ...template } : {}), ...(agent ? { config: { orchestrator: orchestratorRoleConfig(agent, true) } } : {}) });
 			return project.id;
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),

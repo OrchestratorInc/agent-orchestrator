@@ -1,7 +1,7 @@
 import { Plus, RefreshCw, Trash2 } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cloudAgentAccountName, isCloudSubscriptionAccount, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
+import { cloudAgentAccountName, hasCloudPlanLimits, isCloudSubscriptionAccount, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimits } from "../../../lib/cloud-cp";
 import { CLOUD_LIMIT_GRID, CloudLimitWindowRow, CloudReadingStatusLine, isCloudLimitAgent } from "../../usage/CloudUsageLimits";
 import { ConfirmDialog } from "../../ConfirmDialog";
@@ -154,7 +154,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 		account.name && account.email ? account.email : null,
 	].filter(Boolean).join(" · ");
 	const status = invalid ? t("settings.agentAccounts.signedOut")
-		: !isCloudSubscriptionAccount(account) ? t("settings.agentAccounts.noSubscription")
+		: !hasCloudPlanLimits(account) ? t("settings.agentAccounts.noSubscription")
 		: account.validationState === "valid" ? t("settings.agentAccounts.signedIn") : null;
 	return <div className="px-3 py-2.5" data-agent-account={account.id}>
 		<div className="flex items-start justify-between gap-3">

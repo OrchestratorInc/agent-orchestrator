@@ -9,14 +9,18 @@ import type {
 	ConversationTurn,
 	ConversationUsage,
 	DecisionOption,
+	ExcerptSnapshot,
 	FileChange,
 	MessageFile,
 	PlanStep,
 } from "../chat/types";
 import { cloudAgentLabel } from "./agents";
+import { effortLabel } from "../modelEffort";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
+import { readInputResponse } from "../chat/inputResponse";
+import { ORCHESTRATOR_MESSAGE_EVENT } from "../chat/orchestratorChat";
 import { readCloudRenderRef } from "../chat/renderFrameModel";
 import { QUEUED_STEER_STALE_MS } from "./queuedMessages";
 import { cloudDelivery } from "./turnLifecycle";
@@ -97,6 +101,8 @@ export function cloudTurnDiff(patch: string): FileChange[] {
 }
 
 const ACTIVITY_KINDS = new Set<ActivityKind>(["command", "file_change", "reasoning", "plan", "mcp_tool"]);
+/** Another conversation branch is shown: an answered message was edited, or the person switched version. */
+export const CHAT_BRANCH_ACTIVATED_EVENT = "chat.branch_activated";
 const ENDED = new Set(["chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted"]);
 // Provider payloads are not renderer types: drop display fields that are not strings.
 const STRING_FIELDS = ["text", "command", "rawCommand", "cwd", "reason", "providerToolName", "providerTitle", "server", "toolName", "namespace", "error", "progress", "explanation", "message", "url"];
@@ -173,6 +179,12 @@ function messageFiles(listed: unknown): MessageFile[] {
 	});
 }
 
+/** Where in its message a quoted text sits, when the event says so. */
+function excerptSnapshot(value: unknown): ExcerptSnapshot | undefined {
+	const snapshot = value as Partial<ExcerptSnapshot> | null | undefined;
+	return snapshot && typeof snapshot === "object" && snapshot.version === 1 && typeof snapshot.rawText === "string" ? snapshot as ExcerptSnapshot : undefined;
+}
+
 /** The quotes a person's message recorded (from the desktop): its transcript shows them beside what was typed. */
 function messageQuotes(listed: unknown): ConversationMessage["content"] {
 	if (!Array.isArray(listed)) return undefined;
@@ -180,7 +192,11 @@ function messageQuotes(listed: unknown): ConversationMessage["content"] {
 		if (!value || typeof value !== "object") return [];
 		const block = value as Payload;
 		return block.type === "excerpt" && typeof block.text === "string"
-			? [{ type: "excerpt", text: block.text, sourceMessageId: str(block.sourceMessageId), sourceRevision: typeof block.sourceRevision === "number" ? block.sourceRevision : undefined }]
+			? [{
+				type: "excerpt", text: block.text, comment: str(block.comment), annotationId: str(block.annotationId),
+				sourceMessageId: str(block.sourceMessageId), sourceRevision: typeof block.sourceRevision === "number" ? block.sourceRevision : undefined,
+				snapshot: excerptSnapshot(block.snapshot),
+			}]
 			: [];
 	});
 	return quotes.length ? quotes : undefined;
@@ -214,6 +230,8 @@ export type CloudSnapshotOptions = {
 	partial?: boolean;
 	/** The reader's control-plane user id: a prompt someone else sent in a shared session names them. */
 	viewerUserId?: string;
+	/** Turns on conversation branches not shown (getChatBranches): an edit made on the desktop left them. */
+	hiddenTurnIds?: ReadonlySet<string>;
 	/** When the snapshot is read, for steers of queued messages left unanswered too long. */
 	now?: number;
 };
@@ -221,6 +239,25 @@ export type CloudSnapshotOptions = {
 function authorOf(payload: Payload, viewerUserId: string | undefined): { authorName?: string } {
 	const name = promptAuthorName(payload as Record<string, unknown>, viewerUserId);
 	return name ? { authorName: name } : {};
+}
+
+function orchestratorActivity(raw: unknown): Pick<ConversationActivity, "id" | "activityKind" | "summary" | "detail"> | undefined {
+	const value = (raw && typeof raw === "object" ? raw : {}) as Payload;
+	const id = str(value.id);
+	const detail = (value.detail && typeof value.detail === "object" ? value.detail : {}) as Payload;
+	const summary = str(value.summary) ?? "";
+	if (id && value.kind === "ao_action" && detail.action === "session.spawned" && detail.subagent === true) return { id, activityKind: "ao_action", summary, detail: safeDetail(detail) };
+	if (!id || value.kind !== "system") return undefined;
+	if (detail.event === "orchestrator.v1" || detail.event === "orchestrator.v2") return { id, activityKind: "system", summary, detail: { event: detail.event } };
+	if (detail.event !== ORCHESTRATOR_MESSAGE_EVENT || !detail.orchestratorMessage || typeof detail.orchestratorMessage !== "object") return undefined;
+	const told = detail.orchestratorMessage as Payload;
+	return { id, activityKind: "system", summary: str(told.text) ?? summary, detail: { event: ORCHESTRATOR_MESSAGE_EVENT, orchestratorMessage: told } };
+}
+
+function isFormSchema(raw: unknown): raw is NonNullable<ActivityDetail["schema"]> {
+	if (!raw || typeof raw !== "object") return false;
+	const { properties } = raw as Payload;
+	return properties === undefined || (properties !== null && typeof properties === "object" && Object.values(properties).every((property) => property !== null && typeof property === "object"));
 }
 
 /** The name to show on a prompt in a shared session: another participant's, never the reader's own. */
@@ -257,7 +294,7 @@ export function showsConversation(items: readonly ConversationItem[]): boolean {
  * The conversation a cloud session's events describe.
  *
  * Turns come from the turn events; assistant text is concatenated per
- * turn and item; activities are merged by id; approvals settle on their
+ * turn and item; activities are merged by id; requests settle on their
  * decision or when their turn ends. The first queued turn is shown as running
  * when nothing else is, because the worker may take a moment to claim it.
  */
@@ -272,7 +309,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	const assistant = new Map<string, ConversationMessage>();
 	/** Steers each turn has taken so far, in event order; see the assistant reply key. */
 	const steers = new Map<string, number>();
-	const approvals = new Map<string, ConversationActivity>();
+	const requests = new Map<string, ConversationActivity>();
 	const activities = new Map<string, ConversationActivity>();
 	const patches = new Map<string, FileChange[]>();
 	const steerable = new Set<string>();
@@ -280,6 +317,11 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	const withdrawn = new Set<string>();
 	const runs = new Map<string, { run: ScriptRun; activity: ConversationActivity }>();
 	const items: ConversationItem[] = [];
+	/** Each turn's outcome, or its first event before it has one: which turn is the latest. */
+	const turnEnds = new Map<string, number>();
+	const hiddenRetrySources = new Set<string>();
+	const prompts = new Map<string, ConversationMessage>();
+	let compactedAt: string | undefined;
 	let usage: ConversationUsage | undefined;
 	const partial = options.partial === true;
 	// A turn whose prompt is above the loaded events began before every prompt
@@ -290,6 +332,36 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 
 	for (const event of events) {
 		const payload = payloadOf(event);
+		if (options.hiddenTurnIds?.has(turnIdOf(event) ?? "")) {
+			// A retry on a hidden branch still used up its failed turn's one retry.
+			const retryOf = event.type === "chat.user_message" ? str(payload.retryOfTurnId) : undefined;
+			if (retryOf) hiddenRetrySources.add(retryOf);
+			continue;
+		}
+		if (event.type === CHAT_BRANCH_ACTIVATED_EVENT) continue;
+		if (event.type === "chat.compacted") {
+			compactedAt = event.createdAt;
+			items.push({
+				kind: "activity", id: `cloud-compaction-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed", summary: "Compacted: the agent restarts from a summary",
+				detail: { event: "compaction", restartsFromSummary: true }, createdAt: event.createdAt,
+			});
+			continue;
+		}
+		if (event.type === "chat.user_message_edited") {
+			// A message still queued, rewritten in place. One not loaded yet comes already rewritten.
+			const edited = prompts.get(turnIdOf(event) ?? "");
+			if (edited && typeof payload.text === "string") {
+				const files = messageFiles(payload.attachments);
+				edited.text = payload.text;
+				delete edited.content;
+				delete edited.continuation;
+				if (files.length) edited.files = files;
+				else delete edited.files;
+				edited.revision += 1;
+			}
+			continue;
+		}
 		if (event.type === "session.model_unavailable") {
 			const model = str(payload.model)?.trim();
 			if (!model) continue;
@@ -304,7 +376,25 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 			continue;
 		}
+		if (event.type === "session.effort_unavailable" || event.type === "session.reviewer_model_unavailable") {
+			const model = str(payload.model)?.trim();
+			const effort = str(payload.effort)?.trim();
+			const account = `your ${cloudAgentLabel(str(payload.harness) ?? session.harness)} account in the cloud`;
+			const isEffort = event.type === "session.effort_unavailable";
+			if (isEffort ? !effort : !model) continue;
+			const label = effortLabel(effort ?? "");
+			items.push({
+				kind: "activity", id: `cloud-setting-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed",
+				summary: !isEffort ? `${model} isn't available to ${account}, so reviews in this session use the default model.`
+					: payload.role === "reviewer" ? `${label} effort isn't available for the reviewer's model on ${account}, so reviews use the model's default effort.`
+						: `${label} effort isn't available for this session's model on ${account}, so it uses the model's default effort.`,
+				detail: { event: "session.model_unavailable" }, createdAt: event.createdAt,
+			});
+			continue;
+		}
 		const turnId = turnIdOf(event);
+		if (turnId && (ENDED.has(event.type) || !turnEnds.has(turnId))) turnEnds.set(turnId, event.sequence);
 		if (turnId && !turns.has(turnId)) {
 			// A turn starts with its prompt. One whose first event here is any other
 			// began before the loaded events (a page starts inside the turn a later
@@ -323,9 +413,17 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		if (queuedTurnId && event.type === "chat.turn_steer_requested") steerRequests.set(queuedTurnId, event.createdAt);
 		else if (queuedTurnId && (event.type === "chat.turn_steered" || event.type === "chat.turn_steer_failed")) steerRequests.delete(queuedTurnId);
 
+		// Who opened a turn, for an orchestrator's chat, whose own wakes are hidden.
+		if (turn && event.type === "chat.user_message") {
+			if (payload.origin !== "automation") turn.hasHumanPrompt = true;
+			else if (!payload.agentWake) turn.hasEventPrompt = true;
+			turn.retryOfTurnId = str(payload.retryOfTurnId);
+		}
 		if (turn && event.type === "chat.turn_started") {
 			turn.state = "running";
 			turn.startedAt = event.createdAt;
+			// The agent was given the message, so a failure is one that can be sent again.
+			turn.providerTurnId = turn.id;
 			turn.completedAt = undefined;
 			turn.errorMessage = undefined;
 			turn.usageLimit = undefined;
@@ -378,18 +476,60 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				},
 				createdAt: event.createdAt,
 			};
-			approvals.set(requestId, activity);
+			requests.set(requestId, activity);
 			items.push(activity);
 			continue;
 		}
 		if (event.type === "chat.approval_decided") {
-			const activity = approvals.get(str(payload.requestId) ?? "");
+			const activity = requests.get(str(payload.requestId) ?? "");
 			if (activity) {
 				activity.status = "resolved";
 				activity.revision++;
 				activity.detail = { ...activity.detail, decision: str(payload.decision) };
 			}
 			continue;
+		}
+		if (event.type === "chat.input_requested") {
+			const requestId = str(payload.requestId);
+			const inputMode = payload.mode === "form" || payload.mode === "url" ? payload.mode : undefined;
+			const schema = inputMode === "form" && isFormSchema(payload.schema) ? payload.schema : undefined;
+			if (!requestId || !inputMode || requests.has(requestId) || (inputMode === "form" && !schema)) continue;
+			const message = str(payload.message);
+			// An async question stays open after its turn; an orchestrator's keeps its place in it, as on the desktop.
+			const activity: ConversationActivity = {
+				kind: "activity", id: `cloud-input-${requestId}`, ...(payload.async === true && session.kind !== "orchestrator" ? {} : { turnId }), sequence: event.sequence, revision: 1,
+				activityKind: "user_input", status: "pending", summary: message || "Agent question",
+				requestId, detail: { inputMode, ...(payload.async === true ? { inputAsync: true } : {}), message, schema, url: inputMode === "url" ? str(payload.url) : undefined },
+				createdAt: event.createdAt,
+			};
+			requests.set(requestId, activity);
+			items.push(activity);
+			continue;
+		}
+		if (event.type === "chat.input_resolved") {
+			const activity = requests.get(str(payload.requestId) ?? "");
+			const inputResponse = readInputResponse(payload);
+			if (activity && inputResponse) {
+				activity.status = "resolved";
+				activity.revision++;
+				activity.inputResponse = inputResponse;
+			}
+			continue;
+		}
+		if (event.type === "chat.activity") {
+			// What a V2 orchestrator told the user, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
+			const shown = orchestratorActivity(payload.activity);
+			if (shown) {
+				const key = `${turnId ?? "session"}:${shown.id}`;
+				if (activities.has(key)) continue;
+				const activity: ConversationActivity = {
+					kind: "activity", id: `cloud-activity-${key}`, ...(turnId ? { turnId } : {}), sequence: event.sequence, revision: 1,
+					activityKind: shown.activityKind, status: "completed", summary: shown.summary, detail: shown.detail, createdAt: event.createdAt,
+				};
+				activities.set(key, activity);
+				items.push(activity);
+				continue;
+			}
 		}
 		if (turn && event.type === "chat.activity") {
 			const raw = payload.activity;
@@ -532,7 +672,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			// it; the agent got them inlined in `text`.
 			const quotes = automation ? undefined : messageQuotes(payload.content);
 			const pullRequestEvent = automation ? cloudPullRequestAutomation(payload.automation) : undefined;
-			items.push({
+			const message: ConversationMessage = {
 				kind: "message", id: `cloud-event-${event.sequence}`, sequence: event.sequence, revision: 1, turnId,
 				role: "user", origin: automation ? "automation" : "human",
 				text: automation ? str(payload.displayText) ?? text ?? "" : quotes ? str(payload.displayText) ?? "" : text ?? "",
@@ -543,10 +683,15 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				senderSessionId: automation ? str(payload.senderSessionId) : undefined,
 				senderProjectId: automation ? str(payload.senderProjectId) : undefined,
 				senderDisplayName: automation ? str(payload.senderDisplayName) : undefined,
+				// The note that asks a new orchestrator to say hello is known by this.
+				...(automation && str(payload.clientMessageId) ? { clientMessageId: str(payload.clientMessageId) } : {}),
+				...(payload.continuation === true ? { continuation: true } : {}),
 				// A pull request event (failing CI, a review, merge conflicts) draws as that event.
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				streaming: false, delivery: "accepted", createdAt: event.createdAt,
-			});
+			};
+			items.push(message);
+			if (!automation && turnId) prompts.set(turnId, message);
 			continue;
 		}
 		const steeredFiles = event.type === "chat.turn_steered" ? messageFiles(payload.attachments) : [];
@@ -615,13 +760,20 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		if (activity.status === "running" && activity.turnId && !running.has(activity.turnId)) { activity.status = "cancelled"; activity.revision++; }
 	}
 	for (const message of assistant.values()) if (!message.turnId || !running.has(message.turnId)) message.streaming = false;
-	for (const approval of approvals.values()) {
-		if (approval.status === "pending" && approval.turnId && !running.has(approval.turnId) && turns.get(approval.turnId)?.state !== "queued") {
-			approval.status = "cancelled";
-			approval.revision++;
+	for (const request of requests.values()) {
+		if (request.status === "pending" && !request.detail?.inputAsync && request.turnId && !running.has(request.turnId) && turns.get(request.turnId)?.state !== "queued") {
+			request.status = "cancelled";
+			request.revision++;
 		}
 	}
+	for (const source of hiddenRetrySources) {
+		const turn = turns.get(source);
+		if (turn) turn.hasRetryAttempt = true;
+	}
 	const active = ordered.find((turn) => turn.state === "running");
+	const latest = ordered.some((turn) => turn.state === "queued" || turn.state === "running") ? undefined : ordered
+		.filter((turn) => turn.state !== "cancelled" && (turn.state !== "interrupted" || turn.startedAt))
+		.reduce<ConversationTurn | undefined>((last, turn) => !last || turnEnds.get(turn.id)! >= turnEnds.get(last.id)! ? turn : last, undefined);
 	heldUsageLimit(session, turns, items);
 	// A cloud Claude worker also sends its quota refusal as the turn's reply. A
 	// local turn has no reply there, only the usage-limit notice carrying the
@@ -650,6 +802,8 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		hasMoreBefore: partial,
 		settings: options.settings ?? {},
 		...(usage ? { usage } : {}),
+		...(compactedAt ? { compactedAt } : {}),
+		continueTurnId: latest?.state === "interrupted" ? latest.id : "",
 		capabilities: active && steerable.has(active.id) ? ["steer"] : [],
 	};
 }

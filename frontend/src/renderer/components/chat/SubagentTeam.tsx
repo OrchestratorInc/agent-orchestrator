@@ -68,9 +68,9 @@ export function SubagentsBubble({ launches, harness, onOpen }: {
 			<span key={launch.id}>
 				<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
 				{onOpen ? (
-					<button type="button" className={cn("inline text-left", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
+					<Pressable className={cn("inline rounded-sm focus-visible:ring-2 focus-visible:ring-ring/60", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
 						{readSubagent(launch, [], false).title}
-					</button>
+					</Pressable>
 				) : (
 					<span className="font-medium">{readSubagent(launch, [], false).title}</span>
 				)}
@@ -386,7 +386,7 @@ export function SubagentTypeLabel({ agent }: { agent: Subagent }) {
 }
 
 /** How long the child has worked, or did: counting while it works, hidden under a second. */
-export function elapsedLabel(agent: Subagent, now: number): string | undefined {
+export function elapsedLabel(agent: Pick<Subagent, "state" | "startedAt" | "endedAt">, now: number): string | undefined {
 	const elapsedMs = (agent.endedAt ?? (isUnfinished(agent) ? now : agent.startedAt)) - agent.startedAt;
 	return isUnfinished(agent) || elapsedMs >= 1_000 ? formatElapsed(elapsedMs) : undefined;
 }

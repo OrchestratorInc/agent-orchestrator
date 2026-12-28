@@ -15,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	nethtml "golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 )
 
@@ -47,15 +48,24 @@ type localImage struct {
 
 // findLocalImages finds the absolute image paths a page names, each either a
 // whole one-line string in "…", '…' or `…`, or the unquoted argument of a CSS
-// url(…). URLs, data: and blob: URIs, and relative paths are left alone.
+// url(…). URLs, data: and blob: URIs, relative paths, and the text of a title
+// or textarea are left alone.
 func findLocalImages(html string) []localImage {
 	var refs []localImage
+	literals := literalTextSpans(html)
 	for at := 0; at < len(html); at++ {
 		skip := strings.IndexAny(html[at:], "\"'`uU")
 		if skip < 0 {
 			break
 		}
 		at += skip
+		for len(literals) > 0 && literals[0].end <= at {
+			literals = literals[1:]
+		}
+		if len(literals) > 0 && at >= literals[0].start {
+			at = literals[0].end - 1
+			continue
+		}
 		start, end, ok := referenceAt(html, at)
 		if ok && isLocalImagePath(html[start:end]) {
 			refs = append(refs, localImage{start: start, end: end, path: html[start:end]})
@@ -63,6 +73,62 @@ func findLocalImages(html string) []localImage {
 		}
 	}
 	return refs
+}
+
+type textSpan struct{ start, end int }
+
+// literalTextSpans finds title and textarea text, which a browser shows as written.
+func literalTextSpans(page string) []textSpan {
+	var spans []textSpan
+	tokens := nethtml.NewTokenizer(strings.NewReader(page))
+	at, literalDepth := 0, 0
+	literal, code := false, false
+	// HTML rules stop inside svg and math, and return inside an svg foreignObject.
+	var scopes []string
+	open := map[string]int{}
+	for {
+		kind := tokens.Next()
+		if kind == nethtml.ErrorToken {
+			return spans
+		}
+		end := at + len(tokens.Raw())
+		if kind == nethtml.TextToken && literal && !code {
+			spans = append(spans, textSpan{start: at, end: end})
+		}
+		at = end
+		if kind != nethtml.StartTagToken && kind != nethtml.SelfClosingTagToken && kind != nethtml.EndTagToken {
+			continue
+		}
+		name, _ := tokens.TagName()
+		scope := ""
+		if len(scopes) > 0 {
+			scope = scopes[len(scopes)-1]
+		}
+		foreign := scope == "svg" || scope == "math"
+		switch tag := string(name); tag {
+		case "svg", "math", "foreignobject":
+			if kind == nethtml.StartTagToken && (tag != "foreignobject" || scope == "svg") {
+				scopes = append(scopes, tag)
+				open[tag]++
+			}
+			for closing := kind == nethtml.EndTagToken && open[tag] > 0; closing; {
+				last := scopes[len(scopes)-1]
+				scopes = scopes[:len(scopes)-1]
+				open[last]--
+				closing = last != tag
+			}
+			literal = literal && len(scopes) >= literalDepth
+		case "script", "style":
+			code = kind != nethtml.EndTagToken
+		case "title", "textarea":
+			literal = kind == nethtml.StartTagToken || kind == nethtml.SelfClosingTagToken && !foreign
+			literalDepth = len(scopes)
+			// There these can be self-closing or hold elements that load images.
+			if foreign {
+				tokens.NextIsNotRawText()
+			}
+		}
+	}
 }
 
 // referenceAt returns the span of the string quoted at html[at], or of the

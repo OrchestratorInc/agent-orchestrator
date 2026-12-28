@@ -4,13 +4,13 @@ import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileCode2, 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { useCloudCp } from "../hooks/useCloudCp";
 import { usePRCommentWrites } from "../hooks/usePRCommentWrites";
 import { useAddTextToChat } from "../lib/chat-context-bus";
 import { formatTimeCompact } from "../lib/format-time";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { clientForSessionHost } from "../lib/host-clients";
 import { prCheckedOut, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
-import { usePRViewEnabled } from "../lib/pr-view";
 import { cn } from "../lib/utils";
 import { sanitizeWorkerMessagePart } from "../lib/worker-message";
 import type { WorkspaceSession } from "../types/workspace";
@@ -357,7 +357,6 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const { t } = useTranslation();
 	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
 	// Only the PR view's review draws threads on their lines; without it View in diff opens the file at the line.
-	const prView = usePRViewEnabled();
 	const [replying, setReplying] = useState<string | null>(null);
 	// Threads resolved from here, shown as resolved at once rather than after the next summary.
 	const [resolvedHere, setResolvedHere] = useState<ReadonlySet<string>>(() => new Set());
@@ -392,10 +391,28 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const addToChat = useAddTextToChat(session.id, hostId);
 	// Who AO posts as. Reply is for other people's comments, as on GitHub; until
 	// the login is known, every comment offers it.
-	// A Cloud session posts as the person's linked GitHub account, which the local daemon does not know.
-	const localLogin = useQuery({ queryKey: ["github-status"], queryFn: getGitHubStatus, staleTime: 5 * 60_000, enabled: canWrite && !session.cloud }).data?.login;
-	// The local GitHub account is not the person's on AO Cloud, even from a cached read.
-	const login = session.cloud ? undefined : localLogin;
+	// A Cloud session posts as the person's linked GitHub account; a remote one as its host's.
+	const { client: cloudClient, baseUrl: cloudBaseUrl, ready: cloudReady } = useCloudCp(Boolean(session.cloud));
+	const daemonLogin = useQuery({
+		queryKey: hostId ? ["github-status", hostId] : ["github-status"],
+		queryFn: hostId
+			? async () => {
+				const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/github/status");
+				if (error) throw apiErrorException(error, `Failed to read GitHub status (${response.status})`);
+				return data;
+			}
+			: getGitHubStatus,
+		staleTime: 5 * 60_000,
+		enabled: canWrite && !session.cloud,
+	}).data?.login;
+	const cloudLogin = useQuery({
+		queryKey: ["cloud-github-user", cloudBaseUrl],
+		queryFn: ({ signal }) => cloudClient.getGitHubUser({ signal }),
+		staleTime: 5 * 60_000,
+		enabled: canWrite && Boolean(session.cloud) && cloudReady,
+	}).data?.login;
+	// This computer's GitHub account is not the person's on AO Cloud, even from a cached read.
+	const login = session.cloud ? cloudLogin : daemonLogin;
 	const viewer = login?.toLowerCase();
 	const mine = (author: string) => viewer !== undefined && author.replace(/^@/, "").toLowerCase() === viewer;
 	const post = useMutation({
@@ -472,7 +489,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const viewInDiff = (thread: Thread, url?: string) => {
 		if (url && !prCheckedOut(pr, session.branchState)) window.open(prThreadDiffUrl(url), "_blank", "noopener,noreferrer");
 		// Only at the PR's own head can the session's diff draw the thread on its line.
-		else onViewInDiff?.({ path: thread.path ?? "", line: thread.line ?? undefined, threadId: prView && pr.provider === "github" && pr.headSha === session.branchState?.head && thread.line ? thread.id : undefined });
+		else onViewInDiff?.({ path: thread.path ?? "", line: thread.line ?? undefined, threadId: pr.provider === "github" && pr.headSha === session.branchState?.head && thread.line ? thread.id : undefined });
 	};
 	const linkActions = (url?: string): MenuAction[] => url ? [
 		"separator",

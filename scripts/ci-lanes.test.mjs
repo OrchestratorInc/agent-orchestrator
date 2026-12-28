@@ -109,6 +109,11 @@ test('packages/shared reaches the frontend and mobile, with all vitest files', (
   assert.equal(pick.vitest, 'all');
 });
 
+test('the apps\' notification kinds reach the daemon\'s parity test', () => {
+  assert.ok(pickLanes(pr(['packages/shared/notifications/kinds.ts'])).lanes.includes('go'));
+  assert.ok(!pickLanes(pr(['packages/shared/theme/palette.ts'])).lanes.includes('go'));
+});
+
 test('the desktop harness marks and the daemon harness list reach the mobile parity test', () => {
   assert.ok(pickLanes(pr(['frontend/src/renderer/assets/agents/codex.svg'])).lanes.includes('mobile'));
   assert.ok(pickLanes(pr(['frontend/src/renderer/components/AgentAvatar.tsx'])).lanes.includes('mobile'));
@@ -161,7 +166,7 @@ test('vitest runs all files when related selection cannot be trusted', () => {
 
 test('outputs are one GitHub output line each', () => {
   const text = outputs(pickLanes(pr(['frontend/src/docs/content/a.mdx'])));
-  assert.equal(text, 'lanes=["docs"]\nfrontend=true\nfull=false\nvitest=\ngo_core=\ngo_core_shards=[0]\ngo_storage=\n');
+  assert.equal(text, 'lanes=["docs"]\nfrontend=true\nfull=false\nvitest=\ngo_core=\ngo_core_shards=[0]\ngo_storage=[]\n');
 });
 
 test('every lane is used by a workflow', () => {

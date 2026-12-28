@@ -1,18 +1,19 @@
 import { createRef } from "react";
 import { act, render, screen } from "@testing-library/react";
-import { $createRangeSelection, $getRoot, $isElementNode, $isTextNode, $setSelection, type LexicalEditor } from "lexical";
-import { describe, expect, it } from "vitest";
+import { $createRangeSelection, $getRoot, $getSelection, $isElementNode, $isRangeSelection, $isTextNode, $setSelection, type LexicalEditor } from "lexical";
+import { describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../ui/tooltip";
 import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor";
 import { lexicalEditorText, placeLexicalCaret, placeLexicalCaretAtEnd, typeInLexicalEditor } from "../../test/lexical";
 
-function renderEditor(images: Array<{ path: string; name: string }> = []) {
+function renderEditor(images: Array<{ path: string; name: string }> = [], onImagesRemoved?: (paths: string[]) => void) {
 	const ref = createRef<ComposerEditorHandle>();
 	const view = render(
 		<TooltipProvider>
 			<ComposerEditor
 				ref={ref}
 				images={images}
+				onImagesRemoved={onImagesRemoved}
 				enterSends
 				label="Message"
 				placeholder="Message"
@@ -216,5 +217,71 @@ describe("dictation insertion", () => {
 		const { ref } = renderEditor([{ path, name: "shot.png" }]);
 		act(() => ref.current?.setText(`${path}@Bo ask @Bo`, "end", [{ kind: "bot", id: "web", name: "Bo", at: 1 }]));
 		expect(ref.current?.getSnapshot().mentionChips).toEqual([{ kind: "bot", id: "web", name: "Bo", at: 1 }]);
+	});
+});
+
+describe("image chip removal", () => {
+	const path = ".ao/attachments/attachment-0a1b.png";
+
+	function deleteAll(field: HTMLElement) {
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor;
+		if (!editor) throw new Error("Expected a Lexical editor");
+		act(() => {
+			editor.update(() => {
+				$getRoot().select(0, $getRoot().getChildrenSize());
+				const selection = $getSelection();
+				if (!$isRangeSelection(selection)) throw new Error("Expected a range selection");
+				selection.removeText();
+			}, { discrete: true });
+		});
+	}
+
+	it("reports the image when the user deletes its chip with the text", () => {
+		const onImagesRemoved = vi.fn();
+		const { ref, field } = renderEditor([{ path, name: "shot.png" }], onImagesRemoved);
+		act(() => ref.current?.setText(`see ${path} here`));
+		expect(field.querySelector('[data-composer-token="image"]')).not.toBeNull();
+		deleteAll(field);
+		expect(lexicalEditorText(field)).toBe("");
+		expect(onImagesRemoved).toHaveBeenCalledExactlyOnceWith([path]);
+	});
+
+	it("holds a chip that dictation replaced until the transcript is kept", () => {
+		for (const keep of [false, true]) {
+			const onImagesRemoved = vi.fn();
+			const { ref, field, view } = renderEditor([{ path, name: "shot.png" }], onImagesRemoved);
+			act(() => ref.current?.setText(`see ${path} here`));
+			const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor;
+			act(() => {
+				editor?.update(() => {
+					const paragraph = $getRoot().getFirstChild();
+					if (!$isElementNode(paragraph)) throw new Error("Expected a paragraph");
+					paragraph.select(0, paragraph.getChildrenSize());
+				}, { discrete: true });
+			});
+			act(() => ref.current?.dictate("spoken"));
+			expect(onImagesRemoved).not.toHaveBeenCalled();
+			act(() => ref.current?.endDictation(keep));
+			if (keep) expect(onImagesRemoved).toHaveBeenCalledExactlyOnceWith([path]);
+			else {
+				expect(onImagesRemoved).not.toHaveBeenCalled();
+				expect(field.querySelector('[data-composer-token="image"]')).not.toBeNull();
+			}
+			view.unmount();
+		}
+	});
+
+	it("leaves the attachment alone when the composer itself replaces, clears or prunes the text", () => {
+		const onImagesRemoved = vi.fn();
+		const { ref } = renderEditor([{ path, name: "shot.png" }], onImagesRemoved);
+		act(() => ref.current?.setText(`see ${path} here`));
+		act(() => ref.current?.setText("another draft"));
+		act(() => ref.current?.setText(`see ${path} here`));
+		act(() => ref.current?.clear());
+		act(() => ref.current?.setText(`see ${path} here`));
+		act(() => ref.current?.removeImage(path));
+		act(() => ref.current?.setText(`see ${path} here`));
+		act(() => ref.current?.pruneImages([]));
+		expect(onImagesRemoved).not.toHaveBeenCalled();
 	});
 });

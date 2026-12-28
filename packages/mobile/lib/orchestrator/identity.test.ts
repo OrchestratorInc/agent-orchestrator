@@ -3,8 +3,8 @@ import { orchestratorPresentation, parseOrchestratorIdentity } from "./identity"
 
 describe("orchestrator identity", () => {
 	it("reads the machine's identity, trimming and keeping only what it sent", () => {
-		expect(parseOrchestratorIdentity({ name: " PR Reviewer ", nameSet: true, color: "violet.listener", setUp: true, orchestratorId: "orc-1", objective: "Review PRs" }))
-			.toEqual({ orchestratorId: "orc-1", name: "PR Reviewer", nameSet: true, color: "violet.listener", objective: "Review PRs", setUp: true, chatUnsupported: false });
+		expect(parseOrchestratorIdentity({ name: " PR Reviewer ", nameSet: true, color: "violet.listener", setUp: true, orchestratorId: "orc-1", objective: "Review PRs", objectiveTemplate: "pr-reviewer", objectiveRules: "- Review daily" }))
+			.toEqual({ orchestratorId: "orc-1", name: "PR Reviewer", nameSet: true, color: "violet.listener", objective: "Review PRs", objectiveTemplate: "pr-reviewer", objectiveRules: "- Review daily", setUp: true, chatUnsupported: false });
 		expect(parseOrchestratorIdentity({ name: "app", color: "", nameSet: false, setUp: false }))
 			.toEqual({ name: "app", nameSet: false, color: "", setUp: false, chatUnsupported: false });
 	});

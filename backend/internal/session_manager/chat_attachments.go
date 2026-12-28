@@ -42,7 +42,7 @@ func (m *Manager) stageAttachments(
 	id domain.SessionID,
 	attachments []ports.SpawnAttachment,
 	draft bool,
-) ([]string, error) {
+) (_ []string, resultErr error) {
 	if len(attachments) == 0 {
 		return nil, nil
 	}
@@ -71,16 +71,27 @@ func (m *Manager) stageAttachments(
 	}
 
 	refs := make([]string, 0, len(attachments))
+	if attachments[0].Fingerprint != "" {
+		defer func() {
+			if resultErr != nil && len(refs) > 0 {
+				_, _ = m.UpdateAttachmentLeases(context.WithoutCancel(ctx), id, refs, nil)
+			}
+		}()
+	}
 	for i, a := range attachments {
 		ext := a.Ext
 		if ext == "" {
 			ext = ".bin"
 		}
 		var name string
+		var reused bool
 		for attempt := 0; attempt < 8; attempt++ {
 			suffix, err := m.attachmentSuffix()
 			if err != nil {
 				return nil, errors.Errorf("name attachment %d: %w", i+1, err)
+			}
+			if a.Fingerprint != "" {
+				suffix = a.Fingerprint
 			}
 			name = "attachment-" + suffix + ext
 			if rec.Metadata.WorkspacePath == "" {
@@ -91,6 +102,37 @@ func (m *Manager) stageAttachments(
 			if err == nil {
 				break
 			}
+			if a.Fingerprint != "" && errors.Is(err, attachmentstore.ErrExists) {
+				// A crash can leave a released lease awaiting cleanup. Never
+				// reuse its file: finish the deletion and stage the upload again.
+				// Renewing a live lease leaves accepted files (no lease) alone.
+				if leases, ok := m.chatAttachmentLeases(); ok {
+					released, err := leases.RenewChatAttachmentLeases(ctx, id, []string{name}, m.clock())
+					if err != nil {
+						return nil, errors.Errorf("renew attachment %d: %w", i+1, err)
+					}
+					if len(released) > 0 {
+						if attempt > 0 {
+							// A completed tombstone can outlast a crash between
+							// recreating the file and recording its new lease.
+							if err := m.reviveDeliveryFile(ctx, leases, rec, name); err != nil {
+								return nil, errors.Errorf("restore attachment %d: %w", i+1, err)
+							}
+							reused = true
+							break
+						}
+						if err := m.reclaimChatAttachments(ctx, id); err != nil {
+							return nil, errors.Errorf("reclaim attachment %d: %w", i+1, err)
+						}
+						continue
+					}
+				}
+				if err := m.attachments.RestoreFile(ctx, id, rec.Metadata.WorkspacePath, name); err != nil {
+					return nil, errors.Errorf("restore attachment %d: %w", i+1, err)
+				}
+				reused = true
+				break
+			}
 			if !errors.Is(err, attachmentstore.ErrExists) {
 				return nil, errors.Errorf("write attachment %d: %w", i+1, err)
 			}
@@ -99,9 +141,13 @@ func (m *Manager) stageAttachments(
 		if name == "" {
 			return nil, errors.Errorf("write attachment %d: could not allocate a unique name", i+1)
 		}
-		if draft {
+		if !reused && (draft || a.Fingerprint != "") {
 			if leases, ok := m.chatAttachmentLeases(); ok {
-				if err := leases.LeaseChatAttachment(ctx, id, name, m.clock()); err != nil {
+				lease := leases.LeaseChatAttachment
+				if a.Fingerprint != "" {
+					lease = leases.LeaseDeliveryAttachment
+				}
+				if err := lease(ctx, id, name, m.clock()); err != nil {
 					// Unleased, the file would outlive the draft that dropped it.
 					m.rollbackUnleasedAttachment(ctx, leases, id, rec.Metadata.WorkspacePath, name)
 					return nil, errors.Errorf("lease attachment %d: %w", i+1, err)
@@ -131,6 +177,17 @@ func (m *Manager) stageAttachments(
 		}
 	}
 	return refs, nil
+}
+
+// Keep cleanup from removing the canonical copy between checking it
+// and resetting the tombstone. An active claim cannot be reset.
+func (m *Manager) reviveDeliveryFile(ctx context.Context, leases chatAttachmentLeaseStore, rec domain.SessionRecord, name string) error {
+	m.attachmentReclaimMu.Lock()
+	defer m.attachmentReclaimMu.Unlock()
+	if err := m.attachments.RestoreFile(ctx, rec.ID, rec.Metadata.WorkspacePath, name); err != nil {
+		return err
+	}
+	return leases.ReviveDeliveryAttachment(ctx, rec.ID, name, m.clock())
 }
 
 // attachmentSource is where an attachment's bytes come from: inline data, or

@@ -109,6 +109,8 @@ export type UseTerminalSessionOptions = {
 	 * source and the session-specific side effects differ.
 	 */
 	shellTerminalHandleId?: string;
+	/** A shell tab whose handle is still being created: queue input, do not connect. */
+	awaitingHandle?: boolean;
 };
 
 const RETRY_BASE_MS = 500;
@@ -199,6 +201,10 @@ export const REPLAY_WRITE_DEADLINE_MS = 2_000;
 // copyOut, so the first byte is imminent but not instant, and a value near
 // QUIET_MS would uncover panes that were about to draw.
 const REPLAY_FIRST_BYTE_MS = 250;
+// Type-ahead held until the PTY accepts writes; sent as one frame so the daemon admits one write.
+export const EARLY_INPUT_MAX_BYTES = 16 * 1024;
+const EARLY_INPUT_SOURCES: ReadonlySet<TerminalUserInputSource> = new Set(["keyboard", "paste", "composition", "shortcut"]);
+const inputEncoder = new TextEncoder();
 
 function defaultCreateMux(): TerminalMux {
 	// Resolved per connect, not per hook: a daemon restart can change the port.
@@ -268,6 +274,11 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		replayTailCapTimer: null as ReturnType<typeof setTimeout> | null,
 		replayTailPending: false,
 		queuedProtocolInputs: [] as string[],
+		earlyInput: "",
+		earlyInputBytes: 0,
+		acceptsEarlyInput: false,
+		deliverInput: null as ((data: string, source: TerminalUserInputSource) => boolean) | null,
+		inputSubscription: null as { terminal: AttachableTerminal; dispose: () => void } | null,
 		// The current attachment's flush, published so teardown can land buffered
 		// bytes instead of discarding them (the closure lives inside connect).
 		flushReplay: null as ((preserveBeforeTeardown?: boolean) => void) | null,
@@ -292,6 +303,35 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		}
 		void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sessionRef.current?.hostId) });
 	}, [queryClient]);
+
+	const clearEarlyInput = useCallback(() => {
+		const r = runtime.current;
+		r.earlyInput = "";
+		r.earlyInputBytes = 0;
+	}, []);
+
+	const stopEarlyInput = useCallback(() => {
+		runtime.current.acceptsEarlyInput = false;
+		clearEarlyInput();
+	}, [clearEarlyInput]);
+
+	const routeUserInput = useCallback((data: string, source: TerminalUserInputSource) => {
+		const r = runtime.current;
+		if (r.inputReady && r.deliverInput) return r.deliverInput(data, source);
+		if (source === "protocol") {
+			if (!r.mux) return false;
+			r.queuedProtocolInputs.push(data);
+			return true;
+		}
+		if (optionsRef.current.inputDisabled || optionsRef.current.isVisible === false) return false;
+		if (!EARLY_INPUT_SOURCES.has(source)) return false;
+		if (!r.acceptsEarlyInput) return false;
+		const bytes = inputEncoder.encode(data).length;
+		if (r.earlyInputBytes + bytes > EARLY_INPUT_MAX_BYTES) return false;
+		r.earlyInput += data;
+		r.earlyInputBytes += bytes;
+		return true;
+	}, []);
 
 	const clearReplayTimers = useCallback(() => {
 		const r = runtime.current;
@@ -347,6 +387,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			r.openTimer = null;
 		}
 		r.inputReady = false;
+		r.deliverInput = null;
 		if (r.mux && r.handle) {
 			r.mux.close(r.handle);
 		}
@@ -400,6 +441,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 					"Terminal ticket issued but the WebSocket cannot connect. " +
 						"Check proxy, firewall, or CSP settings.",
 				);
+				stopEarlyInput();
 				transition("error");
 				return;
 			}
@@ -418,7 +460,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			r.retryTimer = null;
 			connectRef.current();
 		}, delay);
-	}, [transition]);
+	}, [stopEarlyInput, transition]);
 
 	const connect = useCallback(() => {
 		const r = runtime.current;
@@ -432,6 +474,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		const generation = r.generation + 1;
 		r.generation = generation;
 		r.inputReady = false;
+		r.acceptsEarlyInput = true;
 		teardownMux();
 
 		const baseMux = (optionsRef.current.createMux ?? defaultCreateMux)();
@@ -922,7 +965,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				setHasAttached(true);
 				transition("attached");
 				terminal.notifyCursorColorScheme();
-				flushQueuedProtocolInputs();
+				flushQueuedInput();
 				// Bound the gate from here: the daemon fires onOpen from setPTY and
 				// starts copyOut immediately after, so the replay is imminent and
 				// the cap now measures the burst rather than the connect handshake.
@@ -949,6 +992,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				clearOpenTimer(generation);
 				r.inputReady = false;
+				stopEarlyInput();
 				// Land whatever was buffered before the notice, and lift the cover:
 				// a pane that exits mid-replay must never be left behind it.
 				flushReplay(false, true);
@@ -963,6 +1007,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				clearOpenTimer(generation);
 				r.inputReady = false;
+				stopEarlyInput();
 				flushReplay(false, true);
 				terminal.writeln(`\r\n\x1b[2m[terminal error] ${message}\x1b[0m`);
 				setError(message);
@@ -996,28 +1041,26 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			}),
 		);
 		if (mux.onReplayEnd) r.disposers.push(mux.onReplayEnd(handle, onReplayBoundary));
-		const flushQueuedProtocolInputs = () => {
+		// Keeps the replay gate: the PTY echoes type-ahead after the replay, which reveals it.
+		const flushQueuedInput = () => {
 			if (!isCurrentAttachment(generation, handle, mux) || !r.inputReady) return;
-			for (const queued of r.queuedProtocolInputs) {
-				mux.sendInput(handle, queued);
-			}
+			const typed = optionsRef.current.inputDisabled || optionsRef.current.isVisible === false ? "" : r.earlyInput;
+			const queued = r.queuedProtocolInputs.join("") + typed;
 			r.queuedProtocolInputs = [];
+			clearEarlyInput();
+			if (!queued) return;
+			const current = sessionRef.current;
+			if (typed && current) recordDirectWorkerInteraction(current.id, "terminal", current.kind, current.hostId);
+			mux.sendInput(handle, queued);
 		};
-		const input = terminal.onUserInput((data, source) => {
+		r.deliverInput = (data, source) => {
 			if (!isCurrentAttachment(generation, handle, mux)) {
 				return false;
 			}
 			// Protocol replies must bypass visibility and ownership gates so hidden panes stay connected.
 			if (source === "protocol") {
-				if (!r.inputReady) {
-					r.queuedProtocolInputs.push(data);
-					return true;
-				}
 				mux.sendInput(handle, data);
 				return true;
-			}
-			if (!r.inputReady) {
-				return false;
 			}
 			// Agent color-scheme bytes are not human input — forwarding them must not
 			// flush the replay gate or reveal the tail (that was the theme-toggle jank).
@@ -1042,7 +1085,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			if (session) recordDirectWorkerInteraction(session.id, "terminal", session.kind, session.hostId);
 			mux.sendInput(handle, data);
 			return true;
-		});
+		};
 		// xterm only fires onResize when the grid actually changed. Publish that
 		// grid immediately so a separator drag resizes the program while the
 		// handle is still moving. The last published grid is checked because a
@@ -1055,10 +1098,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			mux.resize(handle, cols, rows);
 			r.lastPublishedGrid = { cols, rows };
 		});
-		r.disposers.push(
-			() => input.dispose(),
-			() => resize.dispose(),
-		);
+		r.disposers.push(() => resize.dispose());
 
 		// Open the replay gate before the pane can produce any output. It cannot
 		// wait for `opened`: the daemon fires onOpen from setPTY and only then
@@ -1124,11 +1164,13 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			}, OPEN_TIMEOUT_MS);
 		}
 	}, [
+		clearEarlyInput,
 		clearOpenTimer,
 		clearReplayTimers,
 		invalidateWorkspaces,
 		isCurrentAttachment,
 		scheduleReattach,
+		stopEarlyInput,
 		teardownMux,
 		transition,
 	]);
@@ -1138,10 +1180,28 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 	 * Bind a terminal to the current session's PTY. Call once the terminal is
 	 * opened (and fitted); returns the detach function for effect cleanup.
 	 */
+	/** Queue the terminal's input from mount, while activation is still settling its fit. */
+	const captureInput = useCallback(
+		(terminal: AttachableTerminal) => {
+			const r = runtime.current;
+			if (r.inputSubscription?.terminal !== terminal) {
+				r.inputSubscription?.dispose();
+				clearEarlyInput();
+				const subscription = terminal.onUserInput(routeUserInput);
+				r.inputSubscription = { terminal, dispose: () => subscription.dispose() };
+			}
+			const handle = optionsRef.current.shellTerminalHandleId ?? sessionRef.current?.terminalHandleId ?? null;
+			r.acceptsEarlyInput = Boolean(handle) || optionsRef.current.awaitingHandle === true;
+			if (!r.acceptsEarlyInput) clearEarlyInput();
+		},
+		[clearEarlyInput, routeUserInput],
+	);
+
 	const attach = useCallback(
 		(terminal: AttachableTerminal) => {
 			const r = runtime.current;
 			const handle = optionsRef.current.shellTerminalHandleId ?? sessionRef.current?.terminalHandleId ?? null;
+			captureInput(terminal);
 			r.terminal = terminal;
 			r.handle = handle;
 			r.detached = false;
@@ -1182,7 +1242,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				transition("idle");
 			};
 		},
-		[connect, teardownMux, transition],
+		[captureInput, connect, teardownMux, transition],
 	);
 
 	// Publish the retained terminal's positive grid only after activation has
@@ -1243,8 +1303,15 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 
 	const isVisible = options.isVisible !== false;
 	useLayoutEffect(() => {
-		if (!isVisible) parkOffScreen();
-	}, [isVisible, parkOffScreen]);
+		if (isVisible) return;
+		clearEarlyInput();
+		parkOffScreen();
+	}, [clearEarlyInput, isVisible, parkOffScreen]);
+
+	const inputDisabled = options.inputDisabled === true;
+	useLayoutEffect(() => {
+		if (inputDisabled) clearEarlyInput();
+	}, [clearEarlyInput, inputDisabled]);
 
 	// A hidden or minimised window takes its active pane off screen as well.
 	useEffect(() => {
@@ -1298,6 +1365,8 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			r.detached = true;
 			r.inputReady = false;
 			teardownMux();
+			r.inputSubscription?.dispose();
+			r.inputSubscription = null;
 		},
 		[teardownMux],
 	);
@@ -1307,5 +1376,5 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		runtime.current.terminal?.notifyCursorColorScheme();
 	}, [replaySettled]);
 
-	return { attach, state, error, replaySettled, hasAttached, syncVisibleSize };
+	return { attach, captureInput, state, error, replaySettled, hasAttached, syncVisibleSize };
 }

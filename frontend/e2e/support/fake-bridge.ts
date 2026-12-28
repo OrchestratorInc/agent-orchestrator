@@ -82,6 +82,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					pushes: false,
 					onState: () => () => undefined,
 				},
+				wrapped: { stats: async () => null, prefetch: () => undefined },
 				triage: {
 					launch: async () => ({ ok: true }),
 				},
@@ -208,7 +209,13 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onProgress: () => () => undefined,
 				},
 				artifactSnapshot: {
+					paint: async () => null,
 					request: async () => false,
+				},
+				cloudMove: {
+					uploadArtifacts: async () => ({ left: [] }),
+					downloadArtifacts: async () => ({ files: [], left: [] }),
+					onArtifactsProgress: () => () => undefined,
 				},
 				cloudArtifact: {
 					fetch: async () => new Uint8Array(),
@@ -470,10 +477,11 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				},
 				tray: {
 					setAttentionState: () => undefined,
-					onOpenSession: unsubscribe,
+					onOpenOrchestrator: unsubscribe,
 				},
 				appState: {
 					firstRunLaunch: () => false,
+					sideBySide: () => false,
 					getMigration: async () => ({ status: "completed" }),
 					setMigration: async () => undefined,
 					getExperimentCohort: async () => null,
@@ -536,6 +544,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				remotes: {
 					list: async () => [],
 					syncAccountHosts: async () => undefined,
+					rename: async () => false,
 					linkAccountHost: async () => undefined,
 					add: async () => "offline" as const,
 					update: async () => "offline" as const,
@@ -1208,6 +1217,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					pushes: false,
 					onState: () => () => undefined,
 				},
+				wrapped: { stats: async () => null, prefetch: () => undefined },
 				triage: {
 					launch: async () => ({ ok: true }),
 				},
@@ -1330,7 +1340,13 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onProgress: () => () => undefined,
 				},
 				artifactSnapshot: {
+					paint: async () => null,
 					request: async () => false,
+				},
+				cloudMove: {
+					uploadArtifacts: async () => ({ left: [] }),
+					downloadArtifacts: async () => ({ files: [], left: [] }),
+					onArtifactsProgress: () => () => undefined,
 				},
 				cloudArtifact: {
 					fetch: async () => new Uint8Array(),
@@ -1591,8 +1607,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					reportSoundFailure: () => undefined,
 					keepAlertingInBackground: async () => undefined,
 				},
-				tray: { setAttentionState: () => undefined, onOpenSession: unsubscribe },
-				appState: { firstRunLaunch: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
+				tray: { setAttentionState: () => undefined, onOpenOrchestrator: unsubscribe },
+				appState: { firstRunLaunch: () => false, sideBySide: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
 				cliLink: {
 					inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 					link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
@@ -1645,6 +1661,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				remotes: {
 					list: async () => [],
 					syncAccountHosts: async () => undefined,
+					rename: async () => false,
 					linkAccountHost: async () => undefined,
 					add: async () => "offline" as const,
 					update: async () => "offline" as const,

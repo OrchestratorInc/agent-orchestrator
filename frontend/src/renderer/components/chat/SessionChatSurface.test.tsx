@@ -69,6 +69,11 @@ const {
 		echoBeforeSend: vi.fn(),
 		dropEcho: vi.fn(),
 		rollback: vi.fn(),
+		switchAndContinue: vi.fn().mockResolvedValue({ status: "ok" }),
+		switchAndContinuePending: false,
+		switchAndContinueError: undefined as string | undefined,
+		resetSwitchAndContinueError: vi.fn(),
+		promoteQueuedTurn: vi.fn(),
 	},
 	conversationState: {
 		models: [] as ChatModel[],
@@ -78,6 +83,7 @@ const {
 		isLoading: false,
 		unavailable: undefined as { message: string } | undefined,
 		error: undefined as string | undefined,
+		refreshError: undefined as string | undefined,
 		hasOlder: false,
 		isLoadingOlder: false,
 		loadOlder: vi.fn(),
@@ -113,6 +119,7 @@ const sideMocks = vi.hoisted(() => ({
 	connectorRestart: undefined as ConnectorRestart | undefined,
 	connectorsMenu: undefined as ((fullscreenSurface: HTMLElement | null) => ReactNode) | undefined,
 	rollback: undefined as unknown,
+	promoteQueuedTurn: undefined as unknown,
 	workspaceSend: undefined as
 		| undefined
 		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
@@ -234,11 +241,15 @@ vi.mock("./ChatWorkspace", async () => {
 			onFindRequestHandled,
 			welcomeHeading,
 			onRollback,
+			onPromoteQueuedTurn,
+			hostAway,
 		}: {
+			hostAway?: boolean;
 			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
 			welcomeHeading?: string;
 			onRollback?: unknown;
+			onPromoteQueuedTurn?: unknown;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
 			onStageAttachments?: unknown;
@@ -275,9 +286,11 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.agentSwitch = agentSwitch;
 			sideMocks.retryControl = retryControl;
 			sideMocks.rollback = onRollback;
+			sideMocks.promoteQueuedTurn = onPromoteQueuedTurn;
 			const [mountedSessionId] = useState(snapshot.sessionId);
 			return (
 				<div>
+					<div data-testid="model-list">{models.map((model) => model.id).join(",")}</div>
 					<div
 						data-testid="chat-agent-input"
 						data-disabled={agentInputDisabled ? "true" : "false"}
@@ -326,6 +339,7 @@ vi.mock("./ChatWorkspace", async () => {
 						Open report link
 					</button>
 					{shellTarget ? <div data-testid="shell-target">{shellTarget.handleId}</div> : null}
+					<div data-testid="host-away">{String(Boolean(hostAway))}</div>
 				</div>
 			);
 		},
@@ -333,6 +347,9 @@ vi.mock("./ChatWorkspace", async () => {
 });
 
 import { sessionUiKey } from "../../lib/hosts";
+import { ShellProvider, type ShellContextValue } from "../../lib/shell-context";
+import { publishSavedRemoteHosts } from "../../lib/saved-remote-hosts";
+import type { RemoteHost } from "../../hooks/useRemoteHosts";
 import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { SessionChatSurface } from "./SessionChatSurface";
 import { rememberLaunchSettings } from "./LaunchSettingsBar";
@@ -387,10 +404,15 @@ beforeEach(() => {
 	conversationState.isLoading = false;
 	conversationState.unavailable = undefined;
 	conversationState.error = undefined;
+	conversationState.refreshError = undefined;
 	conversationState.hasOlder = false;
 	conversationState.isLoadingOlder = false;
 	conversationState.loadOlder = vi.fn();
 	conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 	conversationCommandState.restartAgent = vi.fn().mockResolvedValue(undefined);
 	conversationCommandState.busy = false;
 	conversationCommandState.resumingAgent = false;
@@ -456,6 +478,41 @@ describe("SessionChatSurface recovery", () => {
 	});
 });
 
+describe("SessionChatSurface on a host that missed its checks", () => {
+	const view = (client: QueryClient, missedCheck: boolean) => {
+		const hosts: RemoteHost[] = [{ hostId: "h_air", label: "Air", url: "https://air.example.test", status: "connected", ...(missedCheck ? { missedCheck: true as const } : {}) }];
+		act(() => publishSavedRemoteHosts(hosts));
+		return (
+			<Wrapper client={client}>
+				<ShellProvider value={{ remoteHosts: hosts, remoteHostsSettled: true } as unknown as ShellContextValue}>
+					<SessionChatSurface session={session} hostId="h_air" daemonReady />
+				</ShellProvider>
+			</Wrapper>
+		);
+	};
+	afterEach(() => { publishSavedRemoteHosts([]); });
+
+	it("says the host is reconnecting instead of showing the failed read, until the host answers again", () => {
+		conversationState.snapshot = snapshotFor(session.id);
+		conversationState.refreshError = "Could not load this remote conversation.";
+		const client = new QueryClient();
+		const { rerender } = render(view(client, true));
+		expect(screen.queryByText("Could not load this remote conversation.")).toBeNull();
+		expect(screen.getByTestId("host-away")).toHaveTextContent("true");
+		rerender(view(client, false));
+		expect(screen.getByText("Could not load this remote conversation.")).toBeVisible();
+		expect(screen.getByTestId("host-away")).toHaveTextContent("false");
+	});
+
+	it("shows the reconnecting page, not an error, for a chat with nothing kept", () => {
+		conversationState.snapshot = undefined;
+		conversationState.error = "Failed to fetch";
+		render(view(new QueryClient(), true));
+		expect(screen.getByRole("heading", { name: "Reconnecting to Air…" })).toBeVisible();
+		expect(screen.queryByText("Failed to fetch")).toBeNull();
+	});
+});
+
 describe("SessionChatSurface rollback", () => {
 	// The undo control is drawn only when ChatWorkspace gets a callback, so an
 	// agent that cannot discard history must not get one.
@@ -469,6 +526,15 @@ describe("SessionChatSurface rollback", () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), capabilities: ["rollback"] };
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		expect(sideMocks.rollback).toBe(conversationCommandState.rollback);
+	});
+});
+
+describe("SessionChatSurface queued messages", () => {
+	// Sending an idle queue is an ordinary send, so it does not wait on steering.
+	it("lets a queue be started for an agent that cannot steer", () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), capabilities: ["streaming"] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.promoteQueuedTurn).toBe(conversationCommandState.promoteQueuedTurn);
 	});
 });
 
@@ -991,6 +1057,10 @@ describe("SessionChatSurface pending switch effort", () => {
 		permissionModesState.known = false;
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };
 		conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		await act(async () => {
 			sideMocks.agentSwitch?.onPendingChange({ harness: "pi" });
@@ -1009,6 +1079,10 @@ describe("SessionChatSurface pending switch effort", () => {
 		permissionModesState.failure = "codex app-server exited during initialize";
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
 		conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		await act(async () => {
 			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
@@ -1371,6 +1445,10 @@ describe("SessionChatSurface startup check", () => {
 	const sendDuringCheck = async (target: WorkspaceSession, cached: WorkspaceSession = target, seed?: (client: QueryClient) => void) => {
 		conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
 		conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 		const client = new QueryClient();
 		listed(client, cached);
 		seed?.(client);
@@ -1476,6 +1554,10 @@ describe("SessionChatSurface startup check", () => {
 		try {
 			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
 			conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 			let refused = false;
 			const read = vi.fn(async () => {
@@ -1503,6 +1585,10 @@ describe("SessionChatSurface startup check", () => {
 		try {
 			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
 			conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.switchAndContinue = vi.fn().mockResolvedValue({ status: "ok" });
+	conversationCommandState.switchAndContinuePending = false;
+	conversationCommandState.switchAndContinueError = undefined;
+	conversationCommandState.resetSwitchAndContinueError = vi.fn();
 			const client = new QueryClient();
 			let readiness: WorkspaceSession["statusReadiness"] = "checking";
 			const read = vi.fn(async () => [{ id: session.workspaceId, sessions: [{ ...session, statusReadiness: readiness }] }]);
@@ -1860,6 +1946,52 @@ describe("SessionChatSurface link routing", () => {
 		expect(screen.getByTestId("config-option-mode")).toHaveTextContent("build,plan");
 	});
 
+	it.each(["binding", "list"])("hides device choices while refreshing a stale local %s", async (read) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const binding = ["agent-accounts", "session", session.id];
+		const key = read === "binding" ? binding : ["agent-accounts"];
+		client.setQueryData(binding, { claude: "a" });
+		const accounts = [{ provider: "claude", id: "a", device: true, default: true, signedIn: true }];
+		client.setQueryData(["agent-accounts"], accounts);
+		await client.invalidateQueries({ queryKey: key, exact: true });
+		client.setQueryData(["agent-models", "claude-code", ""], { models: [{ id: "device-only", label: "Device" }] });
+		conversationState.snapshot = { capabilities: [], harness: "claude-code" };
+		conversationState.models = [{ id: "live", displayName: "Live", default: true }];
+		const pending = Promise.withResolvers<unknown>();
+		const endpoint = read === "binding" ? "/api/v1/agents/accounts/sessions/{sessionId}" : "/api/v1/agents/accounts";
+		getMock.mockImplementation(async (path: string) => path === endpoint ? pending.promise : { data: {} });
+		render(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+		await waitFor(() => expect(client.isFetching({ queryKey: key, exact: true })).toBe(1));
+		expect(screen.getByTestId("model-list")).toHaveTextContent(/^live$/);
+		await act(async () => pending.resolve({ data: read === "binding" ? { claude: "a" } : { accounts } }));
+		await waitFor(() => expect(screen.getByTestId("model-list")).toHaveTextContent(/^device-only$/));
+	});
+
+	it("drops a late device fallback after a local chat switches logins and keeps its controller's list", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const device = { provider: "claude", id: "a", device: true, default: true, signedIn: true };
+		const key = ["agent-accounts", "session", session.id];
+		client.setQueryData(["agent-accounts"], [device]);
+		client.setQueryData(key, { claude: "a" });
+		conversationState.snapshot = { capabilities: [], harness: "claude-code" };
+		conversationState.models = [{ id: "live", displayName: "Live", default: true }];
+		const pending = Promise.withResolvers<unknown>();
+		const catalog = vi.fn(() => pending.promise);
+		getMock.mockImplementation(async (path: string) => path === "/api/v1/agents/{agent}/models" ? catalog() : { data: {} });
+		render(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+		await waitFor(() => expect(catalog).toHaveBeenCalledOnce());
+		await act(async () => {
+			client.setQueryData(["agent-accounts"], [device, { ...device, id: "b", device: false, default: false }]);
+			client.setQueryData(key, { claude: "b" });
+		});
+		await waitFor(() => expect(sideMocks.agentSwitch?.account?.value).toBe("b"));
+		await act(async () => pending.resolve({ data: { agentId: "claude-code", models: [{ id: "device-only", label: "Device" }] } }));
+		await waitFor(() => expect(client.isFetching()).toBe(0));
+		await act(async () => { client.setQueryData(["agent-models", "claude-code", ""], { models: [{ id: "device-only", label: "Device" }] }); });
+		await waitFor(() => expect(screen.getByTestId("model-list")).toHaveTextContent(/^live$/));
+		expect(catalog).toHaveBeenCalledOnce();
+	});
+
 	it("matches Claude's family aliases to the catalog models switched off in Settings", async () => {
 		conversationState.snapshot = { capabilities: ["config_options"], harness: "claude-code" };
 		configState.loaded = true;
@@ -1878,6 +2010,9 @@ describe("SessionChatSurface link routing", () => {
 				: { data: {}, error: undefined, response: { status: 200 } });
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 
+		queryClient.setQueryData(["agent-accounts"], [{ id: "cli", provider: "claude", device: true, default: true, signedIn: true }]);
+		queryClient.setQueryData(["agent-accounts", "session", session.id], { claude: "cli" });
+		queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
 		render(<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
 
 		await waitFor(() => expect(screen.getByTestId("config-option-model")).toHaveTextContent("default,sonnet,haiku"));
@@ -1901,6 +2036,9 @@ describe("SessionChatSurface link routing", () => {
 				: { data: {}, error: undefined, response: { status: 200 } });
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 
+		queryClient.setQueryData(["agent-accounts"], [{ id: "cli", provider: "claude", device: true, default: true, signedIn: true }]);
+		queryClient.setQueryData(["agent-accounts", "session", session.id], { claude: "cli" });
+		queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
 		render(<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
 
 		await waitFor(() => expect(queryClient.isFetching()).toBe(0));
@@ -2756,5 +2894,63 @@ describe("selection side-chat operation ownership", () => {
 		view.unmount();
 		await act(async()=>{resolve({id:"old-side"});await expect(request).rejects.toThrow("no longer active");});
 		expect(sideMocks.show).not.toHaveBeenCalled();
+	});
+});
+
+describe("SessionChatSurface switch and continue", () => {
+	it("renders switch & continue notice when model changes mid-turn, reuses idempotency key, blocks on pending approval, and cancels cleanly", async () => {
+		conversationState.models = [
+			{ id: "gpt-5.3", displayName: "GPT-5.3", default: true, efforts: ["medium"] },
+			{ id: "gpt-5.4", displayName: "GPT-5.4", default: false, efforts: ["high"] },
+		];
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			harness: "codex",
+			controller: { state: "busy" },
+			settings: { model: "gpt-5.4", approvalMode: "auto" },
+			turns: [
+				{ id: "t-run", state: "running", model: "gpt-5.3", requestedAt: "2026-08-02T10:00:00Z" },
+				{ id: "t-queued", state: "queued", requestedAt: "2026-08-02T10:00:01Z" },
+			],
+			capabilities: ["approvals"],
+		};
+		const user = userEvent.setup();
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+
+		expect(screen.getByText("Running on GPT-5.3 · Next: GPT-5.4")).toBeInTheDocument();
+		expect(screen.getByText("Preserves 1 queued messages")).toBeInTheDocument();
+
+		const switchBtn = screen.getByRole("button", { name: "Switch & continue" });
+		await user.click(switchBtn);
+		await user.click(switchBtn);
+		expect(conversationCommandState.switchAndContinue).toHaveBeenCalledTimes(2);
+		const firstCall = conversationCommandState.switchAndContinue.mock.calls[0]?.[0];
+		const secondCall = conversationCommandState.switchAndContinue.mock.calls[1]?.[0];
+		expect(firstCall).toEqual(expect.objectContaining({ expectedTurnId: "t-run", model: "gpt-5.4" }));
+		expect(firstCall.idempotencyKey).toBeTruthy();
+		expect(secondCall.idempotencyKey).toBe(firstCall.idempotencyKey);
+
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(conversationCommandState.chooseSettings).toHaveBeenCalledWith(expect.objectContaining({ model: "gpt-5.3" }));
+
+		// Pending approval blocks Switch & continue safely.
+		conversationState.snapshot = {
+			...conversationState.snapshot,
+			items: [{
+				kind: "activity",
+				id: "act-approval",
+				sequence: 1,
+				revision: 1,
+				turnId: "t-run",
+				activityKind: "approval",
+				status: "pending",
+				summary: "Approve command",
+				createdAt: "2026-08-02T10:00:00Z",
+			}],
+		};
+		view.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		expect(screen.getByText("Answer pending approval or input first")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Switch & continue" })).toBeDisabled();
 	});
 });

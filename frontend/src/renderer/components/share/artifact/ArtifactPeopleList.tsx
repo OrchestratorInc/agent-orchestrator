@@ -38,8 +38,7 @@ export function ArtifactPeopleList({ owner, people, teams = [], onRemove, onRemo
 	teams?: readonly ArtifactTeam[];
 	onRemove: (person: ArtifactPerson) => void;
 	onRemoveTeam?: (team: ArtifactTeam) => void;
-	/** The email, or teamRemovingKey, being removed now, whose × is disabled. */
-	removing?: string;
+	removing?: ReadonlySet<string>;
 }) {
 	const { t } = useTranslation();
 	const ownerName = owner.name?.trim() || owner.email || t("artifacts.share.people.you");
@@ -67,7 +66,7 @@ export function ArtifactPeopleList({ owner, people, teams = [], onRemove, onRemo
 						<span className="shrink-0 text-caption text-muted-foreground">{t("artifacts.share.people.canView")}</span>
 						<Button
 							aria-label={t("artifacts.share.people.remove", { email: team.name })}
-							disabled={removing === teamRemovingKey(team) || !onRemoveTeam}
+							disabled={removing?.has(teamRemovingKey(team)) || !onRemoveTeam}
 							onClick={() => onRemoveTeam?.(team)}
 							size="icon-xs"
 							type="button"
@@ -87,7 +86,7 @@ export function ArtifactPeopleList({ owner, people, teams = [], onRemove, onRemo
 						<span className="shrink-0 text-caption text-muted-foreground">{t("artifacts.share.people.canView")}</span>
 						<Button
 							aria-label={t("artifacts.share.people.remove", { email: person.email })}
-							disabled={removing === person.email}
+							disabled={removing?.has(person.email.toLowerCase())}
 							onClick={() => onRemove(person)}
 							size="icon-xs"
 							type="button"

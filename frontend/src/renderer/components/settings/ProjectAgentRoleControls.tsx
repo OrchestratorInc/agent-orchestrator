@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Switch } from "../ui/switch";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
@@ -95,13 +95,18 @@ export function AgentModelField({
 	// older control plane, opencode's credential-scoped list), never after a
 	// failed read: its models may not run in Cloud.
 	const localWanted = !cloudOrgId || listsLocalModelsForCloud(cloud.gap, agentId, projectId);
-	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted });
+	// This replaces the query options' own `enabled`, so keep its agent check: with
+	// no agent resolved yet there are no models to ask for, only an error.
+	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted && agentId !== "" });
 	const catalog: AgentModelCatalog | undefined = cloudListed
 		? cloudCatalogAsAgentCatalog(agentId, cloudListed)
 		: localWanted ? query.data : undefined;
 	// Cloud is the field's only source (a Cloud project, and not an agent Cloud
 	// lists nothing for that this computer's list stands in for).
 	const cloudSourced = Boolean(cloudOrgId) && !localWanted;
+	const [fallbackOrg, setFallbackOrg] = useState<string>();
+	const fallback = cloudOrgId && (cloud.loading ? fallbackOrg === cloudOrgId : !cloudSourced) ? cloudOrgId : undefined;
+	if (fallbackOrg !== fallback) setFallbackOrg(fallback);
 	const catalogFetching = cloudSourced ? cloud.loading : query.isFetching && !catalog;
 	// Without Cloud's list the field says so, offers to read it again, and keeps
 	// manual entry; it never lists this computer's models in its place.
@@ -261,6 +266,7 @@ export function AgentModelField({
 	return (
 		<>
 			<AgentModelCombobox
+				key={!cloudOrgId ? "local" : fallback ? "cloud-fallback" : "cloud"}
 				hostId={hostId}
 				aria-label={label}
 				value={model}

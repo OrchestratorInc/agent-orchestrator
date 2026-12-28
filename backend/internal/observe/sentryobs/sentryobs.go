@@ -55,7 +55,7 @@ var fullRate atomic.Bool
 // paid plan sends non-fatal errors outside the sample; budgets still apply.
 var plan atomic.Pointer[string]
 
-var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "enterprise": {}, "none": {}, "unknown": {}}
+var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "scale": {}, "enterprise": {}, "none": {}, "unknown": {}}
 
 // SetPlan records the plan; a value outside the vocabulary is "unknown".
 func SetPlan(value string) {
@@ -74,7 +74,7 @@ func currentPlan() string {
 
 func isPaidPlan(p string) bool {
 	switch p {
-	case "starter", "pro", "enterprise":
+	case "starter", "pro", "scale", "enterprise":
 		return true
 	}
 	return false
@@ -198,6 +198,7 @@ var safeErrorCodes = map[string]struct{}{
 	"AGENT_AUTH_DATA_HOME_UNAVAILABLE":          {},
 	"AGENT_AUTH_TERMINAL_UNAVAILABLE":           {},
 	"AGENT_AUTH_WORKSPACE_UNAVAILABLE":          {},
+	"AGENT_CONNECT_HOME_UNAVAILABLE":            {},
 	"AUTOMATION_CREATE_FAILED":                  {},
 	"AUTOMATION_DELETE_FAILED":                  {},
 	"AUTOMATION_LIST_FAILED":                    {},
@@ -249,6 +250,7 @@ var safeErrorCodes = map[string]struct{}{
 	"CONVERSATION_READ_FAILED":                  {},
 	"ORCHESTRATOR_SPAWN_FAILED":                 {},
 	"RUNTIME_CREATE_FAILED":                     {},
+	"SHELL_TERMINAL_NO_AGENT_LOOKUP":            {},
 	"SHELL_TERMINAL_NO_PROJECT_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SESSION_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SHELL":                   {},
@@ -279,6 +281,7 @@ var safeErrorCodes = map[string]struct{}{
 	"APPROVAL_AUDIT_UNREADABLE":           {},
 	"APPROVAL_DECISION_FAILED":            {},
 	"APPROVAL_POLICY_UNWRITABLE":          {},
+	"ATTACHMENT_FAILED":                   {},
 	"ATTACHMENT_LEASE_FAILED":             {},
 	"AWAKE":                               {},
 	"BOT_CREATE_INCOMPLETE":               {},
@@ -319,6 +322,7 @@ var safeErrorCodes = map[string]struct{}{
 	"REMOTE_HOST_ACCOUNT_TOKEN":           {},
 	"SCM_UNSUPPORTED":                     {},
 	"SESSION_DELETE_UNSUPPORTED":          {},
+	"SESSION_FOLDERS_FAILED":              {},
 	"SESSION_FORK_FAILED":                 {},
 	"SESSION_IMPORT_RESUME_FAILED":        {},
 	"SSE_UNSUPPORTED":                     {},
