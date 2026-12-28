@@ -200,9 +200,9 @@ export function rankPersonas(stats: WrappedStats): WrappedPersona[] {
 			at: "kieranklaassen",
 			verb: "build",
 			score: streak >= 3 ? amongUsers(streak, 4, 21) : 0,
-			they: "Kieran's compound engineering is about making each day's work make the next day's easier.",
-			you: `You kept going ${Z(streak)} days in a row.`,
-			me: `I kept going ${Z(streak)} days in a row.`,
+			they: "Kieran's compound engineering is about each day's work making the next day easier.",
+			you: `You kept going ${Z(streak)} ${plural(streak, "day")} in a row.`,
+			me: `I kept going ${Z(streak)} ${plural(streak, "day")} in a row.`,
 		},
 		{
 			name: "Steve Yegge",
