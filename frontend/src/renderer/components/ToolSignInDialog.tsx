@@ -17,7 +17,6 @@ import {
 	settingsDialogBodyClass,
 	settingsDialogFooterClass,
 	settingsDialogHeaderClass,
-	settingsDialogContentClass,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 
@@ -98,7 +97,7 @@ export function ToolSignInDialog({ orgId, tool: fixedTool, projectId, audiences,
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-			<DialogContent showCloseButton={false} className={settingsDialogContentClass}>
+			<DialogContent showCloseButton={false} size="settings">
 				<div className={settingsDialogHeaderClass}>
 					<DialogTitle>{fixedTool ? t("toolSignIn.titleFor", { tool: name }) : t("toolSignIn.title")}</DialogTitle>
 					<DialogDescription>{t(tool === "aws" ? "toolSignIn.awsDescription" : "toolSignIn.tokenDescription", { tool: name })}</DialogDescription>
