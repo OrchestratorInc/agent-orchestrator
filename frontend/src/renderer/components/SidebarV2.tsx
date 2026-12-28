@@ -3048,9 +3048,11 @@ function OrchestratorPreviewQuestion({ question, onJump }: { question: BotOpenQu
 				</span>
 			))}
 			{onJump ? (
-				<Button className="mt-1.5 w-fit text-caption text-status-working" data-orchestrator-preview-question-jump="" onClick={onJump} size="xs" type="button" variant="link">
-					{t("comment.jump")}
-				</Button>
+				<span className="mt-1.5 text-caption text-status-working">
+					<Button className="w-fit" data-orchestrator-preview-question-jump="" onClick={onJump} size="xs" type="button" variant="link">
+						{t("comment.jump")}
+					</Button>
+				</span>
 			) : null}
 		</div>
 	);
