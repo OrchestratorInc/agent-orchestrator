@@ -1303,9 +1303,11 @@ describe("MCP tool rows", () => {
 
 	it("removes inline bytes from structured results without losing metadata or inventing a missing size", () => {
 		const data = "iVBORw0KGgo=";
+		const chart = { uri: "file:///chart.png", mimeType: "image/png" };
+		const other = { type: "resource", resource: { uri: "file:///note.txt", mimeType: "text/plain", blob: "YWJj" } };
 		const result = {
 			truncated: true, bytes: 16384,
-			content: [{ type: "image", mimeType: "image/jpeg" }],
+			content: [{ type: "image", mimeType: "image/jpeg" }, { type: "resource", resource: { ...chart, blob: data } }, other],
 			structuredContent: {
 				preview: { type: "image", mimeType: "image/png", data, _meta: { page: 2 } },
 				source: { media_type: "image/png", uri: "file:///input.png" },
@@ -1316,11 +1318,12 @@ describe("MCP tool rows", () => {
 			<ActivityRow activity={{ ...base, id: "invoice", status: "completed", summary: "Invoice", detail: { result } }} />,
 		);
 		fireEvent.click(screen.getByRole("button", { name: /Invoice/ }));
-		expect(screen.getByRole("img")).toHaveAttribute("src", `data:image/png;base64,${data}`);
+		expect(screen.getAllByRole("img").map((image) => image.getAttribute("src"))).toEqual(Array(2).fill(`data:image/png;base64,${data}`));
 		expect(screen.getByText("image/jpeg")).toBeInTheDocument();
 		expect(container.textContent).toContain("16 KB");
 		expect(container.textContent).not.toContain(data);
 		expect(JSON.parse(container.querySelector("pre code")!.textContent!)).toEqual({
+			content: [{ type: "resource", resource: chart }, other],
 			structuredContent: { ...result.structuredContent, preview: { _meta: { page: 2 } } },
 		});
 	});
@@ -1333,6 +1336,7 @@ describe("MCP tool rows", () => {
 			{ type: "image", data: "https://cdn.example.com/photo.jpg" },
 			{ type: "image", uri: "file:///input.png", mimeType: "image/png", bytes: 1087 },
 			{ type: "image", mimeType: "image/png", data: "/api/images/42?size=small" },
+			{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
 			{ type: "image", mimeType: "image/png", data: "screenshots/chart.png" },
 		];
 		const structuredContent = { preview: { type: "image", mimeType: "image/png", data, source }, asset, references };

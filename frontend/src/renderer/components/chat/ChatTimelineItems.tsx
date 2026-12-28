@@ -4648,7 +4648,14 @@ function inlineToolImageData(raw: unknown, structured: boolean) {
 	const data = raw.slice(prefix?.[0].length ?? 0).replace(/\s/g, "");
 	const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
 	const valid = /^[a-z0-9+/]+={0,2}$/i.test(data) && (padding ? data.length % 4 === 0 : data.length % 4 !== 1);
-	if (structured && !prefix && !valid) return undefined;
+	if (structured && !prefix) {
+		if (!valid) return undefined;
+		const header = atob(data.slice(0, 256));
+		const raster = /^(?:\x89PNG\r\n\x1a\n|\xff\xd8\xff|GIF8[79]a|BM|\0\0\x01\0)/.test(header);
+		const webp = header.startsWith("RIFF") && header.slice(8, 12) === "WEBP";
+		const avif = /^ftypavi[fs]/.test(header.slice(4));
+		if (!raster && !webp && !avif && !/<svg[\s>]/i.test(header)) return undefined;
+	}
 	const bytes = data ? Math.max(0, Math.floor(data.length * 3 / 4) - padding) : undefined;
 	return { mime: prefix?.[1], data: valid ? data : undefined, bytes };
 }
@@ -4670,13 +4677,15 @@ function splitToolImages(value: unknown) {
 		const hasImageMime = typeof source?.media_type === "string" && /^image\//i.test(source.media_type);
 		const sourceData = hasImageMime ? inlineToolImageData(source.data, structuredResult) : undefined;
 		const directData = record.type === "image" ? inlineToolImageData(record.data, structuredResult) : undefined;
+		const resourceData = typeof record.uri === "string" && typeof record.mimeType === "string" && /^image\//i.test(record.mimeType)
+			? inlineToolImageData(record.blob, structuredResult) : undefined;
 		const stub = record.type === "image" && record.data == null && (!structuredResult || record.truncated === true);
 		const imageSource = hasImageMime && (sourceData !== undefined || (stub && source.type === "base64" && source.data == null));
 		const imageBlock = (record.type === "image" && (directData !== undefined || (record.data == null && imageSource)))
 			|| (stub && (typeof record.mimeType === "string" || typeof record.bytes === "number"));
 		let rest: Record<string, unknown> | undefined;
-		if (imageBlock || imageSource) {
-			const payload = directData ?? sourceData;
+		if (imageBlock || imageSource || resourceData) {
+			const payload = directData ?? sourceData ?? resourceData;
 			const mimeType = payload?.mime ?? (imageSource ? source.media_type : record.mimeType);
 			const mime = typeof mimeType === "string" && /^image\/[a-z0-9.+-]{1,64}$/i.test(mimeType) ? mimeType : undefined;
 			const bytes = imageBlock && typeof record.bytes === "number" ? record.bytes : payload?.bytes;
@@ -4684,6 +4693,7 @@ function splitToolImages(value: unknown) {
 				? `data:${mime};base64,${payload.data}` : undefined;
 			images.push({ src, mime, bytes });
 			rest = { ...record };
+			if (resourceData) delete rest.blob;
 			if (imageBlock) {
 				for (const key of ["type", "data", "mimeType", "bytes", "truncated"]) delete rest[key];
 			}
@@ -4696,7 +4706,8 @@ function splitToolImages(value: unknown) {
 		}
 		for (const [key, child] of Object.entries(rest ?? record)) {
 			if (!child || typeof child !== "object") continue;
-			const kept = withoutImages(child, structuredResult || (key !== "content" && key !== "output"));
+			const toolContent = key === "content" || key === "output" || (record.type === "resource" && key === "resource");
+			const kept = withoutImages(child, structuredResult || !toolContent);
 			if (child === kept) continue;
 			rest ??= { ...record };
 			if (kept === undefined) delete rest[key];
