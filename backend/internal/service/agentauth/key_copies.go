@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -182,7 +183,7 @@ func envLineValue(assigned string) string {
 	return assigned
 }
 
-// continueConfigWithoutKey points each model whose apiKey is ours at the
+// continueConfigWithoutKey points each model whose key is ours at the
 // secret name instead, so the model entry stays and works again with a new
 // key. The rest of the file keeps its bytes.
 func continueConfigWithoutKey(data []byte, name string, ours func(string) bool) ([]byte, error) {
@@ -230,14 +231,21 @@ func continueConfigWithoutKey(data []byte, name string, ours func(string) bool) 
 	return edited, nil
 }
 
-// hideAPIKeys blanks each apiKey that matches, so that two configs which
-// differ only in those compare equal.
+// hideAPIKeys blanks each apiKey and "with" input that matches, so that two
+// configs which differ only in those compare equal.
 func hideAPIKeys(value any, matches func(string) bool) {
 	switch value := value.(type) {
 	case map[string]any:
 		for key, child := range value {
 			if text, ok := child.(string); ok && key == "apiKey" && matches(text) {
 				value[key] = ""
+			}
+			if inputs, ok := child.(map[string]any); ok && key == "with" {
+				for name, input := range inputs {
+					if text, ok := input.(string); ok && matches(text) {
+						inputs[name] = ""
+					}
+				}
 			}
 			hideAPIKeys(child, matches)
 		}
@@ -254,25 +262,29 @@ var yamlValuePrefix = regexp.MustCompile(`^(?:[&!]\S*[ \t]+)*["']?`)
 
 func betweenYAMLValues(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"',[]{}`, r) }
 
-// continueKeyHolders returns the places a model's apiKey is ours, last first,
-// so editing one never moves another.
+// continueKeyHolders returns the places a model's key is ours, last first, so
+// editing one never moves another. Continue before 1.5.47 copies it into the
+// model's "with" inputs instead of apiKey.
 func continueKeyHolders(data []byte, ours func(string) bool) ([]*yaml.Node, error) {
 	var config struct {
 		Models []struct {
-			APIKey yaml.Node `yaml:"apiKey"`
+			APIKey yaml.Node            `yaml:"apiKey"`
+			With   map[string]yaml.Node `yaml:"with"`
 		} `yaml:"models"`
 	}
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return nil, err
 	}
 	var holders []*yaml.Node
-	for i := range config.Models {
-		node := &config.Models[i].APIKey
-		if node.Kind == yaml.AliasNode {
-			node = node.Alias
-		}
-		if node.Kind == yaml.ScalarNode && ours(node.Value) {
-			holders = append(holders, node)
+	for _, model := range config.Models {
+		for _, node := range append(slices.Collect(maps.Values(model.With)), model.APIKey) {
+			holder := &node
+			if node.Kind == yaml.AliasNode {
+				holder = node.Alias
+			}
+			if holder.Kind == yaml.ScalarNode && ours(holder.Value) {
+				holders = append(holders, holder)
+			}
 		}
 	}
 	at := func(a, b *yaml.Node) int { return cmp.Or(b.Line-a.Line, b.Column-a.Column) }
