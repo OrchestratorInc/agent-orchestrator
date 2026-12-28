@@ -1327,7 +1327,7 @@ func (s *Store) GetSessionByAutomationRunID(ctx context.Context, id domain.Autom
 
 // ListSessions returns every session in a project, ordered by num.
 func (s *Store) ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error) {
-	if err := s.archiveScan.Acquire(ctx, 1); err != nil {
+	if err := s.acquireArchiveScan(ctx); err != nil {
 		return nil, err
 	}
 	rows, err := s.qr.ListSessionsByProject(ctx, optionalProjectID(project))
@@ -1340,7 +1340,7 @@ func (s *Store) ListSessions(ctx context.Context, project domain.ProjectID) ([]d
 
 // ListAllSessions returns every session across all projects.
 func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
-	if err := s.archiveScan.Acquire(ctx, 1); err != nil {
+	if err := s.acquireArchiveScan(ctx); err != nil {
 		return nil, err
 	}
 	rows, err := s.qr.ListAllSessions(ctx)
