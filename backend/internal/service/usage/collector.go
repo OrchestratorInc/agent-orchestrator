@@ -573,10 +573,10 @@ func (c *Collector) reactivateSessionLocked(
 // RecordHook registers transcript metadata and updates collection lifecycle for
 // one native hook callback.
 func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, signal HookSignal) error {
-	return c.recordHook(ctx, sessionID, signal, false)
+	return c.recordHook(ctx, sessionID, signal, "")
 }
 
-func (c *Collector) recordHook(ctx context.Context, sessionID domain.SessionID, signal HookSignal, trustedBackground bool) error {
+func (c *Collector) recordHook(ctx context.Context, sessionID domain.SessionID, signal HookSignal, trustedBackgroundIdentity string) error {
 	signal.LaunchID = boundedUsageMetadata(signal.LaunchID)
 	finalizing := finalizingEvent(signal.Event)
 	session, proceed, err := c.hookSession(ctx, sessionID, signal, finalizing)
@@ -710,12 +710,12 @@ func (c *Collector) recordHook(ctx context.Context, sessionID domain.SessionID, 
 			return errors.Errorf("usage: unsupported harness %q", session.Harness)
 		}
 		deleteAfterIngest := false
-		if trustedBackground && signal.Event == BackgroundTaskEvent && kind == domain.UsageSourceClaudeMain {
+		if trustedBackgroundIdentity != "" && signal.Event == BackgroundTaskEvent && kind == domain.UsageSourceClaudeMain {
 			owned, ownErr := c.store.HasUsageSourceByPath(ctx, mainArtifact.path)
 			if ownErr != nil {
 				return ownErr
 			}
-			deleteAfterIngest = !owned
+			deleteAfterIngest = !owned && mainArtifact.identity == trustedBackgroundIdentity
 		}
 		changed, err := c.registerHookSource(
 			ctx,
@@ -939,15 +939,20 @@ func (c *Collector) RecordBackgroundTask(
 			continue
 		}
 		nativeID := strings.TrimSuffix(filepath.Base(resolvedPath), ".jsonl")
-		metaID, metaCWD, metaOK := readClaudeTranscriptMeta(ctx, resolvedPath)
-		trustedFile := trustedWorkspace && metaOK && metaID == nativeID && sameWorkspacePath(metaCWD, resolved)
+		trustedIdentity := ""
+		if trustedWorkspace {
+			if metaID, metaCWD, identity, metaOK := readClaudeTranscriptMetaAndIdentity(ctx, resolvedPath); metaOK &&
+				metaID == nativeID && sameWorkspacePath(metaCWD, resolved) {
+				trustedIdentity = identity
+			}
+		}
 		errs = append(errs, c.recordHook(ctx, sessionID, HookSignal{
 			Event:           BackgroundTaskEvent,
 			Harness:         harness,
 			NativeSessionID: nativeID,
 			TranscriptPath:  resolvedPath,
 			ProviderHint:    route.ProviderHint,
-		}, trustedFile))
+		}, trustedIdentity))
 	}
 	return errors.Join(errs...)
 }
@@ -2368,6 +2373,31 @@ func readClaudeTranscriptMeta(ctx context.Context, path string) (string, string,
 		return "", "", false
 	}
 	defer func() { _ = file.Close() }()
+	return readClaudeTranscriptMetaFromFile(ctx, file)
+}
+
+func readClaudeTranscriptMetaAndIdentity(ctx context.Context, path string) (string, string, string, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", "", "", false
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return "", "", "", false
+	}
+	identity, err := SourceIdentityFromFile(file)
+	if err != nil {
+		return "", "", "", false
+	}
+	sessionID, cwd, ok := readClaudeTranscriptMetaFromFile(ctx, file)
+	if !ok {
+		return "", "", "", false
+	}
+	return sessionID, cwd, identity, true
+}
+
+func readClaudeTranscriptMetaFromFile(ctx context.Context, file *os.File) (string, string, bool) {
 	reader := bufio.NewReader(io.LimitReader(file, maxClaudeContinuationScanTotalBytes))
 	sessionID := ""
 	cwd := ""

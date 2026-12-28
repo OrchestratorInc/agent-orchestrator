@@ -32,7 +32,7 @@ func openClaimedFile(claimDir, name string) (*claimedFile, error) {
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
 		nil,
 		windows.OPEN_EXISTING,
-		windows.FILE_FLAG_OPEN_REPARSE_POINT,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT,
 		0,
 	)
 	if err != nil {
@@ -108,6 +108,22 @@ func removeEmptyDirOnly(parentDir, name string) error {
 		(*byte)(unsafe.Pointer(&disposition)),
 		uint32(unsafe.Sizeof(disposition)),
 	))
+}
+
+func restoreClaimedEntry(claimDir, claimPath, artifactPath string) bool {
+	srcPtr, err := windows.UTF16PtrFromString(claimPath)
+	if err != nil {
+		return false
+	}
+	dstPtr, err := windows.UTF16PtrFromString(artifactPath)
+	if err != nil {
+		return false
+	}
+	if err := windows.MoveFileEx(srcPtr, dstPtr, 0); err != nil {
+		return false
+	}
+	_ = removeEmptyDirOnly(filepath.Dir(claimDir), filepath.Base(claimDir))
+	return true
 }
 
 func mapCleanupPathError(err error) error {

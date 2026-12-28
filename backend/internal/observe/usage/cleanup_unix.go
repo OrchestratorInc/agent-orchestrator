@@ -5,6 +5,7 @@ package usage
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -91,4 +92,27 @@ func removeEmptyDirOnly(parentDir, name string) error {
 	default:
 		return unlinkErr
 	}
+}
+
+func restoreClaimedEntry(claimDir, claimPath, artifactPath string) bool {
+	info, err := os.Lstat(claimPath)
+	if err != nil {
+		return false
+	}
+	if info.Mode().IsRegular() {
+		if err := os.Link(claimPath, artifactPath); err != nil {
+			return false
+		}
+		_ = os.Remove(claimPath)
+		_ = removeEmptyDirOnly(filepath.Dir(claimDir), filepath.Base(claimDir))
+		return true
+	}
+	if _, err := os.Lstat(artifactPath); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err := os.Rename(claimPath, artifactPath); err != nil {
+		return false
+	}
+	_ = removeEmptyDirOnly(filepath.Dir(claimDir), filepath.Base(claimDir))
+	return true
 }

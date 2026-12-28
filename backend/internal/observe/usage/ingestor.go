@@ -210,6 +210,14 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 						result.RetryAt = retryAt
 						return result, nil
 					}
+					if _, origErr := os.Lstat(source.Source.ArtifactPath); origErr == nil {
+						result.More = true
+						return result, nil
+					} else if !errors.Is(origErr, os.ErrNotExist) {
+						retryAt := now.Add(retryDelay(1))
+						result.RetryAt = &retryAt
+						return result, nil
+					}
 				} else if !errors.Is(lstatErr, os.ErrNotExist) {
 					retryAt := now.Add(retryDelay(1))
 					result.RetryAt = &retryAt
@@ -985,10 +993,13 @@ func (i *Ingestor) processClaimedTranscript(
 			return retryLater()
 		}
 		if errors.Is(err, os.ErrInvalid) {
+			if movedNow {
+				_ = restoreClaimedEntry(claimDir, claimPath, source.ArtifactPath)
+			}
 			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
 			return true, false, nil
 		}
-		if movedNow && !restoreClaimedFile(claimDir, claimPath, source.ArtifactPath) {
+		if movedNow && !restoreClaimedEntry(claimDir, claimPath, source.ArtifactPath) {
 			_ = i.updateDisposableState(ctx, source.ID, domain.UsageDisposableRetained, now)
 			return true, false, nil
 		}
@@ -1053,6 +1064,13 @@ func (i *Ingestor) processClaimedTranscript(
 			return true, false, nil
 		}
 		return retryLater()
+	}
+	if !movedNow {
+		if _, statErr := os.Lstat(source.ArtifactPath); statErr == nil {
+			return false, false, nil
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return retryLater()
+		}
 	}
 	more, retryAt = i.finishDisposableDeleted(ctx, now, source)
 	return true, more, retryAt

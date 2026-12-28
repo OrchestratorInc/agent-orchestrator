@@ -1094,6 +1094,81 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 			t.Fatalf("disposable state after claim recovery = found:%v %+v, want deleted", found, disp)
 		}
 	})
+
+	t.Run("interrupted restoration removes both hard links before marking deleted", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, binding, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-hardlink-recover", 18)
+		now := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }, ClaudeProjects: claudeRoot})
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		updated, err := store.ListUsageSourcesForBinding(ctx, binding.ID)
+		mustNoError(t, err)
+		mustNoError(t, store.ApplyUsageChunk(ctx, source.ID, updated[0].ByteOffset, updated[0].UpdatedAt, domain.SourceCursorState{
+			ByteOffset:      updated[0].ByteOffset,
+			State:           domain.UsageSourceComplete,
+			ParserStateJSON: updated[0].ParserStateJSON,
+			UpdatedAt:       now,
+		}, nil))
+		completed, err := store.CompleteUsageBindingIfSettled(ctx, binding.ID, now)
+		mustNoError(t, err)
+		if !completed {
+			t.Fatal("expected binding to complete")
+		}
+		claimDir, claimPath := cleanupClaimLocation(path, source.ID)
+		mustNoError(t, os.Mkdir(claimDir, 0o700))
+		mustNoError(t, os.Link(path, claimPath))
+		now = *first.RetryAt
+		_, err = ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		if _, err := os.Stat(claimPath); !os.IsNotExist(err) {
+			t.Fatalf("claimed hard link remained: %v", err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("restored hard link remained at ArtifactPath: %v", err)
+		}
+		if _, err := os.Stat(claimDir); !os.IsNotExist(err) {
+			t.Fatalf("claim dir remained: %v", err)
+		}
+		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+			t.Fatalf("empty project dir remained: %v", err)
+		}
+		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
+		mustNoError(t, err)
+		if !found || disp.CleanupState != domain.UsageDisposableDeleted {
+			t.Fatalf("disposable state after hard-link recovery = found:%v %+v, want deleted", found, disp)
+		}
+	})
+
+	t.Run("unexpected directory moved during claim is restored when original path is free", func(t *testing.T) {
+		ctx, store, session, claudeRoot, collector := newSetup(t)
+		path, _, source := makeBackground(t, ctx, collector, store, session, claudeRoot, "title-dir-swap", 18)
+		current := time.Unix(1700000000, 0).UTC()
+		ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return current }, ClaudeProjects: claudeRoot})
+		movedOrig := filepath.Join(t.TempDir(), "orig.jsonl")
+		ingestor.beforeCleanupRename = func() {
+			mustNoError(t, os.Rename(path, movedOrig))
+			mustNoError(t, os.Mkdir(path, 0o700))
+		}
+		first, err := ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		current = *first.RetryAt
+		_, err = ingestor.Ingest(ctx, source.ID)
+		mustNoError(t, err)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsDir() {
+			t.Fatalf("unexpected directory was not restored to original path: info=%v err=%v", info, err)
+		}
+		claimDir, _ := cleanupClaimLocation(path, source.ID)
+		if _, err := os.Stat(claimDir); !os.IsNotExist(err) {
+			t.Fatalf("claim dir remained after restoring directory: %v", err)
+		}
+		disp, found, err := store.GetUsageDisposableSource(ctx, source.ID)
+		mustNoError(t, err)
+		if !found || disp.CleanupState != domain.UsageDisposableRetained {
+			t.Fatalf("disposable state after directory swap = found:%v %+v, want retained", found, disp)
+		}
+	})
 }
 
 type failDisposableLookupStore struct {
