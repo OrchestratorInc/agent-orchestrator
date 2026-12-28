@@ -3571,7 +3571,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string, origin: "l
         app.quit();
         const outcome = await handoff;
         if (outcome === "cancelled" && origin === "remote") {
-          throw new AoError("REMOTE_APP_UPDATE_FAILED", "The update was cancelled on that computer.");
+          throw new AoError("REMOTE_APP_UPDATE_FAILED", appImageMessage("settings.updates.appImage.cancelled"));
         }
         if (outcome === "failed") {
           const message = lastStatus.state === "error" ? lastStatus.message : undefined;

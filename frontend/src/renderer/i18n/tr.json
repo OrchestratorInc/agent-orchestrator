@@ -3203,6 +3203,7 @@
 	"settings.updates.appImage.direct": "Güncellemek için Orchestrator AppImage dosyasını doğrudan açın.",
 	"settings.updates.appImage.blocked": "Orchestrator, AppImage dosyasını değiştiremiyor. Dosyanın var olduğunu ve hem dosyaya hem de klasörüne yazabildiğinizi kontrol edin. Dosyayı yeniden açıp tekrar deneyin.",
 	"settings.updates.appImage.missing": "İndirilen AppImage artık mevcut değil. Güncellemeleri tekrar kontrol edin.",
+	"settings.updates.appImage.cancelled": "Güncelleme o bilgisayarda iptal edildi.",
 	"settings.updates.appImage.marker": "Orchestrator yeniden başlatma isteğini kaydedemedi. Uygulama veri klasörüne yazabildiğinizi kontrol edip tekrar deneyin.",
 	"settings.updates.appImage.reopen": "Orchestrator güncellemeden sonra yeniden açılmadı. Devam etmek için güncellenen AppImage dosyasını açın.",
 	"settings.updates.automatic": "Otomatik güncellemeler",

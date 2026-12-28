@@ -2746,6 +2746,7 @@
 	"settings.updates.appImage.direct": "Abre directamente la AppImage de Orchestrator para actualizarla.",
 	"settings.updates.appImage.blocked": "Orchestrator no puede reemplazar su AppImage. Comprueba que el archivo existe y que puedes escribir en él y en su carpeta. Vuelve a abrirlo e inténtalo de nuevo.",
 	"settings.updates.appImage.missing": "La AppImage descargada ya no está disponible. Vuelve a buscar actualizaciones.",
+	"settings.updates.appImage.cancelled": "La actualización se canceló en ese equipo.",
 	"settings.updates.appImage.marker": "Orchestrator no pudo guardar la solicitud de reinicio. Comprueba que puedes escribir en la carpeta de datos de la aplicación e inténtalo de nuevo.",
 	"settings.updates.appImage.reopen": "Orchestrator no se volvió a abrir tras la actualización. Abre la AppImage actualizada para continuar.",
 	"settings.updates.automatic": "Actualizaciones automáticas",

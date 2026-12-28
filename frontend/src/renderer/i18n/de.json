@@ -2683,6 +2683,7 @@
 	"settings.updates.appImage.direct": "Öffne das AppImage von Orchestrator direkt, um es zu aktualisieren.",
 	"settings.updates.appImage.blocked": "Orchestrator kann sein AppImage nicht ersetzen. Prüfe, ob die Datei existiert und du Schreibzugriff auf die Datei und ihren Ordner hast. Öffne sie dann erneut und versuche es noch einmal.",
 	"settings.updates.appImage.missing": "Das heruntergeladene AppImage ist nicht mehr verfügbar. Suche erneut nach Updates.",
+	"settings.updates.appImage.cancelled": "Das Update wurde auf diesem Computer abgebrochen.",
 	"settings.updates.appImage.marker": "Orchestrator konnte die Neustartanforderung nicht speichern. Prüfe den Schreibzugriff auf den App-Datenordner und versuche es erneut.",
 	"settings.updates.appImage.reopen": "Orchestrator wurde nach dem Update nicht wieder geöffnet. Öffne das aktualisierte AppImage, um fortzufahren.",
 	"settings.updates.automatic": "Automatische Updates",
