@@ -52,9 +52,12 @@ const { setBadge, show, clickListeners, navigateToSession, markCloudRead, markLo
 // Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
 vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}) }));
-vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => navigateToSession }));
+vi.mock("../lib/navigate-to-session", async (importOriginal) => ({
+	...((await importOriginal()) as object),
+	useNavigateToSession: () => navigateToSession,
+}));
 vi.mock("../hooks/useCloudNotifications", () => ({
-	useCloudNotifications: () => ({ data: cloud.data, items: cloud.data?.items, unreadCount: cloud.data?.unreadCount ?? 0, markRead: markCloudRead }),
+	useCloudNotifications: () => ({ data: cloud.data, items: cloud.data?.items, unreadCount: cloud.data?.unreadCount ?? 0, markRead: markCloudRead, markAllRead: async () => undefined }),
 }));
 // The whole shape: the runtime also mounts CloudMentionRuntime, which reads the
 // base URL and client. Not ready, so it loads no notification settings.

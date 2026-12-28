@@ -205,8 +205,8 @@ export function NotificationRuntime() {
 	const cloudItemsRef = useRef(cloudItems);
 	cloudItemsRef.current = cloudItems;
 	const markLocalRead = useMarkAllNotificationsReadMutation().mutateAsync;
-	const readersRef = useRef({ markLocalRead, markCloudRead: cloudAll.markRead, remoteHosts: remoteUnread.hosts });
-	readersRef.current = { markLocalRead, markCloudRead: cloudAll.markRead, remoteHosts: remoteUnread.hosts };
+	const readersRef = useRef({ markLocalRead, markCloudRead: cloudAll.markRead, markCloudReadAll: cloudAll.markAllRead, remoteHosts: remoteUnread.hosts });
+	readersRef.current = { markLocalRead, markCloudRead: cloudAll.markRead, markCloudReadAll: cloudAll.markAllRead, remoteHosts: remoteUnread.hosts };
 	const { userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
 	// Whose Cloud inbox is loaded; a new account or organization is a new inbox.
@@ -356,7 +356,7 @@ export function NotificationRuntime() {
 
 	useEffect(() => {
 		const readAll = () => {
-			const { markLocalRead: readLocal, markCloudRead, remoteHosts } = readersRef.current;
+			const { markLocalRead: readLocal, markCloudReadAll, remoteHosts } = readersRef.current;
 			const allowedFrom = (source: NotificationSource) => (type: string) => shouldAlert(type, source);
 			const reads: Promise<unknown>[] = [
 				eligibleUnreadIds((cursor) => fetchNotificationsPage("unread", cursor), allowedFrom("local"))
@@ -365,8 +365,7 @@ export function NotificationRuntime() {
 					eligibleUnreadIds((cursor) => fetchRemoteNotificationsPage(host.hostId, "unread", cursor), allowedFrom(remoteNotificationSource(host.hostId)))
 						.then((ids) => (ids.length > 0 ? markRemoteNotificationsRead(host.hostId, ids, queryClient) : undefined))),
 			];
-			const cloud = cloudItemsRef.current.filter((row) => row.status === "unread" && shouldAlert(row.type, "cloud")).map((row) => row.id);
-			if (cloud.length > 0) reads.push(markCloudRead(cloud));
+			reads.push(markCloudReadAll());
 			void Promise.allSettled(reads);
 			void captureRendererEvent("ao.notifications.read", { scope: "all" });
 		};
