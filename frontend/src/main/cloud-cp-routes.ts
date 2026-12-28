@@ -14,10 +14,10 @@ const repeatableWrites = [
 const reads = [
 	"/public/free-cloud", "/public/plans", "/github/user", "/invitations", "/artifact-shares/:id/comments",
 	"/shared/projects", "/teams", "/teams/:id", "/teams/:id/leave-impact",
-	"/me", "/me/profile", "/me/providers", "/me/skills", "/me/github/repos", "/me/shared-artifacts",
+	"/me", "/me/providers", "/me/skills", "/me/github/repos", "/me/shared-artifacts",
 	"/me/hosts", "/me/hosts/:id", "/me/artifact-shares", "/me/artifact-shares/:id", "/me/token-usage/hours",
 	"/me/comment-threads", "/me/comment-threads/unread-count", "/me/notifications", "/me/notification-preferences",
-	"/me/data-retention", "/me/deletion", "/me/agent-accounts", "/me/agent-accounts/limits", "/me/agent-accounts/token-usage",
+	"/me/data-retention", "/me/agent-accounts", "/me/agent-accounts/limits", "/me/agent-accounts/token-usage",
 	...[
 		"teams", "teams/:id", "teams/:id/impact", "teams/:id/members/:id/impact", "members", "share-candidates",
 		"projects", "shared/projects/:id/sessions", "agents", "orchestrators", "sessions", "session-participants",

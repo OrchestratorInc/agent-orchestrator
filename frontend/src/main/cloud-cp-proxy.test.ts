@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: { getVersion: () => "0.16.2" }, ipcMain: { handle: vi.fn(), on: vi.fn() } }));
-const { tokenMock, credentialMock, deletedMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn(), deletedMock: vi.fn() }));
-vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock, signOutDeletedCloudAccount: deletedMock }));
+const { tokenMock, credentialMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn() }));
+vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock }));
 
 import { createCloudCpProxy, MAX_CLOUD_CP_BINARY_BYTES } from "./cloud-cp-proxy";
 
@@ -15,60 +15,6 @@ beforeEach(() => {
 	tokenMock.mockResolvedValue("token-1");
 	credentialMock.mockReset();
 	credentialMock.mockResolvedValue({ token: "token-1", userId: "user-1" });
-	deletedMock.mockReset().mockResolvedValue(true);
-});
-
-// An account deleted on another device is signed out here once the control
-// plane says so; any other refusal leaves the sign-in alone.
-describe("cloud control-plane requests for a deleted account", () => {
-	it("signs out the account whose token the control plane refused as deleted", async () => {
-		const answers = [
-			new Response(JSON.stringify({ code: "unauthorized", message: "expired" }), { status: 401 }),
-			new Response("not json", { status: 401 }),
-			new Response(JSON.stringify({ code: "account_deleted", message: "This account is deleted." }), { status: 401 }),
-		];
-		const fetchImpl = vi.fn(async () => answers.shift() as Response);
-		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
-		const read = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me/profile", method: "GET" };
-		expect((await proxy.request(read)).status).toBe(401);
-		expect((await proxy.request(read)).status).toBe(401);
-		expect(deletedMock).not.toHaveBeenCalled();
-		expect((await proxy.request(read)).status).toBe(401);
-		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
-	});
-
-	it.each(["text", "binary"])("finishes a %s 401 sign-out check after its renderer leaves", async (channel) => {
-		let finish!: () => void;
-		const fetchImpl = async (_url: RequestInfo | URL, init?: RequestInit) => new Response(new ReadableStream({
-			start(controller) {
-				init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
-				finish = () => {
-					controller.enqueue(new TextEncoder().encode('{"code":"account_deleted"}'));
-					controller.close();
-				};
-			},
-		}), { status: 401 });
-		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl });
-		const sender = { id: 1, once: () => undefined };
-		const init = { ...base, method: "GET", requestId: "read" };
-		const pending = channel === "text" ? proxy.request(init, undefined, sender) : proxy.requestBinary(init, sender);
-		await vi.waitFor(() => expect(finish).toBeDefined());
-		if (channel === "text") proxy.cancelRequest(sender, "read");
-		else proxy.cancelBinary(sender, "read");
-		finish();
-		await pending;
-		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
-	});
-
-	it("signs it out from a refused profile change on the binary channel too, and still answers the caller", async () => {
-		const refusal = JSON.stringify({ code: "account_deleted", message: "This account is deleted." });
-		const fetchImpl = vi.fn(async () => new Response(refusal, { status: 401 }));
-		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
-		const response = await proxy.requestBinary({ ...base, path: "/api/cloud/v1/me/profile", method: "PATCH", account: "user-1", body: new Uint8Array([123, 125]) });
-		expect(response.status).toBe(401);
-		expect(JSON.parse(new TextDecoder().decode(response.body))).toMatchObject({ code: "account_deleted" });
-		expect(deletedMock).toHaveBeenCalledWith("/data", "token-1");
-	});
 });
 
 // Session attachments are bytes both ways, which the text channel cannot carry.
@@ -473,6 +419,26 @@ describe("requests on the connection that may send one twice", () => {
 		} finally {
 			resetMainErrorCaptureForTests();
 		}
+	});
+
+	it.each(["text", "binary"])("cancels a %s request while reading a 401 body", async (channel) => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		let failBody!: (reason: unknown) => void;
+		const response = new Response(new ReadableStream({
+			start(controller) { failBody = (reason) => controller.error(reason); },
+		}), { status: 401 });
+		const fetchImpl = async (_url: RequestInfo | URL, init?: RequestInit) => {
+			init?.signal?.addEventListener("abort", () => failBody(init.signal?.reason), { once: true });
+			return response;
+		};
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl });
+		const sender = { id: 1, once: () => undefined };
+		const init = { ...base, method: "GET", requestId: "read" };
+		const pending = channel === "text" ? proxy.request(init, undefined, sender) : proxy.requestBinary(init, sender);
+		await vi.waitFor(() => expect(response.bodyUsed).toBe(true));
+		if (channel === "text") proxy.cancelRequest(sender, "read");
+		else proxy.cancelBinary(sender, "read");
+		await expect(pending).rejects.toBeInstanceOf(ExpectedIpcError);
 	});
 
 	it.each(["text", "binary"])("does not send a cancelled %s write after a credential refresh", async (channel) => {

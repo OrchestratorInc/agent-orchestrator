@@ -14,7 +14,7 @@
 
 import { app, ipcMain, net } from "electron";
 import { randomUUID } from "node:crypto";
-import { getCloudAccessToken, getCloudCredential, signOutDeletedCloudAccount } from "./cloud-auth";
+import { getCloudAccessToken, getCloudCredential } from "./cloud-auth";
 import { cloudCpRouteTemplate, isRepeatableCloudWrite } from "./cloud-cp-routes";
 import { captureMainError, ExpectedIpcError } from "./main-error-capture";
 import { withAppOrigin } from "./fetch-origin";
@@ -427,18 +427,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		}
 	};
 
-	// An account deleted elsewhere (another device) is signed out here too,
-	// once the control plane refuses its token for that reason.
-	function signOutIfDeleted(token: string, body: string): void {
-		let code: unknown;
-		try {
-			code = (JSON.parse(body) as { code?: unknown } | null)?.code;
-		} catch {
-			return;
-		}
-		if (code === "account_deleted") void signOutDeletedCloudAccount(getDataDir(), token);
-	}
-
 	const streams = new Map<string, ActiveStream>();
 	const streamIdsBySender = new Map<number, Set<string>>();
 
@@ -587,7 +575,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			? AbortSignal.any([internal.signal, cancelled.signal])
 			: cancelled?.signal ?? internal?.signal;
 		try {
-			return await sendRequest(valid, internal?.hostTokens === true, signal, untrack, sender?.id);
+			return await sendRequest(valid, internal?.hostTokens === true, signal, sender?.id);
 		} catch (error) {
 			if (cancelled?.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
 			throw error;
@@ -596,7 +584,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		}
 	}
 
-	async function sendRequest(valid: CloudCpProxyRequestInit, hostTokens: boolean, signal?: AbortSignal, untrack?: () => void, senderId?: number): Promise<CloudCpProxyResponse> {
+	async function sendRequest(valid: CloudCpProxyRequestInit, hostTokens: boolean, signal?: AbortSignal, senderId?: number): Promise<CloudCpProxyResponse> {
 		const url = await waitForSetup(pinnedTargetUrl(valid, options.controlPlaneUrl), signal);
 		signal?.throwIfAborted();
 		const redact = !hostTokens && isAccountHostsUrl(url);
@@ -604,7 +592,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		const publicRead = isPublicRead(url, valid.method);
 		const credential = publicRead ? null : await waitForSetup(getCloudCredential(getDataDir()), signal);
 		signal?.throwIfAborted();
-		let token = credential?.token;
+		const token = credential?.token;
 		// 401-shaped without touching the network, so the renderer client's
 		// standard auth-error path handles signed-out exactly like a server 401.
 		if (!publicRead && (token === null || token === undefined || token === "")) return unauthorizedResponse();
@@ -652,14 +640,11 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 					if (reqInit.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: reqInit.signal.reason });
 					if (!current?.token) return unauthorizedResponse();
 					if (current.userId !== credential?.userId) return accountChangedResponse();
-					token = current.token;
-					requestHeaders.set("Authorization", `Bearer ${token}`);
+					requestHeaders.set("Authorization", `Bearer ${current.token}`);
 				}
 				if (reqInit.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: reqInit.signal.reason });
 				response = await doFetch(url, reqInit);
 			}
-			// A 401 body can sign out a deleted account even after the renderer leaves.
-			if (response.status === 401 && token) untrack?.();
 			const headers: Record<string, string> = {};
 			response.headers.forEach((value, key) => {
 				headers[key] = value;
@@ -674,7 +659,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 				if (isUnreachableFetchError(normalized)) throw new ExpectedIpcError((normalized as Error).message, { cause: normalized });
 				throw withAppOrigin(normalized);
 			}
-			if (response.status === 401 && token) signOutIfDeleted(token, body);
 			return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
 		} finally {
 			fallbackBodyBytes -= reservedBytes;
@@ -723,7 +707,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 				body: valid.body === undefined ? undefined : new Uint8Array(valid.body).buffer,
 				signal: AbortSignal.any([cancelled.signal, timeout]),
 			});
-			if (response.status === 401) untrack();
 			const headers: Record<string, string> = {};
 			response.headers.forEach((value, key) => {
 				headers[key] = value;
@@ -737,7 +720,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			}
 			const body = new Uint8Array(await response.arrayBuffer());
 			if (body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) return tooLarge();
-			if (response.status === 401) signOutIfDeleted(token, new TextDecoder().decode(body));
 			return { status: response.status, headers, body };
 		} catch (error) {
 			if (cancelled.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
