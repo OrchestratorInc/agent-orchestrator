@@ -206,7 +206,8 @@ func (c *Controller) SteerQueuedCI(ctx context.Context, before func([]string) bo
 			turnIDs, ErrSteerDeliveryUncertain.Error(), c.now(), true); failErr != nil {
 			c.log.Error("failed to settle steered CI batch with unrecorded provider input", "error", failErr)
 		}
-		return true, errors.Errorf("%w: record steered CI batch provider input: %w", ErrSteerDeliveryUncertain, err)
+		c.log.Error("failed to record steered CI batch provider input", "error", err)
+		return true, nil //nolint:nilerr // the agent already took the message
 	}
 
 	texts := make([]string, 0, len(batch))
@@ -222,12 +223,14 @@ func (c *Controller) SteerQueuedCI(ctx context.Context, before func([]string) bo
 	if recordErr != nil {
 		_ = c.store.FailQueuedBatch(settleCtx, c.conversation.ID,
 			turnIDs, ErrSteerDeliveryUncertain.Error(), c.now(), true)
-		return true, recordErr
+		c.log.Error("failed to record steered CI batch", "error", recordErr)
+		return true, nil //nolint:nilerr // the agent already took the message
 	}
 	if err := c.store.CompleteQueuedBatch(settleCtx, c.conversation.ID, turnIDs, landed, activityID, c.now()); err != nil {
 		_ = c.store.FailQueuedBatch(settleCtx, c.conversation.ID,
 			turnIDs, ErrSteerDeliveryUncertain.Error(), c.now(), true)
-		return true, errors.Errorf("%w: complete steered CI batch: %w", ErrSteerDeliveryUncertain, err)
+		c.log.Error("failed to complete steered CI batch", "error", err)
+		return true, nil //nolint:nilerr // the agent already took the message
 	}
 	return true, nil
 }
@@ -280,6 +283,25 @@ func (c *Controller) recordSteeredCITurn(providerTurnID string, clientIDs []stri
 		c.steeredCITurns = map[string][]string{}
 	}
 	c.steeredCITurns[providerTurnID] = append(c.steeredCITurns[providerTurnID], clientIDs...)
+}
+
+// rearmSteeredCI gives up on turns that will never report their end, so their CI messages can be sent again.
+func (c *Controller) rearmSteeredCI(ctx context.Context) {
+	c.mu.Lock()
+	turns := c.steeredCITurns
+	c.steeredCITurns = nil
+	c.mu.Unlock()
+	_, dropped := c.queuedDeliveryCheck.get()
+	if dropped == nil {
+		return
+	}
+	for _, clientIDs := range turns {
+		for _, clientID := range clientIDs {
+			if err := dropped(ctx, c.sessionID, clientID); err != nil {
+				c.log.Warn("chat: re-arm steered CI after the controller stopped", "session", c.sessionID, "clientMessageId", clientID, "error", err)
+			}
+		}
+	}
 }
 
 func (c *Controller) takeSteeredCITurn(providerTurnID string) []string {

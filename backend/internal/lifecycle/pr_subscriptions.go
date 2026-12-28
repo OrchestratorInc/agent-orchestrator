@@ -419,6 +419,11 @@ func formatPRSubscriptionMessage(
 
 func formatSubCIPassedSummary(prLabel string, scm *ports.SCMObservation) string {
 	if scm != nil && len(scm.CI.Checks) > 0 {
+		for _, ch := range scm.CI.Checks {
+			if ch.Status != string(domain.PRCheckPassed) {
+				return "CI passed on " + prLabel + "."
+			}
+		}
 		return fmt.Sprintf("All %d CI checks passed on %s.", len(scm.CI.Checks), prLabel)
 	}
 	return "CI checks passed on " + prLabel + "."

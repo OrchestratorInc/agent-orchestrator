@@ -4475,6 +4475,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	if !suppressStoppedActivity {
 		c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 	}
+	c.rearmSteeredCI(ctx)
 	if err := c.cleanupOwnedControllerWork(ctx, now); err != nil {
 		c.log.Error("failed to clean up stopped controller work", "session", c.sessionID, "error", err)
 	}

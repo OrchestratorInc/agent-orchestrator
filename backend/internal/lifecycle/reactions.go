@@ -50,10 +50,13 @@ type reactionState struct {
 	// window, and the stored rows still say unresolved until the next poll, so
 	// the latest explicit status is what keeps that comment from being relayed.
 	resolvedThreads map[string]map[string]bool
+	// unverified is the persisted record of uncertain steers: a daemon that restarts before the turn's check ran sends
+	// them again.
+	unverified map[string]string
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
+	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}, unverified: map[string]string{}}
 }
 
 // lockKey takes key's send lock and returns its unlock.
@@ -75,6 +78,8 @@ func (r *reactionState) lockKey(key string) func() {
 type reactionPayload struct {
 	Seen     map[string]string `json:"seen,omitempty"`
 	Attempts map[string]int    `json:"attempts,omitempty"`
+	// Unverified maps a CI key to the signature whose steer had an uncertain outcome.
+	Unverified map[string]string `json:"unverified,omitempty"`
 }
 
 // pendingNudge is one actionable PR nudge queued by ApplyPRObservation. Queuing
@@ -1384,6 +1389,12 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 	// the worst case from a swallow is re-firing a nudge once.
 	var p reactionPayload
 	_ = json.Unmarshal([]byte(raw), &p)
+	for k, sig := range p.Unverified {
+		if p.Seen[k] == sig {
+			delete(p.Seen, k)
+			delete(p.Attempts, k)
+		}
+	}
 	for k, v := range p.Seen {
 		if _, ok := m.react.seen[k]; !ok {
 			m.react.seen[k] = v
@@ -1402,7 +1413,7 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}}
+	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, Unverified: map[string]string{}}
 	for k, v := range m.react.seen {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Seen[k] = v
@@ -1411,6 +1422,11 @@ func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) e
 	for k, v := range m.react.attempts {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Attempts[k] = v
+		}
+	}
+	for k, v := range m.react.unverified {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.Unverified[k] = v
 		}
 	}
 	raw, err := json.Marshal(payload)

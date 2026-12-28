@@ -129,6 +129,7 @@ func (m *Manager) dropQueuedNudge(ctx context.Context, id domain.SessionID, clie
 	}
 	delete(m.react.seen, key)
 	delete(m.react.attempts, key)
+	delete(m.react.unverified, key)
 	if err := m.persistPRSignaturesLocked(ctx, target.prURL); err != nil {
 		return released, errors.Errorf("re-arm dropped nudge %s: %w", key, err)
 	}

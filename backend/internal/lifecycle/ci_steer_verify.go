@@ -219,6 +219,23 @@ func (m *Manager) forgetPreSteerCISnapshot(clientMessageID string) {
 	delete(m.ciSteer.pending, clientMessageID)
 }
 
+// setUnverifiedSteer records, or clears, that the CI message with this signature may not have reached the agent.
+func (m *Manager) setUnverifiedSteer(ctx context.Context, prURL, key, sig string, unverified bool) {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	if unverified == (m.react.unverified[key] == sig) || unverified && m.react.seen[key] != sig {
+		return
+	}
+	if unverified {
+		m.react.unverified[key] = sig
+	} else {
+		delete(m.react.unverified, key)
+	}
+	if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
+		slog.Default().WarnContext(ctx, "lifecycle: record uncertain CI steer", "pr", prURL, "err", err)
+	}
+}
+
 func (m *Manager) rearmUncoveredCISteers(ctx context.Context, id domain.SessionID, candidates []steeredCICandidate) {
 	for _, c := range candidates {
 		if c.clientID == "" {
@@ -227,7 +244,9 @@ func (m *Manager) rearmUncoveredCISteers(ctx context.Context, id domain.SessionI
 		m.ciSteer.mu.Lock()
 		_, covered := m.ciSteer.pending[c.clientID]
 		m.ciSteer.mu.Unlock()
-		if !covered {
+		if covered {
+			m.setUnverifiedSteer(ctx, c.prURL, c.key, c.sig, true)
+		} else {
 			_, _ = m.dropQueuedNudge(ctx, id, c.clientID)
 		}
 	}
@@ -515,6 +534,9 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 		if parked {
 			m.forget(id, nil, nil, true, false)
 		}
+	}
+	for _, item := range snaps {
+		m.setUnverifiedSteer(ctx, item.snap.prURL, item.snap.key, item.snap.sig, false)
 	}
 }
 

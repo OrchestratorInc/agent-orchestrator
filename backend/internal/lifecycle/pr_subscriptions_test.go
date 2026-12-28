@@ -513,6 +513,33 @@ func TestUncertainSteerSettlesItsWatchAfterTheTurn(t *testing.T) {
 	}
 }
 
+func TestUncertainSteerIsSentAgainAfterARestart(t *testing.T) {
+	for _, verified := range []bool{false, true} {
+		m, st, msg := watchingChat(domain.ActivityActive)
+		m.SetChatQueue(&fakeSteerChatQueue{msg: msg, steered: true, err: context.DeadlineExceeded})
+		m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
+		remote := "c1"
+		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return remote }
+		st.observe(t, m, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+		if verified {
+			remote = "c2"
+			m.VerifySteeredCI(ctx, "mer-1", msg.clientIDs[:1])
+		}
+		want := 2
+		if verified {
+			want = 1
+		}
+		restarted := New(st, msg)
+		restarted.SetChatQueue(&fakeChatQueue{})
+		for range 2 {
+			st.observe(t, restarted, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+		}
+		if got := msg.sent(); len(got) != want {
+			t.Fatalf("verified=%v: sent %d messages, want %d: %q", verified, len(got), want, got)
+		}
+	}
+}
+
 func TestFetchingTheFailingHeadIsNotAPushedFix(t *testing.T) {
 	m, st, msg := watchingChat(domain.ActivityActive)
 	m.SetChatQueue(&fakeSteerChatQueue{msg: msg, steered: true})

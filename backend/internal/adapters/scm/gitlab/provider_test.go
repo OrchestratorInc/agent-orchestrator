@@ -3390,3 +3390,40 @@ func TestFetchCIReportsNoPipelineAndThePipelineVerdict(t *testing.T) {
 		})
 	}
 }
+
+func TestForkWithoutTargetPipelineConfirmsNoChecksInTheFork(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"pipeline running in the fork", http.StatusOK, `[{"id":7,"status":"running","sha":"abc123"}]`, false},
+		{"no pipeline anywhere", http.StatusOK, `[]`, true},
+		{"unreadable fork", http.StatusForbidden, `{}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			reply := func(path string, status int, body string) {
+				mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(body))
+				})
+			}
+			reply("/api/v4/projects/myorg%2Fmyrepo/merge_requests/1", http.StatusOK, `{"iid":1,"state":"opened","web_url":"https://gitlab.com/myorg/myrepo/-/merge_requests/1","source_branch":"fix","target_branch":"main","sha":"abc123","author":{"username":"alice"},"source_project_id":99,"target_project_id":10}`)
+			reply("/api/v4/projects/99", http.StatusOK, `{"id":99,"path_with_namespace":"contributor/myrepo-fork"}`)
+			reply("/api/v4/projects/myorg%2Fmyrepo/pipelines", http.StatusOK, `[]`)
+			reply("/api/v4/projects/99/pipelines", tc.status, tc.body)
+			reply("/api/v4/projects/myorg%2Fmyrepo/merge_requests/1/approvals", http.StatusOK, `{"approved":false,"approvals_required":0,"approved_by":[]}`)
+			_, p := testServer(t, mux)
+			repo := ports.SCMRepo{Provider: "gitlab", Host: "gitlab.com", Owner: "myorg", Name: "myrepo", Repo: "myorg/myrepo"}
+			obs, err := p.FetchPullRequests(context.Background(), []ports.SCMPRRef{{Repo: repo, Number: 1, URL: "https://gitlab.com/myorg/myrepo/-/merge_requests/1"}})
+			if err != nil || len(obs) != 1 {
+				t.Fatalf("observations = %+v (%v)", obs, err)
+			}
+			if obs[0].CI.NoChecks != tc.want {
+				t.Fatalf("NoChecks = %v, want %v", obs[0].CI.NoChecks, tc.want)
+			}
+		})
+	}
+}

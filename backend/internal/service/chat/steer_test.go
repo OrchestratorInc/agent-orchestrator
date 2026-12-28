@@ -2056,4 +2056,32 @@ func TestSteerQueuedCIUncertainErrorTracksTurnEndWithoutResending(t *testing.T) 
 			t.Fatal("timed out waiting for dropped hook after failed steered turn")
 		}
 	})
+
+	t.Run("a controller stop re-arms via dropped hook", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		provider.failWith(errors.New("connection reset"))
+
+		droppedCh := make(chan string, 1)
+		h.svc.SetQueuedDeliveryCheck(nil, func(_ context.Context, _ domain.SessionID, clientID string) error {
+			droppedCh <- clientID
+			return nil
+		})
+		ciClientID := domain.PRNudgeClientID("ci:https://github.com/o/r/pull/9", "sig.uncertain3")
+		relayParked(t, h, "CI is failing", ciClientID)
+		if steered, _ := h.svc.SteerQueuedCI(ctx, testSession, nil); !steered {
+			t.Fatal("the uncertain steer was not reported as steered")
+		}
+		if err := h.svc.Stop(ctx, testSession); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-droppedCh:
+			if got != ciClientID {
+				t.Fatalf("dropped hook clientID = %q, want %q", got, ciClientID)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for dropped hook after the controller stopped")
+		}
+	})
 }
