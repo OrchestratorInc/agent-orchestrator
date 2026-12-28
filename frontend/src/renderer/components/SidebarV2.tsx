@@ -6,6 +6,7 @@ import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useMutationState, useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
+import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -134,7 +135,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
 import { botFaceKey, useBotFace } from "../stores/bot-face-store";
-import { isSessionUnread, sessionReadKey, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
+import { isSessionUnread, sessionReadKey, sharedReadState, useMarkBotChatRead, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { orchestratorActivityTime, sharedSessionsGroup, STANDALONE_SESSIONS_GROUP, useSidebarViewStore, type SidebarDensity, type SidebarOrchestratorSort, type SidebarSessionSort } from "../stores/sidebar-view-store";
 import { useWorkspaceMembers } from "../hooks/useTeams";
 import type { CloudCpOrgMember } from "../lib/cloud-cp";
@@ -145,7 +146,6 @@ import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useSettings } from "../hooks/useSettings";
 import { removeRemoteHost } from "../lib/remote-host-removal";
-import { AccountAvatar, accountName, CloudAccountMenuHeader, useCloudAccountUser } from "./CloudAccount";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { ResizeHandle } from "./ResizeHandle";
@@ -171,6 +171,7 @@ import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { liftSidebarBot, liftSidebarSession } from "../lib/reference-drag";
 import { focusShownSessionPane } from "../lib/session-pane-target";
 import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
+import { prefetchWrapped } from "./wrapped/prefetch";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
 // sidebar toggle + history arrows above this surface. Windows hangs the sidebar
@@ -361,36 +362,21 @@ const restrictToListBounds: Modifier = ({ activeNodeRect, containerNodeRect, tra
 	};
 };
 
-/** Keeps the top fade and revealed rows below a stuck orchestrator row; clips its workers only where a translucent sidebar has no fill. */
-function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement): () => void {
+/** Starts the top fade below a stuck orchestrator row; CSS (`[data-orchestrator-workers-window]`) hides the workers under it, in step with the compositor's scroll. */
+function keepStuckOrchestratorRowsClear(scroller: HTMLElement): () => void {
 	const wrapper = scroller.parentElement;
-	const root = document.documentElement;
-	const clipped = new Map<HTMLElement, number>();
 	let fadeOffset: number | null = null;
 	let scrollPadding = 0;
-	const setClip = (workers: HTMLElement, covered: number) => {
-		if ((clipped.get(workers) ?? 0) === covered) return;
-		if (covered > 0) {
-			clipped.set(workers, covered);
-			workers.style.clipPath = `inset(${covered}px 0 0 0)`;
-		} else {
-			clipped.delete(workers);
-			workers.style.removeProperty("clip-path");
-		}
-	};
 	const update = () => {
-		const translucent = root.dataset.windowTranslucent === "true";
-		for (const workers of clipped.keys()) if (!workers.isConnected || !translucent) setClip(workers, 0);
 		const scrollerTop = scroller.getBoundingClientRect().top;
 		let nextFadeOffset: number | null = null;
 		let rowHeight = 0;
-		for (const workers of list.querySelectorAll<HTMLElement>("[data-orchestrator-group] > [data-orchestrator-workers]")) {
-			const row = workers.parentElement?.querySelector<HTMLElement>(":scope > [data-orchestrator-row]");
+		for (const workers of scroller.querySelectorAll<HTMLElement>("[data-orchestrator-group] > [data-orchestrator-workers-window] > [data-orchestrator-workers]")) {
+			const row = workers.parentElement?.parentElement?.querySelector<HTMLElement>(":scope > [data-orchestrator-row]");
 			if (!row) continue;
 			const rowRect = row.getBoundingClientRect();
 			rowHeight = Math.max(rowHeight, Math.round(rowRect.height));
 			const covered = Math.max(0, Math.round(rowRect.bottom - workers.getBoundingClientRect().top));
-			if (translucent) setClip(workers, covered);
 			if (covered > 0 && rowRect.top >= scrollerTop - 1) nextFadeOffset = Math.round(rowRect.bottom - scrollerTop);
 		}
 		if (rowHeight !== scrollPadding) {
@@ -411,21 +397,20 @@ function keepStuckOrchestratorRowsClear(list: HTMLElement, scroller: HTMLElement
 	const onTransitionEnd = (event: TransitionEvent) => {
 		if (event.propertyName === "transform") update();
 	};
+	const content = scroller.firstElementChild;
 	update();
 	scroller.addEventListener("scroll", update, { passive: true });
-	list.addEventListener("transitionend", onTransitionEnd);
+	scroller.addEventListener("transitionend", onTransitionEnd);
 	const resizeObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
 	resizeObserver?.observe(scroller);
-	resizeObserver?.observe(list);
+	if (content) resizeObserver?.observe(content);
 	const mutationObserver = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(update);
-	mutationObserver?.observe(list, { childList: true });
-	mutationObserver?.observe(root, { attributes: true, attributeFilter: ["data-window-translucent"] });
+	if (content) mutationObserver?.observe(content, { childList: true });
 	return () => {
 		scroller.removeEventListener("scroll", update);
-		list.removeEventListener("transitionend", onTransitionEnd);
+		scroller.removeEventListener("transitionend", onTransitionEnd);
 		resizeObserver?.disconnect();
 		mutationObserver?.disconnect();
-		for (const workers of clipped.keys()) workers.style.removeProperty("clip-path");
 		wrapper?.style.removeProperty("--edge-fade-start-offset");
 		scroller.removeAttribute("data-fade-start-offset");
 		scroller.style.removeProperty("scroll-padding-top");
@@ -1245,6 +1230,9 @@ export const SidebarV2 = memo(function SidebarV2({
 								icon={<WandSparkles aria-hidden="true" />}
 								label="Wrapped"
 								onClick={selection.goWrapped}
+								onFocus={prefetchWrapped}
+								onPointerDown={prefetchWrapped}
+								onPointerEnter={prefetchWrapped}
 								tooltip={isCollapsed ? "Wrapped" : undefined}
 								trailing="2026"
 							/>
@@ -1308,6 +1296,9 @@ export const SidebarV2 = memo(function SidebarV2({
 								icon={<WandSparkles aria-hidden="true" />}
 								label="Wrapped"
 								onClick={selection.goWrapped}
+								onFocus={prefetchWrapped}
+								onPointerDown={prefetchWrapped}
+								onPointerEnter={prefetchWrapped}
 								trailing="2026"
 							/>
 						</SidebarMenuItem>
@@ -1885,8 +1876,11 @@ function OrchestratorsSection({
 	}), [dragBlockRect]);
 	const hasStickyRows = listedIds.some((key) => Boolean(workersByProject.get(key)?.length || foldersOf(projectFolders, key)?.length));
 	const hasStickyPins = pinnedOpen && pinnedKeys.some((key) => Boolean(workersByProject.get(key)?.length || foldersOf(projectFolders, key)?.length));
-	useLayoutEffect(() => clearStuckRows(listRef.current, hasStickyRows), [hasStickyRows]);
-	useLayoutEffect(() => clearStuckRows(pinnedListRef.current, hasStickyPins), [hasStickyPins]);
+	const hasStuckRows = hasStickyRows || hasStickyPins;
+	useLayoutEffect(() => {
+		const scroller = (listRef.current ?? pinnedListRef.current)?.closest<HTMLElement>("[data-sidebar-section-scroller]");
+		return hasStuckRows && scroller ? keepStuckOrchestratorRowsClear(scroller) : undefined;
+	}, [hasStuckRows]);
 
 	useEffect(() => {
 		if (!listDragging) return;
@@ -2092,11 +2086,6 @@ function OrchestratorsSection({
 			</DndContext>
 		</div>
 	);
-}
-
-function clearStuckRows(list: HTMLElement | null, enabled: boolean) {
-	const scroller = list?.closest<HTMLElement>("[data-sidebar-section-scroller]");
-	return enabled && list && scroller ? keepStuckOrchestratorRowsClear(list, scroller) : undefined;
 }
 
 const PLACE_SORTABLE_DATA = { kind: "place" } as const;
@@ -2559,10 +2548,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const active = botViewActive || sessionOpen;
 	useMarkBotChatRead(sessionOpen ? orchestrator : undefined, lastMessage?.assistantMessageTimes);
 	const readKey = orchestrator ? sessionReadKey(orchestrator) : "";
-	const readUntil = useSessionReadStore((state) => (orchestrator ? (state.readAt[readKey] ?? state.baseline) : Number.POSITIVE_INFINITY));
-	const sessionUnread = Boolean(orchestrator && Number.isFinite(Date.parse(orchestrator.updatedAt)) && Date.parse(orchestrator.updatedAt) > readUntil);
-	const { count: unreadCount, capped: unreadCapped } = orchestrator
-		? countUnreadAssistantMessages(lastMessage, readUntil, sessionUnread)
+	const readHere = useSessionReadStore((state) => state.readAt[readKey] ?? state.baseline);
+	const read = orchestrator && sharedReadState(orchestrator, readHere);
+	const { count: unreadCount, capped: unreadCapped } = read
+		? countUnreadAssistantMessages(lastMessage, read.readUntil, read.unread)
 		: { count: 0, capped: false };
 	const unreadBadgeText = unreadCount > 99 ? "99+" : unreadCapped ? `${unreadCount}+` : String(unreadCount);
 	const rowIndicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
@@ -2817,6 +2806,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 			<WorkerLabelContext.Provider value>
 			<SessionRowDisplayContext.Provider value={workerDisplay}>
 			<FolderScopeContext.Provider value={folderScope}>
+			<div className={cn(detailed && "-mt-1.5")} data-orchestrator-workers-window={detailed ? "detailed" : "compact"}>
 				<OrchestratorSessions
 					activeKey={activeWorker?.key}
 					detailed={detailed}
@@ -2830,6 +2820,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 					projectRef={groupRef}
 					workers={workers ?? NO_WORKERS}
 				/>
+			</div>
 			</FolderScopeContext.Provider>
 			</SessionRowDisplayContext.Provider>
 			</WorkerLabelContext.Provider>
@@ -2862,7 +2853,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 	const arranged = useMemo(() => arrangeProjectSessions(workers, folders), [folders, workers]);
 	if (!hasFolderRows) {
 		return (
-			<div className={cn("sidebar-tree", detailed && "-mt-1.5")} data-orchestrator-workers={detailed ? "detailed" : "compact"}>
+			<div className="sidebar-tree" data-orchestrator-workers={detailed ? "detailed" : "compact"}>
 				<SessionReorderList dndId={dndId} entries={workers} onReorder={onReorder}>
 					{(entry, consumeDragClick) => (
 						<ListSessionRow
@@ -2893,7 +2884,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 		/>
 	);
 	const list = (dragging: boolean, dropId: string | null) => (
-		<div className={cn("sidebar-tree", detailed && "-mt-1.5")} data-orchestrator-workers={detailed ? "detailed" : "compact"} data-tree-folders={hasFolderRows ? (detailed ? "detailed" : "compact") : undefined}>
+		<div className="sidebar-tree" data-orchestrator-workers={detailed ? "detailed" : "compact"} data-tree-folders={hasFolderRows ? (detailed ? "detailed" : "compact") : undefined}>
 			<FlatSessionList dragging={dragging}>
 				{arranged.pinned.map(renderRow)}
 				{folderScope ? arranged.folders.map(({ folder, entries }) => (
@@ -4532,7 +4523,6 @@ function FooterAppMenu({
 	const { available: localAuthAvailable } = useCloudLocalAuth();
 	const openLocalSignIn = useLocalSignInDialogStore((s) => s.openDialog);
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
-	const user = useCloudAccountUser();
 	const signedIn = configured && status === "authenticated";
 	const canSignIn = configured && status === "unauthenticated";
 	const label = signedIn ? t("shell.signedInAs", { email: session?.user.email ?? "Orchestrator Cloud" }) : canSignIn ? t("shell.signIn") : t("shell.settings");
@@ -4554,14 +4544,14 @@ function FooterAppMenu({
 						>
 							{signedIn ? (
 								<>
-									<AccountAvatar size="sm" user={user} />
-									<span className="truncate">{accountName(user)}</span>
+									<AccountAvatar size="sm" user={session?.user} />
+									<span className="truncate">{accountName(session?.user)}</span>
 								</>
 							) : canSignIn ? t("shell.signIn") : <User aria-hidden="true" />}
 						</Button>
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
-				<TooltipContent side="top">{signedIn ? accountName(user) : label}</TooltipContent>
+				<TooltipContent side="top">{signedIn ? accountName(session?.user) : label}</TooltipContent>
 			</Tooltip>
 			<DropdownMenuContent side="top" align="end" sideOffset={8} collisionPadding={8} className="w-56" data-footer-app-menu="">
 				{signedIn ? (
@@ -4600,6 +4590,34 @@ function FooterAppMenu({
 			{signOutDialog}
 		</DropdownMenu>
 		</span>
+	);
+}
+
+/** The account menu's header: avatar, name, plan and email. */
+function CloudAccountMenuHeader() {
+	const { session } = useCloudSession();
+	// The plan badge is self-serve billing only; a contract org has no plan to show.
+	const billing = useCloudBilling();
+	const plan = billing.offering.selfServeBilling ? paidPlanBadge(billing.data) : null;
+	const name = accountName(session?.user);
+	const email = session?.user.email;
+	return (
+		<div className="flex items-center gap-2.5 px-2 py-1.5">
+			<AccountAvatar size="lg" user={session?.user} />
+			<div className="flex min-w-0 flex-1 flex-col leading-tight">
+				<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+					<span className="break-words">{name}</span>
+					{plan ? (
+						<span className="shrink-0 rounded-full bg-status-working px-1.5 text-caption font-medium leading-4 text-white">
+							{plan}
+						</span>
+					) : null}
+				</span>
+				{email && email !== name ? (
+					<span className="break-all text-caption text-muted-foreground">{email}</span>
+				) : null}
+			</div>
+		</div>
 	);
 }
 
@@ -4658,12 +4676,101 @@ function useConfirmedCloudSignOut() {
 	return { requestSignOut: () => setOpen(true), signOutDialog: dialog };
 }
 
+/** The signed-in person's name, falling back to their email. */
+function accountName(user: { displayName?: string; email?: string } | undefined): string {
+	const display = user?.displayName?.trim();
+	if (display && display !== user?.email) return display;
+	return user?.email ?? "Orchestrator Cloud";
+}
+
+// Every account avatar shows the same picture, so one that loads tells the
+// others to retry a load that failed: the footer's avatar lives as long as the
+// window, and opening the account menu draws the picture again.
+const accountAvatarLoads = new EventTarget();
+
+/**
+ * The profile picture from the sign-in provider, over the person's initials,
+ * which stay while the picture loads and when it cannot. A failed load is
+ * retried when the network comes back or another copy of the picture loads.
+ */
+function AccountAvatar({
+	size = "md",
+	user,
+}: {
+	size?: "md" | "sm" | "lg";
+	user: { displayName?: string; email?: string; avatarUrl?: string } | undefined;
+}) {
+	const url = user?.avatarUrl;
+	const [loadedUrl, setLoadedUrl] = useState<string>();
+	const [failedUrl, setFailedUrl] = useState<string>();
+	useEffect(() => {
+		if (!failedUrl) return;
+		const retry = () => setFailedUrl(undefined);
+		window.addEventListener("online", retry);
+		accountAvatarLoads.addEventListener(failedUrl, retry);
+		return () => {
+			window.removeEventListener("online", retry);
+			accountAvatarLoads.removeEventListener(failedUrl, retry);
+		};
+	}, [failedUrl]);
+	const sizeClass = size === "lg" ? "size-6" : size === "sm" ? "size-5" : "size-icon-sm";
+	const showImage = Boolean(url) && failedUrl !== url;
+	const loaded = showImage && loadedUrl === url;
+	const markLoaded = (loadedSrc: string) => {
+		setLoadedUrl(loadedSrc);
+		accountAvatarLoads.dispatchEvent(new Event(loadedSrc));
+	};
+	const image = showImage && url ? (
+		<img
+			key={url}
+			src={url}
+			alt=""
+			aria-hidden="true"
+			referrerPolicy="no-referrer"
+			className={cn(sizeClass, "shrink-0 rounded-full object-cover", !loaded && "invisible absolute inset-0")}
+			onLoad={() => markLoaded(url)}
+			onError={() => {
+				setLoadedUrl(undefined);
+				setFailedUrl(url);
+			}}
+			// A cached picture can finish before React attaches onLoad.
+			ref={(node) => {
+				if (node?.complete && node.naturalWidth > 0 && loadedUrl !== url) markLoaded(url);
+			}}
+		/>
+	) : null;
+	return (
+		<span className="relative inline-grid shrink-0 place-items-center">
+			{loaded ? null : <AccountInitials sizeClass={sizeClass} size={size} user={user} />}
+			{image}
+		</span>
+	);
+}
+
+function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; sizeClass: string; user: { displayName?: string; email?: string } | undefined }) {
+	const source = accountName(user);
+	const initials = source.includes("@")
+		? source.charAt(0).toUpperCase()
+		: source.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("");
+	if (!initials) {
+		return size === "lg" ? (
+			<span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-raised text-settings-label [&_svg]:size-icon-sm">
+				<User />
+			</span>
+		) : <User aria-hidden="true" />;
+	}
+	return (
+		<span aria-hidden="true" className={cn(sizeClass, "grid shrink-0 place-items-center rounded-full bg-raised text-caption font-medium leading-none text-settings-label")}>
+			{initials}
+		</span>
+	);
+}
+
 // Icon-rail variant for collapsed sidebar.
 function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 	const { t } = useTranslation();
 	const { configured, session, status } = useCloudSession();
 	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
-	const user = useCloudAccountUser();
 	if (!configured || status !== "authenticated") return null;
 	const label = t("shell.signedInAs", {
 		email: session?.user.email ?? "Orchestrator Cloud",
@@ -4682,7 +4789,7 @@ function CloudAccountRailButton({ tabIndex }: { tabIndex: number }) {
 						>
 							<NavRowHighlight />
 							<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-md">
-								<AccountAvatar user={user} />
+								<AccountAvatar user={session?.user} />
 							</span>
 						</Pressable>
 					</DropdownMenuTrigger>

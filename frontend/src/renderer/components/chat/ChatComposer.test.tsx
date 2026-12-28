@@ -3417,6 +3417,13 @@ describe("attachments", () => {
 		expect(onSend.mock.calls[0]?.[1]).toBeUndefined();
 	});
 
+	it("counts dragged text as pasted, before the editor takes it, so a shared draft hides it", () => {
+		const onDraftPaste = vi.fn();
+		const { field } = renderComposer({ onDraftPaste });
+		fireEvent.drop(field, { dataTransfer: { files: [], items: [], types: ["text/plain"], getData: (type: string) => type === "text/plain" ? "sk-12345" : "" } });
+		expect(onDraftPaste).toHaveBeenCalledWith("sk-12345");
+	});
+
 	it("stages non-images by path without sending them as native image blocks", async () => {
 		const stage = vi.fn().mockResolvedValue([
 			".ao/attachments/attachment-native.png",

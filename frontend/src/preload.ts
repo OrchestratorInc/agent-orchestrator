@@ -334,6 +334,7 @@ const sideBySide = (() => {
 const api = {
 	wrapped: {
 		stats: () => ipcRenderer.invoke("wrapped:stats") as Promise<WrappedStats | null>,
+		prefetch: () => ipcRenderer.send("wrapped:prefetch"),
 	},
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
@@ -1286,11 +1287,12 @@ const api = {
 		finishPaneSplit: (sessionId: string, requestId: string, opened: boolean) =>
 			ipcRenderer.invoke("cloud:finishPaneSplit", sessionId, requestId, opened) as Promise<void>,
 		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
-		signOut: (account?: string) => ipcRenderer.invoke("cloud:signOut", account) as Promise<boolean | undefined>,
+		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
 		providerAuthAvailable: (provider: string) => ipcRenderer.invoke("cloud:providerAuthAvailable", provider) as Promise<boolean>,
 		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
 		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
 			ipcRenderer.invoke("cloud:connectProviderAuth", input) as Promise<
+				| { accountId: string }
 				| string
 				| { secret: string; refreshToken?: string; expiresIn?: number; refreshTokenExpiresIn?: number }
 				| void

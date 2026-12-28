@@ -118,6 +118,8 @@ type SpawnConfig struct {
 	// consume inline binary data). Any file type is accepted except for
 	// explicitly blocked types (e.g., SVG for security reasons).
 	Attachments []SpawnAttachment
+	// RetainAttachmentSpace holds the request’s disk reservation for async projection.
+	RetainAttachmentSpace func() func() `json:"-"`
 
 	// Async asks for a Chat spawn that answers as soon as the session row and
 	// its conversation exist, leaving the worktree and the agent controller to
@@ -147,6 +149,10 @@ type SpawnConfig struct {
 	CloudOrigin *domain.CloudOrigin
 	// BrowserTemporary opens the session's browser signed out, with its own data.
 	BrowserTemporary bool
+	// Folder is the id or name of the folder a new worker is filed in, in the list that shows it. A new name makes
+	// the folder. The session service resolves it into FileIn.
+	Folder string
+	FileIn *domain.SessionFolder
 	// Transfer, when set, continues a session moved from another machine
 	// instead of starting a new conversation.
 	Transfer *SpawnTransfer
@@ -250,7 +256,31 @@ type SpawnTransfer struct {
 type SpawnAttachment struct {
 	// Ext is the file extension (including the leading dot, e.g. ".png")
 	// inferred from the attachment's declared MIME type, or ".bin" for unknown types.
-	Ext    string
-	Data   []byte
-	Upload string
+	Ext         string
+	Data        []byte
+	Upload      string
+	Fingerprint string
+	// OriginalName is a display hint. The daemon generates the storage path.
+	OriginalName string
+	Image        *ChatContent
+}
+
+// AttachmentNames keeps the display names in the order of the staged paths.
+func AttachmentNames(files []SpawnAttachment) []string {
+	names := make([]string, len(files))
+	for i, file := range files {
+		names[i] = file.OriginalName
+	}
+	return names
+}
+
+// AttachmentImages lists the native image inputs in attachment order.
+func AttachmentImages(files []SpawnAttachment) []ChatContent {
+	var images []ChatContent
+	for _, file := range files {
+		if file.Image != nil {
+			images = append(images, *file.Image)
+		}
+	}
+	return images
 }

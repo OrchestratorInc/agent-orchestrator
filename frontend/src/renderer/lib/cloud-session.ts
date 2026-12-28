@@ -14,8 +14,6 @@ export interface UseCloudSessionResult {
   status: CloudSessionStatus;
   signIn: (returnTo?: string) => void;
   signOut: () => Promise<void>;
-  /** Signs out only `account`; false when another account is signed in instead. */
-  signOutAccount: (account: string) => Promise<boolean>;
 }
 
 // The WorkOS AuthKit client id is public configuration (it appears in every
@@ -140,7 +138,7 @@ function subscribe(listener: () => void): () => void {
       // A change that brings a new signed-in user is a completed sign-in;
       // token refreshes re-send the same user and are not counted.
       noteCloudSession(s, false);
-      // Main signed the account out by itself, such as one deleted on another device.
+      // Main signed the account out by itself, such as after a revoked sign-in.
       if (!s && snapshot.session) keepOnlySidebarSnapshot(undefined);
       publishChange(s);
     });
@@ -164,14 +162,13 @@ export function watchSignedInAccount(accountId: string): { signal: AbortSignal; 
   return { signal: controller.signal, stop };
 }
 
-async function signOutAccount(account?: string): Promise<boolean> {
+async function signOut(): Promise<void> {
   const startedAt = changes;
   // A close right after main signed out would otherwise leave the account's sidebar on disk.
   forgetSidebarSnapshots();
   try {
-    if ((await aoBridge.cloud.signOut(account)) === false) return false;
+    await aoBridge.cloud.signOut();
     if (startedAt === changes) publishChange(null);
-    return true;
   } finally {
     resumeSidebarSnapshots();
   }
@@ -189,7 +186,5 @@ export function useCloudSession(): UseCloudSessionResult {
     void aoBridge.cloud.signIn();
   };
 
-  const signOut = async () => { await signOutAccount(); };
-
-  return { configured, session, status, signIn, signOut, signOutAccount };
+  return { configured, session, status, signIn, signOut };
 }
