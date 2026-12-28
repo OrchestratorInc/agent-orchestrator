@@ -19,6 +19,11 @@ func (c *DeviceTestsController) Register(r chi.Router) {
 	r.Post("/device-tests", c.handle)
 }
 
+type deviceTestAction struct {
+	Action    string `json:"action"`
+	RequestID string `json:"requestId"`
+}
+
 func (c *DeviceTestsController) handle(w http.ResponseWriter, r *http.Request) {
 	if c.Runner == nil {
 		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "error", "not_implemented", "Device testing is not available on this host.", nil)
@@ -33,6 +38,15 @@ func (c *DeviceTestsController) handle(w http.ResponseWriter, r *http.Request) {
 
 	if len(body) == 0 || string(body) == "null" {
 		c.poll(w, r)
+		return
+	}
+
+	var action deviceTestAction
+	if err := json.Unmarshal(body, &action); err == nil && action.Action == "cancel" {
+		if action.RequestID != "" {
+			c.Runner.CancelTest(action.RequestID)
+		}
+		envelope.WriteJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
 		return
 	}
 

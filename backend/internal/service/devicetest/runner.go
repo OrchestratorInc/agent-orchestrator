@@ -60,6 +60,7 @@ type Runner struct {
 
 type run struct {
 	req    StartRequest
+	cancel context.CancelFunc
 	done   chan struct{}
 	result *Result
 	err    error
@@ -126,17 +127,19 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 		}
 	}
 
-	rn := &run{req: req, done: make(chan struct{})}
+	runCtx, runCancel := context.WithCancel(context.Background())
+	rn := &run{req: req, cancel: runCancel, done: make(chan struct{})}
 	r.runs[req.RequestID] = rn
 	r.mu.Unlock()
 
 	go func() {
 		defer close(rn.done)
-		if err := p.Install(context.Background(), req.DeviceID, artifactPath); err != nil {
+		defer runCancel()
+		if err := p.Install(runCtx, req.DeviceID, artifactPath); err != nil {
 			rn.result = &Result{Passed: false, Summary: fmt.Sprintf("install failed: %v", err)}
 			return
 		}
-		result, err := p.RunTest(context.Background(), req.DeviceID, req.TestPlan)
+		result, err := p.RunTest(runCtx, req.DeviceID, req.TestPlan)
 		if err != nil {
 			rn.result = &Result{Passed: false, Summary: fmt.Sprintf("test execution failed: %v", err)}
 			return
@@ -145,6 +148,15 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	}()
 
 	return Status{Running: true}, nil
+}
+
+func (r *Runner) CancelTest(requestID string) {
+	r.mu.Lock()
+	rn, ok := r.runs[requestID]
+	r.mu.Unlock()
+	if ok && rn.cancel != nil {
+		rn.cancel()
+	}
 }
 
 func (r *Runner) PollTest(_ context.Context, requestID string) (Status, error) {
