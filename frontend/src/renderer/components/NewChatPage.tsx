@@ -12,6 +12,7 @@ import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { usePlaceLookup } from "../hooks/useLeaveMissingPlace";
 import { onRestoredPlace } from "../lib/recent-places";
+import { useShellMaybe } from "../lib/shell-context";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
@@ -350,13 +351,15 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		&& !(hostId ? hostWorkspaces : listedWorkspaces)?.some((workspace) => workspace.id === projectId);
 	const { org, ready: cloudReady } = useCloudOrg(!hostId);
 	const cloudUnread = cloudReady && (!org || Boolean(cloudError));
-	const projectMissing = projectUnlisted && (hostId ? hostListed && !hostFetching : listedWorkspaces !== undefined && !cloudUnread);
+	const shell = useShellMaybe();
+	const hostRemoved = Boolean(hostId) && shell?.remoteHostsSettled === true && !shell.remoteHosts?.some((host) => host.hostId === hostId);
+	const projectMissing = hostRemoved || (projectUnlisted && (hostId ? hostListed && !hostFetching : listedWorkspaces !== undefined && !cloudUnread));
 	// Only a list that answered clears the choice: the draft belongs to this host and project.
 	const { pending: projectLookupPending, gaveUp: projectLookupGaveUp } = usePlaceLookup(projectMissing, projectId, hostId);
 	useEffect(() => {
-		if (!projectMissing || projectLookupPending || projectLookupGaveUp || pendingLaunch || !onRestoredPlace(projectId)) return;
+		if (!projectMissing || projectLookupPending || projectLookupGaveUp || pendingLaunch || !onRestoredPlace(hostRemoved && hostId ? hostId : projectId)) return;
 		void navigate({ to: pagePath, search: {}, replace: true });
-	}, [navigate, pagePath, pendingLaunch, projectId, projectLookupGaveUp, projectLookupPending, projectMissing]);
+	}, [hostId, hostRemoved, navigate, pagePath, pendingLaunch, projectId, projectLookupGaveUp, projectLookupPending, projectMissing]);
 	const resolveLaunch = (clientMessageId: string) => {
 		clearPendingLaunch(hostKey, clientMessageId);
 		setLaunchRevision((revision) => revision + 1);
