@@ -1660,8 +1660,8 @@ function ChatWorkspaceContent({
 	);
 	const steerInQueue = steeringQueuedTurnIds !== undefined;
 	// The user's waiting message shows in the chat, not the dock, unless a failed turn they
-	// started or joined holds the queue.
-	const queuedInline = quietWork && !(sendResumesQueue &&
+	// started or joined holds the queue, or in Cloud no turn runs for it to wait behind.
+	const queuedInline = quietWork && !(session?.cloud && turn?.state !== "running") && !(sendResumesQueue &&
 		(!(wakeTurnIds ?? daemonTurnIds(snapshot)).has(latestSettledTurn?.id ?? "") ||
 			snapshot.items.some((item) => item.turnId === latestSettledTurn?.id && isHumanSteer(item)))) || queuedInChat;
 	const visibleQueuedMessages = useMemo(

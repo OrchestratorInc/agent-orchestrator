@@ -2207,6 +2207,10 @@ describe("Orchestrator V2 chat", () => {
 		const busy: ConversationActivity = { ...command("t3", 3, "gh pr checks"), status: "running" };
 		const typed = (turnId: string, text: string): ConversationMessage => ({ ...reply(turnId, 4, text), id: `${turnId}-typing`, streaming: true });
 		const workingRows = () => [...screen.queryAllByTestId("bot-working-bubble"), ...screen.queryAllByTestId("live-working-label")];
+		const cloudSession = {
+			id: "session-1", workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Orchestrator", provider: "claude-code", kind: "orchestrator",
+			mode: "chat", status: "working", updatedAt: at(4), activity: { state: "active", lastActivityAt: at(4) }, prs: [], cloud: { orgId: "org-1" },
+		} satisfies WorkspaceSession;
 
 		const joinedBy = (sequence: number): ConversationActivity => ({
 			kind: "activity", id: "steer-1", turnId: "t3", sequence, revision: 0, activityKind: "system", status: "completed",
@@ -2336,10 +2340,6 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
 			waiting.unmount();
 
-			const cloudSession = {
-				id: "session-1", workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Orchestrator", provider: "claude-code", kind: "orchestrator",
-				mode: "chat", status: "working", updatedAt: at(4), activity: { state: "active", lastActivityAt: at(4) }, prs: [], cloud: { orgId: "org-1" },
-			} satisfies WorkspaceSession;
 			const cloud = show(running("t3", [wake, busy, ask], ["t4"]), { session: cloudSession });
 			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).not.toBeNull();
 			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
@@ -2491,8 +2491,15 @@ describe("Orchestrator V2 chat", () => {
 		it("keeps the queue dock for a message a failed turn of the user's own holds", () => {
 			const value = snapshot([human("t3", 3, "Check CI"), { ...human("t4", 4, "What is the status?"), delivery: "queued" }]);
 			value.turns = value.turns.map((turn) => turn.id === "t3" ? { ...turn, state: "failed", error: "boom" } : { ...turn, state: "queued", completedAt: undefined });
-			show(value);
+			const local = show(value);
 			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).toBeNull();
+			local.unmount();
+
+			value.turns = value.turns.map((turn) => turn.id === "t3" ? { ...turn, errorMessage: "You've hit your usage limit.", usageLimit: { autoResume: false } } : turn);
+			show(value, { session: cloudSession });
+			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).toBeNull();
+			expect(screen.getByText("1 Queued Message")).toBeInTheDocument();
+			expect(workingRows()).toHaveLength(0);
 		});
 	});
 
