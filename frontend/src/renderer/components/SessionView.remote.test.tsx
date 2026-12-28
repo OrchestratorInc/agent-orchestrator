@@ -1,11 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createHashHistory } from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { typeInLexicalEditor } from "../test/lexical";
 import { setChatDraftBoundary } from "../lib/chat-draft-boundary";
 import { sessionUiKey } from "../lib/hosts";
 import { aoBridge } from "../lib/bridge";
+import { restoreRecentPlaces, trackRecentPlaces } from "../lib/recent-places";
 import { useUiStore } from "../stores/ui-store";
 
 const { localGet, localPost, remoteConnect } = vi.hoisted(() => ({ localGet: vi.fn(), localPost: vi.fn(), remoteConnect: vi.fn() }));
@@ -311,6 +313,22 @@ it("says access was rejected and offers to pair again once a refusing host's ses
 	</QueryClientProvider>);
 	expect(await screen.findByRole("status")).toHaveTextContent("Access rejected");
 	expect(screen.getByRole("button", { name: "Pair again" })).toBeInTheDocument();
+});
+
+it("steps off a session reopened from the last run when its host refuses access", async () => {
+	vi.spyOn(aoBridge.recentPlaces, "read").mockReturnValueOnce({ at: 1, places: [{ at: 0, href: "/usage" }, { at: 1, href: "/host/box-a/session/session-1" }] });
+	await restoreRecentPlaces();
+	const history = createHashHistory();
+	const stop = trackRecentPlaces(history);
+	const shell = { remoteHostsSettled: true, remoteHosts: [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001", status: "offline", failureReason: "unauthorized" }], retryRemoteHosts: vi.fn() } as unknown as ShellContextValue;
+	render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<ShellProvider value={shell}><TooltipProvider><SessionTopbarProvider><PageTopbarSurface notifications><SessionView hostId="box-a" sessionId="session-1" /></PageTopbarSurface></SessionTopbarProvider></TooltipProvider></ShellProvider>
+	</QueryClientProvider>);
+	await waitFor(() => expect(history.location.pathname).toBe("/usage"));
+	expect(screen.queryByRole("button", { name: "Pair again" })).not.toBeInTheDocument();
+	stop();
+	history.destroy();
+	window.history.pushState(null, "", "/");
 });
 
 it("resumes an exited remote agent on its own host when the chat opens, without the stopped banner", async () => {

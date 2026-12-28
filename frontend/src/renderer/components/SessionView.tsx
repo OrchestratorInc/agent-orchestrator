@@ -4435,14 +4435,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			});
 		},
 	);
-	if (!session && hostId && refusingHost) {
-		return (
-			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
-				<PageTopbar />
-				<HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} />
-			</div>
-		);
-	}
 	// A Cloud tab may arrive before the paginated workspace cache contains its
 	// row. Keep the session surface (and its switch control) mounted while the
 	// direct control-plane lookup is in flight; only show "not found" after
@@ -4452,6 +4444,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	const sessionMissing = !session && (hostId ? !remoteSessionQuery.isLoading && remoteListSettled : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving);
 	const leaving = useLeaveMissingPlace(sessionMissing && (Boolean(hostId) || workspaceQuery.isSuccess), sessionId, hostId,
 		!session && !sessionMissing && (Boolean(hostId) || (cloudSessionResolving && workspaceQuery.isSuccess)), projectId);
+	if (!session && hostId && refusingHost && !leaving) {
+		return (
+			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
+				<PageTopbar />
+				<HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} />
+			</div>
+		);
+	}
 	if (sessionMissing) {
 		const remoteError = hostId ? t(remoteCode === "BAD_PASSWORD" ? "remote.hostUnauthorized"
 			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"
