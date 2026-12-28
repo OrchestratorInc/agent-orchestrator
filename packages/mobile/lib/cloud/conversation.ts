@@ -125,6 +125,7 @@ function mobileItem(item: ConversationItem, session: CloudSession, events: reado
 		delete raw.mentions;
 		delete raw.asideId;
 		delete raw.fromAside;
+		if (raw.origin !== "automation") raw.senderSessionId = raw.senderProjectId = raw.senderDisplayName = undefined;
 		if (raw.content) {
 			const quotes = raw.content.filter((part) => part.type === "excerpt");
 			if (quotes.length) raw.content = quotes;

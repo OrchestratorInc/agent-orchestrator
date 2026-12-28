@@ -595,11 +595,12 @@ describe("prompt authors in a shared session", () => {
 		const events = [
 			event("chat.user_message", { turnId: "t1", text: "Theirs", authorUserId: "ann", authorName: "Ann" }),
 			event("chat.turn_completed", { turnId: "t1" }),
-			event("chat.user_message", { turnId: "t2", text: "Mine", authorUserId: "me", authorName: "Me" }),
+			event("chat.user_message", { turnId: "t2", text: "Mine", authorUserId: "me", authorName: "Me", senderSessionId: "parent", senderProjectId: "project", senderDisplayName: "Orchestrator" }),
 		];
 		const snapshot = cloudConversationSnapshot(session(), events, { viewerUserId: "me" });
 		const prompts = snapshot.items.flatMap((item) => item.kind === "message" && item.role === "user" ? [[item.text, item.authorName]] : []);
 		expect(prompts).toEqual([["Theirs", "Ann"], ["Mine", undefined]]);
+		expect(snapshot.items.find((item) => item.kind === "message" && item.text === "Mine")).toMatchObject({ senderSessionId: undefined, senderProjectId: undefined, senderDisplayName: undefined });
 	});
 });
 
