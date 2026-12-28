@@ -18532,6 +18532,61 @@ paths:
         the session moves
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/move/cancel:
+    post:
+      operationId: cancelSessionMove
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveCancelRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Cancel a move to AO Cloud: the session, its branch and its files stay
+        here as they were, and its agent stays stopped. Refused with MOVE_TOO_LATE
+        once the session is marked as moved'
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/move/complete:
     post:
       operationId: completeSessionMove
@@ -22792,6 +22847,46 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Clean up terminated session workspaces
+      tags:
+      - sessions
+  /api/v1/sessions/move/cancel:
+    post:
+      operationId: cancelSessionMoveHere
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveCancelRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel a move from AO Cloud and remove what it made here. Refused with
+        MOVE_TOO_LATE once its agent starts here
       tags:
       - sessions
   /api/v1/sessions/move/clone:
@@ -30475,6 +30570,9 @@ components:
       type: object
     ControllersMoveTargetsResponse:
       properties:
+        cancellable:
+          description: cancelSessionMoveHere can cancel a move to this computer.
+          type: boolean
         repositories:
           description: Every repoKey was taken into account.
           type: boolean
@@ -32835,6 +32933,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         timeoutSeconds:
           description: 'Watch only: wake the orchestrator if it has not fired this
@@ -33978,6 +34077,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         fireMode:
           enum:
@@ -35601,6 +35701,15 @@ components:
       required:
       - ended
       type: object
+    MoveCancelRequest:
+      properties:
+        moveId:
+          maxLength: 64
+          minLength: 1
+          type: string
+      required:
+      - moveId
+      type: object
     MoveChange:
       properties:
         path:
@@ -35854,6 +35963,9 @@ components:
             Absent when they cannot be read.
         branch:
           type: string
+        cancellable:
+          description: cancelSessionMove can cancel this session's move.
+          type: boolean
         changes:
           items:
             $ref: '#/components/schemas/MoveChange'

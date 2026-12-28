@@ -274,6 +274,11 @@ type BotMention struct {
 	CreatedAt       time.Time
 }
 
+type CancelledMove struct {
+	MoveID      string
+	CancelledAt time.Time
+}
+
 type ChangeLog struct {
 	Seq       int64
 	ProjectID *domain.ProjectID
@@ -571,6 +576,11 @@ type ModelUsageEvent struct {
 	BillingProviderSource sql.NullString
 	ServiceTier           sql.NullString
 	ProviderMessageID     sql.NullString
+}
+
+type MoveCloneFolder struct {
+	Path      string
+	CreatedAt time.Time
 }
 
 type Notification struct {
