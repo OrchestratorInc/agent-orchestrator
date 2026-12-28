@@ -2843,11 +2843,23 @@ textarea,
 .sidebar-tree[data-tree-folders] {
 	--tree-arm-y: calc(var(--spacing) * 4);
 	--tree-gap: calc(var(--spacing) * 0.5);
+	/* The list's top edge to its first row: 2px padding, plus a detailed row's 2px margin. */
+	--tree-lead: calc(var(--spacing) * 0.5);
 }
 
 .sidebar-tree[data-tree-folders="detailed"] {
 	--tree-arm-y: calc(var(--spacing) * 3.75);
 	--tree-gap: calc(var(--spacing) * 1.5);
+	--tree-lead: calc(var(--spacing) * 1);
+}
+
+/* A first row's piece stops at its list's top edge, as a list without folders does, never in the pill above. */
+.sidebar-tree[data-tree-folders] .sidebar-tree-item {
+	--tree-reach: var(--tree-gap);
+}
+
+.sidebar-tree[data-tree-folders] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:first-child {
+	--tree-reach: var(--tree-lead);
 }
 
 /* A folder's sessions hang under its icon: the row's 8px inset plus half the 14px icon. */
@@ -2871,7 +2883,7 @@ textarea,
 
 .sidebar-tree[data-tree-folders] .sidebar-tree-item:not(:last-child)::after {
 	display: block;
-	top: calc(-1 * var(--tree-gap));
+	top: calc(-1 * var(--tree-reach));
 	bottom: 0;
 	left: calc(var(--tree-x) - var(--tree-stroke) / 2);
 	width: var(--tree-stroke);
@@ -2881,10 +2893,10 @@ textarea,
 /* The last row's spine piece stops where its elbow starts. */
 .sidebar-tree[data-tree-folders]:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::before {
 	display: block;
-	top: calc(-1 * var(--tree-gap));
+	top: calc(-1 * var(--tree-reach));
 	left: calc(var(--tree-x) - var(--tree-stroke) / 2);
 	width: var(--tree-stroke);
-	height: calc(var(--tree-gap) + var(--tree-arm-y) - var(--tree-elbow));
+	height: calc(var(--tree-reach) + var(--tree-arm-y) - var(--tree-elbow));
 	background: var(--tree-line);
 }
 
