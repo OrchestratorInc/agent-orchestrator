@@ -3840,6 +3840,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 
 	const tabChatPaneProps = (chat: WorkspaceSession) => ({
+		tabChat: true,
 		assetBaseUrl: remoteBase,
 		onOpenFile: handleOpenFile,
 		onOpenLinkInBrowser: browserView.openLink,

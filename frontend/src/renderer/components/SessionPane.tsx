@@ -33,6 +33,7 @@ export function SessionPane({
 	onOpenFile,
 	onOpenLinkInBrowser,
 	onOpenTerminal,
+	tabChat = false,
 }: {
 	session: WorkspaceSession;
 	/** The sessions of its project, for the sessions a PR's hover card lists. */
@@ -48,12 +49,13 @@ export function SessionPane({
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	/** Offered when the chat could not start. */
 	onOpenTerminal?: () => void;
+	tabChat?: boolean;
 }) {
 	const { t } = useTranslation();
 	// A pane off screen sits in a hidden Activity, which lets the lease go.
 	useChatViewLease(session.id, session.hostId, session.mode === "chat" && !session.cloud && daemonReady);
 	const prOwners = useChatPROwners(session, projectSessions);
-	if (session.provisionState === "failed" && session.kind === "subagent") {
+	if (tabChat && session.provisionState === "failed") {
 		return (
 			<div className="flex h-full flex-col items-center justify-center gap-2 bg-background px-6">
 				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />

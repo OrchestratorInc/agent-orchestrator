@@ -1316,13 +1316,18 @@ describe("SessionView", () => {
 		}
 	});
 
-	it("shows a chat opened in a tab over the session's own, and closing the tab ends only that chat", () => {
+	it("shows a chat opened in a tab over the session's own, says when one failed, and closing the tab ends only that chat", () => {
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
-		tabChatsState.chats = [{ ...worker, id: "tab-1", kind: "subagent", mode: "chat", title: "Codex", provider: "codex" }];
+		tabChatsState.chats = [
+			{ ...worker, id: "tab-1", kind: undefined, mode: "chat", title: "Codex", provider: "codex" },
+			{ ...worker, id: "tab-2", kind: undefined, mode: "chat", title: "Claude Code", provider: "claude-code", provisionState: "failed" },
+		];
 		try {
 			render(<SessionView sessionId="sess-1" />);
 			const pane = document.querySelector('[data-tab-chat="tab-1"]')!;
 			expect(pane).toHaveClass("invisible");
+			act(() => activatePRTab("sess-1", tabChatTab("tab-2")));
+			expect(document.querySelector('[data-tab-chat="tab-2"]')).toHaveTextContent("Session failed to start");
 			act(() => activatePRTab("sess-1", tabChatTab("tab-1")));
 			expect(pane).not.toHaveClass("invisible");
 			fireEvent.click(screen.getByRole("button", { name: "Close Codex", hidden: true }));
