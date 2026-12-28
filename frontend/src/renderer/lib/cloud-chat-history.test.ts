@@ -4,7 +4,6 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CloudCpChatEventsResponse, CloudCpClientEvent } from "./cloud-cp";
 import {
 	CLOUD_CHAT_NEWEST,
-	CLOUD_CHAT_PAGE_TIMEOUT_MS,
 	CLOUD_CHAT_READ_BACK_PAGES,
 	cloudChatEventsKey,
 	cloudChatHistoryKey,
@@ -97,19 +96,38 @@ describe("readCloudChatEvents", () => {
 });
 
 describe("loadCloudChatHistory", () => {
-	it("gives up on a read that hangs and asks again, waiting longer each time", async () => {
-		const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
-			const controller = new AbortController();
-			setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms / 1_000);
-			return controller.signal;
-		});
-		onTestFinished(() => timeout.mockRestore());
+	it.each([
+		["asks again when a read hangs", [Infinity, Infinity, 1_000], 46_000, 3],
+		["takes a slow read's answer when it lands before the next one's", [20_000, 20_000], 20_000, 2],
+		["keeps a slow read when the one beside it fails", [20_000, -1_000], 20_000, 2],
+	])("%s", async (_, answers, takes, asks) => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
 		const cp = client();
-		cp.listChatEvents.mockReturnValueOnce(new Promise(() => undefined)).mockReturnValueOnce(new Promise(() => undefined)).mockResolvedValueOnce(back([event(40)], true));
-		const queryClient = new QueryClient();
-		const events = await queryClient.fetchQuery({ queryKey: cloudChatEventsKey(ORG, SESSION), retry: 3, retryDelay: 0, queryFn: () => loadCloudChatHistory(queryClient, cp, ORG, SESSION) });
+		for (const ms of answers) {
+			cp.listChatEvents.mockImplementationOnce(() => new Promise((resolve, reject) => {
+				if (Number.isFinite(ms)) setTimeout(() => ms < 0 ? reject(new Error("refused")) : resolve(back([event(40)], true)), Math.abs(ms));
+			}));
+		}
+		const started = Date.now();
+		const read = loadCloudChatHistory(new QueryClient(), cp, ORG, SESSION).then((events) => ({ events, took: Date.now() - started }));
+		await vi.advanceTimersByTimeAsync(takes);
+		const { events, took } = await read;
 		expect(sequences(events)).toEqual([40]);
-		expect(timeout.mock.calls.map(([ms]) => ms / CLOUD_CHAT_PAGE_TIMEOUT_MS)).toEqual([1, 2, 4]);
+		expect(took).toBe(takes);
+		expect(cp.listChatEvents).toHaveBeenCalledTimes(asks);
+	});
+
+	it("reports a refused read as it came, and one that never answers", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		const cp = client();
+		const refusal = new Error("refused");
+		cp.listChatEvents.mockRejectedValueOnce(refusal).mockReturnValue(new Promise(() => undefined));
+		await expect(loadCloudChatHistory(new QueryClient(), cp, ORG, SESSION)).rejects.toBe(refusal);
+		const unanswered = expect(loadCloudChatHistory(new QueryClient(), cp, ORG, SESSION)).rejects.toMatchObject({ name: "TimeoutError" });
+		await vi.advanceTimersByTimeAsync(165_000);
+		await unanswered;
 	});
 
 	it("records what the newest page holds", async () => {

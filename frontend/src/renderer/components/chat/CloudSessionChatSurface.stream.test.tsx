@@ -156,23 +156,29 @@ describe("CloudSessionChatSurface event stream", () => {
 		view.unmount();
 	});
 
-	it("shows a reply again within seconds of a reconnect whose history read hangs", async () => {
+	it("after a reconnect whose history read hangs, shows a reply at once and a long replay only when it has caught up", async () => {
 		const view = renderView(<CloudSessionChatSurface session={session} />);
 		await waitFor(() => expect(chatStream()?.emit).toBeDefined());
 		cloudMocks.listChatEvents.mockReturnValue(new Promise(() => undefined));
-		const first = chatStream()!;
 		vi.useFakeTimers({ shouldAdvanceTime: true });
-		act(() => first.emit!({ type: "end" } as CloudCpStreamEvent));
-		await act(async () => { await vi.advanceTimersByTimeAsync(2_200); });
-		const second = streams.at(-1)!;
-		expect(second).not.toBe(first);
-		const reply = { sessionId: session.id, sequence: 4, type: "chat.assistant_delta", payload: { text: "more" }, createdAt: session.updatedAt };
-		act(() => second.emit!({ type: "chunk", data: `data: ${JSON.stringify(reply)}\n\n` }));
-		const held = () => view.queryClient.getQueryData<{ sequence: number }[]>(["cloud-chat-events", "org-1", session.id])?.at(-1)?.sequence;
-		await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-		expect(held()).toBe(3);
-		await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
-		expect(held()).toBe(4);
+		const reconnect = async () => {
+			const previous = streams.at(-1)!;
+			act(() => previous.emit!({ type: "end" }));
+			await act(async () => { await vi.advanceTimersByTimeAsync(2_200); });
+			expect(streams.at(-1)).not.toBe(previous);
+		};
+		const newestAfter = async (sequence: number, ageMs: number, waitMs = 3_000) => {
+			const event = { sessionId: session.id, sequence, type: "chat.assistant_delta", payload: { text: "more" }, createdAt: new Date(Date.now() - ageMs).toISOString() };
+			act(() => streams.at(-1)!.emit!({ type: "chunk", data: `data: ${JSON.stringify(event)}\n\n` }));
+			await act(async () => { await vi.advanceTimersByTimeAsync(waitMs); });
+			return view.queryClient.getQueryData<{ sequence: number }[]>(["cloud-chat-events", "org-1", session.id])?.at(-1)?.sequence;
+		};
+		await reconnect();
+		expect(await newestAfter(4, 0, 200)).toBe(4);
+		await reconnect();
+		expect(await newestAfter(5, 20 * 60_000)).toBe(4);
+		expect(await newestAfter(6, 10 * 60_000)).toBe(4);
+		expect(await newestAfter(7, 1_000, 200)).toBe(7);
 		view.unmount();
 	});
 

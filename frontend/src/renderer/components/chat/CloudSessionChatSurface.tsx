@@ -619,8 +619,8 @@ const STREAM_FLUSH_MS = 32;
 const STREAM_HOLD_STEP_MS = 100;
 /** How long a cached chat holds stream events for that read, so a hung one cannot freeze it. */
 const STREAM_CATCH_UP_MAX_MS = 15_000;
-/** The same after a reconnect, where a reply may be under way. */
-const STREAM_RECONNECT_HOLD_MAX_MS = 2_500;
+/** After a reconnect, a replay that reaches events this recent has caught up (allowing for clock skew). */
+const STREAM_CAUGHT_UP_MS = 30_000;
 /** How far before a chat opened its stream starts, allowing for clock skew, when nothing was cached. */
 const STREAM_OPEN_OVERLAP_MS = 30_000;
 /** How often the chat's events are read while its stream is up: a safety net. */
@@ -647,6 +647,7 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	const queryClient = useQueryClient();
 	const batch = useRef<{ key: string; events: CloudCpClientEvent[]; timer?: number }>({ key: "", events: [] });
 	const catchUpUntil = useRef(0);
+	const reconnected = useRef(false);
 	/** The newest event cached as the chat opened, until its stream is up. */
 	const openedAfter = useRef<number>(undefined);
 	/** When the chat opened, until its stream is up. */
@@ -658,6 +659,7 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 		catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
 		openedAt.current = Date.now();
 		startedLate.current = false;
+		reconnected.current = false;
 		openedAfter.current = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId])?.at(-1)?.sequence;
 		return () => {
 			if (batch.current.timer !== undefined) window.clearTimeout(batch.current.timer);
@@ -674,7 +676,8 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 			if (!pending.events.length || batch.current !== pending) return;
 			const queryKey = ["cloud-chat-events", orgId, sessionId];
 			const read = queryClient.getQueryState<CloudCpClientEvent[]>(queryKey);
-			if (read?.data === undefined || (read.fetchStatus === "fetching" && Date.now() < catchUpUntil.current)) {
+			const caughtUp = reconnected.current && Math.abs(Date.now() - Date.parse(pending.events.at(-1)!.createdAt)) < STREAM_CAUGHT_UP_MS;
+			if (read?.data === undefined || (read.fetchStatus === "fetching" && !caughtUp && Date.now() < catchUpUntil.current)) {
 				pending.timer = window.setTimeout(flush, STREAM_HOLD_STEP_MS);
 				return;
 			}
@@ -709,7 +712,8 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 		if (startedLate.current) skipCloudSessionEvents({ baseUrl, orgId, sessionId });
 		startedLate.current = false;
 		if (openedFor.current === streamKey) {
-			catchUpUntil.current = Date.now() + STREAM_RECONNECT_HOLD_MAX_MS;
+			reconnected.current = true;
+			catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
 			void queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", orgId, sessionId] });
 		}
 		openedFor.current = streamKey;
