@@ -1,7 +1,6 @@
 import { WorkerLabelContext, useWorkerLabels } from "./WorkerLabelContext";
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
-import { IS_DEV } from "../lib/is-dev";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useMutationState, useQueryClient } from "@tanstack/react-query";
@@ -70,6 +69,7 @@ import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
 import { setSessionPreviewDragSuppressed, useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
 import { type AppShortcutId, effectiveShortcutBindings, shortcutBindingKeys } from "../../shared/shortcuts";
+import { wrappedInSeason } from "../../shared/wrapped";
 import {
 	ContextMenu,
 	ContextMenuContent,
@@ -1226,7 +1226,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							trailing={artifactTotal > 0 ? String(artifactTotal) : undefined}
 						/>
 					</SidebarMenuItem>
-					{IS_DEV ? (
+					{wrappedInSeason() ? (
 						<SidebarMenuItem>
 							<SidebarTopNavRow
 								active={selection.isWrapped}
@@ -1291,7 +1291,7 @@ export const SidebarV2 = memo(function SidebarV2({
 					) : null}
 				</SidebarMenu>
 				</>
-				) : IS_DEV ? (
+				) : wrappedInSeason() ? (
 					<SidebarMenu className="mb-2">
 						<SidebarMenuItem>
 							<SidebarTopNavRow
@@ -2089,7 +2089,7 @@ function OrchestratorsSection({
 }
 
 const PLACE_SORTABLE_DATA = { kind: "place" } as const;
-const PLACE_LABEL_CLASS = "group/place-label flex h-7 shrink-0 items-center gap-1.5 pl-1.5 pr-1 pt-1 text-label text-passive";
+const PLACE_LABEL_CLASS = "group/place-label flex h-7 shrink-0 items-center gap-1.5 pl-1.5 pr-1 pt-1 text-label text-passive hover:text-foreground has-focus-visible:text-foreground data-[state=open]:text-foreground has-data-[state=open]:text-foreground hover:**:data-person-avatar:text-foreground";
 
 /** A group label's name, which folds the group; its caret shows on hover or keyboard focus. */
 function PlaceLabelToggle({ label, collapsed, leading, ...props }: { label: string; collapsed: boolean; leading?: ReactNode } & Omit<ComponentProps<typeof Pressable>, "children" | "className">) {
@@ -2097,7 +2097,7 @@ function PlaceLabelToggle({ label, collapsed, leading, ...props }: { label: stri
 		<Pressable
 			{...props}
 			aria-expanded={!collapsed}
-			className="group/place-toggle flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+			className="group/place-toggle flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:**:data-person-avatar:text-foreground"
 			data-orchestrator-place-toggle=""
 			type="button"
 		>
@@ -2736,7 +2736,10 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									<SessionStatusDot indicator={indicator} session={orchestrator} />
 								) : unreadCount > 0 ? (
 									<span
-										className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-caption font-medium leading-none tabular-nums text-primary-foreground"
+										className={cn(
+											"inline-flex h-3 min-w-3 shrink-0 items-center justify-center rounded-full bg-primary px-0.5 text-glyph font-medium leading-none tabular-nums text-primary-foreground",
+											detailed && "mb-0.5 mt-auto",
+										)}
 										data-unread-count=""
 									>
 										{unreadBadgeText}
@@ -2915,7 +2918,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 						{folder.collapsed ? null : entries.map(renderRow)}
 					</ProjectFolder>
 				)) : null}
-				{folderScope ? <FolderDraftRow folders={folders} projectRef={projectRef} scope={folderScope} /> : null}
+				{folderScope ? <FolderDraftRow detailed={detailed} folders={folders} projectRef={projectRef} scope={folderScope} /> : null}
 				{arranged.rest.map(renderRow)}
 			</FlatSessionList>
 		</div>
@@ -3572,7 +3575,7 @@ function SessionListView({
 						{folder.collapsed ? null : filed.map((entry) => renderRow(entry, true))}
 					</ProjectFolder>
 				))}
-				<FolderDraftRow flat folders={folders} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} />
+				<FolderDraftRow detailed={detailed} flat folders={folders} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} />
 				{arranged.rest.map((entry) => renderRow(entry))}
 			</FlatSessionList>
 		</div>
@@ -3605,7 +3608,7 @@ function SessionListView({
 }
 
 /** Who shared sessions with this person: a person by name, a teammate by id, a team, or someone unnamed. */
-type Sharer = { key: string; name?: string; userId?: string; team?: string };
+type Sharer = { key: string; name?: string; avatarUrl?: string; userId?: string; team?: string };
 type SharedGroup = { sharer: Sharer; group: string; entries: SidebarListEntry[] };
 type SharedSection = SharedGroup & { label: string; named: boolean };
 
@@ -3620,7 +3623,7 @@ function sessionSharer(session: WorkspaceSession, workspace: WorkspaceSummary, c
 	if (workspace.shared || cloud.shared) {
 		const share = workspace.shared;
 		const source = share?.sessions?.[session.id] ?? share?.wholeProject ?? share;
-		if (source?.byName) return { key: `name:${source.byName}`, name: source.byName };
+		if (source?.byName) return { key: `name:${source.byName}`, name: source.byName, avatarUrl: source.byAvatarUrl };
 		const team = source?.viaTeamName ?? cloud.sharedVia;
 		return team ? { key: `team:${team}`, team } : { key: "someone" };
 	}
@@ -3628,12 +3631,13 @@ function sessionSharer(session: WorkspaceSession, workspace: WorkspaceSummary, c
 	return creator && cloudUserId && creator !== cloudUserId ? { key: `user:${creator}`, userId: creator } : undefined;
 }
 
-/** Each sharer's name, and the groups in the Standalone sessions sort: by name, or the latest activity first. */
+/** Each sharer's name and photo, and the groups in the Standalone sessions sort: by name, or the latest activity first. */
 function labelSharedGroups(groups: readonly SharedGroup[], members: readonly CloudCpOrgMember[] | undefined, sort: SidebarSessionSort, someone: string): SharedSection[] {
-	const names = new Map((members ?? []).map((member) => [member.userId, member.displayName || member.email]));
+	const teammates = new Map((members ?? []).map((member) => [member.userId, member]));
 	const sections = groups.map(({ sharer, ...group }): SharedSection => {
-		const name = sharer.name ?? sharer.team ?? (sharer.userId ? names.get(sharer.userId) : undefined);
-		return { ...group, sharer, label: name || someone, named: Boolean(name) };
+		const teammate = sharer.userId ? teammates.get(sharer.userId) : undefined;
+		const name = sharer.name ?? sharer.team ?? (teammate?.displayName || teammate?.email);
+		return { ...group, sharer: teammate?.avatarUrl ? { ...sharer, avatarUrl: teammate.avatarUrl } : sharer, label: name || someone, named: Boolean(name) };
 	});
 	if (sort === "name") return sections.sort((a, b) => a.label.localeCompare(b.label));
 	const latest = (section: SharedSection) => Math.max(...section.entries.map((entry) => sessionLastMessageTimestamp(entry.session)));
@@ -3661,7 +3665,7 @@ function SharedSessionsList({ sections, activeKey, onOpenEntry, onKilled, onReor
 							<PlaceLabelToggle
 								collapsed={collapsed}
 								label={label}
-								leading={!named ? null : sharer.team ? <TeamTile name={label} size="xs" /> : <PersonAvatar name={label} size="xs" />}
+								leading={!named ? null : sharer.team ? <TeamTile name={label} size="xs" /> : <PersonAvatar avatarUrl={sharer.avatarUrl} name={label} size="xs" />}
 								onClick={() => setSharerCollapsed(sharer.key, !collapsed)}
 							/>
 						</div>
@@ -4944,7 +4948,7 @@ function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<typeof us
 	}, [listId, selectedIndex, query]);
 	return (
 		<>
-			<div className="flex shrink-0 flex-col px-2 pb-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
+			<div className="flex shrink-0 flex-col px-2 pb-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5" data-sidebar-settings-nav="">
 				{state === "collapsed" ? (
 					<SidebarMenu>
 						<SidebarMenuItem>

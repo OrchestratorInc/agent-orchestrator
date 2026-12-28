@@ -17089,6 +17089,9 @@ components:
           type: string
         sharedByName:
           type: string
+        sharedByAvatarUrl:
+          type: string
+          description: Profile photo from the sign-in provider. Omitted when unavailable.
         viaTeamId:
           type: string
           format: uuid
@@ -18010,6 +18013,23 @@ components:
         agentSessionId:
           type: string
           description: Provider-native conversation identity to resume when present.
+        projectRepositories:
+          type: object
+          additionalProperties: false
+          required: [urls]
+          description: >-
+            The project's current repositories, on an Orchestrator V2
+            orchestrator's turn that carries the note that its identity
+            changed, sent only to a worker that reports the
+            workspace.project-repositories capability. That worker checks
+            out each one its workspace lacks beside its main checkout. Absent
+            on any other turn.
+          properties:
+            urls:
+              type: array
+              description: Repository URLs, the main repository first; empty when the project has none.
+              items:
+                type: string
     WorkerClaimTurnResponse:
       type: object
       additionalProperties: false
