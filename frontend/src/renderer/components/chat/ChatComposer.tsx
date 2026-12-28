@@ -1939,7 +1939,8 @@ export const ChatComposer = memo(function ChatComposer({
 			? "chat.draft.retryEdit"
 			: showsSteer && !sendsDirectly ? "Steer message" : queuesDraft && !showsSteer ? "Queue message" : "Send message");
 	const canStopTurn = Boolean(
-		willQueue && onInterrupt && !controlsDisabled && !hasDraft && !savingQueuedEdit,
+		willQueue && onInterrupt && !disabled && !savingQueuedEdit &&
+			((optimisticSend && durableDelivery?.cloudSwitch) || (!submitting && !hasDraft)),
 	);
 	// Typing a draft turns the button back into Send, so after a stop the user can
 	// still ask something else instead.
@@ -4212,7 +4213,11 @@ export const ChatComposer = memo(function ChatComposer({
 	const stripDelivery = unsent ?? retryingDelivery;
 	const unsentStrip = stripDelivery?.draft ? (
 		<UnsentMessageStrip
-			text={stripDelivery.draft.text}
+			text={[
+				stripDelivery.draft.text,
+				...stripDelivery.excerpts?.map((ref) => [ref.text, ref.comment].filter(Boolean).join(" — ")) ?? [],
+				...stripDelivery.fileReferences?.map((ref) => `${ref.path}:${ref.line}`) ?? [],
+			].filter(Boolean).join("\n")}
 			attachmentCount={stripDelivery.draft.attachments.length}
 			emptyText={unsentContextLabel?.(stripDelivery.clientMessageId)}
 			sending={!unsent}

@@ -4428,8 +4428,8 @@ export function CloudSessionChatSurface({
 			}}
 			// A turn held at the agent's own usage limit resumes; any other failed turn retries.
 			retryControl={heldLimitControl ?? chatControls.retryControl}
-			sendBlockedReason={botPlanHeld ? appI18n.t("projectBots.chat.limitComposer") : switchBlock}
-			nextMessageBlockedReason={canSteer ? undefined : pickProblem}
+			sendBlockedReason={botPlanHeld ? appI18n.t("projectBots.chat.limitComposer") : undefined}
+			nextMessageBlockedReason={switchBlock ?? (canSteer ? undefined : pickProblem)}
 			onEditMessage={chatControls.onEditMessage}
 			editMessagePending={chatControls.editMessagePending}
 			editMessageError={chatControls.editMessageError}

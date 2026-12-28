@@ -1984,11 +1984,19 @@ function ChatWorkspaceContent({
 			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
 			const prefix = carried ? carried.text.slice(0, carried.text.length - text.length) : "";
 			let sent: unknown;
-			const openQuestion = openQuestionRequestId();
+			const openQuestion = switchReceipt?.recovered ? undefined : openQuestionRequestId();
+			const receipt = switchReceipt && openQuestion ? {
+				...switchReceipt,
+				bind: (transitionId: string) => {
+					if (!switchReceipt.bind(transitionId)) return false;
+					void cancelOpenQuestion(openQuestion);
+					return true;
+				},
+			} : switchReceipt;
 			try {
 				// A refused send throws past the count.
-				sent = switchReceipt
-					? await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions, resetContext, switchReceipt)
+				sent = receipt
+					? await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions, resetContext, receipt)
 					: resetContext
 					? await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions, true)
 					: await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions);
@@ -2002,7 +2010,7 @@ function ChatWorkspaceContent({
 			// A /btw question goes to a side chat; the bot's question stays open for it.
 			if (sent !== SENT_OUTSIDE_TRANSCRIPT) {
 				if (!sentMessageIds && !sourceEchos) setComposerSends((count) => count + 1);
-				await cancelOpenQuestion(openQuestion);
+				if (!switchReceipt) await cancelOpenQuestion(openQuestion);
 			}
 			return sent;
 		},

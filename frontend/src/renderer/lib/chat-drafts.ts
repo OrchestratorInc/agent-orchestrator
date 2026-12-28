@@ -1198,8 +1198,7 @@ export function prepareChatComposerDelivery(
 	const revision = exact
 		? loaded.draft.composer.revision
 		: loaded.draft.composer.revision + 1;
-	// shortcut: excerpt sends stay locked, enable optimism when refused references can be edited separately.
-	const optimistic = input.optimistic && excerpts.length === 0 && fileReferences.length === 0;
+	const optimistic = input.optimistic && (Boolean(input.cloudSwitch) || (excerpts.length === 0 && fileReferences.length === 0));
 	const mutation: ChatComposerDelivery = {
 		...(input.cloudSwitch ? { cloudSwitch: input.cloudSwitch } : {}),
 		...(input.resetContext ? { resetContext: true } : {}),
@@ -1223,8 +1222,8 @@ export function prepareChatComposerDelivery(
 			revision: optimistic ? revision + 1 : revision,
 			text: optimistic ? "" : input.composerText,
 			attachments: optimistic ? [] : input.attachments,
-			excerpts,
-			fileReferences,
+			excerpts: optimistic ? [] : excerpts,
+			fileReferences: optimistic ? [] : fileReferences,
 			delivery: mutation,
 		},
 	};
@@ -1310,18 +1309,19 @@ export function clearRejectedChatComposerDelivery(
 	) {
 		return { ok: false, draft: loaded.draft };
 	}
-	if (delivery.draft && (loaded.draft.composer.text !== "" || loaded.draft.composer.attachments.length > 0 || loaded.draft.composer.resetContext)) {
+	const { composer } = loaded.draft;
+	if (delivery.draft && (composer.text || composer.attachments.length || composer.resetContext || composer.excerpts?.length || composer.fileReferences?.length)) {
 		return { ok: true, draft: loaded.draft };
 	}
 	const next: ChatSessionDraft = {
 		...loaded.draft,
 		composer: {
 			...(delivery.resetContext ? { resetContext: true } : {}),
-			revision: loaded.draft.composer.revision + (delivery.draft ? 1 : 0),
-			text: delivery.draft?.text ?? loaded.draft.composer.text,
-			attachments: delivery.draft?.attachments ?? loaded.draft.composer.attachments,
-			excerpts: loaded.draft.composer.excerpts,
-			fileReferences: loaded.draft.composer.fileReferences,
+			revision: composer.revision + (delivery.draft ? 1 : 0),
+			text: delivery.draft?.text ?? composer.text,
+			attachments: delivery.draft?.attachments ?? composer.attachments,
+			excerpts: delivery.draft ? delivery.excerpts : composer.excerpts,
+			fileReferences: delivery.draft ? delivery.fileReferences : composer.fileReferences,
 		},
 	};
 	const result = persistDraftProven(next, storage);
@@ -1447,11 +1447,10 @@ export function chatDraftCanvasCommentIds(scope: ChatDraftScopeInput, storage: D
 
 /**
  * Whether an unanswered delivery can wait in the unsent slot.
- * ponytail: excerpt and file-reference sends keep the locked retry, as they do for optimistic sends; park them once the strip can show those chips.
  */
 export function isParkableChatComposerDelivery(delivery: ChatComposerDelivery | undefined): delivery is ChatComposerDelivery {
 	return delivery?.kind === "send" && delivery.state === "dispatching" &&
-		!delivery.excerpts?.length && !delivery.fileReferences?.length;
+		(Boolean(delivery.cloudSwitch && delivery.draft) || (!delivery.excerpts?.length && !delivery.fileReferences?.length));
 }
 
 /**
@@ -1913,17 +1912,22 @@ export function clearAcceptedChatComposer(
 		if (current.composer.delivery?.revision !== acceptedRevision) {
 			return { ok: true, cleared: false, draft: current };
 		}
+		const { delivery } = current.composer;
 		const next: ChatSessionDraft = {
 			...current,
 			composer: {
 				...(current.composer.resetContext ? { resetContext: true } : {}),
 				revision: current.composer.revision,
 				text: current.composer.text,
-				attachments: current.composer.delivery.draft
+				attachments: delivery.draft
 					? current.composer.attachments
 					: current.composer.attachments.filter((attachment) => !acceptedAttachmentIds.includes(attachment.id)),
-				excerpts: current.composer.excerpts?.filter(ref => !current.composer.delivery?.excerpts?.some(sent => sent.id === ref.id && sent.comment === ref.comment)),
-				fileReferences: current.composer.fileReferences?.filter(ref => !current.composer.delivery?.fileReferences?.some(sent => sent.id === ref.id)),
+				excerpts: delivery.draft
+					? current.composer.excerpts
+					: current.composer.excerpts?.filter(ref => !delivery.excerpts?.some(sent => sent.id === ref.id && sent.comment === ref.comment)),
+				fileReferences: delivery.draft
+					? current.composer.fileReferences
+					: current.composer.fileReferences?.filter(ref => !delivery.fileReferences?.some(sent => sent.id === ref.id)),
 			},
 		};
 		const result = persistDraftProven(next, storage);

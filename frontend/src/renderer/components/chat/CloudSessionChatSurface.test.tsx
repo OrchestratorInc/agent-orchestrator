@@ -16,7 +16,7 @@ import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { reportPlanRefusal, reportUpgradeViewed } from "../../lib/cloud-telemetry";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
-import { type ChatDraftExcerptReference, writeChatExcerptReferences, writeChatFileReferences } from "../../lib/chat-drafts";
+import { type ChatDraftExcerptReference, readChatSessionDraft, writeChatExcerptReferences, writeChatFileReferences } from "../../lib/chat-drafts";
 import { withCloudSends } from "../../lib/cloud-sent-messages";
 import { sessionUiKey } from "../../lib/hosts";
 import { SENT_OUTSIDE_TRANSCRIPT, type ChatWorkspaceProps } from "./ChatWorkspace";
@@ -317,7 +317,11 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject(canConfigure ? { text: "Now" } : { text: "Now", model: codexModel, reasoningEffort: "medium" });
 		});
 
-		it.each([true, false])("saves a queued edit with an unavailable next model and canConfigure=%s", async (canConfigure) => {
+		it.each([
+			{ canConfigure: true, draining: false },
+			{ canConfigure: false, draining: false },
+			{ canConfigure: true, draining: true },
+		])("saves a queued edit with an unavailable next model (canConfigure=$canConfigure, draining=$draining)", async ({ canConfigure, draining }) => {
 			cloudSetup.features = ["queued-edit"];
 			const { ChatWorkspace } = await vi.importActual<typeof import("./ChatWorkspace")>("./ChatWorkspace");
 			cloudMocks.chatProps.mockImplementation((props: ChatWorkspaceProps) => <ChatWorkspace {...props} />);
@@ -330,6 +334,7 @@ describe("CloudSessionChatSurface", () => {
 			cloudMocks.listChatEvents.mockResolvedValue({ events: [queued[0], queued[1], queued[4]], hasMore: false, nextAfter: 5 });
 			cloudMocks.listChatModels.mockResolvedValue({ models: [{ id: codexModel, displayName: "Astra", default: true }] });
 			cloudMocks.editQueuedMessage.mockReset().mockResolvedValue({ event: {} });
+			if (draining) cloudMocks.getInterfaceTransition.mockResolvedValue({ transition: { ...transition, phase: "draining" } });
 			render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><CloudSessionChatSurface session={cloudSession} /></TooltipProvider></QueryClientProvider>);
 			await waitFor(() => expect(chat().commandError).toContain(claudeModel));
 			expect(chat().settingsLocked).toBe(!canConfigure);
@@ -338,7 +343,7 @@ describe("CloudSessionChatSurface", () => {
 			expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
 			await userEvent.keyboard("{Enter}");
 			await waitFor(() => expect(cloudMocks.editQueuedMessage).toHaveBeenCalledWith("org-1", session.id, "turn-mine", { text: "mine, later updated" }));
-			await expect(chat().onSend("Next")).rejects.toThrow(claudeModel);
+			await expect(chat().onSend("Next")).rejects.toThrow(draining ? /Switching/ : claudeModel);
 			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 		});
 
@@ -464,12 +469,12 @@ describe("CloudSessionChatSurface", () => {
 				act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code", model: claudeModel }));
 				act(() => { chat().onPrepareSend("other", { text: "switch", files: [], steer: false }); });
 			}
-			await waitFor(() => expect(chat().sendBlockedReason).toBeTruthy());
+			await waitFor(() => expect(chat().nextMessageBlockedReason).toBeTruthy());
 			await act(async () => { await original[action](uploadedMessage, undefined, "upload"); });
 			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
 				{ text: "look", attachmentIds: ["file-1"] }, { idempotencyKey: "upload" });
 			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
-			expect(chat().sendBlockedReason).toBeTruthy();
+			expect(chat().nextMessageBlockedReason).toBeTruthy();
 		});
 
 		it("shares a Cursor owner's Terminal pick without waiting for a native catalog", async () => {
@@ -485,6 +490,18 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org-1", session.id, pick));
 			expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
 		});
+
+		function stageSwitchContext(context: string) {
+			const excerpt = {
+				id: context === "reply" ? "bot-reply:assistant:1" : "quote", conversationId: `cloud:${session.id}`,
+				messageId: "source", revision: 1, role: "assistant" as const, text: "use the cache",
+			};
+			if (context === "quote" || context === "reply") writeChatExcerptReferences(session.id, [excerpt]);
+			if (context === "annotation") writeChatFileReferences(session.id, [captureFileReference({
+				path: "cache.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "const ttl = 60;" }],
+			}, session.id)]);
+			return excerpt;
+		}
 
 		it.each([
 			["another chat", "plain"],
@@ -509,14 +526,7 @@ describe("CloudSessionChatSurface", () => {
 			const surface = (id: string, file?: string) => <QueryClientProvider client={client}><TooltipProvider>
 				<CloudSessionChatSurface session={{ ...cloudSession, id, cloud: { ...cloudSession.cloud, permissionMode: "trusted" } }} workspaceActiveTabKey={file} />
 			</TooltipProvider></QueryClientProvider>;
-			const excerpt = {
-				id: context === "reply" ? "bot-reply:assistant:1" : "quote", conversationId: `cloud:${session.id}`,
-				messageId: "source", revision: 1, role: "assistant" as const, text: "use the cache",
-			};
-			if (context === "quote" || context === "reply") writeChatExcerptReferences(session.id, [excerpt]);
-			if (context === "annotation") writeChatFileReferences(session.id, [captureFileReference({
-				path: "cache.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "const ttl = 60;" }],
-			}, session.id)]);
+			const excerpt = stageSwitchContext(context);
 			const content = context === "annotation" ? [expect.objectContaining({ type: "file_reference", fileReference: expect.objectContaining({ path: "cache.ts" }) })]
 				: [expect.objectContaining({ type: "excerpt", annotationId: excerpt.id, text: excerpt.text })];
 			const view = render(surface(session.id));
@@ -529,7 +539,7 @@ describe("CloudSessionChatSurface", () => {
 			fireEvent.paste(field, { clipboardData: { files: [file], items: [], getData: () => "" } });
 			await waitFor(() => expect(stage).toHaveBeenCalledOnce());
 			await userEvent.keyboard("{Enter}");
-			await waitFor(() => expect(chat().sendBlockedReason).toBeTruthy());
+			await waitFor(() => expect(chat().nextMessageBlockedReason).toBeTruthy());
 			const preview = [{ status: "running" }, { kind: "message", text: "look", ...(context === "plain" ? {} : { content }) }];
 			expect(chat().snapshot.items).toMatchObject(preview);
 			if (context !== "plain") expect(view.container.querySelectorAll("[data-sent-annotation], [data-bot-reply-quote]")).toHaveLength(1);
@@ -602,13 +612,13 @@ describe("CloudSessionChatSurface", () => {
 				await waitFor(() => expect(chat().snapshot.items).toHaveLength(0));
 				cloudMocks.getSessionAgentAccount.mockRejectedValue(new Error("offline"));
 				await refresh();
-				expect(chat().sendBlockedReason).toBeTruthy();
+				expect(chat().nextMessageBlockedReason).toBeTruthy();
 				await expect(chat().onSend("wait")).rejects.toThrow();
 				expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
 				expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 				cloudMocks.getSessionAgentAccount.mockResolvedValue({ accountId: "a-1", agent: "codex" });
 				await refresh();
-				await waitFor(() => expect(chat().sendBlockedReason).toBeUndefined());
+				await waitFor(() => expect(chat().nextMessageBlockedReason).toBeUndefined());
 			});
 
 			it.each(["valid", "invalid"])("judges a failed turn by the %s bound login even when the default says otherwise", async (bound) => {
@@ -885,7 +895,7 @@ describe("CloudSessionChatSurface", () => {
 			cloudMocks.listChatEvents.mockResolvedValue({ events: [{ type: "chat.agent_switched", sessionId: session.id,
 				sequence: 1, createdAt: session.updatedAt, payload: { ...transition, transitionId: transition.id } }], hasMore: false, nextAfter: 1 });
 			renderSurface();
-			await waitFor(() => expect(chat().sendBlockedReason).toBeTruthy());
+			await waitFor(() => expect(chat().nextMessageBlockedReason).toBeTruthy());
 			await waitFor(() => expect(chat().snapshot.items).toMatchObject([{ kind: "activity", status: "completed" }]));
 		});
 
@@ -907,6 +917,143 @@ describe("CloudSessionChatSurface", () => {
 			expect(chat().agentSwitch.pending).toEqual(pick);
 			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
 			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+		});
+
+		it.each([true, false])("releases the bot question only once a switching reply is admitted (accepted=%s)", async (accepted) => {
+			const { ChatWorkspace } = await vi.importActual<typeof import("./ChatWorkspace")>("./ChatWorkspace");
+			const { BubbleReplies } = await import("./ChatTimelineItems");
+			cloudMocks.chatProps.mockImplementation((props: ChatWorkspaceProps) => <BubbleReplies.Provider value><ChatWorkspace {...props} /></BubbleReplies.Provider>);
+			const admission = Promise.withResolvers<void>();
+			const finish = Promise.withResolvers<void>();
+			onTestFinished(() => {
+				admission.resolve();
+				finish.resolve();
+				cloudMocks.chatProps.mockReset();
+			});
+			cloudMocks.resolveChatInput.mockReset().mockResolvedValue({});
+			cloudMocks.startInterfaceTransition.mockImplementation(async () => {
+				await admission.promise;
+				if (!accepted) throw new Error("Switch refused");
+				cloudMocks.getSession.mockResolvedValue({ session: { interfaceMode: "chat", harness: "claude-code" } });
+				cloudMocks.getInterfaceTransition.mockResolvedValueOnce({ transition: { ...transition, phase: "draining" } }).mockImplementation(async () => {
+					await finish.promise;
+					return { transition: { ...transition, phase: "completed" } };
+				});
+				return { transition: { ...transition, phase: "draining" } };
+			});
+			const schema = { type: "object", properties: { question_0: { type: "string", title: "Repo", oneOf: [{ const: "api", title: "API" }, { const: "web", title: "Web" }] } } };
+			const events = [...steerEvents().queued.slice(0, 2), { sessionId: session.id, sequence: 3, type: "chat.input_requested", createdAt: session.updatedAt,
+				payload: { turnId: "turn-run", requestId: "ask-repo", mode: "form", message: "Which repo?", schema } }];
+			cloudMocks.listChatEvents.mockResolvedValue({ events, hasMore: false, nextAfter: 3 });
+			render(<QueryClientProvider client={new QueryClient()}><TooltipProvider>
+				<CloudSessionChatSurface session={{ ...cloudSession, kind: "orchestrator" }} />
+			</TooltipProvider></QueryClientProvider>);
+			const option = await screen.findByRole("radio", { name: /Web/ });
+			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+			act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code", model: claudeModel }));
+			const field = screen.getByRole("combobox", { name: "Message the agent" });
+			await typeInLexicalEditor(field, "Use docs");
+			await userEvent.keyboard("{Enter}");
+			await waitFor(() => expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledOnce());
+			expect(cloudMocks.resolveChatInput).not.toHaveBeenCalled();
+			admission.resolve();
+			if (!accepted) {
+				await waitFor(() => expect(field).toHaveTextContent("Use docs"));
+				expect(option).toBeEnabled();
+				expect(cloudMocks.resolveChatInput).not.toHaveBeenCalled();
+				expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+				return;
+			}
+			await waitFor(() => expect(cloudMocks.resolveChatInput).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "ask-repo", { action: "cancel" }));
+			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+			finish.resolve();
+			await waitFor(() => expect(cloudMocks.sendSessionMessage).toHaveBeenCalledOnce());
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "Use docs", expectedAgentSwitch: { transitionId: transition.id, harness: "claude-code" } });
+			expect(cloudMocks.resolveChatInput).toHaveBeenCalledOnce();
+		});
+
+		it.each([
+			["plain", "completed"],
+			["quote", "completed"],
+			["annotation", "cancelled"],
+			["reply", "failed"],
+		])("keeps Stop and the next draft available while the switch drains (%s, %s)", async (context, phase) => {
+			const { ChatWorkspace } = await vi.importActual<typeof import("./ChatWorkspace")>("./ChatWorkspace");
+			cloudMocks.chatProps.mockImplementation((props: ChatWorkspaceProps) => <ChatWorkspace {...props} />);
+			cloudMocks.cancelTurn.mockReset().mockResolvedValue({});
+			const events = steerEvents().queued.slice(0, 3);
+			cloudMocks.listChatEvents.mockResolvedValue({ events, hasMore: false, nextAfter: 3 });
+			const finish = Promise.withResolvers<void>();
+			let draining = false;
+			cloudMocks.getInterfaceTransition.mockImplementation(async () => {
+				if (!cloudMocks.startInterfaceTransition.mock.calls.length) return { supported: true, targetMode: "tui" };
+				if (draining) {
+					await finish.promise;
+					return { transition: { ...transition, phase } };
+				}
+				draining = true;
+				return { transition: { ...transition, phase: "draining" } };
+			});
+			onTestFinished(() => {
+				finish.resolve();
+				cloudMocks.chatProps.mockReset();
+			});
+			stageSwitchContext(context);
+			const client = new QueryClient();
+			const mount = () => render(<QueryClientProvider client={client}><TooltipProvider>
+				<CloudSessionChatSurface session={cloudSession} />
+			</TooltipProvider></QueryClientProvider>);
+			const view = mount();
+			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+			act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code", model: claudeModel }));
+			const field = () => screen.getByRole("combobox", { name: "Message the agent" });
+			const stop = () => screen.getByRole("button", { name: "Stop turn" });
+			await typeInLexicalEditor(field(), "look");
+			await userEvent.keyboard("{Enter}");
+			await waitFor(() => expect(draining).toBe(true));
+			expect(field()).toHaveAttribute("contenteditable", "true");
+			expect(field().textContent).toBe("");
+			expect(stop()).toBeEnabled();
+			if (context === "quote") {
+				view.unmount();
+				mount();
+				await waitFor(() => expect(stop()).toBeEnabled());
+				expect(field()).toHaveAttribute("contenteditable", "true");
+			}
+			if (context !== "annotation") {
+				await typeInLexicalEditor(field(), "later");
+				await userEvent.keyboard("{Enter}");
+				expect(field()).toHaveTextContent("later");
+			}
+			await userEvent.click(stop());
+			await waitFor(() => expect(cloudMocks.cancelTurn).toHaveBeenCalledExactlyOnceWith("org-1", session.id, "turn-run"));
+			expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledOnce();
+			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+			finish.resolve();
+			const draft = () => readChatSessionDraft(session.id);
+			await waitFor(() => expect(draft().composer.delivery).toBeUndefined(), { timeout: 3000 });
+			if (phase === "completed") {
+				expect(cloudMocks.sendSessionMessage).toHaveBeenCalledOnce();
+				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({
+					text: context === "plain" ? "look" : expect.stringContaining("use the cache"),
+					expectedAgentSwitch: { transitionId: transition.id, harness: "claude-code" },
+				});
+			} else {
+				expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+			}
+			if (context === "annotation") {
+				expect(field()).toHaveTextContent("look");
+				expect(draft().composer.fileReferences?.[0].path).toBe("cache.ts");
+			} else {
+				expect(field()).toHaveTextContent("later");
+				expect(draft().composer.text).toBe("later");
+				expect(draft().composer.excerpts ?? []).toHaveLength(0);
+				if (context === "reply") {
+					expect(await screen.findByTestId("unsent-message-strip")).toHaveTextContent("use the cache");
+					expect(draft().unsent?.draft?.text).toBe("look");
+					expect(draft().unsent?.excerpts?.[0].text).toBe("use the cache");
+				}
+			}
 		});
 
 		it.each([true, false])("keeps one marker above the optimistic message with the switch event loaded=%s", async (loaded) => {
@@ -951,10 +1098,10 @@ describe("CloudSessionChatSurface", () => {
 				act(() => client.setQueryData(eventsKey, [...history, returned], { updatedAt: Date.now() + 1 }));
 				await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 				expect(check).toHaveBeenCalledOnce();
-				expect(chat().sendBlockedReason).toBeTruthy();
+				expect(chat().nextMessageBlockedReason).toBeTruthy();
 			}
 			await act(async () => { slowRead.resolve({ session: { harness: "codex" } }); });
-			await waitFor(() => expect(chat().sendBlockedReason).toBeUndefined());
+			await waitFor(() => expect(chat().nextMessageBlockedReason).toBeUndefined());
 			expect(chat().agentSwitch.pending).toBeUndefined();
 		});
 

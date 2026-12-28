@@ -329,7 +329,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		(chatLeaveLocked && !cloudDrainWaiting) || (interfaceSwitch.starting && !cloudDrainWaiting) ||
 		(interfaceSwitch.transition?.targetMode === "tui" &&
 			((activeTransition && !cloudDrainWaiting) || interfaceSwitch.transition.phase === "completed")) ||
-		(interfaceSwitch.transition?.targetMode === "chat" &&
+		(interfaceSwitch.transition?.targetMode === "chat" && !(cloudDrainWaiting && agentSwitchTo) &&
 			(activeTransition || settling))
 	));
 	const target = (activeTransition ? interfaceSwitch.transition?.targetMode : interfaceSwitch.status?.targetMode)
