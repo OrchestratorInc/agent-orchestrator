@@ -13,7 +13,7 @@ import (
 
 // SendStore records intake and reads durable duplicate receipts.
 type SendStore interface {
-	ReceiptStore
+	IntakeReceiptStore
 	NextQueuedTurn(context.Context, string) (QueuedTurn, error)
 	AppendUserMessage(context.Context, string, SessionID, string, StoredMessage, string, time.Time) (bool, error)
 	AppendReviewUserMessage(context.Context, string, SessionID, string, string, StoredMessage, string, time.Time) (bool, error)

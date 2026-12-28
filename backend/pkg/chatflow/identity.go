@@ -13,9 +13,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// IntakeReceiptStore reads durable message intake by client identity.
+type IntakeReceiptStore interface {
+	ConversationMessageByClientID(context.Context, string, string) (StoredMessage, bool, error)
+}
+
 // ReceiptStore reads recorded intake and its turn.
 type ReceiptStore interface {
-	ConversationMessageByClientID(context.Context, string, string) (StoredMessage, bool, error)
+	IntakeReceiptStore
 	TurnByID(context.Context, string) (Turn, error)
 }
 
@@ -140,7 +145,7 @@ func NormalizeOrigin(origin domain.MessageOrigin) domain.MessageOrigin {
 }
 
 // MessageAlreadyRecorded reports durable intake for a client identity.
-func MessageAlreadyRecorded(ctx context.Context, store ReceiptStore, conversationID, clientMessageID string) bool {
+func MessageAlreadyRecorded(ctx context.Context, store IntakeReceiptStore, conversationID, clientMessageID string) bool {
 	_, found, err := store.ConversationMessageByClientID(ctx, conversationID, clientMessageID)
 	return err == nil && found
 }
