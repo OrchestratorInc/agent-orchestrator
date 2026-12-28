@@ -8719,6 +8719,7 @@ const TurnGroup = memo(function TurnGroup({
 		return command ? [{ command, failed: item.status === "failed" }] : [];
 	});
 	const showResults = group.outcome?.state === "completed" && Boolean(copyableMessageId);
+	const filesKey = `${group.key}:files`;
 	return (
 		<TurnCommandRuns.Provider value={commandRuns}>
 		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
@@ -8726,6 +8727,10 @@ const TurnGroup = memo(function TurnGroup({
 		<div className="relative flex min-w-0 flex-col gap-2.5" data-bubble-stack={bubbleReplies ? "" : undefined}>
 			<TurnResults
 				diff={showResults ? group.diff : undefined}
+				filesDisclosure={showResults && group.diff ? {
+					expanded: Boolean(activityDisclosureOverrides[filesKey]),
+					onChange: (open) => onActivityDisclosureChange(filesKey, open),
+				} : undefined}
 				reportedArtifacts={showResults ? group.artifacts : undefined}
 				items={group.items}
 				onReview={onOpenFiles}
