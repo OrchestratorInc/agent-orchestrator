@@ -47,7 +47,7 @@ export function sourceUrl(page: Page): string {
 export async function pageMarkdown(page: Page): Promise<string> {
   const header = [`# ${page.data.title}`, "", `URL: ${COMPANY.DOCS_URL}${articlePath(page.slugs)}`];
   if (page.data.description) header.push("", `> ${page.data.description}`);
-  const body = expandComponents((await page.data.getText("processed")).trim());
+  const body = expandComponents((await page.data.getText("processed")).trim(), markdownPath(page.slugs));
   return `${header.join("\n")}\n\n${body}\n`;
 }
 
