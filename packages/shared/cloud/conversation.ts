@@ -606,6 +606,7 @@ export function cloudConversationSnapshot(
 	// that begins inside a turn knows it only by that turn's output.
 	let liveTurn: string | undefined;
 	let lastOutputTurn: string | undefined;
+	let pendingArtifacts: { turnId: string; changes: unknown[] } | undefined;
 	const activities = new Map<string, ConversationActivity>();
 	const turnPatches = new Map<
 		string,
@@ -735,7 +736,9 @@ export function cloudConversationSnapshot(
 		// A turn ends at its own outcome; a late event naming it (a steer that failed after it) does not move that.
 		if (turnID && (TURN_OUTCOME_EVENTS.has(event.type) || !currentTurn)) turnEnds.set(turnID, event.sequence);
 		const activity = event.type === "chat.activity" ? payload.activity as { kind?: string; detail?: { event?: string } } | undefined : undefined;
-		const notice = activity?.kind === "system" && (activity.detail?.event === "orchestrator_message" || activity.detail?.event === "approval_mode.substituted");
+		const approvalNotice = activity?.kind === "system" && activity.detail?.event === "approval_mode.substituted";
+		const notice = approvalNotice || (activity?.kind === "system" && activity.detail?.event === "orchestrator_message");
+		if (partial && approvalNotice && turnID && !currentTurn && !liveTurn && !lastOutputTurn) pendingArtifacts ??= { turnId: turnID, changes: [] };
 		const referenceOnly = notice || event.type === "chat.input_resolved" || event.type === "chat.turn_steer_failed";
 		if (turnID && !currentTurn && !referenceOnly) {
 			const startedEarlier = partial && event.type !== "chat.user_message" && event.type !== "chat.turn_started";
@@ -748,7 +751,13 @@ export function cloudConversationSnapshot(
 			};
 			turns.set(turnID, currentTurn);
 			// Its start is above the loaded events, and so is whatever its agent did.
-			if (startedEarlier) agentTurns.add(turnID);
+			if (startedEarlier) {
+				agentTurns.add(turnID);
+				if (pendingArtifacts?.turnId === turnID) {
+					for (const change of pendingArtifacts.changes) addTurnArtifacts(currentTurn, change);
+					lastOutputTurn ??= turnID;
+				}
+			}
 		}
 		if (turnID && event.type === "chat.user_message") {
 			promptedTurns.add(turnID);
@@ -768,6 +777,7 @@ export function cloudConversationSnapshot(
 			const owner = liveTurn ?? lastOutputTurn;
 			const turn = owner ? turns.get(owner) : undefined;
 			if (turn && turn.state !== "queued") addTurnArtifacts(turn, payload);
+			else if (!owner && payload.agent === true) pendingArtifacts?.changes.push(payload);
 			continue;
 		}
 		if (turnID && !notice && (event.type === "chat.assistant_delta" || event.type === "chat.activity")) lastOutputTurn = turnID;

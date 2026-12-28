@@ -7413,6 +7413,19 @@ describe("toSnapshot artifacts", () => {
 			.toEqual([{ path: "report.md", status: "added" }]);
 	});
 
+	it("keeps agent changes after an approval notice without making the notice a running turn", () => {
+		const events = [
+			base(40, "chat.activity", { turnId: "turn-1", activity: {
+				id: "notice", kind: "system", status: "completed", summary: "Using available mode", detail: { event: "approval_mode.substituted" },
+			} }),
+			base(41, "artifact.changed", { agent: true, changed: ["report.md"], added: ["report.md"] }),
+		];
+		const page = (turnId?: string) => toSnapshot(session, turnId ? [...events, base(42, "chat.turn_completed", { turnId })] : events, undefined, { partial: true });
+		expect(page()).toMatchObject({ turns: [], controller: { state: "ready" } });
+		expect(page("other").turns[0].artifacts).toBeUndefined();
+		expect(page("turn-1").turns).toMatchObject([{ id: "turn-1", state: "completed", artifacts: [{ path: "report.md", status: "added" }] }]);
+	});
+
 	// No control plane draws a worker's reported page any more (structured
 	// reports moved to ao-control-plane#389), so a system row naming one is
 	// not drawn: the turn's artifact card lists the page.
