@@ -104,7 +104,7 @@ export function useFileAnnotation(sessionId: string, options: UseFileAnnotationO
 		const open = current.find((entry) => fileAnnotationKey(entry.target) === key);
 		if (open?.target.restored) {
 			const { restored: _restored, ...target } = open.target;
-			commitEntries(current.map((entry) => (entry === open ? { ...entry, target } : entry)));
+			commitEntries([...current.filter((entry) => entry !== open), { ...open, target }]);
 			return;
 		}
 		if (open) {

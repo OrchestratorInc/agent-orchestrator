@@ -81,7 +81,9 @@ export function ArtifactSelectionAsk({
 	const annotationRef = useRef(annotation);
 	annotationRef.current = annotation;
 	const target = annotation.targets.findLast((open) => isPickedTarget(open) && open.path === path);
-	const range = target ? ranges.get(fileAnnotationKey(target)) : undefined;
+	const kept = target ? ranges.get(fileAnnotationKey(target)) : undefined;
+	// The page a returned box was on is drawn anew, which leaves its old range empty.
+	const range = target?.restored && kept && (kept.collapsed || !kept.startContainer.isConnected) ? undefined : kept;
 	const targetRef = useRef(target);
 	targetRef.current = range ? target : undefined;
 	// A box that came back with the file opens at its text once the page has drawn it.

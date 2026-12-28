@@ -52,6 +52,23 @@ describe("useFileAnnotation", () => {
 		expect(third.result.current.draftFor(target)).toBe("");
 	});
 
+	it("puts a returned box picked again last, where the view shows it", () => {
+		const open = () => renderHook(() => useFileAnnotation("sess-1", { draftsKey: "order.md" }));
+		const first = { path: "order.md", side: "file" as const, surface: "focused" as const, quote: "First" };
+		const second = { ...first, quote: "Second" };
+		const before = open();
+		for (const target of [first, second]) {
+			act(() => before.result.current.begin(target));
+			act(() => before.result.current.setDraft(target, `On ${target.quote}`));
+		}
+		before.unmount();
+
+		const { result } = open();
+		act(() => result.current.begin(first));
+		expect(result.current.targets.map((target) => [target.quote, target.restored])).toEqual([["Second", true], ["First", undefined]]);
+		expect(result.current.draftFor(first)).toBe("On First");
+	});
+
 	it("submits feedback through the provided Cloud message sender", async () => {
 		const sendMessage = vi.fn().mockResolvedValue(undefined);
 		const { result } = renderHook(() => useFileAnnotation("cloud-session", { sendMessage }));
