@@ -99,6 +99,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 	return &checkpointDriver{plugin: plugin, ChatDriver: acpdriver.New(config(plugin, log, onAuthRejected), log)}
 }
 
+// NewHosted creates a Claude driver with host callbacks.
 func NewHosted(plugin claudePlugin, host acpdriver.HostOptions, log *slog.Logger, onAuthRejected func()) ports.ChatDriver {
 	cfg := config(plugin, log, onAuthRejected)
 	cfg.CompactionMessage = claudeCompactionMessage

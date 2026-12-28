@@ -13,12 +13,14 @@ import (
 
 const recoveredTurnCompleted = "orchestrator/turnRecovered"
 
+// TurnStatus contains the native turn state and error.
 type TurnStatus struct {
 	ID     string                `json:"id"`
 	Status string                `json:"status"`
 	Error  *codexproto.TurnError `json:"error,omitempty"`
 }
 
+// TurnEndedError describes an unsuccessful native turn.
 type TurnEndedError struct {
 	Status string
 	Code   string
@@ -34,10 +36,15 @@ func (e *TurnEndedError) Error() string {
 
 func (e *TurnEndedError) Unwrap() error { return e.Cause }
 
+// Failure reports a non-completed turn as an error.
 func (t TurnStatus) Failure() error {
 	if t.Status == "completed" {
 		return nil
 	}
+	return t.failure()
+}
+
+func (t TurnStatus) failure() *TurnEndedError {
 	failure := &TurnEndedError{Status: t.Status}
 	if t.Error != nil {
 		native := *t.Error
@@ -52,6 +59,7 @@ func (t TurnStatus) Failure() error {
 	return failure
 }
 
+// ReadTurnStatus reads a native turn from its thread.
 func ReadTurnStatus(ctx context.Context, connection *Connection, threadID, turnID string) (TurnStatus, error) {
 	var page struct {
 		Data []TurnStatus `json:"data"`
@@ -101,7 +109,7 @@ func turnStatusIn(turns []TurnStatus, id string) TurnStatus {
 	return TurnStatus{}
 }
 
-func (c *conversation) watchTurn(id string) {
+func (c *conversation) watchTurn(ctx context.Context, id string) {
 	if id == "" {
 		return
 	}
@@ -109,6 +117,8 @@ func (c *conversation) watchTurn(id string) {
 	defer ticker.Stop()
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case <-c.pumpDone:
 			return
 		case <-ticker.C:
@@ -119,8 +129,8 @@ func (c *conversation) watchTurn(id string) {
 		if !active {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		turn, err := ReadTurnStatus(ctx, c.conn, c.threadID, id)
+		pollCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		turn, err := ReadTurnStatus(pollCtx, c.conn, c.threadID, id)
 		cancel()
 		if err != nil || (turn.Status != "completed" && turn.Status != "failed" && turn.Status != "interrupted") {
 			continue

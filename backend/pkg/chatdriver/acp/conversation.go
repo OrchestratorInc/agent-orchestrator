@@ -1149,9 +1149,15 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 				}
 			}
 			if !ok && c.host != nil && c.host.SelectOption != nil {
-				if _, err := c.host.SelectOption(SessionOption{ID: "model", Value: model, Optional: modelOptional}, configOptions); err != nil {
+				selected, err := c.host.SelectOption(SessionOption{ID: "model", Value: model, Optional: modelOptional}, configOptions)
+				if err != nil {
 					return err
 				}
+				if selected.Value == "" {
+					modelSkipped = true
+					break
+				}
+				resolved, ok = c.resolveModelChoice(option.Choices, selected.Value)
 			}
 			if !ok && !modelOptional {
 				return errors.Errorf("%w: ACP session model does not offer %q", ports.ErrChatConfigOptionInvalid, model)

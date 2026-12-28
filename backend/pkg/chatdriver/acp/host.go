@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver"
 )
 
+// HostOptions configures host callbacks and session policies.
 type HostOptions struct {
 	SelectOption         func(SessionOption, []chatdriver.ConfigOption) (SessionOption, error)
 	CompletedStopReasons []acpsdk.StopReason
@@ -40,6 +41,7 @@ type HostOptions struct {
 	PermissionOptions    func(acpsdk.RequestPermissionRequest) []acpsdk.PermissionOption
 }
 
+// RequestPolicy classifies native tool requests.
 type RequestPolicy struct {
 	AppliesTo func(acpsdk.ToolCallUpdate) bool
 	Command   func(command, dir string) string
@@ -56,6 +58,7 @@ func (c *conversation) clearNativeTools() {
 	}
 }
 
+// NewHosted creates an ACP driver with host callbacks.
 func NewHosted(cfg Config, host HostOptions, log *slog.Logger) *Driver {
 	d := New(cfg, log)
 	d.host = &host

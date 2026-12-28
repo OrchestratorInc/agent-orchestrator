@@ -258,6 +258,7 @@ func (f Form) AnswerText(reply FormReply) string {
 	return strings.Join(lines, "\n")
 }
 
+// Text renders the form message or its questions and options.
 func (form Form) Text() string {
 	if strings.TrimSpace(form.messageText) != "" {
 		return form.messageText

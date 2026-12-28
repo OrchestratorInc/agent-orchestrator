@@ -436,10 +436,11 @@ func (c *conversation) pump() {
 					}
 					_ = json.Unmarshal(n.Params, &native)
 					native.Turn.Status = string(ev.TurnState)
-					if native.Turn.Error == nil || native.Turn.Failure().(*TurnEndedError).Cause == nil {
+					failure := native.Turn.failure()
+					if native.Turn.Error == nil || failure.Cause == nil {
 						native.Turn.Error = lastFailures[failureKey]
+						failure = native.Turn.failure()
 					}
-					failure := native.Turn.Failure().(*TurnEndedError)
 					if ev.Err != nil && failure.Cause == nil {
 						failure.Cause = ev.Err
 					}
@@ -727,7 +728,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 
 	c.recordTurnReply(resp.Turn.ID)
 	if c.host != nil && c.host.RecoverMissedCompletions {
-		go c.watchTurn(resp.Turn.ID)
+		go c.watchTurn(ctx, resp.Turn.ID)
 	}
 	if msg.Origin == domain.MessageOriginHuman {
 		c.closeAsyncQuestions()
@@ -1224,6 +1225,20 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	if len(decisions) == 0 {
 		return nil, errors.New("invalid approval choices")
 	}
+	if tool == nil && len(req.NativeParams) > 0 {
+		counts := make(map[string]int, len(decisions))
+		repeated := false
+		for _, option := range decisions {
+			counts[option.ID]++
+			repeated = repeated || counts[option.ID] > 1
+		}
+		if repeated {
+			for i := range decisions {
+				decisions[i].Label = cmp.Or(decisions[i].Label, decisions[i].ID)
+				decisions[i].ID = fmt.Sprintf("ao-choice:%d", i)
+			}
+		}
+	}
 
 	offered := make(map[string]json.RawMessage, len(decisions))
 	for _, option := range decisions {
@@ -1348,7 +1363,7 @@ func (c *conversation) reportAuthRefreshRequest(params json.RawMessage) error {
 // orchestratorDecision answers a V2 orchestrator's command or patch, with the
 // reason for a decline. It is empty for a request the user answers.
 func (c *conversation) orchestratorDecision(method string, params json.RawMessage) (decision, reason string) {
-	var policy RequestPolicy = localshell.Policy(c.workspace, c.writableDir)
+	var policy requestPolicy = localshell.Policy(c.workspace, c.writableDir)
 	if c.host != nil && c.host.Policy != nil {
 		policy = c.host.Policy
 	}
@@ -1376,7 +1391,7 @@ func (c *conversation) orchestratorDecision(method string, params json.RawMessag
 
 // patchBlocked says why a V2 orchestrator may not apply a patch, or "". A
 // request to write under a whole root, or one whose files are unknown, is blocked.
-func (c *conversation) patchBlocked(params json.RawMessage, policy RequestPolicy) string {
+func (c *conversation) patchBlocked(params json.RawMessage, policy requestPolicy) string {
 	const unknown = "the patch doesn't say which files it changes"
 	var p codexproto.FileChangeRequestApprovalParams
 	if json.Unmarshal(params, &p) != nil || p.ItemID == "" || c.conn == nil {

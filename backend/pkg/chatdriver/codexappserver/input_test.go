@@ -709,3 +709,82 @@ func TestHostedQuestionRedactsDisplayAndRepliesWithNativeOption(t *testing.T) {
 		t.Fatalf("native option changed: %s", raw)
 	}
 }
+
+func TestHostedQuestionPreservesFilteredAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		name, native, display, want string
+		answer                      func(ports.ChatInputRequest) map[string]any
+	}{
+		{"colliding options", `[{"id":"choice","question":"Choose","options":[{"label":"SECRET-FIRST"},{"label":"SECRET-SECOND"}]}]`, `[{"id":"choice","question":"Choose","options":[{"label":"[REDACTED]"},{"label":"[REDACTED]"}]}]`, `{"answers":{"choice":{"answers":["SECRET-SECOND"]}}}`, func(input ports.ChatInputRequest) map[string]any {
+			property := input.Schema["properties"].(map[string]any)["choice"].(map[string]any)
+			choices := property["oneOf"].([]any)
+			return map[string]any{"choice": choices[1].(map[string]any)["const"]}
+		}},
+		{"additional details", `[{"id":"codex_other_0","question":"Choose","isOther":true,"options":[{"label":"Option"}]}]`, `[{"id":"[REDACTED]","question":"Choose","isOther":true,"options":[{"label":"Option"}]}]`, `{"answers":{"codex_other_0":{"answers":["Option","user_note: extra details"]}}}`, func(input ports.ChatInputRequest) map[string]any {
+			property := input.Schema["properties"].(map[string]any)["[REDACTED]"].(map[string]any)
+			choices := property["oneOf"].([]any)
+			return map[string]any{"[REDACTED]": choices[0].(map[string]any)["const"], "codex_other_0": "extra details"}
+		}},
+		{"details match an option label", `[{"id":"choice","question":"Choose","isOther":true,"options":[{"label":"Option"},{"label":"user_note: SECRET"}]}]`, `[{"id":"choice","question":"Choose","isOther":true,"options":[{"label":"Option"},{"label":"user_note: [REDACTED]"}]}]`, `{"answers":{"choice":{"answers":["Option","user_note: [REDACTED]"]}}}`, func(input ports.ChatInputRequest) map[string]any {
+			property := input.Schema["properties"].(map[string]any)["choice"].(map[string]any)
+			choices := property["oneOf"].([]any)
+			return map[string]any{"choice": choices[0].(map[string]any)["const"], "codex_other_0": "[REDACTED]"}
+		}},
+		{"overlapping ids", `[{"id":"native_0","question":"First"},{"id":"native_1","question":"Second"}]`, `[{"id":"display_0","question":"First"},{"id":"native_0","question":"Second"}]`, `{"answers":{"native_0":{"answers":["user_note: first"]},"native_1":{"answers":["user_note: second"]}}}`, func(ports.ChatInputRequest) map[string]any {
+			return map[string]any{"display_0": "first", "native_0": "second"}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			params := func(questions string) json.RawMessage {
+				return json.RawMessage(`{"threadId":"thread","turnId":"turn","itemId":"item","questions":` + questions + `}`)
+			}
+			conv := &conversation{host: &HostOptions{Ask: func(_ context.Context, input ports.ChatInputRequest) (ports.ChatInputResponse, error) {
+				return ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: tc.answer(input)}, nil
+			}}}
+			reply, err := conv.requestUserInput(t.Context(), serverRequest{ID: json.RawMessage(`1`), Params: params(tc.display), NativeParams: params(tc.native)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := json.Marshal(reply)
+			if string(raw) != tc.want {
+				t.Fatalf("native answer = %s; want %s", raw, tc.want)
+			}
+		})
+	}
+}
+
+func TestHostedQuestionUsesOnlyNativeDeadline(t *testing.T) {
+	for _, timed := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(context.Background())
+		if timed {
+			cancel()
+			ctx, cancel = context.WithTimeout(context.Background(), 500*time.Millisecond)
+		}
+		params := inputParams
+		if timed {
+			params = strings.Replace(params, `"itemId":`, `"autoResolutionMs":20,"itemId":`, 1)
+		}
+		conv := &conversation{host: &HostOptions{Ask: func(wait context.Context, _ ports.ChatInputRequest) (ports.ChatInputResponse, error) {
+			deadline, ok := wait.Deadline()
+			if timed {
+				if !ok || time.Until(deadline) > 100*time.Millisecond {
+					return ports.ChatInputResponse{}, errors.New("native question deadline was omitted")
+				}
+				<-wait.Done()
+				return ports.ChatInputResponse{}, wait.Err()
+			}
+			if ok {
+				return ports.ChatInputResponse{}, errors.New("untimed question gained a deadline")
+			}
+			return ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Native"}}, nil
+		}}}
+		_, err := conv.requestUserInput(ctx, serverRequest{ID: json.RawMessage(`1`), Params: json.RawMessage(params)})
+		cancel()
+		if timed && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("timed question: %v", err)
+		}
+		if !timed && err != nil {
+			t.Fatal(err)
+		}
+	}
+}

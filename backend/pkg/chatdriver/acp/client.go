@@ -66,7 +66,7 @@ func (c *conversation) RequestPermission(
 	params acpsdk.RequestPermissionRequest,
 ) (acpsdk.RequestPermissionResponse, error) {
 	if len(params.Options) == 0 || (c.host != nil && ctx.Err() != nil) {
-		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
+		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil //nolint:nilerr // ACP cancellation is a successful protocol reply.
 	}
 	if c.host != nil && c.host.AwaitTurn != nil && !c.host.AwaitTurn(ctx) {
 		return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
@@ -1367,9 +1367,10 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 		case "system":
 			switch payload.Message.Subtype {
 			case "session_state_changed":
-				if payload.Message.State == "running" {
+				switch payload.Message.State {
+				case "running":
 					c.workState.Running = true
-				} else if payload.Message.State == "idle" {
+				case "idle":
 					c.workState.Running = false
 					c.workState.Idles++
 					c.workState.IdleAt = time.Now()
@@ -1395,6 +1396,10 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 			case "task_started":
 				if message.TaskID != "" {
 					task := c.nativeWorkTaskLocked(message.TaskID, message.RunID, message.TaskType, message.Description)
+					if task.task.StartedAt == nil {
+						now := time.Now()
+						task.task.StartedAt = &now
+					}
 					task.ambient = task.ambient || message.Ambient || message.SkipTranscript
 					if message.Subagent == "" {
 						if c.workTaskKinds == nil {

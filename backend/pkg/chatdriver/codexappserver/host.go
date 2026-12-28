@@ -10,8 +10,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver"
 )
 
+// Transport supplies the app-server process streams and lifecycle.
 type Transport = chatdriver.Transport
 
+// ApprovalRequest describes a native approval and its offered decisions.
 type ApprovalRequest struct {
 	ID        string
 	Method    string
@@ -21,11 +23,12 @@ type ApprovalRequest struct {
 	Decisions []chatdriver.DecisionOption
 }
 
-type RequestPolicy interface {
+type requestPolicy interface {
 	Command(string, string) string
 	Edit(string) string
 }
 
+// HostOptions configures host callbacks and app-server policies.
 type HostOptions struct {
 	ChildRequestsBypassPolicy bool
 	RestrictConnectors        bool
@@ -40,7 +43,7 @@ type HostOptions struct {
 	ResolveModel              func(context.Context, *Connection, string) (string, error)
 	Decide                    func(context.Context, ApprovalRequest) (string, error)
 	Ask                       func(context.Context, chatdriver.InputRequest) (chatdriver.InputResponse, error)
-	Policy                    RequestPolicy
+	Policy                    requestPolicy
 	Refused                   func(context.Context, string, string) string
 	ResumeTimeout             time.Duration
 	ReliableEvents            bool
@@ -55,6 +58,7 @@ func (b hostBinary) ResolveBinary(context.Context) (string, error) {
 	return string(b), nil
 }
 
+// NewHosted creates a Codex driver with host callbacks.
 func NewHosted(options HostOptions, log *slog.Logger) *Driver {
 	d := New(hostBinary(options.Binary), log)
 	d.persistent = false

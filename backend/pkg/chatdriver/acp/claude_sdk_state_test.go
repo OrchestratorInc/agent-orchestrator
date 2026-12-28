@@ -256,7 +256,7 @@ func TestHostedSDKWorkFactsLeaveDesktopHibernationUnchanged(t *testing.T) {
 		found := false
 		for _, task := range conv.WorkState().Tasks {
 			if task.ID == "late" {
-				found = task.State == "failed" && task.Description == "late failure" && task.StartedAt != nil
+				found = task.State == "failed" && task.Description == "late failure" && task.StartedAt == nil
 			}
 		}
 		if !found {

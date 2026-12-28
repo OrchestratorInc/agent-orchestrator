@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
@@ -58,7 +59,7 @@ type VersionProbe func(ctx context.Context, bin string) error
 // Config describes the small provider-specific portion of a native ACP binding.
 type Config struct {
 	Harness        domain.AgentHarness
-	Capabilities   ports.ChatCapabilities
+	Capabilities   chatdriver.Capabilities
 	Configure      Configure
 	SessionMode    func(ports.PermissionMode) string
 	SessionOptions func(ports.ChatTurnSettings) []acpdriver.SessionOption
@@ -146,6 +147,7 @@ func New(plugin Plugin, cfg Config, log *slog.Logger) ports.ChatDriver {
 	return acpdriver.New(buildConfig(plugin, cfg, log), log)
 }
 
+// NewHosted creates a native ACP driver with host callbacks.
 func NewHosted(plugin Plugin, cfg Config, host acpdriver.HostOptions, log *slog.Logger) ports.ChatDriver {
 	return acpdriver.NewHosted(buildConfig(plugin, cfg, log), host, log)
 }

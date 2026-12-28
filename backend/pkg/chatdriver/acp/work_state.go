@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/tasktext"
 )
 
+// WorkState is a snapshot of native work and activity.
 type WorkState struct {
 	Running      bool
 	LastActivity time.Time
@@ -23,11 +24,13 @@ type WorkState struct {
 	Finished     []WorkTaskEnd
 }
 
+// WorkResult identifies a native result boundary.
 type WorkResult struct {
 	Sequence uint64 `json:"sequence"`
 	Origin   string `json:"origin"`
 }
 
+// WorkReporter exposes native work state and lifecycle controls.
 type WorkReporter interface {
 	OffersWorkModel(string) bool
 	CancelWork(context.Context, string) error
@@ -36,6 +39,7 @@ type WorkReporter interface {
 	WorkState() WorkState
 }
 
+// WorkTaskEnd identifies a completed native task.
 type WorkTaskEnd struct{ ID, Kind, Summary string }
 
 func (c *conversation) WorkState() WorkState {
@@ -63,8 +67,7 @@ func (c *conversation) nativeWorkTaskLocked(id, runID, kind, description string)
 	}
 	task := c.workNativeTasks[id]
 	if task == nil || (runID != "" && task.task.RunID != "" && runID != task.task.RunID) {
-		now := time.Now()
-		task = &nativeWorkTask{task: ports.ChatBackgroundTask{ID: id, RunID: runID, StartedAt: &now, State: "running"}}
+		task = &nativeWorkTask{task: ports.ChatBackgroundTask{ID: id, RunID: runID, State: "running"}}
 		c.workNativeTasks[id] = task
 	}
 	if runID != "" {

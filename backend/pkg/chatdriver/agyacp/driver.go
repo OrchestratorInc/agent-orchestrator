@@ -68,12 +68,20 @@ func New(plugin Plugin, log *slog.Logger) ports.ChatDriver {
 	return acpdriver.New(buildConfig(plugin, newResolver(agyCLI), log), log)
 }
 
+// NewHosted creates an Antigravity driver with host callbacks.
 func NewHosted(plugin Plugin, host acpdriver.HostOptions, log *slog.Logger) ports.ChatDriver {
 	var agyCLI func(context.Context) (string, error)
 	if plugin != nil {
 		agyCLI = plugin.ResolveBinary
 	}
-	return acpdriver.NewHosted(buildConfig(plugin, newResolver(agyCLI), log), host, log)
+	cfg := buildConfig(plugin, newResolver(agyCLI), log)
+	if host.Launch != nil && host.StartProcess != nil {
+		cfg.Probe = func(ctx context.Context) error {
+			_, err := host.Launch(ctx, acpdriver.LaunchConfig{})
+			return err
+		}
+	}
+	return acpdriver.NewHosted(cfg, host, log)
 }
 
 func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Config {

@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
@@ -81,7 +82,7 @@ type Config struct {
 	// AsyncTasks advertises the Air extension only for bindings verified to use it.
 	AsyncTasks   bool
 	Harness      domain.AgentHarness
-	Capabilities ports.ChatCapabilities
+	Capabilities chatdriver.Capabilities
 	Probe        func(context.Context) error
 	// InstallCheck optionally reports a missing chat adapter without starting
 	// anything. See ports.ChatInstallChecker.

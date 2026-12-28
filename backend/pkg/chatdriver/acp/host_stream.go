@@ -79,7 +79,9 @@ func (s *hostStream) remember(raw, display []byte) ([]byte, error) {
 		return display, nil
 	}
 	pairs := make(map[string]string)
-	nativeReplyChoices(original.Method, original.Params, filtered.Params, pairs)
+	if err := nativeReplyChoices(original.Method, original.Params, filtered.Params, pairs); err != nil {
+		return nil, err
+	}
 	if len(pairs) == 0 {
 		return display, nil
 	}
@@ -108,14 +110,14 @@ func (s *hostStream) remember(raw, display []byte) ([]byte, error) {
 	return append(encoded, '\n'), nil
 }
 
-func nativeReplyChoices(method string, original, display any, pairs map[string]string) {
+func nativeReplyChoices(method string, original, display any, pairs map[string]string) error {
 	native, _ := original.(map[string]any)
 	shown, _ := display.(map[string]any)
 	switch strings.TrimPrefix(method, "_") {
 	case "session/request_permission":
 		nativeChoiceIDs(native["options"], shown["options"], "optionId", pairs)
 	case "elicitation/create":
-		nativeSchemaChoices(native["requestedSchema"], shown["requestedSchema"], pairs)
+		return nativeSchemaChoices(native["requestedSchema"], shown["requestedSchema"], pairs)
 	case "cursor/ask_question":
 		nativeChoiceIDs(native["questions"], shown["questions"], "id", pairs)
 		questions, _ := native["questions"].([]any)
@@ -126,6 +128,7 @@ func nativeReplyChoices(method string, original, display any, pairs map[string]s
 			nativeChoiceIDs(question["options"], view["options"], "id", pairs)
 		}
 	}
+	return nil
 }
 
 func nativeChoiceIDs(original, display any, key string, pairs map[string]string) {
@@ -149,15 +152,20 @@ func rememberNativeString(original, display any, pairs map[string]string) any {
 	return display
 }
 
-func nativeSchemaChoices(original, display any, pairs map[string]string) {
+func nativeSchemaChoices(original, display any, pairs map[string]string) error {
 	switch native := original.(type) {
 	case []any:
 		shown, _ := display.([]any)
 		for i := range min(len(native), len(shown)) {
-			nativeSchemaChoices(native[i], shown[i], pairs)
+			if err := nativeSchemaChoices(native[i], shown[i], pairs); err != nil {
+				return err
+			}
 		}
 	case map[string]any:
 		shown, _ := display.(map[string]any)
+		if shown == nil {
+			return errors.New("filtered ACP schema changed structure")
+		}
 		for key, value := range native {
 			switch key {
 			case "const":
@@ -183,10 +191,24 @@ func nativeSchemaChoices(original, display any, pairs map[string]string) {
 					shown["oneOf"] = options
 				}
 			default:
-				nativeSchemaChoices(value, shown[key], pairs)
+				if err := nativeSchemaChoices(value, shown[key], pairs); err != nil {
+					return err
+				}
+			}
+		}
+		if value, ok := native["default"].(string); ok {
+			choices, _ := native["oneOf"].([]any)
+			visible, _ := shown["oneOf"].([]any)
+			for i := range min(len(choices), len(visible)) {
+				choice, _ := choices[i].(map[string]any)
+				option, _ := visible[i].(map[string]any)
+				if choice["const"] == value {
+					shown["default"] = option["const"]
+				}
 			}
 		}
 	}
+	return nil
 }
 
 func (s *hostStream) Write(data []byte) (int, error) {

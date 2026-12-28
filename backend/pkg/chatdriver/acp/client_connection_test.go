@@ -355,7 +355,7 @@ func TestHostedStreamRetiresNativeToolSnapshots(t *testing.T) {
 func TestHostedStreamKeepsCollidingChoicesDistinct(t *testing.T) {
 	for selected := range 2 {
 		var wire strings.Builder
-		raw := `{"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{"requestedSchema":{"properties":{"choice":{"type":"string","oneOf":[{"const":"SECRET-FIRST","title":"First"},{"const":"SECRET-SECOND","title":"Second"}]}}}}}` + "\n"
+		raw := `{"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{"requestedSchema":{"properties":{"choice":{"type":"string","default":"SECRET-FIRST","oneOf":[{"const":"SECRET-FIRST","title":"First"},{"const":"SECRET-SECOND","title":"Second"}]}}}}}` + "\n"
 		stream := &hostStream{input: hostTestWriter{&wire}, output: bufio.NewReader(strings.NewReader(raw)), filter: func(data json.RawMessage) json.RawMessage {
 			return []byte(strings.ReplaceAll(strings.ReplaceAll(string(data), "SECRET-FIRST", "[REDACTED]"), "SECRET-SECOND", "[REDACTED]"))
 		}}
@@ -367,7 +367,8 @@ func TestHostedStreamKeepsCollidingChoicesDistinct(t *testing.T) {
 			Params struct {
 				RequestedSchema struct {
 					Properties map[string]struct {
-						OneOf []struct {
+						Default string `json:"default"`
+						OneOf   []struct {
 							Const string `json:"const"`
 							Title string `json:"title"`
 						} `json:"oneOf"`
@@ -382,6 +383,9 @@ func TestHostedStreamKeepsCollidingChoicesDistinct(t *testing.T) {
 		if len(choices) != 2 || choices[0].Const == choices[1].Const {
 			t.Fatalf("choices collapsed: %s", display)
 		}
+		if frame.Params.RequestedSchema.Properties["choice"].Default != choices[0].Const {
+			t.Fatalf("default is not an offered choice: %s", display)
+		}
 		reply, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 9, "result": map[string]any{"action": "accept", "content": map[string]any{"choice": choices[selected].Const}}})
 		if _, err := stream.Write(append(reply, '\n')); err != nil {
 			t.Fatal(err)
@@ -390,5 +394,20 @@ func TestHostedStreamKeepsCollidingChoicesDistinct(t *testing.T) {
 		if !strings.Contains(wire.String(), expected) {
 			t.Fatalf("selection %d sent %s", selected, wire.String())
 		}
+	}
+}
+
+func TestHostedStreamRejectsFilteredSchemaStructure(t *testing.T) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			t.Errorf("filtered schema panicked: %v", recovered)
+		}
+	}()
+	raw := `{"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{"requestedSchema":{"properties":{"SECRET":{"type":"string","const":"SECRET"}}}}}` + "\n"
+	stream := &hostStream{output: bufio.NewReader(strings.NewReader(raw)), filter: func(data json.RawMessage) json.RawMessage {
+		return []byte(strings.ReplaceAll(string(data), "SECRET", "MASKED"))
+	}}
+	if _, err := bufio.NewReader(stream).ReadBytes('\n'); err == nil {
+		t.Fatal("filtered schema structure was accepted")
 	}
 }

@@ -3,6 +3,7 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"time"
 
@@ -70,36 +71,60 @@ func (c *conversation) requestUserInput(ctx context.Context, req serverRequest) 
 				return nil, err
 			}
 		}
+		if len(req.NativeParams) > 0 {
+			properties, _ := form.Input.Schema["properties"].(map[string]any)
+			for i, question := range form.Params.Questions {
+				labels := make(map[string]bool, len(question.Options))
+				repeated := false
+				for _, option := range question.Options {
+					repeated = repeated || labels[option.Label]
+					labels[option.Label] = true
+				}
+				if !repeated {
+					continue
+				}
+				property, _ := properties[question.ID].(map[string]any)
+				choices, _ := property["oneOf"].([]any)
+				for j := range question.Options {
+					id := fmt.Sprintf("ao-choice:%d", j)
+					form.Params.Questions[i].Options[j].Label = id
+					choice, _ := choices[j].(map[string]any)
+					choice["const"] = id
+				}
+			}
+		}
+		if wait, ok := inputDeadline(native.Params); ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, wait)
+			defer cancel()
+		}
 		response, err := c.host.Ask(ctx, form.Input)
 		if err != nil {
 			return nil, err
 		}
+		reply, _ := form.Reply(response)
 		if len(req.NativeParams) > 0 {
-			content := make(map[string]any, len(response.Content))
-			for key, value := range response.Content {
-				content[key] = value
-			}
+			answers := make(map[string]codexreader.FormAnswer, len(reply.Answers))
 			for i, question := range form.Params.Questions {
 				if i >= len(native.Params.Questions) {
 					break
 				}
-				original := native.Params.Questions[i]
-				value, present := response.Content[question.ID]
+				answer, present := reply.Answers[question.ID]
 				if !present {
 					continue
 				}
-				for j, option := range question.Options {
-					if text, ok := value.(string); ok && text == option.Label && j < len(original.Options) {
-						value = original.Options[j].Label
+				original := native.Params.Questions[i]
+				selected, _ := response.Content[question.ID].(string)
+				for k, option := range question.Options {
+					if selected == option.Label && k < len(original.Options) && len(answer.Answers) > 0 {
+						answer.Answers[0] = original.Options[k].Label
 						break
 					}
 				}
-				delete(content, question.ID)
-				content[original.ID] = value
+				answers[original.ID] = answer
 			}
-			response.Content = content
+			reply.Answers = answers
 		}
-		reply, _ := native.Reply(response)
 		return reply, nil
 	}
 	parked := newParkedInput(form)

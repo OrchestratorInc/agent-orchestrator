@@ -353,7 +353,10 @@ func TestHostedCodexObjectErrorsLeaveDesktopClassificationUnchanged(t *testing.T
 				desktop := codexreader.ProviderFailure(native)
 				raw, _ := json.Marshal(native)
 				streamed := codexreader.Normalize(codexreader.Notification{DecodeObjectErrors: true, Method: "turn/completed", Params: json.RawMessage(`{"threadId":"thread","turn":{"id":"turn","status":"failed","error":` + string(raw) + `}}`)})
-				hosted := (TurnStatus{Status: "failed", Error: &native}).Failure().(*TurnEndedError)
+				var hosted *TurnEndedError
+				if !errors.As((TurnStatus{Status: "failed", Error: &native}).Failure(), &hosted) {
+					t.Fatal("hosted failure lost its turn status")
+				}
 				for _, view := range []struct {
 					name       string
 					err        error

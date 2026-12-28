@@ -737,6 +737,7 @@ func providerFailure(turnErr codexproto.TurnError, decodeObjects bool) error {
 	return failure
 }
 
+// ErrorCode reads the provider error discriminator.
 func ErrorCode(info *codexproto.CodexErrorInfo) string {
 	if info == nil {
 		return ""

@@ -3218,3 +3218,34 @@ func TestDesktopCodexKeepsMainHostBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestHostedApprovalKeepsFilteredChoiceIDsDistinct(t *testing.T) {
+	for _, callback := range []bool{true, false} {
+		d, srv := newTestDriver(t)
+		d.host = &HostOptions{FilterFrame: func(raw json.RawMessage) json.RawMessage {
+			return []byte(strings.ReplaceAll(strings.ReplaceAll(string(raw), "SECRET-FIRST", "[REDACTED]"), "SECRET-SECOND", "[REDACTED]"))
+		}}
+		if callback {
+			d.host.Decide = func(_ context.Context, request ApprovalRequest) (string, error) { return request.Decisions[0].ID, nil }
+		}
+		conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.push(`{"id":900,"method":"item/commandExecution/requestApproval","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"command-1","command":"run","availableDecisions":["allow_SECRET-FIRST","allow_SECRET-SECOND","ao-choice:0"]}}`)
+		if !callback {
+			event := nextEvent(t, conv.Events(), ports.ChatEventApprovalRequested)
+			if len(event.Decisions) != 3 {
+				t.Fatalf("offered decisions=%+v", event.Decisions)
+			}
+			if err := conv.ResolveRequest(t.Context(), event.RequestID, ports.ChatDecision{ID: event.Decisions[0].ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reply := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == "900" && f.Method == "" })
+		if !strings.Contains(string(reply.Result), "allow_SECRET-FIRST") || strings.Contains(string(reply.Result), "allow_SECRET-SECOND") {
+			t.Errorf("callback=%v: first choice replied %s", callback, reply.Result)
+		}
+		_ = conv.Close()
+	}
+}

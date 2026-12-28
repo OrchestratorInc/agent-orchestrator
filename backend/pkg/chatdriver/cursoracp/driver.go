@@ -28,6 +28,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, config(), log)
 }
 
+// NewHosted creates a Cursor driver with host callbacks.
 func NewHosted(plugin nativeacp.Plugin, host acpdriver.HostOptions, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.NewHosted(plugin, config(), host, log)
 }

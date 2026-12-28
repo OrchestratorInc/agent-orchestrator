@@ -1238,6 +1238,7 @@ func hasImage(prompt []acpsdk.ContentBlock) bool {
 	return false
 }
 
+// SteeringState describes foreground activity when steering.
 type SteeringState struct {
 	ToolRunning     bool
 	ApprovalOpen    bool

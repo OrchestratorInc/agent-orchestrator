@@ -8,7 +8,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver"
 )
 
-type ModelCatalogEntry struct {
+type modelCatalogEntry struct {
 	ID          string   `json:"id"`
 	Model       string   `json:"model"`
 	DisplayName string   `json:"displayName"`
@@ -26,11 +26,13 @@ type ModelCatalogEntry struct {
 	} `json:"serviceTiers"`
 }
 
+// ModelCatalogPage contains provider model entries and a pagination cursor.
 type ModelCatalogPage struct {
-	Data       []ModelCatalogEntry `json:"data"`
+	Data       []modelCatalogEntry `json:"data"`
 	NextCursor *string             `json:"nextCursor"`
 }
 
+// Models converts visible catalog entries to driver models.
 func (page ModelCatalogPage) Models() []chatdriver.Model {
 	var models []chatdriver.Model
 	for _, entry := range page.Data {
@@ -74,6 +76,7 @@ func (page ModelCatalogPage) Models() []chatdriver.Model {
 	return models
 }
 
+// ListModelCatalog reads the provider model catalog.
 func ListModelCatalog(ctx context.Context, connection *Connection, includeHidden bool) (ModelCatalogPage, error) {
 	return listModelCatalog(ctx, connection, includeHidden, 20)
 }

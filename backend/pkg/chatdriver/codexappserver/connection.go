@@ -6,7 +6,10 @@ import (
 	"fmt"
 )
 
+// Connection is an app-server RPC connection.
 type Connection = conn
+
+// RPCError is an app-server protocol error.
 type RPCError = rpcError
 
 type connectionOptions struct {
@@ -15,6 +18,7 @@ type connectionOptions struct {
 	FilterFrame   func(json.RawMessage) json.RawMessage
 }
 
+// FrameTooLargeError reports an app-server frame above the configured limit.
 type FrameTooLargeError struct {
 	Read  int
 	Limit int
