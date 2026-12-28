@@ -15,6 +15,9 @@ async function desktopIssueArtifactRequired(): Promise<never> {
 export const aoBridge: AoBridge =
 	window.ao ??
 	({
+		wrapped: {
+			stats: async () => null,
+		},
 		triage: {
 			launch: async () => ({ ok: false, error: "report.desktopRequired" as const }),
 		},
@@ -492,7 +495,7 @@ export const aoBridge: AoBridge =
 		},
 		tray: {
 			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
+			onOpenOrchestrator: () => () => undefined,
 		},
 		appState: {
 			firstRunLaunch: () => false,
@@ -582,7 +585,7 @@ export const aoBridge: AoBridge =
 		cloud: {
 			getSession: async () => null,
 			signIn: async () => undefined,
-			signOut: async () => true,
+			signOut: async () => undefined,
 			finishPaneSplit: async () => undefined,
 			claimPaneSplit: async () => false,
 			providerAuthAvailable: async () => false,

@@ -70,9 +70,9 @@ func (c *StorageController) deleteItem(w http.ResponseWriter, r *http.Request) {
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	kinds := []devices.StorageKind{devices.StorageSimulator, devices.StorageEmulator, devices.StorageSession}
+	kinds := []devices.StorageKind{devices.StorageSimulator, devices.StorageEmulator, devices.StorageSession, devices.StorageBuild}
 	if !slices.Contains(kinds, devices.StorageKind(req.Kind)) || strings.TrimSpace(req.ID) == "" {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "STORAGE_ITEM_INVALID", "kind must be simulator, emulator or session, and id must be set", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "STORAGE_ITEM_INVALID", "kind must be simulator, emulator, session or build, and id must be set", nil)
 		return
 	}
 	// Once started it finishes, even if the window that asked is closed.

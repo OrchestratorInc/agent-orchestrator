@@ -5,7 +5,7 @@ import { CloudMark } from "./CloudMark";
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useParams } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import {
 	ArrowUpRight,
 	AtSign,
@@ -78,7 +78,7 @@ import {
 	type NotificationSource,
 	withRevampKinds,
 } from "../lib/notification-preferences";
-import { useNavigateToSession } from "../lib/navigate-to-session";
+import { sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
 import { captureRendererEvent } from "../lib/telemetry";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
@@ -233,16 +233,27 @@ function notificationOpenedProperties(notification: NotificationDTO, target: "se
 }
 
 function useNotificationTargetNavigation() {
-	const navigateToSession = useNavigateToSession();
+	const navigate = useNavigate();
 	const openSession = useCallback(
-		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST, channel: NotificationOpenChannel = "in_app") => {
+		(
+			notification: NotificationDTO,
+			hostId: HostId = LOCAL_HOST,
+			channel: NotificationOpenChannel = "in_app",
+			action: "open" | "restore" = "open",
+		) => {
 			const sessionId = notification.target.sessionId || notification.sessionId;
 			if (!sessionId) return;
 			recordManualWorkerOpen(sessionId);
 			void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "session", channel, hostId === LOCAL_HOST));
-			navigateToSession(notification.projectId, sessionId, hostId);
+			const target = sessionNavigateTarget(notification.projectId, sessionId, hostId);
+			if (action === "open" && notification.type === "needs_input") {
+				const inputNotification = { sessionId: sessionUiKey(sessionId, hostId), nonce: crypto.randomUUID() };
+				void navigate({ ...target, state: { inputNotification } });
+			} else {
+				void navigate(target);
+			}
 		},
-		[navigateToSession],
+		[navigate],
 	);
 
 	const openPrimary = useCallback(
@@ -372,6 +383,8 @@ export function NotificationRuntime() {
 	const cloudItems = cloudAll.items ?? EMPTY_CLOUD_NOTIFICATIONS;
 	const cloudItemsRef = useRef(cloudItems);
 	cloudItemsRef.current = cloudItems;
+	const markCloudReadRef = useRef(cloudAll.markRead);
+	markCloudReadRef.current = cloudAll.markRead;
 	const { userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
 	// Whose Cloud inbox is loaded; a new account or organization is a new inbox.
@@ -460,7 +473,15 @@ export function NotificationRuntime() {
 		() => createNotificationsTransport(queryClient, getVisibleAgentSessionId, shouldAlertLocal, onArrived, onRemoved).connect(),
 		[getVisibleAgentSessionId, onArrived, onRemoved, queryClient, shouldAlertLocal],
 	);
-	useEffect(() => connectRemoteNotificationStreams(queryClient), [queryClient]);
+	useEffect(() => connectRemoteNotificationStreams(queryClient, (hostId, removed) => {
+		if (removed.kind === "deleted") {
+			dismissNotificationToasts([remoteNotificationToastKey(hostId, removed.id)]);
+			return;
+		}
+		dismissNotificationToasts([...shownRemoteNotifications.current.keys()]
+			.filter((id) => parseRefKey(id.slice(REMOTE_NOTIFICATION_PREFIX.length)).host === hostId)
+			.map(notificationToastKey));
+	}), [queryClient]);
 
 	// Keep the OS launcher badge in sync in the persistent shell runtime;
 	// topbar controls can remount as the visible page changes.
@@ -509,7 +530,8 @@ export function NotificationRuntime() {
 					watched,
 				});
 				const remoteHostId = host.hostId;
-				if (!watched) showNotificationToast({ ...notification, id, hostLabel: host.label }, () => openFromToastRef.current(notification, remoteHostId),
+				const provider = sessionProvider(queryClient, notification.target.sessionId || notification.sessionId, { hostId: remoteHostId });
+				if (!watched) showNotificationToast({ ...notification, id, hostLabel: host.label, provider }, () => openFromToastRef.current(notification, remoteHostId),
 					() => void markRemoteNotificationsRead(remoteHostId, [notification.id], queryClient).catch(() => undefined));
 			}
 			for (const id of currentIds) {
@@ -518,7 +540,7 @@ export function NotificationRuntime() {
 				if (previousIds.size > 512) previousIds.delete(previousIds.values().next().value!);
 			}
 		}
-	}, [remoteUnread.hosts, shouldAlert]);
+	}, [queryClient, remoteUnread.hosts, shouldAlert]);
 
 	// Cloud popups belong to the account and organization that raised them.
 	// They have no timer, so signing out or switching account or organization
@@ -558,7 +580,7 @@ export function NotificationRuntime() {
 				shownCloudNotifications.current.delete(shownCloudNotifications.current.keys().next().value!);
 			}
 			const { hostId, sessionId } = routeRef.current;
-			const watched = notification.type === "needs_input" && !hostId && Boolean(sessionId) &&
+			const watched = isShownInSession(notification.type) && !hostId && Boolean(sessionId) &&
 				sessionId === notification.sessionId && document.visibilityState === "visible" && document.hasFocus() &&
 				agentOnScreen(sessionUiKey(sessionId!));
 			void aoBridge.notifications.show({
@@ -570,13 +592,15 @@ export function NotificationRuntime() {
 			});
 			// Without a project there is nowhere to go, so the card only announces it.
 			const { sessionId: cloudSessionId, projectId: cloudProjectId } = notification;
-			if (!watched) showNotificationToast({ ...notification, id }, cloudSessionId && cloudProjectId ? () => {
+			const cloudNotificationId = notification.id;
+			const provider = sessionProvider(queryClient, cloudSessionId, { cloud: true });
+			if (!watched) showNotificationToast({ ...notification, id, provider }, cloudSessionId && cloudProjectId ? () => {
 				recordManualWorkerOpen(cloudSessionId);
 				void captureRendererEvent("ao.notifications.opened", { target: "session" });
 				navigateToSessionRef.current(cloudProjectId, cloudSessionId);
-			} : undefined);
+			} : undefined, () => void markCloudReadRef.current([cloudNotificationId]).catch(() => undefined));
 		}
-	}, [cloudItems, cloudScope, shouldAlert]);
+	}, [cloudItems, cloudScope, queryClient, shouldAlert]);
 
 	useEffect(() => {
 		return aoBridge.notifications.onClick((id) => {
@@ -925,7 +949,7 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	const restoreAndOpen = useCallback((notification: NotificationDTO, hostId: HostId) => {
 		const sessionId = notification.target.sessionId || notification.sessionId;
 		if (!sessionId) return;
-		void restoreThenOpen(sessionId, hostId, sessionUiKey(sessionId, hostId), () => openSession(notification, hostId));
+		void restoreThenOpen(sessionId, hostId, sessionUiKey(sessionId, hostId), () => openSession(notification, hostId, "in_app", "restore"));
 	}, [openSession, restoreThenOpen]);
 
 	// Cloud sessions live in the same workspace tree as local ones, keyed by

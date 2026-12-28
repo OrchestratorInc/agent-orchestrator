@@ -9,7 +9,7 @@ import { installChatSendFixture, startFrameRecording, stopFrameRecording, sendSe
 // AO_PERF_PROFILE=<dir> writes a CPU profile of each send; AO_PERF_TRACE=<dir> a timeline trace.
 // To find costly CSS: AO_PERF_DROP_RULES=<regex> deletes matching :has() rules, except the
 // indices in AO_PERF_KEEP_RANGE ("0-34,36-81"); AO_PERF_ADD_RULES=<css> injects replacements.
-test("send in a long chat: the prompt glides up while the reply starts", async ({ page, browser }, testInfo) => {
+test("send in a long chat: the prompt lands as the reply starts", async ({ page, browser }, testInfo) => {
 	test.skip(process.env.AO_PERF_BENCH !== "1", "Opt-in evidence; no hardware-dependent timing threshold");
 	test.setTimeout(120_000);
 	await page.setViewportSize({ width: 1440, height: 1000 });

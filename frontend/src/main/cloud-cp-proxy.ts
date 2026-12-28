@@ -12,9 +12,9 @@
 // cloud-control-plane-url.ts): a request whose baseUrl names any other server
 // is refused before the token is read.
 
-import { ipcMain, net } from "electron";
+import { app, ipcMain } from "electron";
 import { randomUUID } from "node:crypto";
-import { getCloudAccessToken, getCloudCredential, signOutDeletedCloudAccount } from "./cloud-auth";
+import { getCloudAccessToken, getCloudCredential } from "./cloud-auth";
 import { ExpectedIpcError } from "./main-error-capture";
 import { withAppOrigin } from "./fetch-origin";
 import { chromiumFetchError, isUnreachableFetchError } from "./network-unreachable";
@@ -340,6 +340,7 @@ function buildHeaders(requested: Record<string, string> | undefined, token: stri
 		headers.set(name, value);
 	}
 	if (token !== undefined) headers.set("Authorization", `Bearer ${token}`);
+	headers.set("X-AO-Client", `desktop/${app.getVersion()}`);
 	return headers;
 }
 
@@ -406,18 +407,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			throw withAppOrigin(error);
 		}
 	};
-
-	// An account deleted elsewhere (another device) is signed out here too,
-	// once the control plane refuses its token for that reason.
-	function signOutIfDeleted(token: string, body: string): void {
-		let code: unknown;
-		try {
-			code = (JSON.parse(body) as { code?: unknown } | null)?.code;
-		} catch {
-			return;
-		}
-		if (code === "account_deleted") void signOutDeletedCloudAccount(getDataDir(), token);
-	}
 
 	// Work started for one account is never sent with another's token: the
 	// token and the account it belongs to are read together.
@@ -519,7 +508,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			if ((error as Error).name === "AbortError" && !internal?.signal?.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
 			throw withAppOrigin(chromiumFetchError(error));
 		}
-		if (response.status === 401 && token) signOutIfDeleted(token, body);
 		return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
 	}
 
@@ -596,7 +584,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			}
 			const body = new Uint8Array(await response.arrayBuffer());
 			if (body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) return tooLarge();
-			if (response.status === 401) signOutIfDeleted(token, new TextDecoder().decode(body));
 			return { status: response.status, headers, body };
 		} catch (error) {
 			if (timeout.aborted && !cancelled.signal.aborted) {
@@ -666,25 +653,8 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	return { request, requestBinary, cancelBinary, openStream, closeStream };
 }
 
-const CHROMIUM_REQUEST_LIMIT_MS = 300_000;
-
-// Chromium keeps one HTTP/2 connection open for these; Node's fetch drops an idle
-// one after 4 s, so most requests paid for a new one. Chromium may resend a request
-// when a reused connection dies, and caps HTTP/1.1 at 6 connections a host, so
-// unrepeatable writes and streams stay on Node's fetch. Chromium sets no time
-// limit of its own; this is the one Node's fetch has.
-const chromiumFetch: typeof fetch = async (input, init) => {
-	const limit = AbortSignal.timeout(CHROMIUM_REQUEST_LIMIT_MS);
-	const signal = init?.signal ? AbortSignal.any([init.signal, limit]) : limit;
-	try {
-		return await net.fetch(String(input), { ...init, signal, cache: "no-store", credentials: "omit" });
-	} catch (error) {
-		throw chromiumFetchError(error);
-	}
-};
-
 export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: ControlPlaneUrlResolver): CloudCpProxy {
-	const proxy = createCloudCpProxy(getDataDir, { controlPlaneUrl, repeatableFetchImpl: chromiumFetch });
+	const proxy = createCloudCpProxy(getDataDir, { controlPlaneUrl });
 	ipcMain.handle(CLOUD_CP_REQUEST_CHANNEL, (_event, init: unknown) => proxy.request(init));
 	ipcMain.handle(CLOUD_CP_REQUEST_BINARY_CHANNEL, (event, init: unknown) => proxy.requestBinary(init, event.sender));
 	ipcMain.on(CLOUD_CP_CANCEL_BINARY_CHANNEL, (event, requestId: unknown) => {
