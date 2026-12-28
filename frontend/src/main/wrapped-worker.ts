@@ -1,4 +1,5 @@
-import { parentPort } from "node:worker_threads";
-import { readWrappedStats, wrappedDatabasePath } from "./wrapped-stats";
+import { parentPort, workerData } from "node:worker_threads";
+import { readWrappedSnapshot, type WrappedTally } from "./wrapped-stats";
 
-parentPort?.postMessage(readWrappedStats(wrappedDatabasePath(), 2026));
+const { file, year, tally } = workerData as { file: string; year: number; tally: WrappedTally | null };
+parentPort?.postMessage(readWrappedSnapshot(file, year, tally));

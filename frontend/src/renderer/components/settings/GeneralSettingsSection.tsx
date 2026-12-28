@@ -607,7 +607,6 @@ export function GeneralSettingsSection({
 				{developerMode && <SplitPanesRow />}
 				{developerMode && <CanvasRow />}
 				{developerMode && <NotificationsRevampRow />}
-				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
 				{developerMode && <OrchestratorModeRow />}
@@ -804,18 +803,6 @@ function NotificationsRevampRow() {
 	return (
 		<SettingsRow label={t("settings.notificationsRevamp")} description={t("settings.notificationsRevampHint")}>
 			<Switch aria-label={t("settings.notificationsRevamp")} checked={notificationsRevamp} onCheckedChange={setNotificationsRevamp} />
-		</SettingsRow>
-	);
-}
-
-/** Developer Mode-only switch for the local Project Settings → Instructions page (worker and orchestrator rules). Off by default. */
-function ProjectInstructionsRow() {
-	const { t } = useTranslation();
-	const projectInstructions = useUiStore((state) => state.projectInstructions);
-	const setProjectInstructions = useUiStore((state) => state.setProjectInstructions);
-	return (
-		<SettingsRow label={t("settings.projectInstructions")} description={t("settings.projectInstructionsHint")}>
-			<Switch aria-label={t("settings.projectInstructions")} checked={projectInstructions} onCheckedChange={setProjectInstructions} />
 		</SettingsRow>
 	);
 }
