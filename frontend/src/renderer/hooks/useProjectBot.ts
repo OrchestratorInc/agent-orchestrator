@@ -187,8 +187,10 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				}
 				return result;
 			}
-			if (switchToV2 && target.hostId && (await sendOrchestratorMode(target.hostId, "v2"))) {
-				void queryClient.invalidateQueries({ queryKey: ["settings", target.hostId] });
+			const opened = `${orchestratorTargetKey(target)}/${projectId}`;
+			if (switchToV2 && target.hostId && switched.current !== opened) {
+				if (await sendOrchestratorMode(target.hostId, "v2")) void queryClient.invalidateQueries({ queryKey: ["settings", target.hostId] });
+				switched.current = opened;
 			}
 			const { data, error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
 			if (error) throw error;

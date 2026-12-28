@@ -138,8 +138,11 @@ describe("useEnsureChatOrchestrator on a self-hosted machine", () => {
 		const { result } = open();
 		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
 		expect(startedIn).toEqual(["v2"]);
+		// Someone puts the machine back in V1 while this page still asks: their choice stands.
+		hostMode = "v1";
 		await act(() => result.current.refetch());
 		expect(hostPatch).toHaveBeenCalledTimes(1);
+		expect(hostMode).toBe("v1");
 	});
 
 	it("starts nothing while the machine can't be switched, and starts in V2 on Retry", async () => {
