@@ -657,7 +657,7 @@ export type { AttentionZone } from "../lib/session-presentation";
  * share, or a team (absent from a control plane from before teams, which
  * had only links).
  */
-export type WorkspaceShareSource = { byName?: string; viaTeamName?: string; grantId?: string; source?: "link" | "direct" | "team" };
+export type WorkspaceShareSource = { byName?: string; byAvatarUrl?: string; viaTeamName?: string; grantId?: string; source?: "link" | "direct" | "team" };
 
 /**
  * A cloud project someone in another organization shared with this person:

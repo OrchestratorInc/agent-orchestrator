@@ -4,11 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
-import { useArtifactsViewStore } from "../stores/artifacts-view-store";
+import { NO_ARTIFACT_FILTERS, useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { ArtifactsView } from "./ArtifactsView";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
+import { artifactKey, savedArtifactKey } from "../lib/artifacts";
+import { readOpenedArtifacts, recordArtifactOpened } from "../lib/opened-artifacts";
 import type { CloudCpSharedArtifact } from "../lib/cloud-cp";
 import { newChatDraftScope, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
 import { TooltipProvider } from "./ui/tooltip";
@@ -65,6 +67,9 @@ const mocks = vi.hoisted(() => ({
 	shareAccess: new Map<string, "restricted" | "anyone">(),
 	/** Set to say whether publishing is available, in place of asking the control plane. */
 	shareAvailable: undefined as boolean | undefined,
+	localError: null as Error | null,
+	cloudError: null as Error | null,
+	refetchLocal: vi.fn(),
 	kept: [] as KeptArtifactSet[],
 	/** Links other people published that open for this person. */
 	shared: [] as CloudCpSharedArtifact[],
@@ -136,9 +141,11 @@ vi.mock("./chat/MermaidBlock", () => ({
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKey: ["workspaces"],
+	cloudProjectsQueryKey: ["cloud-projects"],
 	cloudSessionsQueryKey: ["cloud-sessions"],
+	sharedCloudWorkspacesQueryKey: ["cloud-shared-workspaces"],
 	workspaceQueryKeyForHost: () => ["workspaces"],
-	useWorkspaceQuery: () => ({ data: mocks.workspaces, isLoading: false, error: null }),
+	useWorkspaceQuery: () => ({ data: mocks.workspaces, isLoading: false, error: mocks.localError, cloudError: mocks.cloudError, refetch: mocks.refetchLocal }),
 	useRemoteWorkspaces: () => ({ data: mocks.remoteWorkspaces ?? [], failedHostIds: mocks.remoteFailedHostIds, pendingHostIds: [], refetch: mocks.remoteRefetch }),
 }));
 vi.mock("../hooks/useCloudCp", () => ({
@@ -294,6 +301,9 @@ describe("ArtifactsView", () => {
 	afterEach(() => vi.unstubAllGlobals());
 	beforeEach(() => {
 		mocks.shareAccess = new Map();
+		mocks.localError = null;
+		mocks.cloudError = null;
+		mocks.refetchLocal.mockReset();
 		mocks.kept = [];
 		mocks.shared = [];
 		mocks.sharedFailed = false;
@@ -304,7 +314,7 @@ describe("ArtifactsView", () => {
 		window.localStorage.removeItem("ao.artifacts.view");
 		// These tests are about the one list (Library under All); Recently opened
 		// repeats recent cards above it and is folded away here. Its own tests open it.
-		useArtifactsViewStore.setState({ view: "gallery", collapsedSections: ["recent"], pinnedArtifactIds: [] });
+		useArtifactsViewStore.setState({ view: "gallery", collapsedSections: ["recent"], pinnedArtifactIds: [], filters: NO_ARTIFACT_FILTERS });
 		vi.stubGlobal("IntersectionObserver", class {
 			constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
 			observe() { this.callback([{ isIntersecting: true }]); }
@@ -335,12 +345,12 @@ describe("ArtifactsView", () => {
 		useUiStore.getState().clearGlobalToast();
 	});
 
-	it("lists every artifact once in Library, newest first, with its machine and owner, under Recently opened", () => {
+	it("lists every artifact once in Library, newest first, with its machine and owner", () => {
 		renderView();
 
 		expect(screen.getByRole("heading", { level: 1, name: "Artifacts" })).not.toHaveClass("sr-only");
-		// All has two sections: Recently opened (folded in these tests) and Library.
-		expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Recently opened", "Library"]);
+		// Recently opened joins Library under All once something was opened.
+		expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Library"]);
 		expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
 		const gallery = within(artifactList());
 		expect(gallery.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
@@ -954,6 +964,27 @@ describe("ArtifactsView", () => {
 		}
 	});
 
+	it("keeps the list when this machine's or Cloud's refresh fails, and says so with a retry", async () => {
+		const user = userEvent.setup();
+		mocks.localError = new Error("fetch failed");
+		mocks.cloudError = new Error("cloud down");
+		renderView();
+		const [local, cloud] = screen.getAllByRole("alert");
+		expect(local).toHaveTextContent("Couldn't load artifacts from this machine.");
+		expect(cloud).toHaveTextContent("Couldn't load your Cloud artifacts.");
+		expect(within(artifactList()).getAllByRole("listitem")).toHaveLength(3);
+		await user.click(within(local!).getByRole("button", { name: "Retry" }));
+		expect(mocks.refetchLocal).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not call the page empty when a list failed to load", () => {
+		mocks.workspaces = withoutArtifacts;
+		mocks.cloudError = new Error("cloud down");
+		renderView();
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load your Cloud artifacts.");
+		expect(screen.queryByText("No artifacts yet")).not.toBeInTheDocument();
+	});
+
 	it("says when the links shared with this person did not load, keeping the rest listed", async () => {
 		const user = userEvent.setup();
 		mocks.sharedFailed = true;
@@ -1249,6 +1280,18 @@ describe("ArtifactsView", () => {
 		await user.click(within(artifactList()).getByRole("button", { name: "Unpin artifact: pricing.md" }));
 		expect(names()).toEqual([expect.stringContaining("artifacts-user-flow.html"), expect.stringContaining("pricing.md"), expect.stringContaining("caching-options.md")]);
 		expect(screen.queryByRole("img", { name: "Pinned" })).not.toBeInTheDocument();
+	});
+
+	it("keeps the search, filters and location when returning", async () => {
+		const user = userEvent.setup();
+		const { unmount } = renderView();
+		await user.click(within(screen.getByRole("group", { name: "Artifact location" })).getByRole("button", { name: "On this machine" }));
+		await user.type(await openSearch(user), "pricing");
+		unmount();
+		renderView();
+		expect(screen.getByRole("searchbox", { name: "Search artifacts" })).toHaveValue("pricing");
+		expect(within(screen.getByRole("group", { name: "Artifact location" })).getByRole("button", { name: "On this machine" })).toHaveAttribute("aria-pressed", "true");
+		expect(within(artifactList()).getAllByRole("listitem")).toHaveLength(1);
 	});
 
 	it("remembers list view when returning", async () => {
@@ -1945,7 +1988,7 @@ describe("ArtifactsView", () => {
 		await user.click(within(artifactList()).getByRole("button", { name: /^page\.html/ }));
 		const frame = screen.getByRole("dialog", { name: "page.html" }).querySelector("iframe");
 		expect(frame).toHaveAttribute("src", html.artifactFiles![0].inlineUrl);
-		expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
+		expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-same-origin");
 		expect(mocks.navigate).not.toHaveBeenCalled();
 	});
 
@@ -2122,8 +2165,11 @@ describe("ArtifactsView Recently opened", () => {
 		mocks.capture.mockReset();
 		mocks.cloudCp = { ready: true, baseUrl: "https://cp.test", userId: "user-1" };
 		window.localStorage.clear();
+		recordArtifactOpened(artifactKey({ sessionId: "ao-1", path: "artifacts-user-flow.html" }), new Date("2026-10-11T10:00:00Z"));
+		recordArtifactOpened(artifactKey({ sessionId: "ao-2", path: "pricing.md" }), new Date("2026-10-10T10:00:00Z"));
+		recordArtifactOpened(artifactKey({ sessionId: "standalone-1", path: "caching-options.md" }), new Date("2026-10-08T10:00:00Z"));
 		useRecentlyOpenedStore.setState({ key: null, entries: [] });
-		useArtifactsViewStore.setState({ view: "gallery", sort: "updated", collapsedSections: [], pinnedArtifactIds: [] });
+		useArtifactsViewStore.setState({ view: "gallery", sort: "updated", collapsedSections: [], pinnedArtifactIds: [], filters: NO_ARTIFACT_FILTERS });
 		vi.stubGlobal("IntersectionObserver", class {
 			constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
 			observe() { this.callback([{ isIntersecting: true }]); }
@@ -2136,7 +2182,7 @@ describe("ArtifactsView Recently opened", () => {
 		});
 	});
 
-	it("shows Recently opened above Library under All: opened links and own recent artifacts, newest first, six at most", () => {
+	it("shows Recently opened above Library under All: opened links and own opened artifacts, last opened first, six at most", () => {
 		seed([opened("roadmap", "2026-10-10T12:00:00Z"), opened("brief", "2026-10-12T09:00:00Z")]);
 		renderView();
 		expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Recently opened", "Library"]);
@@ -2149,12 +2195,45 @@ describe("ArtifactsView Recently opened", () => {
 			expect.stringContaining("caching-options.md"),
 		]);
 		expect(within(recentList()).getAllByText("Cloud · Shared with you")).toHaveLength(2);
-		// Someone else's link says when it was opened; one's own files, when they changed.
 		expect(within(recentList()).getAllByRole("listitem")[0]!.querySelector("time")?.textContent).toMatch(/^Opened /);
-		expect(within(recentList()).getAllByRole("listitem")[1]!.querySelector("time")?.textContent).not.toMatch(/^Opened /);
+		expect(within(recentList()).getAllByRole("listitem")[1]!.querySelector("time")?.textContent).toMatch(/^Opened /);
 		// Library is the one list as before: own artifacts, not the links only opened.
 		expect(within(artifactList()).queryByText("roadmap.md")).not.toBeInTheDocument();
 		expect(within(artifactList()).getAllByRole("listitem")).toHaveLength(3);
+	});
+
+	it("gives a renamed artifact the pin and open saved at its old path, unless a file the list hides is there now", async () => {
+		const renamed = (id: string, artifactId: string): WorkspaceSession => {
+			const base = session(id, id, [{ name: `${id}.md`, updatedAt: "2026-10-01T00:00:00Z" }]);
+			return { ...base, artifactFiles: base.artifactFiles!.map((file) => ({ ...file, id: artifactId, previousPaths: ["plan.md"] })) };
+		};
+		const free = renamed("ao-free", "a1");
+		const taken = renamed("ao-taken", "a2");
+		const hidden = session("ao-taken", "", [{ name: "plan.md", updatedAt: "2026-10-02T00:00:00Z", registered: false }]).artifactFiles!;
+		mocks.workspaces = [{ id: "ao", name: "ao", path: "/code/ao", sessions: [free, { ...taken, artifactFiles: [...taken.artifactFiles!, ...hidden] }] }];
+		const freePath = artifactKey({ sessionId: "ao-free", path: "plan.md" });
+		const takenPath = artifactKey({ sessionId: "ao-taken", path: "plan.md" });
+		window.localStorage.clear();
+		recordArtifactOpened(freePath);
+		recordArtifactOpened(takenPath);
+		useArtifactsViewStore.setState({ pinnedArtifactIds: [freePath, takenPath] });
+		renderView();
+		const freeId = savedArtifactKey({ id: "a1", sessionId: "ao-free", path: "ao-free.md" });
+		await waitFor(() => expect(useArtifactsViewStore.getState().pinnedArtifactIds).toEqual([freeId, takenPath]));
+		expect(new Set(readOpenedArtifacts().keys())).toEqual(new Set([freeId, takenPath]));
+	});
+
+	it("lists one's own artifact only once opened, and moves it up when its preview closes", async () => {
+		const user = userEvent.setup();
+		window.localStorage.clear();
+		recordArtifactOpened(artifactKey({ sessionId: "ao-1", path: "artifacts-user-flow.html" }), new Date("2026-10-11T10:00:00Z"));
+		const names = () => within(recentList()).getAllByRole("listitem").map((item) => item.textContent ?? "");
+		renderView();
+		expect(names()).toEqual([expect.stringContaining("artifacts-user-flow.html")]);
+		await user.click(within(artifactList()).getByRole("button", { name: /^pricing\.md/ }));
+		await screen.findByRole("dialog", { name: "pricing.md" });
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(names()).toEqual([expect.stringContaining("pricing.md"), expect.stringContaining("artifacts-user-flow.html")]));
 	});
 
 	it("keeps two rows: past two in list view, and the gallery hides cards past two rows by width", async () => {
@@ -2262,7 +2341,7 @@ describe("ArtifactsView Recently opened", () => {
 		await user.click(within(await screen.findByRole("dialog", { name: "roadmap.md" })).getByRole("button", { name: "Link opens" }));
 		expect(stored()?.entries.map((entry) => entry.linkId)).toEqual(["roadmap"]);
 		await user.keyboard("{Escape}");
-		expect(within(recentList()).queryByText("roadmap.md")).not.toBeInTheDocument();
+		expect(screen.queryByRole("list", { name: "Recently opened" })).not.toBeInTheDocument();
 	});
 
 	it("removes one link, and clears the list after asking", async () => {

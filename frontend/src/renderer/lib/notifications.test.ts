@@ -1,4 +1,5 @@
 import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
+import { useUiStore } from "../stores/ui-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import type { NotificationDTO, NotificationsCache, NotificationsPage } from "./notifications";
@@ -630,6 +631,7 @@ describe("createNotificationsTransport", () => {
 			body: "The agent is waiting for your response.",
 			type: "needs_input",
 			watched: false,
+			alertWhenFocused: false,
 		});
 	});
 
@@ -785,7 +787,7 @@ describe("createNotificationsTransport", () => {
 				finishRefresh = resolve;
 			});
 			invalidateSpy.mockReturnValue(refresh);
-			createNotificationsTransport(qc, () => visibleSessionId).connect();
+			createNotificationsTransport(qc, (id) => id === visibleSessionId).connect();
 
 			const reconciliation = reconcileNotifications(qc);
 			EventSourceStub.instances[0].dispatch("notification_created", notification({ id: "buffered" }));
@@ -896,10 +898,21 @@ describe("createNotificationsTransport", () => {
 		});
 	});
 
+	it("asks to alert while focused only with the Notifications revamp preview on", () => {
+		createNotificationsTransport(queryClient()).connect();
+		EventSourceStub.instances[0].dispatch("notification_created", notification({ id: "off" }));
+		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
+		EventSourceStub.instances[0].dispatch("notification_created", notification({ id: "on", sessionId: "mer-2" }));
+		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
+
+		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ id: "off", alertWhenFocused: false }));
+		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ id: "on", alertWhenFocused: true }));
+	});
+
 	it("marks the needs_input notification watched for the session the user is already looking at", () => {
 		setWindowState({ focused: true, visible: true });
 		const qc = queryClient();
-		createNotificationsTransport(qc, () => "mer-1").connect();
+		createNotificationsTransport(qc, (id) => id === "mer-1").connect();
 
 		EventSourceStub.instances[0].dispatch("notification_created", notification());
 
@@ -920,7 +933,7 @@ describe("createNotificationsTransport", () => {
 		{ activeSessionId: undefined, focused: true, reason: "no session is open", visible: true },
 	])("leaves the needs_input notification unwatched when $reason", ({ activeSessionId, focused, visible }) => {
 		setWindowState({ focused, visible });
-		createNotificationsTransport(queryClient(), () => activeSessionId).connect();
+		createNotificationsTransport(queryClient(), (id) => id === activeSessionId).connect();
 
 		EventSourceStub.instances[0].dispatch("notification_created", notification());
 
@@ -928,25 +941,16 @@ describe("createNotificationsTransport", () => {
 		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: false }));
 	});
 
-	it.each(["turn_finished", "orchestrator_message"] as const)("marks %s watched when the person is already reading that chat", (type) => {
-		setWindowState({ focused: true, visible: true });
-		createNotificationsTransport(queryClient(), () => "mer-1").connect();
-
-		EventSourceStub.instances[0].dispatch("notification_created", notification({ type, title: "checkout-flow replied" }));
-
-		expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: true }));
-	});
-
-	it.each(["ready_to_merge", "pr_merged", "pr_closed_unmerged"] as const)(
-		"leaves the %s notification unwatched for the focused active session",
+	it.each(["turn_finished", "orchestrator_message", "ready_to_merge", "pr_merged", "pr_closed_unmerged"] as const)(
+		"marks %s watched for the focused open session",
 		(type) => {
 			setWindowState({ focused: true, visible: true });
-			createNotificationsTransport(queryClient(), () => "mer-1").connect();
+			createNotificationsTransport(queryClient(), (id) => id === "mer-1").connect();
 
 			EventSourceStub.instances[0].dispatch("notification_created", notification({ type }));
 
 			expect(showNotificationMock).toHaveBeenCalledTimes(1);
-			expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: false }));
+			expect(showNotificationMock).toHaveBeenCalledWith(expect.objectContaining({ watched: true }));
 		},
 	);
 

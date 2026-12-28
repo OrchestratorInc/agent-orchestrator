@@ -118,6 +118,83 @@ export function arrangeProjectSessions<T extends { key: string; session: Workspa
 	return { pinned, folders: grouped, rest };
 }
 
+/** A session's slot in one part of its group's saved order: next to the session `id`. */
+export type SessionSlot = { id: string; edge: "before" | "after" };
+export type SessionPlace = SessionSlot & { key: string; pinned: boolean };
+/** Saves a dragged place, and returns how to undo it: back beside its nearest old neighbour that `stays`, or out of the order when none does. */
+export type PlaceSession = (place: SessionPlace) => (stays: (key: string) => boolean) => void;
+
+/** Moves a session within one part of its group. The other part keeps it until its pin settles. */
+export function placeInGroupOrder(order: GroupOrder, { key, pinned, id, edge }: SessionPlace): GroupOrder {
+	const part = pinned ? "pinned" : "rest";
+	const next = order[part].filter((other) => other !== key);
+	const at = next.indexOf(id);
+	if (at < 0) return order;
+	next.splice(edge === "after" ? at + 1 : at, 0, key);
+	return { ...order, [part]: next };
+}
+
+/** Adds the rows a list shows but its order does not place yet, on top as they show; one whose pin is still saving keeps its old slot too. */
+export function coverGroupOrder(order: GroupOrder, shown: GroupOrder): GroupOrder {
+	const cover = (saved: readonly string[], keys: readonly string[]) => [...keys.filter((key) => !saved.includes(key)), ...saved];
+	return { pinned: cover(order.pinned, shown.pinned), rest: cover(order.rest, shown.rest) };
+}
+
+/** A session's own slot in its group: next to the nearest neighbour that still `stays` there. Null when none does. */
+export function slotAmong(keys: readonly string[], key: string, stays: (key: string) => boolean): SessionSlot | null {
+	const at = keys.indexOf(key);
+	if (at < 0) return null;
+	const above = keys.slice(0, at).reverse().find(stays);
+	if (above !== undefined) return { id: above, edge: "after" };
+	const below = keys.slice(at + 1).find(stays);
+	return below === undefined ? null : { id: below, edge: "before" };
+}
+
+/** One place in a list with folders that keeps its own order: a folder's sessions, or the loose ones. */
+export type DropGroup = { id: string; keys: readonly string[] };
+/** A band of the list, and the drop target it stands for: a folder to file in, a row to land above, or a group's end. */
+export type DropZone = { over: string; top: number; bottom: number };
+type BoxOf = (id: string) => { top: number; bottom: number } | undefined;
+
+export function groupEndDropId(groupId: string): string {
+	return `end:${groupId}`;
+}
+
+/** The bands a dragged session can be over, top to bottom. `groups` ends with the loose sessions, `rootId`. */
+export function sessionDropZones(groups: readonly DropGroup[], rootId: string, boxOf: BoxOf): DropZone[] {
+	const zones: DropZone[] = [];
+	for (const { id, keys } of groups) {
+		const rows = keys.flatMap((key) => {
+			const box = boxOf(key);
+			return box ? [{ key, top: box.top, bottom: box.bottom }] : [];
+		});
+		const folder = id === rootId ? undefined : boxOf(id);
+		if (folder) zones.push({ over: id, top: folder.top, bottom: rows[0]?.top ?? folder.bottom });
+		if (rows.length === 0) {
+			const bottom = zones.at(-1)?.bottom;
+			if (id === rootId && bottom !== undefined) zones.push({ over: rootId, top: bottom, bottom });
+			continue;
+		}
+		let top = rows[0].top;
+		for (const row of rows) {
+			const middle = (row.top + row.bottom) / 2;
+			zones.push({ over: row.key, top, bottom: middle });
+			top = middle;
+		}
+		zones.push({ over: groupEndDropId(id), top, bottom: folder?.bottom ?? rows[rows.length - 1].bottom });
+	}
+	return zones;
+}
+
+/** The bands a dragged folder can be over: above each folder, or after the last one. */
+export function folderDropZones(folderIds: readonly string[], rootId: string, boxOf: BoxOf): DropZone[] {
+	return sessionDropZones([{ id: rootId, keys: folderIds }], rootId, boxOf);
+}
+
+export function dropZoneAt(zones: readonly DropZone[], y: number): DropZone | undefined {
+	return zones.filter((zone) => zone.top <= y).at(-1);
+}
+
 /** The id the sidebar keeps a list's Pinned folder's fold under. It is not a folder the daemon keeps. */
 export function pinnedFolderId(scopeKey: string): string {
 	return `@pinned:${scopeKey}`;
