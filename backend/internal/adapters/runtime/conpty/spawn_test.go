@@ -115,7 +115,7 @@ func TestStartedHostKillFailureRetainsPartialCreateEvidence(t *testing.T) {
 	}
 
 	recoveredKillCalls := 0
-	recovered.killHost = func(string) error {
+	recovered.killHost = func(context.Context, string) error {
 		recoveredKillCalls++
 		return nil
 	}

@@ -22,7 +22,7 @@ func TestClientConnectionsDeclareControl(t *testing.T) {
 		{"styled output", func(addr string) { _, _ = clientGetStyledOutput(ctx, addr, 10) }},
 		{"send message", func(addr string) { _ = clientSendMessage(addr, "") }},
 		{"send input", func(addr string) { _ = clientSendInput(addr, "x") }},
-		{"kill", func(addr string) { _ = clientKill(addr) }},
+		{"kill", func(addr string) { _ = clientKill(context.Background(), addr) }},
 		{"watch foreground", func(addr string) { _ = clientWatchForeground(ctx, addr, func(ForegroundPayload) {}) }},
 		{"watch title", func(addr string) { _ = clientWatchTitle(ctx, addr, func(TitlePayload) {}) }},
 	}

@@ -4210,7 +4210,7 @@ func (m *Manager) kill(
 	if err != nil {
 		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
-	if !ok || (rec.Kind == domain.KindOrchestrator && rec.IsTerminated) {
+	if !ok {
 		return KillResult{}, nil
 	}
 	var releaseChatFence func()
@@ -4278,6 +4278,11 @@ func (m *Manager) kill(
 				return KillResult{}, nil
 			}
 			rec = fresh
+		}
+	} else if rec.Kind == domain.KindOrchestrator && rec.IsTerminated {
+		inUse, err := m.isWorkspaceInUse(ctx, rec.ProjectID, rec.Metadata.WorkspacePath, id)
+		if err != nil || inUse {
+			return KillResult{}, err
 		}
 	}
 	if err := m.EndSubagents(ctx, id); err != nil {
@@ -6276,6 +6281,16 @@ func (m *Manager) reconcileReap(ctx context.Context, rec domain.SessionRecord) e
 	handle := runtimeHandle(rec.Metadata)
 	if handle.ID == "" {
 		return nil
+	}
+	if rec.Kind == domain.KindOrchestrator {
+		if err := m.beginAgentOperation(ctx, rec.ID, agentOperationReconcile); err != nil {
+			return err
+		}
+		defer m.endAgentOperation(rec.ID, agentOperationReconcile)
+		current, found, err := m.store.GetSession(ctx, rec.ID)
+		if err != nil || !found || !current.IsTerminated || current.ControllerOwner() != rec.ControllerOwner() || current.Metadata.RuntimeHandleID != rec.Metadata.RuntimeHandleID {
+			return err
+		}
 	}
 	alive, err := m.runtime.IsAlive(ctx, handle)
 	if err != nil {

@@ -293,6 +293,9 @@ func (m *Manager) reconcileDuplicateOrchestrators(ctx context.Context, recs []do
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	for project, ids := range projectOrchestrators(recs) {
+		if ctx.Err() != nil {
+			return
+		}
 		if len(ids) > 1 {
 			if err := m.parkDuplicateOrchestrators(ctx, project, ids); err != nil {
 				m.logger.Warn("startup: project orchestrators need review", "project", project, "error", err)
@@ -356,6 +359,13 @@ func (m *Manager) parkDuplicateOrchestrators(ctx context.Context, project domain
 		if rec.ID == conversation.SessionID {
 			continue
 		}
+		// Ending the parent would orphan its subagents and invalidate
+		// their borrowed workspace during the background health check.
+		if slices.ContainsFunc(recs, func(child domain.SessionRecord) bool {
+			return child.Kind == domain.KindSubagent && child.ParentSessionID == rec.ID && !child.IsTerminated
+		}) {
+			return errors.Errorf("orchestrator %s still has a live subagent", rec.ID)
+		}
 		if err := m.parkIdleOrchestrator(ctx, rec); err != nil {
 			return errors.Errorf("park duplicate %s: %w", rec.ID, err)
 		}
@@ -371,6 +381,9 @@ func (m *Manager) parkIdleOrchestrator(ctx context.Context, rec domain.SessionRe
 		return ErrSessionTurnActive
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+		if m.agents == nil {
+			return ErrUnknownHarness
+		}
 		agent, ok := m.agents.Agent(rec.Harness)
 		if !ok {
 			return ErrUnknownHarness

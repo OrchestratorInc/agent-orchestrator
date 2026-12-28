@@ -536,3 +536,51 @@ func TestStartupRecordsTerminationWhenStopUsesRemainingBudget(t *testing.T) {
 		t.Fatalf("stop completion: err=%v terminated=%t stops=%d", err, st.sessions[rec.ID].IsTerminated, rt.destroyed)
 	}
 }
+
+func TestStartupReapLeavesRestoredOrchestratorRunning(t *testing.T) {
+	m, st, rt, _ := newLifecycleManager()
+	rec := mkLive("mer-1")
+	rec.Kind = domain.KindOrchestrator
+	rt.aliveByHandle = map[string]bool{rec.Metadata.RuntimeHandleID: true}
+	st.sessions[rec.ID] = rec
+	rec.IsTerminated = true
+	if err := m.reconcileReap(t.Context(), rec); err != nil || rt.destroyed != 0 {
+		t.Fatalf("reap after restore: err=%v stops=%d", err, rt.destroyed)
+	}
+}
+
+func TestKillRetriesCleanupForUnsharedArchivedOrchestrator(t *testing.T) {
+	m, st, _, ws := newLifecycleManager()
+	m.dataDir = t.TempDir()
+	rec := mkLive("mer-1")
+	rec.Kind = domain.KindOrchestrator
+	rec.IsTerminated = true
+	rec.Metadata.WorkspacePath = t.TempDir()
+	st.sessions[rec.ID] = rec
+	if _, err := m.Kill(t.Context(), rec.ID); err != nil || ws.destroyed != 1 {
+		t.Fatalf("retry unshared cleanup: err=%v destroys=%d", err, ws.destroyed)
+	}
+}
+
+func TestStartupPreservesOrchestratorWithLiveSubagent(t *testing.T) {
+	m, st, rt, _ := newLifecycleManager()
+	m.dataDir = t.TempDir()
+	m.store = &startupConversationStore{fakeStore: st, owner: "mer-1"}
+	for _, id := range []domain.SessionID{"mer-1", "mer-2"} {
+		rec := mkLive(id)
+		rec.Kind = domain.KindOrchestrator
+		rec.Activity.State = domain.ActivityIdle
+		rec.Metadata.WorkspacePath = m.dataDir
+		rec.Metadata.Branch = "main"
+		rec.Metadata.RuntimeLaunchID = "launch"
+		st.sessions[id] = rec
+	}
+	child := domain.SessionRecord{ID: "child", Kind: domain.KindSubagent, ProjectID: "mer", ParentSessionID: "mer-2"}
+	st.sessions[child.ID] = child
+	if err := m.ReconcileStartupSafety(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if ws, err := m.sessionWorkspace(t.Context(), child); err != nil || ws.Path != m.dataDir || rt.destroyed != 0 {
+		t.Fatalf("borrowed workspace: path=%q err=%v stops=%d", ws.Path, err, rt.destroyed)
+	}
+}
