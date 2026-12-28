@@ -497,6 +497,33 @@ func TestDroppedWakeReopensTheWatchAndReadsThePRAgain(t *testing.T) {
 	}
 }
 
+func TestWatchOfAStoppedAgentFiresOnceItIsBack(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityExited)
+	st.subs["sub_a"] = watch("sub_a", domain.PREventCIFinished)
+
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIPassing, "c1"))
+	if len(msg.sent()) != 0 || st.subs["sub_a"].Status != domain.PRSubscriptionActive {
+		t.Fatalf("stopped agent: sent=%q status=%s", msg.sent(), st.subs["sub_a"].Status)
+	}
+
+	rec := st.sessions["mer-1"]
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions["mer-1"] = rec
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIPassing, "c1"))
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIPassing, "c1"))
+	if len(msg.sent()) != 1 {
+		t.Fatalf("the watch must fire once after the agent is back: %q", msg.sent())
+	}
+
+	st.subs["sub_b"] = watch("sub_b", domain.PREventCIFinished)
+	rec.IsTerminated = true
+	st.sessions["mer-1"] = rec
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIPassing, "c1"))
+	if st.subs["sub_b"].Status != domain.PRSubscriptionCanceled {
+		t.Fatalf("ended session: status=%s", st.subs["sub_b"].Status)
+	}
+}
+
 func TestUncertainSteerSettlesItsWatchAfterTheTurn(t *testing.T) {
 	m, st, msg := watchingChat(domain.ActivityActive)
 	m.SetChatQueue(&fakeSteerChatQueue{msg: msg, steered: true, err: context.DeadlineExceeded})

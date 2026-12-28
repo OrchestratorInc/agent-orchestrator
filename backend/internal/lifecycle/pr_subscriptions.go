@@ -138,10 +138,14 @@ func (m *Manager) collectPRSubscriptionNudges(
 		if err != nil {
 			return ownerNudges, otherNudges, err
 		}
-		if !found || rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+		if !found || rec.IsTerminated {
 			if _, closeErr := store.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionCanceled, "", "", now); closeErr != nil {
 				slog.Default().Warn("lifecycle: cancel PR subscription for dead session", "subscription", sub.ID, "session", sub.SessionID, "err", closeErr)
 			}
+			continue
+		}
+		// Quitting the app stops an agent without ending its session: the watch fires once the agent is back.
+		if rec.Activity.State == domain.ActivityExited {
 			continue
 		}
 
