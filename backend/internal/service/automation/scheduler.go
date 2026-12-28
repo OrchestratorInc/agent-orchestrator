@@ -180,7 +180,12 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		}
 		if state == ports.MessageDeliveryAccepted && turnID != "" {
 			if q, ok := store.(queueHoldReader); ok {
-				if turn, err := q.TurnByID(ctx, turnID); err == nil && turn.State == domain.TurnStateCancelled {
+				turn, err := q.TurnByID(ctx, turnID)
+				if err != nil {
+					_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
+					return errors.Join(err, releaseErr)
+				}
+				if turn.State == domain.TurnStateCancelled {
 					_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, heldContinuedQueueMessage, now)
 					return markErr
 				}

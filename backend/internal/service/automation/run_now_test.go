@@ -651,20 +651,32 @@ func (s *stateConfigSpawner) SendAutomationPromptState(ctx context.Context, id d
 	return "", "", nil
 }
 
+type failingTurnLookupStore struct {
+	*sqlite.Store
+	err error
+}
+
+func (s *failingTurnLookupStore) TurnByID(context.Context, string) (domain.ConversationTurn, error) {
+	return domain.ConversationTurn{}, s.err
+}
+
 func TestContinuedRunFailsInsteadOfQueuingBehindHeldSession(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		preHold        bool
 		raceHold       bool
 		replayedCancel bool
+		lookupErr      error
 		sendErr        error
 		wantSends      int
+		wantStatus     domain.AutomationRunStatus
 		wantMsg        string
 	}{
-		{name: "pre-send hold fails without sending or spawning", preHold: true, wantSends: 0, wantMsg: heldContinuedQueueMessage},
-		{name: "post-send queued behind hold cancels turn and fails", raceHold: true, wantSends: 1, wantMsg: heldContinuedQueueMessage},
-		{name: "cancelled replay fails instead of marking running", replayedCancel: true, wantSends: 1, wantMsg: heldContinuedQueueMessage},
-		{name: "ambiguous send error fails without spawning", sendErr: errors.New("connection reset"), wantSends: 1, wantMsg: "connection reset"},
+		{name: "pre-send hold fails without sending or spawning", preHold: true, wantSends: 0, wantStatus: domain.AutomationRunFailed, wantMsg: heldContinuedQueueMessage},
+		{name: "post-send queued behind hold cancels turn and fails", raceHold: true, wantSends: 1, wantStatus: domain.AutomationRunFailed, wantMsg: heldContinuedQueueMessage},
+		{name: "cancelled replay fails instead of marking running", replayedCancel: true, wantSends: 1, wantStatus: domain.AutomationRunFailed, wantMsg: heldContinuedQueueMessage},
+		{name: "replay lookup error releases claim", lookupErr: errors.New("turn read failed"), wantSends: 1, wantStatus: domain.AutomationRunPending, wantMsg: "turn read failed"},
+		{name: "ambiguous send error fails without spawning", sendErr: errors.New("connection reset"), wantSends: 1, wantStatus: domain.AutomationRunFailed, wantMsg: "connection reset"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRunNowFixture(t)
@@ -748,12 +760,20 @@ func TestContinuedRunFailsInsteadOfQueuingBehindHeldSession(t *testing.T) {
 					}
 					return "turn-2", ports.MessageDeliveryAccepted, nil
 				}
+			} else if tc.lookupErr != nil {
+				spawner.sendFn = func(context.Context, domain.SessionID, string) (string, ports.MessageDeliveryState, error) {
+					return "turn-missing", ports.MessageDeliveryAccepted, nil
+				}
 			} else if tc.sendErr != nil {
 				spawner.sendFn = func(context.Context, domain.SessionID, string) (string, ports.MessageDeliveryState, error) {
 					return "", "", tc.sendErr
 				}
 			}
-			f.svc = New(Deps{Store: f.store, Spawner: spawner, Clock: func() time.Time { return *f.now }, NewID: func() string { return "next" }})
+			var runStore Store = f.store
+			if tc.lookupErr != nil {
+				runStore = &failingTurnLookupStore{Store: f.store, err: tc.lookupErr}
+			}
+			f.svc = New(Deps{Store: runStore, Spawner: spawner, Clock: func() time.Time { return *f.now }, NewID: func() string { return "next" }})
 			second, err := f.svc.RunNow(f.ctx, auto.ID)
 			if err != nil {
 				t.Fatalf("RunNow: %v", err)
@@ -766,8 +786,8 @@ func TestContinuedRunFailsInsteadOfQueuingBehindHeldSession(t *testing.T) {
 				t.Fatalf("unexpected fresh spawn: %+v", f.spawner.calls)
 			}
 			got, _, err := f.store.GetAutomationRun(f.ctx, second.ID)
-			if err != nil || got.Status != domain.AutomationRunFailed || got.ErrorMessage != tc.wantMsg {
-				t.Fatalf("second run = %+v err=%v, want failed %q", got, err, tc.wantMsg)
+			if err != nil || got.Status != tc.wantStatus || got.ErrorMessage != tc.wantMsg {
+				t.Fatalf("second run = %+v err=%v, want %s %q", got, err, tc.wantStatus, tc.wantMsg)
 			}
 			if tc.raceHold {
 				turn, err := f.store.TurnByID(f.ctx, "turn-2")
