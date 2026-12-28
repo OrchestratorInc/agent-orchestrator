@@ -37,18 +37,23 @@ export function getAppImageInstallBlocker(image: string | undefined): string | u
 }
 
 const watchRelaunch = `
+marker="$AO_RESTART_MARKER"
+expected="$AO_RESTART_CONTENTS"
+image="$AO_RESTART_IMAGE"
+delay="$AO_RESTART_DELAY"
+message="$AO_RESTART_MESSAGE"
+unset AO_RESTART_MARKER AO_RESTART_CONTENTS AO_RESTART_IMAGE AO_RESTART_DELAY AO_RESTART_MESSAGE
 wait_for_window() {
-	/bin/sleep "$3"
-	[ "$(/bin/cat "$1")" = "$2" ] || exit 0
+	/bin/sleep "$delay"
+	[ "$(/bin/cat -- "$marker")" = "$expected" ] || exit 0
 }
 read -r cancelled && exit 0
-wait_for_window "$1" "$2" "$4"
-if [ "$3" -ef /proc/self/fd/3 ]; then
+wait_for_window
+if [ "$image" -ef /proc/self/fd/3 ]; then
 	APPIMAGE_SILENT_INSTALL=true /proc/self/fd/3 &
-	wait_for_window "$1" "$2" "$4"
+	wait_for_window
 fi
-/bin/rm -f -- "$1"
-message="$5"
+/bin/rm -f -- "$marker"
 /usr/bin/notify-send Orchestrator "$message" ||
 	/usr/bin/zenity --warning --title=Orchestrator --text="$message" ||
 	/usr/bin/kdialog --sorry "$message" ||
@@ -63,10 +68,18 @@ export function watchAppImageRelaunch(
 	try {
 		const fd = openSync(image, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 		try {
-			const watcher = spawn("/bin/sh", [
-				"-c", watchRelaunch, "ao-update", marker.file, marker.contents, image, String(delaySeconds),
-				messages["settings.updates.appImage.reopen"],
-			], { detached: true, env: systemToolEnv(process.env), stdio: ["pipe", "ignore", "ignore", fd] });
+			const watcher = spawn("/bin/sh", ["-c", watchRelaunch], {
+				detached: true,
+				stdio: ["pipe", "ignore", "ignore", fd],
+				env: {
+					...systemToolEnv(process.env),
+					AO_RESTART_MARKER: path.resolve(marker.file),
+					AO_RESTART_CONTENTS: marker.contents,
+					AO_RESTART_IMAGE: image,
+					AO_RESTART_DELAY: String(delaySeconds),
+					AO_RESTART_MESSAGE: messages["settings.updates.appImage.reopen"],
+				},
+			});
 			watcher.on("error", (error) => console.warn("Could not verify the AppImage restart", error));
 			if (watcher.stdin instanceof Socket) watcher.stdin.unref();
 			watcher.unref();
