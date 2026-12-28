@@ -18,7 +18,7 @@ import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
 import { CloudGitHubUpstreamSection } from "./CloudGitHubUpstreamSection";
-import { ProfileSettingsSection } from "./ProfileSettingsSection";
+import { DataRetentionSection } from "./DataRetentionSection";
 import { CloudSkillsPage } from "./CloudSkillsPage";
 import { CloudSkillsPageContext } from "./CloudSkillsSettings";
 import { DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
@@ -588,7 +588,7 @@ export function GeneralSettingsSection({
 
 			<CloudGitHubUpstreamSection />
 
-			<ProfileSettingsSection />
+			<DataRetentionSection />
 
 			<SettingsSection title={t("settings.privacy")} grouped>
 				<TelemetryEventsRow />

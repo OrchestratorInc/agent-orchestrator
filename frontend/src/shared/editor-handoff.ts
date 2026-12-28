@@ -85,7 +85,7 @@ export type OpenArtifactInBrowserInput = {
  */
 const BROWSER_ARTIFACT_EXTENSIONS: ReadonlySet<string> = new Set([
 	".html", ".htm", ".svg", ".pdf",
-	".apng", ".avif", ".bmp", ".gif", ".ico", ".jpg", ".jpeg", ".png", ".webp",
+	".apng", ".avif", ".bmp", ".gif", ".ico", ".jfif", ".jpg", ".jpeg", ".png", ".webp",
 	".m4v", ".mov", ".mp4", ".ogv", ".webm",
 	".aac", ".flac", ".m4a", ".mp3", ".oga", ".ogg", ".opus", ".wav",
 ]);

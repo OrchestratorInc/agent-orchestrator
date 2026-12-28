@@ -30,6 +30,7 @@ export {
 };
 export type { PRBlockReason, PRReviewer };
 import { LOCAL_HOST } from "./hosts";
+import { isArchivedSession } from "./standalone-archive";
 import { isOrchestratorSession, type PRState, type PullRequestFacts, type SessionBranchState, type WorkspaceSession } from "../types/workspace";
 import { appI18n, type PluralMessageKey } from "../i18n";
 import type {
@@ -204,6 +205,25 @@ export function sessionPRLookup(current?: WorkspaceSession, sessions: readonly W
 		return { session, pr: "headSha" in pr ? pr : sessionPRFactToSummary(session, pr) };
 	}
 	return { prs, findPR };
+}
+
+/** The live sessions that have claimed each PR, by canonical URL, on the chat's own machine or Cloud org. */
+export function sessionPRClaimants(current?: WorkspaceSession, sessions: readonly WorkspaceSession[] = []): Map<string, WorkspaceSession[]> {
+	const byUrl = new Map<string, WorkspaceSession[]>();
+	if (!current) return byUrl;
+	const seen = new Set<string>();
+	for (const session of [current, ...sessions]) {
+		if (seen.has(session.id) || isArchivedSession(session)) continue;
+		seen.add(session.id);
+		if (session !== current && isOrchestratorSession(session)) continue;
+		if (session.cloud?.orgId !== current.cloud?.orgId || (session.hostId ?? LOCAL_HOST) !== (current.hostId ?? LOCAL_HOST)) continue;
+		for (const pr of session.prs ?? []) {
+			const key = canonicalPRUrl(pr.url) ?? pr.url;
+			const claimants = byUrl.get(key) ?? [];
+			if (!claimants.includes(session)) byUrl.set(key, [...claimants, session]);
+		}
+	}
+	return byUrl;
 }
 
 // Workspace updates and the detailed SCM read arrive independently. Keep
