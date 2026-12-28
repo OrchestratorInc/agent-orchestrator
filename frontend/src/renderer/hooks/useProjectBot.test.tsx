@@ -1,12 +1,13 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudMeQueryKey } from "../lib/cloud-offering";
+import { settingsQueryKey } from "./useSettings";
 import type { WorkspaceSummary } from "../types/workspace";
-import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useOrchestratorRepoFolders } from "./useProjectBot";
+import { useAddNewOrchestratorRepos, useCreateCloudOrchestrator, useCreateOrchestratorProject, useEnsureChatOrchestrator, useOrchestratorRepoFolders } from "./useProjectBot";
 
-const { postMock, getMock, deleteMock, hostPost } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn() }));
+const { postMock, getMock, deleteMock, hostPost, hostGet, hostPatch } = vi.hoisted(() => ({ postMock: vi.fn(), deleteMock: vi.fn(), getMock: vi.fn(), hostPost: vi.fn(), hostGet: vi.fn(), hostPatch: vi.fn() }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock, GET: getMock },
@@ -16,7 +17,8 @@ vi.mock("../lib/api-client", () => ({
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost } : { POST: postMock, GET: getMock, DELETE: deleteMock }),
+	clientForHost: () => ({ POST: hostPost, GET: hostGet, PATCH: hostPatch }),
+	clientForSessionHost: (hostId?: string) => (hostId === "box" ? { POST: hostPost, GET: hostGet } : { POST: postMock, GET: getMock, DELETE: deleteMock }),
 }));
 
 const cloud = vi.hoisted(() => ({
@@ -113,6 +115,74 @@ describe("useCreateCloudOrchestrator", () => {
 	});
 });
 
+describe("useEnsureChatOrchestrator on a self-hosted machine", () => {
+	let hostMode: string;
+	let startedIn: string[];
+	beforeEach(() => {
+		hostMode = "v1";
+		startedIn = [];
+		window.localStorage.clear();
+		hostGet.mockReset().mockImplementation(async () => ({ data: { orchestratorMode: hostMode } }));
+		hostPatch.mockReset().mockImplementation(async (_path: string, { body }: { body: { mode: string } }) => {
+			hostMode = body.mode;
+			return { data: {} };
+		});
+		// The daemon greets only when its own mode is V2 as the orchestrator starts.
+		hostPost.mockReset().mockImplementation(async () => {
+			startedIn.push(hostMode);
+			return { data: { state: "ready", session: { id: "nova-1" } } };
+		});
+	});
+	const open = () => renderHook(() => useEnsureChatOrchestrator("nova", { hostId: "box" }, true, true), { wrapper });
+
+	it("starts it in V2 when the machine went back to V1 after this computer last switched it", async () => {
+		window.localStorage.setItem("ao.orchestratorMode.hosts", JSON.stringify({ box: "v2" }));
+		const { result } = open();
+		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+		expect(startedIn).toEqual(["v2"]);
+		// Someone puts the machine back in V1 while this page still asks: their choice stands.
+		hostMode = "v1";
+		await act(() => result.current.refetch());
+		expect(hostPatch).toHaveBeenCalledTimes(1);
+		expect(hostMode).toBe("v1");
+	});
+
+	it("starts nothing while the machine can't be switched, and starts in V2 on Retry", async () => {
+		hostPatch.mockResolvedValueOnce({ error: { message: "database is locked" } });
+		const { result } = open();
+		await waitFor(() => expect(result.current.error).toEqual({ message: "database is locked" }));
+		expect(startedIn).toEqual([]);
+		await act(() => result.current.refetch());
+		expect(startedIn).toEqual(["v2"]);
+	});
+
+	it("asks the machine itself, and keeps its mode when an orchestrator this window's list lacks already runs there", async () => {
+		const sessions = vi.fn().mockResolvedValueOnce({ error: { message: "database is locked" } }).mockResolvedValue({ data: { sessions: [{ id: "nova-1", kind: "orchestrator" }] } });
+		hostGet.mockImplementation(async (path: string, options: object) => path === "/api/v1/sessions" ? sessions(options) : { data: { orchestratorMode: hostMode } });
+		const { result } = open();
+		await waitFor(() => expect(result.current.error).toEqual({ message: "database is locked" }));
+		expect(startedIn).toEqual([]);
+		await act(() => result.current.refetch());
+		expect(sessions).toHaveBeenLastCalledWith(expect.objectContaining({ params: { query: { project: "nova", orchestratorOnly: true, active: true } } }));
+		expect(hostPatch).not.toHaveBeenCalled();
+		expect(startedIn).toEqual(["v1"]);
+	});
+
+	it("does not switch the machine once this computer went to V1 during the check", async () => {
+		const queryClient = new QueryClient();
+		let answer = (_: object) => {};
+		hostGet.mockImplementation((path: string) => path === "/api/v1/sessions" ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve({ data: { orchestratorMode: hostMode } }));
+		const { result } = renderHook(() => useEnsureChatOrchestrator("nova", { hostId: "box" }, true, true), {
+			wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children),
+		});
+		await waitFor(() => expect(hostGet).toHaveBeenCalledTimes(2));
+		queryClient.setQueryData(settingsQueryKey, { orchestratorMode: "v1" });
+		answer({ data: { sessions: [] } });
+		await waitFor(() => expect(result.current.data?.state).toBe("ready"));
+		expect(hostPatch).not.toHaveBeenCalled();
+	});
+});
+
 it("makes and fills a new orchestrator on the self-hosted machine given, never here", async () => {
 	postMock.mockReset();
 	getMock.mockReset();
@@ -128,6 +198,15 @@ it("makes and fills a new orchestrator on the self-hosted machine given, never h
 	expect(hostPost.mock.calls.map(([path]) => path)).toEqual(["/api/v1/projects", "/api/v1/projects/{id}/repos"]);
 	expect(postMock).not.toHaveBeenCalled();
 	expect(getMock.mock.calls.filter(([path]) => path !== "/api/v1/settings")).toEqual([]);
+});
+
+it("makes a template's orchestrator with its objective on a machine that predates templates", async () => {
+	hostPost.mockReset().mockImplementation(async (_path: string, { body }: { body: { config: { identity: object } } }) =>
+		"objectiveTemplate" in body.config.identity ? { error: { code: "INVALID_JSON", message: "Invalid JSON body" } } : { data: { project: { id: "nova" } } });
+	const { result } = renderHook(() => useCreateOrchestratorProject("box"), { wrapper });
+	const made = { name: "Nova", color: "violet", objective: "Keep my PR review queue clear" };
+	await act(async () => expect(await result.current.mutateAsync({ ...made, objectiveTemplate: "pr-reviewer" })).toBe("nova"));
+	expect(hostPost.mock.calls.at(-1)?.[1].body.config.identity).toEqual({ ...made, setUp: true });
 });
 
 it("adds folders that share a name, and the rest when one is refused, then names the refused one", async () => {
