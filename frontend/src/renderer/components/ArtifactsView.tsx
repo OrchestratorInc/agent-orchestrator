@@ -144,7 +144,7 @@ export function ArtifactsView() {
 		setScrollElement(node);
 	}, [edgeFadeRef]);
 	const { t } = useTranslation();
-	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, keptQuery, sharedQuery, cloudArtifacts, sessionFiles, openedMoves } = useAllArtifacts();
+	const { groups, workspaceQuery, workspaces, remote, remoteHosts, hostLabels, keptQuery, sharedQuery, cloudArtifacts, sessionFiles, savedFiles, openedMoves } = useAllArtifacts();
 	// A row's session's files: as its session lists them, or, for one no session lists, its group's rows.
 	const sessionFilesOf = useCallback<SessionFilesOf>((row) => sessionFiles.get(`${row.hostId ?? ""}\u0000${row.sessionId}`)
 		?? groups.flatMap((group) => group.rows).filter((other) => other.sessionId === row.sessionId && (other.hostId ?? "") === (row.hostId ?? "")), [groups, sessionFiles]);
@@ -196,7 +196,7 @@ export function ArtifactsView() {
 	const view = useArtifactsViewStore((state) => state.view);
 	const setView = useArtifactsViewStore((state) => state.setView);
 	const savedPins = useArtifactsViewStore((state) => state.pinnedArtifactIds);
-	const pinnedArtifactIds = useMemo(() => pinsByArtifactId(savedPins, groups.flatMap((group) => group.rows)), [savedPins, groups]);
+	const pinnedArtifactIds = useMemo(() => pinsByArtifactId(savedPins, savedFiles), [savedPins, savedFiles]);
 	useEffect(() => {
 		if (pinnedArtifactIds !== savedPins) useArtifactsViewStore.getState().setPinnedArtifacts(pinnedArtifactIds);
 	}, [pinnedArtifactIds, savedPins]);

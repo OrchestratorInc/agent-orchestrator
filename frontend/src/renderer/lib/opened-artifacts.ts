@@ -5,7 +5,7 @@
  * never a file's name, path contents or link token.
  */
 
-import { isPathKey, savedKeysByPath, type ArtifactRow } from "./artifacts";
+import { isPathKey, savedKeysByPath, type SavedArtifactFile } from "./artifacts";
 
 const STORAGE_KEY = "ao.artifacts.opened.v1";
 /** How many opens are kept; the oldest goes first. */
@@ -53,11 +53,11 @@ export function recordArtifactOpened(key: string, at: Date = new Date()): void {
  * Moves opens saved by path to their artifact's ID, so a new file at an old
  * name does not take them. Returns whether any moved.
  */
-export function moveOpenedToArtifactIds(rows: readonly ArtifactRow[]): boolean {
+export function moveOpenedToArtifactIds(files: readonly SavedArtifactFile[]): boolean {
 	const store = storage();
 	const opened = readOpenedArtifacts();
 	if (!store || ![...opened.keys()].some(isPathKey)) return false;
-	const byPath = savedKeysByPath(rows);
+	const byPath = savedKeysByPath(files);
 	const moved = new Map<string, number>();
 	let changed = false;
 	for (const [key, time] of opened) {

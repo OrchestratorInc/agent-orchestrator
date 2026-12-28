@@ -9,8 +9,8 @@ import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { ArtifactsView } from "./ArtifactsView";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
-import { artifactKey } from "../lib/artifacts";
-import { recordArtifactOpened } from "../lib/opened-artifacts";
+import { artifactKey, savedArtifactKey } from "../lib/artifacts";
+import { readOpenedArtifacts, recordArtifactOpened } from "../lib/opened-artifacts";
 import type { CloudCpSharedArtifact } from "../lib/cloud-cp";
 import { newChatDraftScope, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
 import { TooltipProvider } from "./ui/tooltip";
@@ -2200,6 +2200,27 @@ describe("ArtifactsView Recently opened", () => {
 		// Library is the one list as before: own artifacts, not the links only opened.
 		expect(within(artifactList()).queryByText("roadmap.md")).not.toBeInTheDocument();
 		expect(within(artifactList()).getAllByRole("listitem")).toHaveLength(3);
+	});
+
+	it("gives a renamed artifact the pin and open saved at its old path, unless a file the list hides is there now", async () => {
+		const renamed = (id: string, artifactId: string): WorkspaceSession => {
+			const base = session(id, id, [{ name: `${id}.md`, updatedAt: "2026-10-01T00:00:00Z" }]);
+			return { ...base, artifactFiles: base.artifactFiles!.map((file) => ({ ...file, id: artifactId, previousPaths: ["plan.md"] })) };
+		};
+		const free = renamed("ao-free", "a1");
+		const taken = renamed("ao-taken", "a2");
+		const hidden = session("ao-taken", "", [{ name: "plan.md", updatedAt: "2026-10-02T00:00:00Z", registered: false }]).artifactFiles!;
+		mocks.workspaces = [{ id: "ao", name: "ao", path: "/code/ao", sessions: [free, { ...taken, artifactFiles: [...taken.artifactFiles!, ...hidden] }] }];
+		const freePath = artifactKey({ sessionId: "ao-free", path: "plan.md" });
+		const takenPath = artifactKey({ sessionId: "ao-taken", path: "plan.md" });
+		window.localStorage.clear();
+		recordArtifactOpened(freePath);
+		recordArtifactOpened(takenPath);
+		useArtifactsViewStore.setState({ pinnedArtifactIds: [freePath, takenPath] });
+		renderView();
+		const freeId = savedArtifactKey({ id: "a1", sessionId: "ao-free", path: "ao-free.md" });
+		await waitFor(() => expect(useArtifactsViewStore.getState().pinnedArtifactIds).toEqual([freeId, takenPath]));
+		expect(new Set(readOpenedArtifacts().keys())).toEqual(new Set([freeId, takenPath]));
 	});
 
 	it("lists one's own artifact only once opened, and moves it up when its preview closes", async () => {
