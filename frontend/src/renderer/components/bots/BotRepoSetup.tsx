@@ -13,6 +13,7 @@ import {
 } from "../../hooks/useRepoSetup";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { apiErrorMessage } from "../../lib/api-client";
+import { checkRepos, repoFailuresText, throwRepoFailures } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { BotMascot } from "./BotMascot";
@@ -22,10 +23,10 @@ import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { type Choice, QuestionCard, SETUP_CARD_CLASS } from "./SetupQuestionCard";
-import type { BotView } from "./bot-ops";
+import { type BotView, useOptionalBotOps } from "./bot-ops";
 
 /** A picked folder that isn't ready to join a bot, and what the check found. */
-export type BotRepoToSetUp = { path: string; check: BotRepoCheck };
+export type BotRepoToSetUp = { path: string; check: BotRepoCheck; hostId?: string };
 /** A folder the setup put on GitHub: where it went, for the answer that names it. `private` only when the daemon reported creating it. */
 export type BotRepoSetUp = { path: string; name: string; repository: string; url?: string; private?: boolean };
 
@@ -37,35 +38,73 @@ const SECRETS_SHOWN = 8;
 type Visibility = "private" | "public";
 
 /**
- * Adding one folder to a bot that already exists (side panel, composer tray):
- * a ready folder is saved at once; one that isn't gets a setup card
- * (`element`) and is saved once it's set up. `saveRepos` saves the bot's
- * whole repo list, by folder.
+ * Adding folders to a bot that already exists (side panel, composer tray):
+ * ready ones are saved at once; each one that isn't gets a setup card
+ * (`element`) and is saved once it's set up. One that can't join is reported
+ * and leaves the others in. `saveRepos` saves the bot's whole repo list, by
+ * folder. An aborted `signal` stops the add up to the save.
  */
 export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Promise<unknown>): {
-	add: (path: string) => Promise<void>;
+	add: (path: string, signal?: AbortSignal) => Promise<void>;
+	addFolders: (paths: string[]) => Promise<void>;
 	settingUp: boolean;
 	element: ReactNode;
 } {
+	const { t } = useTranslation();
+	const hostId = useOptionalBotOps()?.host?.id;
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
-	const add = async (path: string) => {
+	const [setUpError, setSetUpError] = useState<unknown>();
+	// The repos as they are when the save runs: saving a list read before the folder dialog would drop ones added since.
+	const repos = useRef(bot.repos);
+	repos.current = bot.repos;
+	const save = (paths: string[]) => saveRepos([...repos.current.map((repo) => repo.path), ...paths]);
+	const add = async (path: string, signal?: AbortSignal) => {
 		setToSetUp(undefined);
-		const check = await checkBotRepo(path);
-		if (check.ready) await saveRepos([...bot.repos.map((repo) => repo.path), path]);
+		setSetUpError(undefined);
+		const check = await checkBotRepo(path, hostId);
+		if (signal?.aborted) return;
+		if (check.ready) await save([path]);
 		else setToSetUp([{ path, check }]);
+	};
+	const addFolders = async (paths: string[]) => {
+		setToSetUp(undefined);
+		setSetUpError(undefined);
+		const picked = [...new Set(paths)];
+		const fresh = picked.filter((path) => !repos.current.some((repo) => repo.path === path));
+		const { checks, failures } = await checkRepos(fresh, hostId);
+		const ready = checks.filter((item) => item.check.ready);
+		const pending = checks.filter((item) => !item.check.ready);
+		const saved = ready.length ? await save(ready.map((item) => item.path)).then(() => undefined, (error: unknown) => ({ error })) : undefined;
+		if (pending.length) setToSetUp(pending);
+		// The only folder saved comes back with a bare error: among several picked, it says which one.
+		if (saved && ready.length === 1) failures.unshift({ repo: ready[0]!.path, error: saved.error });
+		if (!saved || ready.length === 1) {
+			throwRepoFailures(failures, picked.length, t("bots.repos.addFailed"));
+			return;
+		}
+		const refused = failures.length ? repoFailuresText(failures, t("bots.repos.addFailed")) : "";
+		if (refused) throw new AoError("PROJECT_REPOS_NOT_ADDED", `${apiErrorMessage(saved.error, t("bots.repos.addFailed"))}\n${refused}`);
+		throw saved.error;
 	};
 	const element = toSetUp ? (
 		<BotRepoSetupQueue
+			key={toSetUp.map((item) => item.path).join("\n")}
 			items={toSetUp}
 			onReady={() => {
-				const [item] = toSetUp;
 				setToSetUp(undefined);
-				if (item) void saveRepos([...bot.repos.map((repo) => repo.path), item.path]).catch(() => undefined);
+				void save(toSetUp.map((item) => item.path)).catch(setSetUpError);
 			}}
-			onPickOther={() => setToSetUp(undefined)}
+			onPickOther={(path, setUp) => {
+				const done = setUp.map((repo) => repo.path);
+				const rest = toSetUp.filter((item) => item.path !== path && !done.includes(item.path));
+				setToSetUp(rest.length ? rest : undefined);
+				if (done.length) void save(done).catch(setSetUpError);
+			}}
 		/>
+	) : setUpError ? (
+		<p role="alert" className="whitespace-pre-line text-sm text-error">{apiErrorMessage(setUpError, t("bots.repos.addFailed"))}</p>
 	) : null;
-	return { add, settingUp: Boolean(toSetUp), element };
+	return { add, addFolders, settingUp: Boolean(toSetUp), element };
 }
 
 /**
@@ -265,6 +304,10 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 }) {
 	const { t } = useTranslation();
 	const { check } = item;
+	// The folder is on the orchestrator's machine, so its daemon plans and runs the setup.
+	// The New orchestrator pop-up has no orchestrator yet, so there the folder names its machine.
+	const opsHostId = useOptionalBotOps()?.host?.id;
+	const hostId = item.hostId ?? opsHostId;
 	const fields = (check.gaps ?? []).flatMap((gap) => gap.options).find((option) => option.id === "create_github")?.inputs ?? [];
 	const owners = check.owners ?? [];
 	const [owner, setOwner] = useState(owners[0] ?? "");
@@ -280,7 +323,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 	// covers only the list it was given for.
 	const [secretsYes, setSecretsYes] = useState<string>();
 	const preview = { path: item.path, option: "create_github", owner: owner.trim(), name: name.trim(), private: visibility === "private", gitignore };
-	const plan = useBotRepoPlan(preview, Boolean(preview.owner && preview.name));
+	const plan = useBotRepoPlan(preview, Boolean(preview.owner && preview.name), hostId);
 	const secrets = plan.data?.secrets ?? [];
 	const secretsKey = secrets.join("\n");
 	const secretsConfirmed = secrets.length === 0 || secretsYes === secretsKey;
@@ -299,7 +342,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 		const onProgress = (event: BotRepoSetupProgress) =>
 			setRun((current) => current && { ...current, progress: { ...current.progress, [event.step]: event.state } });
 		try {
-			const result = await applyBotRepoSetup(input, onProgress);
+			const result = await applyBotRepoSetup(input, onProgress, hostId);
 			if (!result.check.ready) throw new AoError("BOT_REPO_SETUP_NOT_READY", t("bots.repoSetup.applyFailed"));
 			onDone(result);
 		} catch (err) {
@@ -334,8 +377,8 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 				error={run.failed}
 				footer={
 					<>
-						<Button variant="quiet" size="sm" onClick={() => setRun(undefined)}>{t("bots.repoSetup.back")}</Button>
-						<Button variant="primary" size="sm" onClick={() => void submit()}>{t("bots.repoSetup.retry")}</Button>
+						<Button type="button" variant="quiet" size="sm" onClick={() => setRun(undefined)}>{t("bots.repoSetup.back")}</Button>
+						<Button type="button" variant="primary" size="sm" onClick={() => void submit()}>{t("bots.repoSetup.retry")}</Button>
 					</>
 				}
 			/>
@@ -352,8 +395,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 			tabIndex={-1}
 			role="group"
 			aria-label={t("bots.repoSetup.reviewQuestion", { name: check.name })}
-			// Only as wide as what it holds: no empty space at the right.
-			className={cn(SETUP_CARD_CLASS, "w-fit max-w-full min-w-80")}
+			className={cn(SETUP_CARD_CLASS, "w-full max-w-[35rem]")}
 			data-setup-question=""
 			onKeyDown={(event) => {
 				if (event.key === "Escape" && !busy) {
@@ -362,13 +404,12 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 				}
 			}}
 		>
-			<p className="px-1 text-sm font-medium text-foreground">{t("bots.repoSetup.reviewQuestion", { name: check.name })}</p>
-			{/* The three controls share one column, as wide as the widest, so the name field matches the two pickers. */}
-			<div className="grid w-fit max-w-full grid-cols-[auto_minmax(10rem,max-content)] items-center gap-x-3 gap-y-2 px-1">
+			<p className="px-1 text-sm font-medium wrap-anywhere text-foreground">{t("bots.repoSetup.reviewQuestion", { name: check.name })}</p>
+			<div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-1">
 				<Label htmlFor="bot-repo-setup-owner" className="text-sm text-muted-foreground">{t("bots.repoSetup.owner")}</Label>
 				{owners.length ? (
 					<Select value={owner} onValueChange={setOwner} disabled={busy}>
-						<SelectTrigger id="bot-repo-setup-owner" className="w-full min-w-40">
+						<SelectTrigger id="bot-repo-setup-owner" className="w-full min-w-0">
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent position="popper" side="bottom" align="start" sideOffset={4}>
@@ -400,7 +441,7 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 				/>
 				<Label htmlFor="bot-repo-setup-visibility" className="text-sm text-muted-foreground">{t("bots.repoSetup.visibility")}</Label>
 				<Select value={visibility} onValueChange={(value) => setVisibility(value === "public" ? "public" : "private")} disabled={busy}>
-					<SelectTrigger id="bot-repo-setup-visibility" className="w-full min-w-40">
+					<SelectTrigger id="bot-repo-setup-visibility" className="w-full min-w-0">
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent position="popper" side="bottom" align="start" sideOffset={4}>
@@ -494,9 +535,9 @@ function RepoReviewCard({ item, look, position, onBack, onDone }: {
 			</div>
 
 			{error ? <p role="alert" className="px-1 text-sm text-error">{error}</p> : null}
-			<div className="flex justify-end gap-2 px-1">
-				<Button variant="quiet" size="sm" disabled={busy} onClick={onBack}>{t("bots.repoSetup.back")}</Button>
-				<Button
+			<div className="flex flex-wrap justify-end gap-2 px-1">
+				<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={onBack}>{t("bots.repoSetup.back")}</Button>
+				<Button type="button"
 					variant="primary"
 					size="sm"
 					disabled={!shown || plan.isError || plan.isFetching || !secretsConfirmed || !input.owner || !input.name}

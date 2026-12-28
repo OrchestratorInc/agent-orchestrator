@@ -52,10 +52,10 @@ type EngineConfig struct {
 
 type EngineConfigView struct {
 	EngineConfig
-	HasAPIKey   bool   `json:"hasApiKey"`
-	APIKeyEnv   string `json:"apiKeyEnv"`
-	DefaultURL  string `json:"defaultUrl"`
-	ActiveRuns  int    `json:"activeRuns"`
+	HasAPIKey  bool   `json:"hasApiKey"`
+	APIKeyEnv  string `json:"apiKeyEnv"`
+	DefaultURL string `json:"defaultUrl"`
+	ActiveRuns int    `json:"activeRuns"`
 }
 
 type UpdateEngineConfigRequest struct {
@@ -72,14 +72,14 @@ type UpdateEngineConfigRequest struct {
 }
 
 const (
-	engineConfigFile   = "engine-config.json"
-	defaultFreefallURL = "ws://127.0.0.1:8765/v1/session"
-	defaultOpenAIURL   = "https://api.openai.com/v1"
+	engineConfigFile    = "engine-config.json"
+	defaultFreefallURL  = "ws://127.0.0.1:8765/v1/session"
+	defaultOpenAIURL    = "https://api.openai.com/v1"
 	defaultAnthropicURL = "https://api.anthropic.com/v1"
-	defaultMaxSteps    = 15
-	maxAllowedSteps    = 50
-	defaultMaxTokens   = 800
-	maxAllowedTokens   = 4096
+	defaultMaxSteps     = 15
+	maxAllowedSteps     = 50
+	defaultMaxTokens    = 800
+	maxAllowedTokens    = 4096
 )
 
 func DefaultEngineConfig() EngineConfig {
@@ -277,26 +277,19 @@ func (st engineConfigStore) save(cfg EngineConfig) error {
 	return nil
 }
 
-func (s *Service) resolveAPIKey(provider VisionProviderKind) string {
-	candidates := []string{apiKeyEnvFor(provider)}
-	if provider == ProviderOpenAICompatible {
-		candidates = append(candidates, "OPENAI_API_KEY")
+func (s *Service) resolveAPIKey(cfg EngineConfig) string {
+	if cfg.Provider != ProviderOpenAICompatible && cfg.BaseURL != "" && cfg.BaseURL != defaultBaseURLFor(cfg.Provider) {
+		return ""
 	}
+	name := apiKeyEnvFor(cfg.Provider)
 	if s.dataDir != "" {
 		if keys, err := providerkeys.Load(s.dataDir); err == nil {
-			for _, name := range candidates {
-				if val := strings.TrimSpace(keys[name]); val != "" {
-					return val
-				}
+			if val := strings.TrimSpace(keys[name]); val != "" {
+				return val
 			}
 		}
 	}
-	for _, name := range candidates {
-		if val := strings.TrimSpace(os.Getenv(name)); val != "" {
-			return val
-		}
-	}
-	return ""
+	return strings.TrimSpace(os.Getenv(name))
 }
 
 func (s *Service) EngineConfig(_ context.Context) (EngineConfigView, error) {
@@ -360,7 +353,7 @@ func (s *Service) UpdateEngineConfig(_ context.Context, patch UpdateEngineConfig
 }
 
 func (s *Service) engineConfigView(cfg EngineConfig) EngineConfigView {
-	hasKey := s.resolveAPIKey(cfg.Provider) != ""
+	hasKey := s.resolveAPIKey(cfg) != ""
 	if cfg.Provider == ProviderOpenAICompatible && cfg.BaseURL != "" {
 		if parsed, err := url.Parse(cfg.BaseURL); err == nil && isLoopbackHost(parsed.Hostname()) {
 			hasKey = true

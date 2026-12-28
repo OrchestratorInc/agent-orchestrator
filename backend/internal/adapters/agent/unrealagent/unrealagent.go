@@ -4,11 +4,13 @@ package unrealagent
 import (
 	"context"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -22,10 +24,11 @@ type Plugin struct {
 	binaryMu       sync.Mutex
 	resolvedBinary string
 	executable     func() (string, error)
+	goos           string
 }
 
 // New creates the agent metadata adapter for AO's embedded Unreal harness.
-func New() *Plugin { return &Plugin{executable: os.Executable} }
+func New() *Plugin { return &Plugin{executable: os.Executable, goos: runtime.GOOS} }
 
 var _ adapters.Adapter = (*Plugin)(nil)
 var _ ports.Agent = (*Plugin)(nil)
@@ -56,9 +59,13 @@ func (*Plugin) GetLaunchCommand(ctx context.Context, _ ports.LaunchConfig) ([]st
 }
 
 // ResolveBinary returns AO's own executable because the harness is embedded.
+// AO builds without the harness have no binary for it.
 func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
+	}
+	if p.goos != "" && !domain.HarnessUnreal.BuiltInOn(p.goos) {
+		return "", errors.Errorf("%w: Unreal Agent supports macOS and Linux", ports.ErrAgentBinaryNotFound)
 	}
 	p.binaryMu.Lock()
 	defer p.binaryMu.Unlock()

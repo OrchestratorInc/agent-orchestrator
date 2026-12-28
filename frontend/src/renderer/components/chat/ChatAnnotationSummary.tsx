@@ -25,10 +25,16 @@ export interface ChatAnnotationSummaryItem {
 	revision?: number;
 	/** Who wrote the message a chat excerpt quotes. */
 	role?: "user" | "assistant";
+	/** Where the annotation is from, in place of whose message (an artifact note's file name). */
+	source?: string;
+	/** `text` names a place (a line, a point of an image) rather than quoting text. */
+	plain?: boolean;
 }
 
 interface ChatAnnotationSummaryProps {
 	annotations: readonly ChatAnnotationSummaryItem[];
+	/** Marks the card for tests and styling hooks. */
+	testId?: string;
 	onSelect?: (annotation: ChatAnnotationSummaryItem) => void;
 	onRemove?: (annotation: ChatAnnotationSummaryItem) => void;
 	onRemoveAll?: () => void;
@@ -47,6 +53,7 @@ export function ChatAnnotationSummary({
 	disabled = false,
 	className,
 	appearance = "chip",
+	testId,
 }: ChatAnnotationSummaryProps) {
 	const [open, setOpen] = useState(false);
 	annotations = sortedAnnotations(annotations);
@@ -70,6 +77,7 @@ export function ChatAnnotationSummary({
 	const trigger = appearance === "card" ? (
 		<div
 			className={cn("relative flex h-14 w-50 min-w-0 shrink-0 self-start rounded-lg border border-border bg-interactive-hover transition-colors", !disabled && "has-[>button:first-child:hover]:bg-interactive-active", className)}
+			data-testid={testId}
 		>
 			<PopoverTrigger asChild>
 				<Pressable
@@ -81,7 +89,9 @@ export function ChatAnnotationSummary({
 					<span className="flex min-w-0 flex-col gap-1">
 						<span className="truncate text-control text-foreground">{annotationQuote(annotations[0]!, t)}</span>
 						<span className="truncate text-label text-muted-foreground">
-							{annotations.length > 1 ? t("browser.annotationCount", { count: annotations.length }) : annotationSource(annotations[0]!, t)}
+							{annotations.length > 1
+								? annotations[0]!.source ? `${t("browser.annotationCount", { count: annotations.length })} · ${annotations[0]!.source}` : t("browser.annotationCount", { count: annotations.length })
+								: annotationSource(annotations[0]!, t)}
 						</span>
 					</span>
 				</Pressable>
@@ -303,7 +313,7 @@ function AnnotationPager({ annotations, disabled, onClose, onNavigate, onRemove 
 				{/* The number matches the marker beside this text in the chat. */}
 				<span aria-hidden="true" className="inline-flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-none bg-primary text-caption font-medium tabular-nums text-primary-foreground">{index + 1}</span>
 				<span className="min-w-0 flex-1 truncate text-control font-medium">
-					{t(annotation.fileReference ? "chat.annotation.selectedCode" : "chat.annotation.selectedText")}
+					{annotation.plain ? annotation.text : t(annotation.fileReference ? "chat.annotation.selectedCode" : "chat.annotation.selectedText")}
 				</span>
 				{onRemove ? (
 					<Button
@@ -343,6 +353,7 @@ function AnnotationPager({ annotations, disabled, onClose, onNavigate, onRemove 
 
 /** The card's first line: the start of what was selected, in quotes. */
 function annotationQuote(annotation: ChatAnnotationSummaryItem, t: TFunction): string {
+	if (annotation.plain) return annotation.text.split("\n").map((part) => part.trim()).find(Boolean) ?? annotation.comment ?? "";
 	const text = annotation.fileReference
 		? annotation.fileReference.lines.map((row) => row.text.trim()).find(Boolean) ?? ""
 		: annotation.snapshot?.badgeOnly ? "" : annotation.text;
@@ -353,6 +364,7 @@ function annotationQuote(annotation: ChatAnnotationSummaryItem, t: TFunction): s
 /** The card's second line: whose message, or which file, the selection came from. */
 function annotationSource(annotation: ChatAnnotationSummaryItem, t: TFunction): string {
 	if (annotation.fileReference) return fileReferenceLabel(annotation.fileReference);
+	if (annotation.source) return annotation.source;
 	return annotation.role === "user" ? t("chat.excerpt.fromUser") : t("chat.excerpt.fromAgent");
 }
 
@@ -408,7 +420,10 @@ function ChatExcerptPreview({ annotation, index, disabled, onNavigate, bare = fa
 		{bare ? (
 			<Pressable disabled={disabled} onClick={event => { if (event.detail === 0) dragged.current = false; navigate(); }} aria-label={annotation.text || t("chat.excerpt.flowchartAttached")}
 				className="block w-full min-w-0 select-text text-left text-popover-foreground hover:text-foreground">
-				{text ? (
+				{annotation.plain ? (
+					// A note with no comment still needs something to press to go to its place.
+					annotation.comment ? null : <span className="text-sm text-muted-foreground">{t("artifactComments.local.showInFile")}</span>
+				) : text ? (
 					<span ref={(node) => { preview.current = node; }} id={previewId} className={cn("block whitespace-pre-wrap break-words text-sm leading-[1.55]", !expanded && "line-clamp-5")}>
 						{t("chat.excerpt.quoted", { text: expanded ? text : shortened + (clipped ? "…" : "") })}
 					</span>

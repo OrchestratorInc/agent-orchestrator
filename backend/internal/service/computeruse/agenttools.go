@@ -127,6 +127,9 @@ func (s *Service) AgentTools(ctx context.Context) ([]AgentTool, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(driverTools) == 0 || !s.computerUseEnabled(ctx) {
+		return driverTools, nil
+	}
 	return filterAgentTools(driverTools), nil
 }
 

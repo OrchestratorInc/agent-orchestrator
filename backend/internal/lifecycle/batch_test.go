@@ -222,10 +222,10 @@ func TestLongFeedbackGoesToAFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := msg.sent()
-	if len(got) != 1 || len(got[0]) > attachmentstore.AgentTextLimit || !strings.Contains(got[0], "Read .ao/attachments/attachment-pr-updates-") {
+	if len(got) != 1 || len(got[0]) > attachmentstore.AgentTextLimit || !strings.Contains(got[0], "Read .ao/attachments/attachment-updates-") {
 		t.Fatalf("want one short paste pointing at the file, got %d sends, first %d chars", len(got), len(got[0]))
 	}
-	files, _ := filepath.Glob(filepath.Join(workspace, ".ao", "attachments", "attachment-pr-updates-*.md"))
+	files, _ := filepath.Glob(filepath.Join(workspace, ".ao", "attachments", "attachment-updates-*.md"))
 	if len(files) != 1 {
 		t.Fatalf("overflow files = %v", files)
 	}

@@ -221,6 +221,27 @@ function PRList() {
 		await refreshAll();
 	});
 
+	const renderSectionHeader = useCallback(({ section }: { section: (typeof sections)[number] }) => (
+		<PRSectionHeader label={section.label} count={section.data.length} />
+	), []);
+	const renderPRCard = useCallback(({ item: { pr, session }, index, section }: { item: (typeof sections)[number]["data"][number]; index: number; section: (typeof sections)[number] }) => {
+		const config = summaryConfigFor(session.hostId);
+		return (
+			<PRCard
+				pr={pr}
+				session={session}
+				hostId={session.hostId}
+				hostName={environmentCount > 1 ? session.hostName : undefined}
+				showProject={showProject}
+				position={groupedRowPosition(index, section.data.length)}
+				now={now}
+				merging={merges.get(prMergeKey(session.hostId, pr.url))?.status === "merging"}
+				summary={isCloudHost(session.hostId) ? cloudSummaries.summaryFor(session.id, pr.number) : config ? summaries.summaryFor(config, session.id, pr.number) : undefined}
+				onLinkCopied={linkCopied}
+			/>
+		);
+	}, [cloudSummaries, environmentCount, linkCopied, merges, now, showProject, summaries, summaryConfigFor]);
+
 	if (!configured) {
 		return (
 			<View style={styles.screen} collapsable={false}>
@@ -262,22 +283,8 @@ function PRList() {
 				stickySectionHeadersEnabled={false}
 				ListHeaderComponent={listHeader}
 				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={barInset} {...refreshControlColors(t)} />}
-				renderSectionHeader={({ section }) => <PRSectionHeader label={section.label} count={section.data.length} />}
-				renderItem={({ item: { pr, session }, index, section }) => {
-					const config = summaryConfigFor(session.hostId);
-					return <PRCard
-						pr={pr}
-						session={session}
-						hostId={session.hostId}
-						hostName={environmentCount > 1 ? session.hostName : undefined}
-						showProject={showProject}
-						position={groupedRowPosition(index, section.data.length)}
-						now={now}
-						merging={merges.get(prMergeKey(session.hostId, pr.url))?.status === "merging"}
-						summary={isCloudHost(session.hostId) ? cloudSummaries.summaryFor(session.id, pr.number) : config ? summaries.summaryFor(config, session.id, pr.number) : undefined}
-						onLinkCopied={linkCopied}
-					/>;
-				}}
+				renderSectionHeader={renderSectionHeader}
+				renderItem={renderPRCard}
 				ListFooterComponent={archivedLoading && filtered.length > 0 ? (
 					<View style={styles.footer}>
 						<Spinner color={t.accent} accessibilityLabel="Loading past pull requests" />

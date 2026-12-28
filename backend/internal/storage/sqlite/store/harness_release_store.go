@@ -46,8 +46,8 @@ func (s *Store) PruneSessionHarnessReleases(ctx context.Context) error {
 
 // ClaimLiveChatControllerGeneration claims generation for a Chat that
 // reconnected to its still-running provider. In the same transaction it
-// carries the release the replaced generation ran, and its stale-release
-// mark, to the new one: the provider process is the same, and no cleanup can
+// carries the release the replaced generation ran, its stale-release mark
+// and its orchestrator prompt to the new one: the provider process is the same, and no cleanup can
 // prune the old generation's row between the claim and the carry.
 func (s *Store) ClaimLiveChatControllerGeneration(ctx context.Context, id domain.SessionID, generation string) error {
 	s.writeMu.Lock()
@@ -82,6 +82,11 @@ func (s *Store) ClaimLiveChatControllerGeneration(ctx context.Context, id domain
 			NewLaunch: generation, SessionID: id, OldLaunch: previous,
 		}); err != nil {
 			return errors.Errorf("carry stale release mark: %w", err)
+		}
+		if err := q.CarryOrchestratorPromptLaunch(ctx, gen.CarryOrchestratorPromptLaunchParams{
+			NewGeneration: generation, SessionID: string(id), OldGeneration: previous,
+		}); err != nil {
+			return errors.Errorf("carry orchestrator prompt: %w", err)
 		}
 		return nil
 	})

@@ -83,6 +83,12 @@ ao session ls [flags]
 | `-p, --project string` | Filter by project ID | - |
 | `-q, --quiet` | Print only session ids, one per line | - |
 
+`--json` prints `{data, meta}`. Each `data[]` entry has `id`, `projectId`,
+`url`, `role`, `displayName`, `status`, `activity`, `branch`, `harness`,
+`model`, `isTerminated`, `provisionState`, `lastTurnError` and `prs[]`
+(`number`, `ci`, `review`, `threads`). `meta.hint` says what was hidden
+(orchestrators, terminated sessions) and how to show it.
+
 **Examples:**
 
 ```bash
@@ -118,7 +124,13 @@ ao session get <id> [flags]
 
 `--transcript` reads the local daemon, or Orchestrator Cloud with `--host cloud`. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read remote-host sessions.
 
+`--json` prints `{session}` (`{session, transcript}` with `--transcript`); `session` has `id`, `kind`, `status`, `activity.state`,
+`branch`, `url`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
+`review`, `mergeability`). This is where to find a worker's PR URL.
+
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.
+
+Without `--transcript`, a worker's newest report shows as `latest report:`, with its outputs, and as `latestReport` with `--json`. The report is left out when it cannot be read, for example from a host that does not serve reports, so a missing `latest report:` does not prove the worker never reported.
 
 The output ends with the session's `artifacts:`, one file per line. A published file shows its share link, as `(share link: <url>)` and as `shareUrl` in `artifactFiles` with `--json`. A link you made opens only for the user until they make it public from the desktop app's Share menu. With `--host cloud` the files do not show their links; list them with `ao artifact shares <session> --host cloud`. To publish one, see `ao artifact share` in the `commands/artifact.md` guide.
 
@@ -198,7 +210,7 @@ ao session wait <id>... [--timeout 10m] [--interval 2s] [--json]
 | 1 | The agent's turn failed (`turn_failed`), the session was terminated (`terminated`) or failed to start (`failed`), its agent reports no activity (`no_signal`), the daemon could not verify it after a restart (`unverified`), or the daemon call failed | Read the error; do not wait again |
 | 5 | Your grant does not allow reading that session | Tell the user; do not retry |
 
-`--json` prints `{"sessionId","state","status","waitedSeconds"}`.
+`--json` prints `{"sessionId","url","state","status","waitedSeconds","timedOut"}`.
 
 After a daemon restart, a session's activity is not trusted until the daemon
 has verified it; `wait` keeps waiting until then. A check that fails in the
@@ -229,7 +241,8 @@ ao session answer <id> --decline [--request <request-id>]
 With only a session id, it prints what the session waits on and the answers it
 takes. A question that asks several things takes one answer for each, in the
 order shown. An approval needs `--request`. Only the user gives one, so from
-inside a session it is refused with exit 3.
+inside a session it is refused with exit 3. In a Cloud session, Orchestrator
+Cloud decides which approvals an agent may give.
 
 ```bash
 ao session answer mer-3
@@ -393,6 +406,7 @@ note of the work so far, on `--model` and `--effort` if given and on its
 defaults otherwise. Leave the agent out, or name the one already running, to
 change only `--model`, `--effort`, or `--permission`: a Chat agent takes them
 from its next turn, and a Terminal UI agent restarts on its own conversation.
+In Orchestrator V2, a session cannot give one `bypass-permissions`: ask the user.
 The daemon checks a model and effort against the agent's model list before
 anything stops. A model it does not list only warns on agents that take custom
 models (Claude Code, Codex). A running Chat agent only takes a model from its
@@ -425,6 +439,25 @@ ao session switch --from <agent> [agent] [flags]
 | `-m, --message string` | Message to send to the agent after the switch, as `ao send` does | - |
 | `--model string` | Model to run | current one, or the new agent's default |
 | `--permission string` | `default` (the agent's own config), `accept-edits`, `auto`, or `bypass-permissions` | the session's current mode |
+| `--json` | Print the switch result or, with `--from`, the results in session list order | Off |
+
+After a switch attempt, check `outcome` separately from `messageSent`.
+When `messageSent` is true, the daemon accepted the follow-up.
+`messageDelivery` reports the same receipt as `ao send` (`seen_active`,
+`dispatched`, `queued`, or `accepted`). Older daemons without a receipt
+count as `accepted`. Only `seen_active` confirms the agent took up the message.
+Do not resend a queued or accepted message. When `messageSent` is false,
+`messageDelivery` distinguishes `not_sent` from `unconfirmed`. The CLI
+omits it if it skipped the send.
+If the switch reply is lost, `unknown` means you should check
+`ao session get <id>` before retrying. A confirmed switch keeps its outcome
+even when the follow-up message fails. If delivery is uncertain, inspect
+the live chat or terminal on the selected host before sending again.
+A message missing from `ao session history <id>` may still be queued or
+running. For `SESSION_DELIVERY_UNCONFIRMED`, the prompt may already be in
+the terminal. Keep the same `--host` on recovery reads. A switch with an uncertain
+outcome exits `1`. This command has no wait timeout and is unavailable with
+`--host cloud`.
 
 **Examples:**
 
@@ -456,11 +489,19 @@ Move a session to another machine on your Orchestrator account, with its
 branch, uncommitted work and conversation. `--to` takes a name or ID from
 `ao hosts` (needs `ao login`). The destination's project with the same
 repository is used; `-p` picks one when there are several. This machine runs
-the move, so it finishes even if the command stops.
+the move, so it finishes even if the command stops. It is not available in a
+Cloud session.
 
 Moving the session you run in waits for your turn to end and returns at once:
 end your turn after the command. The session continues on the other machine
 as a new session, and this one stops.
+
+In Chat, an open question or approval counts as part of the turn, and so do
+queued messages. A waiting move lets them finish. `--stop-turn` does not wait:
+the queued messages go along, and the agent is told which question was left
+unanswered. A message queued for another agent is not sent: the move names it in
+a `warning:` line and in the chat, to send again. While a move waits or runs, asking for the same machine joins it
+(`--stop-turn` ends its wait); another machine is refused until `--cancel`.
 
 A move whose last step got no answer stays unfinished: run the same command
 again to finish it, or `--cancel` to keep the session here.

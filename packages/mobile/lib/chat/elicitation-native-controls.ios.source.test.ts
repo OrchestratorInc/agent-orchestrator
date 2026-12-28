@@ -25,7 +25,7 @@ describe("iOS elicitation controls", () => {
 	});
 
 	it("grows the answer field with its text instead of clipping it", () => {
-		expect(source).toContain('<Host matchContents={{ vertical: true }} style={{ width: "100%" }} colorScheme={scheme}>\n\t\t<TextField');
+		expect(source).toContain('<InlineHost matchContents={{ vertical: true }} style={{ width: "100%" }} colorScheme={scheme}>\n\t\t<TextField');
 	});
 
 	// A width guessed from the label's length cut long decisions short. The

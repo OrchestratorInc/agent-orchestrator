@@ -98,7 +98,7 @@ func TestFindExcludesHiddenMessageBodies(t *testing.T) {
 		{ID: "automation", Role: domain.MessageRoleUser, Origin: domain.MessageOriginAutomation, Text: "needle secret"},
 		{ID: "daemon", Role: domain.MessageRoleAssistant, Origin: domain.MessageOriginDaemon, Text: "needle secret"},
 		{ID: "continue", Role: domain.MessageRoleUser, Continuation: true, Text: "needle secret"},
-		{ID: "attachment", Role: domain.MessageRoleUser, Text: "hi\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-secret.png"},
+		{ID: "attachment", Role: domain.MessageRoleUser, Text: "hi\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-secret.png\n- .ao/attachments/attachment-1.txt (name \"secret.txt\")"},
 	}
 	for _, query := range []string{"secret", "needle"} {
 		result, err := findMessages(context.Background(), domain.ConversationRecord{}, messages, query, "")
@@ -235,5 +235,34 @@ func TestFindLargeCountsStayPagedAndCacheMemoryBounded(t *testing.T) {
 	}
 	if bytes > maxFindCacheBytes {
 		t.Fatalf("cache exceeds byte budget: %d", bytes)
+	}
+}
+
+func TestFindSkipsRemoteControlNoticeOnlyReplies(t *testing.T) {
+	notice := "> **Remote Control connected:** Continue this session from claude.ai/code or the Claude mobile app: https://claude.ai/code/session_01\n> Run /remote-control off to disconnect."
+	hidden := domain.ConversationMessage{Role: domain.MessageRoleAssistant, Text: "\n\n" + notice + "\n\n" + notice + "\n\n"}
+	if blocks := findMessageBlocks(hidden); len(blocks) != 0 {
+		t.Fatalf("notice-only reply blocks = %q, want none", blocks)
+	}
+	for _, text := range []string{
+		"All done.\n\n" + notice,
+		"Example:\n\n```text\n> **Remote Control connected:** sample\n```",
+		"> **Note:** Remote Control connected",
+	} {
+		if remoteControlNoticeOnly(text) {
+			t.Fatalf("remoteControlNoticeOnly(%q) = true", text)
+		}
+	}
+	if blocks := findMessageBlocks(domain.ConversationMessage{Role: domain.MessageRoleUser, Text: notice}); len(blocks) == 0 {
+		t.Fatal("a person's message quoting the notice must stay searchable")
+	}
+}
+
+func TestFindPreservesInvalidAttachmentLabels(t *testing.T) {
+	for _, label := range []string{`"../other"`, `"line\tbreak"`, `"\u002e\u002e"`, `false`, `"unclosed`} {
+		text := "Read\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-1.txt (name " + label + ")"
+		if got := findMessageText(domain.ConversationMessage{Role: domain.MessageRoleUser, Text: text}); got != text {
+			t.Errorf("hidden prose for %s: %q", label, got)
+		}
 	}
 }

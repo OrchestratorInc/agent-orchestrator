@@ -52,11 +52,13 @@ type actionDetail struct {
 	PreviousDisplayName string `json:"previousDisplayName,omitempty"`
 	Harness             string `json:"harness,omitempty"`
 	Subagent            bool   `json:"subagent,omitempty"`
-	PreviousHarness     string `json:"previousHarness,omitempty"`
-	Href                string `json:"href,omitempty"`
-	PRNumber            int    `json:"prNumber,omitempty"`
-	PRTitle             string `json:"prTitle,omitempty"`
-	Error               string `json:"error,omitempty"`
+	// Routine marks a hidden worker started for a routine run.
+	Routine         bool   `json:"routine,omitempty"`
+	PreviousHarness string `json:"previousHarness,omitempty"`
+	Href            string `json:"href,omitempty"`
+	PRNumber        int    `json:"prNumber,omitempty"`
+	PRTitle         string `json:"prTitle,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 func (s *Service) recordAction(ctx context.Context, audience domain.SessionID, detail actionDetail, status domain.ActivityStatus) {
@@ -186,6 +188,7 @@ func (s *Service) recordSpawnOutcome(ctx context.Context, cfg ports.SpawnConfig,
 		DisplayName:     child.DisplayName,
 		Harness:         string(child.Harness),
 		Subagent:        cfg.Kind == domain.KindSubagent,
+		Routine:         cfg.RequestedOutput == domain.RequestedOutputRoutine,
 		Href:            sessionActionHref(child.ProjectID, child.ID),
 		Error:           actionErrorText(err),
 	}

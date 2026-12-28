@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, Image, Menu, Section } from "@expo/ui/swift-ui";
 import { accessibilityIdentifier, accessibilityLabel, buttonStyle, contentShape, frame, menuOrder, shapes } from "@expo/ui/swift-ui/modifiers";
 import { Stack } from "expo-router";
@@ -8,6 +7,7 @@ import { useTheme, useThemeState } from "./ThemeProvider";
 import { iconSize, touchTarget } from "./tokens";
 import { ALL_WORKER_PROJECTS, workerProjectLabel, workerProjectOptions } from "./worker-controls";
 import type { WorkerFilterMenuOptions } from "./worker-filter-menu";
+import { InlineHost } from "./native-host";
 
 export type { WorkerFilterMenuOptions } from "./worker-filter-menu";
 
@@ -36,7 +36,7 @@ function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId
 	const projectLabel = workerProjectLabel(projects, selectedProjectId, selectedEnvironmentId);
 	const filtered = selectedProjectId !== ALL_WORKER_PROJECTS;
 	return (
-		<Host style={{ width: touchTarget, height: touchTarget }} colorScheme={scheme}>
+		<InlineHost style={{ width: touchTarget, height: touchTarget }} colorScheme={scheme}>
 			<Menu
 				// In the ink and size of the bar's own buttons (the bell, the gear),
 				// nothing behind it. A filtered board fills the circle, so the state
@@ -71,6 +71,6 @@ function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId
 					))}
 				</Section> : null}
 			</Menu>
-		</Host>
+		</InlineHost>
 	);
 }

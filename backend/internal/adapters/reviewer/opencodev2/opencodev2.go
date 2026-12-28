@@ -294,16 +294,24 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	// OpenCode 2's shell scanner checks each command node separately (a pipeline
 	// is split, and a redirected command's resource includes its redirect), so
 	// every rule below matches a single command, never a whole pipeline.
+	//
+	// git rev-list (--output writes a file) and git cat-file (--textconv and
+	// --filters run configured commands) are not listed: a rule cannot match a
+	// literal * or ?, so an unquoted glob could expand to such an option from
+	// a file name in the checkout. git show <commit>:<path> reads files.
 	for _, resource := range []string{
 		"gh api repos/*",
 		"git diff *",
 		"git log *",
+		"git ls-tree *",
+		"git merge-base *",
+		"git rev-parse *",
 		"git show *",
 		"git status *",
-		"ao review submit --session * --run * --verdict * --body -",
+		"ao review submit --session * --run * --verdict * --body-json -",
 		"ao review post-github",
-		"base64 --decode",
-		"base64 -D",
+		// Both review bodies are JSON on one line, with every character the
+		// printf denies below spelled as a JSON escape, so no encoder is needed.
 		"printf '%s' '*'",
 	} {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "allow"})
@@ -311,9 +319,31 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	// Later rules win, so the mutating shapes below override the broad allows
 	// above. The fixed post-github command validates the endpoint and passes
 	// it directly to gh, so the shell only needs read access through gh api.
+	// Options are denied, then the read-only output options are allowed again
+	// after the endpoint; every rule after them still applies.
+	for _, resource := range []string{"gh api -*", "gh api * -*"} {
+		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "deny"})
+	}
+	for _, resource := range []string{"gh api repos/* --jq *", "gh api repos/* -q *", "gh api repos/* --paginate"} {
+		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "allow"})
+	}
 	for _, resource := range []string{
-		"gh api -*",
-		"gh api * -*",
+		// Every other gh api short option, which also covers clusters such
+		// as -iXPOST, and the long options that write, add headers, or
+		// change the host. Matching can be case-sensitive, so the uppercase
+		// short options have their own rules.
+		"gh api * -F*", "gh api * -H*", "gh api * -X*",
+		"gh api * -f*", "gh api * -h*", "gh api * -i*", "gh api * -p*", "gh api * -t*", "gh api * -x*",
+		"gh api * --cache*", "gh api * --field*", "gh api * --header*", "gh api * --hostname*",
+		"gh api * --input*", "gh api * --method*", "gh api * --raw-field*", "gh api * --verbose*",
+		// Quoting, escapes, and expansions could spell an option the rules
+		// above do not see. OpenCode reads a backslash as "/", so a slash
+		// after an option, or a word starting with "/-", is an escape.
+		"gh api *\"*", "gh api *'*", "gh api *$*", "gh api *{*", "gh api *\t*", "gh api *\n*",
+		"gh api * -*/*", "gh api * -[*", "gh api * /-*",
+		// No git argument starts with an escaped hyphen, but the shell would
+		// pass one on as an option such as --output.
+		"git * /-*", "git *\t/-*",
 		"gh api *>*",
 		"git *>*",
 		"ao review submit *>*",
@@ -343,8 +373,8 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	}
 	for _, resource := range []string{
 		"ao review submit *--reviews*",
-		// Reviewer payloads are base64, so shell syntax is never needed
-		// anywhere in the printf resource.
+		// Reviewer payloads spell these characters as JSON escapes, so shell
+		// syntax is never needed anywhere in the printf resource.
 		"printf *>*", "printf *<*", "printf *|*", "printf *;*", "printf *&*",
 		"printf *$*", "printf *`*", "printf *\n*",
 	} {

@@ -114,6 +114,10 @@ func (f *fakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projectID
 	return f.Models(ctx, agentID, projectID, true)
 }
 
+func (f *fakeAgentCatalog) ProbeModelEfforts(context.Context, string, string) (ports.AgentModelEfforts, error) {
+	return ports.AgentModelEfforts{Efforts: []string{}}, nil
+}
+
 func authorizedCodexInventory() agentsvc.Inventory {
 	info := agentsvc.Info{ID: "codex", Label: "Codex", AuthStatus: "authorized"}
 	return agentsvc.Inventory{
@@ -336,8 +340,9 @@ func TestE2E_SpawnAndProjectAddDTORoundTrip(t *testing.T) {
 		if err := root.Execute(); err != nil {
 			t.Fatalf("project repo add execute: %v\noutput: %s", err, out.String())
 		}
-		if got := projects.addedRepo; got.Path != "/src/landing" || got.Name != "site" {
-			t.Errorf("AddRepoInput = %+v, want path /src/landing and name site", got)
+		wantPath, _ := filepath.Abs("/src/landing")
+		if got := projects.addedRepo; got.Path != wantPath || got.Name != "site" {
+			t.Errorf("AddRepoInput = %+v, want path %s and name site", got, wantPath)
 		}
 	})
 }

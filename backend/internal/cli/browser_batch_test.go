@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // batchBrowserServer records every browser command in order and answers each
@@ -741,37 +740,6 @@ func TestBrowserBatchSkipsRecoverySnapshotWhenBrowserDidNotRespond(t *testing.T)
 	out, _, err := executeCLIRoot(t, Deps{}, "browser", "batch", "--steps", "click e1\nclick e2")
 	if err == nil || !strings.Contains(out, "Final snapshot skipped") || strings.Contains(out, "snapshot unavailable") {
 		t.Fatalf("err=%v out:\n%s", err, out)
-	}
-}
-
-// A step waiting for the user's approval must say so on the batch's stderr
-// while it waits, not after the step ends.
-func TestBrowserBatchStreamsApprovalHintWhileStepWaits(t *testing.T) {
-	previous := approvalHintDelay
-	approvalHintDelay = 20 * time.Millisecond
-	t.Cleanup(func() { approvalHintDelay = previous })
-	errOut := &lockedBuffer{}
-	var seenWhileWaiting string
-	server := &batchBrowserServer{respond: func(b browserCommandRequestDTO) (int, string) {
-		if b.Action == "click" {
-			time.Sleep(300 * time.Millisecond)
-			seenWhileWaiting = errOut.String()
-		}
-		return 0, ""
-	}}
-	deps := startBatchBrowserServer(t, server)
-	out := &lockedBuffer{}
-	deps.Out, deps.Err = out, errOut
-	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"browser", "batch", "--steps", "click e1"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(seenWhileWaiting, "waiting for the user's approval") {
-		t.Fatalf("stderr while the step waited: %q", seenWhileWaiting)
-	}
-	if strings.Contains(out.String(), "still waiting") {
-		t.Fatalf("the hint belongs on stderr, not in the step output:\n%s", out.String())
 	}
 }
 

@@ -96,11 +96,15 @@ func (s *Service) ServeWebSocket(w http.ResponseWriter, r *http.Request) {
 		wg.Wait()
 	}()
 
-	var processFrame func(obs FrameObservation)
-	processFrame = func(obs FrameObservation) {
+	processFrame := func(gs *GatewaySession, obs FrameObservation) {
 		defer wg.Done()
 		current := obs
 		for {
+			if !s.computerUseEnabled(ctx) {
+				gs.Stop("computer_use_disabled")
+				_ = sendEvent("error", map[string]any{"code": "COMPUTER_USE_DISABLED", "message": errDisabled.Message})
+				return
+			}
 			s.mu.Lock()
 			cfg := s.engineCfg
 			s.mu.Unlock()
@@ -284,7 +288,7 @@ func (s *Service) ServeWebSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			if startNow {
 				wg.Add(1)
-				go processFrame(obs)
+				go processFrame(gs, obs)
 			} else {
 				_ = sendEvent("frame.queued", map[string]any{"revision": obs.Revision})
 			}

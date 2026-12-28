@@ -68,7 +68,8 @@ for (const { harness, providerLabel } of [
 			await expect(page.getByRole("note")).toHaveText("UI-only simulation. No daemon runs here; auto-resume does not execute.");
 			const prompt = page.getByText("Continue improving the session experience.", { exact: true });
 			await expect(prompt).toHaveCount(0);
-			await expect(page.getByRole("button", { name: "Load earlier messages" })).toBeDisabled();
+			// Still loading: after a moment the button reads "Loading".
+			await expect(page.getByRole("button", { name: /^(Load earlier messages|Loading)$/ })).toBeDisabled();
 			const cancel = page.getByRole("button", { name: "Cancel auto-resume" });
 			await expect(cancel).toBeEnabled();
 			await cancel.click();

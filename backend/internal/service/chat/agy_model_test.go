@@ -135,6 +135,15 @@ func TestAgyOpeningModelKeepsSupportedVariantsAndOtherHarnesses(t *testing.T) {
 			if err != nil || snapshot.Conversation.Settings.Model != tc.model || len(snapshot.Activities) != 0 {
 				t.Fatalf("settings = %+v, activities = %+v, err = %v", snapshot.Conversation.Settings, snapshot.Activities, err)
 			}
+			if tc.name == "split variant" {
+				turn, err := svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "hello"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if turn.Model != "gemini-3.8-flash" || turn.ReasoningEffort != "low" {
+					t.Fatalf("dispatched turn = %+v, want Model=gemini-3.8-flash ReasoningEffort=low", turn)
+				}
+			}
 		})
 	}
 }

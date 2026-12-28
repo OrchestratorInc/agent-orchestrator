@@ -590,8 +590,11 @@ func scanSkill(ctx context.Context, root string, limits Limits) (skillContents, 
 		}
 		contents.size += info.Size()
 		contents.files = append(contents.files, skillEntry{rel: rel, source: source, mode: info.Mode().Perm()})
-		if contents.size > limits.SkillBytes || len(contents.files) > limits.SkillFiles {
-			return errors.Errorf("the skill is over the limit of %d MB or %d files", limits.SkillBytes>>20, limits.SkillFiles)
+		if contents.size > limits.SkillBytes {
+			return errors.Errorf("%s takes the skill over the limit of %d MB", filepath.ToSlash(rel), limits.SkillBytes>>20)
+		}
+		if len(contents.files) > limits.SkillFiles {
+			return errors.Errorf("%s takes the skill over the limit of %d files", filepath.ToSlash(rel), limits.SkillFiles)
 		}
 		_, _ = fmt.Fprintf(hash, "%q %d %o %d\n", rel, info.Size(), info.Mode().Perm(), info.ModTime().UnixNano())
 		return nil

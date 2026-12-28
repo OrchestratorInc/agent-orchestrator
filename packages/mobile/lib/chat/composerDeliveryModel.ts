@@ -1,15 +1,20 @@
 export type ComposerDeliveryIntent = "send" | "steer";
 
-export function composerDeliveryRoute(intent: ComposerDeliveryIntent, steerEligible: boolean): "queue" | "steer" {
-	return intent === "steer" && steerEligible ? "steer" : "queue";
+/**
+ * `direct` is a V2 orchestrator's chat, where every message goes straight in, as
+ * on the desktop: one sent while it works steers the turn. A draft that cannot
+ * steer still queues, since it has no other way in.
+ */
+export function composerDeliveryRoute(intent: ComposerDeliveryIntent, steerEligible: boolean, direct = false): "queue" | "steer" {
+	return (direct || intent === "steer") && steerEligible ? "steer" : "queue";
 }
 
-export function composerDeliveryPresentation(state: { active: boolean; canSteer: boolean; canSteerQueued: boolean; hasDraft: boolean; hasAttachments: boolean; idlePlaceholder?: string }) {
+export function composerDeliveryPresentation(state: { active: boolean; canSteer: boolean; canSteerQueued: boolean; hasDraft: boolean; hasAttachments: boolean; idlePlaceholder?: string; direct?: boolean }) {
 	return {
-		placeholder: state.active ? "Send after this…" : state.idlePlaceholder ?? "Message this worker…",
+		placeholder: state.active && !(state.direct && state.canSteer) ? "Send after this…" : state.idlePlaceholder ?? "Message this worker…",
 		// A turn is steered from its queued messages; the draft keeps its own
 		// Steer only where those can't, whatever is queued.
-		showSteerAction: state.active && state.canSteer && !state.canSteerQueued && state.hasDraft && !state.hasAttachments,
+		showSteerAction: !state.direct && state.active && state.canSteer && !state.canSteerQueued && state.hasDraft && !state.hasAttachments,
 	};
 }
 
