@@ -1320,6 +1320,10 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	if outcome != sessionguard.Sent {
 		m.feedbackNotSent(key, sig, clientID, outcome, fb)
 	}
+	if outcome == sessionguard.Sent && errors.Is(err, ports.ErrDeliveryUnconfirmed) {
+		slog.Default().WarnContext(ctx, "lifecycle: PR feedback delivery unconfirmed", "session", id, "err", err)
+		err = nil
+	}
 	if err != nil {
 		if outcome != sessionguard.Sent {
 			return sendOnceSuppressed, err

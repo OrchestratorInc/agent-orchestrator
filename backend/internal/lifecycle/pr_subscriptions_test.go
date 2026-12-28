@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -219,6 +220,7 @@ func TestPRSubscriptionCIFinishedFiresAfterNoChecksGrace(t *testing.T) {
 		t.Fatalf("fired before grace elapsed: %q", msg.sent())
 	}
 
+	st.checks[prURL] = []domain.PullRequestCheck{{Name: "gone", CommitHash: "abcdef123456", Status: domain.PRCheckInProgress}}
 	now = now.Add(prSubscriptionNoChecksGrace)
 	st.observe(t, m, "mer-1", obs)
 	got := msg.sent()
@@ -508,6 +510,46 @@ func TestUncertainSteerSettlesItsWatchAfterTheTurn(t *testing.T) {
 	m.VerifySteeredCI(ctx, "mer-1", msg.clientIDs[:1])
 	if len(msg.sent()) != 1 || st.subs["sub_a"].Status != domain.PRSubscriptionFired {
 		t.Fatalf("after a pushed fix: sent=%q status=%s", msg.sent(), st.subs["sub_a"].Status)
+	}
+}
+
+func TestFetchingTheFailingHeadIsNotAPushedFix(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityActive)
+	m.SetChatQueue(&fakeSteerChatQueue{msg: msg, steered: true})
+	m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
+	remote := "c0"
+	m.ciSteer.remoteSHA = func(context.Context, string, string) string { return remote }
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+	remote = "c1"
+	m.VerifySteeredCI(ctx, "mer-1", msg.clientIDs[:1])
+	if got := msg.sent(); len(got) != 2 || !strings.Contains(got[1], "Follow-up:") {
+		t.Fatalf("a fetched ref passed for a push: %q", got)
+	}
+}
+
+func TestRemoteSHAFollowsThePushRemote(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "feat/x")
+	git("commit", "-q", "--allow-empty", "-m", "one")
+	upstream := git("rev-parse", "HEAD")
+	git("commit", "-q", "--allow-empty", "-m", "two")
+	fork := git("rev-parse", "HEAD")
+	git("update-ref", "refs/remotes/origin/feat/x", upstream)
+	git("update-ref", "refs/remotes/fork/feat/x", fork)
+	if got := gitRemoteSHA(ctx, repo, "feat/x"); got != upstream {
+		t.Fatalf("without a push remote = %q, want %q", got, upstream)
+	}
+	git("config", "branch.feat/x.pushRemote", "fork")
+	if got := gitRemoteSHA(ctx, repo, "feat/x"); got != fork {
+		t.Fatalf("with a push remote = %q, want %q", got, fork)
 	}
 }
 

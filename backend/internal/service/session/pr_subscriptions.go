@@ -99,10 +99,25 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 	}
 	baseline.ExplicitHead = expectedHeadSHA != ""
 	if expectedHeadSHA != "" && pr.HeadSHA != "" && expectedHeadSHA != pr.HeadSHA {
-		for _, root := range s.sessionCheckouts(ctx, rec) {
+		roots := s.sessionCheckouts(ctx, rec)
+		if pr.SessionID != id {
+			if owner, found, err := s.store.GetSession(ctx, pr.SessionID); err == nil && found {
+				roots = append(roots, s.sessionCheckouts(ctx, owner)...)
+			}
+		}
+		compared := false
+		for _, root := range roots {
+			if !gitCommitExists(ctx, root, expectedHeadSHA) || !gitCommitExists(ctx, root, pr.HeadSHA) {
+				continue
+			}
 			if gitIsAncestor(ctx, root, expectedHeadSHA, pr.HeadSHA) {
 				return CreatePRSubscriptionResult{}, apierr.Invalid("INVALID_PR_SUBSCRIPTION", "headSha was already superseded: the PR now points to "+pr.HeadSHA, nil)
 			}
+			compared = true
+			break
+		}
+		if !compared {
+			return CreatePRSubscriptionResult{}, apierr.Invalid("INVALID_PR_SUBSCRIPTION", "headSha could not be compared with the PR's current commit "+pr.HeadSHA+". Fetch the PR branch and try again, or leave headSha out.", nil)
 		}
 	}
 	if expectedHeadSHA == "" && pr.SessionID == id && pr.SourceBranch != "" {
@@ -331,8 +346,8 @@ func (s *Service) buildPRSubscriptionBaseline(ctx context.Context, pr domain.Pul
 	return baseline, nil
 }
 
-// detectPushedHeadSHA returns a push the observer has not seen yet. A tracking ref behind the PR's known head, or one
-// that cannot be compared with it, is out of date and returns nothing.
+// detectPushedHeadSHA returns a push the observer has not seen yet: a tracking ref that contains the PR's known head,
+// or one force-pushed over it. Any other ref may be out of date and returns nothing.
 func (s *Service) detectPushedHeadSHA(ctx context.Context, rec domain.SessionRecord, sourceBranch, knownHead string) string {
 	ref := "refs/remotes/origin/" + sourceBranch
 	for _, root := range s.sessionCheckouts(ctx, rec) {
@@ -345,12 +360,17 @@ func (s *Service) detectPushedHeadSHA(ctx context.Context, rec domain.SessionRec
 		if err != nil || sha == "" {
 			continue
 		}
-		if knownHead != "" && (!gitCommitExists(ctx, root, knownHead) || gitIsAncestor(ctx, root, sha, knownHead)) {
+		if knownHead != "" && !gitIsAncestor(ctx, root, knownHead, sha) && !gitRefWasAt(ctx, root, ref, knownHead) {
 			return ""
 		}
 		return sha
 	}
 	return ""
+}
+
+func gitRefWasAt(ctx context.Context, root, ref, sha string) bool {
+	log, err := gitWorkspaceOutput(ctx, root, "reflog", "show", "--format=%H", ref)
+	return err == nil && slices.Contains(strings.Fields(log), sha)
 }
 
 func (s *Service) sessionCheckouts(ctx context.Context, rec domain.SessionRecord) []string {

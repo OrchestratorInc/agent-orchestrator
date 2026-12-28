@@ -345,4 +345,7 @@ func TestPRWatchRefusesCloud(t *testing.T) {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
+	if _, _, err := executeCLI(t, aliveDeps(), "pr", "watch", "--on", "CI_PASSED,ci_pas"); ExitCode(err) != 2 || !strings.Contains(err.Error(), `"ci_pas"`) {
+		t.Fatalf("unknown event: %v", err)
+	}
 }

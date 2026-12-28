@@ -287,18 +287,9 @@ func (m *Manager) subscriptionDeliveryStale(ctx context.Context, id domain.Sessi
 			if pr.CI != sub.DeliveryCI {
 				return true, nil
 			}
-			if sub.FiredEvent == domain.PREventCIFinished {
-				if reader, ok := m.store.(ciCheckStore); ok {
-					checks, err := reader.ListChecks(ctx, pr.URL)
-					if err != nil {
-						return true, err
-					}
-					for _, ch := range checks {
-						if (ch.CommitHash == "" || ch.CommitHash == pr.HeadSHA) && (ch.Status == domain.PRCheckQueued || ch.Status == domain.PRCheckInProgress) {
-							return true, nil
-						}
-					}
-				}
+			// Stored checks keep rows the provider no longer lists, so only the last read can say one is running.
+			if sub.FiredEvent == domain.PREventCIFinished && m.hasOpenChecks(pr.URL, pr.HeadSHA) {
+				return true, nil
 			}
 		case domain.PREventApproved:
 			if pr.Review != domain.ReviewApproved {

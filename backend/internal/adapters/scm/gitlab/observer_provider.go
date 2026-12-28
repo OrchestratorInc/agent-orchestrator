@@ -686,7 +686,10 @@ func (p *Provider) fetchCI(ctx context.Context, repo ports.SCMRepo, headSHA stri
 
 	// The pipeline's own verdict allows for optional jobs, which the job list does not.
 	finished := ""
-	if ciState != domain.CIUnknown {
+	switch {
+	case latest.Status == "manual":
+		finished = string(domain.CIPending)
+	case ciState != domain.CIUnknown:
 		finished = string(ciState)
 	}
 

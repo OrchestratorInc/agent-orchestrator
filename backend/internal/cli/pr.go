@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // mergePRRequest mirrors the daemon merge action request.
@@ -272,6 +274,11 @@ func newPRWatchCommand(ctx *commandContext) *cobra.Command {
 			parsedEvents := parsePREventFlags(events)
 			if len(parsedEvents) == 0 {
 				return usageError{errors.New("usage: --on <event>[,<event>...] is required")}
+			}
+			for _, event := range parsedEvents {
+				if !domain.ValidPRSubscriptionEvent(domain.PRSubscriptionEvent(strings.ToLower(event))) {
+					return usageError{fmt.Errorf("unknown PR event %q; see `ao pr watch --help`", event)}
+				}
 			}
 			var res createPRSubscriptionResponse
 			if err := ctx.postJSON(

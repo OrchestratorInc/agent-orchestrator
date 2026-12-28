@@ -266,6 +266,22 @@ func TestBatchBookkeeping(t *testing.T) {
 		}
 	})
 
+	t.Run("an unconfirmed single paste counts as delivered", func(t *testing.T) {
+		m, st, msg := newManager()
+		st.sessions["mer-1"] = working("mer-1")
+		o := ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing,
+			Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}}
+		for _, err := range []error{ports.ErrDeliveryUnconfirmed, nil} {
+			msg.err = err
+			if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := msg.sent(); len(got) != 0 {
+			t.Fatalf("the unconfirmed nudge was pasted again: %q", got)
+		}
+	})
+
 	t.Run("every item of a PR is persisted, not just the first", func(t *testing.T) {
 		m, st, msg := newManager()
 		st.sessions["mer-1"] = working("mer-1")

@@ -56,6 +56,7 @@ type steeredCISnapshot struct {
 	msg          string
 	checks       []ciCheckRef
 	sourceBranch string
+	headSHA      string
 	preRemoteSHA string
 	steeredAt    time.Time
 }
@@ -66,7 +67,9 @@ type ciSteerState struct {
 	retried   map[string]time.Time
 	inFlight  map[string]bool
 	verifying map[string]bool
-	remoteSHA func(ctx context.Context, workspacePath, sourceBranch string) string
+	// openChecks holds the head of each watched PR whose last complete read still had running checks.
+	openChecks map[string]string
+	remoteSHA  func(ctx context.Context, workspacePath, sourceBranch string) string
 }
 
 func (m *Manager) readRemoteSHA(ctx context.Context, workspacePath, sourceBranch string) string {
@@ -94,9 +97,9 @@ func (m *Manager) recordPreSteerCISnapshots(ctx context.Context, rec domain.Sess
 		if c.clientID == "" || c.prURL == "" {
 			continue
 		}
-		var sourceBranch string
+		var sourceBranch, headSHA string
 		if pr, ok, err := m.store.GetPR(ctx, c.prURL); err == nil && ok {
-			sourceBranch = pr.SourceBranch
+			sourceBranch, headSHA = pr.SourceBranch, pr.HeadSHA
 		}
 		preSHA := m.readRemoteSHA(ctx, workspace, sourceBranch)
 		if preSHA == "" {
@@ -114,6 +117,7 @@ func (m *Manager) recordPreSteerCISnapshots(ctx context.Context, rec domain.Sess
 				msg:          c.msg,
 				checks:       append([]ciCheckRef(nil), c.checks...),
 				sourceBranch: sourceBranch,
+				headSHA:      headSHA,
 				preRemoteSHA: preSHA,
 				steeredAt:    now,
 			},
@@ -165,6 +169,26 @@ func (m *Manager) ciStillSteerable(ctx context.Context, id domain.SessionID, c s
 	}
 	checks, err := store.ListChecks(ctx, c.prURL)
 	return err == nil && ciSnapshotMatchesChecks(c.checks, pr.HeadSHA, checks)
+}
+
+func (m *Manager) noteOpenChecks(prURL, headSHA string, open bool) {
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	if !open {
+		delete(m.ciSteer.openChecks, prURL)
+		return
+	}
+	if m.ciSteer.openChecks == nil {
+		m.ciSteer.openChecks = map[string]string{}
+	}
+	m.ciSteer.openChecks[prURL] = headSHA
+}
+
+func (m *Manager) hasOpenChecks(prURL, headSHA string) bool {
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	open, ok := m.ciSteer.openChecks[prURL]
+	return ok && open == headSHA
 }
 
 // steerUnverified reports whether clientID's steer had an uncertain outcome its turn's end still has to settle.
@@ -459,7 +483,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			m.reopenWatch(ctx, id, item.id, snap.prURL)
 			continue
 		}
-		if currentSHA != snap.preRemoteSHA {
+		if currentSHA != snap.preRemoteSHA && currentSHA != snap.headSHA {
 			m.ackSubscription(ctx, id, item.id)
 			continue
 		}
@@ -506,6 +530,7 @@ func validGitBranchName(branch string) bool {
 	return true
 }
 
+// gitRemoteSHA returns the last known commit of the branch where the workspace pushes it.
 func gitRemoteSHA(ctx context.Context, workspacePath, sourceBranch string) string {
 	if strings.TrimSpace(workspacePath) == "" {
 		return ""
@@ -513,36 +538,37 @@ func gitRemoteSHA(ctx context.Context, workspacePath, sourceBranch string) strin
 	gitCtx, cancel := context.WithTimeout(ctx, ciSteerGitReadTimeout)
 	defer cancel()
 
-	branch := strings.TrimSpace(sourceBranch)
-	// Prefer the checked-out branch's configured upstream (works for forks and non-origin remotes).
-	if headOut, err := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--abbrev-ref", "HEAD").Output(); err == nil {
-		headBranch := strings.TrimSpace(string(headOut))
-		if branch == "" || headBranch == branch {
-			if out, upErr := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", "@{u}").Output(); upErr == nil {
-				if sha := strings.TrimSpace(string(out)); sha != "" {
-					return sha
-				}
-			}
+	git := func(args ...string) string {
+		out, err := aoprocess.CommandContext(gitCtx, "git", append([]string{"-C", workspacePath}, args...)...).Output()
+		if err != nil {
+			return ""
 		}
+		return strings.TrimSpace(string(out))
 	}
-	if validGitBranchName(branch) {
-		// Fall back to origin/<branch> only when no separate push remote is configured for the branch.
-		if remoteOut, err := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "config", "--get", "branch."+branch+".remote").Output(); err == nil {
-			remote := strings.TrimSpace(string(remoteOut))
-			if remote != "" && remote != "origin" {
-				if out, refErr := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", "refs/remotes/"+remote+"/"+branch).Output(); refErr == nil {
-					if sha := strings.TrimSpace(string(out)); sha != "" {
-						return sha
-					}
-				}
-				return ""
-			}
-		}
-		if out, err := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", "refs/remotes/origin/"+branch).Output(); err == nil {
-			if sha := strings.TrimSpace(string(out)); sha != "" {
-				return sha
-			}
-		}
+	head := git("rev-parse", "--abbrev-ref", "HEAD")
+	branch := strings.TrimSpace(sourceBranch)
+	if branch == "" {
+		branch = head
+	}
+	if branch == "HEAD" || !validGitBranchName(branch) {
+		return ""
+	}
+	pushRemote := git("config", "--get", "branch."+branch+".pushRemote")
+	if pushRemote == "" {
+		pushRemote = git("config", "--get", "remote.pushDefault")
+	}
+	remote := pushRemote
+	if remote == "" {
+		remote = git("config", "--get", "branch."+branch+".remote")
+	}
+	if remote == "" || remote == "." {
+		remote = "origin"
+	}
+	if sha := git("rev-parse", "--verify", "-q", "refs/remotes/"+remote+"/"+branch); sha != "" {
+		return sha
+	}
+	if pushRemote == "" && head == branch {
+		return git("rev-parse", "--verify", "-q", "@{u}")
 	}
 	return ""
 }

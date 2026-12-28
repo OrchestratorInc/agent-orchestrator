@@ -117,6 +117,12 @@ func (m *Manager) collectPRSubscriptionNudges(
 		headSHA = strings.TrimSpace(prRow.HeadSHA)
 	}
 
+	if o.Merged || o.Closed {
+		m.noteOpenChecks(o.URL, "", false)
+	} else if scm != nil && !scm.CI.Partial {
+		m.noteOpenChecks(o.URL, headSHA, subscriptionFinishedCI(scm, o.CI) == domain.CIPending)
+	}
+
 	self := ""
 	if scm != nil && strings.TrimSpace(scm.Viewer) != "" {
 		self = scm.Viewer

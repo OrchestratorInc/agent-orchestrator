@@ -24,6 +24,7 @@ func TestPRSubscriptionLifecycleAndHeadDetection(t *testing.T) {
 		return strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
 	}
 	first, second, third := commit("one"), commit("two"), commit("three")
+	diverged := strings.TrimSpace(runGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", "-p", first, "-m", "rebased", first+"^{tree}"))
 	pushed := func(sha string) { runGit(t, repo, "update-ref", "refs/remotes/origin/feat/x", sha) }
 
 	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "mer", Path: repo, RegisteredAt: now}); err != nil {
@@ -51,6 +52,7 @@ func TestPRSubscriptionLifecycleAndHeadDetection(t *testing.T) {
 
 	for _, tc := range []struct{ name, tracking, explicit, want string }{
 		{"a stale tracking ref is ignored", first, "", ""},
+		{"a stale divergent ref is ignored", diverged, "", ""},
 		{"a newer push is waited for", third, "", third},
 		{"an explicit commit wins", first, third, third},
 	} {
@@ -60,7 +62,22 @@ func TestPRSubscriptionLifecycleAndHeadDetection(t *testing.T) {
 			t.Fatalf("%s: head = %q, want %q (%v)", tc.name, res.Subscription.HeadSHA, tc.want, err)
 		}
 	}
+	pushed(second)
+	pushed(diverged)
+	if res, err := create(""); err != nil || res.Subscription.HeadSHA != diverged {
+		t.Fatalf("a force push is waited for: head = %q (%v)", res.Subscription.HeadSHA, err)
+	}
 	var refused *apierr.Error
+	if _, err := create(strings.Repeat("a", 40)); !errors.As(err, &refused) || !strings.Contains(refused.Message, "could not be compared") {
+		t.Fatalf("an unknown headSha: %v", err)
+	}
+	watcher, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreatePRSubscription(ctx, watcher.ID, CreatePRSubscriptionInput{PR: prURL, Events: []domain.PRSubscriptionEvent{domain.PREventCIFinished}, HeadSHA: first}); !errors.As(err, &refused) || !strings.Contains(refused.Message, "superseded") {
+		t.Fatalf("a superseded headSha from a session without a checkout: %v", err)
+	}
 	if _, err := create(first); !errors.As(err, &refused) || refused.Code != "INVALID_PR_SUBSCRIPTION" {
 		t.Fatalf("an already superseded headSha: %v", err)
 	}

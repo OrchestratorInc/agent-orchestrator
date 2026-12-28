@@ -251,20 +251,20 @@ func (c *Controller) releaseQueuedBatchWithRetry(turnIDs []string) error {
 	if !closed {
 		ids := append([]string(nil), turnIDs...)
 		c.bgWG.Go(func() {
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
-			for range 5 {
+			c.log.Error("failed to release refused CI steer batch; retrying until it succeeds", "session", c.sessionID, "turns", ids, "error", lastErr)
+			delay := time.Second
+			for {
 				select {
 				case <-c.bgCtx.Done():
 					return
-				case <-ticker.C:
-					if err := c.store.ReleaseQueuedBatch(context.WithoutCancel(c.bgCtx), c.conversation.ID, ids); err == nil {
-						c.triggerDrain()
-						return
-					}
+				case <-time.After(delay):
 				}
+				if err := c.store.ReleaseQueuedBatch(releaseCtx, c.conversation.ID, ids); err == nil {
+					c.triggerDrain()
+					return
+				}
+				delay = min(2*delay, 30*time.Second)
 			}
-			c.log.Error("failed to release refused CI steer batch after retries", "session", c.sessionID, "turns", ids, "error", lastErr)
 		})
 	}
 	return lastErr

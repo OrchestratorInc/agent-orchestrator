@@ -3364,6 +3364,12 @@ func TestFetchCIReportsNoPipelineAndThePipelineVerdict(t *testing.T) {
 			jobs:         []map[string]any{{"id": 1, "name": "opt", "status": "failed", "allow_failure": true}},
 			wantFinished: domain.CIPassing,
 		},
+		{
+			name:         "required manual job has not run",
+			pipelines:    []map[string]any{{"id": 100, "status": "manual", "sha": "abc123"}},
+			jobs:         []map[string]any{{"id": 1, "name": "build", "status": "success"}, {"id": 2, "name": "gate", "status": "manual"}},
+			wantFinished: domain.CIPending,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
