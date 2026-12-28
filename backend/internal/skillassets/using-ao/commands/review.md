@@ -21,6 +21,10 @@ else unless the user asks. To take the PR over later, the worker runs
 create an ownership-only placeholder, or require an implementation owner just
 to review the PR.
 
+Your instructions say who must agree before you start a review. When the user
+named a reviewer agent, pass it with `--agent`: without the flag, the defaults
+under `ao review trigger` pick one.
+
 Orchestrator's review is internal. An Orchestrator approval is not a GitHub approval: it does not
 satisfy required or independent-account reviews or branch protection, and it
 does not authorize merging.
@@ -172,8 +176,8 @@ forwards those comments to the worker like any other review comments. For review
 **Examples:**
 
 ```bash
-# Inside a worker: request a review of this session's PR once it is ready
-ao review trigger
+# Inside a worker: request the review of this session's PR that the user asked for
+ao review trigger --agent codex
 ```
 
 ```bash

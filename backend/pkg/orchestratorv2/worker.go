@@ -38,3 +38,18 @@ An active orchestrator session exists for this project.
 
 `+"`ao send --session %s --message \"<your message>\"`", orchestratorID)
 }
+
+// WorkerReviews is a V2 worker's rule for a review of its own PR. asksUser: it asks the user itself, not in its report.
+func WorkerReviews(host Host, asksUser bool) string {
+	ask := "Don't ask for them yourself: say in your done report which one is missing, so the user can be asked. Nobody else can answer for them."
+	if asksUser {
+		ask = "When the PR or its fixes are ready, ask the user only for what is missing, once, in one question."
+	}
+	start := "With both answers, run `ao review trigger --agent <agent>` (right after opening the PR, add `--pr <url>`) and check the agent it prints. Leave `--agent` out only when the user chose the reviewer in their settings."
+	if host == Cloud {
+		start = "You can't choose the reviewer from here: `--agent` is ignored, and `ao review trigger` runs the agent set in this session's Reviews tab, where the user can also start the review. Run it only once the user agreed to a review and set the agent they want there."
+	}
+	return `Never start or request a review of your PR on your own, by the built-in reviewer or a subagent, including another pass after you push fixes. It needs the user's answer to two things: whether they want it, and which agent runs it. Look for both in your task, in what the user said, and in what the orchestrator passed on from them. ` + ask + ` A yes covers one pass unless they asked for more; an agent they chose stays for later passes on this PR. Reviews that the user's own rules or settings ask for need no question.
+
+` + start + ` If their agent can't run it, say so and stop; never use another.`
+}
