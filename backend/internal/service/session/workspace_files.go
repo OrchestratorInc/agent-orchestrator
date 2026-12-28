@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -50,8 +51,8 @@ const (
 	// maxCommitLogCommits caps a Commits menu to its newest commits. GitHub's
 	// pull request commits API stops at the same 250.
 	maxCommitLogCommits = 250
-	// maxCommitLogBytes caps each of a Commits menu's two git log passes, so a
-	// huge commit cannot become an unbounded in-memory buffer.
+	// maxCommitLogBytes bounds metadata; combined file details get twice
+	// that budget so a huge commit stays bounded.
 	maxCommitLogBytes = 2 * 1024 * 1024
 )
 
@@ -2171,9 +2172,32 @@ func gitCommitLog(ctx context.Context, root, base string) ([]CommitSummary, bool
 	if err != nil {
 		return nil, false, err
 	}
+	type fileMetadata struct {
+		size   int64
+		binary bool
+	}
+	metadata := map[string]fileMetadata{}
 	for i := range commits {
 		change := changes[commits[i].SHA]
-		commits[i].Files = buildSectionSummaries(root, change.statuses, counts[commits[i].SHA], change.previous)
+		paths := slices.Sorted(maps.Keys(change.statuses))
+		files := make([]WorkspaceFileSummary, 0, len(paths))
+		for _, path := range paths {
+			status := change.statuses[path]
+			values := counts[commits[i].SHA][path]
+			file := WorkspaceFileSummary{Path: path, PreviousPath: change.previous[path], Status: status, Additions: values[0], Deletions: values[1]}
+			if change.truncated && status != WorkspaceFileDeleted {
+				file.Binary = change.binary[path]
+			} else if status != WorkspaceFileDeleted {
+				entry, ok := metadata[path]
+				if !ok {
+					entry.size, entry.binary = workspaceFileSizeAndBinary(root, path, status)
+					metadata[path] = entry
+				}
+				file.Size, file.Binary = entry.size, entry.binary
+			}
+			files = append(files, file)
+		}
+		commits[i].Files = files
 	}
 	return commits, truncated, nil
 }
@@ -2183,13 +2207,7 @@ func gitCommitLogChanges(ctx context.Context, root, revRange string, maxCommits,
 	return gitCommitLogChangesArgs(ctx, root, []string{revRange}, maxCommits, maxBytes)
 }
 
-// gitCommitLogChangesArgs lists up to maxCommits commits selected by revArgs
-// (a range, or e.g. --first-parent and a tip), newest first, with each
-// commit's name-status changes and numstat counts. Both are collected in two
-// Git passes, rather than spawning Git once or twice for every commit, and
-// each pass keeps at most maxBytes of output. A commit either fits whole in
-// both passes or is left out, never listed with part of its files. truncated
-// reports that older commits were left out.
+// gitCommitLogChangesArgs lists commit identities with bounded file details.
 func gitCommitLogChangesArgs(ctx context.Context, root string, revArgs []string, maxCommits, maxBytes int) ([]CommitSummary, map[string]commitChangeSet, map[string]map[string][2]int, bool, error) {
 	rows, truncated, err := workspacereader.ReadGitLog(ctx, workspaceGitReader(root), revArgs, workspacereader.GitLogOptions{MaxCommits: maxCommits, MaxBytes: maxBytes})
 	if err != nil {
@@ -2200,15 +2218,17 @@ func gitCommitLogChangesArgs(ctx context.Context, root string, revArgs []string,
 	counts := map[string]map[string][2]int{}
 	for _, row := range rows {
 		commits = append(commits, CommitSummary{SHA: row.SHA, Subject: row.Subject, Author: row.Author, Timestamp: row.Timestamp})
-		changes[row.SHA] = commitChangeSet{statuses: row.Statuses, previous: row.Previous}
+		changes[row.SHA] = commitChangeSet{statuses: row.Statuses, previous: row.Previous, binary: row.Binary, truncated: row.DetailsTruncated}
 		counts[row.SHA] = row.Counts
 	}
 	return commits, changes, counts, truncated, nil
 }
 
 type commitChangeSet struct {
-	statuses map[string]WorkspaceFileStatus
-	previous map[string]string
+	binary    map[string]bool
+	truncated bool
+	statuses  map[string]WorkspaceFileStatus
+	previous  map[string]string
 }
 
 // gitAheadBehind reports HEAD's commit counts against its upstream, falling

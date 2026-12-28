@@ -244,6 +244,22 @@ describe("buildReviewTarget", () => {
 	it("reads one commit's files from its history and stays openable", () => {
 		const target = buildReviewTarget({ branch: CHECKED_OUT_BRANCH, changes: { kind: "commits", shas: [SHA_B] }, manifest: manifest(), legacy: false, history: history([commit(SHA_A), commit(SHA_B)]) });
 		expect(target).toMatchObject({ scope: "committed", commitShas: [SHA_B], sha: SHA_B, subject: "Commit b", files: [file("b.ts")], openable: true, state: "ready", selectionKey: `|${SHA_B}` });
+		const changes = { kind: "commits", shas: [SHA_B] } as const;
+		const listed = history([commit(SHA_A), commit(SHA_B, [])], { commitsTruncated: true });
+		const input = { branch: CHECKED_OUT_BRANCH, changes, manifest: manifest(), legacy: false, history: listed };
+		expect(commitSelectionRequest(CHECKED_OUT_BRANCH, changes, input.manifest, listed)?.commitShas).toEqual([SHA_B]);
+		expect(buildReviewTarget({ ...input, selection: { pending: true } }).state).toBe("pending");
+		const selected = { sessionId: "sess-1", tipSha: SHA_A, contiguous: true, combinable: true, files: [file("b.ts")], summary: { files: 1, additions: 2, deletions: 1 }, truncated: false };
+		expect(buildReviewTarget({ ...input, selection: { pending: false, data: selected } })).toMatchObject({ state: "ready", files: selected.files });
+		expect(buildReviewTarget({ ...input, selection: { pending: false, data: { ...selected, files: [] } } })).toMatchObject({ state: "ready", files: [] });
+		const error = new Error("selection failed");
+		expect(buildReviewTarget({ ...input, selection: { pending: false, error } })).toMatchObject({ state: "error", error });
+		expect(commitSelectionRequest(CHECKED_OUT_BRANCH, changes, legacyManifest(), listed)).toBeUndefined();
+		expect(commitSelectionRequest(CHECKED_OUT_BRANCH, changes, input.manifest, listed, false)).toBeUndefined();
+		expect(buildReviewTarget({ ...input, selectionSupported: false })).toMatchObject({ state: "ready", files: [] });
+		expect(buildReviewTarget({ ...input, manifest: legacyManifest(), legacy: true })).toMatchObject({ state: "ready", files: [] });
+		expect(commitSelectionRequest(CHECKED_OUT_BRANCH, changes, input.manifest, history([commit(SHA_B, [])]))).toBeUndefined();
+		expect(commitSelectionRequest(CHECKED_OUT_BRANCH, { kind: "commits", shas: [SHA_A] }, input.manifest, listed)).toBeUndefined();
 	});
 
 	it("waits for the selection route for several commits, and reports commits that cannot combine", () => {

@@ -63,10 +63,10 @@ const mainHistory: WorkspaceHistoryResponse = {
 	view: { kind: "branch", name: "main", rangeMode: "recent", tipSha: SHA("2") },
 };
 
-function respond({ branchList = branches }: { branchList?: WorkspaceBranches } = {}) {
+function respond({ branchList = branches, history = checkedOutHistory }: { branchList?: WorkspaceBranches; history?: WorkspaceHistoryResponse } = {}) {
 	getMock.mockImplementation(async (path: string, init: { params: { query?: { branch?: string } } }) => {
 		if (path.endsWith("/workspace/branches")) return { data: branchList };
-		if (path.endsWith("/workspace/history")) return { data: init.params.query?.branch === "main" ? mainHistory : checkedOutHistory };
+		if (path.endsWith("/workspace/history")) return { data: init.params.query?.branch === "main" ? mainHistory : history };
 		throw new Error(`Unexpected GET ${path}`);
 	});
 	postMock.mockResolvedValue({
@@ -107,6 +107,18 @@ beforeEach(() => {
 });
 
 describe("useFilesReviewSelection", () => {
+	it("opens a truncated single commit with files and totals from selection", async () => {
+		respond({ history: { ...checkedOutHistory, commitsTruncated: true, commits: [{ ...commit("a"), files: [] }] } });
+		const { result } = renderSelection(manifest());
+		await waitFor(() => expect(result.current.branchMenu?.state).toBe("ready"));
+		await waitFor(() => expect(result.current.changesMenu.commits.state).toBe("ready"));
+		act(() => result.current.changesMenu.commits.onToggle(SHA("a")));
+		await waitFor(() => expect(result.current.target).toMatchObject({ state: "ready", files: [file("x.ts", 4, 2)] }));
+		expect(selectionRequests()).toHaveLength(1);
+		expect(result.current.changesMenu.stats).toEqual({ additions: 4, deletions: 2 });
+		expect(result.current.changesMenu.commits.rows[0]).toMatchObject({ additions: 4, deletions: 2 });
+	});
+
 	it("opens the checked-out branch on its uncommitted changes with both menus filled", async () => {
 		const { result } = renderSelection(manifest());
 		await waitFor(() => expect(result.current.changesMenu.commits.state).toBe("ready"));

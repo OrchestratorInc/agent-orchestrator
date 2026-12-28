@@ -121,6 +121,7 @@ export function useFilesReviewSelection({
 		// "always": the list counts as fresh for 15s, which would skip a focus read.
 		refetchOnWindowFocus: viewingOtherBranch ? "always" : false,
 	});
+	const selectionSupported = branchesQuery.data?.supported === true;
 	const branchRows = branchesQuery.data?.branches;
 	const selectedRow = branchRows ? findBranchRow(branchRows, branch) : undefined;
 	// The PR's branch became local, and the local row carries the PR now.
@@ -136,7 +137,7 @@ export function useFilesReviewSelection({
 	const changes = uncommittedOnly && branch.kind === "checked_out" ? scopeChanges("uncommitted") : normalizeChanges(selection, manifest, legacy, history);
 	// Keyed by session too: the explorer stays mounted across a session switch, which is no tick.
 	const settledChanges = useSettledChanges(changes, `${uiKey}|${branchKey(branch)}`);
-	const request = commitSelectionRequest(branch, settledChanges, manifest, history);
+	const request = commitSelectionRequest(branch, settledChanges, manifest, history, selectionSupported);
 	const selectionQuery = useQuery({
 		...sessionWorkspaceCommitSelectionQueryOptions({
 			hostId,
@@ -162,6 +163,7 @@ export function useFilesReviewSelection({
 				changes: settledChanges,
 				manifest,
 				legacy,
+				selectionSupported,
 				history,
 				historyError: historyQuery.error,
 				selection: request ? { data: selectionQuery.data, error: selectionQuery.error, pending: selectionQuery.isPending } : undefined,
@@ -172,7 +174,7 @@ export function useFilesReviewSelection({
 			return built.source && !history ? { ...built, openable: false } : built;
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- settledChanges and branch are read through their keys: normalizing rebuilds equal values on every render.
-		[branchKey(branch), settledKey, manifest, legacy, history, historyQuery.error, request?.selectionKey, selectionQuery.data, selectionQuery.error, selectionQuery.isPending],
+		[branchKey(branch), settledKey, manifest, legacy, selectionSupported, history, historyQuery.error, request?.selectionKey, selectionQuery.data, selectionQuery.error, selectionQuery.isPending],
 	);
 
 	// A moved tip or base fails the read it fenced; the new one arrives under new keys.
@@ -215,9 +217,11 @@ export function useFilesReviewSelection({
 		setFilesChangedOnly(uiKey, true);
 	};
 
+	const selectedSummary = request?.commitShas.length === 1 && selectionQuery.data?.combinable ? selectionQuery.data.summary : undefined;
+	const selectedSha = selectedSummary ? request?.commitShas[0] : undefined;
 	const commitRows = useMemo<ReviewCommitRow[]>(
-		() => history?.commits.map((commit) => ({ sha: commit.sha, subject: commit.subject, timestamp: commit.timestamp, ...sumChanges(commit.files) })) ?? [],
-		[history],
+		() => history?.commits.map((commit) => ({ sha: commit.sha, subject: commit.subject, timestamp: commit.timestamp, ...(commit.sha === selectedSha && selectedSummary ? { additions: selectedSummary.additions, deletions: selectedSummary.deletions } : sumChanges(commit.files)) })) ?? [],
+		[history, selectedSha, selectedSummary],
 	);
 	const scopes = useMemo<ReviewChangesScopeOption[]>(
 		() => (legacy ? LEGACY_SCOPES : uncommittedOnly ? UNCOMMITTED_SCOPES : WORKING_SCOPES).map((scope) => {
@@ -234,7 +238,7 @@ export function useFilesReviewSelection({
 	function triggerStats(): ReviewChangeStats | undefined {
 		if (changes.kind !== "commits") return scopes.find((option) => option.scope === changes.kind)?.stats;
 		if (changes.shas.length === 0) return allStats;
-		if (changes.shas.length === 1) return sumChanges(commitRows.filter((row) => row.sha === changes.shas[0]));
+		if (changes.shas.length === 1 && !commitSelectionRequest(branch, changes, manifest, history, selectionSupported)) return sumChanges(commitRows.filter((row) => row.sha === changes.shas[0]));
 		// Several commits only have totals once they combine; the rows' sum would
 		// count a line changed twice, and commits that can't combine have none.
 		const selection = selectionQuery.data;

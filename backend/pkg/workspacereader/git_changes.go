@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"golang.org/x/sync/errgroup"
 )
 
 // FileStatus describes a path relative to a comparison revision.
@@ -45,10 +43,13 @@ type GitCommit struct {
 	Counts               map[string][2]int
 	Binary               map[string]bool
 	Copied               map[string]bool
+	DetailsTruncated     bool
 }
 
 // GitLogOptions bounds history and selects record and timestamp formats; Raw requires Git 2.31+.
 type GitLogOptions struct {
+	Details                        GitExecutor
+	DetailTimeout                  time.Duration
 	MaxCommits, MaxBytes           int
 	Raw, CommitterTime, FindCopies bool
 }
@@ -258,86 +259,153 @@ func parseGitLog(out string, capped bool, maxCommits int) ([]GitCommit, bool) {
 	return commits, capped
 }
 
-// ReadGitLog collects bounded name-status and numstat passes without spawning Git per commit.
+// ReadGitLog lists commit identities before collecting bounded, best-effort file details.
 func ReadGitLog(ctx context.Context, execute GitExecutor, revArgs []string, input GitLogOptions) ([]GitCommit, bool, error) {
-	maxCount := "--max-count=" + strconv.Itoa(input.MaxCommits+1)
 	timestamp := "%aI"
 	if input.CommitterTime {
 		timestamp = "%cI"
 	}
 	format := "--format=%x1e%H%x1f%s%x1f%an%x1f" + timestamp
-	if input.Raw {
-		args := append([]string{"log", maxCount, "--encoding=UTF-8", format, "--diff-merges=first-parent", "--raw", "--numstat", "-z", "--find-renames", "--no-abbrev", "--no-color", "--no-ext-diff", "--no-textconv"}, revArgs...)
-		output, capped, err := gitOutput(ctx, execute, int64(input.MaxBytes), append(args, "--")...)
-		if err != nil {
-			return nil, false, err
-		}
-		rows, truncated := parseGitLog(output, capped, input.MaxCommits)
-		return rows, truncated, nil
-	}
-	statusArgs := append([]string{"log", maxCount, "--encoding=UTF-8", format, "--name-status", "--find-renames", "-z"}, revArgs...)
-	numstatArgs := append([]string{"log", maxCount, "--format=%x1e%H", "--numstat", "--find-renames", "-z"}, revArgs...)
-	if input.FindCopies {
-		statusArgs = append(statusArgs, "--find-copies")
-		numstatArgs = append(numstatArgs, "--find-copies")
-	}
-	var statusOutput, numstatOutput string
-	var statusCapped, numstatCapped bool
-	group, runCtx := errgroup.WithContext(ctx)
-	group.Go(func() (err error) {
-		statusOutput, statusCapped, err = gitOutput(runCtx, execute, int64(input.MaxBytes), statusArgs...)
-		return err
-	})
-	group.Go(func() (err error) {
-		numstatOutput, numstatCapped, err = gitOutput(runCtx, execute, int64(input.MaxBytes), numstatArgs...)
-		return err
-	})
-	if err := group.Wait(); err != nil {
+	args := append([]string{"log", "--max-count=" + strconv.Itoa(input.MaxCommits+1), "--encoding=UTF-8", format, "--no-patch", "-z"}, revArgs...)
+	output, capped, err := gitOutput(ctx, execute, int64(input.MaxBytes), append(args, "--")...)
+	if err != nil {
 		return nil, false, err
 	}
-	commits, truncated := parseGitLog(statusOutput, statusCapped, input.MaxCommits)
-	counts := map[string]map[string][2]int{}
-	binary := map[string]map[string]bool{}
-	for _, chunk := range strings.Split(wholeCommitChunks(numstatOutput, numstatCapped), "\x1e")[1:] {
-		headerEnd := strings.IndexByte(chunk, 0)
-		if headerEnd < 0 {
-			continue
-		}
-		sha := strings.TrimSpace(chunk[:headerEnd])
-		if sha == "" {
-			continue
-		}
-		values := map[string][2]int{}
-		eachGitNumstat(strings.TrimLeft(chunk[headerEnd+1:], "\x00\r\n"), func(path string, numbers [2]int, text bool) {
-			if text {
-				values[path] = numbers
-			} else {
-				if binary[sha] == nil {
-					binary[sha] = map[string]bool{}
-				}
-				binary[sha][path] = true
-			}
-		})
-		counts[sha] = values
+	commits, truncated := parseGitLog(output, capped, input.MaxCommits)
+	if len(commits) == 0 {
+		return commits, truncated, nil
 	}
+	details := input.Details
+	if details == nil {
+		details = execute
+	}
+	timeout := input.DetailTimeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	if parent, ok := ctx.Deadline(); ok && parent.Before(deadline.Add(time.Second)) {
+		deadline = parent.Add(-time.Second)
+	}
+	detailCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	limit := input.MaxBytes
+	if !input.Raw {
+		limit *= 2
+	}
+	positions := make(map[string]int, len(commits))
 	for i, commit := range commits {
-		values, ok := counts[commit.SHA]
-		if numstatCapped && !ok {
-			commits = commits[:i]
+		commits[i].DetailsTruncated = true
+		positions[commit.SHA] = i
+	}
+	for start := 0; start < len(commits); {
+		args = []string{"log", "--no-walk=unsorted", "--encoding=UTF-8", format, "--raw", "--numstat", "-z", "--find-renames", "--no-color", "--no-ext-diff", "--no-textconv"}
+		if input.Raw {
+			args = append(args, "--diff-merges=first-parent", "--no-abbrev")
+		}
+		if input.FindCopies {
+			args = append(args, "--find-copies")
+		}
+		for _, commit := range commits[start:] {
+			args = append(args, commit.SHA)
+		}
+		output, capped, err = gitOutput(detailCtx, details, int64(limit), append(args, "--")...)
+		if capped || err != nil {
+			if end := strings.LastIndexByte(output, 0); end >= 0 {
+				output = output[:end+1]
+			} else {
+				output = ""
+			}
+		}
+		rows, _ := parseGitLog(output, false, len(commits))
+		next := start + 1
+		for rowIndex, row := range rows {
+			index, ok := positions[row.SHA]
+			if !ok || index < start {
+				continue
+			}
+			next = max(next, index+1)
+			commits[index].DetailsTruncated = (capped || err != nil) && rowIndex == len(rows)-1
+			if input.Raw {
+				commits[index].Changes = row.Changes
+			}
+			commits[index].Statuses = make(map[string]FileStatus, len(row.Changes))
+			commits[index].Previous = nil
+			commits[index].Counts = make(map[string][2]int, len(row.Changes))
+			commits[index].Binary = nil
+			commits[index].Copied = nil
+			for path, change := range row.Changes {
+				commits[index].Statuses[path] = change.Status
+				if change.PreviousPath != "" {
+					if commits[index].Previous == nil {
+						commits[index].Previous = make(map[string]string)
+					}
+					commits[index].Previous[path] = change.PreviousPath
+				}
+				if change.Counted {
+					if change.Binary {
+						if commits[index].Binary == nil {
+							commits[index].Binary = make(map[string]bool)
+						}
+						commits[index].Binary[path] = true
+					} else {
+						commits[index].Counts[path] = [2]int{change.Additions, change.Deletions}
+					}
+				}
+				if change.Code == "C" {
+					if commits[index].Copied == nil {
+						commits[index].Copied = make(map[string]bool)
+					}
+					commits[index].Copied[path] = true
+				}
+			}
+		}
+		truncated = truncated || capped || err != nil
+		if err != nil || !capped {
 			break
 		}
-		commits[i].Counts, commits[i].Binary = values, binary[commit.SHA]
+		if next > start+1 {
+			next--
+		}
+		start = next
 	}
-	return commits, truncated || numstatCapped, nil
+	return commits, truncated, nil
 }
 
 // ReadGitChanges collects statuses, object names and counts in one traversal.
-func ReadGitChanges(ctx context.Context, execute GitExecutor, revisions []string) (map[string]*GitChange, bool, error) {
+func ReadGitChanges(ctx context.Context, execute GitExecutor, revisions []string, paths ...string) (map[string]*GitChange, bool, error) {
 	args := append([]string{"diff", "--raw", "--numstat", "--find-renames", "--no-abbrev", "-z"}, revisions...)
-	out, capped, err := gitOutput(ctx, execute, 0, append(args, "--")...)
+	var env []string
+	if len(paths) > 0 {
+		env = []string{"GIT_LITERAL_PATHSPECS=1"}
+	}
+	out, capped, err := executeGitOutput(ctx, execute, env, nil, 0, append(append(args, "--"), paths...)...)
 	if err != nil {
 		return nil, capped, err
 	}
 	changes, err := ParseGitChanges(out)
 	return changes, capped, err
+}
+
+// ReadGitCommitChanges reads one commit's requested paths independently of history details.
+func ReadGitCommitChanges(ctx context.Context, execute GitExecutor, commit string, paths ...string) (map[string]*GitChange, bool, error) {
+	out, _, err := gitOutput(ctx, execute, 0, "rev-list", "--parents", "--max-count=1", commit)
+	if err != nil {
+		return nil, false, err
+	}
+	parents := strings.Fields(out)
+	if len(parents) == 0 {
+		return nil, false, fmt.Errorf("commit was not found")
+	}
+	var before string
+	if len(parents) > 1 {
+		before = parents[1]
+	} else {
+		out, _, err = gitOutput(ctx, execute, 0, "hash-object", "-t", "tree", "--stdin")
+		if err != nil {
+			return nil, false, err
+		}
+		before = strings.TrimSpace(out)
+	}
+	return ReadGitChanges(ctx, execute, []string{before, commit}, paths...)
 }
