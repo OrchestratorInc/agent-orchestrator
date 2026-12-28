@@ -1,15 +1,31 @@
+import { useState, type ReactNode } from "react";
 import { Mail } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { avatarInitials, teamInitials } from "../../hooks/useTeams";
 
+/** The sign-in photo, or the fallback when it is absent or cannot load. */
+export function PersonPhoto({ url, fallback }: { url?: string; fallback: ReactNode }) {
+	const [broken, setBroken] = useState<string>();
+	return url && url !== broken ? (
+		<img
+			src={url}
+			alt=""
+			className="size-full rounded-full object-cover"
+			referrerPolicy="no-referrer"
+			onError={() => setBroken(url)}
+		/>
+	) : fallback;
+}
+
 /**
- * A person: a circle with their initials, or a dashed circle with a mail mark
+ * A person: a circle with their photo, else their initials, or a dashed circle with a mail mark
  * while they are only an email. Teams are rounded squares (TeamTile), so the
  * two read differently without color.
  */
-export function PersonAvatar({ name, email, invited, size = "md", className }: {
+export function PersonAvatar({ name, email, avatarUrl, invited, size = "md", className }: {
 	name?: string;
 	email?: string;
+	avatarUrl?: string;
 	invited?: boolean;
 	size?: "xs" | "sm" | "md";
 	className?: string;
@@ -29,10 +45,10 @@ export function PersonAvatar({ name, email, invited, size = "md", className }: {
 	return (
 		<span
 			aria-hidden="true"
-			className={cn("inline-grid shrink-0 place-items-center rounded-full bg-muted font-semibold tracking-[0.01em] text-muted-foreground", box, className)}
+			className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-muted font-semibold tracking-[0.01em] text-muted-foreground", box, className)}
 			data-person-avatar=""
 		>
-			{avatarInitials(name, email)}
+			<PersonPhoto url={avatarUrl} fallback={avatarInitials(name, email)} />
 		</span>
 	);
 }

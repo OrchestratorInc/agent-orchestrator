@@ -3102,6 +3102,8 @@ export interface CloudCpSharedProject {
 	sessionId?: string;
 	sessionName?: string;
 	sharedByName?: string;
+	/** Profile photo from the sign-in provider, absent when unavailable. */
+	sharedByAvatarUrl?: string;
 	/** The team this reaches the caller through, when not shared with them directly. */
 	viaTeamId?: string;
 	viaTeamName?: string;

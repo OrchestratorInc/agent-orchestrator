@@ -3608,7 +3608,7 @@ function SessionListView({
 }
 
 /** Who shared sessions with this person: a person by name, a teammate by id, a team, or someone unnamed. */
-type Sharer = { key: string; name?: string; userId?: string; team?: string };
+type Sharer = { key: string; name?: string; avatarUrl?: string; userId?: string; team?: string };
 type SharedGroup = { sharer: Sharer; group: string; entries: SidebarListEntry[] };
 type SharedSection = SharedGroup & { label: string; named: boolean };
 
@@ -3623,7 +3623,7 @@ function sessionSharer(session: WorkspaceSession, workspace: WorkspaceSummary, c
 	if (workspace.shared || cloud.shared) {
 		const share = workspace.shared;
 		const source = share?.sessions?.[session.id] ?? share?.wholeProject ?? share;
-		if (source?.byName) return { key: `name:${source.byName}`, name: source.byName };
+		if (source?.byName) return { key: `name:${source.byName}`, name: source.byName, avatarUrl: source.byAvatarUrl };
 		const team = source?.viaTeamName ?? cloud.sharedVia;
 		return team ? { key: `team:${team}`, team } : { key: "someone" };
 	}
@@ -3664,7 +3664,7 @@ function SharedSessionsList({ sections, activeKey, onOpenEntry, onKilled, onReor
 							<PlaceLabelToggle
 								collapsed={collapsed}
 								label={label}
-								leading={!named ? null : sharer.team ? <TeamTile name={label} size="xs" /> : <PersonAvatar name={label} size="xs" />}
+								leading={!named ? null : sharer.team ? <TeamTile name={label} size="xs" /> : <PersonAvatar avatarUrl={sharer.avatarUrl} name={label} size="xs" />}
 								onClick={() => setSharerCollapsed(sharer.key, !collapsed)}
 							/>
 						</div>
