@@ -244,6 +244,33 @@ describe("BrowserImportDialog", () => {
 		expect(screen.getByText(/^Sign-ins couldn't be copied from Google Chrome/)).toBeInTheDocument();
 	});
 
+	it.each([
+		{ name: "warns when a history-only import replaces a default that has sign-ins", importedCookies: 0, hasSiteData: true, warned: true },
+		{ name: "stays quiet when the replaced default had no sign-ins", importedCookies: 0, hasSiteData: false, warned: false },
+		{ name: "stays quiet when the import brought sign-ins", importedCookies: 5, hasSiteData: true, warned: false },
+	])("$name", async ({ importedCookies, hasSiteData, warned }) => {
+		const at = "2026-01-01";
+		const old = { id: "11111111-1111-4111-8111-111111111111", name: "Personal", createdAt: at, updatedAt: at };
+		const created = { ...old, id: "22222222-2222-4222-8222-222222222222", name: "Google Chrome" };
+		let profiles = { profiles: [old], defaultProfileId: old.id };
+		aoBridge.browserProfiles = {
+			...originalBridge,
+			list: vi.fn(async () => profiles),
+			hasSiteData: vi.fn(async (id: string) => id !== old.id || hasSiteData),
+			discoverImportSources: vi.fn(async () => ({ sources: [source] })),
+			import: vi.fn(async () => {
+				profiles = { profiles: [old, created], defaultProfileId: created.id };
+				return { sourceName: source.name, entries: [{ sourceProfileNames: ["Default"], destinationProfile: created, importedCookies, importedHistoryEntries: 34, skippedCookies: 0, warnings: [] }] };
+			}),
+			onImportProgress: vi.fn(() => () => undefined),
+		};
+		render(<BrowserImportDialog onImported={() => undefined} onOpenChange={() => undefined} open />);
+		await userEvent.click(await screen.findByRole("button", { name: "Start import" }));
+		await screen.findByRole("button", { name: "Done" });
+		if (warned) expect(screen.getByRole("alert")).toHaveTextContent("They are still in “Personal”");
+		else expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
 	it("reports an empty result without a success banner", async () => {
 		aoBridge.browserProfiles = {
 			...originalBridge,

@@ -54,6 +54,7 @@ export function BrowserImportDialog({
 	const [destinationNames, setDestinationNames] = useState<Record<string, string>>({});
 	const [mergeName, setMergeName] = useState("");
 	const [takenNames, setTakenNames] = useState<string[]>([]);
+	const [replacedDefault, setReplacedDefault] = useState<ReplacedDefault | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [loadingSourceId, setLoadingSourceId] = useState("");
 	const [error, setError] = useState<ImportFailure | null>(null);
@@ -223,6 +224,7 @@ export function BrowserImportDialog({
 		setError(null);
 		let imported: BrowserImportResult | undefined;
 		try {
+			const before = await bridge.list().catch(() => null);
 			imported = await bridge.import({
 				requestId: id,
 				sourceId: source.id,
@@ -239,6 +241,7 @@ export function BrowserImportDialog({
 								),
 							},
 			});
+			setReplacedDefault(before && await findReplacedDefault(bridge, before, imported).catch(() => null));
 			setResult(imported);
 			setView("result");
 		} catch (reason) {
@@ -310,7 +313,7 @@ export function BrowserImportDialog({
 							</div>
 						</div>
 					) : null}
-					{view === "result" && result ? <ResultStep empty={resultEmpty} includeCookies={includeCookies} includeHistory={includeHistory} result={result} /> : null}
+					{view === "result" && result ? <ResultStep empty={resultEmpty} includeCookies={includeCookies} includeHistory={includeHistory} replacedDefault={replacedDefault} result={result} /> : null}
 				</div>
 
 				<div className={settingsDialogFooterClass}>
@@ -608,10 +611,13 @@ function TakenNameError({ id, taken }: { id: string; taken: boolean }) {
 	return taken ? <p className="text-xs text-destructive" id={`${id}-name-error`} ref={messageRef} role="alert">{t("settings.browserImport.nameTaken")}</p> : null;
 }
 
-function ResultStep({ empty, includeCookies, includeHistory, result }: { empty: boolean; includeCookies: boolean; includeHistory: boolean; result: BrowserImportResult }) {
+function ResultStep({ empty, includeCookies, includeHistory, replacedDefault, result }: { empty: boolean; includeCookies: boolean; includeHistory: boolean; replacedDefault: ReplacedDefault | null; result: BrowserImportResult }) {
 	const { t } = useTranslation();
 	return (
 		<div className="space-y-3">
+			{replacedDefault ? (
+				<p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-foreground" role="alert">{t("settings.browserImport.defaultReplaced", replacedDefault)}</p>
+			) : null}
 			{includeCookies && result.entries.some(signInsBlocked) ? (
 				<p className="text-sm text-foreground">{t("settings.browserImport.signInsNotCopied", { browser: result.sourceName })}</p>
 			) : null}
@@ -654,6 +660,20 @@ function ResultStep({ empty, includeCookies, includeHistory, result }: { empty: 
 
 export function warningText(warning: BrowserImportWarning): string {
 	return appI18n.t(warningKey(warning.code), { count: warning.count ?? 0 });
+}
+
+type ReplacedDefault = { previous: string; current: string };
+
+async function findReplacedDefault(
+	bridge: AoBridge["browserProfiles"],
+	before: Awaited<ReturnType<AoBridge["browserProfiles"]["list"]>>,
+	imported: BrowserImportResult,
+): Promise<ReplacedDefault | null> {
+	const { defaultProfileId } = await bridge.list();
+	const current = imported.entries.find((entry) => entry.destinationProfile.id === defaultProfileId);
+	const previous = before.profiles.find((profile) => profile.id === before.defaultProfileId);
+	if (!current || current.importedCookies > 0 || !previous || !(await bridge.hasSiteData(previous.id))) return null;
+	return { previous: previous.name, current: current.destinationProfile.name };
 }
 
 function signInsBlocked(entry: BrowserImportResult["entries"][number]): boolean {
