@@ -10881,6 +10881,21 @@ describe("durable queued edits", () => {
 
 	// A chat may narrow which queued messages it can edit (a Cloud chat: its
 	// viewer's own, without quotes).
+	it("keeps a long queue open when an edit ends and the chat box is rebuilt", async () => {
+		const base = queuedSnapshot();
+		const more = Array.from({ length: 6 }, (_, index) => ({ ...base.items[0]!, id: `more-${index}`, turnId: `more-${index}`, sequence: 2 + index }));
+		const snapshot: ConversationSnapshot = {
+			...base,
+			turns: [...base.turns, ...more.map((message) => ({ id: message.turnId!, state: "queued" as const, requestedAt: "2026-09-07T00:00:01Z" }))],
+			items: [...base.items, ...more],
+		};
+		render(<ChatWorkspace snapshot={snapshot} onSend={vi.fn()} onEditQueuedTurn={vi.fn()} />);
+		await userEvent.click(screen.getByTestId("queued-message-toggle"));
+		await userEvent.click(screen.getAllByRole("button", { name: "Edit queued message" })[0]!);
+		await userEvent.click(await screen.findByRole("button", { name: "Cancel edit" }));
+		expect(screen.getByTestId("queued-message-toggle")).toHaveAttribute("aria-expanded", "true");
+	});
+
 	it("offers Edit only on the queued messages the chat can edit", () => {
 		render(<ChatWorkspace snapshot={queuedSnapshot()} onSend={vi.fn()} onEditQueuedTurn={vi.fn()} canEditQueuedMessage={() => false} />);
 		expect(screen.queryByRole("button", { name: "Edit queued message" })).toBeNull();

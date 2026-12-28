@@ -1709,6 +1709,12 @@ function ChatWorkspaceContent({
 		openingTurnId,
 	);
 	const dockedTurnIds = useMemo(() => new Set(queuedRelays.map((relay) => relay.turnId)), [queuedRelays]);
+	const queuedDockOpen = useRef<boolean | undefined>(undefined);
+	const nothingWaits = visibleQueuedMessages.length === 0 && queuedRelays.length === 0;
+	// The next queue opens or folds by its own length.
+	useEffect(() => {
+		if (nothingWaits) queuedDockOpen.current = undefined;
+	}, [nothingWaits]);
 	// A steer sent from the composer shows in its turn at once, as a send's echo does.
 	// The daemon places its row when the agent accepts the steer, so until then the echo
 	// stays last, and from then on it keeps the place it had, with later output below it.
@@ -2799,6 +2805,7 @@ function ChatWorkspaceContent({
 					messages={visibleQueuedMessages}
 					relays={queuedRelays}
 					relayDetailsContainer={fullscreenSurface}
+					openMemory={queuedDockOpen}
 					attachmentSource={queuedAttachmentSource}
 					editingTurnId={queueEdit?.turnId}
 					disabled={Boolean(queueEdit?.clientMessageId)}
