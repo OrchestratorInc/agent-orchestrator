@@ -200,7 +200,7 @@ export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, on
 						{query && visibleRows.length === 0 ? (
 							<DropdownMenuItem className={REVIEW_MENU_ROW} disabled>{t("files.branches.noMatches")}</DropdownMenuItem>
 						) : null}
-						{truncated ? (
+						{truncated && visibleRows.length <= shownCount ? (
 							<DropdownMenuItem className={cn(REVIEW_MENU_ROW, "text-caption")} disabled>
 								{t("files.branches.capped", { count: rows.length })}
 							</DropdownMenuItem>
