@@ -147,6 +147,7 @@ type Service struct {
 	handoffMu          sync.Mutex
 	handoff            accountHandoffDeps
 	handoffSince       time.Time
+	reviewHandoff      func(ctx context.Context, turnID string) error
 	handoffScanning    bool
 	handoffs           map[string]*accountHandoff
 	// updateStops are sessions stopped so an update could replace their

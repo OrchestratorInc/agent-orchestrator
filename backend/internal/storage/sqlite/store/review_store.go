@@ -523,6 +523,19 @@ func (s *Store) ListActiveReviewRuns(ctx context.Context) ([]domain.ReviewRun, e
 	return out, nil
 }
 
+// ListReviewRunsForChatTurn returns the passes a reviewer Chat turn was asked to run, oldest first.
+func (s *Store) ListReviewRunsForChatTurn(ctx context.Context, turnID string) ([]domain.ReviewRun, error) {
+	rows, err := s.qr.ListReviewRunsForChatTurn(ctx, turnID)
+	if err != nil {
+		return nil, errors.Errorf("list review runs for chat turn %s: %w", turnID, err)
+	}
+	out := make([]domain.ReviewRun, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, reviewRunFromRow(row))
+	}
+	return out, nil
+}
+
 // ListReviewRunsByBatch returns all passes in one trigger-created batch, oldest first.
 func (s *Store) ListReviewRunsByBatch(ctx context.Context, id domain.SessionID, batchID string) ([]domain.ReviewRun, error) {
 	rows, err := s.qr.ListReviewRunsByBatch(ctx, gen.ListReviewRunsByBatchParams{SessionID: id, BatchID: batchID})
@@ -628,6 +641,19 @@ func (s *Store) RecordReviewRunNoticeFailure(ctx context.Context, id, sendErr st
 	return n > 0, nil
 }
 
+// SetReviewAccount records the account a reviewer launches on.
+func (s *Store) SetReviewAccount(ctx context.Context, id, accountID string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.SetReviewAccount(ctx, gen.SetReviewAccountParams{AccountID: accountID, ID: id})
+	return n > 0, err
+}
+
+// ListReviewSessionsOnAccount lists worker sessions with a reviewer last launched on the account.
+func (s *Store) ListReviewSessionsOnAccount(ctx context.Context, accountID string) ([]domain.SessionID, error) {
+	return s.qr.ListReviewSessionsOnAccount(ctx, accountID)
+}
+
 func reviewFromGetReviewBySessionRow(r gen.GetReviewBySessionRow) domain.Review {
 	return domain.Review{
 		ID:                     r.ID,
@@ -640,6 +666,7 @@ func reviewFromGetReviewBySessionRow(r gen.GetReviewBySessionRow) domain.Review 
 		ReviewerActivityState:  domain.ActivityState(r.ReviewerActivityState),
 		ReviewerLaunchID:       r.ReviewerLaunchID,
 		WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID,
+		AccountID:              r.AccountID,
 		InterfaceMode:          domain.ReviewerInterfaceMode(r.InterfaceMode),
 		ProviderConversationID: r.ProviderConversationID,
 		ControllerGeneration:   r.ControllerGeneration,
@@ -662,6 +689,7 @@ func reviewFromGetReviewBySessionAndHarnessRow(r gen.GetReviewBySessionAndHarnes
 		ReviewerActivityState:  domain.ActivityState(r.ReviewerActivityState),
 		ReviewerLaunchID:       r.ReviewerLaunchID,
 		WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID,
+		AccountID:              r.AccountID,
 		InterfaceMode:          domain.ReviewerInterfaceMode(r.InterfaceMode),
 		ProviderConversationID: r.ProviderConversationID,
 		ControllerGeneration:   r.ControllerGeneration,
@@ -684,6 +712,7 @@ func reviewFromListReviewsBySessionRow(r gen.ListReviewsBySessionRow) domain.Rev
 		ReviewerActivityState:  domain.ActivityState(r.ReviewerActivityState),
 		ReviewerLaunchID:       r.ReviewerLaunchID,
 		WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID,
+		AccountID:              r.AccountID,
 		InterfaceMode:          domain.ReviewerInterfaceMode(r.InterfaceMode),
 		ProviderConversationID: r.ProviderConversationID,
 		ControllerGeneration:   r.ControllerGeneration,
@@ -706,6 +735,7 @@ func reviewFromReview(r gen.GetReviewByIDRow) domain.Review {
 		ReviewerActivityState:  domain.ActivityState(r.ReviewerActivityState),
 		ReviewerLaunchID:       r.ReviewerLaunchID,
 		WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID,
+		AccountID:              r.AccountID,
 		InterfaceMode:          domain.ReviewerInterfaceMode(r.InterfaceMode),
 		ProviderConversationID: r.ProviderConversationID,
 		ControllerGeneration:   r.ControllerGeneration,
@@ -717,7 +747,7 @@ func reviewFromReview(r gen.GetReviewByIDRow) domain.Review {
 }
 
 func reviewFromListRecoverableChatReviewsRow(r gen.ListRecoverableChatReviewsRow) domain.Review {
-	return domain.Review{ID: r.ID, SessionID: r.SessionID, ProjectID: r.ProjectID, Harness: r.Harness, PRURL: r.PRURL, ReviewerHandleID: r.ReviewerHandleID, AgentSessionID: r.AgentSessionID, ReviewerActivityState: domain.ActivityState(r.ReviewerActivityState), ReviewerLaunchID: r.ReviewerLaunchID, WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID, InterfaceMode: domain.ReviewerInterfaceMode(r.InterfaceMode), ProviderConversationID: r.ProviderConversationID, ControllerGeneration: r.ControllerGeneration, ControllerError: r.ControllerError, IsArchived: r.IsArchived, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+	return domain.Review{ID: r.ID, SessionID: r.SessionID, ProjectID: r.ProjectID, Harness: r.Harness, PRURL: r.PRURL, ReviewerHandleID: r.ReviewerHandleID, AgentSessionID: r.AgentSessionID, ReviewerActivityState: domain.ActivityState(r.ReviewerActivityState), ReviewerLaunchID: r.ReviewerLaunchID, WorkspaceCheckoutRunID: r.WorkspaceCheckoutRunID, AccountID: r.AccountID, InterfaceMode: domain.ReviewerInterfaceMode(r.InterfaceMode), ProviderConversationID: r.ProviderConversationID, ControllerGeneration: r.ControllerGeneration, ControllerError: r.ControllerError, IsArchived: r.IsArchived, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 func reviewRunFromRow(r gen.ReviewRun) domain.ReviewRun {

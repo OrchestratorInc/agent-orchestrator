@@ -5817,6 +5817,7 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 		ConversationID:     row.ConversationID,
 		BranchID:           row.BranchID,
 		HandledBySessionID: row.HandledBySessionID,
+		HandledByReviewID:  row.HandledByReviewID.String,
 		ProviderTurnID:     row.ProviderTurnID,
 		Model:              row.Model,
 		ReasoningEffort:    row.ReasoningEffort,

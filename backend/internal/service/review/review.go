@@ -118,6 +118,16 @@ func (s *Service) RecoverChatReviewers(ctx context.Context) error {
 	return s.engine.RecoverChatReviewers(ctx)
 }
 
+// RetryLimitedReview moves a usage-limited Chat reviewer to another account and retries its review once.
+func (s *Service) RetryLimitedReview(ctx context.Context, turnID string) error {
+	return s.engine.RetryLimitedReview(ctx, turnID)
+}
+
+// StopReviewersOnAccount stops the reviewers running on an account being removed.
+func (s *Service) StopReviewersOnAccount(ctx context.Context, accountID string) error {
+	return s.engine.StopReviewersOnAccount(ctx, accountID)
+}
+
 // ReviewerObserver returns the engine as the runtime reaper's reviewer
 // observer.
 func (s *Service) ReviewerObserver() ports.ReviewerObserver {

@@ -250,6 +250,51 @@ func TestAccountHandoffMovesAndRetriesExactlyOnce(t *testing.T) {
 	}
 }
 
+func TestAccountHandoffRetriesALimitedReviewOnlyWhenEnabled(t *testing.T) {
+	hh := newHandoffHarness(t, domain.HarnessCodex)
+	ctx, now := context.Background(), hh.now()
+	var retried []string
+	hh.svc.SetReviewHandoff(func(_ context.Context, turnID string) error {
+		retried = append(retried, turnID)
+		return nil
+	})
+	session, _, err := hh.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := domain.Review{ID: "review", SessionID: testSession, ProjectID: session.ProjectID, Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now}
+	if err := hh.st.UpsertReview(ctx, review); err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := hh.st.CreateReviewConversation(ctx, "reviewer", review.ID, session.ProjectID, testSession, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := hh.st.ClaimReviewChatController(ctx, review.ID, "provider", "generation", now); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	message := domain.ConversationMessage{ID: "message", ClientMessageID: "review-batch:batch", Text: "Review", Origin: domain.MessageOriginDaemon}
+	if ok, err := hh.st.AppendReviewUserMessage(ctx, conversation.ID, testSession, review.ID, "generation", message, "review-turn", now); err != nil || !ok {
+		t.Fatalf("append: %v %v", ok, err)
+	}
+	if err := errors.Join(hh.st.BindTurnToProvider(ctx, "review-turn", "provider-turn", now),
+		hh.st.SettleTurn(ctx, conversation.ID, "provider-turn", domain.TurnStateFailed, usageLimitMessage(domain.HarnessCodex, true, now), now)); err != nil {
+		t.Fatal(err)
+	}
+
+	hh.enabled.Store(false)
+	hh.tick(t)
+	if len(retried) != 0 {
+		t.Fatal("moved a reviewer with the setting off")
+	}
+	hh.enabled.Store(true)
+	hh.tick(t)
+	hh.tick(t)
+	if len(retried) != 1 || retried[0] != "review-turn" || len(hh.mover.moves()) != 0 {
+		t.Fatalf("retried reviews = %v, session moves = %d", retried, len(hh.mover.moves()))
+	}
+}
+
 func TestAccountHandoffNoCandidateKeepsAccount(t *testing.T) {
 	for _, agentHarness := range bothAccountHarnesses {
 		for _, knownReset := range []bool{true, false} {

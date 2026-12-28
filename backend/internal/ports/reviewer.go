@@ -162,6 +162,8 @@ type ReviewInvocation struct {
 	// merges under the reviewer command's own Env for the pane. Adapters that
 	// probe the CLI before launch use it so the probe sees what the pane sees.
 	ProjectEnv map[string]string
+	// AccountEnv is the environment of the agent account the reviewer runs on.
+	AccountEnv map[string]string
 	// WorkspacePath is the worker's checkout the reviewer reads.
 	WorkspacePath string
 	// DataDir is AO's owned state root. Reviewer prelaunch hooks may use it for

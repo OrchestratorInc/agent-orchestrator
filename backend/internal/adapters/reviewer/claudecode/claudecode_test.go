@@ -221,6 +221,26 @@ func TestPreLaunchInstallsSelectedReviewerHooksAndTrustsWorkspace(t *testing.T) 
 	}
 }
 
+func TestPreLaunchTrustsTheWorkspaceInTheReviewersAccount(t *testing.T) {
+	home, account, workspace := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if err := New().PreLaunch(context.Background(), ports.ReviewInvocation{
+		ReviewerID: "review-w1", WorkspacePath: workspace,
+		AccountEnv: map[string]string{"CLAUDE_CONFIG_DIR": account},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	config, err := os.ReadFile(filepath.Join(account, ".claude.json"))
+	if err != nil || !strings.Contains(string(config), `"hasTrustDialogAccepted": true`) {
+		t.Fatalf("account config = %s, %v, want the workspace trusted", config, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude.json")); !os.IsNotExist(err) {
+		t.Fatalf("the computer's own config was written: %v", err)
+	}
+}
+
 func TestAllowlistLeavesSubmitCommandsToTheMatcher(t *testing.T) {
 	agent := &captureAgent{}
 	r := &Reviewer{agent: agent}
