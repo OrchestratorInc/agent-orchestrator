@@ -1340,7 +1340,8 @@ describe("MCP tool rows", () => {
 			{ type: "image", mimeType: "image/png", data: "screenshots/chart.png" },
 		];
 		const structuredContent = { preview: { type: "image", mimeType: "image/png", data, source }, asset, references };
-		const result = { structuredContent, content: [{ type: "text", text: JSON.stringify(structuredContent) }, { type: "text", text: "Summary" }] };
+		const mirror = { type: "text", text: JSON.stringify(structuredContent) };
+		const result = { structuredContent, content: [mirror, { type: "content", content: mirror }, { type: "text", text: "Summary" }] };
 		const { container } = render(
 			<ActivityRow activity={{ ...base, id: "capture", status: "completed", summary: "Capture", detail: { result } }} />,
 		);
@@ -1350,7 +1351,28 @@ describe("MCP tool rows", () => {
 		const kept = JSON.parse(container.querySelector("pre code")!.textContent!);
 		expect(kept.structuredContent).toEqual({ preview: { source }, asset, references });
 		expect(JSON.parse(kept.content[0].text)).toEqual(kept.structuredContent);
-		expect(kept.content[1]).toEqual({ type: "text", text: "Summary" });
+		expect(JSON.parse(kept.content[1].content.text)).toEqual(kept.structuredContent);
+		expect(kept.content[2]).toEqual({ type: "text", text: "Summary" });
+	});
+
+	it("keeps deeply nested results bounded and unsupported image bytes out of the result", () => {
+		const tiff = btoa("II\x2a\x00" + "\x00".repeat(119));
+		const svg = btoa("<svg></svg>");
+		const deep = JSON.parse("[".repeat(1500) + "0" + "]".repeat(1500));
+		const result = {
+			content: [{ type: "image", mimeType: "image/svg+xml", data: svg }, { type: "image", mimeType: "image/png", data: "/api/images/1234" }],
+			structuredContent: { deep, preview: { type: "image", mimeType: "image/tiff", data: tiff } },
+		};
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "archive", status: "completed", summary: "Archive", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Archive/ }));
+		expect(screen.queryByRole("img")).toBeNull();
+		expect(screen.getByText("image/tiff (123 B)")).toBeInTheDocument();
+		expect(screen.getByText("image/svg+xml (11 B)")).toBeInTheDocument();
+		expect(container.textContent).toContain("/api/images/1234");
+		expect(container.textContent).not.toContain(tiff);
+		expect(container.textContent).not.toContain(svg);
 	});
 
 	it("keeps text and unified diffs in their respective output views", () => {

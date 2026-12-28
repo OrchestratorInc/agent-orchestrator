@@ -4642,33 +4642,37 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	);
 }
 
+const MAX_TOOL_CONTENT_DEPTH = 64;
+const TOOL_RASTER_MIME = /^image\/(?:png|apng|jpe?g|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon)$/i;
+
 function inlineToolImageData(raw: unknown, structured: boolean) {
 	if (typeof raw !== "string") return undefined;
 	const prefix = /^data:(image\/[a-z0-9.+-]{1,64});base64,/i.exec(raw);
 	const data = raw.slice(prefix?.[0].length ?? 0).replace(/\s/g, "");
 	const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
 	const valid = /^[a-z0-9+/]+={0,2}$/i.test(data) && (padding ? data.length % 4 === 0 : data.length % 4 !== 1);
-	if (structured && !prefix) {
-		if (!valid) return undefined;
-		const header = atob(data.slice(0, 256));
-		const raster = /^(?:\x89PNG\r\n\x1a\n|\xff\xd8\xff|GIF8[79]a|BM|\0\0\x01\0)/.test(header);
-		const webp = header.startsWith("RIFF") && header.slice(8, 12) === "WEBP";
-		const avif = /^ftypavi[fs]/.test(header.slice(4));
-		if (!raster && !webp && !avif && !/<svg[\s>]/i.test(header)) return undefined;
+	const header = valid ? atob(data.slice(0, 256)) : "";
+	const raster = /^(?:\x89PNG\r\n\x1a\n|\xff\xd8\xff|GIF8[79]a|BM|\0\0\x01\0)/.test(header);
+	const webp = header.startsWith("RIFF") && header.slice(8, 12) === "WEBP";
+	const avif = /^ftypavi[fs]/.test(header.slice(4));
+	const previewable = raster || webp || avif;
+	if (!prefix && !previewable) {
+		if (/^(?:[a-z][a-z0-9+.-]*:|[./~\\])/i.test(data) || /\.[a-z0-9]+(?:[?#].*)?$/i.test(data)) return undefined;
+		if (structured && !valid) return undefined;
 	}
 	const bytes = data ? Math.max(0, Math.floor(data.length * 3 / 4) - padding) : undefined;
-	return { mime: prefix?.[1], data: valid ? data : undefined, bytes };
+	return { mime: prefix?.[1], data: previewable ? data : undefined, bytes };
 }
 
 function splitToolImages(value: unknown) {
 	const images: { src?: string; mime?: string; bytes?: number }[] = [];
 
-	function withoutImages(block: unknown, structuredResult = false): unknown {
+	function withoutImages(block: unknown, structuredResult = false, depth = 0): unknown {
 		if (!block || typeof block !== "object") return block;
+		if (depth >= MAX_TOOL_CONTENT_DEPTH) return "…";
 		if (Array.isArray(block)) {
-			const count = images.length;
-			const items = block.map((item) => withoutImages(item, structuredResult));
-			if (images.length === count) return block;
+			const items = block.map((item) => withoutImages(item, structuredResult, depth + 1));
+			if (items.every((item, index) => item === block[index])) return block;
 			const kept = items.filter((item) => item !== undefined);
 			return kept.length ? kept : undefined;
 		}
@@ -4689,7 +4693,7 @@ function splitToolImages(value: unknown) {
 			const mimeType = payload?.mime ?? (imageSource ? source.media_type : record.mimeType);
 			const mime = typeof mimeType === "string" && /^image\/[a-z0-9.+-]{1,64}$/i.test(mimeType) ? mimeType : undefined;
 			const bytes = imageBlock && typeof record.bytes === "number" ? record.bytes : payload?.bytes;
-			const src = mime && payload?.data && !record.truncated && !(imageSource && source.truncated)
+			const src = mime && TOOL_RASTER_MIME.test(mime) && payload?.data && !record.truncated && !(imageSource && source.truncated)
 				? `data:${mime};base64,${payload.data}` : undefined;
 			images.push({ src, mime, bytes });
 			rest = { ...record };
@@ -4707,7 +4711,7 @@ function splitToolImages(value: unknown) {
 		for (const [key, child] of Object.entries(rest ?? record)) {
 			if (!child || typeof child !== "object") continue;
 			const toolContent = key === "content" || key === "output" || (record.type === "resource" && key === "resource");
-			const kept = withoutImages(child, structuredResult || !toolContent);
+			const kept = withoutImages(child, structuredResult || !toolContent, depth + 1);
 			if (child === kept) continue;
 			rest ??= { ...record };
 			if (kept === undefined) delete rest[key];
@@ -4718,11 +4722,13 @@ function splitToolImages(value: unknown) {
 		if (structured && rest.structuredContent !== structured && Array.isArray(rest.content)) {
 			const sanitized = rest.structuredContent;
 			rest.content = rest.content.map((item) => {
-				if (item?.type !== "text" || typeof item.text !== "string") return item;
-				const text = item.text.trim();
+				const block = item?.type === "content" ? item.content : item;
+				if (block?.type !== "text" || typeof block.text !== "string") return item;
+				const text = block.text.trim();
 				const parsed = leadingJsonObject(text);
 				if (!parsed || parsed.end !== text.length || replaceEqualDeep(structured, parsed.value) !== structured) return item;
-				return { ...item, text: JSON.stringify(sanitized ?? {}) };
+				const replacement = { ...block, text: JSON.stringify(sanitized ?? {}) };
+				return block === item ? replacement : { ...item, content: replacement };
 			});
 		}
 		const keys = Object.keys(rest);
