@@ -123,6 +123,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		telemetryPolicyController: null,
 		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
 		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
+		installPendingAppImageUpdate: () => true,
 		isUpdateRestartRequested: () => updateRestart, preserveAgentsOnQuit: false, systemSessionEnding: false,
 		quitTelemetry,
 	});
