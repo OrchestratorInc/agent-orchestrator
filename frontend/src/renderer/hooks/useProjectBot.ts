@@ -8,6 +8,7 @@ import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cl
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
+import { sendOrchestratorMode } from "../lib/orchestrator-mode-hosts";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib/repo-add";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
@@ -146,7 +147,9 @@ function ensureChatRetryDelay(attempt: number, error: unknown): number {
  * runs or the orchestrator is busy. The daemon (or the control plane) does
  * the work; asking again joins a switch already under way. A cloud project
  * that names no orchestrator agent starts one on the agent cloud
- * orchestrators prefer.
+ * orchestrators prefer. With switchToV2 the project, or the self-hosted
+ * machine it is on, is put in V2 first: an orchestrator that starts in V1
+ * never says hello.
  */
 export function useEnsureChatOrchestrator(projectId: string, target: OrchestratorTarget = {}, enabled = true, switchToV2 = false) {
 	const queryClient = useQueryClient();
@@ -182,6 +185,9 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 					if (sessionId && !listed) await Promise.allSettled([projects, queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey })]);
 				}
 				return result;
+			}
+			if (switchToV2 && target.hostId && (await sendOrchestratorMode(target.hostId, "v2"))) {
+				void queryClient.invalidateQueries({ queryKey: ["settings", target.hostId] });
 			}
 			const { data, error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
 			if (error) throw error;

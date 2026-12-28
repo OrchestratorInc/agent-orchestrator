@@ -97,7 +97,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	// A guest can't start the orchestrator, only join the one that is running.
 	const guest = Boolean(workspace?.shared);
 	const switchesToV2 = mode === "v2" && workspace?.cloudOrchestratorMode === "v1";
-	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, switchesToV2);
+	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, switchesToV2 || (mode === "v2" && Boolean(target.hostId)));
 	useMarkOrchestratorSetUp(offline || guest ? undefined : bot, projectId, target);
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
 	// Until ensure-chat answers, or while the host is away, the orchestrator it would answer with: the newest live one, already in Chat.
