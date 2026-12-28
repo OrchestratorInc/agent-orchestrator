@@ -991,7 +991,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	}, [sessions, sharedProject]);
 
 	if (status === "signed-out") return <CloudSignIn />;
-	if (status === "error" && (!org || (!snapshot && current === "chat"))) {
+	if (status === "error" && (!org || (!snapshot && current === "chat" && !startup?.failed))) {
 		return (
 			<View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>
 				<EmptyState icon="warning" iconColor={t.red} title="Can't reach Orchestrator Cloud" message={cloud.error ?? "Try again in a moment."} action={<Button title="Retry" icon="refresh" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />} />
