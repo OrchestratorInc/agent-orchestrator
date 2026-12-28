@@ -19,14 +19,27 @@ type PromoteQueuedTurnResult struct {
 	ActivityID     string
 }
 
+// PromotionCompletionStore persists the outcome of reserved queued guidance.
+type PromotionCompletionStore interface {
+	ReleaseQueuedTurnPromotion(context.Context, string, string) error
+	SettleTurnByID(context.Context, string, TurnState, string, time.Time) error
+	CompleteQueuedTurnPromotion(context.Context, string, string, string, Activity, time.Time) error
+}
+
 // PromotionStore reserves queued messages and records their destination.
 type PromotionStore interface {
-	TurnByID(ctx context.Context, turnID string) (domain.ConversationTurn, error)
-	NextQueuedTurn(ctx context.Context, conversationID string) (domain.QueuedTurn, error)
-	ReserveQueuedTurnForPromotion(ctx context.Context, conversationID, turnID string, now time.Time) (domain.QueuedTurn, error)
-	ReleaseQueuedTurnPromotion(ctx context.Context, conversationID, turnID string) error
-	SettleTurnByID(ctx context.Context, turnID string, state domain.TurnState, errMessage string, now time.Time) error
-	CompleteQueuedTurnPromotion(ctx context.Context, conversationID, sourceTurnID, providerTurnID string, activity domain.ConversationActivity, now time.Time) error
+	PromotionCompletionStore
+	TurnByID(ctx context.Context, turnID string) (Turn, error)
+	NextQueuedTurn(ctx context.Context, conversationID string) (QueuedTurn, error)
+	ReserveQueuedTurnForPromotion(ctx context.Context, conversationID, turnID string, now time.Time) (QueuedTurn, error)
+}
+
+// PromotionCompleter settles guidance delivered by an asynchronous adapter.
+type PromotionCompleter struct {
+	ConversationID string
+	Store          PromotionCompletionStore
+	Operations     PromotionOperations
+	Logger         *slog.Logger
 }
 
 // PromotionPlan retains a reserved queued message and its delivery input.
@@ -156,6 +169,16 @@ func (p Promoter) Prepare(ctx context.Context, turnID, note string) (PromotionPl
 
 // Complete settles a prepared delivery from its provider result.
 func (p Promoter) Complete(ctx context.Context, plan PromotionPlan, ref TurnRef, err error) (PromoteQueuedTurnResult, error) {
+	return p.completer().Complete(ctx, plan, ref, err)
+}
+
+func (p Promoter) completer() PromotionCompleter {
+	return PromotionCompleter{ConversationID: p.ConversationID, Store: p.Store, Operations: p.Operations, Logger: p.Logger}
+}
+func (p Promoter) release(ctx context.Context, id string) { p.completer().release(ctx, id) }
+
+// Complete settles a prepared delivery from its provider result.
+func (p PromotionCompleter) Complete(ctx context.Context, plan PromotionPlan, ref TurnRef, err error) (PromoteQueuedTurnResult, error) {
 	if p.Logger == nil {
 		p.Logger = slog.Default()
 	}
@@ -203,7 +226,7 @@ func (p Promoter) Complete(ctx context.Context, plan PromotionPlan, ref TurnRef,
 	}, nil
 }
 
-func (p Promoter) release(ctx context.Context, turnID string) {
+func (p PromotionCompleter) release(ctx context.Context, turnID string) {
 	if p.Logger == nil {
 		p.Logger = slog.Default()
 	}
@@ -213,7 +236,7 @@ func (p Promoter) release(ctx context.Context, turnID string) {
 		p.Logger.Error("failed to release queued turn promotion", "turn", turnID, "error", releaseErr)
 	}
 }
-func (p Promoter) settleUncertain(ctx context.Context, turnID string, cause error) error {
+func (p PromotionCompleter) settleUncertain(ctx context.Context, turnID string, cause error) error {
 	if p.Logger == nil {
 		p.Logger = slog.Default()
 	}
