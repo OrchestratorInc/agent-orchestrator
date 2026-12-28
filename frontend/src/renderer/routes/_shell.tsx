@@ -134,7 +134,7 @@ import { clientForHost } from "../lib/host-clients";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudAccountSwitchReset } from "../hooks/useCloudAccountSwitchReset";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
-import { leaveMissingPlace } from "../lib/recent-places";
+import { leaveMissingPlace, steppedOffMissingPlace } from "../lib/recent-places";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { openNewTask } from "../lib/open-new-task";
 import { sessionUiKey } from "../lib/hosts";
@@ -1844,6 +1844,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		// Only the reset itself is automatic. Going back to its history entry
 		// or removing a project (also a replace to Home) is a user choice.
 		if (toLocation.state?.scopeReset && fromLocation?.state.__TSR_index === toLocation.state.__TSR_index) return;
+		if (steppedOffMissingPlace()) return;
 		cancelSessionLink();
 	}), [cancelSessionLink, router]);
 	const linkScope = useRef({ cloudBaseUrl, cloudUserId, orgId: cloudOrg?.id, cloudReady });

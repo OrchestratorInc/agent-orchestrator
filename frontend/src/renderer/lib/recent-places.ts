@@ -187,6 +187,11 @@ export function placeOf(id: string): "restored" | "opened" | "elsewhere" {
 	return restored.has(current) ? "restored" : "opened";
 }
 
+/** Whether the app, not the person, chose the open page by stepping off a missing one. */
+export function steppedOffMissingPlace(): boolean {
+	return skipped.size > 0;
+}
+
 /**
  * Steps off a restored page that cannot be shown: on in the same direction, else back to where the person was,
  * else to the nearest page the other way, else Home. A page already stepped off on this trip is not tried again.
@@ -200,12 +205,12 @@ export function leaveMissingPlace(id: string): boolean {
 	const behind = untried.findLast((place) => place.at < current)?.at;
 	const ahead = untried.find((place) => place.at > current)?.at;
 	const target = (heading < 0 ? behind : ahead) ?? untried.find((place) => place.at === cameFrom)?.at ?? behind ?? ahead;
+	leaving = id;
 	if (target === undefined) {
 		tracked.push("/");
 		return true;
 	}
 	heading = target < current ? -1 : 1;
-	leaving = id;
 	tracked.go(target - current);
 	return true;
 }

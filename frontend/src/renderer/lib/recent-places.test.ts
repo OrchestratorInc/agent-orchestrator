@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readRecentPlaces, writeRecentPlaces } from "../../main/recent-places";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "./bridge";
-import { lastPlaceIndex, leaveMissingPlace, onRestoredPlace, restoreRecentPlaces, trackRecentPlaces } from "./recent-places";
+import { lastPlaceIndex, leaveMissingPlace, onRestoredPlace, restoreRecentPlaces, steppedOffMissingPlace, trackRecentPlaces } from "./recent-places";
 
 const ONE = "/projects/shop/sessions/one";
 const TWO = "/projects/shop/sessions/two";
@@ -102,7 +102,9 @@ it("skips restored pages that are gone, and goes Home when none is left", async 
 
 	expect(await travel(() => leaveMissingPlace("gone"))).toBe(TWO);
 	expect(leaveMissingPlace("gone")).toBe(false);
+	expect(steppedOffMissingPlace()).toBe(true);
 	await travel(() => history.forward());
+	expect(steppedOffMissingPlace()).toBe(false);
 	expect(await travel(() => leaveMissingPlace("gone"))).toBe(TWO);
 	await travel(() => history.back());
 	expect(await travel(() => leaveMissingPlace("gone"))).toBe(ONE);
@@ -115,6 +117,9 @@ it("skips restored pages that are gone, and goes Home when none is left", async 
 	await relaunch();
 	expect(leaveMissingPlace("gone")).toBe(true);
 	expect(history.location.href).toBe("/");
+	expect(steppedOffMissingPlace()).toBe(true);
+	await visit(ONE);
+	expect(steppedOffMissingPlace()).toBe(false);
 });
 
 it("reopens a page reached by going back past the kept list", async () => {

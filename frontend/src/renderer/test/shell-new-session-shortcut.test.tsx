@@ -6,6 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppShortcutEvent, KeybindingOverrides } from "../../shared/shortcuts";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { sessionUiKey } from "../lib/hosts";
+import * as recentPlaces from "../lib/recent-places";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -2487,7 +2488,7 @@ describe("shell session deep links", () => {
 		}
 	});
 
-	it.each(["project selection", "account reset", "project removal", "Back to reset", "Forward to reset"])("handles a retried external link after %s", async (reason) => {
+	it.each(["project selection", "account reset", "project removal", "Back to reset", "Forward to reset", "missing page skipped"])("handles a retried external link after %s", async (reason) => {
 		const url = "ao://sessions/proj-cloud/chat";
 		let release!: () => void;
 		const pending = new Promise<void>((resolve) => { release = resolve; });
@@ -2504,8 +2505,10 @@ describe("shell session deep links", () => {
 		await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
 		expect(getSession).toHaveBeenLastCalledWith("org-2", "external");
 		const reset = reason === "account reset";
+		const skipped = reason === "missing page skipped";
+		const steppedOff = vi.spyOn(recentPlaces, "steppedOffMissingPlace").mockReturnValue(skipped);
 		const history = reason.endsWith("to reset");
-		const index = reason === "Back to reset" ? 0 : history || reason === "project selection" ? 2 : 1;
+		const index = reason === "Back to reset" || skipped ? 0 : history || reason === "project selection" ? 2 : 1;
 		const href = reason === "project selection" ? "/projects/selected" : "/";
 		for (const [event, listener] of shellMocks.router.subscribe.mock.calls) {
 			if (event === "onBeforeNavigate") listener({
@@ -2514,8 +2517,9 @@ describe("shell session deep links", () => {
 			});
 		}
 		await act(async () => { release(); });
-		if (reset) expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith(cloudLinkTarget("proj-cloud", "external"));
+		if (reset || skipped) expect(shellMocks.navigate).toHaveBeenCalledExactlyOnceWith(cloudLinkTarget("proj-cloud", "external"));
 		else expect(shellMocks.navigate).not.toHaveBeenCalled();
+		steppedOff.mockRestore();
 	});
 
 	it.each(["allowed", "denied", "local collision"])("rechecks a deferred external project after an organization change (%s)", async (access) => {
