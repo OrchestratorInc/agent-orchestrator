@@ -491,6 +491,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 
 	const startTask = async (text: string, attachments: FileAttachmentPayload[] | undefined, clientMessageId: string, live: LiveSend) => {
 		const target = { ...targetRef.current };
+		const folderAtSend = folderRef.current;
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		live.retry = Boolean(saved);
 		const opening = openingAttachments(text, attachments);
@@ -521,7 +522,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			}
 			const launch = taskRef.current;
 			const settings = saved?.settings ?? barRef.current;
-			const replay = saved?.replay ?? { ...launch.launchSnapshot(), ...(folderRef.current ? { folder: folderRef.current } : {}) };
+			const replay = saved?.replay ?? { ...launch.launchSnapshot(), ...(folderAtSend ? { folder: folderAtSend } : {}) };
 			setLaunched(settings);
 			// Ultracode is the one saved with the send, so a retry asks for it as the first try did.
 			const launching = launch.launch(settings.ultracode ? withUltracode(text) : text, { clientRequestId: clientMessageId, replay, attachments, folder: replay.folder });

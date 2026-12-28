@@ -719,6 +719,7 @@ func (s *Service) placeInFolder(ctx context.Context, cfg *ports.SpawnConfig) err
 	if err != nil {
 		return err
 	}
+	cfg.ParentSessionID = parentID
 	if parentID != "" {
 		parent, found, err := s.store.GetSession(ctx, parentID)
 		if err != nil {

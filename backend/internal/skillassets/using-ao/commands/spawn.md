@@ -51,7 +51,7 @@ ao spawn [flags]
 
 `--agent` is an alias for `--harness`.
 
-It prints `spawned session <id> "<name>" (<status>)`, with `in folder "<folder>"` after it for `--folder`; with `--json`,
+It prints `spawned session <id> "<name>" (<status>)`, with `in folder "<folder>"` after it for `--folder` (`, folder "<folder>" requested` with `--host`, whose daemon may be older); with `--json`,
 `{session: {id, status, displayName, url?, provisionState?, harness?, model?, modelPending?, effort?}, ...}`, where
 fields marked `?` are left out when empty. The session reports the settings
 returned by the daemon. A true `modelPending` means the model is still being

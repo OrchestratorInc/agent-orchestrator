@@ -319,8 +319,10 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				}{res, claimed, claim.BranchChanged})
 			}
 			folderLabel := ""
-			if opts.folder != "" {
+			if opts.folder != "" && ctx.host == "" {
 				folderLabel = fmt.Sprintf(" in folder %q", opts.folder)
+			} else if opts.folder != "" {
+				folderLabel = fmt.Sprintf(", folder %q requested", opts.folder)
 			}
 			if _, err := fmt.Fprintf(out, "spawned session %s %q (%s)%s%s%s\n", res.Session.ID, displayName, res.Session.Status, folderLabel, claimLabel, promptSize); err != nil {
 				return err
