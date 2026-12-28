@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -448,22 +449,30 @@ func TestBatchLeavesOutReviewFeedbackWhileAutoInjectIsOff(t *testing.T) {
 
 type fakeSteerChatQueue struct {
 	fakeChatQueue
+	msg     *fakeMessenger
 	steered bool
 	err     error
 	calls   int
-	claimed []string
+	claimed int
 }
 
 func (*fakeSteerChatQueue) CanSteerCI(context.Context, domain.SessionID) bool { return true }
 
 func (q *fakeSteerChatQueue) SteerQueuedCI(_ context.Context, _ domain.SessionID, before func([]string) bool) (bool, error) {
-	if q.steered {
-		before(q.claimed)
-	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.calls++
-	return q.steered, q.err
+	if !q.steered {
+		return false, q.err
+	}
+	q.msg.mu.Lock()
+	claimed := slices.Clone(q.msg.clientIDs[q.claimed:])
+	q.claimed = len(q.msg.clientIDs)
+	q.msg.mu.Unlock()
+	if !before(claimed) {
+		return false, nil
+	}
+	return true, q.err
 }
 
 func (q *fakeSteerChatQueue) steerCalls() int {
@@ -485,13 +494,14 @@ func TestChatCISteersActiveTurnAndFallsBackToQueue(t *testing.T) {
 		{"accepted steer with record error skips queue release", true, context.Canceled, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, st, _ := newManager()
-			queue := &fakeSteerChatQueue{steered: tc.steered, err: tc.steerErr}
+			m, st, msg := newManager()
+			queue := &fakeSteerChatQueue{msg: msg, steered: tc.steered, err: tc.steerErr}
 			m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
-		m.SetChatQueue(queue)
+			m.SetChatQueue(queue)
 			rec := working("mer-1")
 			rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
 			st.sessions["mer-1"] = rec
+			st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1", CI: domain.CIFailing}}
 			o := ports.PRObservation{
 				Fetched: true, URL: "pr1", CI: domain.CIFailing,
 				Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
@@ -507,10 +517,10 @@ func TestChatCISteersActiveTurnAndFallsBackToQueue(t *testing.T) {
 }
 
 func TestCISteerCoalesceWindowSurvivesActiveToolSignals(t *testing.T) {
-	m, st, _ := newManager()
-	queue := &fakeSteerChatQueue{steered: true}
+	m, st, msg := newManager()
+	queue := &fakeSteerChatQueue{msg: msg, steered: true}
 	m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
-		m.SetChatQueue(queue)
+	m.SetChatQueue(queue)
 	m.SetBatchWindow(10 * time.Millisecond)
 	m.SetCISteerWindow(time.Hour)
 
@@ -546,7 +556,7 @@ func TestCISteerCoalesceWindowSurvivesActiveToolSignals(t *testing.T) {
 func TestVerifySteeredCISendsOneFollowUpWhenUnpushedAndSkipsWhenPushed(t *testing.T) {
 	setup := func(preSHA, postSHA string, postCI domain.CIState) ([]string, *Manager, *fakeMessenger, string) {
 		m, st, msg := newManager()
-		queue := &fakeSteerChatQueue{steered: true}
+		queue := &fakeSteerChatQueue{msg: msg, steered: true}
 		m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
 		m.SetChatQueue(queue)
 		curSHA := preSHA
@@ -620,7 +630,7 @@ func TestVerifySteeredCISendsOneFollowUpWhenUnpushedAndSkipsWhenPushed(t *testin
 	t.Run("disabled auto-inject CI skips follow-up", func(t *testing.T) {
 		m, st, msg := newManager()
 		m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
-		m.SetChatQueue(&fakeSteerChatQueue{steered: true})
+		m.SetChatQueue(&fakeSteerChatQueue{msg: msg, steered: true})
 		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "sha-1" }
 		rec := working("mer-1")
 		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
@@ -653,7 +663,7 @@ func TestVerifySteeredCISendsOneFollowUpWhenUnpushedAndSkipsWhenPushed(t *testin
 	t.Run("superseded failure snapshot skips follow-up when check clears on same commit", func(t *testing.T) {
 		m, st, msg := newManager()
 		m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
-		m.SetChatQueue(&fakeSteerChatQueue{steered: true})
+		m.SetChatQueue(&fakeSteerChatQueue{msg: msg, steered: true})
 		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "sha-1" }
 		rec := working("mer-1")
 		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
@@ -692,7 +702,7 @@ func TestVerifySteeredCISendsOneFollowUpWhenUnpushedAndSkipsWhenPushed(t *testin
 	t.Run("unchanged failing check on same commit stays eligible for follow-up", func(t *testing.T) {
 		m, st, msg := newManager()
 		m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
-		m.SetChatQueue(&fakeSteerChatQueue{steered: true})
+		m.SetChatQueue(&fakeSteerChatQueue{msg: msg, steered: true})
 		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "sha-1" }
 		rec := working("mer-1")
 		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
@@ -729,7 +739,7 @@ func TestVerifySteeredCISendsOneFollowUpWhenUnpushedAndSkipsWhenPushed(t *testin
 	t.Run("superseded check with control bytes in log tail still skips follow-up", func(t *testing.T) {
 		m, st, msg := newManager()
 		m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
-		m.SetChatQueue(&fakeSteerChatQueue{steered: true})
+		m.SetChatQueue(&fakeSteerChatQueue{msg: msg, steered: true})
 		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "sha-1" }
 		rec := working("mer-1")
 		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
@@ -768,7 +778,7 @@ func TestVerifySteeredCISendsOneFollowUpWhenUnpushedAndSkipsWhenPushed(t *testin
 	t.Run("extra optional failed check and collapsed same-name checks stay eligible", func(t *testing.T) {
 		m, st, msg := newManager()
 		m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
-		m.SetChatQueue(&fakeSteerChatQueue{steered: true})
+		m.SetChatQueue(&fakeSteerChatQueue{msg: msg, steered: true})
 		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "sha-1" }
 		rec := working("mer-1")
 		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
@@ -809,7 +819,7 @@ func TestVerifySteeredCISendsOneFollowUpWhenUnpushedAndSkipsWhenPushed(t *testin
 func TestChatCIUncertainSteerErrorKeepsSnapshotAndReArmsWithoutSnapshot(t *testing.T) {
 	t.Run("keeps snapshot for post-turn verification when upstream SHA exists", func(t *testing.T) {
 		m, st, msg := newManager()
-		queue := &fakeSteerChatQueue{steered: true, err: context.DeadlineExceeded}
+		queue := &fakeSteerChatQueue{msg: msg, steered: true, err: context.DeadlineExceeded}
 		m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
 		m.SetChatQueue(queue)
 		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "sha-1" }
@@ -851,8 +861,8 @@ func TestChatCIUncertainSteerErrorKeepsSnapshotAndReArmsWithoutSnapshot(t *testi
 	})
 
 	t.Run("re-arms dedup when no upstream SHA exists to cover uncertain steer", func(t *testing.T) {
-		m, st, _ := newManager()
-		queue := &fakeSteerChatQueue{steered: true, err: context.DeadlineExceeded}
+		m, st, msg := newManager()
+		queue := &fakeSteerChatQueue{msg: msg, steered: true, err: context.DeadlineExceeded}
 		m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
 		m.SetChatQueue(queue)
 		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "" }
@@ -879,4 +889,31 @@ func TestChatCIUncertainSteerErrorKeepsSnapshotAndReArmsWithoutSnapshot(t *testi
 			t.Fatal("expected dedup signature to be re-armed when uncertain steer has no pre-steer snapshot")
 		}
 	})
+}
+
+func TestClaimedCIGoesBackToTheQueueWhenTheFailureNoLongerStands(t *testing.T) {
+	failing := domain.PullRequest{URL: "pr1", SessionID: "mer-1", CI: domain.CIFailing, HeadSHA: "c1"}
+	for name, change := range map[string]func(*fakeStore){
+		"new head":           func(st *fakeStore) { st.prs["mer-1"][0].HeadSHA = "c2" },
+		"check rerun passed": func(st *fakeStore) { st.checks["pr1"][0].Status = domain.PRCheckPassed },
+		"checks unreadable":  func(st *fakeStore) { st.listChecksErr = context.DeadlineExceeded },
+		"auto-inject off":    func(st *fakeStore) { st.prPolicies["pr1"] = false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _ := newManager()
+			st.prs["mer-1"] = []domain.PullRequest{failing}
+			st.checks["pr1"] = []domain.PullRequestCheck{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed}}
+			candidate := steeredCICandidate{
+				clientID: sendOnceNudgeClientID("ci:pr1", "sig"), prURL: "pr1", key: "ci:pr1",
+				checks: []ciCheckRef{{name: "build", commitHash: "c1"}},
+			}
+			if !m.ciStillSteerable(ctx, "mer-1", candidate) {
+				t.Fatal("a standing failure must be steerable")
+			}
+			change(st)
+			if m.ciStillSteerable(ctx, "mer-1", candidate) {
+				t.Fatal("a failure that no longer stands was steered")
+			}
+		})
+	}
 }

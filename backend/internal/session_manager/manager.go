@@ -676,6 +676,9 @@ type Manager struct {
 	// canvas reports the design canvas setting; nil is off.
 	canvasMu sync.Mutex
 	canvas   func(context.Context) bool
+	// backgroundCI reports the Background CI setting; nil is off.
+	backgroundCIMu sync.Mutex
+	backgroundCI   func(context.Context) bool
 	// claudeInChrome applies the app's Claude in Chrome choice; see
 	// claude_in_chrome.go.
 	claudeInChrome claudeInChromeState
@@ -8643,6 +8646,8 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		Standalone: projectID == "",
 		Chat:       chat,
 		Project:    promptProjectContext(projectID, project),
+
+		BackgroundCI: m.backgroundCIEnabled(ctx),
 	}
 
 	switch kind {
@@ -8746,6 +8751,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputRoutine {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, routineWorkerPrompt)
+	}
+	if kind == domain.KindOrchestrator && cfg.BackgroundCI {
+		cfg.AdditionalSections = append(cfg.AdditionalSections, backgroundCIOrchestratorPrompt)
 	}
 	cfg.TimeZone = userTimeZone(ctx, m.dataDir)
 	return buildSystemPromptText(cfg), nil
@@ -9038,7 +9046,7 @@ const artifactOutputPrompt = "## Artifact Output\n\n" +
 const routineWorkerPrompt = "## Routine Run\n\n" +
 	"You run one scheduled routine for this project's orchestrator. Nobody watches this session: the user does not see it, and it is removed about an hour after your result is delivered. " +
 	"Your workspace is a fresh checkout of the project's repositories on a throwaway branch. " +
-	"If this routine owns a PR/MR, its task requires CI to pass on the latest push before reporting done, because that report starts session cleanup: subscribe with pr_watch (or ao pr watch --on ci_finished) and end your turn instead of polling in the foreground. " +
+	"If this routine owns a PR/MR, its task requires CI to pass on the latest push before reporting done, because that report starts session cleanup. " +
 	"Do the routine's task, then run `ao report --done --note \"<result>\"` once. The note is your whole result, so include everything the task asks for, within 4000 characters, and leave out how you checked. The user reads it as you wrote it. " + orchestratorv2.ReplyRule + " " +
 	"Write a file or open a PR only when the routine's task asks for one. Then register the file with `ao artifact add <path>` and add `--artifact <path>`, or add `--pr-created <url>`, to the same report. " +
 	"The orchestrator can read this conversation for more detail until the session is removed. " +

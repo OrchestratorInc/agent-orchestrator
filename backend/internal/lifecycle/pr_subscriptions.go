@@ -140,7 +140,7 @@ func (m *Manager) collectPRSubscriptionNudges(
 		}
 
 		if sub.Status == domain.PRSubscriptionPending {
-			waiting, err := m.recoverSubscription(ctx, store, sub)
+			waiting, err := m.recoverSubscription(ctx, store, sub, rec.Activity.State == domain.ActivityActive)
 			if err != nil {
 				return ownerNudges, otherNudges, err
 			}
@@ -255,6 +255,10 @@ func evaluatePRSubscription(
 	baselineChanged := false
 	waitingForExpectedHead := false
 	if baseline.ExplicitHead && headSHA != sub.HeadSHA {
+		if headSHA != "" && baseline.HeadSHA == "" && !baseline.SawExpectedHead {
+			baseline.HeadSHA = headSHA
+			return "", "", &baseline, false
+		}
 		if headSHA != "" && (baseline.SawExpectedHead || headSHA != baseline.HeadSHA) {
 			return domain.PREventSuperseded, fmt.Sprintf("%s now points to %s. The watched commit %s was superseded.", prLabel, shortCommitSHA(headSHA), shortCommitSHA(sub.HeadSHA)), nil, false
 		}

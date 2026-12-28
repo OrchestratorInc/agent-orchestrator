@@ -12802,7 +12802,7 @@ export interface components {
             prUrl: string;
             sessionId: string;
             /** @enum {string} */
-            status: "active" | "fired" | "canceled";
+            status: "active" | "pending" | "fired" | "canceled";
         };
         PRSubscriptionCurrentState: {
             ci: string;

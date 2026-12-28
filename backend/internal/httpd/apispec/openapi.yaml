@@ -36961,6 +36961,7 @@ components:
         status:
           enum:
           - active
+          - pending
           - fired
           - canceled
           type: string

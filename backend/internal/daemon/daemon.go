@@ -1047,8 +1047,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
 	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
+	sessMgr.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
 	sessionSvc.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
 	lcStack.LCM.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
+	lcStack.LCM.SetPRRefresher(reviewRefresher.RequestReviewRefresh)
 	// Claude in Chrome applies to every Claude Code launch; a change restarts
 	// open Claude chats in the background.
 	claudeInChromeEnabled := func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
@@ -1287,6 +1289,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		getSession:    store.GetSession,
 		sideByHostID:  chatSvc.SideByHostID,
 		canvasEnabled: settingsSvc.CanvasEnabled,
+		backgroundCI:  settingsSvc.BackgroundCIEnabled,
 	})
 	sessMgr.SetAOMCP(func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
 		return aoMCPServerConfig(aoMCP.ForSessionWithComputerUse(sessionID, computerUseTarget))
@@ -2757,6 +2760,7 @@ type aoMCPDeps struct {
 	getSession    func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 	sideByHostID  func(hostID string) (domain.SideConversation, bool)
 	canvasEnabled func(ctx context.Context) bool
+	backgroundCI  func(ctx context.Context) bool
 }
 
 func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mcpserver.HTTPService {
@@ -2772,6 +2776,7 @@ func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mc
 			SessionID:          callerID,
 			SideConversationID: sideConversationID,
 			Canvas:             deps.canvasEnabled != nil && deps.canvasEnabled(lookupCtx),
+			BackgroundCI:       deps.backgroundCI != nil && deps.backgroundCI(lookupCtx),
 			DataDir:            cfg.DataDir,
 			RunFile:            cfg.RunFilePath,
 			WorkspacePath:      rec.Metadata.WorkspacePath,

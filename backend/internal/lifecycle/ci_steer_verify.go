@@ -65,6 +65,7 @@ type ciSteerState struct {
 	pending   map[string]steeredCISnapshot
 	retried   map[string]time.Time
 	inFlight  map[string]bool
+	verifying map[string]bool
 	remoteSHA func(ctx context.Context, workspacePath, sourceBranch string) string
 }
 
@@ -142,6 +143,38 @@ func (m *Manager) recordPreSteerCISnapshots(ctx context.Context, rec domain.Sess
 	}
 }
 
+// ciStillSteerable re-reads the PR for a claimed CI nudge: only a failure that still stands on the current head is
+// steered. Anything else, a failed read included, goes back to the queue.
+func (m *Manager) ciStillSteerable(ctx context.Context, id domain.SessionID, c steeredCICandidate) bool {
+	stale, _, err := m.QueuedNudgeStale(ctx, id, c.clientID)
+	if err != nil || stale {
+		return false
+	}
+	pr, found, err := m.store.GetPR(ctx, c.prURL)
+	if err != nil || !found {
+		return false
+	}
+	for _, check := range c.checks {
+		if check.commitHash != "" && pr.HeadSHA != "" && check.commitHash != pr.HeadSHA {
+			return false
+		}
+	}
+	store, ok := m.store.(ciCheckStore)
+	if !ok {
+		return true
+	}
+	checks, err := store.ListChecks(ctx, c.prURL)
+	return err == nil && ciSnapshotMatchesChecks(c.checks, pr.HeadSHA, checks)
+}
+
+// steerUnverified reports whether clientID's steer had an uncertain outcome its turn's end still has to settle.
+func (m *Manager) steerUnverified(clientID string, active bool) bool {
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	_, pending := m.ciSteer.pending[clientID]
+	return m.ciSteer.verifying[clientID] || active && pending
+}
+
 func (m *Manager) dropPreSteerCISnapshots(candidates []steeredCICandidate) {
 	if len(candidates) == 0 {
 		return
@@ -171,7 +204,7 @@ func (m *Manager) rearmUncoveredCISteers(ctx context.Context, id domain.SessionI
 		_, covered := m.ciSteer.pending[c.clientID]
 		m.ciSteer.mu.Unlock()
 		if !covered {
-			_ = m.QueuedNudgeDropped(ctx, id, c.clientID)
+			_, _ = m.dropQueuedNudge(ctx, id, c.clientID)
 		}
 	}
 }
@@ -192,6 +225,10 @@ func (m *Manager) takeSteeredCISnapshots(clientMessageIDs []string) []struct {
 			continue
 		}
 		delete(m.ciSteer.pending, id)
+		if m.ciSteer.verifying == nil {
+			m.ciSteer.verifying = map[string]bool{}
+		}
+		m.ciSteer.verifying[id] = true
 		out = append(out, struct {
 			id   string
 			snap steeredCISnapshot
@@ -347,6 +384,13 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 	if len(snaps) == 0 {
 		return
 	}
+	defer func() {
+		m.ciSteer.mu.Lock()
+		defer m.ciSteer.mu.Unlock()
+		for _, item := range snaps {
+			delete(m.ciSteer.verifying, item.id)
+		}
+	}()
 
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
@@ -378,6 +422,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			continue
 		}
 		if stale {
+			m.reopenWatch(ctx, id, item.id, snap.prURL)
 			continue
 		}
 		pr, found, prErr := m.store.GetPR(ctx, snap.prURL)
@@ -386,6 +431,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			continue
 		}
 		if !found || !pr.AutoInjectCI {
+			m.reopenWatch(ctx, id, item.id, snap.prURL)
 			continue
 		}
 		superseded, seenErr := m.ciSnapshotSupersededBySeen(ctx, snap.prURL, snap.key, snap.sig)
@@ -394,6 +440,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			continue
 		}
 		if superseded {
+			m.ackSubscription(ctx, id, item.id)
 			continue
 		}
 		if checkStore, ok := m.store.(ciCheckStore); ok {
@@ -403,15 +450,22 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 				continue
 			}
 			if !ciSnapshotMatchesChecks(snap.checks, pr.HeadSHA, checks) {
+				m.reopenWatch(ctx, id, item.id, snap.prURL)
 				continue
 			}
 		}
 		currentSHA := m.readRemoteSHA(ctx, workspace, snap.sourceBranch)
-		if currentSHA == "" || currentSHA != snap.preRemoteSHA {
+		if currentSHA == "" {
+			m.reopenWatch(ctx, id, item.id, snap.prURL)
+			continue
+		}
+		if currentSHA != snap.preRemoteSHA {
+			m.ackSubscription(ctx, id, item.id)
 			continue
 		}
 		sigTag := nudgeSigTag(snap.sig)
 		if !m.reserveCISteerFallback(snap.key, sigTag) {
+			m.ackSubscription(ctx, id, item.id)
 			continue
 		}
 
@@ -433,6 +487,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			continue
 		}
 		m.commitCISteerFallback(snap.key, sigTag)
+		m.ackSubscription(ctx, id, item.id)
 		if parked {
 			m.forget(id, nil, nil, true, false)
 		}

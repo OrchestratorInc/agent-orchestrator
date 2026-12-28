@@ -534,6 +534,9 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 	if m.canvasEnabled(ctx) {
 		serverEnv[envCanvas] = "1"
 	}
+	if m.backgroundCIEnabled(ctx) {
+		serverEnv[envBackgroundCI] = "1"
+	}
 	command, args := mcpServerCommand(executable)
 	stdio := ports.ChatMCPServerConfig{
 		Name: "ao", Type: "stdio", Command: command, Args: args, Env: serverEnv,

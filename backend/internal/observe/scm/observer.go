@@ -1072,7 +1072,8 @@ func (o *Observer) hasActivePRSubscriptions(ctx context.Context, urls ...string)
 	return false
 }
 
-func (o *Observer) hasActivePRSubscriptionNeedingGracePoll(ctx context.Context, pr domain.PullRequest) bool {
+// hasActivePRSubscriptionNeedingGracePoll keeps a PR polled until one read lands after a watch's grace ended, however late.
+func (o *Observer) hasActivePRSubscriptionNeedingGracePoll(ctx context.Context, pr domain.PullRequest, lastFetch time.Time) bool {
 	if pr.CI != domain.CIUnknown && (pr.Draft || pr.CI != domain.CIPassing) {
 		return false
 	}
@@ -1097,13 +1098,12 @@ func (o *Observer) hasActivePRSubscriptionNeedingGracePoll(ctx context.Context, 
 			if sub.Status != domain.PRSubscriptionActive || (sub.HeadSHA != "" && !b.SawExpectedHead) {
 				continue
 			}
-			now := o.clock()
 			if pr.CI == domain.CIUnknown && sub.WantsEvent(domain.PREventCIFinished) &&
-				b.NoChecksHead == pr.HeadSHA && !b.NoChecksAt.IsZero() && now.Before(b.NoChecksAt.Add(domain.PRSubscriptionNoChecksGrace+DefaultTickInterval)) {
+				b.NoChecksHead == pr.HeadSHA && !b.NoChecksAt.IsZero() && lastFetch.Before(b.NoChecksAt.Add(domain.PRSubscriptionNoChecksGrace)) {
 				return true
 			}
 			if !pr.Draft && pr.CI == domain.CIPassing && sub.WaitsForReadyCI() && b.Draft && !b.SawNonPassingCI &&
-				b.HeadSHA == pr.HeadSHA && !b.ReadyObservedAt.IsZero() && now.Before(b.ReadyObservedAt.Add(domain.PRSubscriptionReadyGrace+DefaultTickInterval)) {
+				b.HeadSHA == pr.HeadSHA && !b.ReadyObservedAt.IsZero() && lastFetch.Before(b.ReadyObservedAt.Add(domain.PRSubscriptionReadyGrace)) {
 				return true
 			}
 		}
@@ -2269,7 +2269,7 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		key := keyForTrackedPR(s.known, s.repo)
 		selection.subjectsByPR[key] = s
 		candidate := missingLocalState(s.known) || forcedFor(forced, s.known) || o.hasPendingLifecycle(s.known) ||
-			o.hasActivePRSubscriptionNeedingGracePoll(ctx, s.known)
+			o.hasActivePRSubscriptionNeedingGracePoll(ctx, s.known, o.Cache.LastPRFetchAt[key])
 		repoCursor := o.Cache.LastSyncCursor[prKey(s.repo, 0)]
 		hasCursor := !repoCursor.IsZero()
 		g := guards[prKey(s.repo, 0)]
@@ -2314,6 +2314,10 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 				candidate = true
 				selection.commitETags[key] = pendingCacheString{key: commitKey, value: res.ETag}
 			}
+		}
+		if !candidate && terminal && now.Sub(o.Cache.LastPRFetchAt[key]) > time.Minute {
+			// Neither guard moves for an ended PR, so a wake that failed or was cut off by a restart is retried here.
+			candidate = o.hasActivePRSubscriptions(ctx, s.known.URL, s.known.HTMLURL)
 		}
 		if !candidate && !terminal {
 			// Force an unconditional fetch once the snapshot is older than

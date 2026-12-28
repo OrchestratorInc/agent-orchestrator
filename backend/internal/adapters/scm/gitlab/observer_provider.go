@@ -665,7 +665,7 @@ func (p *Provider) fetchCI(ctx context.Context, repo ports.SCMRepo, headSHA stri
 		return ports.SCMCIObservation{}, errors.Errorf("unmarshal pipelines: %w", err)
 	}
 	if len(pipelines) == 0 {
-		return ports.SCMCIObservation{Summary: string(domain.CIUnknown), HeadSHA: headSHA}, nil
+		return ports.SCMCIObservation{Summary: string(domain.CIUnknown), HeadSHA: headSHA, NoChecks: true}, nil
 	}
 
 	latest := pipelines[0]
@@ -684,7 +684,14 @@ func (p *Provider) fetchCI(ctx context.Context, repo ports.SCMRepo, headSHA stri
 
 	fp := gitlabFailedFingerprint(headSHA, failedChecks)
 
+	// The pipeline's own verdict allows for optional jobs, which the job list does not.
+	finished := ""
+	if ciState != domain.CIUnknown {
+		finished = string(ciState)
+	}
+
 	return ports.SCMCIObservation{
+		Finished:          finished,
 		Summary:           string(ciState),
 		HeadSHA:           headSHA,
 		FailedFingerprint: fp,

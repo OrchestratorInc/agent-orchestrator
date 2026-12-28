@@ -336,3 +336,13 @@ func TestPRWatchCreateListAndCancel(t *testing.T) {
 		t.Fatalf("cancel method=%s path=%s stdout=%q", lastMethod, lastPath, out)
 	}
 }
+
+func TestPRWatchRefusesCloud(t *testing.T) {
+	setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "ao-9")
+	for _, args := range [][]string{{"pr", "watch", "--on", "ci_finished"}, {"pr", "watch", "ls"}, {"pr", "watch", "cancel", "sub_1"}} {
+		if _, _, err := executeCLI(t, aliveDeps(), append(args, "--host", "cloud")...); ExitCode(err) != 2 || !strings.Contains(err.Error(), "not available for Orchestrator Cloud") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+}

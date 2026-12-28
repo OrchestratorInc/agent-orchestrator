@@ -30,6 +30,8 @@ type catalogTool struct {
 	// alwaysLoad keeps Claude Code from hiding the tool until the agent searches for it.
 	alwaysLoad       bool
 	session, noToken bool
+	// backgroundCI lists the tool only while Background CI is on.
+	backgroundCI bool
 	// ownSubagent lets the tool act on a subagent this session started, in any permission mode but plan.
 	ownSubagent   func(args map[string]any) bool
 	gate          func(*server, context.Context) error
@@ -78,7 +80,7 @@ func (t catalogTool) definition() *mcp.Tool {
 func (s *server) addCatalogTools() {
 	inSession, withToken := s.cfg.callerSession() != "", s.cfg.agentToken() != ""
 	for _, t := range catalog {
-		if t.session && !inSession || t.noToken && withToken {
+		if t.session && !inSession || t.noToken && withToken || t.backgroundCI && !s.cfg.BackgroundCI {
 			continue
 		}
 		s.mcp.AddTool(t.definition(), func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -488,8 +490,8 @@ func ownSession(t catalogTool) catalogTool {
 	return t
 }
 
-func alwaysLoaded(t catalogTool) catalogTool {
-	t.alwaysLoad = true
+func whileBackgroundCI(t catalogTool) catalogTool {
+	t.alwaysLoad, t.backgroundCI = true, true
 	return t
 }
 
@@ -648,7 +650,7 @@ var catalog = []catalogTool{
 		required: []string{"sessionId"},
 		call:     callPendingList,
 	},
-	routed("pr_status", "Get a session's pull requests", "Returns the pull requests a session owns, with state, CI and review. Orchestrator already polls these in the background; use pr_watch to wake up on CI, review, or merge events instead of polling.", false,
+	routed("pr_status", "Get a session's pull requests", "Returns the pull requests a session owns, with state, CI and review.", false,
 		map[string]any{"sessionId": sessionProp}, nil,
 		routeTool{method: http.MethodGet, path: "sessions/{sessionId}/pr", pick: func(m map[string]any) any {
 			return map[string]any{"prs": each(m["prs"], func(pr map[string]any) map[string]any {
@@ -777,13 +779,12 @@ var catalog = []catalogTool{
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/move-request",
 			pick: func(map[string]any) any { return map[string]any{"state": "proposed"} }})),
 	ownSession(routed("pr_claim", "Attach a pull request to this session", "Attaches an existing pull request to this session, by number or URL. It changes ownership only and checks out nothing. "+
-		"Once attached, Orchestrator watches its CI checks, reviews, comments and mergeability in the background; call pr_watch to wake up on specific events and end your turn instead of polling. "+
 		"It does not take a pull request from a session that owns it; use ao session claim-pr for that.", true,
 		map[string]any{"pr": stringProp("Pull request number or URL.")}, []string{"pr"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/pr/claim",
 			body: func(string, map[string]any) map[string]any { return map[string]any{"allowTakeover": false} },
 			pick: func(m map[string]any) any { return keep(m, "ok", "sessionId", "branchChanged", "takenOverFrom") }})),
-	alwaysLoaded(ownSession(routed("pr_watch", "Watch a pull request for events",
+	whileBackgroundCI(ownSession(routed("pr_watch", "Watch a pull request for events",
 		"Subscribes this session to Orchestrator's background PR watcher for one or more events, then returns immediately. "+
 			"Do not poll, sleep, or run gh pr checks --watch: call this and end your turn, and Orchestrator will wake you when the event occurs. "+
 			"Prefer ci_finished when waiting on CI so you wake on pass, fail, or no checks. "+

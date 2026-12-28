@@ -12,9 +12,10 @@ import (
 
 type subscriptionFakeStore struct {
 	*fakeStore
-	subs     map[string]domain.PRSubscription
-	details  map[string]domain.PullRequestDetails
-	closeErr error
+	subs       map[string]domain.PRSubscription
+	details    map[string]domain.PullRequestDetails
+	reserveErr error
+	settleErr  error
 }
 
 func newSubscriptionFakeStore() *subscriptionFakeStore {
@@ -28,7 +29,7 @@ func newSubscriptionFakeStore() *subscriptionFakeStore {
 func (s *subscriptionFakeStore) ListActivePRSubscriptionsByPR(_ context.Context, prURL string) ([]domain.PRSubscription, error) {
 	var out []domain.PRSubscription
 	for _, sub := range s.subs {
-		if sub.PRURL == prURL && sub.Status == domain.PRSubscriptionActive {
+		if sub.PRURL == prURL && sub.ClosedAt.IsZero() {
 			out = append(out, sub)
 		}
 	}
@@ -45,11 +46,8 @@ func (s *subscriptionFakeStore) UpdatePRSubscriptionBaseline(_ context.Context, 
 }
 
 func (s *subscriptionFakeStore) ClosePRSubscription(_ context.Context, id string, status domain.PRSubscriptionStatus, firedEvent domain.PRSubscriptionEvent, firedSummary string, at time.Time) (bool, error) {
-	if s.closeErr != nil {
-		return false, s.closeErr
-	}
 	sub, ok := s.subs[id]
-	if !ok || sub.Status != domain.PRSubscriptionActive {
+	if !ok || !sub.ClosedAt.IsZero() {
 		return false, nil
 	}
 	sub.Status = status
@@ -58,6 +56,61 @@ func (s *subscriptionFakeStore) ClosePRSubscription(_ context.Context, id string
 	sub.ClosedAt = at
 	s.subs[id] = sub
 	return true, nil
+}
+
+func (s *subscriptionFakeStore) ReservePRSubscription(_ context.Context, sub domain.PRSubscription) (bool, error) {
+	if s.reserveErr != nil {
+		return false, s.reserveErr
+	}
+	row, ok := s.subs[sub.ID]
+	if !ok || row.Status != domain.PRSubscriptionActive {
+		return false, nil
+	}
+	row.Status, row.DeliveryID, row.DeliveryHead, row.DeliveryCI = domain.PRSubscriptionPending, sub.DeliveryID, sub.DeliveryHead, sub.DeliveryCI
+	row.FiredEvent, row.FiredSummary = sub.FiredEvent, sub.FiredSummary
+	s.subs[sub.ID] = row
+	return true, nil
+}
+
+func (s *subscriptionFakeStore) ListPRSubscriptionDelivery(_ context.Context, deliveryID string) ([]domain.PRSubscription, error) {
+	var out []domain.PRSubscription
+	for _, sub := range s.subs {
+		if deliveryID != "" && sub.DeliveryID == deliveryID {
+			out = append(out, sub)
+		}
+	}
+	return out, nil
+}
+
+func (s *subscriptionFakeStore) SettlePRSubscriptionDelivery(_ context.Context, id domain.SessionID, deliveryID string, acceptedAt time.Time) error {
+	if s.settleErr != nil {
+		return s.settleErr
+	}
+	for key, sub := range s.subs {
+		if sub.SessionID != id || sub.DeliveryID != deliveryID || sub.Status != domain.PRSubscriptionPending {
+			continue
+		}
+		if acceptedAt.IsZero() {
+			sub.Status, sub.DeliveryID, sub.DeliveryHead, sub.DeliveryCI = domain.PRSubscriptionActive, "", "", ""
+			sub.FiredEvent, sub.FiredSummary = "", ""
+		} else {
+			sub.Status, sub.ClosedAt = domain.PRSubscriptionFired, acceptedAt
+		}
+		s.subs[key] = sub
+	}
+	return nil
+}
+
+// observe stores the PR facts as the observer does before it calls the lifecycle, then applies the observation.
+func (s *subscriptionFakeStore) observe(t *testing.T, m *Manager, owner domain.SessionID, o ports.SCMObservation) {
+	t.Helper()
+	s.prs[owner] = []domain.PullRequest{{
+		URL: o.PR.URL, Number: o.PR.Number, SessionID: owner, HeadSHA: o.PR.HeadSHA, SourceBranch: "feat/x",
+		CI: domain.CIState(o.CI.Summary), Draft: o.PR.Draft, Merged: o.PR.Merged, Closed: o.PR.Closed,
+	}}
+	if err := m.ApplySCMObservation(ctx, owner, o); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (s *subscriptionFakeStore) GetPRDetails(_ context.Context, prURL string) (domain.PullRequestDetails, bool, error) {
@@ -74,7 +127,6 @@ func TestPRSubscriptionWakesWorkerOnCIPassedAndMarksFiredOnce(t *testing.T) {
 
 	prURL := "https://github.com/acme/repo/pull/42"
 	st.sessions["mer-1"] = working("mer-1")
-	st.prs["mer-1"] = []domain.PullRequest{{URL: prURL, Number: 42, SessionID: "mer-1", HeadSHA: "sha-new", CI: domain.CIPending}}
 	st.subs["sub_1"] = domain.PRSubscription{
 		ID:        "sub_1",
 		SessionID: "mer-1",
@@ -94,9 +146,7 @@ func TestPRSubscriptionWakesWorkerOnCIPassedAndMarksFiredOnce(t *testing.T) {
 		PR:      ports.SCMPRObservation{URL: prURL, Number: 42, HeadSHA: "sha-old"},
 		CI:      ports.SCMCIObservation{Summary: string(domain.CIPassing), HeadSHA: "sha-old"},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", staleObs); err != nil {
-		t.Fatal(err)
-	}
+	st.observe(t, m, "mer-1", staleObs)
 	if got := msg.sent(); len(got) != 0 {
 		t.Fatalf("stale head fired unexpectedly: %q", got)
 	}
@@ -107,9 +157,7 @@ func TestPRSubscriptionWakesWorkerOnCIPassedAndMarksFiredOnce(t *testing.T) {
 		PR:      ports.SCMPRObservation{URL: prURL, Number: 42, HeadSHA: "sha-new"},
 		CI:      ports.SCMCIObservation{Summary: string(domain.CIPending), HeadSHA: "sha-new"},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", pendingObs); err != nil {
-		t.Fatal(err)
-	}
+	st.observe(t, m, "mer-1", pendingObs)
 	if got := msg.sent(); len(got) != 0 || !st.subs["sub_1"].Baseline.SawExpectedHead {
 		t.Fatalf("pending obs: sent=%q sawExpectedHead=%v", got, st.subs["sub_1"].Baseline.SawExpectedHead)
 	}
@@ -121,9 +169,7 @@ func TestPRSubscriptionWakesWorkerOnCIPassedAndMarksFiredOnce(t *testing.T) {
 		CI:      ports.SCMCIObservation{Summary: string(domain.CIPassing), HeadSHA: "sha-new", Checks: []ports.SCMCheckObservation{{Name: "ci-ok", Status: "passed"}}},
 		Review:  ports.SCMReviewObservation{Decision: string(domain.ReviewApproved)},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", passObs); err != nil {
-		t.Fatal(err)
-	}
+	st.observe(t, m, "mer-1", passObs)
 	got := msg.sent()
 	if len(got) != 1 {
 		t.Fatalf("sends = %d, want 1: %q", len(got), got)
@@ -138,9 +184,7 @@ func TestPRSubscriptionWakesWorkerOnCIPassedAndMarksFiredOnce(t *testing.T) {
 	}
 
 	// Subsequent identical poll must not re-fire.
-	if err := m.ApplySCMObservation(ctx, "mer-1", passObs); err != nil {
-		t.Fatal(err)
-	}
+	st.observe(t, m, "mer-1", passObs)
 	if len(msg.sent()) != 1 {
 		t.Fatalf("subscription fired twice: %q", msg.sent())
 	}
@@ -170,17 +214,13 @@ func TestPRSubscriptionCIFinishedFiresAfterNoChecksGrace(t *testing.T) {
 		PR:      ports.SCMPRObservation{URL: prURL, Number: 7, HeadSHA: "abcdef123456"},
 		CI:      ports.SCMCIObservation{Summary: string(domain.CIUnknown), HeadSHA: "abcdef123456", NoChecks: true},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", obs); err != nil {
-		t.Fatal(err)
-	}
+	st.observe(t, m, "mer-1", obs)
 	if len(msg.sent()) != 0 {
 		t.Fatalf("fired before grace elapsed: %q", msg.sent())
 	}
 
 	now = now.Add(prSubscriptionNoChecksGrace)
-	if err := m.ApplySCMObservation(ctx, "mer-1", obs); err != nil {
-		t.Fatal(err)
-	}
+	st.observe(t, m, "mer-1", obs)
 	got := msg.sent()
 	if len(got) != 1 || !strings.Contains(got[0], "No CI checks ran") {
 		t.Fatalf("expected no-checks fire, got: %q", got)
@@ -221,9 +261,7 @@ func TestPRSubscriptionWakesDifferentSubscriberWhenParentPRMerges(t *testing.T) 
 		Fetched: true,
 		PR:      ports.SCMPRObservation{URL: parentURL, Number: 100, Merged: true, HeadSHA: "deadbeef"},
 	}
-	if err := m.ApplySCMObservation(ctx, "parent", mergedObs); err != nil {
-		t.Fatal(err)
-	}
+	st.observe(t, m, "parent", mergedObs)
 	if len(msg.sent()) != 1 || len(msg.ids) != 1 || msg.ids[0] != "child" {
 		t.Fatalf("expected only child to wake, got ids=%v msgs=%q", msg.ids, msg.sent())
 	}
@@ -269,9 +307,7 @@ func TestPRSubscriptionDraftToReadyWaitsForFullCI(t *testing.T) {
 		PR:      ports.SCMPRObservation{URL: prURL, Number: 13477, HeadSHA: "sha-1", Draft: true},
 		CI:      ports.SCMCIObservation{Summary: string(domain.CIPassing), HeadSHA: "sha-1", Checks: []ports.SCMCheckObservation{{Name: "ci-ok", Status: "passed"}}},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", stillDraft); err != nil {
-		t.Fatal(err)
-	}
+	st.observe(t, m, "mer-1", stillDraft)
 	if len(msg.sent()) != 0 {
 		t.Fatalf("fired while still draft: %q", msg.sent())
 	}
@@ -282,9 +318,7 @@ func TestPRSubscriptionDraftToReadyWaitsForFullCI(t *testing.T) {
 		PR:      ports.SCMPRObservation{URL: prURL, Number: 13477, HeadSHA: "sha-1", Draft: false},
 		CI:      ports.SCMCIObservation{Summary: string(domain.CIPassing), HeadSHA: "sha-1", Checks: []ports.SCMCheckObservation{{Name: "ci-ok", Status: "passed"}}},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", justReady); err != nil {
-		t.Fatal(err)
-	}
+	st.observe(t, m, "mer-1", justReady)
 	if len(msg.sent()) != 0 || st.subs["sub_draft"].Baseline.ReadyObservedAt.IsZero() {
 		t.Fatalf("just ready should wait out grace: sent=%q readyAt=%v", msg.sent(), st.subs["sub_draft"].Baseline.ReadyObservedAt)
 	}
@@ -296,9 +330,7 @@ func TestPRSubscriptionDraftToReadyWaitsForFullCI(t *testing.T) {
 		PR:      ports.SCMPRObservation{URL: prURL, Number: 13477, HeadSHA: "sha-1", Draft: false},
 		CI:      ports.SCMCIObservation{Summary: string(domain.CIPending), HeadSHA: "sha-1", Checks: []ports.SCMCheckObservation{{Name: "ci-ok", Status: "queued"}, {Name: "go-test", Status: "in_progress"}}},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", pendingFull); err != nil {
-		t.Fatal(err)
-	}
+	st.observe(t, m, "mer-1", pendingFull)
 	if len(msg.sent()) != 0 || !st.subs["sub_draft"].Baseline.SawNonPassingCI {
 		t.Fatalf("pending full CI should not fire yet: sent=%q sawNonPassing=%v", msg.sent(), st.subs["sub_draft"].Baseline.SawNonPassingCI)
 	}
@@ -309,15 +341,13 @@ func TestPRSubscriptionDraftToReadyWaitsForFullCI(t *testing.T) {
 		PR:      ports.SCMPRObservation{URL: prURL, Number: 13477, HeadSHA: "sha-1", Draft: false},
 		CI:      ports.SCMCIObservation{Summary: string(domain.CIPassing), HeadSHA: "sha-1", Checks: []ports.SCMCheckObservation{{Name: "ci-ok", Status: "passed"}, {Name: "go-test", Status: "passed"}}},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", passedFull); err != nil {
-		t.Fatal(err)
-	}
+	st.observe(t, m, "mer-1", passedFull)
 	if len(msg.sent()) != 1 || st.subs["sub_draft"].Status != domain.PRSubscriptionFired {
 		t.Fatalf("expected one fire after full CI passed, got sends=%d status=%s", len(msg.sent()), st.subs["sub_draft"].Status)
 	}
 }
 
-func TestPRSubscriptionSelfHealsAfterTransientCloseFailure(t *testing.T) {
+func TestPRSubscriptionSelfHealsAfterTransientSettleFailure(t *testing.T) {
 	st := newSubscriptionFakeStore()
 	msg := &fakeMessenger{}
 	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
@@ -336,25 +366,167 @@ func TestPRSubscriptionSelfHealsAfterTransientCloseFailure(t *testing.T) {
 		CreatedAt: now,
 	}
 
-	st.closeErr = context.DeadlineExceeded
+	st.settleErr = context.DeadlineExceeded
 	passObs := ports.SCMObservation{
 		Fetched: true,
 		PR:      ports.SCMPRObservation{URL: prURL, Number: 55, HeadSHA: "sha-55"},
 		CI:      ports.SCMCIObservation{Summary: string(domain.CIPassing), HeadSHA: "sha-55"},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", passObs); err != nil {
-		t.Fatal(err)
-	}
-	if len(msg.sent()) != 1 || st.subs["sub_heal"].Status != domain.PRSubscriptionActive {
-		t.Fatalf("expected 1 send and still-active row after close error, sends=%d status=%s", len(msg.sent()), st.subs["sub_heal"].Status)
+	st.observe(t, m, "mer-1", passObs)
+	if len(msg.sent()) != 1 || st.subs["sub_heal"].Status != domain.PRSubscriptionPending {
+		t.Fatalf("expected 1 send and still-pending row after settle error, sends=%d status=%s", len(msg.sent()), st.subs["sub_heal"].Status)
 	}
 
 	// Next poll heals the DB status without sending a second wake.
-	st.closeErr = nil
-	if err := m.ApplySCMObservation(ctx, "mer-1", passObs); err != nil {
-		t.Fatal(err)
-	}
+	st.settleErr = nil
+	st.observe(t, m, "mer-1", passObs)
 	if len(msg.sent()) != 1 || st.subs["sub_heal"].Status != domain.PRSubscriptionFired {
 		t.Fatalf("expected self-heal without double wake, sends=%d status=%s", len(msg.sent()), st.subs["sub_heal"].Status)
+	}
+}
+
+const watchedPR = "https://github.com/acme/repo/pull/9"
+
+func watch(id string, events ...domain.PRSubscriptionEvent) domain.PRSubscription {
+	return domain.PRSubscription{ID: id, SessionID: "mer-1", PRURL: watchedPR, PRNumber: 9, Events: events, Status: domain.PRSubscriptionActive}
+}
+
+func watchedObservation(ci domain.CIState, head string) ports.SCMObservation {
+	o := ports.SCMObservation{
+		Fetched: true,
+		PR:      ports.SCMPRObservation{URL: watchedPR, Number: 9, HeadSHA: head},
+		CI:      ports.SCMCIObservation{Summary: string(ci), Finished: string(ci), HeadSHA: head},
+	}
+	if ci == domain.CIFailing {
+		check := ports.SCMCheckObservation{Name: "build", Status: string(domain.PRCheckFailed), LogTail: "boom"}
+		o.CI.Checks, o.CI.FailedChecks = []ports.SCMCheckObservation{check}, []ports.SCMCheckObservation{check}
+	}
+	return o
+}
+
+func watchingChat(state domain.ActivityState) (*Manager, *subscriptionFakeStore, *fakeMessenger) {
+	st, msg := newSubscriptionFakeStore(), &fakeMessenger{}
+	m := New(st, msg)
+	rec := working("mer-1")
+	rec.Mode, rec.Activity.State, rec.Metadata.WorkspacePath = domain.SessionModeChat, state, "/tmp/wt"
+	st.sessions["mer-1"] = rec
+	return m, st, msg
+}
+
+func TestOwnerWatchJoinsTheCIFailureAndCannotSwallowIt(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityActive)
+	queue := &fakeSteerChatQueue{msg: msg, steered: true}
+	m.SetChatQueue(queue)
+	m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
+	m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "c1" }
+	st.subs["sub_a"] = watch("sub_a", domain.PREventCIFinished)
+	st.subs["sub_b"] = watch("sub_b", domain.PREventCIFailed)
+
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+	if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "sub_a") || !strings.Contains(got[0], "sub_b") || !strings.Contains(got[0], "boom") {
+		t.Fatalf("want one CI message naming both watches, got %q", got)
+	}
+	if queue.steerCalls() != 1 || queue.released() != 0 {
+		t.Fatalf("a joined watch downgraded the steer: steers=%d releases=%d", queue.steerCalls(), queue.released())
+	}
+	clientID := msg.clientIDs[0]
+	if _, err := st.ClosePRSubscription(ctx, "sub_a", domain.PRSubscriptionCanceled, "", "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if stale, reason, err := m.QueuedNudgeStale(ctx, "mer-1", clientID); stale || err != nil {
+		t.Fatalf("a canceled watch dropped the CI failure: %q %v", reason, err)
+	}
+	m.ChatTurnsDispatched("mer-1", []string{clientID})
+	if a, b := st.subs["sub_a"].Status, st.subs["sub_b"].Status; a != domain.PRSubscriptionCanceled || b != domain.PRSubscriptionFired {
+		t.Fatalf("after dispatch: sub_a=%s sub_b=%s", a, b)
+	}
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+	if got := msg.sent(); len(got) != 1 {
+		t.Fatalf("the same failure was sent again: %q", got)
+	}
+
+	m.VerifySteeredCI(ctx, "mer-1", []string{clientID})
+	if got := msg.sent(); len(got) != 2 || !strings.Contains(got[1], "Follow-up:") {
+		t.Fatalf("an acknowledged watch stopped the post-turn check: %q", got)
+	}
+}
+
+func TestCIFailureGoesOutWhenItsWatchCannotBeReserved(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityIdle)
+	m.SetChatQueue(&fakeChatQueue{})
+	st.subs["sub_a"] = watch("sub_a", domain.PREventCIFinished)
+	st.reserveErr = context.DeadlineExceeded
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+	if got := msg.sent(); len(got) != 1 || strings.Contains(got[0], "sub_a") || st.subs["sub_a"].Status != domain.PRSubscriptionActive {
+		t.Fatalf("sent=%q status=%s", got, st.subs["sub_a"].Status)
+	}
+}
+
+func TestDroppedWakeReopensTheWatchAndReadsThePRAgain(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityActive)
+	m.SetChatQueue(&fakeChatQueue{})
+	var refreshed []string
+	m.SetPRRefresher(func(prURL string) { refreshed = append(refreshed, prURL) })
+	st.subs["sub_a"] = watch("sub_a", domain.PREventCIPassed)
+
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIPassing, "c1"))
+	if len(msg.clientIDs) != 1 || st.subs["sub_a"].Status != domain.PRSubscriptionPending {
+		t.Fatalf("sent=%q status=%s", msg.sent(), st.subs["sub_a"].Status)
+	}
+	clientID := msg.clientIDs[0]
+	st.prs["mer-1"][0].HeadSHA, st.prs["mer-1"][0].CI = "c2", domain.CIPending
+	if stale, _, err := m.QueuedNudgeStale(ctx, "mer-1", clientID); !stale || err != nil {
+		t.Fatalf("a wake for the previous head is stale: stale=%v err=%v", stale, err)
+	}
+	if err := m.QueuedNudgeDropped(ctx, "mer-1", clientID); err != nil {
+		t.Fatal(err)
+	}
+	if st.subs["sub_a"].Status != domain.PRSubscriptionActive || len(refreshed) != 1 || refreshed[0] != watchedPR {
+		t.Fatalf("status=%s refreshed=%v", st.subs["sub_a"].Status, refreshed)
+	}
+	st.observe(t, m, "mer-1", watchedObservation(domain.CIPassing, "c2"))
+	if len(msg.sent()) != 2 {
+		t.Fatalf("the re-opened watch did not fire for the new head: %q", msg.sent())
+	}
+}
+
+func TestUncertainSteerSettlesItsWatchAfterTheTurn(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityActive)
+	m.SetChatQueue(&fakeSteerChatQueue{msg: msg, steered: true, err: context.DeadlineExceeded})
+	m.SetBackgroundCIEnabled(func(context.Context) bool { return true })
+	remote := "c1"
+	m.ciSteer.remoteSHA = func(context.Context, string, string) string { return remote }
+	st.subs["sub_a"] = watch("sub_a", domain.PREventCIFinished)
+
+	for range 2 {
+		st.observe(t, m, "mer-1", watchedObservation(domain.CIFailing, "c1"))
+	}
+	if len(msg.sent()) != 1 || st.subs["sub_a"].Status != domain.PRSubscriptionPending {
+		t.Fatalf("while the turn runs: sent=%q status=%s", msg.sent(), st.subs["sub_a"].Status)
+	}
+	remote = "c2"
+	m.VerifySteeredCI(ctx, "mer-1", msg.clientIDs[:1])
+	if len(msg.sent()) != 1 || st.subs["sub_a"].Status != domain.PRSubscriptionFired {
+		t.Fatalf("after a pushed fix: sent=%q status=%s", msg.sent(), st.subs["sub_a"].Status)
+	}
+}
+
+func TestExplicitHeadIsSupersededOnlyByAPushAfterTheWatchBegan(t *testing.T) {
+	sub := watch("sub_a", domain.PREventCIFinished)
+	sub.HeadSHA, sub.Baseline.ExplicitHead = "want", true
+	fire := func(head string) domain.PRSubscriptionEvent {
+		event, _, baseline, _ := evaluatePRSubscription(sub, "mer-1", ports.PRObservation{URL: watchedPR, CI: domain.CIPassing}, nil, head, nil, nil, nil, false, "", time.Now())
+		if baseline != nil {
+			sub.Baseline = *baseline
+		}
+		return event
+	}
+	for _, step := range []struct {
+		head string
+		want domain.PRSubscriptionEvent
+	}{{"", ""}, {"old", ""}, {"old", ""}, {"other", domain.PREventSuperseded}} {
+		if got := fire(step.head); got != step.want {
+			t.Fatalf("head %q fired %q, want %q", step.head, got, step.want)
+		}
 	}
 }

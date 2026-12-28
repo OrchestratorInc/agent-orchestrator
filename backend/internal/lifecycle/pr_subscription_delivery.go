@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func (m *Manager) awaitingOwnerWatch(ctx context.Context, id domain.SessionID) (bool, error) {
@@ -34,8 +35,11 @@ func (m *Manager) awaitingOwnerWatch(ctx context.Context, id domain.SessionID) (
 	return false, nil
 }
 
-func (m *Manager) recoverSubscription(ctx context.Context, store prSubscriptionStore, sub domain.PRSubscription) (bool, error) {
+func (m *Manager) recoverSubscription(ctx context.Context, store prSubscriptionStore, sub domain.PRSubscription, active bool) (bool, error) {
 	defer m.react.lockKey("flush:" + string(sub.SessionID))()
+	if m.steerUnverified(sub.DeliveryID, active) {
+		return true, nil
+	}
 	key, _ := domain.PRNudgeKeyFromClientID(sub.DeliveryID)
 	if chat, ok := m.store.(reviewNoticeChatStore); ok {
 		state, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, sub.SessionID, sub.DeliveryID)
@@ -49,7 +53,8 @@ func (m *Manager) recoverSubscription(ctx context.Context, store prSubscriptionS
 			case state == domain.TurnStateQueued:
 				return true, nil
 			default:
-				return false, m.QueuedNudgeDropped(ctx, sub.SessionID, sub.DeliveryID)
+				_, err := m.dropQueuedNudge(ctx, sub.SessionID, sub.DeliveryID)
+				return false, err
 			}
 		}
 	}
@@ -77,9 +82,56 @@ func (m *Manager) ackSubscription(ctx context.Context, id domain.SessionID, clie
 	}
 }
 
+// releaseWatch re-opens the watches still waiting on clientID's delivery and reports whether there were any.
+func (m *Manager) releaseWatch(ctx context.Context, id domain.SessionID, clientID string) (bool, error) {
+	store, ok := m.store.(prSubscriptionStore)
+	if !ok || !strings.HasSuffix(clientID, ".watch") {
+		return false, nil
+	}
+	subs, err := store.ListPRSubscriptionDelivery(ctx, clientID)
+	if err != nil {
+		return false, err
+	}
+	if !slices.ContainsFunc(subs, func(sub domain.PRSubscription) bool { return sub.Status == domain.PRSubscriptionPending }) {
+		return false, nil
+	}
+	return true, store.SettlePRSubscriptionDelivery(ctx, id, clientID, time.Time{})
+}
+
+func (m *Manager) reopenWatch(ctx context.Context, id domain.SessionID, clientID, prURL string) {
+	released, err := m.releaseWatch(ctx, id, clientID)
+	if err != nil {
+		slog.Default().WarnContext(ctx, "lifecycle: re-open PR watch", "session", id, "err", err)
+	}
+	if released {
+		m.refreshPR(prURL)
+	}
+}
+
+// SetPRRefresher wires the observer's targeted refresh: a watch whose queued wake was dropped needs the PR read again.
+func (m *Manager) SetPRRefresher(refresh func(prURL string)) {
+	m.batch.mu.Lock()
+	defer m.batch.mu.Unlock()
+	m.batch.refreshPR = refresh
+}
+
+func (m *Manager) refreshPR(prURL string) {
+	m.batch.mu.Lock()
+	refresh := m.batch.refreshPR
+	m.batch.mu.Unlock()
+	if refresh != nil && prURL != "" {
+		refresh(prURL)
+	}
+}
+
+func watchNudgeKeySig(sub domain.PRSubscription) (key, sig string) {
+	return "sub:" + sub.PRURL + ":" + sub.ID, string(sub.FiredEvent) + ":" + sub.DeliveryHead
+}
+
 func recordCombinedWatches(n pendingNudge, sent map[string]string) {
 	for _, sub := range n.watches {
-		sent["sub:"+sub.PRURL+":"+sub.ID] = string(sub.FiredEvent) + ":" + sub.DeliveryHead
+		key, sig := watchNudgeKeySig(sub)
+		sent[key] = sig
 	}
 }
 
@@ -104,12 +156,15 @@ func failureWatch(n pendingNudge) bool {
 		(n.watches[0].FiredEvent == domain.PREventCIFailed || n.watches[0].FiredEvent == domain.PREventCIFinished)
 }
 
-func (m *Manager) prepareSubscriptions(ctx context.Context, id domain.SessionID, prs []prBatch) error {
+// prepareSubscriptions reserves the watches of a flush and joins the owner's CI failure watches to a CI nudge that is
+// due. A watch it cannot reserve leaves the flush, so other feedback still goes out.
+func (m *Manager) prepareSubscriptions(ctx context.Context, id domain.SessionID, prs []prBatch, parked, conflict bool) {
 	store, ok := m.store.(prSubscriptionStore)
 	if !ok {
-		return nil
+		return
 	}
 	skipped := map[string]string{}
+	failed := false
 	for i, pr := range prs {
 		if !slices.ContainsFunc(pr.nudges, func(n pendingNudge) bool { return len(n.watches) > 0 }) {
 			continue
@@ -117,11 +172,7 @@ func (m *Manager) prepareSubscriptions(ctx context.Context, id domain.SessionID,
 		ci := slices.IndexFunc(pr.nudges, func(n pendingNudge) bool { return strings.HasPrefix(n.key, "ci:") })
 		if ci >= 0 {
 			n := &pr.nudges[ci]
-			due, _, err := m.nudgeDue(ctx, pr.url, n.key, n.sig, 0)
-			if err != nil {
-				return err
-			}
-			if due {
+			if due, _, err := m.nudgeDue(ctx, pr.url, n.key, n.sig, 0); err == nil && due {
 				for _, watch := range pr.nudges {
 					if failureWatch(watch) {
 						n.watches = append(n.watches, watch.watches...)
@@ -139,39 +190,69 @@ func (m *Manager) prepareSubscriptions(ctx context.Context, id domain.SessionID,
 				continue
 			}
 			clientID := sendOnceNudgeClientID(n.key, n.sig) + ".watch"
-			watches := n.watches
-			n.watches = nil
-			for _, sub := range watches {
-				sub.DeliveryID = clientID
-				reserved, err := store.ReservePRSubscription(ctx, sub)
-				if err != nil {
-					return err
+			reserved, err := m.reserveWatches(ctx, store, id, n.watches, clientID)
+			if err != nil {
+				failed = true
+				slog.Default().WarnContext(ctx, "lifecycle: reserve PR watch", "session", id, "pr", pr.url, "err", err)
+			} else {
+				for _, sub := range n.watches {
+					if !slices.ContainsFunc(reserved, func(r domain.PRSubscription) bool { return r.ID == sub.ID }) {
+						key, sig := watchNudgeKeySig(sub)
+						skipped[key] = sig
+					}
 				}
-				if !reserved {
-					continue
+			}
+			n.watches = reserved
+			combined := strings.HasPrefix(n.key, "ci:")
+			if len(reserved) == 0 {
+				if combined {
+					out = append(out, n)
 				}
-				n.watches = append(n.watches, sub)
-				if strings.HasPrefix(n.key, "ci:") {
+				continue
+			}
+			n.clientID = clientID
+			if combined {
+				for _, sub := range reserved {
 					n.msg += fmt.Sprintf("\nPR watch %s (%s)", sub.ID, sub.FiredEvent)
 					if sub.Note != "" {
 						n.msg += " — " + domain.SanitizeControlChars(sub.Note)
 					}
 				}
 			}
-			if len(n.watches) != 0 {
-				n.clientID = clientID
-			} else if strings.HasPrefix(n.key, "sub:") {
-				skipped[n.key] = n.sig
-				continue
-			}
 			out = append(out, n)
 		}
 		prs[i].nudges = out
 	}
 	if len(skipped) > 0 {
-		m.forget(id, prs, skipped, false, false)
+		m.forget(id, prs, skipped, parked, conflict)
 	}
-	return nil
+	if failed {
+		m.retryLater(id)
+	}
+}
+
+func (m *Manager) reserveWatches(ctx context.Context, store prSubscriptionStore, id domain.SessionID, watches []domain.PRSubscription, clientID string) ([]domain.PRSubscription, error) {
+	var reserved []domain.PRSubscription
+	var err error
+	for _, sub := range watches {
+		sub.DeliveryID = clientID
+		ok, reserveErr := store.ReservePRSubscription(ctx, sub)
+		if reserveErr != nil {
+			err = reserveErr
+			break
+		}
+		if ok {
+			reserved = append(reserved, sub)
+		}
+	}
+	stale := false
+	if err == nil && len(reserved) > 0 {
+		stale, err = m.subscriptionDeliveryStale(ctx, id, clientID)
+	}
+	if err != nil || stale {
+		return nil, errors.Join(err, store.SettlePRSubscriptionDelivery(context.WithoutCancel(ctx), id, clientID, time.Time{}))
+	}
+	return reserved, nil
 }
 
 func (m *Manager) subscriptionDeliveryStale(ctx context.Context, id domain.SessionID, clientID string) (bool, error) {
@@ -192,8 +273,14 @@ func (m *Manager) subscriptionDeliveryStale(ctx context.Context, id domain.Sessi
 			continue
 		}
 		pr, found, err := m.store.GetPR(ctx, sub.PRURL)
-		if err != nil || !found || pr.Merged || pr.Closed || (sub.DeliveryHead != "" && pr.HeadSHA != sub.DeliveryHead) {
+		if err != nil {
 			return true, err
+		}
+		if !found {
+			continue
+		}
+		if pr.Merged || pr.Closed || (sub.DeliveryHead != "" && pr.HeadSHA != sub.DeliveryHead) {
+			return true, nil
 		}
 		switch sub.FiredEvent {
 		case domain.PREventCIPassed, domain.PREventCIFailed, domain.PREventCIFinished:
@@ -207,7 +294,7 @@ func (m *Manager) subscriptionDeliveryStale(ctx context.Context, id domain.Sessi
 						return true, err
 					}
 					for _, ch := range checks {
-						if (ch.CommitHash == "" || ch.CommitHash == pr.HeadSHA) && (pr.CI == domain.CIUnknown || ch.Status == domain.PRCheckQueued || ch.Status == domain.PRCheckInProgress) {
+						if (ch.CommitHash == "" || ch.CommitHash == pr.HeadSHA) && (ch.Status == domain.PRCheckQueued || ch.Status == domain.PRCheckInProgress) {
 							return true, nil
 						}
 					}

@@ -94,8 +94,15 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 		return CreatePRSubscriptionResult{}, err
 	}
 	baseline.ExplicitHead = expectedHeadSHA != ""
+	if expectedHeadSHA != "" && pr.HeadSHA != "" && expectedHeadSHA != pr.HeadSHA {
+		for _, root := range s.sessionCheckouts(ctx, rec) {
+			if gitIsAncestor(ctx, root, expectedHeadSHA, pr.HeadSHA) {
+				return CreatePRSubscriptionResult{}, apierr.Invalid("INVALID_PR_SUBSCRIPTION", "headSha was already superseded: the PR now points to "+pr.HeadSHA, nil)
+			}
+		}
+	}
 	if expectedHeadSHA == "" && pr.SessionID == id && pr.SourceBranch != "" {
-		if pushed := s.detectPushedHeadSHA(ctx, rec, pr.SourceBranch); pushed != "" && pushed != pr.HeadSHA {
+		if pushed := s.detectPushedHeadSHA(ctx, rec, pr.SourceBranch, pr.HeadSHA); pushed != "" && pushed != pr.HeadSHA {
 			expectedHeadSHA = pushed
 		}
 	}
@@ -318,7 +325,29 @@ func (s *Service) buildPRSubscriptionBaseline(ctx context.Context, pr domain.Pul
 	return baseline, nil
 }
 
-func (s *Service) detectPushedHeadSHA(ctx context.Context, rec domain.SessionRecord, sourceBranch string) string {
+// detectPushedHeadSHA returns a push the observer has not seen yet. A tracking ref behind the PR's known head, or one
+// that cannot be compared with it, is out of date and returns nothing.
+func (s *Service) detectPushedHeadSHA(ctx context.Context, rec domain.SessionRecord, sourceBranch, knownHead string) string {
+	ref := "refs/remotes/origin/" + sourceBranch
+	for _, root := range s.sessionCheckouts(ctx, rec) {
+		branchOut, err := gitWorkspaceOutput(ctx, root, "rev-parse", "--abbrev-ref", "HEAD")
+		if err != nil || strings.TrimSpace(branchOut) != sourceBranch {
+			continue
+		}
+		shaOut, err := gitWorkspaceOutput(ctx, root, "rev-parse", "--verify", ref)
+		sha := strings.TrimSpace(shaOut)
+		if err != nil || sha == "" {
+			continue
+		}
+		if knownHead != "" && (!gitCommitExists(ctx, root, knownHead) || gitIsAncestor(ctx, root, sha, knownHead)) {
+			return ""
+		}
+		return sha
+	}
+	return ""
+}
+
+func (s *Service) sessionCheckouts(ctx context.Context, rec domain.SessionRecord) []string {
 	var roots []string
 	if worktrees, err := s.store.ListSessionWorktrees(ctx, rec.ID); err == nil {
 		for _, wt := range worktrees {
@@ -330,17 +359,5 @@ func (s *Service) detectPushedHeadSHA(ctx context.Context, rec domain.SessionRec
 	if root := strings.TrimSpace(rec.Metadata.WorkspacePath); root != "" {
 		roots = append(roots, root)
 	}
-	ref := "refs/remotes/origin/" + sourceBranch
-	for _, root := range roots {
-		branchOut, err := gitWorkspaceOutput(ctx, root, "rev-parse", "--abbrev-ref", "HEAD")
-		if err != nil || strings.TrimSpace(branchOut) != sourceBranch {
-			continue
-		}
-		if shaOut, err := gitWorkspaceOutput(ctx, root, "rev-parse", "--verify", ref); err == nil {
-			if sha := strings.TrimSpace(shaOut); sha != "" {
-				return sha
-			}
-		}
-	}
-	return ""
+	return roots
 }

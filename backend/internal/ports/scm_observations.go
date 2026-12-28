@@ -246,10 +246,12 @@ type SCMPRObservation struct {
 
 // SCMCIObservation carries aggregate CI state plus failing-check details.
 type SCMCIObservation struct {
-	Finished string
-	NoChecks bool
 	// Summary is AO's normalized aggregate CI state: unknown, pending, passing, or failing.
 	Summary string
+	// Finished is Summary once every check has ended; empty when the provider leaves it to Checks.
+	Finished string
+	// NoChecks means the provider confirmed HeadSHA has no checks.
+	NoChecks bool
 	// HeadSHA is the commit SHA that the check data applies to.
 	HeadSHA string
 	// FailedFingerprint is a stable semantic signature of current failing checks.

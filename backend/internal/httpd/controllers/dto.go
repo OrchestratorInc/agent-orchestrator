@@ -2309,7 +2309,7 @@ type PRSubscriptionDTO struct {
 	Events       []string         `json:"events"`
 	Note         string           `json:"note,omitempty"`
 	HeadSHA      string           `json:"headSha,omitempty"`
-	Status       string           `json:"status" enum:"active,fired,canceled"`
+	Status       string           `json:"status" enum:"active,pending,fired,canceled"`
 	FiredEvent   string           `json:"firedEvent,omitempty"`
 	FiredSummary string           `json:"firedSummary,omitempty"`
 	CreatedAt    time.Time        `json:"createdAt"`

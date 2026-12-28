@@ -4745,7 +4745,7 @@ func TestPRSubscriptionsDiscoverTerminatedOwnerAndBoundGracePolls(t *testing.T) 
 	if subj == nil || subj.session.ID != "parent" {
 		t.Fatalf("expected terminated owner's subscribed PR to stay discovered under parent, got %#v", subj)
 	}
-	if obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR) {
+	if obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR, now) {
 		t.Fatal("ci_passed on CIUnknown must not force unconditional refetches")
 	}
 
@@ -4758,7 +4758,28 @@ func TestPRSubscriptionsDiscoverTerminatedOwnerAndBoundGracePolls(t *testing.T) 
 		Events:    []domain.PRSubscriptionEvent{domain.PREventCIFinished},
 		Status:    domain.PRSubscriptionActive,
 	}}
-	if !obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR) {
+	if !obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR, now) {
 		t.Fatal("ci_finished on CIUnknown should promote during the no-checks grace window")
+	}
+	now = now.Add(time.Hour)
+	if !obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR, now.Add(-time.Hour)) {
+		t.Fatal("a grace that ended while no poll ran still needs one read")
+	}
+	if obs.hasActivePRSubscriptionNeedingGracePoll(context.Background(), parentPR, now) {
+		t.Fatal("a read after the grace must end the extra polls")
+	}
+
+	parentPR.Merged, parentPR.MetadataHash, parentPR.CIHash = true, "m", "c"
+	base.prs["parent"] = []domain.PullRequest{parentPR}
+	ended := map[string]*subject{key: {session: base.sessions[0], repo: testRepo, known: parentPR, hasPR: true}}
+	refs := func() int {
+		return len(obs.selectRefreshCandidates(context.Background(), ended, map[string]repoGuardState{prKey(testRepo, 0): {result: ports.SCMGuardResult{NotModified: true}}}, nil, nil, nil, now).refs)
+	}
+	if refs() != 1 {
+		t.Fatal("a merged PR with an undelivered watch must be read again")
+	}
+	delete(st.subs, parentURL)
+	if refs() != 0 {
+		t.Fatal("a merged PR without watches must not be read again")
 	}
 }

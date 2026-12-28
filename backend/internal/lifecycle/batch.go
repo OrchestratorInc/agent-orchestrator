@@ -53,6 +53,7 @@ type batchState struct {
 	ciSteerWindow time.Duration
 	chat          chatQueue
 	backgroundCI  func(context.Context) bool
+	refreshPR     func(prURL string)
 }
 
 type sessionBatch struct {
@@ -287,9 +288,7 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 		m.batch.mu.Unlock()
 		return nil
 	}
-	if err := m.prepareSubscriptions(ctx, id, prs); err != nil {
-		return err
-	}
+	m.prepareSubscriptions(ctx, id, prs, parked, parkedConflict)
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && chat != nil {
 		return m.flushChat(ctx, rec, prs, parked || len(prs) > 0, parkedConflict, chat)
 	}
@@ -454,6 +453,9 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 					return !slices.Contains(claimed, c.clientID)
 				})
 				if len(ciTracked) != len(claimed) || len(claimed) == 0 {
+					return false
+				}
+				if slices.ContainsFunc(ciTracked, func(c steeredCICandidate) bool { return !m.ciStillSteerable(ctx, id, c) }) {
 					return false
 				}
 				m.recordPreSteerCISnapshots(ctx, rec, ciTracked)

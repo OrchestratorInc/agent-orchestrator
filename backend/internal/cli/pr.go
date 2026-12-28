@@ -210,7 +210,10 @@ func normalizePRNumber(raw string) (string, error) {
 	return strconv.Itoa(n), nil
 }
 
-func resolvePRWatchSessionID(flagValue string) (string, error) {
+func (c *commandContext) resolvePRWatchSessionID(flagValue string) (string, error) {
+	if c.onCloud() || c.daemonHosted() {
+		return "", usageError{errors.New("PR watches are not available for Orchestrator Cloud sessions")}
+	}
 	sessionID := strings.TrimSpace(flagValue)
 	if sessionID == "" {
 		sessionID = strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
@@ -241,7 +244,8 @@ func newPRWatchCommand(ctx *commandContext) *cobra.Command {
 		Use:   "watch",
 		Short: "Subscribe this session to background PR watcher events",
 		Long: "Subscribe this session to Orchestrator's background PR watcher for one or more events, then end your turn " +
-			"instead of polling or running gh pr checks --watch. Orchestrator wakes this session when an event fires.\n\n" +
+			"instead of polling or running gh pr checks --watch. Orchestrator wakes this session when an event fires. " +
+			"Needs Background CI on (Settings > General > Developer Mode); ls and cancel work either way.\n\n" +
 			"Events:\n" +
 			"  ci_passed          all CI checks passed\n" +
 			"  ci_failed          CI checks failed\n" +
@@ -261,7 +265,7 @@ func newPRWatchCommand(ctx *commandContext) *cobra.Command {
   ao pr watch cancel sub_abc123`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			sessionID, err := resolvePRWatchSessionID(sessionFlag)
+			sessionID, err := ctx.resolvePRWatchSessionID(sessionFlag)
 			if err != nil {
 				return err
 			}
@@ -318,7 +322,7 @@ func newPRWatchListCommand(ctx *commandContext) *cobra.Command {
 		Short:   "List PR event watches for this session",
 		Args:    usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			sessionID, err := resolvePRWatchSessionID(sessionFlag)
+			sessionID, err := ctx.resolvePRWatchSessionID(sessionFlag)
 			if err != nil {
 				return err
 			}
@@ -366,7 +370,7 @@ func newPRWatchCancelCommand(ctx *commandContext) *cobra.Command {
 		Short: "Cancel an active PR event watch",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			sessionID, err := resolvePRWatchSessionID(sessionFlag)
+			sessionID, err := ctx.resolvePRWatchSessionID(sessionFlag)
 			if err != nil {
 				return err
 			}

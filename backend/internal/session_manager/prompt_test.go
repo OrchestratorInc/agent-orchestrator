@@ -546,9 +546,9 @@ func TestBuildSystemPrompt_BackgroundWorkEndsWithTheReport(t *testing.T) {
 	for _, want := range []string{
 		"## Background Work and Monitoring",
 		"Pending or unknown CI and reviews do not block completion",
-		"Orchestrator's background PR watcher already watches every tracked PR/MR",
-		"subscribe with `pr_watch` (or `ao pr watch --on <event>",
-		"Orchestrator's background watcher will wake you automatically when the event occurs",
+		"Orchestrator already tracks GitHub PR checks and reviews",
+		"Passing CI and approvals do not normally wake you",
+		"End the turn the same way after each follow-up push",
 		"Never end a turn promising future work",
 		"When your task is complete, always send your final report (`ao report --done`)",
 		"when the orchestrator asks, and on your own after your final report",
