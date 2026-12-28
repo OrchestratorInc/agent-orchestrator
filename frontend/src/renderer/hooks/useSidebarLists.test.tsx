@@ -157,8 +157,15 @@ describe("useSidebarLists", () => {
 		expect(stored()).not.toContain("another-accounts-host");
 
 		queryClient.clear();
-		open(nothing);
+		const next = open(nothing);
 		expect(queryClient.getQueryData(mini)).toEqual(folders);
+		next.rerender({ ...everything, remoteWorkspaces: [infra("infra-1", "infra-2")] });
+		expect(next.seen).toEqual([ALL_ROWS]);
+		act(() => {
+			queryClient.setQueryData(mini, { infra: [{ ...folders.infra[0], sessionKeys: ["infra-1", "infra-2"] }] });
+			vi.advanceTimersByTime(0);
+		});
+		expect(rows(next.result.current)).toContain("infra-2");
 	});
 
 	it("starts without a saved list that is damaged", () => {

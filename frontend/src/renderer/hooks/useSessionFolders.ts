@@ -105,7 +105,8 @@ export function foldersToSave(hostIds: readonly HostId[]): SavedFolders {
 /** Shows the saved folders until each computer's are read. */
 export function showSavedFolders(saved: SavedFolders): void {
 	for (const [hostId, hosted] of Object.entries(saved)) {
-		appQueryClient.setQueryData<HostFolders>(sessionFoldersQueryKey(hostId), (now) => (now === undefined ? hosted : now), { updatedAt: 0 });
+		const queryKey = sessionFoldersQueryKey(hostId);
+		if (appQueryClient.getQueryData(queryKey) === undefined) appQueryClient.setQueryData<HostFolders>(queryKey, hosted, { updatedAt: 0 });
 	}
 }
 
@@ -113,7 +114,7 @@ export function showSavedFolders(saved: SavedFolders): void {
 export function useFoldersPending(hostIds: readonly HostId[]): boolean {
 	return useQueries({
 		queries: [undefined, ...hostIds].map(hostFoldersQuery),
-		combine: (results) => results.some((result) => result.isLoading),
+		combine: (results) => results.some((result) => result.isFetching && !result.dataUpdatedAt),
 	}, appQueryClient);
 }
 
