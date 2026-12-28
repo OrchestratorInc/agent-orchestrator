@@ -23,6 +23,18 @@ const event = (type: string, payload: Record<string, unknown>): CloudClientEvent
 });
 
 describe("cloud conversation projection", () => {
+	it("keeps the original text when file-reference blocks have no phone renderer", () => {
+		for (const displayText of ["", "Read this"]) {
+			sequence = 0;
+			const text = `${displayText}\nCaptured src/main.ts\nFILE_CONTENT`;
+			const snapshot = cloudConversationSnapshot(session(), [event("chat.user_message", {
+				turnId: "t1", text, displayText, content: [{ type: "file_reference", fileReference: { path: "src/main.ts" } }],
+			})]);
+			expect(snapshot.items[0]).toMatchObject({ kind: "message", text });
+			expect(snapshot.items[0].kind === "message" ? snapshot.items[0].content : undefined).toBeUndefined();
+		}
+	});
+
 	it("joins assistant deltas per turn and item and settles them when the turn ends", () => {
 		sequence = 0;
 		const events = [
