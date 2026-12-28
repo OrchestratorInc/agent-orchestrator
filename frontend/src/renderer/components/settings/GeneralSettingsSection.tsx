@@ -808,7 +808,7 @@ function NotificationsRevampRow() {
 	);
 }
 
-/** Developer Mode-only switch for the local Project Settings → Instructions page (worker and orchestrator rules). Off by default. */
+/** Developer Mode-only switch for the Project Settings → Instructions page of local and remote host projects (worker and orchestrator rules). Off by default. */
 function ProjectInstructionsRow() {
 	const { t } = useTranslation();
 	const projectInstructions = useUiStore((state) => state.projectInstructions);

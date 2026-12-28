@@ -112,8 +112,8 @@ vi.mock("./ProjectScriptsSettings", () => ({
 }));
 
 vi.mock("./ProjectInstructionsSettings", () => ({
-	ProjectInstructionsSettings: ({ projectId, onSaveState }: { projectId: string; onSaveState?: (state: { phase: string; dirty?: boolean }) => void }) => (
-		<div data-testid="project-instructions-settings">
+	ProjectInstructionsSettings: ({ projectId, hostId, onSaveState }: { projectId: string; hostId?: string; onSaveState?: (state: { phase: string; dirty?: boolean }) => void }) => (
+		<div data-testid="project-instructions-settings" data-host={hostId}>
 			{projectId}
 			<button type="button" onClick={() => onSaveState?.({ phase: "idle", dirty: true })}>Mark instructions dirty</button>
 			<button type="button" onClick={() => onSaveState?.({ phase: "saved", dirty: false })}>Mark instructions clean</button>
@@ -515,15 +515,16 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByRole("button", { name: "Start pending save" })).toBeInTheDocument();
 	});
 
-	it("does not offer local environment or workspace scripts for a remote project", async () => {
+	it("offers Instructions but no environment or workspace scripts for a remote project", async () => {
 		useUiStore.setState({ developerMode: true, projectInstructions: true });
 		useUiStore.getState().openProjectSettings("proj-1", "box-a");
 		renderSettingsDialog();
 
 		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Scripts" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Instructions" }));
+		expect(screen.getByTestId("project-instructions-settings")).toHaveAttribute("data-host", "box-a");
 		useUiStore.setState({ developerMode: false, projectInstructions: false });
 	});
 
