@@ -2389,12 +2389,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const stopTabChat = useCallback((id: string) => {
 		endTabChat(id).catch((error: unknown) => showGlobalToast(apiErrorMessage(error), undefined, { tone: "error" }));
 	}, [endTabChat, showGlobalToast]);
-	const closeTabChat = useCallback((id: string) => {
+	const closeTabChat = useLatestCallback((id: string, discardDraft = false): void => {
+		const paneKey = sessionPaneKey(id);
+		const boundaries = discardDraft ? [] : paneDraftRisks(paneKey);
+		if (boundaries.length > 0) {
+			setPaneDraftClose({ keys: [paneKey], boundaries, next: (current) => current, proceed: () => closeTabChat(id, true) });
+			return;
+		}
 		const key = prTabKey(tabChatTab(id));
 		if (activePRUrl === tabChatTab(id)) activateAuxiliaryTab(adjacentAuxiliaryTab(key));
 		removeAuxiliaryTab(key);
 		stopTabChat(id);
-	}, [activateAuxiliaryTab, activePRUrl, adjacentAuxiliaryTab, removeAuxiliaryTab, stopTabChat]);
+	});
 	const workspaceTabs = useMemo(
 		() => [
 			...stripTabChats.map((chat) => {

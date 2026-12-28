@@ -1316,7 +1316,7 @@ describe("SessionView", () => {
 		}
 	});
 
-	it("shows a chat opened in a tab over the session's own, says when one failed, and closing the tab ends only that chat", () => {
+	it("shows a chat opened in a tab over the session's own, says when one failed, and ends only that chat once an unsaved draft is confirmed", () => {
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		tabChatsState.chats = [
 			{ ...worker, id: "tab-1", kind: undefined, mode: "chat", title: "Codex", provider: "codex" },
@@ -1330,11 +1330,15 @@ describe("SessionView", () => {
 			expect(document.querySelector('[data-tab-chat="tab-2"]')).toHaveTextContent("Session failed to start");
 			act(() => activatePRTab("sess-1", tabChatTab("tab-1")));
 			expect(pane).not.toHaveClass("invisible");
+			act(() => setChatDraftBoundary("tab-1", "composer", "persistence-failed"));
 			fireEvent.click(screen.getByRole("button", { name: "Close Codex", hidden: true }));
+			expect(tabChatsState.close).not.toHaveBeenCalled();
+			fireEvent.click(screen.getByRole("button", { name: "Leave chat" }));
 			expect(tabChatsState.close.mock.calls).toEqual([["tab-1"]]);
 			expect(pane).toHaveClass("invisible");
 		} finally {
 			tabChatsState.chats = [];
+			setChatDraftBoundary("tab-1", "composer", undefined);
 			resetPRTabs();
 		}
 	});

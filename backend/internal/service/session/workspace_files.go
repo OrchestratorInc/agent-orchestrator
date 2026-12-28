@@ -318,6 +318,7 @@ func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (
 	}
 	if projectKind == domain.ProjectKindWorkspace {
 		result, err := s.listWorkspaceProjectFiles(ctx, rec, project)
+		result.SessionID = id
 		if err != nil {
 			return WorkspaceFiles{}, err
 		}

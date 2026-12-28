@@ -164,9 +164,12 @@ func (m *Manager) reclaimChatAttachments(ctx context.Context, id domain.SessionI
 		if found {
 			workspacePath = rec.Metadata.WorkspacePath
 			if rec.BorrowsWorkspace() {
-				if ws, err := m.sessionWorkspace(ctx, rec); err == nil {
-					workspacePath = ws.Path
+				ws, err := m.sessionWorkspace(ctx, rec)
+				if err != nil && !errors.Is(err, ErrSubagentInvalid) {
+					errs = append(errs, errors.Errorf("find the folder of %s: %w", session, err))
+					continue
 				}
+				workspacePath = ws.Path
 			}
 		}
 		for _, name := range names {

@@ -43,10 +43,13 @@ export function useTabChats(parent: WorkspaceSession | undefined, hostId: string
 
 	const close = useCallback(async (id: string): Promise<void> => {
 		setClosing((current) => new Set(current).add(id));
-		const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: id } } });
-		if (!error) return;
-		setClosing((current) => new Set([...current].filter((candidate) => candidate !== id)));
-		throw apiErrorException(error);
+		try {
+			const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: id } } });
+			if (error) throw apiErrorException(error);
+		} catch (error) {
+			setClosing((current) => new Set([...current].filter((candidate) => candidate !== id)));
+			throw error;
+		}
 	}, [hostId]);
 
 	return { chats, open, close };

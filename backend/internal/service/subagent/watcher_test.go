@@ -327,6 +327,9 @@ func TestChatOpenedInATabNeitherReportsNorStopsWithItsParent(t *testing.T) {
 	if len(f.filed) != 0 {
 		t.Fatalf("filed = %+v, want the parent told nothing", f.filed)
 	}
+	if _, err := w.Result(context.Background(), "tab", "parent"); !errors.Is(err, ErrNotSubagent) || len(f.filed) != 0 {
+		t.Fatalf("Result = %v, filed = %+v, want the user's chat refused", err, f.filed)
+	}
 	f.running = map[domain.SessionID]bool{"tab": true}
 	if _, err := w.StopTree(context.Background(), "parent"); err != nil {
 		t.Fatal(err)

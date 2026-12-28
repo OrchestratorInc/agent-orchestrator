@@ -328,7 +328,7 @@ func (w *Watcher) Result(ctx context.Context, id, caller domain.SessionID) (Resu
 	if err != nil {
 		return Result{}, err
 	}
-	if !found || rec.Kind != domain.KindSubagent {
+	if !found || rec.Kind != domain.KindSubagent || rec.IsTabChat() {
 		return Result{}, ErrNotSubagent
 	}
 	finished := func(state, text, reportID string, file func() error) (Result, error) {
