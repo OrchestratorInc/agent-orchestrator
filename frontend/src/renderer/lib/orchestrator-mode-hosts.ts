@@ -7,6 +7,10 @@ export type HostOrchestratorMode = "v1" | "v2";
 const STORAGE_KEY = "ao.orchestratorMode.hosts";
 /** A save whose outcome is not known yet, so the next pass always checks the host again. */
 const UNCONFIRMED = "unconfirmed";
+/** A save the host has not answered, which it can still apply after a later choice. */
+const UNANSWERED = "unanswered";
+/** How long such a host is still checked once it answers again; until then the record holds that end time. */
+const LATE_SAVE_MS = 5 * 60_000;
 /** Bounds each request: one that never answered would hold the host, and every later switch with it. */
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -33,6 +37,11 @@ function writeSent(hostId: HostId, mode: string): void {
 	}
 }
 
+function confirmedRecord(record: string | undefined, mode: HostOrchestratorMode): string {
+	if (record === UNANSWERED) return String(Date.now() + LATE_SAVE_MS);
+	return record && Number(record) > Date.now() ? record : mode;
+}
+
 /**
  * Notes that the switch was flipped here, so every saved host is asked again,
  * an offline one once it connects. Without it, flipping there and back while a
@@ -40,7 +49,9 @@ function writeSent(hostId: HostId, mode: string): void {
  * meanwhile would win over the later choice made here.
  */
 export function noteOrchestratorModeChanged(): void {
-	for (const { hostId } of savedRemoteHosts()) writeSent(hostId, UNCONFIRMED);
+	for (const { hostId } of savedRemoteHosts()) {
+		if (!hostNeedsOrchestratorMode(hostId, "v1") || !hostNeedsOrchestratorMode(hostId, "v2")) writeSent(hostId, UNCONFIRMED);
+	}
 }
 
 /**
@@ -52,23 +63,41 @@ export function hostNeedsOrchestratorMode(hostId: HostId, mode: HostOrchestrator
 	return (readSent()[hostId] ?? "v1") !== mode;
 }
 
+/** The last send to each host. The next waits for it, so the answers and the record end on the later choice. */
+const sends = new Map<HostId, Promise<unknown>>();
+
 /**
  * Puts a connected host in this desktop's mode. Resolves to whether the host
  * was changed; a host whose daemon predates V2 is left to be asked again once
- * it is updated.
+ * it is updated. `stillWanted` is asked last, just before a host in the other
+ * mode is changed.
  */
-export async function sendOrchestratorMode(hostId: HostId, mode: HostOrchestratorMode): Promise<boolean> {
+export function sendOrchestratorMode(hostId: HostId, mode: HostOrchestratorMode, stillWanted?: (signal: AbortSignal) => Promise<boolean>): Promise<boolean> {
+	const previous = sends.get(hostId);
+	const send = () => applyOrchestratorMode(hostId, mode, stillWanted);
+	const sent = previous ? previous.then(send, send) : send();
+	sends.set(hostId, sent);
+	const settled = () => {
+		if (sends.get(hostId) === sent) sends.delete(hostId);
+	};
+	void sent.then(settled, settled);
+	return sent;
+}
+
+async function applyOrchestratorMode(hostId: HostId, mode: HostOrchestratorMode, stillWanted?: (signal: AbortSignal) => Promise<boolean>): Promise<boolean> {
 	const client = clientForHost(hostId);
 	const { data, error } = await client.GET("/api/v1/settings", { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 	if (error) throw error;
 	if (!data.orchestratorMode) return false;
+	const record = readSent()[hostId];
 	if (data.orchestratorMode === mode) {
-		writeSent(hostId, mode);
+		writeSent(hostId, confirmedRecord(record, mode));
 		return false;
 	}
-	writeSent(hostId, UNCONFIRMED);
+	if (stillWanted && !(await stillWanted(AbortSignal.timeout(REQUEST_TIMEOUT_MS)))) return false;
+	writeSent(hostId, UNANSWERED);
 	const { error: saveError } = await client.PATCH("/api/v1/settings/orchestrator-mode", { body: { mode }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 	if (saveError) throw saveError;
-	writeSent(hostId, mode);
+	writeSent(hostId, confirmedRecord(record, mode));
 	return true;
 }

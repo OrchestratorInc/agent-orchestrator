@@ -8,6 +8,8 @@ import { useCallback, useMemo } from "react";
 import { appI18n } from "../i18n";
 import { registerCloudPane } from "../lib/cloud-pane";
 import { resumeCloudSession } from "../lib/cloud-lifecycle";
+import { raceAbort } from "../lib/cloud-cp/transport";
+import { watchSignedInAccount } from "../lib/cloud-session";
 import { withQueryFields } from "../lib/query-result";
 import { useUiStore } from "../stores/ui-store";
 import {
@@ -301,7 +303,7 @@ function nextCloudShellTitle(terminals: ShellTerminal[], sessionId: string): str
 type OpenShellTerminalMutationInput = OpenShellTerminalInput & {
 	optimisticShell?: ShellTerminal;
 	/** The create request open() already started; the mutation adopts it. */
-	request?: Promise<ShellTerminal>;
+	request?: Promise<ShellTerminal | null>;
 };
 
 /** Destroys a shell this renderer owns: daemon, cloud, or preview. */
@@ -360,7 +362,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const queryKey = shellTerminalsQueryKeyForHost(hostId);
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
-	const { client: cloudCpClient } = useCloudCp();
+	const { client: cloudCpClient, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const createShell = async ({
 		projectId,
 		sessionId,
@@ -369,7 +371,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 		paneRequestId,
 		optimisticShell,
 		agent,
-	}: OpenShellTerminalMutationInput): Promise<ShellTerminal> => {
+	}: OpenShellTerminalMutationInput): Promise<ShellTerminal | null> => {
 		if (usePreviewData && !remote) {
 			previewShellSeq += 1;
 			const shell: ShellTerminal = {
@@ -387,8 +389,18 @@ export function useOpenShellTerminal(hostId?: HostId) {
 			if (!sessionId) throw new Error("A cloud shell terminal must belong to a session");
 			// Explicitly resume the cloud session before opening its shell, so a
 			// paused sandbox is woken rather than the shell attaching to nothing.
-			// Shared with any resume of the session already in flight.
-			await resumeCloudSession(cloudCpClient, cloud.orgId, sessionId);
+			const account = watchSignedInAccount(userId);
+			try {
+				if (account.signal.aborted) return null;
+				const resume = resumeCloudSession(cloudCpClient, cloud.orgId, sessionId, { baseUrl, userId });
+				await raceAbort(resume, account.signal);
+			} catch (error) {
+				if (account.signal.aborted) return null;
+				throw error;
+			} finally {
+				account.stop();
+			}
+			if (account.signal.aborted) return null;
 			const current = queryClient.getQueryData<ShellTerminal[]>(queryKey) ?? [];
 			const shell: ShellTerminal = {
 				handleId: `cloud-shell-${crypto.randomUUID()}`,
@@ -436,6 +448,7 @@ export function useOpenShellTerminal(hostId?: HostId) {
 	const mutation = useMutation({
 		mutationFn: async (input: OpenShellTerminalMutationInput = {}): Promise<ShellTerminal | null> => {
 			const shell = await (input.request ?? createShell(input));
+			if (!shell) return null;
 			// The user closed the tab while it was being created: the shell must not
 			// appear later, so destroy it rather than adopting it.
 			if (input.optimisticShell && cancelledPendingShells.has(input.optimisticShell.handleId)) {
@@ -463,7 +476,15 @@ export function useOpenShellTerminal(hostId?: HostId) {
 		onSuccess: (shell, _input, context) => {
 			const optimisticHandleId = context?.optimisticHandleId;
 			if (optimisticHandleId) settlePendingShell(optimisticHandleId);
-			if (!shell) return;
+			if (!shell) {
+				if (optimisticHandleId) {
+					releaseTerminalTypeAhead(optimisticHandleId);
+					queryClient.setQueryData<ShellTerminal[]>(queryKey, (current) =>
+						current?.filter((candidate) => candidate.handleId !== optimisticHandleId),
+					);
+				}
+				return;
+			}
 			if (optimisticHandleId) adoptedShellHandles.set(optimisticHandleId, shell.handleId);
 			// Replace, rather than append to, the tab that was visible while the POST
 			// ran. This preserves selection and prevents a duplicate tab flash.

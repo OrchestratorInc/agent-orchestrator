@@ -285,6 +285,24 @@ describe("artifact comments store", () => {
 		expect((await restart()).pending).toEqual({});
 	});
 
+	it("keeps which threads the agent has across a restart, so none is sent twice, and reads threads saved without that", async () => {
+		const store = useArtifactCommentsStore.getState();
+		const sent = store.addThread(key, notes, { place: { kind: "file" }, body: "Tighten it" });
+		store.addThreadToChat(key, sent);
+		store.settle(useArtifactCommentsStore.getState().pending[key]!.comments.map((note) => note.id));
+		const unsent = store.addThread(key, notes, { place: { kind: "file" }, body: "Add a summary" });
+
+		const threads = (await restart()).pending[key]!.threads!;
+		const fresh = await import("./artifact-comments-store");
+		expect([...fresh.deliveredThreads]).toEqual([[sent, "Tighten it"]]);
+		expect(threads.map((thread) => [thread.id, thread.sent?.text])).toEqual([[sent, "Tighten it"], [unsent, undefined]]);
+		expect(Date.parse(threads[0]!.sent!.at)).not.toBeNaN();
+
+		fresh.useArtifactCommentsStore.getState().replyThread(key, sent, "And the intro");
+		const replied = fresh.useArtifactCommentsStore.getState().pending[key]!.threads![0]!;
+		expect(fresh.deliveredThreads.get(sent)).not.toBe(fresh.threadNoteText(replied));
+	});
+
 	it("keeps an artifact's threads across a restart, with no notes in the chat box", async () => {
 		const { addThread, replyThread, setThreadResolved } = useArtifactCommentsStore.getState();
 		const id = addThread(key, notes, { place: { kind: "file" }, body: "Tighten it" });
