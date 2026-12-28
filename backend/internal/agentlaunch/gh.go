@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -13,7 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-const ghWrapperMarker = ".ao-gh-wrapper"
+var ghWrapperDir = regexp.MustCompile(`/runtime/gh-path/[0-9a-f]{32}$`)
 
 // PinGH adds only gh, never modifying the ao pin shared with Chat, reviewers
 // and other shells. Do not advertise gh to an agent that doesn't have it.
@@ -37,9 +38,6 @@ func PinGH(env map[string]string, exe, dataDir string) error {
 	pinMu.Lock()
 	defer pinMu.Unlock()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, ghWrapperMarker), nil, 0o600); err != nil {
 		return err
 	}
 	if runtime.GOOS == "windows" {
@@ -69,7 +67,7 @@ func RealGH(path string) (string, error) {
 	if runtime.GOOS == "windows" {
 		name = "gh.exe"
 	}
-	for _, dir := range filepath.SplitList(path) {
+	for _, dir := range filepath.SplitList(GHPath(path)) {
 		// Startup files can prepend relative entries after PinGH. Resolve
 		// them in the command's working directory, in shell search order.
 		if !filepath.IsAbs(dir) {
@@ -78,9 +76,6 @@ func RealGH(path string) (string, error) {
 				continue
 			}
 			dir = absolute
-		}
-		if _, err := os.Stat(filepath.Join(dir, ghWrapperMarker)); err == nil {
-			continue
 		}
 		candidate := filepath.Join(dir, name)
 		if resolved, err := exec.LookPath(candidate); err == nil {
@@ -94,8 +89,7 @@ func RealGH(path string) (string, error) {
 // pin so a third-party gh wrapper can safely run other commands.
 func GHPath(path string) string {
 	parts := slices.DeleteFunc(filepath.SplitList(path), func(dir string) bool {
-		_, err := os.Stat(filepath.Join(dir, ghWrapperMarker))
-		return err == nil
+		return ghWrapperDir.MatchString(filepath.ToSlash(filepath.Clean(dir)))
 	})
 	return strings.Join(parts, string(os.PathListSeparator))
 }

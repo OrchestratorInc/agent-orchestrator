@@ -31,6 +31,10 @@ func ExecuteGH() int {
 		_, _ = fmt.Fprintln(c.deps.Err, err)
 		return 127
 	}
+	if self, err := os.Executable(); err == nil && sameBinary(self, realGH) {
+		_, _ = fmt.Fprintln(c.deps.Err, "ao gh: refusing to invoke the wrapper recursively")
+		return 127
+	}
 	return c.runGH(context.Background(), realGH, os.Args[1:])
 }
 

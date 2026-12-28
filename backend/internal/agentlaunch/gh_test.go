@@ -8,27 +8,35 @@ import (
 )
 
 func TestRealGHSkipsAllManagedWrappers(t *testing.T) {
-	wrapper, older, realGH := t.TempDir(), t.TempDir(), t.TempDir()
-	name := "gh"
+	install, realGH := t.TempDir(), t.TempDir()
+	aoName, name := "ao", "gh"
 	if runtime.GOOS == "windows" {
+		aoName += ".exe"
 		name += ".exe"
 	}
-	for _, dir := range []string{wrapper, older, realGH} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("executable"), 0o700); err != nil {
+	exe := filepath.Join(install, aoName)
+	for _, file := range []string{exe, filepath.Join(realGH, name)} {
+		if err := os.WriteFile(file, []byte("executable"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, dir := range []string{wrapper, older} {
-		if err := os.WriteFile(filepath.Join(dir, ghWrapperMarker), nil, 0o600); err != nil {
+	var dirs []string
+	for range 2 {
+		env := map[string]string{"PATH": realGH}
+		if err := PinGH(env, exe, t.TempDir()); err != nil {
 			t.Fatal(err)
 		}
+		dirs = append(dirs, filepath.SplitList(env["PATH"])[0])
 	}
-	path := wrapper + string(os.PathListSeparator) + older + string(os.PathListSeparator) + realGH
+	if err := os.WriteFile(filepath.Join(realGH, ".ao-gh-wrapper"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := dirs[0] + string(os.PathListSeparator) + dirs[1] + string(os.PathListSeparator) + realGH
 	got, err := RealGH(path)
 	if err != nil || got != filepath.Join(realGH, name) {
 		t.Fatalf("realGH gh=%q err=%v", got, err)
 	}
-	if _, err := RealGH(wrapper); err == nil {
+	if _, err := RealGH(dirs[0]); err == nil {
 		t.Fatal("wrapper recursively resolved to itself")
 	}
 }
