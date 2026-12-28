@@ -54,17 +54,20 @@ export function useCommandRuns({ orgId, sessionId, enabled, sendToAgent }: {
 	const { data } = useQuery<CloudCpCommandRunList>({
 		queryKey,
 		enabled: listed,
+		refetchOnMount: "always",
+		refetchOnWindowFocus: "always",
 		retry: 1,
 		queryFn: ({ signal }) => client.listCommandRuns(orgId!, sessionId, { signal }),
 	});
+	const refreshList = listed && data?.runs.some(isActive);
 	// Not refetchInterval: every put below would start its wait again.
 	useEffect(() => {
-		if (!listed) return;
+		if (!refreshList) return;
 		const timer = setInterval(() => {
 			if (focusManager.isFocused()) void queryClient.invalidateQueries({ queryKey, exact: true });
 		}, RUNS_REFRESH_MS);
 		return () => clearInterval(timer);
-	}, [listed, queryClient, queryKey]);
+	}, [refreshList, queryClient, queryKey]);
 	const put = useCallback((run: CloudCpCommandRun) => queryClient.setQueryData<CloudCpCommandRunList>(queryKey, (current) =>
 		current && { ...current, runs: [run, ...current.runs.filter((other) => other.id !== run.id)] }), [queryClient, queryKey]);
 	const active = data?.runs.filter(isActive).map((run) => run.id) ?? [];

@@ -106,6 +106,8 @@ describe("replyBubbleParts", () => {
 		["not at all when an escaped backslash precedes output", "$ echo \\\\\n\\", ""],
 		["not at all when a comment after a substitution precedes output", "$ printf 'echo a' \"$(printf '\"')\" # \\\necho a", ""],
 		["not at all when a comment after an escaped dollar precedes output", "$ printf 'echo a' \\$'foo\\' # \\\necho a", ""],
+		["not at all when a hash touches a substitution before another prompt", "$ echo $(pwd)#\n$ ls", ""],
+		["not at all when a hash follows an escaped space before another prompt", "$ echo \\ #\n$ ls", ""],
 		["not at all when a terminal's continuation prompt would write a file", "$ echo a \\\n> b", ""],
 		["not at all when a prompt comes after a line without one", "cd app\n$ npm test", ""],
 		["not at all when output follows a prompt after a line without one", "cd app\n$ npm test\n> vitest", ""],

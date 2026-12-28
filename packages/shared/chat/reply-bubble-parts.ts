@@ -135,6 +135,7 @@ function lineEnd(line: string, open: string[]): LineEnd {
 			if (char === "'") open.pop();
 		} else if (char === "\\") {
 			if (at === line.length - 1) return "goes on";
+			if (inside !== '"' && line[at + 2] === "#") return "unsure";
 			at++;
 		} else if (char === "`" || (inside !== '"' && (line.startsWith("<<", at) || line.startsWith("$'", at)))) {
 			return "unsure";
@@ -154,7 +155,9 @@ function lineEnd(line: string, open: string[]): LineEnd {
 			open.push(char);
 		} else if (char === ")" && inside === "(") {
 			open.pop();
-		} else if (char === "#" && (at === 0 || /[\s;&|()<>]/.test(line[at - 1]!))) {
+		} else if (char === "#" && line[at - 1] === ")") {
+			return "unsure";
+		} else if (char === "#" && (at === 0 || /[\s;&|(<>]/.test(line[at - 1]!))) {
 			break;
 		}
 	}
