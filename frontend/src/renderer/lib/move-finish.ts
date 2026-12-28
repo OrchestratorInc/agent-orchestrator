@@ -451,6 +451,7 @@ export function useFinishUnfinishedMoves() {
 						continue;
 					}
 					const outcome = await finishMove(move, deps).catch((): FinishOutcome => "retry");
+					if (!store().moves.includes(move)) continue;
 					if (outcome === "other-account") {
 						// Waits for its account without counting tries, but not past a day.
 						if (finishExpired({ ...move, attempts: 0 })) {

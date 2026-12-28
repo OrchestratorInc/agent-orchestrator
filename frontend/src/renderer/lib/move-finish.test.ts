@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { CloudCpError } from "./cloud-cp";
@@ -288,6 +288,24 @@ describe("useFinishUnfinishedMoves", () => {
 		expect(completeCalls).toEqual(["app-1", "app-2"]);
 		unmount();
 		cloudCp.current = { client: null, userId: "" };
+	});
+
+	it("keeps the new Cloud destination when a cancelled move's completion returns late", async () => {
+		completeReply.current = { error: { code: "MOVE_CANCELLED" }, response: { status: 409 } };
+		useUiStore.setState({ globalToast: null });
+		useUnfinishedMoveStore.setState({ moves: [] });
+		const store = useUnfinishedMoveStore.getState;
+		store().add(complete);
+		let release = () => {};
+		completeGate.current = new Promise<void>((resolve) => { release = resolve; });
+		const { unmount } = renderHook(() => useFinishUnfinishedMoves());
+		await waitFor(() => expect(completeCalls).toEqual(["app-1"]));
+		const next = { ...complete, moveId: "m-2", projectId: "proj-2", cloudSessionId: "cloud-10" };
+		store().add(next);
+		await act(async () => { release(); });
+		expect(store().moves).toMatchObject([{ ...next, attempts: 0 }]);
+		expect(useUiStore.getState().globalToast).toBeNull();
+		unmount();
 	});
 
 	it("says once that it stopped, and drops a move refused for good", async () => {
