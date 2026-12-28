@@ -28,6 +28,10 @@ function formatPercent(value: number, locale: string, digits = 0): string {
 	return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: digits }).format(value / 100);
 }
 
+function LimitFill({ percent, tone, harness }: { percent: number; tone: string | null; harness: string }) {
+	return <div className={cn("h-full rounded-full", tone)} style={{ width: `${percent}%`, backgroundColor: tone ? undefined : agentTone(harness) }} />;
+}
+
 /** The bar Cloud Limits draws per window: share used, with the pace marker. */
 export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 	label: string;
@@ -47,7 +51,7 @@ export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 			aria-valuenow={used}
 			className="relative h-2.5 min-w-0 overflow-hidden rounded-full bg-muted"
 		>
-			<div className={cn("h-full rounded-full", tone)} style={{ width: `${used}%`, backgroundColor: tone ? undefined : agentTone(harness) }} />
+			<LimitFill percent={used} tone={tone} harness={harness} />
 			{usedAtReset !== null && usedAtReset > used ? (
 				// Clamped by the marker's own width so a projection that hits 100% stays inside the clipped track.
 				<div aria-hidden="true" className="absolute inset-y-0 w-0.5 bg-foreground/70" style={{ insetInlineStart: `min(${usedAtReset}%, calc(100% - 0.125rem))` }} />
@@ -104,24 +108,24 @@ export function UsageLimits({ accounts, cursorSignedIn = false, now }: { account
 								<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(entry.checkedAt, now, i18n.language) })}</span>
 							) : null}
 						</div>
-						<div className="rounded-lg bg-card px-2">
+						<div className="rounded-lg bg-card px-2 [&_tr]:border-border">
 							<Table className="table-fixed">
 								<TableHeader>
-									<TableRow className="border-border hover:bg-transparent">
-										<TableHead className="h-auto w-44 py-2.5 align-bottom text-xs font-normal text-muted-foreground">{t("usage.limits.column.limit")}</TableHead>
-										{pooled ? <TableHead className="h-auto py-2.5 align-bottom text-control font-medium text-foreground">{t("usage.limits.allAccounts")}</TableHead> : null}
+									<TableRow>
+										<TableHead className="h-auto w-44 align-bottom"><span className="block py-2.5 text-xs font-normal text-muted-foreground">{t("usage.limits.column.limit")}</span></TableHead>
+										{pooled ? <TableHead className="h-auto align-bottom"><span className="block py-2.5 text-control">{t("usage.limits.allAccounts")}</span></TableHead> : null}
 										{entry.accounts.map((account) => <AccountHeading key={account.id} account={account} peers={entry.accounts} now={now} />)}
 									</TableRow>
 								</TableHeader>
 								<TableBody>
 									{limits.map((label) => (
-										<TableRow key={label} className="border-border hover:bg-transparent" data-usage-limit={label}>
-											<TableCell className="truncate py-2.5 align-top text-control text-foreground" title={label}>{label}</TableCell>
+										<TableRow key={label} data-usage-limit={label}>
+											<TableCell className="align-top"><span className="block truncate py-0.5 text-control text-foreground" title={label}>{label}</span></TableCell>
 											{pooled ? <PoolCell pool={pooled.find((candidate) => candidate.label === label)} harness={harness} /> : null}
 											{entry.accounts.map((account) => {
 												const window = account.limits?.windows?.find((candidate) => candidate.label === label);
 												return (
-													<TableCell key={account.id} className="py-2.5 align-top whitespace-normal">
+													<TableCell key={account.id} className="align-top whitespace-normal">
 														{window ? <WindowCell window={window} account={agentAccountLabel(account, entry.accounts, t)} fetchedAt={account.limits?.fetchedAt} harness={harness} now={now} /> : null}
 													</TableCell>
 												);
@@ -145,16 +149,15 @@ function PoolCell({ pool, harness }: { pool?: WindowPool; harness: string }) {
 	const { t, i18n } = useTranslation();
 	if (!pool) return <TableCell />;
 	const share = (pool.left / pool.total) * 100;
-	const fill = usedTone(100 - share);
 	return (
-		<TableCell className="py-2.5 align-top whitespace-normal" data-usage-pool={pool.label}>
-			<div className="flex min-w-0 flex-col gap-1.5">
+		<TableCell className="align-top whitespace-normal" data-usage-pool={pool.label}>
+			<div className="flex min-w-0 flex-col gap-1.5 py-0.5">
 				<p className="flex flex-wrap items-baseline gap-x-1.5">
 					<span className={cn("text-control font-medium tabular-nums", leftTone(share))}>{formatPercent(pool.left, i18n.language)}</span>
 					<span className="text-xs text-muted-foreground">{t("usage.limits.poolOf", { value: formatPercent(pool.total, i18n.language) })}</span>
 				</p>
 				<div aria-hidden="true" className="h-1.5 min-w-0 overflow-hidden rounded-full bg-muted">
-					<div className={cn("h-full rounded-full", fill)} style={{ width: `${share}%`, backgroundColor: fill ? undefined : agentTone(harness) }} />
+					<LimitFill percent={share} tone={usedTone(100 - share)} harness={harness} />
 				</div>
 			</div>
 		</TableCell>
@@ -180,8 +183,8 @@ function AccountHeading({ account, peers, now }: { account: AgentAccount; peers:
 	const fetchedAt = account.limits?.fetchedAt;
 	const staleFrom = issue && windows.length > 0 && fetchedAt ? t("usage.limits.staleFrom", { value: formatRelativeTime(fetchedAt, now, i18n.language) }) : null;
 	return (
-		<TableHead className="h-auto py-2.5 align-bottom whitespace-normal" data-usage-account={account.id}>
-			<div className="flex min-w-0 flex-col gap-0.5">
+		<TableHead className="h-auto align-bottom whitespace-normal" data-usage-account={account.id}>
+			<div className="flex min-w-0 flex-col gap-0.5 py-2.5">
 				<span className="truncate text-control font-medium text-foreground" title={agentAccountLabel(account, peers, t)}>{agentAccountLabel(account, peers, t)}</span>
 				{meta ? <span className="text-xs font-normal text-muted-foreground">{meta}</span> : null}
 				{issue ? (
@@ -199,13 +202,12 @@ function AccountHeading({ account, peers, now }: { account: AgentAccount; peers:
 function WindowCell({ window, account, fetchedAt, harness, now }: { window: AgentAccountLimitWindow; account: string; fetchedAt?: string; harness: string; now: Date }) {
 	const { t, i18n } = useTranslation();
 	const left = Math.round(headroomPercent(window.usedPercent));
-	const fill = usedTone(100 - left);
 	const pace = fetchedAt ? limitWindowPace(window, fetchedAt) : null;
 	const countdown = formatCountdown(window.resetsAt, now);
 	const runsOutIn = pace?.runsOutAt ? formatCountdown(pace.runsOutAt.toISOString(), now) : null;
 	const percent = formatPercent(left, i18n.language);
 	return (
-		<div className="flex min-w-0 flex-col gap-1">
+		<div className="flex min-w-0 flex-col gap-1 py-0.5">
 			<div className="flex items-center gap-2">
 				<div
 					role="progressbar"
@@ -215,7 +217,7 @@ function WindowCell({ window, account, fetchedAt, harness, now }: { window: Agen
 					aria-valuenow={left}
 					className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
 				>
-					<div className={cn("h-full rounded-full", fill)} style={{ width: `${left}%`, backgroundColor: fill ? undefined : agentTone(harness) }} />
+					<LimitFill percent={left} tone={usedTone(100 - left)} harness={harness} />
 				</div>
 				<span className={cn("w-10 shrink-0 text-end text-xs tabular-nums", left <= 25 ? leftTone(left) : "text-muted-foreground")}>{percent}</span>
 			</div>
