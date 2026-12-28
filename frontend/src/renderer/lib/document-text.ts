@@ -359,8 +359,19 @@ async function readRtf(bytes: Uint8Array, sink: TextSink, signal?: AbortSignal) 
 		} else if (code === 0x0d || code === 0x0a || code === 0) {
 			index += 1;
 		} else if (code !== 0x5c) {
-			byte(code);
-			index += 1;
+			if (toSkip === 0 && silent()) {
+				const stop = Math.min(bytes.length, paceAt);
+				let next = index + 1;
+				while (next < stop) {
+					const ch = bytes[next];
+					if (ch === 0x7b || ch === 0x7d || ch === 0x5c) break;
+					next += 1;
+				}
+				index = next;
+			} else {
+				byte(code);
+				index += 1;
+			}
 		} else if (!letter(at(index + 1))) {
 			const symbol = String.fromCharCode(at(index + 1));
 			index += 2;
