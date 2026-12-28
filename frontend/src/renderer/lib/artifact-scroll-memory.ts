@@ -40,6 +40,13 @@ export class ArtifactScrollMemory {
 		if (!this.pending) this.position = position;
 	}
 
+	/** Re-arms a restore to the last non-zero position for a same-file revision reload. */
+	restoreCurrent() {
+		if (!this.pending && this.position && (this.position.x !== 0 || this.position.y !== 0)) {
+			this.pending = this.position;
+		}
+	}
+
 	/** Where the view is, or, while a restore is pending, where it is going back to. */
 	current(): ScrollPosition | undefined {
 		return this.position;

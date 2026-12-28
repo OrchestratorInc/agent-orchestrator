@@ -341,7 +341,8 @@ type CloudOrigin struct {
 	SessionID   string `json:"sessionId"`
 	Name        string `json:"name"`
 	ProjectName string `json:"projectName"`
-	Walled      bool   `json:"walled"`
+	// Walled means the owner had to allow the Cloud session first. AO Cloud reads it.
+	Walled bool `json:"walled"`
 }
 
 // SessionMetadata is the typed, off-status metadata for a session: operational
@@ -489,7 +490,8 @@ type SessionRecord struct {
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
 	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
-	// schedule. Orchestrator V2 saves its reports without delivering them.
+	// schedule. Orchestrator V2 saves its reports without delivering them. On a subagent it marks a tab
+	// chat (IsTabChat).
 	StartedByUser bool `json:"-"`
 	// CloudOrigin is the Cloud session that started this one on this computer.
 	CloudOrigin *CloudOrigin `json:"cloudOrigin,omitempty"`
@@ -503,12 +505,14 @@ type SessionRecord struct {
 	IdentityRevisionTold int64 `json:"-"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
-	ClientRequestID        string       `json:"-"`
-	ClientRequestHash      string       `json:"-"`
-	ClientRequestCommitted bool         `json:"-"`
-	IssueID                IssueID      `json:"issueId,omitempty"`
-	Kind                   SessionKind  `json:"kind"`
-	Harness                AgentHarness `json:"harness,omitempty"`
+	ClientRequestID        string `json:"-"`
+	ClientRequestHash      string `json:"-"`
+	ClientRequestCommitted bool   `json:"-"`
+	// FileIn is the folder a new session is filed in as its row is written, made then when it is new.
+	FileIn  *SessionFolder `json:"-"`
+	IssueID IssueID        `json:"issueId,omitempty"`
+	Kind    SessionKind    `json:"kind"`
+	Harness AgentHarness   `json:"harness,omitempty"`
 	// ReviewerHarness is this session's preferred reviewer. Empty delegates to
 	// the project configuration.
 	ReviewerHarness   ReviewerHarness `json:"reviewerHarness,omitempty" enum:"claude-code,codex,copilot,cursor,kilocode,opencode,opencode-v2,kiro,pi,agy,devin,droid,kimi,kimchi,muse,amp,aider,grok,crush,auggie,cline,autohand"`
@@ -724,7 +728,7 @@ func (s SessionRecord) EligibleForChatHibernation() bool {
 		strings.TrimSpace(s.Metadata.ProviderConversationID) != ""
 }
 
-// LiveSubagent is an unarchived subagent's parent and state.
+// LiveSubagent is an unarchived subagent's parent and state. Tab chats are not listed.
 type LiveSubagent struct {
 	ID              SessionID
 	ParentSessionID SessionID
@@ -773,6 +777,12 @@ func (s SessionRecord) IsStandalone() bool { return s.ProjectID == "" }
 // own WorkspacePath stays empty, so no cleanup can reach that folder.
 func (s SessionRecord) BorrowsWorkspace() bool {
 	return s.Kind == KindSubagent && s.Metadata.WorkspacePath == ""
+}
+
+// IsTabChat reports a chat the user opened in a tab beside its parent. It is
+// theirs: it never reports to its parent or shows in the parent's status.
+func (s SessionRecord) IsTabChat() bool {
+	return s.Kind == KindSubagent && s.StartedByUser
 }
 
 // RuntimeReleased reports that AO ended the current terminal launch on purpose

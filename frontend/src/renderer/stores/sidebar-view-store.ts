@@ -22,11 +22,14 @@ export const SIDEBAR_PINNED_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.pinned-orche
 export const SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY = "ao.sidebar.collapsed-project-folders";
 export const SIDEBAR_SESSION_SORT_STORAGE_KEY = "ao.sidebar.session-sort";
 export const SIDEBAR_SESSION_ORDERS_STORAGE_KEY = "ao.sidebar.session-orders";
+const FOLDER_ORDERS_KEY = "ao.sidebar.folder-orders";
 const SIDEBAR_NOTIFICATIONS_HEIGHT_STORAGE_KEY = "ao.sidebar.notifications-height";
 export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrators-height";
 
 const EXPANDED_BOTS_KEY = "ao.sidebar.expanded-orchestrators";
 const SESSIONS_OPEN_KEY = "ao.sidebar.sessions-open";
+const SHARED_OPEN_KEY = "ao.sidebar.shared-open";
+const COLLAPSED_SHARERS_KEY = "ao.sidebar.collapsed-sharers";
 const PINNED_OPEN_KEY = "ao.sidebar.pinned-open";
 const COLLAPSED_PLACES_KEY = "ao.sidebar.collapsed-places";
 const LEGACY_COLLAPSED_HOSTS_KEY = "ao.sidebar.collapsed-hosts";
@@ -34,6 +37,11 @@ const PLACE_ORDER_KEY = "ao.sidebar.place-order";
 
 /** The `sessionOrders` group of the Standalone sessions list. */
 export const STANDALONE_SESSIONS_GROUP = "@sidebar/standalone";
+
+/** The `sessionOrders` group of one sharer's sessions in the Shared with you list. */
+export function sharedSessionsGroup(sharerKey: string): string {
+	return `@sidebar/shared:${sharerKey}`;
+}
 
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
 const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name", "manual"];
@@ -96,6 +104,12 @@ function readSessionOrders(): Record<string, GroupOrder> {
 	return out;
 }
 
+function readFolderOrders(): Record<string, string[]> {
+	const saved = read(FOLDER_ORDERS_KEY);
+	if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+	return Object.fromEntries(Object.entries(saved).map(([key, ids]) => [key, readIds(ids)]));
+}
+
 function readNumberRecord(key: string): Record<string, number> {
 	const saved = read(key);
 	if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
@@ -126,6 +140,9 @@ type SidebarViewState = {
 	/** Ids of the closed session folders. The daemon keeps the folders themselves. */
 	collapsedFolders: ReadonlySet<string>;
 	setFolderCollapsed: (folderId: string, collapsed: boolean) => void;
+	/** Each list's dragged folder order, by folder scope key. Folders it does not name come after the ones it does. */
+	folderOrders: Readonly<Record<string, readonly string[]>>;
+	setFolderOrder: (scopeKey: string, order: readonly string[]) => void;
 	folderDraft: FolderDraft | null;
 	setFolderDraft: (draft: FolderDraft | null) => void;
 	editingFolderId: string | null;
@@ -134,6 +151,11 @@ type SidebarViewState = {
 	setWorkersExpanded: (key: string, expanded: boolean | undefined) => void;
 	sessionsOpen: boolean;
 	setSessionsOpen: (open: boolean) => void;
+	sharedOpen: boolean;
+	setSharedOpen: (open: boolean) => void;
+	/** Sharers whose sessions the Shared with you list folds under their label. */
+	collapsedSharers: string[];
+	setSharerCollapsed: (sharerKey: string, collapsed: boolean) => void;
 	/** Place groups (local, cloud, host:<id>) whose orchestrators the Orchestrators list folds under their heading. */
 	collapsedPlaces: string[];
 	setPlaceCollapsed: (placeKey: string, collapsed: boolean) => void;
@@ -163,7 +185,7 @@ type SidebarViewState = {
 	setDensity: (density: SidebarDensity) => void;
 	sessionSort: SidebarSessionSort;
 	setSessionSort: (sort: SidebarSessionSort) => void;
-	/** Each session list's dragged order, keyed by its group: an orchestrator's key for its workers, or STANDALONE_SESSIONS_GROUP. */
+	/** Each session list's dragged order, keyed by its group: an orchestrator's key for its workers, STANDALONE_SESSIONS_GROUP, or a sharedSessionsGroup. */
 	sessionOrders: Readonly<Record<string, GroupOrder>>;
 	setSessionOrders: (orders: Readonly<Record<string, GroupOrder>>) => void;
 	/** Records optimistic activity so the orchestrator moves to the top immediately. */
@@ -203,6 +225,12 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 		write(SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY, [...collapsedFolders]);
 		set({ collapsedFolders });
 	},
+	folderOrders: readFolderOrders(),
+	setFolderOrder: (scopeKey, order) => {
+		const next = { ...get().folderOrders, [scopeKey]: [...new Set(order)] };
+		write(FOLDER_ORDERS_KEY, next);
+		set({ folderOrders: next });
+	},
 	folderDraft: null,
 	setFolderDraft: (folderDraft) => set({ folderDraft }),
 	editingFolderId: null,
@@ -220,6 +248,19 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	setSessionsOpen: (sessionsOpen) => {
 		write(SESSIONS_OPEN_KEY, sessionsOpen);
 		set({ sessionsOpen });
+	},
+	sharedOpen: read(SHARED_OPEN_KEY) !== false,
+	setSharedOpen: (sharedOpen) => {
+		write(SHARED_OPEN_KEY, sharedOpen);
+		set({ sharedOpen });
+	},
+	collapsedSharers: readStringSet(COLLAPSED_SHARERS_KEY),
+	setSharerCollapsed: (sharerKey, collapsed) => {
+		const current = get().collapsedSharers;
+		if (current.includes(sharerKey) === collapsed) return;
+		const next = collapsed ? [...current, sharerKey] : current.filter((key) => key !== sharerKey);
+		write(COLLAPSED_SHARERS_KEY, next);
+		set({ collapsedSharers: next });
 	},
 	collapsedPlaces: readCollapsedPlaces(),
 	placeOrder: readStringSet(PLACE_ORDER_KEY),

@@ -1,4 +1,5 @@
-import { artifactKey, SHARED_WITH_ME_GROUP_ID, type ArtifactGroup, type ArtifactRow } from "./artifacts";
+import { foldSearchText, foldWithOffsets } from "./search-text";
+import { artifactKey, artifactOpenedAt, SHARED_WITH_ME_GROUP_ID, type ArtifactGroup, type ArtifactRow } from "./artifacts";
 
 /** One artifact a picker can offer: the composer's Artifacts menu and Browse all, and the command palette. */
 export type PickerArtifact = {
@@ -26,13 +27,14 @@ export function pickerArtifacts(groups: readonly ArtifactGroup[], opened: Readon
 	return groups.flatMap((group) => group.rows.flatMap((row): PickerArtifact[] => {
 		if (row.bundle && !includeBundles) return [];
 		const key = artifactKey(row);
+		const openedAt = artifactOpenedAt(row, opened);
 		const updatedAt = Date.parse(row.updatedAt) || 0;
 		return [{
 			key,
 			row,
 			groupName: group.id === SHARED_WITH_ME_GROUP_ID ? row.sessionTitle : group.name,
 			shared: Boolean(row.shared),
-			...(opened.has(key) ? { openedAt: opened.get(key) } : {}),
+			...(openedAt === undefined ? {} : { openedAt }),
 			updatedAt,
 		}];
 	}));
@@ -68,39 +70,17 @@ export function rankArtifacts(items: readonly PickerArtifact[], context: PickerC
 }
 
 /**
- * A text in lower case, with where each of its UTF-16 units came from in the
- * original, so a match in it maps back even where lower case is longer ("İ"
- * lowers to "i" plus a combining dot).
- */
-function lowered(text: string): { lower: string; from: number[] } {
-	let lower = "";
-	const from: number[] = [];
-	let at = 0;
-	for (const char of text) {
-		const part = char.toLowerCase();
-		lower += part;
-		for (let unit = 0; unit < part.length; unit += 1) from.push(at);
-		at += char.length;
-	}
-	from.push(text.length);
-	return { lower, from };
-}
-
-/**
- * Every place a query appears in a text, case-insensitively (as lower case
- * compares), overlapping ones included, as offsets into the text itself.
+ * Every place a query appears in a text, whatever its case and accents
+ * (search-text.ts), overlapping ones included, as offsets into the text itself.
  */
 function queryMatches(text: string, query: string): [number, number][] {
-	const needle = query.trim().toLowerCase();
+	const needle = foldSearchText(query).trim();
 	if (!needle) return [];
-	const { lower, from } = lowered(text);
+	const { folded, starts, ends } = foldWithOffsets(text);
 	const matches: [number, number][] = [];
-	for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, at + 1)) {
-		const start = from[at]!;
-		// The end of the original character the match's last unit came from.
-		const lastFrom = from[at + needle.length - 1]!;
-		const end = lastFrom + (text.codePointAt(lastFrom)! > 0xffff ? 2 : 1);
-		if (matches.at(-1)?.[0] !== start) matches.push([start, end]);
+	for (let at = folded.indexOf(needle); at >= 0; at = folded.indexOf(needle, at + 1)) {
+		const start = starts[at]!;
+		if (matches.at(-1)?.[0] !== start) matches.push([start, ends[at + needle.length - 1]!]);
 	}
 	return matches;
 }
@@ -130,16 +110,22 @@ export function nameMatchRange(name: string, query: string): [number, number] | 
 /**
  * The artifacts whose name matches `query`, best match first; equal matches
  * keep the picker's order (rankArtifacts). Also matches the project or
- * sharer's name and the session's title, ranked below every name match.
+ * sharer's name and the session's title, ranked below every name match, and
+ * last the artifacts whose name and place hold every typed word in any order.
  */
 export function searchArtifacts(ranked: readonly PickerArtifact[], query: string): PickerArtifact[] {
 	const needle = query.trim();
 	if (!needle) return [...ranked];
+	const words = foldSearchText(needle).split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean);
 	const scored: { item: PickerArtifact; score: number; index: number }[] = [];
 	ranked.forEach((item, index) => {
 		const byName = nameMatchScore(item.row.name, needle);
 		const byPlace = queryMatches(item.groupName, needle).length > 0 || queryMatches(item.row.sessionTitle, needle).length > 0;
-		const score = byName > 0 ? byName + 1 : byPlace ? 1 : 0;
+		const holdsEveryWord = () => {
+			const text = foldSearchText(`${item.row.name} ${item.groupName} ${item.row.sessionTitle}`);
+			return words.length > 1 && words.every((word) => text.includes(word));
+		};
+		const score = byName > 0 ? byName + 1 : byPlace ? 1 : holdsEveryWord() ? 0.5 : 0;
 		if (score > 0) scored.push({ item, score, index });
 	});
 	return scored.sort((left, right) => right.score - left.score || left.index - right.index).map(({ item }) => item);

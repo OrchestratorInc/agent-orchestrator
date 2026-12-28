@@ -25,6 +25,16 @@ func SanitizeControlChars(s string) string {
 	}, s)
 }
 
+// SanitizeShownText also removes the bidirectional controls that can reorder the words around untrusted text.
+func SanitizeShownText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if isBidiControl(r) {
+			return -1
+		}
+		return r
+	}, SanitizeControlChars(s))
+}
+
 // CapSingleLine folds s to a single line and caps it at maxRunes runes.
 // Newlines and carriage returns are replaced with a space; the result is
 // trimmed. If the rune count exceeds maxRunes, the excess is replaced with an

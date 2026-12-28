@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useSyncExternalStore } from "react";
 import type { ComposerTrayItem } from "./ComposerAttachmentTray";
-import { afterDraftWrites } from "./pendingSend";
+import { afterDraftWrites, attachmentFingerprint } from "./pendingSend";
 import type { ChatImage, ChatResource } from "./types";
 
 export type ComposerAttachment =
@@ -27,14 +27,15 @@ export const PASTED_TEXT_ID = "pasted-text-";
 const draftOf = (key: string) => `ao.chat.draft.${key}`;
 const pastedOf = (state: ComposerAttachmentState) => state.items.filter((item) => item.id.startsWith(PASTED_TEXT_ID));
 const restored = new Map<string, Promise<void>>();
+const restoredPastes = new WeakSet<ComposerAttachment>();
 
-function savePasted(key: string): void {
+function savePasted(key: string): Promise<void> {
 	const at = `${draftOf(key)}.pasted`;
-	void afterDraftWrites(draftOf(key), async () => {
+	return afterDraftWrites(draftOf(key), async () => {
 		await restorePastedText(key);
 		const pasted = pastedOf(readComposerAttachments(key));
 		await (pasted.length ? AsyncStorage.setItem(at, JSON.stringify(pasted)) : AsyncStorage.removeItem(at));
-	}).catch(() => {});
+	});
 }
 
 function savedPastes(raw: string | null): ComposerAttachment[] {
@@ -52,6 +53,7 @@ export function restorePastedText(key: string): Promise<void> {
 	if (known) return known;
 	const run = AsyncStorage.getItem(`${draftOf(key)}.pasted`).then((raw) => {
 		const saved = savedPastes(raw);
+		for (const item of saved) if (item?.kind === "resource") restoredPastes.add(item);
 		if (saved.length) updateComposerAttachments(key, (current) => ({ ...current, items: [...saved.filter((item) => !current.items.some((held) => held.id === item.id)), ...current.items] }));
 	});
 	restored.set(key, run);
@@ -59,20 +61,44 @@ export function restorePastedText(key: string): Promise<void> {
 	return run;
 }
 
+const submitted = new WeakMap<ChatImage | ChatResource, string>();
+
+export function submittedPasteIds(key: string, resources: ChatResource[]): string[] {
+	return pastedOf(readComposerAttachments(key)).filter((item) => item.kind === "resource" && resources.includes(item.resource)).map((item) => item.id);
+}
+
+/** Older sends saved only the fingerprint. Match the entire restored set, never new picks. */
+export async function legacyPasteIds(key: string, fingerprint: string): Promise<string[] | undefined> {
+	await restorePastedText(key);
+	const items = pastedOf(readComposerAttachments(key)).filter((item) => restoredPastes.has(item));
+	const resources = items.flatMap((item) => item.kind === "resource" ? [item.resource] : []);
+	if (!resources.length) return undefined;
+	// With photos in the old message the fingerprint cannot be rebuilt. Ask the user to check the tray.
+	return await attachmentFingerprint(undefined, resources) === fingerprint ? items.map((item) => item.id) : [];
+}
+
+export function rememberSubmittedAttachments(id: string, images?: ChatImage[], resources?: ChatResource[]): void {
+	for (const image of images ?? []) submitted.set(image, id);
+	for (const resource of resources ?? []) submitted.set(resource, id);
+}
+
 export function readComposerAttachments(key: string): ComposerAttachmentState {
 	return states.get(key) ?? EMPTY;
 }
 
 /** Updates from the stored value, never a render's copy, which may belong to an unmounted composer. */
-export function updateComposerAttachments(key: string, update: (current: ComposerAttachmentState) => ComposerAttachmentState): void {
+export function updateComposerAttachments(key: string, update: (current: ComposerAttachmentState) => ComposerAttachmentState) {
 	const current = readComposerAttachments(key);
 	const next = update(current);
 	if (next === current) return;
 	const pasted = pastedOf(next);
-	if (pasted.map((item) => item.id).join() !== pastedOf(current).map((item) => item.id).join()) savePasted(key);
+	const saving = pasted.map((item) => item.id).join() !== pastedOf(current).map((item) => item.id).join() ? savePasted(key) : undefined;
+	// Edits are best effort. A delivered retry needs the original promise before it can acknowledge.
+	void saving?.catch(() => {});
 	if (next.items.length || next.notice) states.set(key, next);
 	else states.delete(key);
 	listeners.get(key)?.forEach((listener) => listener());
+	return saving;
 }
 
 /** Drops every session's unsent attachments on one machine (`machine.` keys). */
@@ -106,8 +132,21 @@ export function composerTrayItems(items: readonly ComposerAttachment[]): Compose
  * composer that started it was replaced, and the new one may have added more.
  */
 export function forgetComposerAttachments(key: string, ids: ReadonlySet<string>): void {
-	updateComposerAttachments(key, (current) => {
-		const items = current.items.filter((item) => !ids.has(item.id));
+	dropSubmitted(key, (item) => ids.has(item.id));
+}
+
+export function forgetRetriedAttachments(key: string, id: string, pastedIds?: string[]) {
+	const sent = (item: ComposerAttachment) => submitted.get(item.kind === "image" ? item.image : item.resource) === id ||
+		(item.id.startsWith(PASTED_TEXT_ID) && Boolean(pastedIds?.includes(item.id)));
+	const saving = dropSubmitted(key, sent);
+	if (saving || !pastedIds) return saving;
+	// A prior read or removal may have failed. An empty tray alone cannot prove the paste is gone.
+	return restorePastedText(key).then(() => dropSubmitted(key, sent) ?? savePasted(key));
+}
+
+function dropSubmitted(key: string, sent: (item: ComposerAttachment) => boolean) {
+	return updateComposerAttachments(key, (current) => {
+		const items = current.items.filter((item) => !sent(item));
 		return items.length === current.items.length ? current : { items, notice: current.notice };
 	});
 }
