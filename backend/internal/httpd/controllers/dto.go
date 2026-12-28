@@ -898,6 +898,10 @@ type SpawnSessionRequest struct {
 	// other session, and cleared when the session ends. A profile the user picks
 	// for the session still wins.
 	BrowserTemporary bool `json:"browserTemporary,omitempty"`
+	// Folder files a worker in a sidebar folder as it is created: the id or name of a folder in the list that shows
+	// it (its orchestrator's project when an orchestrator starts it, else its own project or the standalone
+	// sessions). A name the list does not have makes the folder.
+	Folder string `json:"folder,omitempty" maxLength:"80"`
 
 	// DisplayName is the sidebar label for the session, capped at 100 characters.
 	// `ao spawn --name` always sets it; other clients (e.g. the desktop new-task
@@ -1802,6 +1806,9 @@ type DelegateTaskRequest struct {
 	// TaskPreparation is the opaque worktree token returned while the New Task
 	// dialog is open. Missing or expired tokens fall back to normal creation.
 	TaskPreparation string `json:"taskPreparation,omitempty"`
+	// Folder files the worker in one of the project's sidebar folders as it is
+	// created, by id or name. A name the project does not have makes the folder.
+	Folder string `json:"folder,omitempty" maxLength:"80"`
 }
 
 // SetTaskAgentRequest is the body of PUT /api/v1/task-preparations/{token}/agent:

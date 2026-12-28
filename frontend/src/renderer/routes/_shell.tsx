@@ -741,6 +741,9 @@ function ShellLayout() {
 	useEffect(() => {
 		if (scopedSession?.id) uiUsage.sessionViewed(sessionUiKey(scopedSession.id, routeParams.hostId));
 	}, [routeParams.hostId, scopedSession?.id]);
+	useEffect(() => {
+		if (scopedSession?.id) useUiStore.setState({ lastOpenSessionKey: sessionUiKey(scopedSession.id, routeParams.hostId) });
+	}, [routeParams.hostId, scopedSession?.id]);
 	// Warms the New Task composer's model-catalog cache while the user is just
 	// looking at the project, so the picker never shows a loading flash the
 	// first time they actually open the dialog.
