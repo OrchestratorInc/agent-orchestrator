@@ -24,3 +24,7 @@ See [Import existing sessions](/guides/import-sessions) for the import steps, hi
 Claude Code is one of the harnesses that can move between Chat and Terminal UI without changing the Orchestrator session or worktree. Idle sessions can switch directly; the desktop shows the supported finish/stop policy for a busy controller. Follow the switch dialog, including any draft or queued-message warning.
 
 Orchestrator installs its supported activity hook during workspace setup. Use `ao agent ls --refresh --json` for install/auth diagnostics rather than editing a plugin block.
+
+## Accounts
+
+Claude Code supports several subscription accounts on one computer, the same way as [Codex accounts](/plugins/agents/codex#accounts). Each account keeps its own sign-in, while conversation history and your skills, plugins, and commands stay shared. Use `ao account ls`, `ao account default`, and `ao account switch`, or start a session on one account with `ao spawn --account <id>`.

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
 )
 
@@ -54,6 +55,12 @@ var hermesVersionToken = regexp.MustCompile(`^Hermes Agent (v\d[^ \r\n]*)`)
 // A tagless source checkout's `vgit.<sha>` banner names the release tag at
 // that commit.
 func installedVersionText(target Target, resolvedPath, output string) string {
+	if target == TargetGrok {
+		if version := grok.BannerVersion(output); version != "" {
+			return version
+		}
+		return output
+	}
 	if target != TargetHermes {
 		return output
 	}

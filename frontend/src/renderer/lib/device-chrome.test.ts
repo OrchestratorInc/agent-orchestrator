@@ -91,6 +91,14 @@ describe("device chrome", () => {
 		expect(chromeForScreen(chromes, 2034 / 1398)).toBeUndefined();
 	});
 
+	it("wears the frame of the display the hub says is lit, and goes by shape for one it does not frame", () => {
+		const chromes = chromeFromCatalog(catalog, "DUO")!;
+		expect(chromeForScreen(chromes, undefined, 3)?.identifier).toBe("phone14");
+		expect(chromeForScreen(chromes, 1126 / 1600, 3)?.identifier).toBe("phone14");
+		expect(chromeForScreen(chromes, 1100 / 1600, 1)?.identifier).toBe("phone15");
+		expect(chromeForScreen(chromes, undefined, 9)?.identifier).toBe("phone15");
+	});
+
 	it("asks the daemon's hub routes for the catalog and the art", () => {
 		const routes = deviceChromeRoutes("http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub");
 		expect(routes.catalog).toBe("http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/grid/api/catalog?platform=ios");

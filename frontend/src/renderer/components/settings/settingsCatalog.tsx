@@ -1,5 +1,5 @@
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Database, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -11,6 +11,7 @@ import { BrowserPasswordsSection } from "./BrowserPasswordsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
 import { OtherComputersSection } from "./OtherComputersSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
+import { DictationSection } from "./DictationSection";
 import { ComputeSettingsSection } from "./ComputeSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
@@ -23,7 +24,9 @@ import { UseTailscaleSection } from "./UseTailscaleSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
+import { PersonalSecretsSection } from "./PersonalSecretsSection";
 import { SettingsSection } from "./SettingsSection";
+import { StorageSection } from "./StorageSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
 
@@ -63,7 +66,7 @@ type CatalogContext = {
 	developerMode?: boolean;
 	/** Developer mode with the Diagnostics toggle on — gates the memory and CPU page. */
 	diagnostics: boolean;
-	/** The org holds the coder capability: gates the bring-your-own-Coder page. */
+	/** The org may connect its own Coder, or could on a paid plan: gates the bring-your-own-Coder page. */
 	customCoder: boolean;
 	/**
 	 * The offering lists byo_compute and the person administers the org: gates
@@ -84,6 +87,8 @@ type CatalogContext = {
 	notifications?: boolean;
 	/** The person may make API keys in the signed-in org. */
 	apiKeys?: boolean;
+	/** The control plane keeps write-only secrets for Cloud sessions (offering feature secrets). */
+	secrets?: boolean;
 	focusAgentId?: string;
 	hostId?: string;
 	harnessView?: "local" | "cloud";
@@ -153,6 +158,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		render: (_t, titleHidden) => <ApiKeysSection titleHidden={titleHidden} />,
 	},
 	{
+		id: "secrets",
+		icon: Lock,
+		label: (t) => t("settings.secrets.title"),
+		visible: ({ cloudEnabled, secrets }) => cloudEnabled && secrets === true,
+		render: (_t, titleHidden) => <PersonalSecretsSection titleHidden={titleHidden} />,
+	},
+	{
 		id: "billing",
 		icon: CreditCard,
 		label: (t) => t("settings.billing.navLabel"),
@@ -217,6 +229,12 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		),
 	},
 	{
+		id: "dictation",
+		icon: Mic,
+		label: (t) => t("settings.dictation"),
+		render: (_t, titleHidden) => <DictationSection titleHidden={titleHidden} />,
+	},
+	{
 		id: "shortcuts",
 		icon: Keyboard,
 		label: (t) => t("settings.shortcuts"),
@@ -233,6 +251,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<MemoryDiagnostics />
 			</SettingsSection>
 		),
+	},
+	{
+		id: "storage",
+		icon: Database,
+		label: (t) => t("settings.storage.title"),
+		pageOnly: true,
+		render: () => <StorageSection />,
 	},
 	{
 		id: "updates",

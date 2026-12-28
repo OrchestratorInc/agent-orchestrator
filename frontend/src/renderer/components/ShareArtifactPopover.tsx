@@ -34,7 +34,16 @@ import { clearSignInSource, noteSignInSource, noteUpgradeSource } from "../lib/c
 import { captureRendererEvent } from "../lib/telemetry";
 import { onArtifactLinksUnpublished, trackPublish } from "../lib/unpublish-artifacts";
 import { cn } from "../lib/utils";
+import { artifactCommentsKey, useArtifactCommentsStore, type LocalArtifactThread } from "../stores/artifact-comments-store";
 import { useUiStore } from "../stores/ui-store";
+import { artifactCommentsKind } from "./artifact-comments/ArtifactComments";
+import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
+import { goesAtPublish, onPublishedPage } from "../lib/published-revision";
+import { carryLocalThreads, useCarryingThreads, type OnPublishedPage, type ServesPublished } from "./artifact-comments/carry-local-threads";
+import { heldArtifactNoteIds } from "./chat/ArtifactNotesCards";
+import { artifactCommentsQueryKey } from "./artifact-comments/useArtifactComments";
+import { useCloudCp } from "../hooks/useCloudCp";
+import { Switch } from "./ui/switch";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { shareAccessIcon } from "./ArtifactShareMark";
 import { type ArtifactAudience, ArtifactGeneralAccess, accessName, accessSentence } from "./share/artifact/ArtifactGeneralAccess";
@@ -62,6 +71,10 @@ type Phase =
 		grants?: CloudShareGrants;
 		/** Reading who the link is shared with failed: say so and offer to try again. */
 		grantsError?: boolean;
+		/** A concurrent invitation may leave a different grant for the same recipient. */
+		verifyRemoved?: ReadonlySet<string>;
+		checkingGrants?: boolean;
+		inviting?: boolean;
 		/** The file changed while it was being republished: say so, and offer its newest version. */
 		changed?: boolean;
 		unpublishing?: "confirm" | "busy";
@@ -420,6 +433,23 @@ const MENU_HANDOFF_MS = 400;
 /** The most people one request may share a link with; a link holds more, added later. */
 export const MAX_INVITES_PER_REQUEST = 50;
 
+/** One batch shared by its picks. Only dispatched requests need reconciliation. */
+type PendingInvite = { dispatched?: Promise<boolean> };
+
+function grantState(shareId: string) {
+	return { shareId, revision: 0, tail: Promise.resolve(true), pending: new Map<string, PendingInvite>(), verified: undefined as Map<string, string> | undefined };
+}
+
+// The next queued batch may start before React renders the preceding response.
+function recipientIds(grants: CloudShareGrants) {
+	const ids = new Map<string, string>();
+	for (const person of grants.people) ids.set(person.email.trim().toLowerCase(), person.id);
+	for (const team of grants.teams) {
+		if (team.teamId) ids.set(teamRemovingKey({ teamId: team.teamId }), team.id);
+	}
+	return ids;
+}
+
 /** What a failed change of who the link is shared with says. */
 type GrantFailure = "artifacts.share.people.inviteFailed" | "artifacts.share.people.removeFailed" | "artifacts.share.people.teamsFailed" | "artifacts.share.access.changeFailed";
 
@@ -427,9 +457,11 @@ type GrantFailure = "artifacts.share.people.inviteFailed" | "artifacts.share.peo
  * The publish panel a menu's Publish or Unpublish item opens, anchored to the
  * menu's trigger. Unpublish opens on its confirmation and never publishes.
  */
-export function ShareArtifactMenuPopover({ file, name, open, onOpenChange, intent = "publish", children }: {
+export function ShareArtifactMenuPopover({ file, name, revision, open, onOpenChange, intent = "publish", children }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
+	/** The file's last change as it is listed, e.g. its updatedAt. */
+	revision?: string;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	intent?: "publish" | "unpublish";
@@ -463,7 +495,7 @@ export function ShareArtifactMenuPopover({ file, name, open, onOpenChange, inten
 					if (dialogOverSharePopover()) event.preventDefault();
 				}}
 			>
-				{open ? <SharePanel file={file} name={name} onClose={() => onOpenChange(false)} unpublishOnOpen={intent === "unpublish"} /> : null}
+				{open ? <SharePanel file={file} name={name} onClose={() => onOpenChange(false)} revision={revision} unpublishOnOpen={intent === "unpublish"} /> : null}
 			</PopoverContent>
 		</Popover>
 	);
@@ -531,7 +563,7 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
  * click puts the newer version on the same link and opens the popover on it.
  * For a video the button is disabled and says why.
  */
-export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false, onOutdatedChange }: {
+export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
 	className?: string;
@@ -540,8 +572,6 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	revision?: string;
 	/** Whether the artifact list has the file published: the label until the button's own check answers. */
 	published?: boolean;
-	/** Told whether the link serves an older version of the file (the amber dot), as each check answers. */
-	onOutdatedChange?: (outdated: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -555,7 +585,6 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	const video = isUnplayableShareVideo(file.path);
 	const publishing = usePublishing(pendingKey(baseUrl, file));
 	const { share, outdated, checked } = usePublishedShare(available && signedIn && !video ? { ...file, baseUrl } : null, scope, `${revision}:${checks}:${publishing}`);
-	useEffect(() => onOutdatedChange?.(outdated), [onOutdatedChange, outdated]);
 	// What the panel does on opening is fixed when it opens, so a check that
 	// lands while it is open never starts a second publish.
 	const [republishOnOpen, setRepublishOnOpen] = useState(false);
@@ -582,7 +611,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 				if (dialogOverSharePopover()) event.preventDefault();
 			}}
 		>
-			{open ? <SharePanel alreadyPublished={Boolean(share) || (!checked && published)} file={file} name={name} onClose={() => onOpenChange(false)} onChanged={recheck} republishOnOpen={republishOnOpen} /> : null}
+			{open ? <SharePanel alreadyPublished={Boolean(share) || (!checked && published)} file={file} name={name} onClose={() => onOpenChange(false)} onChanged={recheck} republishOnOpen={republishOnOpen} revision={revision} /> : null}
 		</PopoverContent>
 	);
 	// Not offered where the control plane does not serve share links.
@@ -634,6 +663,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 function SharePanel({
 	file,
 	name,
+	revision,
 	onClose,
 	onChanged,
 	republishOnOpen = false,
@@ -642,6 +672,8 @@ function SharePanel({
 }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
+	/** The file's last change as it is listed, e.g. its updatedAt: which comment threads were written on it. */
+	revision?: string;
 	onClose: () => void;
 	/** The file had an active link when Publish was clicked, as its button showed. */
 	alreadyPublished?: boolean;
@@ -673,13 +705,27 @@ function SharePanel({
 	const [privateLinks, setPrivateLinks] = useState(false);
 	// Who a file on this computer is for, set before its Publish uploads it.
 	const [stagedAccess, setStagedAccess] = useState<CloudShareAccess>("restricted");
+	// The threads left on the file before it was published: kept on the new link unless chosen otherwise, or left here.
+	const threadsKey = artifactCommentsKey(file.sessionId, file.path, file.hostId, file.artifactId);
+	// A published page that shows no comments (a PDF's) is offered none: they would be lost from sight.
+	const pageTakesThreads = artifactCommentsKind(file.path) !== null;
+	// The file's views find a link's threads by its page: threads moved to a link they cannot name would vanish from them.
+	const viewsReadThreads = (share: Pick<CloudShareLink, "slug" | "viewerUrl">) => Boolean(share.viewerUrl) && sharedArtifactLinkId(share.viewerUrl!) === share.slug;
+	const keptThreads = useArtifactCommentsStore((state) => (pageTakesThreads ? state.pending[threadsKey]?.threads : undefined));
+	const confirming = useArtifactCommentsStore((state) => state.confirming);
+	const openThreads = keptThreads?.filter((thread) => !thread.resolvedAt && !confirming.includes(thread.id)) ?? [];
+	const goingAtPublish = (inspection: CloudShareInspection) => openThreads.filter((thread) => goesAtPublish(thread, inspection.fingerprint, file, revision));
+	const [keepThreads, setKeepThreads] = useState(true);
+	const movingThreads = useCarryingThreads(threadsKey);
+	const { client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const [staged, setStaged] = useState<string[]>([]);
 	// Adding past what one publish can share the link with: said under the field.
 	const [stagedOver, setStagedOver] = useState(false);
 	// On a team workspace: the teams a file on this computer is shared with
 	// once its Publish has made the link.
 	const [stagedTeams, setStagedTeams] = useState<ArtifactTeam[]>([]);
-	const [removing, setRemoving] = useState<string>();
+	const recipientInput = useRef<HTMLInputElement>(null);
+	const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set());
 	const [changingAccess, setChangingAccess] = useState(false);
 	// Teams and workspaces are for a team workspace on a paid Cloud plan, as
 	// session sharing offers them; anyone else shares with people by email,
@@ -735,12 +781,7 @@ function SharePanel({
 		void aoBridge.cloud.signIn();
 	};
 
-	// Every read or change of who the link is shared with takes the next
-	// number. A full list (a read, or an invite's answer) is shown only if
-	// nothing started after it, so an older answer never replaces a newer one.
-	const grantsSeq = useRef(0);
-	// The invite last sent; it never rejects (sendSubjects answers false).
-	const invitesInFlight = useRef<Promise<unknown>>(Promise.resolve());
+	const grantChanges = useRef(grantState(""));
 	// Every action taken in the panel (publish, unpublish, access, people)
 	// takes the next number. The refresh behind an opening from a cached list
 	// only applies while none started since: it never overwrites what an
@@ -749,20 +790,35 @@ function SharePanel({
 	const startAction = () => {
 		actions.current += 1;
 	};
-	const loadGrants = (share: CloudShareLink) => {
-		const seq = ++grantsSeq.current;
-		setPhase((current) => current.kind === "published" && current.share.id === share.id ? { ...current, grantsError: undefined } : current);
-		void aoBridge.cloudShare.grants(baseUrl, share.id)
-			.then((grants) => setPhase((current) => current.kind === "published" && current.share.id === share.id && seq === grantsSeq.current
-				? { ...current, grants, grantsError: undefined } : current))
-			.catch(() => setPhase((current) => current.kind === "published" && current.share.id === share.id && seq === grantsSeq.current
-				? { ...current, grantsError: true } : current));
+	const loadGrants = (shareId: string) => {
+		const changes = grantChanges.current;
+		if (changes.shareId !== shareId) return;
+		const revision = ++changes.revision;
+		changes.verified = undefined;
+		setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, checkingGrants: true, grantsError: undefined } : current);
+		void aoBridge.cloudShare.grants(baseUrl, shareId)
+			.then((grants) => {
+				if (changes !== grantChanges.current || revision !== changes.revision) return;
+				const verified = recipientIds(grants);
+				changes.verified = verified;
+				setPhase((current) => current.kind === "published" && current.share.id === shareId && revision === changes.revision
+					? {
+						...current, grants, checkingGrants: false, grantsError: undefined,
+						verifyRemoved: new Set([...current.verifyRemoved ?? []].filter((key) => verified.has(key))),
+					} : current);
+			})
+			.catch(() => setPhase((current) => current.kind === "published" && current.share.id === shareId && revision === changes.revision
+				? { ...current, checkingGrants: false, grantsError: true } : current));
 	};
-	const showPublished = (share: CloudShareLink, extra: Partial<Extract<Phase, { kind: "published" }>> = {}) => {
+	const showPublished = (share: CloudShareLink, canInvite: boolean, extra: Partial<Extract<Phase, { kind: "published" }>> = {}) => {
+		if (grantChanges.current.shareId !== share.id) {
+			setRemoving(new Set());
+			grantChanges.current = grantState(share.id);
+		}
 		setPhase({ kind: "published", share, ...extra });
 		// Who it is shared with; listed when it answers.
 		// A team workspace's link can be shared with its teams even when public.
-		if (isPrivateShare(share) || share.grantCount || teamWorkspace) loadGrants(share);
+		if (canInvite || isPrivateShare(share) || share.grantCount || teamWorkspace) loadGrants(share.id);
 	};
 
 	// Shows how a publish ended. Its own refusal is shown as it came, not
@@ -773,7 +829,7 @@ function SharePanel({
 			case "published":
 				setStaged([]);
 				setStagedTeams([]);
-				showPublished(result.share, result.pageFiles ? { pageFiles: result.pageFiles } : {});
+				showPublished(result.share, links.privateLinks, result.pageFiles ? { pageFiles: result.pageFiles } : {});
 				onChanged?.();
 				refreshArtifacts();
 				return;
@@ -783,7 +839,7 @@ function SharePanel({
 			case "limit":
 				return setPhase({ kind: "limit", limit: links.limit });
 			case "changed":
-				if (share) return showPublished(share, { republish: { inspection: result.inspection, links }, changed: true });
+				if (share) return showPublished(share, links.privateLinks, { republish: { inspection: result.inspection, links }, changed: true });
 				return setPhase({ kind: "setup", inspection: result.inspection, links, changed: true });
 			case "unsupported":
 				return setPhase({ kind: "unsupported" });
@@ -840,13 +896,13 @@ function SharePanel({
 				return setPhase({ kind: "unsupported" });
 			}
 			if (current) {
-				if (unpublishOnOpen) return showPublished(current, { unpublishing: "confirm" });
+				if (unpublishOnOpen) return showPublished(current, links.privateLinks, { unpublishing: "confirm" });
 				// The link may still have the old content or the old filename.
 				const outdated = linkOutdated(current, inspection);
 				// The Republish click, like Publish, needs no second one.
 				if (publishNow && republishOnOpen && outdated) return void publish(inspection, links, current);
 				// Changed since: Republish is offered on the link, wherever the panel was opened.
-				return showPublished(current, outdated ? { republish: { inspection, links } } : {});
+				return showPublished(current, links.privateLinks, outdated ? { republish: { inspection, links } } : {});
 			}
 			// It was published from here, but its link is unpublished now,
 			// usually from somewhere else. Publishing gives it a new link.
@@ -911,6 +967,8 @@ function SharePanel({
 	// private and shared with nobody yet, unless the person chose otherwise.
 	const publish = async (inspection: CloudShareInspection, links: CloudShareLinks, share?: CloudShareLink, startsWith?: { access: CloudShareAccess; emails: string[]; teamIds?: string[]; workspace?: boolean }) => {
 		startAction();
+		// Only where the setup showed the switch: a cloud file published at once keeps its threads here until moved.
+		const going = new Set(startsWith && keepThreads ? goingAtPublish(inspection).map((thread) => thread.id) : []);
 		const access = share ? (isPrivateShare(share) ? "restricted" : "anyone")
 			: links.privateLinks ? startsWith?.access ?? "restricted" : "anyone";
 		const emails = !share && links.privateLinks ? startsWith?.emails ?? [] : [];
@@ -944,7 +1002,13 @@ function SharePanel({
 			// Sent here, not in settle: this runs once per publish even if the panel closed meanwhile.
 			void captureRendererEvent(...publishResultEvent(result, Boolean(share)));
 			settle(result, links, share);
-			if (result.status === "published" && subjects) void addSubjects(result.share.id, subjects, "artifacts.share.people.teamsFailed");
+			if (result.status === "published" && subjects) void addSubjects(result.share.id, subjects, "artifacts.share.people.teamsFailed", true);
+			if (result.status !== "published" || !viewsReadThreads(result.share)) return;
+			const { sha256, slug } = result.share;
+			const servesIt = async () => (await aoBridge.cloudShare.list(baseUrl)).shares.some((item) => item.slug === slug && !item.revokedAt && item.sha256 === sha256);
+			// A republish takes along the threads that waited for this version, written before it or as it went.
+			const goes = (thread: LocalArtifactThread) => (share ? thread.waitsFor === slug && goesAtPublish(thread, inspection.fingerprint, file, revision) : going.has(thread.id));
+			if (useArtifactCommentsStore.getState().pending[threadsKey]?.threads?.some((thread) => !thread.resolvedAt && goes(thread))) void keepCommentThreads(slug, goes, undefined, servesIt);
 		} catch (error) {
 			void captureRendererEvent("ao.artifacts.publish_failed", { is_republish: Boolean(share), reason: "other" });
 			setPhase({ kind: "error", message: errorMessage(error) });
@@ -953,18 +1017,36 @@ function SharePanel({
 		}
 	};
 
+	// Puts the file's open threads on its link, and says which did not make it, whole or in part.
+	const keepCommentThreads = async (linkId: string, goes?: (thread: LocalArtifactThread) => boolean, onPage?: OnPublishedPage, servesIt?: ServesPublished) => {
+		const { failed, partial } = await carryLocalThreads(cloudClient, linkId, threadsKey, t("artifactComments.local.pointComment"), goes, onPage, servesIt).catch(() => ({ failed: goes ? openThreads.filter(goes).length : openThreads.length, partial: 0 }));
+		// The file shows its link's threads: read them again, with the ones just moved. A first read under way began before they moved.
+		const queryKey = artifactCommentsQueryKey(cloudBaseUrl, cloudUserId, linkId);
+		void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
+		const [title, detail] = [
+			...(failed > partial ? [t("artifacts.share.keepThreadsFailed", { count: failed - partial })] : []),
+			...(partial > 0 ? [t("artifacts.share.keepThreadsPartly", { count: partial })] : []),
+		];
+		if (title) useUiStore.getState().showGlobalToast(title, detail, "error");
+	};
+
 	const unpublish = async (shown: Extract<Phase, { kind: "published" }>) => {
 		startAction();
 		setPhase({ ...shown, unpublishing: "busy" });
 		try {
 			await aoBridge.cloudShare.unpublish(baseUrl, shown.share.id);
+			if (grantChanges.current.shareId === shown.share.id) grantChanges.current = grantState("");
+			// Its link's threads went with it: so do their notes in the chat box.
+			useArtifactCommentsStore.getState().dropSharedNotes(threadsKey, heldArtifactNoteIds(file.sessionId, file.hostId));
 			void captureRendererEvent("ao.artifacts.unpublished");
 			refreshArtifacts();
 			onChanged?.();
 			if (unpublishOnOpen) return onClose();
 			setPhase({ kind: "unpublished" });
 		} catch (error) {
-			setPhase({ ...shown, unpublishing: undefined, error: t("artifacts.share.unpublishFailed", { message: errorMessage(error) }) });
+			setPhase((current) => current.kind === "published" && current.share.id === shown.share.id
+				? { ...current, unpublishing: undefined, error: t("artifacts.share.unpublishFailed", { message: errorMessage(error) }) }
+				: current);
 		}
 	};
 
@@ -973,6 +1055,7 @@ function SharePanel({
 		setChangingAccess(true);
 		try {
 			const share = await aoBridge.cloudShare.setAccess(baseUrl, shown.share.id, access);
+			if (isPrivateShare(share) && !shown.grants) loadGrants(share.id);
 			setPhase((current) => current.kind === "published" && current.share.id === share.id
 				? { ...current, share: { ...current.share, ...share }, narrowed: !isPrivateShare(current.share) && access === "restricted", error: undefined }
 				: current);
@@ -1015,27 +1098,58 @@ function SharePanel({
 		if (next !== access) await changeAccess(shown, next);
 	};
 
-	// The link is live: Invite gives access at once, to people, teams or the
-	// workspace, and the answer lists everyone it is shared with now. Picks
-	// made in quick succession are sent one after another, so each answer is
-	// read after the one before it saved, and the last lists them all.
-	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
-		const sent = invitesInFlight.current.then(() => sendSubjects(shareId, input, failed));
-		invitesInFlight.current = sent;
-		return sent;
+	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure, stagedAtPublish = false): Promise<boolean> => {
+		const changes = grantChanges.current;
+		const keys = [...(input.emails ?? []).map((email) => email.trim().toLowerCase()), ...(input.teamIds ?? []).map((teamId) => teamRemovingKey({ teamId }))];
+		const batch: PendingInvite = {};
+		for (const key of keys) changes.pending.set(key, batch);
+		changes.tail = changes.tail.then(() => {
+			if (changes !== grantChanges.current || changes.shareId !== shareId) return false;
+			// A removal retires just its pick, even after the popover closes.
+			// A later explicit invite for that key belongs to a different batch.
+			const verified = changes.verified;
+			// Pre-publish choices and General access have their own explicit actions.
+			if (!stagedAtPublish && !input.workspace && !verified) return false;
+			const selected = (key: string) => changes.pending.get(key) === batch && !verified?.has(key);
+			const emails = input.emails?.filter((email) => selected(email.trim().toLowerCase()));
+			const teamIds = input.teamIds?.filter((teamId) => selected(teamRemovingKey({ teamId })));
+			if (!emails?.length && !teamIds?.length && !input.workspace) return true;
+			batch.dispatched = sendSubjects(shareId, {
+				...(emails?.length ? { emails } : {}),
+				...(teamIds?.length ? { teamIds, orgId: input.orgId } : {}),
+				...(input.workspace ? { workspace: true, orgId: input.orgId } : {}),
+			}, failed);
+			return batch.dispatched;
+		}).finally(() => {
+			for (const key of keys) {
+				if (changes.pending.get(key) === batch) changes.pending.delete(key);
+			}
+		});
+		return changes.tail;
 	};
 	const sendSubjects = async (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
 		startAction();
-		const seq = ++grantsSeq.current;
+		const changes = grantChanges.current;
+		const revision = changes.revision;
+		setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, inviting: true } : current);
 		try {
 			const grants = await aoBridge.cloudShare.invite(baseUrl, shareId, input);
-			setPhase((current) => current.kind === "published" && current.share.id === shareId && seq === grantsSeq.current
-				? { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, grantsError: undefined, error: undefined }
+			if (changes !== grantChanges.current) return true;
+			if (revision !== changes.revision) {
+				loadGrants(shareId);
+				return true;
+			}
+			++changes.revision;
+			changes.verified = recipientIds(grants);
+			setPhase((current) => current.kind === "published" && current.share.id === shareId
+				? { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, checkingGrants: false, grantsError: undefined, error: undefined }
 				: current);
 			return true;
 		} catch (error) {
-			setPhase((current) => current.kind === "published" ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
+			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
 			return false;
+		} finally {
+			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, inviting: false } : current);
 		}
 	};
 	const invite = (shown: Extract<Phase, { kind: "published" }>, { emails, teams }: ArtifactRecipients): Promise<boolean> =>
@@ -1047,34 +1161,60 @@ function SharePanel({
 	// Stops the link being shared with one person, team or workspace.
 	const removeGrant = async (shown: Extract<Phase, { kind: "published" }>, grantId: string, removingKey: string, failed: GrantFailure = "artifacts.share.people.removeFailed"): Promise<boolean> => {
 		startAction();
-		setRemoving(removingKey);
-		// A list read or invited before this is out of date once it lands.
-		++grantsSeq.current;
+		setRemoving((current) => new Set(current).add(removingKey));
+		const shareId = shown.share.id;
+		const changes = grantChanges.current;
+		const revision = changes.revision;
+		const pending = changes.pending.get(removingKey)?.dispatched;
+		changes.pending.delete(removingKey);
 		try {
-			await aoBridge.cloudShare.removeGrant(baseUrl, shown.share.id, grantId);
+			await aoBridge.cloudShare.removeGrant(baseUrl, shareId, grantId);
+			// Invite returns the whole list. A different ID could be a grant
+			// restored in another window. Only the owner can select it for removal.
+			if (pending) await pending;
+			if (changes !== grantChanges.current) return true;
+			if (changes.verified?.get(removingKey) === grantId) changes.verified.delete(removingKey);
+			const superseded = revision !== changes.revision;
+			if (pending || superseded || shown.checkingGrants) loadGrants(shareId);
+			else ++changes.revision;
 			setPhase((current) => {
-				if (current.kind !== "published" || current.share.id !== shown.share.id) return current;
+				if (current.kind !== "published" || current.share.id !== shareId) return current;
 				const before = current.grants ?? { people: [], teams: [], workspaces: [] };
 				const grants: CloudShareGrants = {
 					people: before.people.filter((grant) => grant.id !== grantId),
 					teams: before.teams.filter((grant) => grant.id !== grantId),
 					workspaces: before.workspaces.filter((grant) => grant.id !== grantId),
 				};
-				return { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, error: undefined };
+				const verifyRemoved = new Set(current.verifyRemoved);
+				if (pending) verifyRemoved.add(removingKey);
+				else verifyRemoved.delete(removingKey);
+				return { ...current, grants, verifyRemoved, share: { ...current.share, grantCount: grants.people.length }, error: superseded ? current.error : undefined };
 			});
 			return true;
 		} catch (error) {
-			setPhase((current) => current.kind === "published" ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
+			if (changes === grantChanges.current && (pending || shown.checkingGrants || revision !== changes.revision)) loadGrants(shareId);
+			else ++changes.revision;
+			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
 			return false;
 		} finally {
-			setRemoving(undefined);
+			if (changes === grantChanges.current) {
+				setRemoving((current) => {
+					const next = new Set(current);
+					next.delete(removingKey);
+					return next;
+				});
+			}
 		}
 	};
 	const removePerson = (shown: Extract<Phase, { kind: "published" }>, person: ArtifactPerson) => {
-		if (person.id) void removeGrant(shown, person.id, person.email);
+		if (!person.id) return;
+		recipientInput.current?.focus();
+		void removeGrant(shown, person.id, person.email.trim().toLowerCase());
 	};
 	const removeTeam = (shown: Extract<Phase, { kind: "published" }>, team: ArtifactTeam) => {
-		if (team.id) void removeGrant(shown, team.id, teamRemovingKey(team));
+		if (!team.id) return;
+		recipientInput.current?.focus();
+		void removeGrant(shown, team.id, teamRemovingKey(team));
 	};
 
 	// Every state is a title, its body, and one action row whose primary
@@ -1118,7 +1258,6 @@ function SharePanel({
 	);
 	/** Secondary footer text, such as the plan usage. */
 	const meta = (text: string) => <span className="block truncate text-caption text-muted-foreground tabular-nums">{text}</span>;
-	const spinner = <Loader2 aria-hidden="true" className="size-icon-xs animate-spin motion-reduce:animate-none" />;
 	const ownerIdentity = { name: owner?.displayName, email: owner?.email };
 	// Sharing a link with everyone at a workspace is off for now: the app
 	// cannot yet tell a workspace on a Cloud plan from a free one. Only a
@@ -1156,6 +1295,7 @@ function SharePanel({
 			);
 		case "setup": {
 			const { inspection, links } = phase;
+			const going = goingAtPublish(inspection).length;
 			const people: ArtifactPerson[] = staged.map((email) => ({ email, pending: true }));
 			// One publish shares the link with at most this many; more are added once it is live.
 			const stageEmails = (emails: string[]): boolean => {
@@ -1211,6 +1351,16 @@ function SharePanel({
 							/>
 						</div>
 					) : null}
+					{going > 0 ? (
+						<label className="mt-3 flex items-center gap-3 text-sm text-foreground" data-testid="share-keep-threads">
+							<span className="flex min-w-0 flex-1 flex-col">
+								<span className="font-medium">{t("artifacts.share.keepThreads")}</span>
+								<span className="text-xs text-muted-foreground">{t("artifacts.share.keepThreadsHint", { count: going })}</span>
+							</span>
+							<Switch checked={keepThreads} onCheckedChange={setKeepThreads} />
+						</label>
+					) : null}
+					{openThreads.length > going ? <p className="mt-3 text-xs text-muted-foreground" data-testid="share-other-version-threads">{t("artifacts.share.otherVersionThreads", { count: openThreads.length - going })}</p> : null}
 					{footer(
 						links.unlimited ? null : meta(t("artifacts.share.usage", { left: Math.max(0, links.limit - links.used), limit: links.limit })),
 						<Button
@@ -1253,9 +1403,8 @@ function SharePanel({
 							{onThisComputer ? (
 								<Button onClick={() => void aoBridge.cloudShare.cancel()} size="sm" type="button" variant="ghost">{t("artifacts.share.cancel")}</Button>
 							) : null}
-							<Button disabled size="sm" type="button" variant="primary">
-								{spinner}
-								{t("artifacts.share.publishing")}
+							<Button loading loadingLabel={t("artifacts.share.publishing")} size="sm" type="button" variant="primary">
+								{t("artifacts.share.publish")}
 							</Button>
 						</>,
 					)}
@@ -1267,6 +1416,7 @@ function SharePanel({
 			const link = artifactShareUrl(share);
 			const access: CloudShareAccess = isPrivateShare(share) ? "restricted" : "anyone";
 			const invited = grants ? grants.people.length + grants.teams.length : share.grantCount ?? 0;
+			const checkingRecipients = phase.checkingGrants;
 			const sharedWithWorkspace = Boolean(teamWorkspace && grants?.workspaces.some((workspace) => workspace.orgId === teamWorkspace.id));
 			const audience: ArtifactAudience = access === "restricted" && sharedWithWorkspace ? "workspace" : access;
 			if (phase.unpublishing === "confirm" || phase.unpublishing === "busy") {
@@ -1276,15 +1426,15 @@ function SharePanel({
 						{heading(t("artifacts.share.unpublishTitle"))}
 						{status(invited > 0 ? t("artifacts.share.unpublishInvited", { count: invited }) : t("artifacts.share.unpublishDescription"))}
 						{invited > 0 ? status(t("artifacts.share.unpublishAgain")) : null}
+						{pageTakesThreads ? status(t("artifacts.share.unpublishComments")) : null}
 						{footer(
 							null,
 							<>
 								<Button disabled={busy} onClick={() => unpublishOnOpen ? onClose() : setPhase({ ...phase, unpublishing: undefined })} size="sm" type="button" variant="ghost">
 									{t("artifacts.share.cancel")}
 								</Button>
-								<Button disabled={busy} onClick={() => void unpublish(phase)} size="sm" type="button" variant="destructive">
-									{busy ? spinner : null}
-									{t(busy ? "artifacts.share.unpublishing" : "artifacts.share.unpublish")}
+								<Button loading={busy} loadingLabel={t("artifacts.share.unpublishing")} onClick={() => void unpublish(phase)} size="sm" type="button" variant="destructive">
+									{t("artifacts.share.unpublish")}
 								</Button>
 							</>,
 						)}
@@ -1294,6 +1444,10 @@ function SharePanel({
 			const people: ArtifactPerson[] = (grants?.people ?? []).map((grant) => ({ email: grant.email, id: grant.id }));
 			const teams: ArtifactTeam[] = (grants?.teams ?? []).flatMap((grant) => grant.teamId
 				? [{ teamId: grant.teamId, name: grant.name, memberCount: grant.memberCount, id: grant.id }] : []);
+			const stillShared = phase.checkingGrants || phase.grantsError ? [] : [
+				...people.filter((person) => phase.verifyRemoved?.has(person.email.trim().toLowerCase())).map((person) => person.email),
+				...teams.filter((team) => phase.verifyRemoved?.has(teamRemovingKey(team))).map((team) => team.name),
+			];
 			return (
 				<>
 					{titled(t("artifacts.share.title.published"))}
@@ -1303,17 +1457,29 @@ function SharePanel({
 						{privateLinks ? (
 							<>
 								<ArtifactRecipientField
+									inputRef={recipientInput}
+									key={share.id}
+									verified={Boolean(grants && !phase.grantsError && !phase.checkingGrants)}
 									onSubmit={(recipients) => invite(phase, recipients)}
 									orgId={org?.id ?? ""}
 									teams={Boolean(teamWorkspace)}
-									unavailable={new Set([...people.map((person) => `email:${person.email}`), ...teams.map(teamRemovingKey)])}
+									unavailable={new Set([...people.map((person) => `email:${person.email.trim().toLowerCase()}`), ...teams.map(teamRemovingKey)])}
 								/>
 								{phase.grantsError ? (
 									<div className="-mt-1 flex items-center justify-between gap-2" role="alert" data-share-grants-error="">
 										<p className="text-caption leading-4 text-error">{t("artifacts.share.people.loadFailed")}</p>
-										<Button onClick={() => loadGrants(share)} size="xs" type="button" variant="secondary">{t("artifacts.share.retry")}</Button>
+										<Button onClick={() => {
+											recipientInput.current?.focus();
+											loadGrants(share.id);
+										}} size="xs" type="button" variant="secondary">{t("artifacts.share.retry")}</Button>
 									</div>
 								) : null}
+								{checkingRecipients ? <p role="status" className="-mt-1 text-xs text-muted-foreground">{t("share.summary.checking")}</p> : null}
+								{stillShared.map((name) => (
+									<p key={name} role="alert" className="text-caption text-error wrap-anywhere">
+										{t("artifacts.share.people.stillShared", { name })}
+									</p>
+								))}
 								<ArtifactPeopleList
 									onRemove={(person) => removePerson(phase, person)}
 									onRemoveTeam={(team) => removeTeam(phase, team)}
@@ -1326,6 +1492,7 @@ function SharePanel({
 						) : null}
 						<ArtifactGeneralAccess
 							access={audience}
+							recipientsUnknown={audience === "restricted" && (!grants || grants.workspaces.length > 0 || phase.grantsError || checkingRecipients || (phase.inviting && invited === 0))}
 							choosable={privateLinks || access === "restricted"}
 							disabled={changingAccess}
 							invited={invited}
@@ -1334,6 +1501,19 @@ function SharePanel({
 						/>
 						{phase.narrowed && access === "restricted" ? note(t("artifacts.share.access.narrowed")) : null}
 					</div>
+					{/* Open threads still on this computer, kept back or not moved. */}
+					{openThreads.length > 0 && viewsReadThreads(share) ? (
+						<div className="mt-3 flex items-center gap-3 text-sm text-foreground" data-testid="share-move-threads">
+							<span className="flex min-w-0 flex-1 flex-col">
+								<span className="font-medium">{t("artifacts.share.keepThreads")}</span>
+								<span className="text-xs text-muted-foreground">{t("artifacts.share.moveThreadsHint", { count: openThreads.length })}</span>
+								<span className="text-xs text-muted-foreground">{t("artifacts.share.moveThreadsWarning")}</span>
+							</span>
+							<Button loading={movingThreads} onClick={() => void keepCommentThreads(share.slug, undefined, () => onPublishedPage(baseUrl, share.slug, file, revision))} size="xs" type="button" variant="secondary">
+								{t("artifacts.share.moveThreads")}
+							</Button>
+						</div>
+					) : null}
 					{phase.error ? status(phase.error, "alert") : null}
 					{footer(
 						<Button

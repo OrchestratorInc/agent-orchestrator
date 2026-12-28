@@ -20,6 +20,7 @@ type Summary struct {
 	// RepoKey identifies the repository across machines (see domain.RepositoryKey).
 	// It is empty for workspace and scratch projects.
 	RepoKey           string `json:"repoKey"`
+	CurrentRepoKey    string `json:"currentRepoKey,omitempty"`
 	IntakeMovePending bool   `json:"intakeMovePending,omitempty"`
 	// RootManaged is set when Path is a git root Orchestrator owns: it holds
 	// only Orchestrator's own files, so it is never a repo to work in.

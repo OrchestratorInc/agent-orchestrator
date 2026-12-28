@@ -22,6 +22,7 @@ import {
 	MAX_ATTENTION_SEARCH_RESULTS,
 	MAX_SEARCH_RESULTS,
 	type CommandItem,
+	unpolledPullRequestUrls,
 } from "./command-palette";
 import type { PRReviewState } from "./session-reviews";
 import {
@@ -314,22 +315,194 @@ describe("buildCommands pull requests", () => {
 		expect(keywords).toContain("app");
 	});
 
-	it("excludes merged and closed PRs (open/draft only)", () => {
-		const merged: PullRequestFacts = { ...pr(7), state: "merged" };
-		const closed: PullRequestFacts = { ...pr(8), state: "closed" };
-		const ws: WorkspaceSummary[] = [
-			{
-				id: "proj-1",
-				name: "app",
-				path: "/repos/app",
-				type: "main",
-				sessions: [session({ id: "w-mix", title: "mixed prs", prs: [merged, closed, pr(9)] })],
-			},
-		];
-		const ids = new Set(buildCommands({ workspaces: ws }).map((item) => item.id));
-		expect(ids.has("pr:w-mix:9")).toBe(true);
-		expect(ids.has("pr:w-mix:7")).toBe(false);
-		expect(ids.has("pr:w-mix:8")).toBe(false);
+	const historyWorkspaces = (): WorkspaceSummary[] => [
+		{
+			id: "web",
+			name: "web",
+			path: "/repos/web",
+			type: "main",
+			sessions: [
+				session({ id: "w-open", title: "worker link", prs: [pr(13241, "https://github.com/acme/web/pull/13241")] }),
+				session({ id: "w-live-merged", title: "stacked work", prs: [
+					{ ...pr(13301, "https://github.com/acme/web/pull/13301"), state: "merged" },
+					{ ...pr(13302, "https://github.com/acme/web/pull/13302"), state: "closed" },
+					pr(13303, "https://github.com/acme/web/pull/13303"),
+				] }),
+				session({ id: "w-archived", title: "paint thumbnails", isTerminated: true, prs: [{ ...pr(13300, "https://github.com/acme/web/pull/13300"), state: "merged" }] }),
+				session({ id: "w-named", title: "13300 follow-up", prs: [] }),
+			],
+		},
+		{
+			id: "backend",
+			name: "backend",
+			path: "/repos/backend",
+			type: "main",
+			sessions: [session({ id: "w-api", title: "rate limits", prs: [{ ...pr(13300, "https://github.com/acme/acme-api/pull/13300"), state: "closed" }] })],
+		},
+	];
+	const search = (query: string, workspaceList = historyWorkspaces(), context: Partial<Parameters<typeof buildCommands>[0]> = {}) =>
+		displayGroups(buildCommands({ workspaces: workspaceList, ...context }), query);
+	const rows = (query: string, workspaceList?: WorkspaceSummary[], context?: Partial<Parameters<typeof buildCommands>[0]>) =>
+		search(query, workspaceList, context).find((group) => group.id === "prs")?.items ?? [];
+	const describeRow = (item: CommandItem) => [item.title, item.subtitle, item.state].filter(Boolean).join(" | ");
+
+	it.each(["#13300", "13300", "pr 13300", "PR #13300"])("puts merged and closed PRs named by %s first, with their workers and statuses", (query) => {
+		const groups = search(query);
+		expect(groups[0]?.id).toBe("prs");
+		expect(groups[0]?.items.map(describeRow)).toEqual(expect.arrayContaining([
+			"#13300 | paint thumbnails · web | Merged · Archived",
+			"#13300 | acme-api · rate limits · backend | Closed",
+		]));
+		expect(groups[0]?.items.filter((item) => item.action?.kind === "open-pr").map((item) => item.action)).toEqual(expect.arrayContaining([
+			{ kind: "open-pr", url: "https://github.com/acme/web/pull/13300" },
+			{ kind: "open-pr", url: "https://github.com/acme/acme-api/pull/13300" },
+		]));
+		expect(groups[0]?.items.some((item) => item.action?.kind === "trigger-review" || item.action?.kind === "resume-session")).toBe(false);
+	});
+
+	it.each([
+		"https://github.com/acme/web/pull/13300",
+		"https://github.com/acme/web/pull/13300/files?w=1#diff",
+		"github.com/Acme/Web/pull/13300/",
+		"acme/web#13300",
+	])("finds only the PR %s names", (query) => {
+		expect(rows(query).map((item) => item.title)).toEqual(["#13300", "Open PR #13300", "Copy PR URL #13300"]);
+		expect(new Set(rows(query).map((item) => item.pullRequest?.url))).toEqual(new Set(["https://github.com/acme/web/pull/13300"]));
+	});
+
+	it("keeps PR state and worker state apart, and does not state what the daemon stopped tracking", () => {
+		const list = historyWorkspaces();
+		list[0].sessions[2].prs = [pr(13300, "https://github.com/acme/web/pull/13300")];
+		const row = (states?: Parameters<typeof buildCommands>[0]["pullRequestStates"]) =>
+			rows("acme/web#13300", list, { pullRequestStates: states })[0];
+		expect(row()?.state).toBe("Archived");
+		expect(row(new Map([["https://github.com/acme/web/pull/13300", "merged"]]))?.state).toBe("Merged · Archived");
+		expect(rows("#13301", list)[0]?.state).toBe("Merged");
+	});
+
+	it("reads back only PRs the daemon can read, so GitLab ones keep no read slot", () => {
+		const archived = (id: string, url: string) => session({ id, title: id, isTerminated: true, prs: [pr(5, url)] });
+		const list: WorkspaceSummary[] = [{
+			id: "web", name: "web", path: "/repos/web", type: "main",
+			sessions: [
+				...Array.from({ length: 6 }, (_, index) => archived(`gl-${index}`, `https://gitlab.com/acme/repo-${index}/-/merge_requests/5`)),
+				archived("gh", "https://github.com/acme/web/pull/5"),
+			],
+		}];
+		expect(unpolledPullRequestUrls(list, "#5")).toEqual(["https://github.com/acme/web/pull/5"]);
+	});
+
+	it("reads the PRs the other typed words point at first, and still reads one named with its state", () => {
+		const list: WorkspaceSummary[] = [{
+			id: "web", name: "web", path: "/repos/web", type: "main",
+			sessions: Array.from({ length: 8 }, (_, index) => session({
+				id: `w-${index}`, title: index === 7 ? "paint thumbnails" : `task ${index}`, isTerminated: true,
+				prs: [pr(5, `https://github.com/acme/repo-${index}/pull/5`)],
+			})),
+		}];
+		expect(unpolledPullRequestUrls(list, "#5 thumbnails")[0]).toBe("https://github.com/acme/repo-7/pull/5");
+		expect(unpolledPullRequestUrls(list, "merged #5 thumbnails")[0]).toBe("https://github.com/acme/repo-7/pull/5");
+		expect(unpolledPullRequestUrls(list, "merged #5")).toHaveLength(5);
+	});
+
+	it.each([
+		["https://www.github.com/Acme/Web/pull/5", "https://github.com/acme/web/pull/5"],
+		["https://github.com/Acme/Web/pull/5", "www.github.com/acme/web/pull/5"],
+	])("treats a PR recorded as %s and searched as %s as one PR, and reads its state", (recorded, query) => {
+		const list: WorkspaceSummary[] = [{
+			id: "web", name: "web", path: "/repos/web", type: "main",
+			sessions: [session({ id: "w-old", title: "old", isTerminated: true, prs: [pr(5, recorded)] })],
+		}];
+		expect(rows(query, list)[0]?.title).toBe("#5");
+		expect(unpolledPullRequestUrls(list, query)).toEqual(["https://github.com/acme/web/pull/5"]);
+	});
+
+	it("offers one Open and one Copy for a PR two workers share, and a unique id for one number in two repositories", () => {
+		const shared = pr(7, "https://github.com/acme/web/pull/7");
+		const list: WorkspaceSummary[] = [{
+			id: "web", name: "web", path: "/repos/web", type: "main",
+			sessions: [
+				session({ id: "w-author", title: "author", isTerminated: true, prs: [shared] }),
+				session({ id: "w-fixer", title: "fixer", prs: [{ ...shared, state: "merged" }, pr(7, "https://github.com/acme/api/pull/7")] }),
+			],
+		}];
+		const all = buildCommands({ workspaces: list });
+		expect(new Set(all.map((item) => item.id)).size).toBe(all.length);
+		const found = rows("acme/web#7", list);
+		expect(found.map((item) => item.title)).toEqual(["#7", "#7", "Open PR #7", "Copy PR URL #7"]);
+		expect(found.slice(0, 2).map((item) => item.state)).toEqual(["Merged", "Merged · Archived"]);
+	});
+
+	it("finds a PR only an orchestrator owns", () => {
+		const list: WorkspaceSummary[] = [{
+			id: "web", name: "web", path: "/repos/web", type: "main",
+			sessions: [session({ id: "orch", title: "orchestrate", kind: "orchestrator", prs: [pr(9)] })],
+		}];
+		expect(rows("#9", list).map((item) => item.title)).toEqual(["#9", "Open PR #9", "Copy PR URL #9"]);
+	});
+
+	it("does not list PRs whose number only shares loose digits, and leaves the blank palette alone", () => {
+		const list = historyWorkspaces();
+		list[0].sessions[0].prs = [pr(13231, "https://github.com/acme/web/pull/13231")];
+		expect(rows("#133", list).map((item) => item.title)).not.toContain("#13231");
+		expect(search("").flatMap((group) => group.items).filter((item) => item.group === "prs")).toEqual([]);
+	});
+
+	it("keeps commands in reach when many PRs match a common word", () => {
+		const list = historyWorkspaces();
+		list[0].sessions = Array.from({ length: 30 }, (_, index) => session({ id: `w-${index}`, title: `task ${index}`, prs: [pr(index + 1)] }));
+		const titles = search("open", list, { cloudReady: true }).flatMap((group) => group.items.map((item) => item.title));
+		expect(titles).toContain("Open a shared session");
+	});
+});
+
+describe("finding a session or project however it is typed", () => {
+	const list: WorkspaceSummary[] = [{
+		id: "web", name: "web-app", path: "/repos/checkout", type: "main", repo: "https://github.com/acme/web-app.git",
+		sessions: [
+			session({ id: "0b6cfe18-7f6e-4d3b", title: "Cloud build", branch: "feature/login_page" }),
+			session({ id: "web-17", title: "Fix login redirect", issueId: "github:acme/web-app#512" }),
+			session({ id: "web-18", title: "Cafe\u0301 menu" }),
+			session({ id: "web-19", title: "Straße worker's cache" }),
+			session({ id: "web-20", title: "ΟΔΟΣ map" }),
+		],
+	}];
+	const first = (query: string) => displayGroups(buildCommands({ workspaces: list }), query)[0]?.items[0]?.title;
+
+	it.each([
+		["a full session id", "0B6CFE18-7f6e-4d3b", "Cloud build"],
+		["the start of a session id", "0b6cfe18", "Cloud build"],
+		["a session link", "ao://sessions/web/web-17", "Fix login redirect"],
+		["a session's web link", "https://orchestrator.inc/open/session/web/web-17?host=cloud&org=o", "Fix login redirect"],
+		["an issue number", "#512", "Fix login redirect"],
+		["an issue link", "https://github.com/acme/web-app/issues/512#issuecomment-1", "Fix login redirect"],
+		["a branch", "feature/login_page", "Cloud build"],
+		["a repository link", "https://github.com/acme/web-app", "web-app"],
+		["an SSH remote", "git@github.com:acme/web-app.git", "web-app"],
+		["words joined by hyphens", "fix-login-redirect", "Fix login redirect"],
+		["words in quotes", "\"login redirect\"", "Fix login redirect"],
+		["words out of order with commas", "redirect, fix", "Fix login redirect"],
+		["extra and unusual spaces", "\u00a0fix  login ", "Fix login redirect"],
+		["a composed accent", "caf\u00e9", "Cafe\u0301 menu"],
+		["no accent", "CAFE", "Cafe\u0301 menu"],
+		["full-width letters", "ｃａｆｅ", "Cafe\u0301 menu"],
+		["a curly apostrophe", "worker’s", "Straße worker's cache"],
+		["a folded letter", "strasse", "Straße worker's cache"],
+		["a final sigma", "οδος", "ΟΔΟΣ map"],
+		["a lunate sigma", "οδοϲ", "ΟΔΟΣ map"],
+	])("%s", (_name, query, title) => {
+		expect(first(query)).toBe(title);
+	});
+
+	it.each(["...", "#", "[", "ao://", "#9999", "https://github.com/acme/other"])("finds nothing for %s", (query) => {
+		expect(displayGroups(buildCommands({ workspaces: list }), query).filter((group) => group.id === "sessions" || group.id === "projects")).toEqual([]);
+	});
+});
+
+describe("buildCommands across machines", () => {
+	it("keeps a local session listed while another machine's session with its id is open", () => {
+		const items = byId(buildCommands({ workspaces: workspaces(), currentSessionId: "w-working", currentHostId: "host-b" }));
+		expect(items.has("session:w-working")).toBe(true);
 	});
 });
 
@@ -418,6 +591,18 @@ describe("buildCommands PR actions", () => {
 		expect(item?.disabled).toBeFalsy();
 	});
 
+	it("keeps each worker's review when two workers recorded one PR with different links", () => {
+		const urls = ["https://github.com/o/r/pull/42", "https://www.github.com/O/R/pull/42"];
+		const list = workspaces();
+		const owner = list.flatMap((workspace) => workspace.sessions).find(({ id }) => id === "w-pr")!;
+		list[0].sessions = urls.map((url, index) => ({ ...owner, id: `w-${index}`, prs: [{ ...owner.prs[0]!, url }] }));
+		const items = byId(buildCommands({
+			workspaces: list,
+			reviewStatesBySessionId: Object.fromEntries(urls.map((prUrl, index) => [`w-${index}`, [reviewState(42, "changes_requested", { prUrl })]])),
+		}));
+		expect(urls.map((_, index) => items.get(`pr-review:w-${index}:42`)?.disabled)).toEqual([false, false]);
+	});
+
 	it("disables the review item with Review already running when a session review is running", () => {
 		const items = buildCommands({
 			workspaces: workspaces(),
@@ -472,7 +657,7 @@ describe("buildCommands PR actions", () => {
 		expect(map.get("pr-review:w-multi:2")?.action).toEqual({ kind: "trigger-review", sessionId: "w-multi" });
 	});
 
-	it("does not create action items for merged or closed PRs", () => {
+	it("offers Open and Copy but no review for merged and closed PRs", () => {
 		const merged: PullRequestFacts = { ...pr(7), state: "merged" };
 		const closed: PullRequestFacts = { ...pr(8), state: "closed" };
 		const ws: WorkspaceSummary[] = [
@@ -484,13 +669,13 @@ describe("buildCommands PR actions", () => {
 				sessions: [session({ id: "w-mix", title: "mixed prs", prs: [merged, closed, pr(9)] })],
 			},
 		];
-		const ids = new Set(buildCommands({ workspaces: ws }).map((item) => item.id));
-		expect(ids.has("pr-open:w-mix:9")).toBe(true);
-		expect(ids.has("pr-copy:w-mix:9")).toBe(true);
-		expect(ids.has("pr-review:w-mix:9")).toBe(true);
-		expect(ids.has("pr-open:w-mix:7")).toBe(false);
-		expect(ids.has("pr-copy:w-mix:8")).toBe(false);
-		expect(ids.has("pr-review:w-mix:7")).toBe(false);
+		const items = buildCommands({ workspaces: ws });
+		const found = (query: string) => displayGroups(items, query).flatMap((group) => group.items.map((item) => item.id));
+		expect(found("#9")).toEqual(["pr:w-mix:9", "pr-open:w-mix:9", "pr-copy:w-mix:9", "pr-review:w-mix:9"]);
+		expect(found("#7")).toEqual(["pr:w-mix:7", "pr-open:w-mix:7", "pr-copy:w-mix:7"]);
+		expect(found("#8")).toEqual(["pr:w-mix:8", "pr-open:w-mix:8", "pr-copy:w-mix:8"]);
+		expect(found("open #7")).toEqual(["pr-open:w-mix:7"]);
+		expect(found("copy #7")).toEqual(["pr-copy:w-mix:7"]);
 	});
 
 	it("surfaces the action items for open pr / copy pr / review queries but hides them untyped", () => {
@@ -946,6 +1131,17 @@ describe("titleHighlights", () => {
 		expect(titleHighlights("toggle bar", "Toggle sidebar")).toEqual([{ start: 0, end: 6 }, { start: 11, end: 14 }]);
 		expect(titleHighlights("tgl", "Toggle")).toEqual([{ start: 0, end: 1 }, { start: 2, end: 3 }, { start: 4, end: 5 }]);
 		expect(titleHighlights("zz", "Toggle")).toEqual([]);
+		expect(titleHighlights("toggle-sidebar", "Toggle sidebar")).toEqual([{ start: 0, end: 6 }, { start: 7, end: 14 }]);
+		expect(titleHighlights("https://github.com/acme/web/pull/7", "Link pull requests")).toEqual([]);
+	});
+
+	it("maps lowercase matches to the original title offsets", () => {
+		expect(titleHighlights("logo", "İ-logo.svg")).toEqual([{ start: 2, end: 6 }]);
+		expect(titleHighlights("logo svg", "İ-logo.svg")).toEqual([{ start: 2, end: 6 }, { start: 7, end: 10 }]);
+		expect(titleHighlights("lg", "İ-logo.svg")).toEqual([{ start: 2, end: 3 }, { start: 4, end: 5 }]);
+		expect(titleHighlights("cafe\u0301", "Café menu")).toEqual([{ start: 0, end: 4 }]);
+		expect(titleHighlights("cafe menu", "Cafe\u0301 menu")).toEqual([{ start: 0, end: 10 }]);
+		expect(titleHighlights("logo", "😀İ-logo.svg")).toEqual([{ start: 4, end: 8 }]);
 	});
 });
 
@@ -1205,5 +1401,22 @@ describe("session search recency", () => {
 			expect(filterCommands(ranked, "archive")).toEqual(ranked);
 			expect(bestMatch(ranked, "archive")).toBe(ranked[0]);
 		}
+	});
+
+	it("falls back to updatedAt/createdAt for cloud sessions and createdAt for unmessaged local sessions", () => {
+		const rows = workspaces();
+		rows[0].sessions = [
+			session({ id: "cloud", title: "Cloud session", updatedAt: "2026-12-15T00:00:00Z", createdAt: "2026-12-10T00:00:00Z", cloud: { orgId: "org-1" } }),
+			session({ id: "local-created", title: "Fresh local session", updatedAt: "2026-12-16T00:00:00Z", createdAt: "2026-12-12T00:00:00Z" }),
+			session({ id: "local-updated-only", title: "Updated only local session", updatedAt: "2026-12-16T00:00:00Z" }),
+		];
+		const byId = new Map(
+			buildCommands({ workspaces: rows })
+				.filter((item) => item.group === "sessions")
+				.map((item) => [item.id, { at: item.lastInteractionAt, source: item.lastInteractionSource }]),
+		);
+		expect(byId.get("session:cloud")).toEqual({ at: "2026-12-15T00:00:00Z", source: "updated" });
+		expect(byId.get("session:local-created")).toEqual({ at: "2026-12-12T00:00:00Z", source: "updated" });
+		expect(byId.get("session:local-updated-only")).toEqual({ at: undefined, source: undefined });
 	});
 });

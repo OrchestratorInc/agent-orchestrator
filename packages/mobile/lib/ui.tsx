@@ -555,11 +555,6 @@ export function EmptyState({
 
 const STEP_BADGE = Math.ceil(type.footnote.lineHeight * fontScaleCap.chrome) + 2 * space.hair;
 const STEP_GAP = space.md;
-/**
- * Where a `NumberedStep`'s title starts: the badge at its floor and the gap
- * after it. A list of steps starts its dividers here, under the titles.
- */
-export const STEP_TITLE_INSET = STEP_BADGE + STEP_GAP;
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({

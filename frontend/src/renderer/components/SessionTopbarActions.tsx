@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { LayoutDashboard, Plus } from "@/components/app-icons";
 import { useState, type ReactNode } from "react";
 import type { OpenTargetId } from "../../shared/editor-handoff";
+import { useSettings } from "../hooks/useSettings";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
@@ -20,6 +21,7 @@ import {
 } from "../types/workspace";
 import { useWorkspaceScope, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { focusedPaneSessionId, useFocusedPaneSessionId } from "../lib/session-pane-target";
 import {
 	clearTerminateSessionState,
 	useProjectTerminateSessionStates,
@@ -34,9 +36,6 @@ import { noDragStyle, PageTopbarActions } from "./PageTopbar";
 import { Button } from "./ui/button";
 import { TopbarActionError } from "./TopbarActionError";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
-import { useModularSidebarEnabled } from "../lib/modular-sidebar";
-import { ContinueHereButton } from "./cloud-suggestions/ContinueHereButton";
-import { ContinueInCloudButton } from "./cloud-suggestions/ContinueInCloudButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { SessionOwnerTag } from "./SessionOwnerTag";
@@ -74,13 +73,11 @@ export function SessionTopbarActions({
 	const workspaceScope = workspaceQuery.data;
 	const session = startingOrchestrator ? undefined : workspaceScope?.session;
 	const isOrchestrator = startingOrchestrator || (session ? isOrchestratorSession(session) : false);
-	// With the modular sidebar on, the move between this computer and Cloud lives
-	// in Quick Details only, not here.
-	const moveInQuickDetails = useModularSidebarEnabled();
 	// The session's workspace wins over the route param so the cross-project
 	// /sessions/$sessionId route still resolves its project.
 	const projectId = session?.workspaceId ?? params.projectId;
 	const project = workspaceScope?.project;
+	const { settings } = useSettings(undefined, false);
 	const orchestrator = workspaceScope?.orchestrator;
 	// A scratchpad session, local or a Cloud standalone agent, has no orchestrator or board.
 	const supportsProjectActions = !isScratchpadWorkspace(project) && projectId !== STANDALONE_WORKSPACE_ID;
@@ -134,7 +131,7 @@ export function SessionTopbarActions({
 			{session?.cloud && !hostId ? <FreeCloudChip session={session} /> : null}
 			{isOrchestrator ? <ProjectTerminationFeedback projectId={projectId} hostId={hostId} /> : null}
 			{/* A worker's way back to its orchestrator leads the row. */}
-			{!isOrchestrator && supportsProjectActions ? (
+			{!isOrchestrator && supportsProjectActions && settings?.orchestratorMode !== "v2" ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<span className="inline-flex" style={noDragStyle}>
@@ -162,10 +159,6 @@ export function SessionTopbarActions({
 					{sessionAction}
 				</div>
 			) : null}
-			{/* A running local worker moves to Orchestrator Cloud in one click. */}
-			{session && !hostId && !isOrchestrator && !moveInQuickDetails && project?.kind !== CLOUD_PROJECT_KIND ? <ContinueInCloudButton session={session} /> : null}
-			{/* And a Cloud worker moves back to this computer from the same slot. */}
-			{session?.cloud && !hostId && !isOrchestrator && !moveInQuickDetails ? <ContinueHereButton session={session} /> : null}
 			{/* Cloud sessions have no local workspace to hand off to an editor: the
 			    local daemon has never heard of them, so querying it just surfaces
 			    its 404 as a confusing "Unknown session" error (see workspace.ts's
@@ -215,7 +208,6 @@ export function SessionTopbarActions({
 						<TooltipTrigger asChild>
 							<Button type="button" size="sm"
 								data-telemetry-id="topbar.open_board"
-								data-ao-target="board"
 								aria-label={t("shell.board")}
 								data-priority="secondary"
 								disabled={startingOrchestrator}
@@ -234,7 +226,6 @@ export function SessionTopbarActions({
 							<span className="inline-flex" style={noDragStyle}>
 								<Button type="button" size="sm"
 									data-telemetry-id="topbar.new_task"
-									data-ao-target="new-chat"
 									aria-label={t("shell.newTask")}
 									data-priority="primary"
 									disabled={startingOrchestrator || isProjectRestarting || isProvisioning}
@@ -328,6 +319,7 @@ export function SessionArchiveShortcut({
 	const queryClient = useQueryClient();
 	const kill = useTerminateSession();
 	const { error, isPending } = useTerminateSessionState(session.id, session.hostId);
+	const paneFocused = useFocusedPaneSessionId(session.id) !== undefined;
 
 	const confirmKill = ({ deleteArtifacts }: SessionArchiveChoice) => {
 		setConfirmOpen(false);
@@ -335,11 +327,13 @@ export function SessionArchiveShortcut({
 		onKilled(session.workspaceId, orchestratorId);
 	};
 	useSessionShortcut("archive-session", () => {
-		if (isPending) return;
+		// Another session's pane has focus: archiving this one would act on a
+		// session other than the one underlined.
+		if (isPending || focusedPaneSessionId(session.id)) return;
 		clearTerminateSessionState(queryClient, session.id, session.hostId);
 		setConfirmOpen(true);
 	});
-	useSessionMenuAvailable("archive-session", !isPending);
+	useSessionMenuAvailable("archive-session", !isPending && !paneFocused);
 
 	return (
 		<>

@@ -71,6 +71,19 @@ describe("useMachineSearchRows", () => {
 		expect(ids(result.current.rows)).toEqual(["a1", "air-1", "a2", "slow-named"]);
 	});
 
+	it("leaves room near the top for a slow machine, then fills the list", () => {
+		const mine = local("deploy", Array.from({ length: 20 }, (_, index) => `a${index + 1}`));
+		const { result, rerender } = render({ query: "deploy", local: mine, localFailed: false, remote: remote("deploy", [], false), limit: 20 });
+		act(() => {
+			vi.advanceTimersByTime(MACHINE_SEARCH_GATHER_MS);
+		});
+		const first = ids(result.current.rows);
+		expect(first).toEqual(["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"]);
+		rerender({ query: "deploy", local: mine, localFailed: false, remote: remote("deploy", [remoteAnswer("h_slow", [hit("slow-named", true)])], true), limit: 20 });
+		expect(ids(result.current.rows).slice(0, 9)).toEqual([...first, "slow-named"]);
+		expect(result.current.rows).toHaveLength(20);
+	});
+
 	// QA: "orbit" rows stayed under "deploy" for four seconds, and Enter opened one.
 	it("does not keep an unrelated earlier query's rows while the new one loads", () => {
 		const { result, rerender } = render({ query: "orbit", local: local("orbit", ["orbit-1"]), localFailed: false, remote: NO_REMOTE("orbit"), limit: 8 });

@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
-import { apiClient } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 
 /**
@@ -36,11 +35,11 @@ export async function checkRepo(path: string, hostId?: string): Promise<RepoChec
 }
 
 /** Previews a setup option for a folder (the first commit, what it leaves out). Changes nothing. */
-export function useRepoPlan(input: RepoSetupInput, enabled: boolean) {
+export function useRepoPlan(input: RepoSetupInput, enabled: boolean, hostId?: string) {
 	return useQuery({
-		queryKey: ["repo-setup", "plan", input] as const,
+		queryKey: ["repo-setup", "plan", hostId ?? "local", input] as const,
 		queryFn: async ({ signal }) => {
-			const { data, error } = await apiClient.POST("/api/v1/repo-setup/plan", { body: input, signal });
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/repo-setup/plan", { body: input, signal });
 			if (error) throw error;
 			return data.plan;
 		},
@@ -58,11 +57,13 @@ export function useRepoPlan(input: RepoSetupInput, enabled: boolean) {
 export async function applyRepoSetup(
 	input: RepoSetupInput,
 	onProgress: (progress: RepoSetupProgress) => void,
+	hostId?: string,
 ): Promise<RepoSetupResult> {
-	const { data: stream, error, response } = await apiClient.POST("/api/v1/repo-setup/apply/stream", { body: input, parseAs: "stream" });
+	const client = clientForSessionHost(hostId);
+	const { data: stream, error, response } = await client.POST("/api/v1/repo-setup/apply/stream", { body: input, parseAs: "stream" });
 	if (!response || response.status === 404 || response.status === 405 || !(stream instanceof ReadableStream)) {
 		if (error && response && response.status !== 404 && response.status !== 405) throw error;
-		const { data, error: applyError } = await apiClient.POST("/api/v1/repo-setup/apply", { body: input });
+		const { data, error: applyError } = await client.POST("/api/v1/repo-setup/apply", { body: input });
 		if (applyError) throw applyError;
 		return data.result;
 	}

@@ -8,6 +8,7 @@ import {
 	installJobsQueryKey,
 	installJobsQueryOptions,
 	isActiveInstallJob,
+	trackInstallRequest,
 	upsertInstallJob,
 } from "../../hooks/useHarnessUpdates";
 import { probeAgentAuth } from "../../hooks/useAgentAuth";
@@ -121,10 +122,10 @@ export function useAgentInstalls(onInstalled: (agentId: string) => void) {
 		startOnboardingAction("agent_install", { target: agentId, step: "tools" });
 		try {
 			// No method: the daemon takes the recommended one that works here.
-			const { data, error } = await apiClient.POST("/api/v1/agents/{agent}/install", {
+			const { data, error } = await trackInstallRequest(apiClient.POST("/api/v1/agents/{agent}/install", {
 				params: { path: { agent: agentId } },
 				body: { operation: "install" },
-			});
+			}));
 			if (error || !data) {
 				finishOnboardingAction("agent_install", "failed", { target: agentId, reason: "start_failed", errorCode: apiErrorCode(error) });
 				setErrors((current) => ({ ...current, [agentId]: apiErrorMessage(error, t("settings.harness.startFailed")) }));

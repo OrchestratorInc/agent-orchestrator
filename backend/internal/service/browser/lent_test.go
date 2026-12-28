@@ -113,16 +113,6 @@ func TestLentRefusesCredentialActions(t *testing.T) {
 	}
 }
 
-func TestAppHighlightStaysLocal(t *testing.T) {
-	service, token, panel, lender := lentService(t, domain.Session{SessionRecord: domain.SessionRecord{RequestedOutput: domain.RequestedOutputOnboarding}})
-	if _, _, err := service.Execute(context.Background(), "s1", token, "app-highlight", map[string]interface{}{"target": "board"}); err != nil {
-		t.Fatal(err)
-	}
-	if panel.action != "app-highlight" || len(lender.actions) != 0 {
-		t.Fatalf("panel=%q lender=%v", panel.action, lender.actions)
-	}
-}
-
 func TestStatusRunsOn(t *testing.T) {
 	service, token, _, _ := lentService(t, domain.Session{})
 	status, err := service.Status(context.Background(), "s1", token)

@@ -7,6 +7,7 @@ import { loadAccount, signInToAccount, useAccountState, type Account } from "../
 import { syncAccountHosts } from "../lib/accountHosts";
 import { AppSymbol } from "../lib/AppSymbol";
 import { loadHosts } from "../lib/hosts";
+import { shouldOfferPushPrompt } from "../lib/push";
 import { completeOnboarding } from "../lib/onboardingNavigation";
 import { useAppSelector } from "../lib/store";
 import { useCloud } from "../lib/cloud/CloudProvider";
@@ -91,12 +92,16 @@ export default function OnboardingScreen() {
 			await syncAccountHosts(account);
 			await reloadConfig();
 			const ready = (await loadHosts()).length > 0 || await hasCloud();
+			// Signing in never shows the OS prompt (pairing does), so offer it here
+			// while the phone hasn't answered it yet.
+			const offerPush = ready && await shouldOfferPushPrompt().catch(() => false);
 			// Left for pairing meanwhile: that flow is not cut short, and coming
 			// back here finishes this.
 			if (!navigation.isFocused()) { broughtIn.current = null; return; }
 			if (ready) {
 				mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingCompleted);
-				completeOnboarding(navigation);
+				if (offerPush) router.replace("/allow-notifications");
+				else completeOnboarding(navigation);
 				return;
 			}
 			Alert.alert(
@@ -127,19 +132,21 @@ export default function OnboardingScreen() {
 				<Text style={styles.lede}>Pair with your computer or cloud to watch and steer your agents from anywhere.</Text>
 			</View>
 
-			{/* Where the thumb already is. */}
+			{/* Sign-in leads, where the thumb already is: it brings in every machine
+			    the account has plus Cloud, so most people never need to pair by hand.
+			    Pairing stays one tap below for those without an account. */}
 			<Button
-				title="Connect"
-				icon="link"
-				onPress={() => router.push("/pair?from=onboarding")}
+				title={waitingForBrowser ? "Continue signing in" : "Sign in"}
+				loading={signingIn || (isRunning && !waitingForBrowser)}
+				onPress={signIn}
 				style={styles.cta}
 			/>
 			<Button
-				title={waitingForBrowser ? "Continue signing in" : "Sign in"}
+				title="Connect"
+				icon="link"
 				variant="ghost"
-				loading={signingIn || (isRunning && !waitingForBrowser)}
-				onPress={signIn}
-				style={[styles.cta, styles.signIn]}
+				onPress={() => router.push("/pair?from=onboarding")}
+				style={[styles.cta, styles.secondary]}
 			/>
 		</View>
 	);
@@ -223,7 +230,7 @@ const makeStyles = (t: Theme) =>
 		lede: { ...type.callout, color: t.textSecondary, textAlign: "center", marginTop: space.sm, maxWidth: 300 },
 
 		cta: { alignSelf: "center", width: "100%", maxWidth: 400 },
-		signIn: { marginTop: space.sm },
+		secondary: { marginTop: space.sm },
 	});
 
 export { RouteErrorBoundary as ErrorBoundary } from "../lib/RouteErrorBoundary";

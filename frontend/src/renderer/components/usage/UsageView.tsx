@@ -33,6 +33,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CloudPlanUsage } from "./CloudPlanUsage";
 import { CloudTokenUsage } from "./CloudTokenUsage";
 import { CloudUsageLimits } from "./CloudUsageLimits";
+import { useCursorSignedIn } from "./CursorLimits";
 import { UsageLimits } from "./UsageLimits";
 import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
@@ -98,6 +99,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const accounts = useAgentAccounts(!isCloud && view === "limits");
 	const accountActions = useAgentAccountActions();
 	const isLimits = !isCloud && view === "limits";
+	const cursorSignedIn = useCursorSignedIn(isLimits);
 	const showPeriod = view === "spend";
 	// AO Cloud's subscription logins and their plan limits: Cloud's Limits view.
 	const cloudAccounts = useCloudAgentAccounts(cloudLimitsView);
@@ -143,15 +145,20 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const rangeSource = isCloud ? cloudUsage.data?.report : report.data;
 	const range = rangeSource ? formatRange(rangeSource.since, rangeSource.until, i18n.language) : null;
 	const cloudLimitsError = cloudLimitsView ? cloudAccounts.error ?? cloudLimits.error : null;
+	const cloudCursorAccounts = (cloudAccounts.data ?? []).filter((account) => account.agent === "cursor");
 	const cloudLimitsBody = cloudLimits.data === null ? (
 		// The control plane keeps accounts but doesn't report their limits.
-		<div className="flex flex-col items-center gap-1 py-16 text-center">
-			<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
-			<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
-		</div>
+		<>
+			{staleError(cloudLimitsError)}
+			<div className="flex flex-col items-center gap-1 py-16 text-center">
+				<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
+				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
+			</div>
+			{cloudCursorAccounts.length > 0 ? <CloudUsageLimits accounts={cloudCursorAccounts} limits={[]} now={now} /> : null}
+		</>
 	) : cloudAccounts.data ? (
 		<>
-			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
+			{staleError(cloudLimitsError)}
 			<CloudUsageLimits accounts={cloudAccounts.data} limits={cloudLimits.data ?? []} now={now} />
 		</>
 	) : cloudAccounts.error ? (
@@ -169,7 +176,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 					<div className="flex min-h-control-md items-center gap-2">
 						<div role="group" aria-label={t("usage.views")} className="flex min-w-0 items-center gap-1">
 							{views.map((value) => (
-								<Button key={value} type="button" size="sm" variant="ghost" aria-pressed={view === value} onClick={() => setTab(value)}>
+								<Button key={value} type="button" size="sm" variant="ghost" aria-pressed={view === value} onClick={() => { setTab(value); setScope(scope); }}>
 									{t(`usage.view.${value}`)}
 								</Button>
 							))}
@@ -225,8 +232,8 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 							) : null}
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} disabled={refreshing} onClick={() => void refresh()}>
-										<RefreshCw aria-hidden="true" className={cn("size-icon-sm", refreshing && "animate-spin motion-reduce:animate-none")} />
+									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} loading={refreshing} onClick={() => void refresh()}>
+										<RefreshCw aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</TooltipTrigger>
 								<TooltipContent side="bottom">{t("usage.refresh")}</TooltipContent>
@@ -278,14 +285,17 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 								accounts.data ? (
 									<>
 										{staleError(accounts.error)}
-										<UsageLimits accounts={accounts.data} now={now} />
+										<UsageLimits accounts={accounts.data} cursorSignedIn={cursorSignedIn} now={now} />
 									</>
 								) : accounts.isLoading ? (
 									loading
 								) : accounts.error ? (
-									failed(accounts.error)
+									<>
+										{failed(accounts.error)}
+										{cursorSignedIn ? <UsageLimits accounts={[]} cursorSignedIn now={now} /> : null}
+									</>
 								) : (
-									<UsageLimits accounts={[]} now={now} />
+									<UsageLimits accounts={[]} cursorSignedIn={cursorSignedIn} now={now} />
 								)
 							) : report.data && report.data.rows.length > 0 ? (
 								<>

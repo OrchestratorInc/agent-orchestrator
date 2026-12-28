@@ -13,6 +13,7 @@ import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs } from "../lib/p
 import { panelTabId } from "../lib/dock-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionView } from "./SessionView";
+import { aoBridge } from "../lib/bridge";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import { useFilesTopbarHost } from "./files-topbar-host";
 import { SessionTopbarProvider } from "./SessionTopbarPortal";
@@ -142,6 +143,8 @@ vi.mock("@tanstack/react-router", () => ({
 		if (typeof options.enableBeforeUnload === "function") routeBlockerState.files = options as NonNullable<typeof routeBlockerState.files>;
 		else routeBlockerState.options = options as NonNullable<typeof routeBlockerState.options>;
 	},
+	// No router here: the view reads as not routed, so it takes no session panes.
+	useRouterState: ({ select }: { select: (state: { matches: { params: object }[] }) => unknown }) => select({ matches: [] }),
 }));
 
 vi.mock("../lib/platform", () => ({
@@ -150,6 +153,7 @@ vi.mock("../lib/platform", () => ({
 	hidesShellTopbar: () => true,
 	isMacPlatform: () => false,
 	isLinuxPlatform: () => false,
+	isWindowsPlatform: () => false,
 }));
 // Each test sets the session's computer-use steps; undefined is a timeline not yet read.
 const computerUseTimelineState = vi.hoisted(() => ({
@@ -272,10 +276,15 @@ vi.mock("../lib/api-client", () => ({
 	apiClient: {
 		// The move banner reads the agent's ask to move; the queued answers are for the reviews.
 		GET: vi.fn((path: string, ...args: unknown[]) =>
-			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } }) : reviewGetMock(path, ...args)),
+			path.endsWith("/move-request") ? Promise.resolve({ error: { code: "NO_MOVE_REQUEST" } })
+				: path.endsWith("/move") ? Promise.resolve({ error: { code: "NO_MOVE" } })
+				: path === "/api/v1/terminal-shells" ? Promise.resolve({ data: { shells: [] }, error: undefined })
+				: path === "/api/v1/agents/readiness" ? Promise.resolve({ data: { agents: [] }, error: undefined })
+				: reviewGetMock(path, ...args)),
 		POST: vi.fn((path: string, ...args: unknown[]) =>
 			path.endsWith("/resume-agent")
 				? resumeAgentPostMock(path, ...args)
+				: path === "/api/v1/agents/readiness/ensure" ? Promise.resolve({ data: { agents: [] }, error: undefined })
 				: chatViewPostMock(path, ...args)),
 	},
 	apiErrorCode: (error: { code?: string }) => error.code,
@@ -690,12 +699,14 @@ vi.mock("./BrowserPanel", () => ({
 }));
 vi.mock("./SessionFileExplorer", () => ({
 	SessionFileExplorer: ({
+		hostId,
 		isMaximized,
 		onOpenFile,
 		onSplitChange,
 		onToggleMaximized,
 		split,
 	}: {
+		hostId?: string;
 		isMaximized?: boolean;
 		onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void;
 		onSplitChange?: (split: boolean) => void;
@@ -703,6 +714,7 @@ vi.mock("./SessionFileExplorer", () => ({
 		split?: boolean;
 	}) => {
 		const topbarHost = useFilesTopbarHost();
+		if (hostId?.startsWith("cloud:")) return <CloudFilesMock isMaximized={isMaximized} onOpenFile={onOpenFile} onToggleMaximized={onToggleMaximized} />;
 		return <div>
 			{topbarHost ? createPortal(<input aria-label="files filter" />, topbarHost) : null}
 			<button type="button" onClick={() => onToggleMaximized?.(!isMaximized)}>
@@ -730,7 +742,7 @@ vi.mock("./SessionFileExplorer", () => ({
 	},
 }));
 vi.mock("./SessionFileWorkspace", () => ({
-	SessionFileWorkspace: ({ active, annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, source, split }: {
+	SessionFileWorkspace: ({ active, annotation, annotationRange, commitSha, fileKey, hostId, onDirtyChange, onSaveReady, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, source, split }: {
 		annotation: {
 			begin: (target: { path: string; scope: string; side: string; surface: string }) => void;
 			draftFor: (target: { path: string }) => string;
@@ -738,6 +750,7 @@ vi.mock("./SessionFileWorkspace", () => ({
 			targets: Array<{ path: string }>;
 		};
 		active: boolean;
+		hostId?: string;
 		initialEditing?: boolean;
 		initialLine?: number;
 		initialMode?: string;
@@ -748,9 +761,11 @@ vi.mock("./SessionFileWorkspace", () => ({
 		scope?: string;
 		source?: { kind: string };
 		split: boolean;
-	}) => {
+	} & Omit<Parameters<typeof CloudFileMock>[0], "initialMode" | "path" | "scope" | "source">) => {
+		const mainViewVisible = useMainViewVisible();
+		if (hostId?.startsWith("cloud:")) return <CloudFileMock annotationRange={annotationRange} commitSha={commitSha} fileKey={fileKey} initialMode={initialMode} onDirtyChange={onDirtyChange} onSaveReady={onSaveReady} path={path} scope={scope} source={source} />;
 		return (
-			<div data-active={String(active)} data-main-view-visible={String(useMainViewVisible())} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-source={source?.kind ?? ""} data-split={String(split)} data-testid="session-file-workspace">
+			<div data-active={String(active)} data-main-view-visible={String(mainViewVisible)} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-source={source?.kind ?? ""} data-split={String(split)} data-testid="session-file-workspace">
 				{path}
 				{initialLine != null ? <button onClick={() => onInitialLineConsumed?.(path, initialRequestKey ?? 0)} type="button">consume initial line</button> : null}
 				<button onClick={() => annotation.begin({ path, scope: scope ?? "combined", side: "file", surface: "focused" })} type="button">header feedback</button>
@@ -761,8 +776,7 @@ vi.mock("./SessionFileWorkspace", () => ({
 }));
 const cloudFileSave = vi.hoisted(() => vi.fn(async (_path?: string): Promise<true | CloudErrorCopy> => true));
 const snapshotFileSave = vi.hoisted(() => vi.fn(async (): Promise<true | CloudErrorCopy> => ({ summary: "Read-only snapshot", retryable: false })));
-vi.mock("./CloudWorkspaceDiff", () => ({
-	CloudFileContentPane: ({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) => {
+function CloudFileMock({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) {
 		const tabKey = fileKey ?? path;
 		const [dirty, setDirty] = useState(false);
 		const save = source?.kind === "snapshot" ? snapshotFileSave : cloudFileSave;
@@ -779,24 +793,26 @@ vi.mock("./CloudWorkspaceDiff", () => ({
 		useEffect(() => { onDirtyChange?.(tabKey, dirty); }, [onDirtyChange, tabKey, dirty]);
 		useEffect(() => () => onDirtyChange?.(tabKey, false), [onDirtyChange, tabKey]);
 		return <><div data-commit={commitSha ?? ""} data-mode={initialMode} data-range={annotationRange ? `${annotationRange.line}-${annotationRange.endLine}:${annotationRange.lines.map((row) => row.newNo).join(",")}` : ""} data-scope={scope ?? ""} data-source={source ? `${source.kind}:${source.view?.prNumber ?? ""}:${source.commitShas?.join(",") ?? ""}` : ""} data-testid="cloud-file-workspace">{path}</div><button onClick={() => setDirty(true)} type="button">edit cloud file</button></>;
-	},
-	CloudWorkspaceDiff: ({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void; onToggleMaximized?: (next: boolean) => void }) => (
+}
+function CloudFilesMock({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void; onToggleMaximized?: (next: boolean) => void }) {
+	return (
 		<>
 			<button onClick={() => onOpenFile?.("src/cloud.ts")} type="button">open cloud file</button>
 			<button onClick={() => onOpenFile?.("src/other.ts")} type="button">open other cloud file</button>
 			<button onClick={() => onOpenFile?.("src/cloud.ts", { mode: "file", source: { kind: "snapshot", view: { branch: "feature", expectedTipSha: "a".repeat(40) }, label: "feature" } })} type="button">open cloud snapshot</button>
 			{onToggleMaximized ? <button onClick={() => onToggleMaximized(!isMaximized)} type="button">{isMaximized ? "cloud files center" : "cloud files rail"}</button> : null}
 		</>
-	),
-}));
+	);
+}
 // What the session view tells the cloud notification reader.
 vi.mock("./CloudSessionNotificationReader", () => ({
 	CloudSessionNotificationReader: ({ conversationShown = true }: { conversationShown?: boolean }) => (
 		<span data-conversation-shown={conversationShown ? "true" : "false"} data-testid="cloud-notification-reader" />
 	),
 }));
-const { browserDestroy, browserViewOptions, browserViewState } = vi.hoisted(() => ({
+const { browserDestroy, browserOpenLink, browserViewOptions, browserViewState } = vi.hoisted(() => ({
 	browserDestroy: vi.fn(),
+	browserOpenLink: vi.fn(async (_url: string) => undefined),
 	browserViewOptions: { current: undefined as { active: boolean; sessionId: string; previewUnavailable: boolean; sessionEnded: boolean } | undefined },
 	browserViewState: { url: "", tabCount: 1, agentBrowserActive: false, agentBrowserActivity: null as ObservedBrowserAgentActivity | null },
 }));
@@ -829,6 +845,7 @@ vi.mock("../hooks/useBrowserView", () => ({
 			annotationMode: false,
 			setAnnotationMode: vi.fn(),
 			destroy: browserDestroy,
+			openLink: browserOpenLink,
 		};
 	},
 }));
@@ -859,8 +876,11 @@ vi.mock("./DeviceRevealWatcher", () => ({
 		return null;
 	},
 }));
+vi.mock("./ArtifactFileView", () => ({ ArtifactFileView: () => null }));
+vi.mock("../hooks/useArtifactFileChanges", () => ({ useArtifactFileChanges: () => undefined }));
 vi.mock("./SessionInspector", async () => {
 	const { createContext, useContext } = await import("react");
+	const { AppLink } = await import("./AppLink");
 	const InspectorPanelVisibleContext = createContext(true);
 	return {
 	InspectorPanelVisibleContext,
@@ -876,6 +896,7 @@ vi.mock("./SessionInspector", async () => {
 		onOpenReviewerChat,
 		onToggleBrowserPopOut,
 		onViewChange,
+		onViewPRThreadInDiff,
 		onWorkerMessageSent,
 		view,
 	}: {
@@ -883,12 +904,13 @@ vi.mock("./SessionInspector", async () => {
 		filesView?: ReactNode;
 		isInspectorVisible?: boolean;
 		onArtifactRequestConsumed?: (key: number) => void;
-		onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
+		onOpenArtifact?: (target: { feedback?: boolean; fullscreen?: boolean; path: string }) => void;
 		onOpenFiles?: () => void;
 		onOpenReviewFile?: (target: { line?: number; path: string }) => void;
 		onOpenReviewerChat?: (reviewId: string) => void;
 		onToggleBrowserPopOut?: (next: boolean) => void;
 		onViewChange?: (view: InspectorView) => void;
+		onViewPRThreadInDiff?: (target: { line?: number; path: string; threadId?: string; source?: import("../hooks/useSessionWorkspaceFiles").FilesSource }) => void;
 		onWorkerMessageSent?: () => void;
 		view?: string;
 	}) => {
@@ -921,6 +943,12 @@ vi.mock("./SessionInspector", async () => {
 				<button type="button" onClick={() => onOpenArtifact?.({ feedback: true, path: "report.html" })}>
 					open artifact feedback
 				</button>
+				<button type="button" onClick={() => onOpenArtifact?.({ fullscreen: true, path: "report.md" })}>
+					open artifact full screen
+				</button>
+				<button type="button" onClick={() => onViewPRThreadInDiff?.({ path: "src/menu.tsx", line: 12, threadId: "t-1", source: { kind: "snapshot", view: { prNumber: 7, sourceUrl: "https://github.com/acme/app/pull/7" }, label: "PR #7" } })}>
+					view pr thread in diff
+				</button>
 				<button type="button" onClick={() => onOpenReviewFile?.({ path: "src/panel.tsx", line: 42 })}>
 					view review file
 				</button>
@@ -933,6 +961,7 @@ vi.mock("./SessionInspector", async () => {
 				<button type="button" onClick={onWorkerMessageSent}>
 					send review feedback
 				</button>
+				<AppLink href="https://github.com/acme/app/pull/7">open pr on github</AppLink>
 				{view === "files" ? filesView : null}
 				{view === "artifacts" ? (
 					<ArtifactsViewMock onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} />
@@ -957,8 +986,11 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 		return cloudSessionQueryState;
 	},
 	cloudSessionsQueryKey: ["cloud-sessions"],
-	useRemoteSessionProjectKind: () => undefined,
+	useRemoteSessionProject: () => undefined,
+	useRemoteHostWorkspacesQuery: () => ({ data: undefined }),
+	useRemoteWorkspaces: () => ({ data: [], failedHostIds: [] }),
 	workspaceQueryKey: ["workspaces"],
+	workspaceQueryOptions: { queryKey: ["workspaces"], queryFn: async () => workspaceQueryState.data ?? [] },
 	useWorkspaceQuery: () => ({
 		data: workspaceQueryState.data,
 		isLoading: workspaceQueryState.isLoading,
@@ -978,6 +1010,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 // real hooks would need a QueryClientProvider this suite deliberately omits.
 vi.mock("../hooks/useShellTerminals", () => ({
 	adoptedShellHandle: (handleId: string) => adoptedShellHandles.get(handleId),
+	isPendingShellHandle: (handleId: string) => handleId.startsWith("pending-shell:"),
+	shellTabIdentity: (handleId: string) => [...adoptedShellHandles].find(([, adopted]) => adopted === handleId)?.[0] ?? handleId,
 	useShellTerminals: () => ({ data: shellTerminalsState.loaded ? shellTerminalsState.data : undefined, isLoading: !shellTerminalsState.loaded }),
 	useOpenShellTerminal: () => ({ open: openShellTerminalMock, isPending: false }),
 	useCloseShellTerminal: () => ({
@@ -1117,6 +1151,12 @@ function prSummaryFixture(number: number, url: string): SessionPRSummary {
 	};
 }
 
+
+/** The tab strip's `+` opens a menu; its first row opens a terminal. */
+function openNewTerminal() {
+	fireEvent.pointerDown(screen.getByRole("button", { name: "New tab" }), { button: 0, ctrlKey: false });
+	fireEvent.click(screen.getByRole("menuitem", { name: "New terminal" }));
+}
 describe("SessionView", () => {
 	function inspectorWidthVariable() {
 		return screen
@@ -1165,8 +1205,6 @@ describe("SessionView", () => {
 		useUiStore.setState({
 			activeShellTerminalHandleId: null,
 			developerMode: false,
-			prView: false,
-			modularSidebar: false,
 			workspaceFileOpenRequest: null,
 			// Opening a session leaves the inspector closed (covered by the
 			// "keeps the inspector closed" test); most tests here exercise the
@@ -1262,19 +1300,13 @@ describe("SessionView", () => {
 		});
 	});
 
-	it("keeps a PR tab open beside the chat when the modular sidebar is turned on", () => {
+	it("keeps a PR tab open beside the chat when already docked there", () => {
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		worker.prs = [{ number: 7, state: "open", url, title: "Seven" } as unknown as WorkspaceSession["prs"][number]];
 		try {
 			openPRTab("sess-1", url);
 			render(<SessionView sessionId="sess-1" />);
-			// Developer Mode off: the classic layout opens PRs beside the chat.
-			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
-
-			// The modular sidebar opens new PRs in its own tab, but a tab that is
-			// beside the chat (dragged there, or open already) stays.
-			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true, prView: false }));
 			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 		} finally {
 			resetPRTabs();
@@ -1282,22 +1314,17 @@ describe("SessionView", () => {
 		}
 	});
 
-	it("draws a docked sidebar panel's tab beside the chat only with the modular sidebar on", () => {
+	it("draws a docked sidebar panel's tab beside the chat", () => {
 		try {
-			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true }));
 			openPRTab("sess-1", panelTabId("reviews"));
 			render(<SessionView sessionId="sess-1" />);
 			expect(document.querySelector('[data-docked-panel="reviews"]')).not.toBeNull();
-			// It is not a PR's tab: the session's PR list never closes it.
-			act(() => useUiStore.setState({ modularSidebar: false }));
-			expect(document.querySelector('[data-docked-panel="reviews"]')).toBeNull();
 		} finally {
 			resetPRTabs();
 		}
 	});
 
 	it("keeps the tab of a PR the summary found before the session's facts did", async () => {
-		useUiStore.setState({ developerMode: true, prView: true });
 		const url = "https://github.com/acme/app/pull/9";
 		const defaultGet = reviewGetMock.getMockImplementation()!;
 		reviewGetMock.mockImplementation(async (path: string, ...args: unknown[]) => path === "/api/v1/sessions/{sessionId}/pr"
@@ -1316,8 +1343,6 @@ describe("SessionView", () => {
 	});
 
 	it("keeps a PR's tab mounted behind the others, so coming back finds it as it was", () => {
-		// A PR's tab is part of the PR view, a Developer mode preview.
-		useUiStore.setState({ developerMode: true, prView: true });
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		worker.prs = [{ number: 7, state: "open", url, title: "Seven" } as unknown as WorkspaceSession["prs"][number]];
@@ -1341,7 +1366,6 @@ describe("SessionView", () => {
 	});
 
 	it("lets go of a selected shell when a PR's tab opens, so the shell changing doesn't take the view back", () => {
-		useUiStore.setState({ developerMode: true, prView: true });
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		worker.prs = [{ number: 7, state: "open", url, title: "Seven" } as unknown as WorkspaceSession["prs"][number]];
@@ -1583,6 +1607,42 @@ describe("SessionView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "open reviewer chat" }));
 		expect(screen.getByTestId("reviewer-chat-surface")).toBeInTheDocument();
 		expect(shown()).toBe("false");
+	});
+
+	// A Cloud thread opens on the PR's diff in the centre: Cloud's Files view takes no thread request.
+	it("opens a Cloud PR thread's View in diff on the PR's snapshot", () => {
+		const cloudSession: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", mode: "chat", cloud: { orgId: "cloud-org" } };
+		workspaceQueryState.data = [
+			...workspaces,
+			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudSession] },
+		];
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "view pr thread in diff" }));
+		const file = screen.getByTestId("cloud-file-workspace");
+		expect(file).toHaveTextContent("src/menu.tsx");
+		expect(file).toHaveAttribute("data-mode", "diff");
+		expect(file).toHaveAttribute("data-source", "snapshot:7:");
+	});
+
+	it.each([
+		["opens a running Cloud worker's links in its own Browser tab", undefined, true],
+		["leaves an ended Cloud worker's links to the system browser, as a local one's", true, false],
+	] as const)("%s", (_name, isTerminated, inApp) => {
+		browserOpenLink.mockClear();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		const cloudWorker: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", isTerminated, cloud: { orgId: "cloud-org" } };
+		workspaceQueryState.data = [
+			...workspaces,
+			{ id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudWorker] },
+		];
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("link", { name: "open pr on github" }));
+		const url = "https://github.com/acme/app/pull/7";
+		expect(browserOpenLink.mock.calls).toEqual(inApp ? [[url]] : []);
+		expect(openExternal.mock.calls).toEqual(inApp ? [] : [[url]]);
+		openExternal.mockRestore();
 	});
 
 	it("polls the direct Cloud lookup only while the session list does not have it", () => {
@@ -1912,6 +1972,20 @@ describe("SessionView", () => {
 		expect(screen.getAllByRole("button", { name: "close file:src/App.tsx" })).toHaveLength(1);
 	});
 
+	it("does not publish the agent as visible while a file tab covers it", () => {
+		workerSession("sess-1").mode = "chat";
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		expect(useUiStore.getState().visibleTerminalKindBySession["sess-1"]).toBe("worker");
+
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
+		expect(useUiStore.getState().visibleTerminalKindBySession["sess-1"]).toBeUndefined();
+
+		fireEvent.click(screen.getByRole("button", { name: "close file:src/App.tsx" }));
+		expect(useUiStore.getState().visibleTerminalKindBySession["sess-1"]).toBe("worker");
+	});
+
 	it("opens a shell from the terminal shortcut when the session has none", () => {
 		shellTerminalsState.data = [];
 		render(<SessionView sessionId="sess-1" />);
@@ -2107,7 +2181,7 @@ describe("SessionView", () => {
 		await waitFor(() => expect(chatViewPostMock.mock.calls.filter(([, input]) => input.body.active)).toHaveLength(2));
 	});
 
-	it("lets a hidden window's stalled Chat lease lapse and renews it on return", async () => {
+	it("pauses Chat lease renewal while hidden and renews it on return", async () => {
 		workerSession("sess-1").mode = "chat";
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		let hidden = false;
@@ -2116,11 +2190,11 @@ describe("SessionView", () => {
 		try {
 			render(<SessionView sessionId="sess-1" />);
 			await waitFor(() => expect(renewals()).toBe(1));
-			hidden = true;
-			await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(25_000); });
 			expect(renewals()).toBe(2);
-			vi.setSystemTime(Date.now() + 60_000);
-			await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+			hidden = true;
+			act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
 			expect(renewals()).toBe(2);
 			hidden = false;
 			act(() => { document.dispatchEvent(new Event("visibilitychange")); });
@@ -2210,8 +2284,7 @@ describe("SessionView", () => {
 	it("opens new terminals in the on-screen session's worktree", () => {
 		render(<SessionView sessionId="sess-2" />);
 
-		const newTerminalButton = screen.getByRole("button", { name: "New terminal" });
-		fireEvent.click(newTerminalButton);
+		openNewTerminal();
 		expect(openShellTerminalMock).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-2" });
 		expect(useUiStore.getState().activeShellTerminalHandleId).toBe("pending-shell:test");
 	});
@@ -2221,7 +2294,7 @@ describe("SessionView", () => {
 		session.cloud = { orgId: "cloud-org" };
 
 		render(<SessionView sessionId="sess-2" />);
-		fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+		openNewTerminal();
 
 		expect(openShellTerminalMock).toHaveBeenCalledWith(
 			{ projectId: "proj-1", sessionId: "sess-2", cloud: { orgId: "cloud-org" } },
@@ -2315,6 +2388,29 @@ describe("SessionView", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Paused by Coder");
 		await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", "sess-2"));
 		expect(cloudResumeMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("wakes a session opened again after a plan-held one was shown in between", async () => {
+		const opened = workerSession("sess-2");
+		opened.runtimeConnected = false;
+		opened.cloud = { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" };
+		const held = workerSession("sess-1");
+		const heldCloud = held.cloud;
+		held.cloud = {
+			orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped",
+			pausedReason: "window_limit", pausedResetsAt: new Date(Date.now() + 3_600_000).toISOString(), pausedAutoResume: true,
+		};
+		try {
+			const view = render(<SessionView sessionId="sess-2" />);
+			await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledWith("cloud-org", "sess-2"));
+			view.rerender(<SessionView sessionId="sess-1" />);
+			view.rerender(<SessionView sessionId="sess-2" />);
+			await waitFor(() => expect(cloudResumeMock).toHaveBeenCalledTimes(2));
+			// The plan-held session itself is never woken: the control plane resumes it.
+			expect(cloudResumeMock.mock.calls).toEqual([["cloud-org", "sess-2"], ["cloud-org", "sess-2"]]);
+		} finally {
+			held.cloud = heldCloud;
+		}
 	});
 
 	it("does not ask a waking session's absent worker to prepare its workspace", async () => {
@@ -3228,7 +3324,7 @@ describe("SessionView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "view review file" }));
 		expect(await screen.findByTestId("session-file-workspace")).toHaveTextContent("src/panel.tsx");
 
-		fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+		openNewTerminal();
 		expect(screen.getByTestId("session-file-workspace").closest("[inert]")).not.toBeNull();
 		expect(screen.getByTestId("terminal-target")).toHaveTextContent("pending-shell:1");
 		finishCreate(0, shell, view);
@@ -3247,8 +3343,8 @@ describe("SessionView", () => {
 		});
 		const view = render(<SessionView sessionId="sess-1" />);
 
-		fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
-		fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+		openNewTerminal();
+		openNewTerminal();
 		expect(screen.getByTestId("terminal-target")).toHaveTextContent("pending-shell:2");
 
 		// The first shell arrives while the second tab is selected.
@@ -3272,7 +3368,7 @@ describe("SessionView", () => {
 			createdAt: `2026-08-31T00:00:0${n}Z`,
 		});
 		const view = render(<SessionView sessionId="sess-1" />);
-		for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+		for (let i = 0; i < 4; i++) openNewTerminal();
 		for (let i = 0; i < 3; i++) finishCreate(i, shell(i + 1), view);
 		expect(screen.getByTestId("terminal-target")).toHaveTextContent("pending-shell:4");
 
@@ -3380,7 +3476,7 @@ describe("SessionView", () => {
 	it("does not offer a new terminal for orchestrator sessions", () => {
 		render(<SessionView sessionId="sess-orch" />);
 
-		expect(screen.queryByRole("button", { name: "New terminal" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "New tab" })).not.toBeInTheDocument();
 	});
 
 	// Regression (#3874 then re-added by #4252): the prime top bar carries session
@@ -3401,7 +3497,7 @@ describe("SessionView", () => {
 		expect(document.querySelector(".icon-git-branch")).toBeNull();
 		// The session's own actions still ride in the same top-bar slot.
 		expect(screen.getByTestId("mock-session-topbar")).toBeInTheDocument();
-		expect(Boolean(screen.queryByRole("button", { name: "New terminal" }))).toBe(offersNewTerminal);
+		expect(Boolean(screen.queryByRole("button", { name: "New tab" }))).toBe(offersNewTerminal);
 	});
 
 	it("shows a shell opened from chat and returns to the chat agent tab", () => {
@@ -3934,7 +4030,7 @@ describe("SessionView", () => {
 		render(<SessionView sessionId="sess-1" />);
 		expect(screen.queryByTestId("cloud-interface-switch-loader-screen")).not.toBeInTheDocument();
 		expect(screen.getByTestId("terminal-center")).toHaveAttribute("data-agent-input-disabled", "false");
-		expect(screen.getByRole("button", { name: "Switch to chat UI" }).querySelector(".animate-spin")).not.toBeNull();
+		expect(screen.getByRole("button", { name: "Switch to chat UI" }).querySelector(".session-spinner")).not.toBeNull();
 	});
 
 	it("shows the full-page Cloud switch loader while the request is starting", () => {
@@ -5720,14 +5816,11 @@ describe("SessionView", () => {
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
 	});
 
-	it("hides quick details when the Modular sidebar Developer mode option is off, and hides the trigger while the right sidebar is open when enabled", () => {
-		useUiStore.setState({ developerMode: false, modularSidebar: false, inspectorSessions: {} });
+	it("shows Quick Details outside Developer mode and hides its trigger while the inspector is open", () => {
+		useUiStore.setState({ developerMode: false, inspectorSessions: {} });
+		const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1300);
 		render(<SessionView sessionId="sess-1" />);
-
-		expect(screen.queryByTestId("quick-details-trigger")).not.toBeInTheDocument();
-		expect(screen.queryByTestId("panel-quick-details")).not.toBeInTheDocument();
-
-		act(() => useUiStore.setState({ developerMode: true, modularSidebar: true }));
+		width.mockRestore();
 
 		const quickDetailsButton = screen.getByTestId("quick-details-trigger");
 		expect(quickDetailsButton).toBeInTheDocument();
@@ -5849,14 +5942,7 @@ describe("SessionView", () => {
 		expect(chatSurfaceRenders).toHaveLength(rendersBeforeToggle);
 	});
 
-	it("keeps the device watcher off without Developer mode", () => {
-		useUiStore.setState({ developerMode: false });
-		render(<SessionView sessionId="sess-1" />);
-		expect(deviceRevealWatcherProps.current).toMatchObject({ enabled: false });
-	});
-
 	it("opens the Device tab when the device watcher reveals a device", () => {
-		useUiStore.setState({ developerMode: true });
 		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
 		render(<SessionView sessionId="sess-1" />);
 		expect(deviceRevealWatcherProps.current).toMatchObject({ enabled: true, sessionId: "sess-1", terminated: false });
@@ -5869,7 +5955,6 @@ describe("SessionView", () => {
 	});
 
 	it("dismisses maximized Files when an agent's device reveals the Device tab", () => {
-		useUiStore.setState({ developerMode: true });
 		render(<SessionView sessionId="sess-1" />);
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
 		fireEvent.click(within(screen.getByTestId("panel-inspector")).getByRole("button", { name: "files rail" }));
@@ -5884,7 +5969,6 @@ describe("SessionView", () => {
 	it("keeps the device watcher off for cloud sessions", () => {
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		(worker as { cloud?: unknown }).cloud = { orgId: "cloud-org" };
-		useUiStore.setState({ developerMode: true });
 		render(<SessionView sessionId="sess-1" />);
 		expect(deviceRevealWatcherProps.current).toMatchObject({ enabled: false });
 	});
@@ -6095,18 +6179,18 @@ describe("SessionView", () => {
 		} finally { raf.mockRestore(); }
 	});
 
-	it("grows Browser into a co-work canvas while utility surfaces (Files included) stay consistent", async () => {
+	it("shares the inspector width across Browser, Files and Summary", async () => {
 		render(<SessionView sessionId="sess-1" />);
 		expect(screen.getByTestId("panel-group")).toHaveAttribute("data-workspace-mode", "utility");
 		expect(inspectorWidthVariable()).toBe("500px");
 
 		act(() => useUiStore.getState().setInspectorView("sess-1", "browser"));
 		await waitFor(() => {
-			expect(screen.getByTestId("panel-group")).toHaveAttribute("data-workspace-mode", "browser");
-			expect(inspectorWidthVariable()).toBe("900px");
+			expect(screen.getByTestId("panel-group")).toHaveAttribute("data-workspace-mode", "utility");
+			expect(inspectorWidthVariable()).toBe("500px");
 			expect(
 				screen.getByTestId("panel-group").style.getPropertyValue("--session-inspector-max-width"),
-			).toBe("min(68%, max(300px, calc(100% - 440px)))");
+			).toBe("min(55%, max(300px, calc(100% - 560px)))");
 		});
 
 		act(() => useUiStore.getState().setInspectorView("sess-1", "files"));
@@ -6126,34 +6210,12 @@ describe("SessionView", () => {
 		});
 	});
 
-	it("keeps Browser entry and utility return on one complete workspace spring", () => {
-		vi.useFakeTimers();
-		try {
-			render(<SessionView sessionId="sess-1" />);
-			fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-
-			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-workspace-resizing", "true");
-			expect(inspectorWidthVariable()).toBe("900px");
-			act(() => vi.advanceTimersByTime(300));
-			expect(split).not.toHaveAttribute("data-workspace-resizing");
-
-			fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
-			expect(split).toHaveAttribute("data-workspace-resizing", "true");
-			expect(inspectorWidthVariable()).toBe("500px");
-			act(() => vi.advanceTimersByTime(300));
-			expect(split).not.toHaveAttribute("data-workspace-resizing");
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("restores a separate user-sized Browser workspace without changing utility width", () => {
+	it("ignores the old separate Browser width", () => {
 		window.localStorage.setItem("ao.workspace.browser.canvasWidthPx", "820");
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-		expect(inspectorWidthVariable()).toBe("820px");
+		expect(inspectorWidthVariable()).toBe("500px");
 		expect(useUiStore.getState().isSidebarOpen).toBe(true);
 
 		fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
@@ -6168,6 +6230,7 @@ describe("SessionView", () => {
 		const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => splitWidth);
 		try {
 			render(<SessionView sessionId="sess-1" />);
+			act(() => useUiStore.getState().setInspectorView("sess-1", "files"));
 			fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
 			await waitFor(() => expect(inspectorWidthVariable()).toBe("300px"));
 			fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
@@ -6178,7 +6241,7 @@ describe("SessionView", () => {
 			act(() => {
 				window.dispatchEvent(new Event("resize"));
 			});
-			await waitFor(() => expect(inspectorWidthVariable()).toBe("900px"));
+			await waitFor(() => expect(inspectorWidthVariable()).toBe("500px"));
 
 			act(() => useUiStore.getState().setInspectorView("sess-1", "files"));
 			await waitFor(() => expect(inspectorWidthVariable()).toBe("500px"));
@@ -6307,7 +6370,7 @@ describe("SessionView", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("summary");
 	});
 
-	it("resizes the orchestrator's inspector from Browser to Subagents when a subagent opens", () => {
+	it("keeps the orchestrator's inspector width switching from Browser to Subagents when a subagent opens", () => {
 		vi.useFakeTimers();
 		try {
 			workerSession("sess-orch").mode = "chat";
@@ -6318,13 +6381,12 @@ describe("SessionView", () => {
 				useUiStore.getState().setInspectorOpen("sess-orch", true);
 			});
 			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-workspace-mode", "browser");
+			expect(split).toHaveAttribute("data-workspace-mode", "utility");
 			act(() => vi.advanceTimersByTime(300));
 
 			fireEvent.click(screen.getByRole("button", { name: "open a subagent" }));
 
-			// The same spring a tab click runs, not a snap from the canvas width.
-			expect(split).toHaveAttribute("data-workspace-resizing", "true");
+			expect(split).not.toHaveAttribute("data-workspace-resizing");
 			expect(split).toHaveAttribute("data-workspace-mode", "utility");
 			expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("subagents");
 			expect(inspectorOpen("sess-orch")).toBe(true);
@@ -6791,6 +6853,30 @@ describe("SessionView", () => {
 			act(() => useUiStore.getState().setInspectorView("sess-1", "files"));
 			act(() => useUiStore.getState().setInspectorView("sess-1", "artifacts"));
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(false);
+		} finally {
+			delete worker.artifactFiles;
+		}
+	});
+
+	it("leaves the panel as it was when an artifact is registered behind a full screen one", () => {
+		const worker = workerSession("sess-1");
+		worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "report.md", path: "report.md", size: 10, updatedAt: "2026-06-10T00:00:00Z", registered: true }];
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+			const before = useUiStore.getState().inspectorSessions["sess-1"]?.view;
+			fireEvent.click(screen.getByRole("button", { name: "open artifact full screen", hidden: true }));
+			expect(screen.getByRole("dialog", { name: "report.md" })).toBeInTheDocument();
+			worker.artifactFiles = [
+				...worker.artifactFiles,
+				{ id: "a2", kind: "file", name: "new.csv", path: "new.csv", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true },
+			];
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(true);
+			fireEvent.click(screen.getByRole("button", { name: "Close" }));
+			expect(screen.queryByRole("dialog", { name: "report.md" })).not.toBeInTheDocument();
+			expect(inspectorOpen("sess-1")).toBe(false);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe(before);
 		} finally {
 			delete worker.artifactFiles;
 		}
@@ -7642,13 +7728,32 @@ describe("SessionView", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it.each(["snapshot", "click", "fill", "act", "errors"])("only badges Browser for passive %s commands", (action) => {
+	it.each(["snapshot", "click", "fill", "act", "errors", "tab-select"])("only badges Browser for passive %s commands", (action) => {
 		const { rerender } = render(<SessionView sessionId="sess-1" />);
 		browserViewState.agentBrowserActive = true;
 		browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: true, action, phase: "started", commandId: "passive-1", startObserved: true };
 		rerender(<SessionView sessionId="sess-1" />);
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
 		expect(browserUnseen("sess-1")).toBe(true);
+	});
+
+	it("reveals Browser when tab-select carries reveal", () => {
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		const { rerender } = render(<SessionView sessionId="sess-1" />);
+		browserViewState.agentBrowserActive = true;
+		browserViewState.agentBrowserActivity = {
+			viewId: "browser:sess-1",
+			active: true,
+			action: "tab-select",
+			phase: "started",
+			commandId: "show-tab-1",
+			reveal: true,
+			startObserved: true,
+		};
+		rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
+		expect(browserUnseen("sess-1")).toBe(false);
 	});
 
 	it("reveals a fast open command even when React only renders its finished event", () => {
@@ -7907,5 +8012,54 @@ describe("SessionView", () => {
 		workerSession("sess-1").previewRevision = 1;
 		rerender(<SessionView sessionId="sess-1" />);
 		expect(browserUnseen("sess-1")).toBe(false);
+	});
+
+	it("defers SessionInspector mount past frame 1 for a freshly provisioning session while keeping the rail container intact", async () => {
+		const worker = workerSession("sess-1");
+		worker.provisionState = "provisioning";
+		const frames: FrameRequestCallback[] = [];
+		const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const caf = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			render(<SessionView sessionId="sess-1" />);
+
+			expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
+			expect(screen.queryByText("pop browser")).not.toBeInTheDocument();
+
+			act(() => {
+				for (const cb of frames.splice(0)) cb(16);
+			});
+			expect(screen.getByText("pop browser")).toBeInTheDocument();
+		} finally {
+			raf.mockRestore();
+			caf.mockRestore();
+		}
+	});
+
+	it("keeps SessionInspector mounted when closing the last docked panel while deferMount is still active", () => {
+		const worker = workerSession("sess-1");
+		worker.provisionState = "provisioning";
+		const frames: FrameRequestCallback[] = [];
+		const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			frames.push(cb);
+			return frames.length;
+		});
+		const caf = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+		try {
+			openPRTab("sess-1", panelTabId("reviews"));
+			render(<SessionView sessionId="sess-1" />);
+			expect(screen.getByText("pop browser")).toBeInTheDocument();
+
+			act(() => resetPRTabs());
+			expect(screen.getByText("pop browser")).toBeInTheDocument();
+			expect(frames).toHaveLength(0);
+		} finally {
+			resetPRTabs();
+			raf.mockRestore();
+			caf.mockRestore();
+		}
 	});
 });

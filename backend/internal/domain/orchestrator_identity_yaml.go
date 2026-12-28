@@ -48,9 +48,8 @@ func OrchestratorIdentityYAML(project ProjectRecord, repos []WorkspaceRepoRecord
 		onlyIfChanged := r.ChangesOnly()
 		r.OnlyIfChanged = &onlyIfChanged
 		r.RunAs = r.RunAs.WithDefault()
-		if r.CatchUp == "" {
-			r.CatchUp = RoutineCatchUpNext
-		}
+		// catchUp is deprecated and ignored, so the orchestrator never sees it.
+		r.CatchUp = ""
 		r.ResumedAt = time.Time{}
 		settings.Routines[i] = r
 	}

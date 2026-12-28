@@ -42,10 +42,9 @@ desktop/CLI ───── 127.0.0.1:3001 (loopback, no auth, unchanged)
 
 LAN transport is **plaintext HTTP by design** and is for trusted home networks. A raw
 Tailscale `100.x` endpoint is plaintext unless its pairing record has `secure: true`; iOS
-blocks cleartext requests to `100.64.0.0/10`, so raw Tailscale is not an iOS path. The
-desktop source contains an automatic secure-pairing attempt, but fresh configurations
-report no secure-pairing availability while the mode is off, and current v2 endpoint data
-do not establish a verified working path. Use a managed HTTPS endpoint whose pairing
+blocks cleartext requests to `100.64.0.0/10`, so raw Tailscale is not an iOS path. While
+secure pairing is active, the offer lists the Tailscale Serve HTTPS name first, marked
+`secure: true`; it has not been verified on a real device. Use a managed HTTPS endpoint whose pairing
 record is marked `secure: true` for remote access. Background: [`docs/adr/0001-lan-listener-for-mobile.md`](../../docs/adr/0001-lan-listener-for-mobile.md).
 
 ## Orchestrator Cloud
@@ -75,7 +74,7 @@ never sent to Orchestrator Cloud.
 | Sign in | The account's own sign-in, which also syncs the account's machines: Settings → Account, Sign in on an empty board, or onboarding's Sign in (an account with Cloud goes straight to the board, with no machine needed). The workspace is chosen as the desktop chooses it; a first sign-in creates one. |
 | Coding agents | Settings → Orchestrator Cloud. Claude Code: sign in on claude.com and paste back the code, or paste a `claude setup-token` / API key. Codex: ChatGPT device-code sign-in (enter the code on auth.openai.com), an API key, or `auth.json`. Cursor and OpenCode: API keys. AGY: Google sign-in in the browser; as on the desktop, the control plane finishes it (`POST /me/providers/agy/google-sign-in`) with agy's client secret, which only it holds, so builds need none. The agents are the desktop's list (`packages/shared/cloud/agents.ts`): one the desktop adds is listed here, and a credential saved from the desktop serves the phone too. The control plane validates each credential before storing it; nothing is kept on the phone. |
 | Sessions | The local chat's own screen parts: glass header, timeline, floating composer (model, effort, approvals, Plan mode for Claude Code, photos and files uploaded with the message where the organization's plan takes attachments), the request card, banners and the "⋯" actions sheet (shell, agent terminal, project, pin, the PR on GitHub, archive or restore). Events stream from the session's event stream, with the chat-events poll behind it. Agent and Shell terminals are the local terminal's parts over single-use terminal tickets on `wss://…/terminal` (protocol 2). Opening a paused session wakes it; reading it keeps it awake. |
-| Notifications | One Notifications screen lists machine and Cloud notifications together; Cloud rows carry the cloud icon and open their session. Clearing a Cloud row hides it on the phone and marks it read (the control plane has no delete). Cloud workers waiting on you count toward the Workers badge. When the control plane supports push devices, the phone registers its Expo token with `PUT /me/push-devices/{installId}`; an older control plane answers 404 and the app keeps to the list. Push follows the phone's own settings (the Notifications row in the app's Settings, and the system's notification settings), not a desktop's: the desktop's Settings › Notifications switches, kinds and machines are that computer's alone, by design. Only the account's mention switches, kept by the control plane, apply to the phone too. |
+| Notifications | One Notifications screen lists machine and Cloud notifications together; Cloud rows carry the cloud icon and open their session. Clearing a Cloud row hides it on the phone and marks it read (the control plane has no delete). Cloud workers waiting on you count toward the Workers badge. When the control plane supports push devices, the phone registers its Expo token with `PUT /me/push-devices/{installId}`; an older control plane answers 404 and the app keeps to the list. Push follows the phone's own settings (Settings › Notifications in the app, and the system's notification settings), not a desktop's: the desktop's Settings › Notifications switches, kinds and machines are that computer's alone, by design. The phone's Settings › Notifications has a switch per paired machine and for Orchestrator Cloud, and one per kind a machine sends, with the desktop's kind ids (`packages/shared/notifications/kinds.ts`). The phone sends each machine its part with every push registration (`notifications` on `POST /api/v1/push/devices`), and the machine leaves out what is muted. Muting Orchestrator Cloud removes the phone's Cloud push device; its kinds aren't muted one by one, because Cloud's push sender is the control plane's. Only the account's mention switches, kept by the control plane, apply to the phone too. |
 
 The code lives in `lib/cloud/` (client, state, row mapping, board actions, chat projection, event
 stream, attachments, terminal, sign-ins, notification feed), `app/cloud/` (new project, shell) and
@@ -284,9 +283,11 @@ surgery, regenerate the native projects from scratch with `npx expo prebuild --c
 Preview and production builds pull JS-only changes from
 [EAS Update](https://docs.expo.dev/eas-update/introduction/), so a fix that touches no
 native code reaches phones without a store release. A cold start checks in the
-background and applies on the next launch. When the app comes back after 15+ minutes
-in the background it applies a downloaded update (a quick reload; sessions live in the
-daemon) or checks for one. **Settings → About → App updates** checks on demand,
+background and applies on the next launch, and coming back to the app checks again once
+the last check is ten minutes old. A downloaded update applies quietly: on the next cold
+start, or when the user comes back to the board after 15+ minutes away (not from a link
+or a notification). An update published as important also shows the "Update ready" screen,
+once. **Settings → About → App updates** checks on demand,
 restarts into a pending update and shows what is running. Dev builds
 (`npx expo run:*`) never take updates — they load from Metro.
 
@@ -303,7 +304,14 @@ restarts into a pending update and shows what is running. Dev builds
   ```bash
   eas update --channel preview --environment preview -m "fix: ..."
   npm run update:production -- -m "fix: ..." --rollout-percentage 10
+  npm run update:production:important -- -m "fix: ..." --rollout-percentage 10
   ```
+
+  Use `update:production:important` only for updates worth interrupting people for. It
+  raises `extra.importantUpdate` in `app.json`; commit that change afterwards, so later
+  updates carry the number on. The app shows the screen when a downloaded update's number
+  is above its own, so a phone that missed the important update still sees the screen when
+  it gets the ordinary one after it. Republishing an older update never shows it.
 
   `--environment` selects the EAS environment variables and is required from SDK 55.
   Set `EXPO_PUBLIC_POSTHOG_KEY` and `EXPO_PUBLIC_AO_OFFICIAL_BUILD=true` in the
@@ -370,10 +378,12 @@ crash.
 
 **The resume path.** Native checks only on a cold start, and Android keeps the process
 alive between uses far longer than iOS, so every return to the app also checks once the
-last check (native or ours) is 10 minutes old, however short the absence. An update the
-user put off with Not now is offered again at most once a day. `onForeground` and the
-`AppState` wiring in `UpdatesManager` are unit tested; the resume check was verified on
-the Android emulator against a local update server.
+last check (native or ours) is 10 minutes old, however short the absence. After Not now
+the update applies quietly like any other, with no second offer. The rules in
+`lib/updates.ts` and the `AppState` wiring in `UpdatesManager` are unit tested; the resume
+check, the important screen and the quiet restart were verified on the iOS simulator and
+the Android emulator against a local update server. Returning by tapping a notification is
+unit tested only.
 
 ## Store updates
 
@@ -476,7 +486,7 @@ lib/
   pairFlow.ts        applies a scanned code — race endpoints, verify, store the host
   store.tsx          app state + connection polling
   theme.ts, ui.tsx   design primitives
-scripts/             ao-phone-proxy.js — superseded by Connect Mobile, kept for reference
+scripts/             ao-phone-proxy.js — superseded by Connect Mobile, kept for reference; current daemons refuse it
 ```
 
 ## Verify

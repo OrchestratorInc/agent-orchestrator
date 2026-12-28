@@ -79,7 +79,8 @@ WHERE status = 'unread'
 
 -- name: ResolveSessionNotificationsByType :many
 UPDATE notifications
-SET resolved_at = sqlc.arg(resolved_at)
+SET resolved_at = sqlc.arg(resolved_at),
+    status = 'read'
 WHERE session_id = sqlc.arg(session_id)
   AND type = sqlc.arg(type)
   AND resolved_at IS NULL
@@ -97,7 +98,8 @@ WHERE session_id = sqlc.arg(session_id)
 
 -- name: ResolvePRNotificationsByType :many
 UPDATE notifications
-SET resolved_at = sqlc.arg(resolved_at)
+SET resolved_at = sqlc.arg(resolved_at),
+    status = 'read'
 WHERE pr_url = sqlc.arg(pr_url)
   AND type = sqlc.arg(type)
   AND resolved_at IS NULL
@@ -172,4 +174,11 @@ UPDATE notifications
 SET dismissed_at = CURRENT_TIMESTAMP,
     status = 'read'
 WHERE id = ?
+  AND dismissed_at IS NULL;
+
+-- name: DismissNotificationsByType :execrows
+UPDATE notifications
+SET dismissed_at = CURRENT_TIMESTAMP,
+    status = 'read'
+WHERE type = ?
   AND dismissed_at IS NULL;

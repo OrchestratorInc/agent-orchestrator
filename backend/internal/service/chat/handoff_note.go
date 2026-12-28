@@ -254,13 +254,17 @@ func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionReco
 //
 // wipCommit is the commit the move made of the uncommitted work, or "" when
 // there was none; the note names it, so the agent does not take it for its own.
-func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, movedFrom, wipCommit string, maxBytes int) (string, error) {
+func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, movedFrom, wipCommit string, artifactsCopied bool, maxBytes int) (string, error) {
 	input, err := s.handoffNoteInput(ctx, record, record.Harness, "", time.Time{})
 	if err != nil {
 		return "", err
 	}
 	input.ChangedFiles = handoffChangedFiles(ctx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
+	if files, err := sessionartifacts.ListAll(ctx, input.ArtifactDir); err == nil {
+		input.Artifacts = newestArtifacts(files)
+	}
 	input.MovedFrom, input.MovedWIP, input.MaxBytes = movedFrom, wipCommit != "", maxBytes
+	input.MovedArtifactsCopied = artifactsCopied
 	if wipCommit != "" {
 		input.MovedWIPCommit, input.MovedWIPSHA = sessionmove.WIPCommitSubject, wipCommit
 	}
@@ -311,8 +315,12 @@ func (s *Service) handoffArtifacts(ctx context.Context, record domain.SessionRec
 		s.log.Debug("list artifacts for handoff note", "session", record.ID, "error", err)
 		return filepath.ToSlash(dir), nil
 	}
+	return filepath.ToSlash(dir), newestArtifacts(files)
+}
+
+func newestArtifacts(files []domain.SessionArtifactFile) []domain.SessionArtifactFile {
 	sort.SliceStable(files, func(i, j int) bool { return files[i].UpdatedAt.After(files[j].UpdatedAt) })
-	return filepath.ToSlash(dir), files
+	return files
 }
 
 // SessionHistory returns one page of a session's turns, newest first, with the

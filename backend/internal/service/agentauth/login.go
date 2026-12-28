@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/failuretelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -73,16 +74,17 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "Kiro account in browser", false}}
 	case "cursor":
 		return []LoginMethod{{"browser", "Cursor account in browser", false}}
-	case "continue":
-		return []LoginMethod{{"browser", "Continue account in browser", false}}
 	case "grok":
 		return []LoginMethod{{"browser", "Grok account in browser", false}}
-	case "command-code":
-		return []LoginMethod{{"browser", "Command Code account in browser", false}}
+	case "auggie":
+		return []LoginMethod{{"browser", "Auggie account in browser", false}}
 	case "opencode", "opencode-v2":
 		return []LoginMethod{{"anthropic_key", "Anthropic API key", true}, {"openai_key", "OpenAI API key", true}, {"openrouter_key", "OpenRouter API key", true}, {"native", "Other native sign-in", false}}
 	case "codewhale":
 		return []LoginMethod{{"codewhale_deepseek_key", "DeepSeek API key", true}, {"codewhale_openai_key", "OpenAI API key", true}, {"codewhale_openrouter_key", "OpenRouter API key", true}}
+	case "memcode":
+		// memcode auth uses an arrow-key TUI picker, so Open terminal login launches it directly.
+		return nil
 	case "aider":
 		return []LoginMethod{{"aider_openai_key", "OpenAI API key", true}, {"aider_anthropic_key", "Anthropic API key", true}, {"aider_openrouter_key", "OpenRouter API key", true}, {"aider_deepseek_key", "DeepSeek API key", true}, {"aider_gemini_key", "Gemini API key", true}}
 	case "gemini":
@@ -94,6 +96,8 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "GitHub account in browser", false}, {"device_code", "Device code", false}, {"copilot_token", "GitHub token", true}, {"native", "Other native sign-in", false}}
 	case "kimi":
 		return []LoginMethod{{"device_code_global", "Kimi account (kimi.ai)", false}, {"device_code_cn", "Kimi account (kimi.com)", false}, {"native", "Other native sign-in", false}}
+	case "openhands":
+		return []LoginMethod{{"device_code", "Device code", false}}
 	case "agy":
 		if !planByAgentID[agentID].guidedSupported() {
 			return []LoginMethod{{"native", "Native sign-in", false}}
@@ -135,13 +139,17 @@ type LoginSnapshot struct {
 }
 
 type loginOperation struct {
-	snapshot      LoginSnapshot
-	cancel        context.CancelFunc
-	done          chan struct{}
-	terminalID    string
-	cleanupFailed bool
-	stdin         io.WriteCloser
-	codeSubmitted bool
+	snapshot        LoginSnapshot
+	cancel          context.CancelFunc
+	cancelInput     context.CancelFunc
+	done            chan struct{}
+	terminalID      string
+	cleanupFailed   bool
+	abandonedStart  bool
+	releasedKey     string
+	alreadyLoggedIn bool
+	stdin           io.WriteCloser
+	codeSubmitted   bool
 	// rejectionsSeen counts the plan's codeRejected text in the output last
 	// observed before the code was typed, so only a rejection printed after
 	// it fails the login.
@@ -172,9 +180,6 @@ type loginOperation struct {
 	// restartAt, when set, is when to check whether a restart step's sign-out
 	// has landed, so the CLI can be started afresh.
 	restartAt time.Time
-	// guidedStuck marks a guided login whose key send failed: its remaining
-	// steps are never sent, so it cannot finish on its own.
-	guidedStuck bool
 	// keepsRunning marks a CLI that stays open after signing in; polls counts
 	// watcher ticks between its auth probes.
 	keepsRunning bool
@@ -191,13 +196,66 @@ type loginOperation struct {
 	plan            Plan
 }
 
+func (op *loginOperation) clearPromptsLocked() {
+	op.snapshot.LoginURL, op.snapshot.DeviceCode = "", ""
+	op.snapshot.AcceptsCode, op.snapshot.PanelOpensLink = false, false
+	op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = "", "", nil
+	op.nativeDigits = nil
+	if op.cancelInput != nil {
+		op.cancelInput()
+		op.cancelInput = nil
+	}
+}
+
+func (op *loginOperation) finishLocked(status string) {
+	if op.snapshot.Status == "running" {
+		op.snapshot.Status = status
+		op.clearPromptsLocked()
+	}
+}
+
+func (s *Service) completeLogin(ctx context.Context, op *loginOperation, status string, cleanupFailed bool) {
+	s.mu.Lock()
+	if cleanupFailed {
+		status = "failed"
+	} else if ctx.Err() != nil {
+		status = "timed_out"
+	}
+	if op.releasedKey != "" && (status != "succeeded" || op.snapshot.Status != "running") {
+		s.mu.Unlock()
+		s.restoreLoginKey(ctx, op.snapshot.AgentID, op.releasedKey)
+		s.mu.Lock()
+	}
+	op.cleanupFailed = cleanupFailed
+	op.finishLocked(status)
+	if op.snapshot.Status == "succeeded" && op.snapshot.AgentID == "claude-code" && !op.account && s.dataDir != "" {
+		_ = claudecode.RemoveLocalOAuthToken(s.dataDir)
+	}
+	op.cancel()
+	close(op.done)
+	s.mu.Unlock()
+}
+
+func (s *Service) restoreLoginKey(ctx context.Context, agentID, released string) {
+	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_ = s.restoreSubscriptionKey(restoreCtx, agentID, released)
+}
+
 // signedIn is the sign-in check of op: its account folder's, or the
 // harness's own login with any AO-saved key held back.
 func (s *Service) signedIn(ctx context.Context, op *loginOperation) bool {
 	if op.accountSignedIn != nil {
 		return op.accountSignedIn(ctx)
 	}
-	return s.probeOwnSignIn(ctx, op.snapshot.AgentID)
+	// A hidden terminal has no exit code. The existing setup token can
+	// authorize a probe by itself, so only a native account can replace it.
+	if op.snapshot.AgentID == "claude-code" {
+		return s.probeOwnAccountSignIn(ctx, op)
+	}
+	return s.probeOwnSignInWith(ctx, op, func(auth domain.AgentAuthenticationObservation) bool {
+		return nativeSignInFound(auth.State)
+	})
 }
 
 // StartLogin runs a fixed native login or saves a reviewed provider key.
@@ -272,6 +330,9 @@ func (s *Service) StartAccountLogin(ctx context.Context, agentID, method, secret
 // StartLoginWithOptions is StartLogin with a model and device setting for
 // provider-key methods. An empty secret reuses the key AO already saved.
 func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, secret string, opts LoginOptions) (LoginSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return LoginSnapshot{}, err
+	}
 	account := opts.AccountEnv != nil
 	if account && (!AccountLoginMethod(agentID, method) || opts.Model != "" || opts.Device != nil || opts.Provider != "") {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_METHOD_UNSUPPORTED", "This sign-in method cannot add an account.", nil)
@@ -344,6 +405,9 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		return LoginSnapshot{}, err
 	}
 	defer release()
+	if err := ctx.Err(); err != nil {
+		return LoginSnapshot{}, err
+	}
 	// Key methods write their store under this harness's reservation only.
 	// s.mu is taken just to record the result, so a slow store (`omp auth
 	// import`, a systemd user bus) never stalls other harnesses' logins.
@@ -379,7 +443,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	if setupToken {
 		return s.saveClaudeSetupToken(secret, expires)
 	}
-	loginCtx, cancel := context.WithDeadline(context.Background(), expires)
+	loginCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), expires)
 	op := &loginOperation{snapshot: LoginSnapshot{ID: uuid.NewString(), AgentID: agentID, Method: method, Status: "running", ExpiresAt: expires}, cancel: cancel, done: make(chan struct{}), account: account}
 	cmd := s.commandContext(loginCtx, plan.command[0], args...)
 	process.ConfigureTreeCancellation(cmd)
@@ -393,7 +457,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	}
 	// AO's copy of a key that would override this sign-in stays out of it. An
 	// account login also points the CLI at the account's own folder.
-	overrides := providerkeys.WithheldForSignIn(agentID)
+	overrides := loginEnvironment(agentID)
 	for key, value := range opts.AccountEnv {
 		overrides[key] = value
 	}
@@ -421,6 +485,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_START_FAILED", "The native login could not start. Try the terminal login.")
 	}
 	s.operations[op.snapshot.ID] = op
+	go s.reportLoginOutcome(op)
 	// Cleanup after the process exits outlives this request but keeps its
 	// values; each step adds its own timeout.
 	afterLogin := context.WithoutCancel(ctx)
@@ -433,40 +498,24 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		// override it. Do that before "succeeded" is visible, so no session
 		// started after it still gets the key. A failed release fails the
 		// sign-in. Runs outside s.mu.
-		var releaseErr error
 		// An account folder's sign-in leaves the computer's own login alone.
 		if err == nil && loginCtx.Err() == nil && !account {
 			releaseCtx, releaseCancel := context.WithTimeout(afterLogin, 5*time.Second)
-			_, releaseErr = s.releaseSubscriptionKey(releaseCtx, agentID)
+			op.releasedKey, err = s.releaseSubscriptionKey(releaseCtx, agentID)
 			releaseCancel()
-		}
-		s.mu.Lock()
-		if op.snapshot.Status == "running" {
-			switch {
-			case loginCtx.Err() != nil:
-				op.snapshot.Status = "timed_out"
-			case err != nil:
-				op.snapshot.Status = "failed"
-			case releaseErr != nil:
-				// The earlier API key would still be passed to new sessions
-				// and could bill another account, so the switch is not
-				// complete. Failed lets the panel offer a retry.
-				op.snapshot.Status = "failed"
-			default:
-				op.snapshot.Status = "succeeded"
-				// The newest sign-in wins, as in the terminal login menu: an
-				// earlier setup token would otherwise keep signing sessions in.
-				// The native login already succeeded, so cleanup is best effort.
-				if agentID == "claude-code" && s.dataDir != "" && !account {
-					_ = claudecode.RemoveLocalOAuthToken(s.dataDir)
-				}
+		} else if err != nil && agentID == "kiro" && loginCtx.Err() == nil {
+			s.mu.Lock()
+			alreadyLoggedIn := op.alreadyLoggedIn
+			s.mu.Unlock()
+			if alreadyLoggedIn && s.probeOwnAccountSignIn(loginCtx, op) {
+				err = nil
 			}
 		}
-		op.snapshot.LoginURL, op.snapshot.DeviceCode = "", ""
-		op.snapshot.AcceptsCode = false
-		s.mu.Unlock()
-		cancel()
-		close(op.done)
+		status := "succeeded"
+		if err != nil {
+			status = "failed"
+		}
+		s.completeLogin(loginCtx, op, status, false)
 	}()
 	return op.snapshot, nil
 }
@@ -553,20 +602,29 @@ func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, 
 		return LoginSnapshot{}, err
 	}
 	s.mu.Lock()
-	for id, op := range s.operations {
-		if op.snapshot.AgentID == agentID {
-			select {
-			case <-op.done:
-			default:
-				s.mu.Unlock()
-				cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 5*time.Second)
-				_ = terminal.CloseShellTerminal(cleanupCtx, result.Terminal.HandleID)
-				cancelCleanup()
-				return LoginSnapshot{}, apierr.Conflict("AGENT_AUTH_IN_PROGRESS", "A login is already in progress for this harness.", nil)
+	if s.closed || ctx.Err() != nil {
+		s.mu.Unlock()
+		if !closeLoginTerminal(context.WithoutCancel(ctx), terminal, result.Terminal.HandleID) {
+			// The caller never received an ID. Retain the hidden handle under
+			// the startup reservation so the next start can retry cleanup.
+			done := make(chan struct{})
+			close(done)
+			id := uuid.NewString()
+			s.mu.Lock()
+			s.pruneOperationsLocked(agentID)
+			s.operations[id] = &loginOperation{
+				snapshot: LoginSnapshot{ID: id, AgentID: agentID, Method: method, Status: "cancelled"},
+				done:     done, terminalID: result.Terminal.HandleID, account: accountEnv != nil,
+				cleanupFailed: true, abandonedStart: true,
 			}
-			delete(s.operations, id)
+			s.mu.Unlock()
 		}
+		if err := ctx.Err(); err != nil {
+			return LoginSnapshot{}, err
+		}
+		return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_UNAVAILABLE", "Authentication service is stopping.")
 	}
+	s.pruneOperationsLocked(agentID)
 	expires := time.Now().Add(s.loginTimeout)
 	// The native login outlives the HTTP request but keeps its trace values.
 	loginCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), expires)
@@ -587,10 +645,22 @@ func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, 
 	}
 	op.snapshot.PanelOpensLink = len(loginCommand) > 0
 	s.operations[op.snapshot.ID] = op
+	started := op.snapshot
 	s.mu.Unlock()
+	go s.reportLoginOutcome(op)
 	// #nosec G118 -- The bounded native login must continue after its HTTP request returns.
 	go s.watchNativeLogin(loginCtx, terminal, op)
-	return op.snapshot, nil
+	return started, nil
+}
+
+// reportLoginOutcome counts a sign-in that ended failed or timed out once its
+// operation finishes.
+func (s *Service) reportLoginOutcome(op *loginOperation) {
+	<-op.done
+	s.mu.Lock()
+	agentID, method, status, account := op.snapshot.AgentID, op.snapshot.Method, op.snapshot.Status, op.account
+	s.mu.Unlock()
+	failuretelemetry.Login(agentID, method, status, account)
 }
 
 // watchNativeLogin reduces private PTY frames to reviewed states. It retains
@@ -598,126 +668,93 @@ func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, 
 func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTerminal, op *loginOperation) {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
-	defer close(op.done)
-	defer op.cancel()
-	for {
+	status := "running"
+	for status == "running" {
 		select {
 		case <-ctx.Done():
-			s.mu.Lock()
-			if op.snapshot.Status == "running" {
-				op.snapshot.Status = "timed_out"
-			}
-			op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = "", "", nil
-			s.mu.Unlock()
+			status = "timed_out"
 		case <-ticker.C:
 			observation, err := terminal.ObserveAuthTerminal(ctx, op.terminalID)
-			if err != nil {
+			if err != nil || ctx.Err() != nil {
 				continue
-			} // A probe error is not proof of exit.
+			}
 			if observation.Alive {
-				if !s.observeHiddenLogin(ctx, terminal, op, observation.Output) {
-					continue
-				}
-				// The CLI stays open after signing in and its sign-in is
-				// confirmed: close its terminal below.
-				break
+				status = s.observeHiddenLogin(ctx, terminal, op, observation.Output)
+				continue
 			}
-			// The PTY reports no exit status, and the user may have pressed Esc
-			// or the CLI may have failed, so the harness's own probe decides.
-			// The old AO-saved key is released first so the probe cannot be
-			// satisfied by it, and given back unless the probe finds the
-			// harness's own sign-in. Authorized confirms it. Configured, all
-			// some harnesses (Gemini, Hermes, MiMo Code) can report, means
-			// their own credentials are there without the old key; the
-			// operation succeeds and the panel shows it as configured, not
-			// verified. A signed-out or inconclusive probe fails the operation
-			// so the panel offers a retry or the terminal. A guided login that
-			// exited before every reviewed step was sent, or after a failed
-			// key send, fails without probing: an earlier sign-in (a Google
-			// account in the Keychain, say) is not the one the user chose.
-			found := len(op.guidedSteps) == 0 && !op.guidedStuck && s.signedIn(ctx, op)
-			if found && op.snapshot.PanelOpensLink {
-				// A login command that exits after a rejected code leaves an
-				// earlier sign-in in place, which the probe would accept: it
-				// succeeds only if it also reported its own sign-in.
-				found = strings.Contains(terminalui.PlainTerminalText(observation.Output), op.plan.loginCommandDone)
+			status = "failed"
+			if len(op.guidedSteps) > 0 {
+				continue
 			}
-			s.mu.Lock()
-			if op.snapshot.Status == "running" {
-				op.snapshot.Status = "failed"
-				if found {
-					op.snapshot.Status = "succeeded"
-				}
+			plain := terminalui.PlainTerminalText(observation.Output)
+			if op.plan.loginCommandMethod == op.snapshot.Method && !op.keepsRunning && !strings.Contains(plain, op.plan.loginCommandDone) {
+				continue
 			}
-			op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = "", "", nil
-			s.mu.Unlock()
-		}
-		for attempt := 0; attempt < 3; attempt++ {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			err := terminal.CloseShellTerminal(cleanupCtx, op.terminalID)
-			cancel()
-			if err == nil {
-				return
+			if op.keepsRunning && !op.signedInAfterSteps && countSignedInScreens(op.plan, plain) <= op.signedInScreensSeen {
+				continue
 			}
-			var apiError *apierr.Error
-			if errors.As(err, &apiError) && apiError.Kind == apierr.KindNotFound {
-				return
-			}
-			if attempt < 2 {
-				time.Sleep(250 * time.Millisecond)
+			if s.signedIn(ctx, op) {
+				status = "succeeded"
 			}
 		}
-		s.mu.Lock()
-		op.cleanupFailed = true
-		op.snapshot.Status = "failed"
-		s.mu.Unlock()
-		return
 	}
+	s.mu.Lock()
+	op.clearPromptsLocked()
+	s.mu.Unlock()
+	closed := closeLoginTerminal(context.WithoutCancel(ctx), terminal, op.terminalID)
+	s.completeLogin(ctx, op, status, !closed)
+}
+
+func closeLoginTerminal(ctx context.Context, terminal guidedAuthTerminal, id string) bool {
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 && !sleepCtx(ctx, 250*time.Millisecond) {
+			return false
+		}
+		cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := terminal.CloseShellTerminal(cleanupCtx, id)
+		cancel()
+		var apiError *apierr.Error
+		if err == nil || errors.As(err, &apiError) && apiError.Kind == apierr.KindNotFound {
+			return true
+		}
+	}
+	return false
 }
 
 // signInPollTicks is how many watcher ticks (500ms each) pass between auth
 // probes of a CLI that stays open after signing in.
 const signInPollTicks = 4
 
-// observeHiddenLogin reduces one frame of a running hidden login. A native
-// login reports the CLI's recognized prompts; a guided login walks its
-// reviewed menu steps and shows an allowed sign-in link. For a CLI that stays
-// open after signing in it reports true once the sign-in is confirmed.
-func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTerminal, op *loginOperation, output string) bool {
+func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTerminal, op *loginOperation, output string) string {
 	if op.snapshot.Method == "native" {
 		kind, selected, options, digits := nativePrompt(output)
 		s.mu.Lock()
-		if op.snapshot.Status == "running" {
+		if op.snapshot.Status == "running" && op.cancelInput == nil {
 			op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = kind, selected, options
 			op.nativeDigits = digits
 		}
 		s.mu.Unlock()
 	} else {
 		if !op.restartAt.IsZero() {
-			return s.restartWhenSignedOut(ctx, terminal, op)
-		}
-		if op.restarted && op.methodStepsUntouched && showsSignedInScreen(op.snapshot.AgentID, output) {
-			// The fresh CLI came back signed in: the sign-out did not land
-			// (or the probe that confirmed it failed), and its login menu
-			// will not appear. Fail now so the panel offers a retry instead
-			// of waiting for the deadline.
-			s.mu.Lock()
-			if op.snapshot.Status == "running" {
-				op.snapshot.Status = "failed"
+			if s.restartWhenSignedOut(ctx, terminal, op) {
+				return "failed"
 			}
-			s.mu.Unlock()
-			return true
+			return "running"
 		}
-		if !op.signingOut && op.methodStepsUntouched && showsSignedInScreen(op.snapshot.AgentID, output) {
-			// The CLI is already signed in, so its login menu will only
-			// appear after signing out: replace the existing sign-in.
-			op.signingOut = true
-			op.guidedSteps = append(append([]guidedStep(nil), planByAgentID[op.snapshot.AgentID].signOutSteps...), op.guidedSteps...)
-			op.guidedReady = false
-		}
-		s.advanceGuidedLogin(ctx, terminal, op, output)
-		plan := planByAgentID[op.snapshot.AgentID]
+		plan := op.plan
 		plain := terminalui.PlainTerminalText(output)
+		screens := countSignedInScreens(plan, plain)
+		if op.methodStepsUntouched && screens > 0 {
+			if op.restarted {
+				// The attempted sign-out did not land.
+				return "failed"
+			}
+			if !op.signingOut {
+				op.signingOut = true
+				op.guidedSteps = append(slices.Clone(plan.signOutSteps), op.guidedSteps...)
+				op.guidedReady = false
+			}
+		}
 		unsupported := slices.ContainsFunc(plan.unsupportedScreens, func(text string) bool { return strings.Contains(plain, text) })
 		if !unsupported {
 			unsupported = slices.ContainsFunc(plan.methodUnsupportedScreens[op.snapshot.Method], func(screen guidedStep) bool { return screen.shows(plain) })
@@ -725,20 +762,17 @@ func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTer
 		if unsupported {
 			// No reviewed step answers this screen: fail now so the
 			// panel offers a retry instead of waiting for the deadline.
-			s.mu.Lock()
-			if op.snapshot.Status == "running" {
-				op.snapshot.Status = "failed"
-			}
-			s.mu.Unlock()
-			return true
+			return "failed"
+		}
+		if err := s.advanceGuidedLogin(ctx, terminal, op, plain); err != nil {
+			return "failed"
 		}
 		rejections := 0
 		if plan.codeRejected != "" {
 			rejections = strings.Count(plain, plan.codeRejected)
 		}
-		screens := countSignedInScreens(plan, plain)
 		s.mu.Lock()
-		if len(op.guidedSteps) == 0 && !op.guidedStuck {
+		if len(op.guidedSteps) == 0 {
 			// The CLI returns to a signed-in screen only once this sign-in
 			// lands. The baseline is the output the last step was sent into;
 			// it follows older screens scrolling out of the observed output.
@@ -763,48 +797,22 @@ func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTer
 			if link := printedLoginURL(op.snapshot.AgentID, output); link != "" {
 				op.snapshot.LoginURL = link
 			}
-			op.snapshot.AcceptsCode = len(op.guidedSteps) == 0 && !op.guidedStuck && showsCodePrompt(plan, plain)
+			op.snapshot.AcceptsCode = len(op.guidedSteps) == 0 && showsCodePrompt(plan, plain)
 		}
 		s.mu.Unlock()
 		if rejected {
 			// The CLI rejected the code; a fresh login gets a fresh link.
-			s.mu.Lock()
-			if op.snapshot.Status == "running" {
-				op.snapshot.Status = "failed"
-			}
-			s.mu.Unlock()
-			return true
+			return "failed"
 		}
 	}
-	// A guided login finishes only after every reviewed step was sent: an
-	// earlier sign-in (a Google account in the Keychain, say) must not end a
-	// Cloud project login before its menu is walked. A menu that diverges or
-	// a failed key send leaves it running until the user cancels or the
-	// deadline passes; the hidden terminal offers no manual path to finish.
-	if !op.keepsRunning || len(op.guidedSteps) > 0 || op.guidedStuck {
-		return false
-	}
-	// A sign-in already stored before the login (a stale Keychain or
-	// Credential Manager entry the CLI no longer accepts, say) passes the
-	// probe at once, so the CLI must also show a signed-in screen that
-	// appeared after the last step.
-	s.mu.Lock()
-	signedInAfterSteps := op.signedInAfterSteps
-	s.mu.Unlock()
-	if len(planByAgentID[op.snapshot.AgentID].signedInScreens) > 0 && !signedInAfterSteps {
-		return false
+	if !op.keepsRunning || len(op.guidedSteps) > 0 || !op.signedInAfterSteps {
+		return "running"
 	}
 	op.polls++
-	if op.polls%signInPollTicks != 0 || !s.signInConfirmedWhileRunning(ctx, op) {
-		return false
+	if op.polls%signInPollTicks != 0 || !s.signedIn(ctx, op) {
+		return "running"
 	}
-	s.mu.Lock()
-	if op.snapshot.Status == "running" {
-		op.snapshot.Status = "succeeded"
-	}
-	op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = "", "", nil
-	s.mu.Unlock()
-	return true
+	return "succeeded"
 }
 
 // countSignedInScreens counts the plan's signed-in screen texts in plain.
@@ -816,31 +824,10 @@ func countSignedInScreens(plan Plan, plain string) int {
 	return n
 }
 
-// showsSignedInScreen reports whether output holds one of the texts the
-// plan's CLI shows only once it is signed in.
-func showsSignedInScreen(agentID, output string) bool {
-	screens := planByAgentID[agentID].signedInScreens
-	if len(screens) == 0 {
-		return false
+func (s *Service) advanceGuidedLogin(ctx context.Context, terminal guidedAuthTerminal, op *loginOperation, plain string) error {
+	if len(op.guidedSteps) == 0 {
+		return nil
 	}
-	plain := terminalui.PlainTerminalText(output)
-	for _, text := range screens {
-		if strings.Contains(plain, text) {
-			return true
-		}
-	}
-	return false
-}
-
-// advanceGuidedLogin presses the next step's reviewed keys once its ready
-// text has been on screen for a full tick, so a menu that is still drawing
-// never takes a key. A failed key send stops the remaining steps rather than
-// risk a different choice on retry; the user can still cancel.
-func (s *Service) advanceGuidedLogin(ctx context.Context, terminal guidedAuthTerminal, op *loginOperation, output string) {
-	if len(op.guidedSteps) == 0 || op.guidedStuck {
-		return
-	}
-	plain := terminalui.PlainTerminalText(output)
 	// Skip optional steps whose screen is absent while a later step's shows:
 	// that later screen belongs to another version of the CLI's menus.
 	for skip := laterStepShowing(op.guidedSteps, plain); skip > 0; skip = laterStepShowing(op.guidedSteps, plain) {
@@ -850,36 +837,33 @@ func (s *Service) advanceGuidedLogin(ctx context.Context, terminal guidedAuthTer
 	step := op.guidedSteps[0]
 	if !step.shows(plain) {
 		op.guidedReady = false
-		return
+		return nil
 	}
 	if !op.guidedReady {
 		op.guidedReady = true
-		return
+		return nil
 	}
 	if !op.signingOut || len(op.guidedSteps) <= len(op.methodSteps) {
 		op.methodStepsUntouched = false
 	}
 	if step.command != "" {
 		if err := terminal.SendAuthTerminalCommand(ctx, op.terminalID, step.command); err != nil {
-			op.guidedStuck = true
-			return
+			return err
 		}
 		// Let the CLI's command completion settle before Enter runs it.
 		if !sleepCtx(ctx, commandSettleDelay) {
-			return
+			return ctx.Err()
 		}
 		if err := terminal.SendAuthTerminalKey(ctx, op.terminalID, "select"); err != nil {
-			op.guidedStuck = true
-			return
+			return err
 		}
 	}
 	for i, key := range step.keys {
 		if i > 0 && !sleepCtx(ctx, 100*time.Millisecond) {
-			return
+			return ctx.Err()
 		}
 		if err := terminal.SendAuthTerminalKey(ctx, op.terminalID, key); err != nil {
-			op.guidedStuck = true
-			return
+			return err
 		}
 	}
 	op.guidedSteps = op.guidedSteps[1:]
@@ -892,6 +876,7 @@ func (s *Service) advanceGuidedLogin(ctx context.Context, terminal guidedAuthTer
 	if step.restart {
 		op.restartAt = time.Now().Add(restartCheckDelay)
 	}
+	return nil
 }
 
 // laterStepShowing returns how many leading optional steps to skip: the
@@ -1017,6 +1002,9 @@ func (s *Service) restartWhenSignedOut(ctx context.Context, terminal guidedAuthT
 		signedIn = nativeSignInFound(s.nativeSignInState(probeCtx, op.snapshot.AgentID))
 	}
 	cancel()
+	if ctx.Err() != nil {
+		return true
+	}
 	if signedIn {
 		op.restartAt = time.Now().Add(restartCheckDelay)
 		return false
@@ -1027,7 +1015,7 @@ func (s *Service) restartWhenSignedOut(ctx context.Context, terminal guidedAuthT
 	err := terminal.CloseShellTerminal(cleanupCtx, op.terminalID)
 	cancelCleanup()
 	var apiError *apierr.Error
-	if err == nil || (errors.As(err, &apiError) && apiError.Kind == apierr.KindNotFound) {
+	if ctx.Err() == nil && (err == nil || errors.As(err, &apiError) && apiError.Kind == apierr.KindNotFound) {
 		// The plan the login started with: an account login restarts in its folder.
 		plan := op.plan
 		var result StartResult
@@ -1039,11 +1027,6 @@ func (s *Service) restartWhenSignedOut(ctx context.Context, terminal guidedAuthT
 			return false
 		}
 	}
-	s.mu.Lock()
-	if op.snapshot.Status == "running" {
-		op.snapshot.Status = "failed"
-	}
-	s.mu.Unlock()
 	return true
 }
 
@@ -1056,38 +1039,28 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// signInConfirmedWhileRunning probes a CLI that stays open after signing in.
-// The cheap probe runs first; only once it passes does the full check run,
-// which withholds AO's saved key so the key cannot satisfy it. An account
-// login checks its account folder instead.
-func (s *Service) signInConfirmedWhileRunning(ctx context.Context, op *loginOperation) bool {
-	if op.accountSignedIn != nil {
-		return op.accountSignedIn(ctx)
-	}
-	agentID := op.snapshot.AgentID
-	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	state := s.nativeSignInState(probeCtx, agentID)
-	cancel()
-	return nativeSignInFound(state) && s.probeOwnSignIn(ctx, agentID)
+func (s *Service) probeOwnAccountSignIn(ctx context.Context, op *loginOperation) bool {
+	return s.probeOwnSignInWith(ctx, op, func(auth domain.AgentAuthenticationObservation) bool {
+		return nativeSignInFound(auth.State) &&
+			auth.Account != nil &&
+			auth.Account.Method == domain.AgentAccountMethodAccount &&
+			auth.Account.SourceKind != domain.AgentCredentialSourceEnvironment
+	})
 }
 
-// probeOwnSignIn reports whether the harness's own sign-in is present. AO's
-// saved key for the harness is released first so the probe cannot be
-// satisfied by it, and given back unless the probe finds the harness's own
-// sign-in.
-func (s *Service) probeOwnSignIn(ctx context.Context, agentID string) bool {
-	probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+func (s *Service) probeOwnSignInWith(ctx context.Context, op *loginOperation, accept func(domain.AgentAuthenticationObservation) bool) bool {
+	agentID := op.snapshot.AgentID
+	probeCtx, probeCancel := context.WithTimeout(ctx, 30*time.Second)
 	defer probeCancel()
 	released, err := s.releaseSubscriptionKey(probeCtx, agentID)
 	if err != nil {
 		return false
 	}
-	if nativeSignInFound(s.nativeSignInState(probeCtx, agentID)) {
+	if auth, ok := s.nativeSignInObservation(probeCtx, agentID); ok && accept(auth) {
+		op.releasedKey = released
 		return true
 	}
-	restoreCtx, restoreCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	_ = s.restoreSubscriptionKey(restoreCtx, agentID, released)
-	restoreCancel()
+	s.restoreLoginKey(ctx, agentID, released)
 	return false
 }
 
@@ -1179,42 +1152,49 @@ func nativeSignInFound(state domain.AgentAuthenticationState) bool {
 // signInProber runs a harness's own authentication probe. AO's agent service,
 // the daemon's binary resolver, provides it.
 type signInProber interface {
-	InvalidateAgentAuthentication(agentID string)
-	EnsureAgentReadiness(ctx context.Context, agentID string, purpose domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error)
+	ProbeLoginAuthentication(ctx context.Context, agentID string) (domain.AgentAuthenticationObservation, error)
 }
 
 // nativeSignInState probes agentID afresh after its native sign-in exited.
 // Without a prober, or when the probe fails, the state is unknown.
 func (s *Service) nativeSignInState(ctx context.Context, agentID string) domain.AgentAuthenticationState {
-	prober, ok := s.agents.(signInProber)
+	auth, ok := s.nativeSignInObservation(ctx, agentID)
 	if !ok {
 		return domain.AgentAuthenticationUnknown
 	}
-	prober.InvalidateAgentAuthentication(agentID)
-	snapshot, err := prober.EnsureAgentReadiness(ctx, agentID, domain.AgentReadinessPurposeLaunch)
+	return auth.State
+}
+
+func (s *Service) nativeSignInObservation(ctx context.Context, agentID string) (domain.AgentAuthenticationObservation, bool) {
+	prober, ok := s.agents.(signInProber)
+	if !ok {
+		return domain.AgentAuthenticationObservation{}, false
+	}
+	auth, err := prober.ProbeLoginAuthentication(ctx, agentID)
 	if err != nil {
-		return domain.AgentAuthenticationUnknown
+		return domain.AgentAuthenticationObservation{}, false
 	}
 	// An inconclusive check keeps the last state it saw, marked stale: after
 	// a CLI signs out, that is the old sign-in. Only a fresh check counts.
-	if snapshot.Authentication.Freshness != domain.AgentReadinessFresh {
-		return domain.AgentAuthenticationUnknown
+	if auth.Freshness != domain.AgentReadinessFresh {
+		return domain.AgentAuthenticationObservation{}, false
 	}
-	return snapshot.Authentication.State
+	return auth, true
 }
 
 var (
-	nativeSelectedLine = regexp.MustCompile(`(?m)^\s*[>❯●◉‣▸►]\s*([^\r\n]+?)\s*$`)
+	nativeSelectedLine = regexp.MustCompile(`(?m)^\s*[>❯●◉‣▸►→]\s*([^\r\n]+?)\s*$`)
 	// A cursor glyph may lead the highlighted entry of a numbered picker.
-	nativeNumberedLine     = regexp.MustCompile(`(?m)^\s*(?:[>❯●◉‣▸►]\s*)?([1-9])[.)]\s+([^\r\n]+?)\s*$`)
+	nativeNumberedLine     = regexp.MustCompile(`(?m)^\s*(?:[>❯●◉‣▸►→]\s*)?([1-9])[.)]\s+([^\r\n]+?)\s*$`)
 	nativeInteractiveWords = regexp.MustCompile(`(?i)\b(select|choose|enter|password|api key|token|credential)s?\b`)
 	// What may follow a numbered menu's last entry while it is still the
 	// prompt on screen: cursor glyphs, key hints, and a final input prompt
 	// holding at most the digit typed into it.
-	nativeMenuGlyphs  = regexp.MustCompile(`^[\s>❯›»?:·•●○◉*-]*$`)
-	nativeMenuPrompt  = regexp.MustCompile(`^.{0,60}[:?>❯›]\s*[1-9]?$`)
-	nativeMenuHint    = regexp.MustCompile(`(?i)(arrow|↑|↓|enter|esc|navigate|confirm|cancel|number)`)
-	nativeSecretWords = regexp.MustCompile(`(?i)(api key|token|password|secret|credential|paste|\bcode\b)`)
+	nativeMenuGlyphs     = regexp.MustCompile(`^[\s>❯›»?:·•●○◉*-]*$`)
+	nativeMenuPrompt     = regexp.MustCompile(`^.{0,60}[:?>❯›]\s*[1-9]?$`)
+	nativeMenuHint       = regexp.MustCompile(`(?i)(arrow|↑|↓|enter|esc|navigate|confirm|cancel|number)`)
+	nativeSecretWords    = regexp.MustCompile(`(?i)(api key|token|password|secret|credential|paste|\bcode\b)`)
+	nativeFollowUpPrompt = regexp.MustCompile(`(?i)(?:\b(?:paste|enter|provide|type|input)\b[^\r\n]{0,40}\b(?:api key|key|token|password|secret|credential|code)\b|^\s*(?:api key|token|password|secret|credential|code)\s*[:?>❯›])`)
 )
 
 // nativeScreenLines bounds how far above the end of the output an arrow
@@ -1256,13 +1236,16 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 		}
 		return "terminal_required", "", nil, nil
 	}
+	if newest := lastTextLines(lines, 1); len(newest) > 0 && nativeFollowUpPrompt.MatchString(newest[0]) {
+		return "terminal_required", "", nil, nil
+	}
 	screen := lines[max(0, len(lines)-nativeScreenLines):]
 	for i := len(screen) - 1; i >= 0; i-- {
 		match := nativeSelectedLine.FindStringSubmatch(screen[i])
 		if match == nil || nativeNumberedLine.MatchString(screen[i]) {
 			continue // an entry of a numbered menu already answered
 		}
-		label := strings.ToLower(strings.TrimSpace(match[1]))
+		label := nativeOptionLabel(screen[i], match[1])
 		if strings.Trim(label, "0123456789") == "" {
 			continue // the digit typed into an answered numbered menu
 		}
@@ -1275,6 +1258,45 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 		return "terminal_required", "", nil, nil
 	}
 	return "waiting", "", nil, nil
+}
+
+func nativeOptionLabel(line, raw string) string {
+	label := strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.TrimSpace(line), "→") {
+		return strings.ToLower(label)
+	}
+	if trimmed, ok := stripPiSelectorSuffix(label); ok {
+		label = strings.TrimSuffix(trimmed, " ✦")
+	}
+	return strings.ToLower(strings.TrimSpace(label))
+}
+
+func stripPiSelectorSuffix(label string) (string, bool) {
+	kinds := []string{" [subscription]", " [account]", " [API key]"}
+	statuses := []string{
+		" • not configured",
+		" • stored key did not resolve",
+		" • subscription configured",
+		" • account configured",
+		" • API key configured",
+	}
+	for _, kind := range kinds {
+		for _, status := range statuses {
+			if trimmed, ok := strings.CutSuffix(label, kind+status); ok {
+				return trimmed, true
+			}
+		}
+	}
+	best := -1
+	for _, kind := range kinds {
+		if idx := strings.LastIndex(label, kind+" ✓ "); idx > best {
+			best = idx
+		}
+	}
+	if best >= 0 {
+		return label[:best], true
+	}
+	return label, false
 }
 
 // lastTextLines returns up to n of the last lines that hold letters, skipping
@@ -1362,7 +1384,7 @@ func (s *Service) ActOnLogin(ctx context.Context, agentID, id, action, option st
 		s.mu.Unlock()
 		return LoginSnapshot{}, apierr.NotFound("AGENT_AUTH_OPERATION_NOT_FOUND", "Login operation not found.")
 	}
-	if op.snapshot.Method != "native" || op.snapshot.Status != "running" || op.snapshot.NativePrompt != "menu" {
+	if op.snapshot.Method != "native" || op.snapshot.Status != "running" || op.snapshot.NativePrompt != "menu" || op.cancelInput != nil {
 		s.mu.Unlock()
 		return LoginSnapshot{}, apierr.Conflict("AGENT_AUTH_ACTION_UNAVAILABLE", "There is no recognized native menu to control.", nil)
 	}
@@ -1386,20 +1408,24 @@ func (s *Service) ActOnLogin(ctx context.Context, agentID, id, action, option st
 		s.mu.Unlock()
 		return LoginSnapshot{}, apierr.Conflict("AGENT_AUTH_ACTION_UNAVAILABLE", "Choose a supported login menu action.", nil)
 	}
-	terminalID := op.terminalID
-	s.mu.Unlock()
 	terminal, ok := s.terminals.(guidedAuthTerminal)
 	if !ok {
+		s.mu.Unlock()
 		return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_TERMINAL_UNAVAILABLE", "Guided native sign-in is unavailable.")
 	}
-	if err := terminal.SendAuthTerminalKey(ctx, terminalID, key); err != nil {
-		return LoginSnapshot{}, err
-	}
+	terminalID := op.terminalID
+	inputCtx, cancel := context.WithCancel(ctx)
+	op.cancelInput = cancel
+	op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = "waiting", "", nil
+	op.nativeDigits = nil
+	s.mu.Unlock()
+	err := terminal.SendAuthTerminalKey(inputCtx, terminalID, key)
+	cancel()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if op.snapshot.Status == "running" {
-		op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = "waiting", "", nil
-		op.nativeDigits = nil
+	op.cancelInput = nil
+	if err != nil {
+		return LoginSnapshot{}, err
 	}
 	return op.snapshot, nil
 }
@@ -1407,7 +1433,7 @@ func (s *Service) ActOnLogin(ctx context.Context, agentID, id, action, option st
 // typeLoginCode types an authorization code into a guided login's hidden
 // terminal and presses Enter. A failed write fails the login: the CLI may hold
 // part of the code, and a fresh login gets a fresh link.
-func (s *Service) typeLoginCode(ctx context.Context, op *loginOperation, terminalID, code string) error {
+func (s *Service) typeLoginCode(ctx context.Context, terminalID, code string) error {
 	terminal, ok := s.terminals.(guidedAuthTerminal)
 	var err error = apierr.Unavailable("AGENT_AUTH_TERMINAL_UNAVAILABLE", "Guided native sign-in is unavailable.")
 	if ok {
@@ -1417,14 +1443,6 @@ func (s *Service) typeLoginCode(ctx context.Context, op *loginOperation, termina
 		} else if err == nil {
 			err = ctx.Err()
 		}
-	}
-	if err != nil {
-		s.mu.Lock()
-		if op.snapshot.Status == "running" {
-			op.snapshot.Status = "failed"
-		}
-		s.mu.Unlock()
-		op.cancel()
 	}
 	return err
 }
@@ -1449,9 +1467,23 @@ func (s *Service) SubmitLoginCode(ctx context.Context, agentID, id, code string)
 		op.snapshot.AcceptsCode = false
 		op.codeSubmitted = true
 		op.snapshot.LoginURL = ""
-		snapshot, terminalID := op.snapshot, op.terminalID
+		terminalID := op.terminalID
+		inputCtx, cancel := context.WithCancel(ctx)
+		op.cancelInput = cancel
 		s.mu.Unlock()
-		return snapshot, s.typeLoginCode(ctx, op, terminalID, code)
+		err := s.typeLoginCode(inputCtx, terminalID, code)
+		cancel()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err != nil && op.cancelInput != nil {
+			op.finishLocked("failed")
+			op.cancel()
+		}
+		op.cancelInput = nil
+		if err != nil {
+			return LoginSnapshot{}, err
+		}
+		return op.snapshot, nil
 	}
 	if agentID != "claude-code" || op.stdin == nil || op.snapshot.Status != "running" || !op.snapshot.AcceptsCode {
 		s.mu.Unlock()
@@ -1481,10 +1513,7 @@ func (s *Service) SubmitLoginCode(ctx context.Context, agentID, id, code string)
 	}
 	if writeErr != nil {
 		s.mu.Lock()
-		if op.snapshot.Status == "running" {
-			op.snapshot.Status = "failed"
-			op.snapshot.LoginURL, op.snapshot.DeviceCode = "", ""
-		}
+		op.finishLocked("failed")
 		s.mu.Unlock()
 		op.cancel()
 		_ = op.stdin.Close()
@@ -1532,7 +1561,11 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 	}
 	if method == "browser" {
 		switch agentID {
-		case "kiro", "cursor", "continue", "grok", "command-code":
+		case "kiro":
+			return []string{"login", "--license", "free"}, false, nil
+		case "auggie":
+			return []string{"auth", "login", "--headless"}, false, nil
+		case "cursor", "grok":
 			return []string{"login"}, false, nil
 		}
 	}
@@ -1580,6 +1613,9 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 		case "device_code_cn":
 			return []string{"login", "--region", "mainland-cn"}, false, nil
 		}
+	}
+	if agentID == "openhands" && method == "device_code" {
+		return []string{"login"}, false, nil
 	}
 	return nil, false, apierr.Invalid("AGENT_AUTH_METHOD_UNSUPPORTED", "This harness does not support that UI login method. Use terminal login instead.", nil)
 }
@@ -1761,6 +1797,18 @@ func (s *Service) Login(_ context.Context, agentID, id string) (LoginSnapshot, e
 	return op.snapshot, nil
 }
 
+// retryCleanupLocked holds the harness reservation while dropping s.mu for terminal I/O.
+func (s *Service) retryCleanupLocked(ctx context.Context, op *loginOperation) {
+	agentID := op.snapshot.AgentID
+	s.terminalStarts[agentID] = true
+	s.mu.Unlock()
+	terminal, ok := s.terminals.(guidedAuthTerminal)
+	closed := ok && closeLoginTerminal(ctx, terminal, op.terminalID)
+	s.mu.Lock()
+	delete(s.terminalStarts, agentID)
+	op.cleanupFailed = !closed
+}
+
 // CancelLogin waits for the child tree to stop before a terminal fallback can
 // start and write to the same native credential store.
 func (s *Service) CancelLogin(ctx context.Context, agentID, id string) (LoginSnapshot, error) {
@@ -1770,22 +1818,22 @@ func (s *Service) CancelLogin(ctx context.Context, agentID, id string) (LoginSna
 		s.mu.Unlock()
 		return LoginSnapshot{}, apierr.NotFound("AGENT_AUTH_OPERATION_NOT_FOUND", "Login operation not found.")
 	}
-	if op.snapshot.Status == "running" {
-		op.snapshot.Status = "cancelled"
-		op.snapshot.LoginURL, op.snapshot.DeviceCode = "", ""
-		op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = "", "", nil
-		op.snapshot.AcceptsCode = false
-		if op.cancel != nil {
-			op.cancel()
-		}
+	if op.cleanupFailed && !s.terminalStarts[agentID] {
+		s.retryCleanupLocked(ctx, op)
+	}
+	op.finishLocked("cancelled")
+	if op.cancel != nil {
+		op.cancel()
 	}
 	s.mu.Unlock()
 	select {
 	case <-op.done:
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		if op.cleanupFailed {
-			return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_CANCEL_PENDING", "The native login terminal could not be stopped. Restart AO before retrying.")
+			return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_CANCEL_PENDING", "The native login terminal could not be stopped. Retry cancellation.")
 		}
-		return s.Login(ctx, agentID, id)
+		return op.snapshot, nil
 	case <-ctx.Done():
 		return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_CANCEL_PENDING", "Login is still stopping. Retry before opening another login.")
 	}
@@ -1797,12 +1845,7 @@ func (s *Service) Close() {
 	s.closed = true
 	ops := make([]*loginOperation, 0, len(s.operations))
 	for _, op := range s.operations {
-		if op.snapshot.Status == "running" {
-			op.snapshot.Status = "cancelled"
-			op.snapshot.LoginURL, op.snapshot.DeviceCode = "", ""
-			op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = "", "", nil
-			op.snapshot.AcceptsCode = false
-		}
+		op.finishLocked("cancelled")
 		if op.cancel != nil {
 			op.cancel()
 		}
@@ -1841,6 +1884,9 @@ func (w *loginOutput) Write(p []byte) (int, error) {
 	if len(w.tail) > 16*1024 {
 		w.tail = w.tail[len(w.tail)-16*1024:]
 	}
+	if w.operation.snapshot.AgentID == "kiro" && strings.Contains(strings.ToLower(w.tail), "already logged in") {
+		w.operation.alreadyLoggedIn = true
+	}
 	// Never publish a link whose query string might still be arriving.
 	end := strings.LastIndexAny(w.tail, "\r\n")
 	if end < 0 {
@@ -1864,11 +1910,12 @@ func (w *loginOutput) Write(p []byte) (int, error) {
 				w.operation.snapshot.AcceptsCode = true
 			}
 			w.operation.snapshot.LoginURL = match
+			w.operation.snapshot.PanelOpensLink = w.operation.snapshot.AgentID == "auggie"
 		}
 	}
 	if strings.HasPrefix(w.operation.snapshot.Method, "device_code") {
-		if code := deviceCodePattern.FindString(output); code != "" {
-			w.operation.snapshot.DeviceCode = code
+		if codes := deviceCodePattern.FindAllString(output, -1); len(codes) > 0 {
+			w.operation.snapshot.DeviceCode = codes[len(codes)-1]
 		}
 	}
 	return len(p), nil
@@ -1914,6 +1961,9 @@ func safeLoginURL(agentID, raw string) bool {
 			return true
 		}
 		return false
+	}
+	if agentID == "openhands" {
+		return u.Hostname() == "app.all-hands.dev"
 	}
 	if agentID != "claude-code" {
 		return false

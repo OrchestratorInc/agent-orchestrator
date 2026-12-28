@@ -8,6 +8,11 @@ of the sidebar. It is held to that session's permission mode, ends with it, and
 can start subagents of its own. For work that needs its own branch and pull
 request, use [`ao spawn`](spawn.md).
 
+In Orchestrator V2 an orchestrator's subagent does not share the orchestrator's
+limits: it may edit files and run any command, and it is held to the mode the
+orchestrator had before V2 bypassed its permissions, never to the bypass. When it
+waits for an approval, the orchestrator is told, since the user does not see it.
+
 ## Syntax
 
 ```
@@ -41,7 +46,7 @@ from standard input.
 | `--session string` | Session to start it for | This session |
 | `--wait` | Wait for its result and print it | Off |
 | `--timeout duration` | With `--wait`, give up after this long | `10m` |
-| `--json` | Print `{sessionId, name, agent, state, result}` | Off |
+| `--json` | Print `{sessionId, name, agent, state, result}` with `model`, `modelPending` and `effort` when reported by the host | Off |
 
 The result goes to whoever starts it:
 

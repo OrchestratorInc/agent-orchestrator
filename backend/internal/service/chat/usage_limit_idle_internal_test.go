@@ -30,7 +30,11 @@ func (s *blockingAutoResumeStore) SetTurnAutoResume(context.Context, string, str
 	return nil
 }
 
-func (s *blockingAutoResumeStore) PostponeTurnAutoResume(context.Context, string, string, time.Time) (bool, error) {
+func (s *blockingAutoResumeStore) BeginAutoResumeProbe(context.Context, string, int64) (func(), error) {
+	return func() {}, nil
+}
+
+func (s *blockingAutoResumeStore) UpdateArmedTurn(context.Context, string, string, domain.ConversationUsageLimit) (bool, error) {
 	return false, nil
 }
 
@@ -38,7 +42,7 @@ func (s *blockingAutoResumeStore) LatestAutoResumeTurn(context.Context, string) 
 	return domain.ConversationTurn{}, nil
 }
 
-func (s *blockingAutoResumeStore) AppendAutoResumeRetryUserMessage(context.Context, string, domain.SessionID, string, domain.ConversationMessage, string, string, time.Time) (bool, error) {
+func (s *blockingAutoResumeStore) AppendAutoResumeRetryUserMessage(context.Context, string, domain.SessionID, string, domain.ConversationMessage, string, string, int64, time.Time) (bool, error) {
 	return false, nil
 }
 

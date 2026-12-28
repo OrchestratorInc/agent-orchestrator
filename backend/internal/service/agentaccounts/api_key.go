@@ -290,6 +290,7 @@ func (s *Service) readAPIKeyAccount(ctx context.Context, account domain.AgentAcc
 	}
 	if ctx.Err() == nil && !s.removing[account.ID] && !s.removed[account.ID] {
 		s.readings[account.ID] = r
+		s.bumpDefaultRevision()
 	}
 	return r
 }

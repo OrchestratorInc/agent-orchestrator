@@ -59,8 +59,6 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 				_, _ = io.WriteString(w, `{"error":{"code":"BROWSER_ACTION_UNSUPPORTED","message":"Unsupported browser action"}}`)
 				return
 			}
-		case "app-highlight":
-			result = `{"outcome":"not_visible"}`
 		case "snapshot":
 			result = `{"text":"button Save [ref=e1]"}`
 		case "get":
@@ -84,7 +82,9 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 				result = `{"filled":[],"origin":"http://localhost:4173","candidates":[{"id":"i1","label":"Demo","username":"alice","hasTotp":true},{"id":"i2","label":"Demo 2","username":"bob","hasTotp":false}]}`
 			}
 		case "tabs":
-			result = `{"activeTabId":"t2","tabs":[{"id":"t1","title":"First","url":"http://localhost:3000/","active":false},{"id":"t2","title":"Second","url":"http://localhost:4173/","active":true}]}`
+			result = `{"activeTabId":"t2","panelTabId":"t1","tabs":[{"id":"t1","title":"First","url":"http://localhost:3000/","active":false},{"id":"t2","title":"Second","url":"http://localhost:4173/","active":true}]}`
+		case "tab-new", "tab-select":
+			result = `{"id":"t2","title":"Second","url":"http://localhost:4173/","active":true}`
 		case "network-start", "network-status":
 			result = `{"active":true,"metadataOnly":true,"tabId":"t1","requestCount":1,"maxEntries":200}`
 		case "network-list", "network-stop":
@@ -596,7 +596,9 @@ func TestBrowserCoreInteractionArguments(t *testing.T) {
 		{name: "unhighlight", args: []string{"unhighlight"}, action: "unhighlight", want: map[string]any{}},
 		{name: "tabs", args: []string{"tabs"}, action: "tabs", want: map[string]any{}},
 		{name: "tab new", args: []string{"tab", "new", "localhost:4173"}, action: "tab-new", want: map[string]any{"url": "localhost:4173"}},
+		{name: "tab new show", args: []string{"tab", "new", "localhost:4173", "--show"}, action: "tab-new", want: map[string]any{"url": "localhost:4173", "show": true}},
 		{name: "tab select", args: []string{"tab", "select", "t2"}, action: "tab-select", want: map[string]any{"tabId": "t2"}},
+		{name: "tab select show", args: []string{"tab", "select", "t2", "--show"}, action: "tab-select", want: map[string]any{"tabId": "t2", "show": true}},
 		{name: "tab close", args: []string{"tab", "close", "t1"}, action: "tab-close", want: map[string]any{"tabId": "t1"}},
 		{name: "scroll", args: []string{"scroll", "down", "--amount", "450"}, action: "scroll", want: map[string]any{"direction": "down", "amount": float64(450)}},
 		{name: "select", args: []string{"select", "e3", "large"}, action: "select", want: map[string]any{"ref": "e3", "value": "large"}},
@@ -656,11 +658,19 @@ func TestBrowserTabsPrintStableIDsAndActiveTab(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tabs err=%v stderr=%s", err, errOut)
 	}
-	if !strings.Contains(out, "  t1") || !strings.Contains(out, "* t2") {
+	if !strings.Contains(out, "  t1") || !strings.Contains(out, "(panel)") || !strings.Contains(out, "* t2") {
 		t.Fatalf("tabs output = %q", out)
 	}
 	if strings.Count(out, browserUntrustedBegin) != 1 || strings.Count(out, browserUntrustedEnd) != 1 {
 		t.Fatalf("tabs output missing one trust boundary = %q", out)
+	}
+
+	tabOut, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "browser", "tab", "new", "http://localhost:4173/")
+	if err != nil {
+		t.Fatalf("tab new err=%v stderr=%s", err, errOut)
+	}
+	if !strings.HasPrefix(tabOut, "Tab t2\n") || !strings.Contains(tabOut, "http://localhost:4173/") {
+		t.Fatalf("tab new output = %q", tabOut)
 	}
 }
 

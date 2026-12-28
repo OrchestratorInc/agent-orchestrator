@@ -1,4 +1,3 @@
-import { withoutBotSessions } from "./bots";
 import {
 	ownScratchpadWorkspaces,
 	workerSessions,
@@ -23,7 +22,7 @@ export function isArchivedSession(session: WorkspaceSession): boolean {
 export function archivedStandaloneSessions(
 	workspaces: readonly WorkspaceSummary[],
 ): WorkspaceSession[] {
-	return withoutBotSessions(workerSessions(ownScratchpadWorkspaces(workspaces).flatMap((workspace) => workspace.sessions)))
+	return workerSessions(ownScratchpadWorkspaces(workspaces).flatMap((workspace) => workspace.sessions))
 		.filter(isArchivedSession)
 		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
