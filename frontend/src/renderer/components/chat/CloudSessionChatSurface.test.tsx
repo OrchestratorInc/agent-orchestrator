@@ -43,6 +43,9 @@ import { noteCloudWorkerStarting, resetCloudWorkerStartingForTests, WORKER_START
 const cloudMocks = vi.hoisted(() => ({
 	listChatEvents: vi.fn(),
 	sendSessionMessage: vi.fn(),
+	retryTurn: vi.fn(),
+	rerunEditedMessage: vi.fn(),
+	getChatBranches: vi.fn(),
 	cancelTurn: vi.fn(),
 	steerTurn: vi.fn(),
 	editQueuedMessage: vi.fn(),
@@ -1511,6 +1514,41 @@ describe("CloudSessionChatSurface", () => {
 			{ sessionId: session.id, sequence: sequence + 1, type: "chat.turn_started", payload: { turnId, attempt: 1 }, createdAt: at },
 			{ sessionId: session.id, sequence: sequence + 2, type: end, payload: { turnId, attempt: 1, ...(end === "chat.turn_aborted" ? { error: "boom" } : {}) }, createdAt: at },
 		] as CloudCpClientEvent[];
+
+		it.each(["retry", "edit"])("gives an accepted orchestrator %s one local claim window", async (action) => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			onTestFinished(() => { vi.useRealTimers(); });
+			cloudSetup.features = ["turn-retry", "message-rerun"];
+			const retry = action === "retry";
+			const original = turn(1, "original", retry ? "chat.turn_aborted" : "chat.turn_completed");
+			const [event, start] = turn(retry ? 4 : 5, "replacement", "chat.turn_completed", retry ? { retryOfTurnId: "original" } : { editOfTurnId: "original" });
+			const activation = { ...event, sequence: 4, type: "chat.branch_activated", payload: { branchId: "edited" } };
+			const events = [...original, ...(retry ? [] : [activation]), event];
+			cloudMocks.listChatEvents.mockReset().mockResolvedValueOnce({ events: original, hasMore: false, nextAfter: 3 })
+				.mockResolvedValue({ events: events.slice(3), hasMore: false, nextAfter: event.sequence });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+			cloudMocks.retryTurn.mockReset().mockResolvedValue({ event });
+			cloudMocks.rerunEditedMessage.mockReset().mockResolvedValue({ event, branchId: "edited" });
+			cloudMocks.getChatBranches.mockReset().mockResolvedValue({ activeBranchId: "edited", hiddenTurnIds: ["original"], branchPoints: [] });
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const chat = { ...session, kind: "orchestrator", cloud: { orgId: "org-1", desiredState: "running", observedState: "running" } } as const;
+			render(<QueryClientProvider client={client}><CloudSessionChatSurface session={chat} /></QueryClientProvider>);
+			const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+			const latest = () => props().snapshot.turns.at(-1);
+			await waitFor(() => expect(latest()?.id).toBe("original"));
+			await act(async () => {
+				if (retry) await props().retryControl.retry("original");
+				else await props().onEditMessage("original", "Updated", "edit-key");
+			});
+			await waitFor(() => expect(latest()).toMatchObject({ id: "replacement", state: "running", unclaimed: true }));
+			expect(props().snapshot.turns.map((entry: { id: string }) => entry.id)).toEqual(retry ? ["original", "replacement"] : ["replacement"]);
+			expect(props().canInterrupt).toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS + 500); });
+			expect(latest()).toMatchObject({ id: "replacement", state: "queued" });
+			act(() => { client.setQueryData(["cloud-chat-events", "org-1", session.id], [...events, start]); });
+			await waitFor(() => expect(props().canInterrupt).toBe(true));
+			expect(latest()).toMatchObject({ id: "replacement", state: "running", startedAt: start.createdAt });
+		});
 
 		it("marks a turn the worker took as the agent's, and a retry as the failed turn's", () => {
 			const snapshot = toSnapshot(session, [...turn(1, "t-1", "chat.turn_aborted"), ...turn(4, "t-2", "chat.turn_completed", { retryOfTurnId: "t-1" })]);
@@ -6193,7 +6231,7 @@ AssertionError: expected refusal telemetry to match
 		expect(page.controller.state).toBe("ready");
 		if (type === "chat.activity") expect(page.items).toMatchObject([{ summary: "Ready" }]);
 		const sent = { ...late, sequence: 51, type: "chat.user_message", payload: { turnId: "new", text: "Next" }, createdAt: "2026-09-23T00:20:00Z" };
-		const next = toSnapshot(chat, [late, sent], undefined, { partial: true, sentIds: new Map([["new", "mine"]]), recentSends: new Map([["mine", sent.createdAt]]) });
+		const next = toSnapshot(chat, [late, sent], undefined, { partial: true, sentIds: new Map([["new", "mine"]]), recentSends: new Map([["new", sent.createdAt]]) });
 		expect(next.turns.filter((turn) => turn.state === "running").map((turn) => turn.id)).toEqual(["new"]);
 		const started = { ...sent, sequence: 52, type: "chat.turn_started" };
 		const done = { ...sent, sequence: 53, type: "chat.turn_completed" };
@@ -6205,7 +6243,7 @@ AssertionError: expected refusal telemetry to match
 		const sent = { sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { turnId: "first", text: "First" }, createdAt: session.updatedAt };
 		const started = { ...sent, sequence: 2, type: "chat.turn_started" };
 		const next = { ...sent, sequence: 3, payload: { turnId: "next", text: "Next" }, createdAt: "2026-09-23T00:20:00Z" };
-		const local = { sentIds: new Map([["next", "mine"]]), recentSends: new Map([["mine", next.createdAt]]) };
+		const local = { sentIds: new Map([["next", "mine"]]), recentSends: new Map([["next", next.createdAt]]) };
 		const states = (events: CloudCpClientEvent[]) => toSnapshot(chat, events, undefined, local).turns.map((turn) => turn.state);
 		expect(states([sent, next])).toEqual(["queued", "queued"]);
 		expect(states([sent, started, next])).toEqual(["running", "queued"]);

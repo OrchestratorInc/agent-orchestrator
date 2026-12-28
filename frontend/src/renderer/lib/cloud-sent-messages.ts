@@ -1,7 +1,7 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { artifactMimeType } from "./artifact-attachment";
 import type { CloudCpClientEvent } from "./cloud-cp";
-import { CHAT_EVENTS_CACHE_MS } from "./cloud-chat-history";
+import { CHAT_EVENTS_CACHE_MS, cloudChatEventsKey } from "./cloud-chat-history";
 import type { CloudAttachment } from "./cloud-attachments";
 import type { ComposerMention } from "./cloud-mentions";
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
@@ -56,6 +56,32 @@ export function useCloudSends(orgId: string | undefined, sessionId: string): Clo
 		staleTime: Infinity,
 		gcTime: CHAT_EVENTS_CACHE_MS,
 	}).data ?? NONE;
+}
+
+const acceptedKey = (orgId: string, sessionId: string) => [...sentKey(orgId, sessionId), "accepted"] as const;
+
+export async function trackCloudTurn<T extends { event: CloudCpClientEvent }>(queryClient: QueryClient, orgId: string, sessionId: string, request: Promise<T>): Promise<T> {
+	const sentAt = new Date().toISOString();
+	const before = queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsKey(orgId, sessionId))?.at(-1)?.sequence ?? 0;
+	const result = await request;
+	const event = result?.event;
+	if (event?.type !== "chat.user_message" || event.sessionId !== sessionId || event.sequence <= before) return result;
+	const turnId = payloadOf(event).turnId;
+	if (typeof turnId === "string" && turnId) {
+		queryClient.setQueryData<ReadonlyMap<string, string>>(acceptedKey(orgId, sessionId), (current) =>
+			current?.has(turnId) ? current : new Map(current).set(turnId, sentAt));
+	}
+	return result;
+}
+
+export function useAcceptedCloudTurns(orgId: string | undefined, sessionId: string) {
+	return useQuery<ReadonlyMap<string, string>>({
+		queryKey: acceptedKey(orgId ?? "", sessionId),
+		queryFn: () => new Map(),
+		enabled: false,
+		staleTime: Infinity,
+		gcTime: CHAT_EVENTS_CACHE_MS,
+	}).data;
 }
 
 function payloadOf(event: CloudCpClientEvent): Record<string, unknown> {

@@ -95,7 +95,7 @@ import { AdaptiveStreamPacingContext, PendingSteerDelete } from "./ChatTimelineI
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudBackgroundTasks } from "./CloudBackgroundTasks";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
-import { LOCAL_TURN_PREFIX, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
+import { LOCAL_TURN_PREFIX, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useAcceptedCloudTurns, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { CommandRunsContext, useCommandRuns } from "./CommandRuns";
 import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment} from "../../lib/cloud-attachments";
@@ -1256,7 +1256,7 @@ export function toSnapshot(
 	const workerComing = facts ? cloudWorkerComingForMessages(cloudDelivery(facts)) : true;
 	const next = snapshot.turns.find((turn) => turn.state === "queued");
 	if (next && !heldLimit && !snapshot.turns.some((turn) => turn.state === "running") && !cloudSetupStartupSteps(session, events) && !workspaceStartupFailure(session)) {
-		const sentAt = recentSends?.get(sentIds?.get(next.id) ?? "");
+		const sentAt = recentSends?.get(next.id);
 		if ((!isOrchestratorSession(session) || sentAt) && (workerComing || wakingTurnIds?.has(next.id))) {
 			next.state = "running";
 			next.unclaimed = true;
@@ -2484,7 +2484,8 @@ export function CloudSessionChatSurface({
 	const steerNow = caughtUp ? queueClock : undefined;
 	const steerHistoryRead = caughtUp && historySettled && !history?.recentUnread;
 	const earlierStart = history?.earlierTurnStart;
-	const log = useMemo(() => ({ ...sentLog, sends, queueClock, earlierStart }), [sentLog, sends, queueClock, earlierStart]);
+	const acceptedTurns = useAcceptedCloudTurns(cloud?.orgId, session.id);
+	const log = useMemo(() => ({ ...sentLog, sends, queueClock, earlierStart, acceptedTurns }), [sentLog, sends, queueClock, earlierStart, acceptedTurns]);
 	const steerDeadline = useMemo(() => nextQueuedSteerDeadline(log.events, queueClock), [log.events, queueClock]);
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const cloudSwitch = useCloudAgentSwitch(session);
@@ -2523,8 +2524,13 @@ export function CloudSessionChatSurface({
 		const recentSends = new Map<string, string>();
 		if (isOrchestratorSession(session)) {
 			const now = Math.max(log.queueClock, Date.now());
-			for (const send of log.sends) {
-				if (send.kind === "message" && !send.unanswered && Date.parse(send.createdAt) + CHAT_EVENTS_SAFETY_POLL_MS > now) recentSends.set(send.clientMessageId, send.createdAt);
+			const sentAt = new Map(log.sends.filter((send) => send.kind === "message" && !send.unanswered).map((send) => [send.clientMessageId, send.createdAt]));
+			for (const [turnId, clientId] of log.sentIds) {
+				const at = sentAt.get(clientId);
+				if (at && Date.parse(at) + CHAT_EVENTS_SAFETY_POLL_MS > now) recentSends.set(turnId, at);
+			}
+			for (const [turnId, at] of log.acceptedTurns ?? []) {
+				if (Date.parse(at) + CHAT_EVENTS_SAFETY_POLL_MS > now) recentSends.set(turnId, at);
 			}
 		}
 		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
