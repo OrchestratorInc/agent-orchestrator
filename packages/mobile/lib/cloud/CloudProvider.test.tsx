@@ -285,6 +285,17 @@ describe("CloudProvider", () => {
 			expect(latest?.projects).toMatchObject([{ identity: { name: "New" } }]);
 		});
 
+		it("shows the new name on time when a cloud screen closes just before the next read", async () => {
+			await mount();
+			let release!: () => void;
+			act(() => { release = latest!.watch(); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(24_000); });
+			act(() => release());
+			answer("New");
+			await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+			expect(latest?.projects).toMatchObject([{ identity: { name: "New" } }]);
+		});
+
 		it("reads the projects no more than twice a minute while a cloud screen polls, and keeps the same list when nothing changed", async () => {
 			await mount();
 			let release!: () => void;
