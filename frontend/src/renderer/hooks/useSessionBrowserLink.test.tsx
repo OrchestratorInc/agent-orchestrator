@@ -114,18 +114,19 @@ describe("useSessionBrowserLink", () => {
 	describe("in a session shown beside the viewed one", () => {
 		const viewed = { id: "viewed-1", status: "working" } as WorkspaceSession;
 
-		function openBeside(uri: string, { target = session, viewedSession = viewed }: { target?: WorkspaceSession; viewedSession?: WorkspaceSession } = {}) {
+		function openBeside(uri: string, { target = session, viewedSession = viewed, onUnownedFile }: { target?: WorkspaceSession; viewedSession?: WorkspaceSession; onUnownedFile?: (reference: string) => void } = {}) {
 			const openInViewed = vi.fn(async (_uri: string) => undefined);
 			const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 			const openDefault = vi.spyOn(aoBridge.localFile, "openInDefaultApp").mockResolvedValue({ outcome: "opened" });
+			const viewedBrowser = { current: { session: viewedSession, openLink: openInViewed } };
 			const wrapper = ({ children }: { children: ReactNode }) => (
 				<QueryClientProvider client={new QueryClient()}>
-					<ViewedSessionBrowserContext.Provider value={{ current: { session: viewedSession, openLink: openInViewed } }}>{children}</ViewedSessionBrowserContext.Provider>
+					<ViewedSessionBrowserContext.Provider value={viewedBrowser}>{children}</ViewedSessionBrowserContext.Provider>
 				</QueryClientProvider>
 			);
-			const { result } = renderHook(() => useSessionBrowserLink(target, undefined, catalog), { wrapper });
+			const { result } = renderHook(() => useSessionBrowserLink(target, undefined, catalog, onUnownedFile), { wrapper });
 			act(() => result.current(uri));
-			return { openInViewed, openExternal, openDefault };
+			return { openInViewed, openExternal, openDefault, viewedBrowser };
 		}
 
 		beforeEach(() => useUiStore.setState({ inspectorSessions: {}, globalToast: null }));
@@ -151,8 +152,14 @@ describe("useSessionBrowserLink", () => {
 			expect(openInViewed).not.toHaveBeenCalled();
 		});
 
-		it("never opens a remote session's localhost link on this computer", () => {
-			const { openInViewed, openExternal } = openBeside("http://localhost:3000/", { target: { ...session, hostId: "host-1" } });
+		const remote = { ...session, hostId: "host-1" } as WorkspaceSession;
+		it.each([
+			["a remote session's localhost link", "http://localhost:3000/", remote, viewed],
+			["a Cloud session's localhost link", "http://localhost:3000/", { ...session, cloud: { orgId: "org-1" } } as WorkspaceSession, viewed],
+			["a remote session's own preview page", "http://ao-preview.onsxg4zngi.localhost:3001/reports/index.html", remote, { ...viewed, hostId: "host-1" } as WorkspaceSession],
+		])("says it cannot open %s instead of sending it to the wrong place", (_name, url, target, viewedSession) => {
+			const { openInViewed, openExternal } = openBeside(url, { target, viewedSession });
+			expect(postMock).not.toHaveBeenCalled();
 			expect(openInViewed).not.toHaveBeenCalled();
 			expect(openExternal).not.toHaveBeenCalled();
 			expect(useUiStore.getState().globalToast).not.toBeNull();
@@ -173,6 +180,30 @@ describe("useSessionBrowserLink", () => {
 			const source = openBeside("src/app.ts:12");
 			expect(source.openDefault).toHaveBeenCalledExactlyOnceWith({ sessionId: "sess-1", path: "src/app.ts" });
 			expect(source.openInViewed).not.toHaveBeenCalled();
+		});
+
+		it("opens an HTML link with a fragment as a page, in the session viewed once it resolves", async () => {
+			let resolvePreview = (_result: unknown) => {};
+			postMock.mockReturnValue(new Promise((resolve) => { resolvePreview = resolve; }));
+			const { openInViewed, openDefault, viewedBrowser } = openBeside("docs/guide.html#setup");
+			expect(openDefault).not.toHaveBeenCalled();
+			const openInNext = vi.fn(async (_uri: string) => undefined);
+			viewedBrowser.current = { session: { ...viewed, id: "viewed-2" }, openLink: openInNext };
+			resolvePreview({ data: { session: { previewUrl: "http://127.0.0.1:3001/guide.html" } } });
+			await waitFor(() => expect(openInNext).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:3001/guide.html"));
+			expect(openInViewed).not.toHaveBeenCalled();
+			expect(useUiStore.getState().inspectorSessions["viewed-1"]).toBeUndefined();
+		});
+
+		it("never hands a file outside its workspace to the default app", async () => {
+			getMock.mockResolvedValue({ data: { sessionId: "sess-1", kind: "outside", path: "" }, error: undefined });
+			const { openDefault } = openBeside("/other-repo/notes.md");
+			await waitFor(() => expect(useUiStore.getState().globalToast).not.toBeNull());
+			expect(openDefault).not.toHaveBeenCalled();
+			const onUnownedFile = vi.fn();
+			openBeside("/other-repo/notes.md", { onUnownedFile });
+			await waitFor(() => expect(onUnownedFile).toHaveBeenCalledExactlyOnceWith("/other-repo/notes.md"));
+			expect(openDefault).not.toHaveBeenCalled();
 		});
 	});
 
