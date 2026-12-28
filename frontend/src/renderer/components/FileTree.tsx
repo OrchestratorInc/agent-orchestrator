@@ -375,7 +375,7 @@ function WorkspaceFileTree({
 
 	const rootQuery = useQuery({ ...sessionWorkspaceTreeQueryOptions(sessionId, "", "Unable to load workspace tree", hostId,source,searchFilter), enabled: workspaceReady && (snapshot || normalizedFilter.length === 0) });
 	const searchQuery = useQuery({
-		...sessionWorkspaceSearchQueryOptions(sessionId, searchFilter, t("files.error.searchWorkspace"), hostId),
+		...sessionWorkspaceSearchQueryOptions(sessionId, searchFilter, t("files.error.searchWorkspace"), hostId, undefined, "files-browse"),
 		enabled: workspaceReady && !snapshot && searchFilter.length > 0,
 	});
 

@@ -12,6 +12,7 @@ import { errorFromResponse, PLAN_REFUSAL_CODES, VIEW_PREPARING_CODE, VIEW_PREPAR
 import type { CloudCpError } from "./errors";
 import { cloudCpFetch, handlePlanRefusal } from "./renderer-client";
 
+export type CloudDaemonReader = "files" | "files-browse";
 type DaemonClient = ReturnType<typeof createClient<paths>>;
 const clients = new Map<string, DaemonClient>();
 const MAX_WORKER_REPLACEMENT_RETRIES = 3;
@@ -22,7 +23,7 @@ export function cloudDaemonBaseUrl(orgId: string): string | undefined {
 	return baseUrl ? `${baseUrl.replace(/\/+$/, "")}/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/daemon` : undefined;
 }
 
-export function cloudDaemonClient(orgId: string, reader?: "files"): DaemonClient | undefined {
+export function cloudDaemonClient(orgId: string, reader?: CloudDaemonReader): DaemonClient | undefined {
 	const baseUrl = cloudDaemonBaseUrl(orgId);
 	if (!baseUrl) return undefined;
 	const key = reader ? `${reader}:${baseUrl}` : baseUrl;
@@ -33,13 +34,14 @@ export function cloudDaemonClient(orgId: string, reader?: "files"): DaemonClient
 	return client;
 }
 
-async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files"): Promise<Response> {
+async function cloudDaemonFetch(orgId: string, request: Request, reader?: CloudDaemonReader): Promise<Response> {
 	const { method, signal } = request;
 	const [, session, area] = /\/sessions\/([^/]+)\/([^/?]+)/.exec(new URL(request.url).pathname) ?? [];
 	const sessionId = session && area === "workspace" ? decodeURIComponent(session) : undefined;
 	const waits = sessionId !== undefined && method !== "PUT";
+	const earlyReader = reader === "files" ? reader : undefined;
 	for (let preparing = 0, replacements = 0, filesTimeouts = 0; ; ) {
-		const finishRead = waits ? await cloudWorkerStartingEnd(orgId, sessionId, signal, reader) : undefined;
+		const finishRead = waits ? await cloudWorkerStartingEnd(orgId, sessionId, signal, earlyReader) : undefined;
 		let response: Response;
 		let error: CloudCpError | undefined;
 		let current: boolean;
@@ -58,7 +60,7 @@ async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files
 			if (sessionId) noteCloudWorkerAnswered(orgId, sessionId);
 			return response;
 		}
-		if (reader === "files" && waits && isCloudWorkerTimeout(error)) {
+		if (reader && waits && isCloudWorkerTimeout(error)) {
 			if (++filesTimeouts > MAX_STARTING_TIMEOUTS) return response;
 			await waitForCloudFilesRetry(orgId, sessionId, signal, cloudWorkerStartingDelay(filesTimeouts, error));
 			continue;

@@ -20,7 +20,8 @@ async function fetchSessionWorkspaceTree(
 	filter?: string,
 	signal?: AbortSignal,
 ): Promise<WorkspaceTreeResponse> {
-	const { data, error } = await clientForSessionHost(hostId, !dir && source?.kind !== "snapshot" ? "files" : undefined).GET("/api/v1/sessions/{sessionId}/workspace/tree", {
+	const reader = source?.kind === "snapshot" ? undefined : dir ? "files-browse" : "files";
+	const { data, error } = await clientForSessionHost(hostId, reader).GET("/api/v1/sessions/{sessionId}/workspace/tree", {
 		...(source?.kind === "snapshot" || cloudHostOrg(hostId) ? { signal } : {}),
 		params: {
 			path: { sessionId },

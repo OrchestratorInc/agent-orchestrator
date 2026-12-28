@@ -348,7 +348,7 @@ export const sessionWorkspaceFileQueryKey = (sessionId: string, path: string, sc
 		: ["session-workspace-file", sessionId, scope, commitSha ?? "", path] as const;
 
 async function fetchSessionWorkspaceFile(sessionId: string, path: string, scope: WorkspaceDiffScope, errorMessage: string, commitSha?: string, hostId?: string): Promise<WorkspaceFileDetail> {
-	const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/file", {
+	const { data, error, response } = await clientForSessionHost(hostId, "files-browse").GET("/api/v1/sessions/{sessionId}/workspace/file", {
 		params: { path: { sessionId }, query: { path, section: scope === "combined" ? undefined : scope, commitSha } },
 	});
 	if (error) throw workspaceRequestError(error, response, errorMessage);
@@ -780,6 +780,7 @@ export async function fetchWorkspaceFileRevision({
 	commitShas,
 	view,
 	hostId,
+	reader,
 	signal,
 }: {
 	errorMessage?: string;
@@ -793,10 +794,11 @@ export async function fetchWorkspaceFileRevision({
 	commitShas?: readonly string[];
 	view?: WorkspaceViewParams;
 	hostId?: string;
+	reader?: "files-browse";
 	signal?: AbortSignal;
 }): Promise<WorkspaceFileRevision> {
 	const commits = commitParams(commitSha, commitShas);
-	const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/file/revision", {
+	const { data, error, response } = await clientForSessionHost(hostId, reader).GET("/api/v1/sessions/{sessionId}/workspace/file/revision", {
 		signal,
 		params: {
 			path: { sessionId },
@@ -841,7 +843,7 @@ export function sessionWorkspaceFileRevisionQueryOptions({
 	return {
 		queryKey: hostId ? ["session-workspace-file-revision", hostId, sessionId, scope, selectionKey, side, path, workspaceVersion ?? ""] as const
 			: ["session-workspace-file-revision", sessionId, scope, selectionKey, side, path, workspaceVersion ?? ""] as const,
-		queryFn: () => fetchWorkspaceFileRevision({ sessionId, path, scope, side, workspaceVersion, commitSha, commitShas, view, hostId }),
+		queryFn: () => fetchWorkspaceFileRevision({ sessionId, path, scope, side, workspaceVersion, commitSha, commitShas, view, hostId, reader: view ? undefined : "files-browse" }),
 		retry: retryWorkspaceRead,
 	};
 }
@@ -986,11 +988,12 @@ export function sessionWorkspaceSearchQueryOptions(
 	errorMessage = "Unable to search workspace files",
 	hostId?: string,
 	limit = 100,
+	reader?: "files-browse",
 ) {
 	return {
 		queryKey: hostId ? ["session-workspace-search", hostId, sessionId, query, limit] as const : ["session-workspace-search", sessionId, query, limit] as const,
 		queryFn: async ({ signal }: { signal?: AbortSignal } = {}): Promise<WorkspaceFileSearchResponse> => {
-			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/search", {
+			const { data, error } = await clientForSessionHost(hostId, reader).GET("/api/v1/sessions/{sessionId}/workspace/search", {
 				params: { path: { sessionId }, query: { query, limit } },
 				signal,
 			});

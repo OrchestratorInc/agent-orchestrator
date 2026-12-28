@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionWorkspaceFilesQueryOptions } from "../../hooks/useSessionWorkspaceFiles";
+import { sessionWorkspaceTreeQueryOptions } from "../../hooks/useSessionWorkspaceTree";
 import { settingsQueryKey } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 import { baseUrlForHost, clientForSessionHost } from "../host-clients";
@@ -200,6 +201,24 @@ describe("a Cloud organization as a session host", () => {
 		expect((await changes).data?.sessionId).toBe("ses_1");
 		expect((await files).data?.path).toBe("src");
 		expect(request).toHaveBeenCalledTimes(3);
+	});
+
+	it("keeps a child directory timeout local without bypassing the connection wait", async () => {
+		vi.useFakeTimers();
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
+		request.mockResolvedValueOnce(answer(200, { path: "", entries: [] }))
+			.mockResolvedValueOnce(answer(504, { code: "WORKER_TIMEOUT" }))
+			.mockResolvedValueOnce(answer(200, { path: "src", entries: [] }));
+		const read = (dir: string) => sessionWorkspaceTreeQueryOptions("ses_1", dir, undefined, HOST).queryFn({});
+		const child = read("src");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(request).not.toHaveBeenCalled();
+		await read("");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect((await child).path).toBe("src");
 	});
 
 	it("does not hold back a save, and sends nothing for a read dropped while waiting", async () => {
