@@ -472,7 +472,7 @@ func rememberIdentity(path string) {
 var launcherReleases sync.Map
 
 // titledLaunchTakesOverrides reports a release from before 0.22.3, where Hermes began refusing overrides
-// on a new titled session and storing the launch marker.
+// on a new titled session and storing the launch marker. 0.22.1 starts but ignores them.
 func titledLaunchTakesOverrides(launcher string) bool {
 	release, _ := launcherReleases.Load(launcher)
 	line, _ := release.(string)
@@ -1694,7 +1694,8 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 	nativeID, err := p.titledSessionID(ctx, cfg.DataDir, cfg.Session.ID, title)
 	if errors.Is(err, errNativeConversationNotFound) && launchUnused(cfg.DataDir, cfg.Session.ID, title) {
-		cmd, err := p.GetLaunchCommand(ctx, launch)
+		// The same title keeps a live session findable: idle-update checks call this before Hermes has saved it.
+		cmd, err := p.sessionCommand(ctx, launch, title, true)
 		return cmd, err == nil, err
 	}
 	if err != nil {

@@ -120,9 +120,16 @@ INSERT INTO state_meta VALUES
 	if _, err := New().GetLaunchCommand(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}
+	launched, err := sessionTitle(data, "ao-1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	restore, ok, err = New().GetRestoreCommand(t.Context(), ports.RestoreConfig{Config: cfg.Config, DataDir: data, Session: ports.SessionRef{ID: "ao-1", WorkspacePath: "/workspace"}})
 	if err != nil || !ok || !slices.Equal(restore, launch) {
 		t.Fatalf("restore of a session Hermes pruned before its first message = %v ok=%v err=%v, want %v", restore, ok, err, launch)
+	}
+	if title, err := sessionTitle(data, "ao-1"); err != nil || title != launched {
+		t.Fatalf("title after a restore check = %q err=%v, want %q: a session still starting would lose its conversation", title, err, launched)
 	}
 }
 
