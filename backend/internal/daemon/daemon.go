@@ -1778,6 +1778,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
 		GitHubRepos:        githubRepos,
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
+		SideArtifacts:      chatSvc,
 		BotMentions:        botMentions,
 		ConversationSearch: store,
 		TaskStatus:         taskStatus,

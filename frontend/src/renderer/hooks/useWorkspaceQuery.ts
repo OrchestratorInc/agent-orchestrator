@@ -1225,11 +1225,11 @@ async function withSharedArtifactFiles(
  * files, so a guest sees them as the owner does.
  */
 export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOptions = {}) {
-	const { client, ready, baseUrl, userId } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	return useQuery({
-		queryKey: [...sharedCloudWorkspacesQueryKey, baseUrl],
-		enabled: options.enabled !== false && ready,
+		queryKey: [...sharedCloudWorkspacesQueryKey, baseUrl, userId],
+		enabled: options.enabled !== false && ready && Boolean(userId),
 		subscribed: options.subscribed,
 		retry: 1,
 		refetchInterval: 15_000,
@@ -1481,12 +1481,15 @@ export function useCloudSessionQuery(
 	// rather than the list's row (a session opened before the list has it):
 	// otherwise its lifecycle stays where it was when the view opened.
 	poll = false,
+	linked = false,
 ) {
-	const { client, ready, baseUrl } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: linked });
 	const queryClient = useQueryClient();
 	const projects = useCloudProjectsQuery({ enabled });
 	const lookup = useQuery({
-		queryKey: ["cloud-session", baseUrl, orgId ?? "", sessionId],
+		// Creates and mention prefetches can seed the ordinary key. Linked
+		// sessions require a read under the account that followed the link.
+		queryKey: ["cloud-session", baseUrl, orgId ?? "", sessionId, ...(linked ? [userId] : [])],
 		enabled: enabled && ready && orgId !== undefined && sessionId !== "",
 		// A session the control plane does not have (deleted) is not asked for
 		// again.

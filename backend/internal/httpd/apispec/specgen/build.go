@@ -306,6 +306,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ChatSideRecoveryTurn":                                 "SideRecoveryTurn",
 	"DomainSideConversation":                               "SideConversation",
 	"DomainSideTurn":                                       "SideTurn",
+	"DomainConversationTurnArtifact":                       "SideTurnArtifact",
 	"DomainSideContent":                                    "SideContent",
 	"DomainSideMessage":                                    "SideMessage",
 	"DomainSideActivity":                                   "SideActivity",

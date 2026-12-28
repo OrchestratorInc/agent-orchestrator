@@ -1,5 +1,5 @@
 import { foldSearchText, foldWithOffsets } from "./search-text";
-import { artifactKey, SHARED_WITH_ME_GROUP_ID, type ArtifactGroup, type ArtifactRow } from "./artifacts";
+import { artifactKey, artifactOpenedAt, SHARED_WITH_ME_GROUP_ID, type ArtifactGroup, type ArtifactRow } from "./artifacts";
 
 /** One artifact a picker can offer: the composer's Artifacts menu and Browse all, and the command palette. */
 export type PickerArtifact = {
@@ -27,13 +27,14 @@ export function pickerArtifacts(groups: readonly ArtifactGroup[], opened: Readon
 	return groups.flatMap((group) => group.rows.flatMap((row): PickerArtifact[] => {
 		if (row.bundle && !includeBundles) return [];
 		const key = artifactKey(row);
+		const openedAt = artifactOpenedAt(row, opened);
 		const updatedAt = Date.parse(row.updatedAt) || 0;
 		return [{
 			key,
 			row,
 			groupName: group.id === SHARED_WITH_ME_GROUP_ID ? row.sessionTitle : group.name,
 			shared: Boolean(row.shared),
-			...(opened.has(key) ? { openedAt: opened.get(key) } : {}),
+			...(openedAt === undefined ? {} : { openedAt }),
 			updatedAt,
 		}];
 	}));
