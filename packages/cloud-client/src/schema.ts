@@ -7610,12 +7610,12 @@ export interface components {
              */
             mode?: "" | "plan" | "ask";
             /**
-             * @description Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
+             * @description Reasoning effort for Codex, Claude Code, agy, Grok or Perplexity. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
              * @enum {string}
              */
             effort?: "" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
             /**
-             * @description Native approval policy. OpenCode does not accept accept-edits. Empty uses the session execution policy.
+             * @description Native approval policy. OpenCode and Perplexity do not accept accept-edits. Empty uses the session execution policy.
              * @enum {string}
              */
             permissions?: "" | "default" | "auto" | "accept-edits" | "bypass-permissions";
@@ -7628,6 +7628,7 @@ export interface components {
             agent?: components["schemas"]["CloudAgentHarness"];
             agentConfig?: components["schemas"]["ProjectAgentConfig"];
         };
+        /** @description Perplexity cannot review and is rejected, because nobody is there to approve its sign-in. */
         ProjectReviewer: {
             /**
              * @description Grok does not run as a Cloud reviewer.

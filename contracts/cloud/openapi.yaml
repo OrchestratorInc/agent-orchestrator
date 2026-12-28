@@ -15560,11 +15560,11 @@ components:
         effort:
           type: string
           enum: ["", none, minimal, low, medium, high, xhigh, max, ultra]
-          description: Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
+          description: Reasoning effort for Codex, Claude Code, agy, Grok or Perplexity. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
         permissions:
           type: string
           enum: ["", default, auto, accept-edits, bypass-permissions]
-          description: Native approval policy. OpenCode does not accept accept-edits. Empty uses the session execution policy.
+          description: Native approval policy. OpenCode and Perplexity do not accept accept-edits. Empty uses the session execution policy.
     ProjectRoleConfig:
       type: object
       additionalProperties: false
@@ -15585,6 +15585,7 @@ components:
     ProjectReviewer:
       type: object
       additionalProperties: false
+      description: Perplexity cannot review and is rejected, because nobody is there to approve its sign-in.
       required: [harness]
       properties:
         harness:

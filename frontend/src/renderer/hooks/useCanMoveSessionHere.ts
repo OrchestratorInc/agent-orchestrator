@@ -1,3 +1,4 @@
+import { SESSION_SIGN_IN_AGENT } from "../lib/cloud-agents";
 import { CLOUD_BRANCH_FEATURE } from "../lib/move-session";
 import { isOrchestratorSession, sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { useIsCloudSessionCreator } from "./useCloudAgentSwitch";
@@ -22,6 +23,7 @@ export function useCanMoveSessionHere(session: WorkspaceSession | undefined): bo
 		Boolean(session.cloud && !session.cloud.shared) &&
 		cloudCreator &&
 		cloudOffering.features.includes(CLOUD_BRANCH_FEATURE) &&
+		session.provider !== SESSION_SIGN_IN_AGENT &&
 		!isOrchestratorSession(session) &&
 		sessionIsActive(session)
 	);

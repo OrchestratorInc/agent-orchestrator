@@ -188,7 +188,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		defaultReviewer={(draft) => defaultReviewerHarness(draft.workerAgent, true)}
 		autoReviewDescription={t("settings.cloudProject.autoReviewDescription")}
 		// The control plane takes only issues from the repository's owners, members and collaborators, and labelled ones agents opened.
-		intakeDescription={t("settings.cloudProject.intakeDescription")} renderAgent={(props) => <CloudAgentPicker {...props} />}
+		intakeDescription={t("settings.cloudProject.intakeDescription")} renderAgent={(props) => <CloudAgentPicker {...props} chatOnly={props.role === "orchestrator" && project.orchestratorMode === "v2"} />}
 		save={save} onSaveState={onSaveState} />;
 }
 
@@ -526,7 +526,7 @@ function CoderWorkspaceNamePrefixRow({ project }: { project: CloudCpProject }) {
 	</SettingsRow>;
 }
 
-function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAgentPickerProps) {
+function CloudAgentPicker({ role, draft, value, disabled, chatOnly, onChange }: ProjectAgentPickerProps & { chatOnly: boolean }) {
 	const { t } = useTranslation();
 	// Show the agent a reviewer actually runs with when none is chosen.
 	const shown = value || (role === "reviewer" ? defaultReviewerHarness(draft.workerAgent, true) : "");

@@ -1126,6 +1126,7 @@
 	"cloudCredential.googleLoginDescription": "Sign in in the browser with the Google account you use with Antigravity.",
 	"cloudCredential.sessionSignIn": "Sign in inside each session",
 	"cloudCredential.sessionSignInDescription": "{{agent}} asks you to approve its login in each Cloud session’s terminal. Anyone who can use that session can use the login.",
+	"cloudCredential.sessionSignInRemove": "New Cloud sessions can no longer use {{agent}}. Sessions you already signed in to keep their login until you delete them.",
 	"cloudCredential.googleLoginUnavailable": "Antigravity sign-in is not available in this build.",
 	"cloudCredential.failed": "Could not connect the credential. Please try again.",
 	"cloudCredential.invalid": "The control plane could not validate this credential (state: {{state}}). Check the token and try again.",

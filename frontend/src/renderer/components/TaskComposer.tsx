@@ -1384,7 +1384,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const incompatibleInheritedEffort = Boolean(inheritedEffortForAgent && freebuffEffortsKnown && !effortOptions.includes(inheritedEffortForAgent));
 	const inheritedEffort = incompatibleInheritedEffort ? "" : inheritedEffortForAgent;
 	const implicitEffort = inheritedEffort || effortModel?.defaultEffort || "";
-	const selectedAgentLabel = availableAgents?.find((item) => item.id === selectedAgent)?.label || selectedAgent;
+	const selectedAgentLabel = availableAgents?.find((item) => item.id === selectedAgent)?.label || agentLabel(selectedAgent);
 	useResetStaleProjectTuning({
 		projectId: isCloudProject || isStandalone ? undefined : projectQuery.data?.id,
 		hostId,

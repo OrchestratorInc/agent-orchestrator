@@ -125,7 +125,7 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 		/> : null}
 		{removing ? <ConfirmDialog open destructive
 			title={t("settings.agentAccounts.remove")}
-			description={t("settings.agentAccounts.cloudRemoveDescription", { email: cloudAgentAccountName(removing, t) })}
+			description={removing.credentialType === SESSION_SIGN_IN_CREDENTIAL ? t("cloudCredential.sessionSignInRemove", { agent: agentLabel(removing.agent) }) : t("settings.agentAccounts.cloudRemoveDescription", { email: cloudAgentAccountName(removing, t) })}
 			busyLabel={t("settings.agentAccounts.removing")}
 			confirmLabel={t("settings.agentAccounts.remove")}
 			busy={busy === `remove:${removing.id}`}

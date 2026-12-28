@@ -741,6 +741,7 @@
 	"cloudCredential.googleLoginDescription": "在浏览器中使用你在 Antigravity 中使用的 Google 账号登录。",
 	"cloudCredential.sessionSignIn": "在每个会话中登录",
 	"cloudCredential.sessionSignInDescription": "{{agent}} 会在每个云端会话的终端中请你批准登录。能使用该会话的任何人都可以使用此登录。",
+	"cloudCredential.sessionSignInRemove": "新的云端会话将无法再使用 {{agent}}。已登录的会话会保留登录状态，直到你将其删除。",
 	"cloudCredential.googleLoginUnavailable": "此版本暂不支持 Antigravity 登录。",
 	"cloudCredential.chatgptLoginUnavailable": "将打开浏览器窗口，以便您使用拥有 Codex 订阅的 ChatGPT 帐户登录。无需粘贴或显示访问令牌。",
 	"cloudCredential.failed": "无法连接凭据。请重试。",
