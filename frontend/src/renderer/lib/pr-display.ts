@@ -215,6 +215,7 @@ export function sessionPRClaimants(current?: WorkspaceSession, sessions: readonl
 	for (const session of [current, ...sessions]) {
 		if (seen.has(session.id) || isArchivedSession(session)) continue;
 		seen.add(session.id);
+		if (session !== current && isOrchestratorSession(session)) continue;
 		if (session.cloud?.orgId !== current.cloud?.orgId || (session.hostId ?? LOCAL_HOST) !== (current.hostId ?? LOCAL_HOST)) continue;
 		for (const pr of session.prs ?? []) {
 			const key = canonicalPRUrl(pr.url) ?? pr.url;
