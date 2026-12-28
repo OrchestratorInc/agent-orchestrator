@@ -79,10 +79,13 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 		setAnswers(kept);
 		show(step - 1, kept);
 	};
-	const chosen = answers[question.name];
+	const chosen = withWritten(answers, question, written)[question.name];
 	const picked = (value: string) => question.multi ? Array.isArray(chosen) && chosen.includes(value) : chosen === value;
 	const pick = (value: string) => {
-		if (!question.multi) return answer(withAnswer(answers, question, question.name, value));
+		if (!question.multi) {
+			setWritten(undefined);
+			return answer(withAnswer(answers, question, question.name, value));
+		}
 		haptics.select();
 		setAnswers({ ...answers, [question.name]: toggleInputValue(Array.isArray(chosen) ? chosen : [], value) });
 	};
