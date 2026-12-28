@@ -1,11 +1,12 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import { watchAppImageRelaunch } from "./linux-update-relaunch";
-import { consumeUpdateRelaunchFlag, isSupersededAppImageRetry, markUpdateRelaunch } from "./update-relaunch-flag";
+import { claimDesktopInstance, consumeUpdateRelaunchFlag, markUpdateRelaunch } from "./update-relaunch-flag";
 
 let root: string;
 const markerFile = (dir: string) => path.join(dir, "update-restart", "relaunch-flag.json");
@@ -69,14 +70,16 @@ it.skipIf(process.platform !== "linux")("rejects a late AppImage retry without c
 	const first = await markUpdateRelaunch(options);
 	const next = await markUpdateRelaunch(options);
 	try {
+		const lock = vi.fn(() => true);
 		vi.stubEnv("AO_APPIMAGE_RETRY", first.contents);
-		expect(isSupersededAppImageRetry(runFile)).toBe(true);
+		expect(claimDesktopInstance(runFile, lock)).toBe(false);
+		expect(lock).not.toHaveBeenCalled();
 		vi.stubEnv("AO_APPIMAGE_RETRY", next.contents);
-		expect(isSupersededAppImageRetry(runFile)).toBe(false);
+		expect(claimDesktopInstance(runFile, lock)).toBe(true);
 		expect(process.env.AO_APPIMAGE_RETRY).toBeUndefined();
 		expect(await consumeUpdateRelaunchFlag(options)).toBe(true);
 		vi.stubEnv("AO_APPIMAGE_RETRY", next.contents);
-		expect(isSupersededAppImageRetry(runFile)).toBe(true);
+		expect(claimDesktopInstance(runFile, lock)).toBe(false);
 	} finally {
 		vi.unstubAllEnvs();
 	}
@@ -90,7 +93,8 @@ it.skipIf(process.platform !== "linux")("retries the installed image only while 
 echo "$APPIMAGE_SILENT_INSTALL" >> "${launches}"
 rm "${marker.file}"
 `, { mode: 0o755 });
-	const retry = watchAppImageRelaunch(image, marker, 0.25);
+	const digest = createHash("sha512").update(await readFile(image)).digest("base64");
+	const retry = watchAppImageRelaunch(image, marker, digest, 0.25);
 	assert(retry?.stdin);
 	await new Promise(resolve => setTimeout(resolve, 400));
 	await expect(readFile(launches)).rejects.toMatchObject({ code: "ENOENT" });
@@ -98,7 +102,7 @@ rm "${marker.file}"
 	retry.stdin.end();
 	await once(retry, "exit");
 	const next = await markUpdateRelaunch({ stateDir: root, version: "3.0.0" });
-	const stale = watchAppImageRelaunch(image, marker, 0.25);
+	const stale = watchAppImageRelaunch(image, marker, digest, 0.25);
 	assert(stale?.stdin);
 	stale.stdin.end();
 	await once(stale, "exit");

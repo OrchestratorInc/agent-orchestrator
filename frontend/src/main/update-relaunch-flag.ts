@@ -34,16 +34,28 @@ function flagDir(stateDir: string): string {
 	return path.join(stateDir, "update-restart");
 }
 
-export function isSupersededAppImageRetry(runFile: string | null): boolean {
+export function claimDesktopInstance(runFile: string | null, requestLock: () => boolean): boolean {
 	const expected = process.env.AO_APPIMAGE_RETRY;
-	if (!expected || process.platform !== "linux") return false;
+	if (!expected || process.platform !== "linux") return requestLock();
 	delete process.env.AO_APPIMAGE_RETRY;
-	if (!runFile) return true;
-	try {
-		return readFileSync(path.join(flagDir(path.dirname(runFile)), RELAUNCH_FLAG_FILE), "utf8") !== expected;
-	} catch {
-		return true;
-	}
+	if (!runFile) return false;
+	const file = path.join(flagDir(path.dirname(runFile)), RELAUNCH_FLAG_FILE);
+	const current = () => {
+		try {
+			return readFileSync(file, "utf8") === expected;
+		} catch {
+			return false;
+		}
+	};
+	return current() && requestLock() && current();
+}
+
+let markerQueue = Promise.resolve();
+
+function serializeMarker<T>(operation: () => Promise<T>): Promise<T> {
+	const result = markerQueue.then(operation);
+	markerQueue = result.then(() => undefined, () => undefined);
+	return result;
 }
 
 async function atomicJSON(file: string, value: unknown, signal?: AbortSignal): Promise<RelaunchMarker> {
@@ -84,7 +96,7 @@ export async function markUpdateRelaunch(options: {
 		startedAt: options.now ?? Date.now(),
 		...(options.appImage ? { appImage: true, attempt: randomUUID() } : {}),
 	};
-	return atomicJSON(path.join(dir, RELAUNCH_FLAG_FILE), flag, options.signal);
+	return serializeMarker(() => atomicJSON(path.join(dir, RELAUNCH_FLAG_FILE), flag, options.signal));
 }
 
 /**
@@ -98,6 +110,10 @@ export async function consumeUpdateRelaunchFlag(options: {
 	now?: number;
 }): Promise<boolean> {
 	const file = path.join(flagDir(options.stateDir), RELAUNCH_FLAG_FILE);
+	return serializeMarker(() => consumeMarker(file, options.version, options.now));
+}
+
+async function consumeMarker(file: string, version: string, now?: number): Promise<boolean> {
 	let contents: string;
 	try {
 		contents = await readFile(file, "utf8");
@@ -112,11 +128,11 @@ export async function consumeUpdateRelaunchFlag(options: {
 		parsed = null;
 	}
 	const flag = typeof parsed === "object" && parsed !== null ? parsed as Partial<RelaunchFlag> : {};
-	const age = typeof flag.startedAt === "number" ? (options.now ?? Date.now()) - flag.startedAt : NaN;
+	const age = typeof flag.startedAt === "number" ? (now ?? Date.now()) - flag.startedAt : NaN;
 	const valid = typeof flag.version === "string" &&
 		typeof flag.fromPID === "number" && Number.isInteger(flag.fromPID) && flag.fromPID > 0 &&
 		Number.isFinite(age) && age >= 0 && age <= FLAG_LIFETIME_MS;
-	if (valid && flag.appImage === true && flag.version !== options.version) return false;
+	if (valid && flag.appImage === true && flag.version !== version) return false;
 	await rm(file, { force: true }).catch(() => undefined);
-	return valid && flag.version === options.version;
+	return valid && flag.version === version;
 }
