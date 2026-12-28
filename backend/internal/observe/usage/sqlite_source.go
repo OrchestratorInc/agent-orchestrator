@@ -191,7 +191,8 @@ func (i *Ingestor) ingestSQLite(
 		}
 	}
 	if parsed.Cursor.State == domain.UsageSourceComplete {
-		return result, i.completeBinding(ctx, source.Source.BindingID, now)
+		_, err := i.completeBinding(ctx, source.Source.BindingID, now)
+		return result, err
 	}
 	result.More = progressed && !atEnd
 	return result, nil

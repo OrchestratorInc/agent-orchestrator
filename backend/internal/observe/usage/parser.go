@@ -42,6 +42,9 @@ func parseRecordsWithState(
 	switch source.Source.Kind {
 	case domain.UsageSourceClaudeMain, domain.UsageSourceClaudeSubagent:
 		parseClaude(source, records, state.Claude, &result)
+		if result.Cursor.LastErrorCode == domain.UsageErrorSourceEventConflict {
+			state.Claude.HadConflict = true
+		}
 	case domain.UsageSourceCodexRollout:
 		parseCodex(source, records, state.Codex, &result)
 		result.pendingCodexSpawnCalls = len(state.Codex.PendingSpawnCallIDs)
@@ -146,6 +149,7 @@ type claudeParserStateV1 struct {
 	Provider          string                  `json:"billing_provider,omitempty"`
 	Unfinished        *claudeTranscriptRecord `json:"unfinished,omitempty"`
 	DeleteAfterIngest bool                    `json:"delete_after_ingest,omitempty"`
+	HadConflict       bool                    `json:"had_conflict,omitempty"`
 	// LegacyProvider is the retired "provider" key. A build before #2928 filled
 	// it with the harness name — "claude-code", "openai" — not a billing route,
 	// so decoding must accept it (DisallowUnknownFields) and must never read

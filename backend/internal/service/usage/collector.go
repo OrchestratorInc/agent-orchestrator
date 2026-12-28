@@ -454,6 +454,20 @@ func (c *Collector) FinalizeSession(
 	defer c.mu.Release(1)
 
 	now := c.now().UTC()
+	existing, err := c.store.ListUsageBindingsForSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	skipIDs := make(map[int64]bool)
+	for _, binding := range existing {
+		skip, err := c.completedDisposableClaudeBinding(ctx, binding)
+		if err != nil {
+			return err
+		}
+		if skip {
+			skipIDs[binding.ID] = true
+		}
+	}
 	bindings, err := c.store.FinalizeUsageBindingsForSessionLaunch(
 		ctx,
 		sessionID,
@@ -464,12 +478,26 @@ func (c *Collector) FinalizeSession(
 	if err != nil {
 		return err
 	}
+	notify := false
 	for _, binding := range bindings {
+		if skipIDs[binding.ID] {
+			disposable, err := c.allCompleteDisposableClaudeSources(ctx, binding.ID)
+			if err != nil {
+				return err
+			}
+			if disposable {
+				if _, err := c.store.CompleteUsageBindingIfSettled(ctx, binding.ID, now); err != nil {
+					return err
+				}
+				continue
+			}
+		}
 		if _, err := c.reactivateLatestSources(ctx, binding.ID, now); err != nil {
 			return err
 		}
+		notify = true
 	}
-	if len(bindings) > 0 {
+	if notify {
 		c.notifySourceInventory(false)
 	}
 	return nil
@@ -545,6 +573,10 @@ func (c *Collector) reactivateSessionLocked(
 // RecordHook registers transcript metadata and updates collection lifecycle for
 // one native hook callback.
 func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, signal HookSignal) error {
+	return c.recordHook(ctx, sessionID, signal, false)
+}
+
+func (c *Collector) recordHook(ctx context.Context, sessionID domain.SessionID, signal HookSignal, trustedBackground bool) error {
 	signal.LaunchID = boundedUsageMetadata(signal.LaunchID)
 	finalizing := finalizingEvent(signal.Event)
 	session, proceed, err := c.hookSession(ctx, sessionID, signal, finalizing)
@@ -677,6 +709,14 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 		if !ok {
 			return errors.Errorf("usage: unsupported harness %q", session.Harness)
 		}
+		deleteAfterIngest := false
+		if trustedBackground && signal.Event == BackgroundTaskEvent && kind == domain.UsageSourceClaudeMain {
+			owned, ownErr := c.store.HasUsageSourceByPath(ctx, mainArtifact.path)
+			if ownErr != nil {
+				return ownErr
+			}
+			deleteAfterIngest = !owned
+		}
 		changed, err := c.registerHookSource(
 			ctx,
 			binding,
@@ -686,7 +726,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 			*mainArtifact,
 			now,
 			signal.Event == "session-start" || finalizing,
-			signal.Event == BackgroundTaskEvent && kind == domain.UsageSourceClaudeMain,
+			deleteAfterIngest,
 		)
 		if err != nil {
 			c.notifySourceInventory(true)
@@ -856,15 +896,22 @@ func (c *Collector) RecordBackgroundTask(
 			route = binding
 		}
 	}
+	trustedWorkspace := strings.HasPrefix(filepath.Base(resolved), "title-") &&
+		filepath.Base(filepath.Dir(resolved)) == "background-tasks"
 	var errs []error
 	for _, path := range paths {
-		errs = append(errs, c.RecordHook(ctx, sessionID, HookSignal{
+		resolvedPath, resolveErr := filepath.EvalSymlinks(path)
+		if resolveErr != nil {
+			errs = append(errs, resolveErr)
+			continue
+		}
+		errs = append(errs, c.recordHook(ctx, sessionID, HookSignal{
 			Event:           BackgroundTaskEvent,
 			Harness:         harness,
-			NativeSessionID: strings.TrimSuffix(filepath.Base(path), ".jsonl"),
-			TranscriptPath:  path,
+			NativeSessionID: strings.TrimSuffix(filepath.Base(resolvedPath), ".jsonl"),
+			TranscriptPath:  resolvedPath,
 			ProviderHint:    route.ProviderHint,
-		}))
+		}, trustedWorkspace))
 	}
 	return errors.Join(errs...)
 }
@@ -2102,21 +2149,28 @@ func isDisposableClaudeSource(source domain.UsageSourceRecord) bool {
 	return json.Unmarshal([]byte(source.ParserStateJSON), &state) == nil && state.Claude.DeleteAfterIngest
 }
 
-func (c *Collector) completedDisposableClaudeBinding(ctx context.Context, binding domain.UsageBindingRecord) bool {
+func (c *Collector) completedDisposableClaudeBinding(ctx context.Context, binding domain.UsageBindingRecord) (bool, error) {
 	if binding.Harness != domain.HarnessClaudeCode ||
 		(binding.State != domain.UsageBindingComplete && binding.State != domain.UsageBindingPartial) {
-		return false
+		return false, nil
 	}
-	sources, err := c.store.ListUsageSourcesForBinding(ctx, binding.ID)
-	if err != nil || len(sources) == 0 {
-		return false
+	return c.allCompleteDisposableClaudeSources(ctx, binding.ID)
+}
+
+func (c *Collector) allCompleteDisposableClaudeSources(ctx context.Context, bindingID int64) (bool, error) {
+	sources, err := c.store.ListUsageSourcesForBinding(ctx, bindingID)
+	if err != nil {
+		return false, err
+	}
+	if len(sources) == 0 {
+		return false, nil
 	}
 	for _, source := range sources {
 		if source.State != domain.UsageSourceComplete || !isDisposableClaudeSource(source) {
-			return false
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 func (c *Collector) codexSourceBudgetExceeded(
@@ -2678,7 +2732,11 @@ func (c *Collector) finalizeSession(ctx context.Context, sessionID domain.Sessio
 		return err
 	}
 	for _, binding := range bindings {
-		if c.completedDisposableClaudeBinding(ctx, binding) {
+		skip, err := c.completedDisposableClaudeBinding(ctx, binding)
+		if err != nil {
+			return err
+		}
+		if skip {
 			continue
 		}
 		errorCode := ""

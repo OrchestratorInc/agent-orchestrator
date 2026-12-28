@@ -149,6 +149,7 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 		if errors.Is(err, os.ErrNotExist) &&
 			source.Source.State == domain.UsageSourceComplete &&
 			isDisposableClaudeTranscript(source.Source, parserState) {
+			i.removeEmptyClaudeProjectDir(source.Source.ArtifactPath)
 			return result, nil
 		}
 		return i.retrySource(ctx, source.Source, domain.UsageErrorArtifactMissing, now, nil)
@@ -202,9 +203,10 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 		(info.Size() == source.Source.ByteOffset ||
 			(source.Source.LastErrorCode == domain.UsageErrorSourceEventConflict &&
 				conflict != nil && conflict.Size == info.Size() && conflict.ModTime.Equal(info.ModTime()))) {
-		if shouldDeleteDisposableClaude(source.Source, parserState, source.Source.LastErrorCode) {
+		if source.BindingState == domain.UsageBindingComplete &&
+			shouldDeleteDisposableClaude(source.Source, parserState, source.Source.LastErrorCode) {
 			closeFile()
-			i.removeDisposableTranscript(source.Source)
+			result.More, result.RetryAt = i.removeDisposableTranscript(now, source.Source, source.Source.ByteOffset, snapshot)
 		}
 		return result, nil
 	}
@@ -346,12 +348,19 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 	i.notifyLateRouteEvidence(ctx, source.Source.ID)
 	result.Reconcile = parsed.newCodexChild
 	if parsed.Cursor.State == domain.UsageSourceComplete {
-		if err := i.completeBinding(ctx, source.Source.BindingID, now); err != nil {
+		completed, err := i.completeBinding(ctx, source.Source.BindingID, now)
+		if err != nil {
 			return result, err
 		}
-		if shouldDeleteDisposableClaude(source.Source, parserState, parsed.Cursor.LastErrorCode) {
+		if completed && shouldDeleteDisposableClaude(source.Source, parserState, parsed.Cursor.LastErrorCode) {
 			closeFile()
-			i.removeDisposableTranscript(source.Source)
+			committed := transcriptSnapshot{
+				identity:     snapshot.identity,
+				size:         snapshot.size,
+				modTime:      snapshot.modTime,
+				cursorSample: parserCheckpointSample{checkpoint: checkpoint},
+			}
+			result.More, result.RetryAt = i.removeDisposableTranscript(now, source.Source, chunk.nextOffset, committed)
 		}
 		return result, nil
 	}
@@ -426,6 +435,9 @@ func (i *Ingestor) applyParsedChunk(
 				return true, errors.Join(err, stateErr)
 			}
 			conflictState.Integrity.ConflictSnapshot = conflict
+			if conflictState.Claude != nil {
+				conflictState.Claude.HadConflict = true
+			}
 			encoded, stateErr := json.Marshal(conflictState)
 			if stateErr != nil {
 				return true, errors.Join(err, stateErr)
@@ -448,7 +460,8 @@ func (i *Ingestor) applyParsedChunk(
 			// quiet-period retry scheduled above.
 			result.RetryAt = nil
 			if source.BindingState == domain.UsageBindingFinalizing {
-				return true, i.completeBinding(ctx, source.Source.BindingID, now)
+				_, err := i.completeBinding(ctx, source.Source.BindingID, now)
+				return true, err
 			}
 			return true, nil
 		}
@@ -749,9 +762,8 @@ func (i *Ingestor) retrySource(
 	return result, errors.Errorf("usage source %d: %w", source.ID, cause)
 }
 
-func (i *Ingestor) completeBinding(ctx context.Context, bindingID int64, now time.Time) error {
-	_, err := i.store.CompleteUsageBindingIfSettled(ctx, bindingID, now)
-	return err
+func (i *Ingestor) completeBinding(ctx context.Context, bindingID int64, now time.Time) (bool, error) {
+	return i.store.CompleteUsageBindingIfSettled(ctx, bindingID, now)
 }
 
 func isDisposableClaudeTranscript(source domain.UsageSourceRecord, state *parserStateEnvelope) bool {
@@ -761,28 +773,62 @@ func isDisposableClaudeTranscript(source domain.UsageSourceRecord, state *parser
 
 func shouldDeleteDisposableClaude(source domain.UsageSourceRecord, state *parserStateEnvelope, lastErrorCode string) bool {
 	return isDisposableClaudeTranscript(source, state) &&
+		!state.Claude.HadConflict &&
 		lastErrorCode != domain.UsageErrorSourceEventConflict &&
 		lastErrorCode != domain.UsageErrorArtifactReplaced
 }
 
-func (i *Ingestor) removeDisposableTranscript(source domain.UsageSourceRecord) {
+func (i *Ingestor) removeDisposableTranscript(
+	now time.Time,
+	source domain.UsageSourceRecord,
+	committedOffset int64,
+	committed transcriptSnapshot,
+) (more bool, retryAt *time.Time) {
+	retryLater := func() (bool, *time.Time) {
+		at := now.Add(retryDelay(1))
+		return false, &at
+	}
 	info, err := os.Lstat(source.ArtifactPath)
-	if err != nil || !info.Mode().IsRegular() {
-		return
+	if errors.Is(err, os.ErrNotExist) {
+		i.removeEmptyClaudeProjectDir(source.ArtifactPath)
+		return false, nil
+	}
+	if err != nil {
+		return retryLater()
+	}
+	if !info.Mode().IsRegular() {
+		return false, nil
 	}
 	f, err := i.openTranscript(source.ArtifactPath) //nolint:gosec // path was validated at registration.
-	if err != nil {
-		return
+	if errors.Is(err, os.ErrNotExist) {
+		i.removeEmptyClaudeProjectDir(source.ArtifactPath)
+		return false, nil
 	}
-	identity, idErr := usagesvc.SourceIdentityFromFile(f)
+	if err != nil {
+		return retryLater()
+	}
+	statInfo, statErr := f.Stat()
+	unchanged, checkErr := transcriptSnapshotUnchanged(f, committedOffset, committed)
 	_ = f.Close()
-	if idErr != nil || identity != source.FileIdentity {
-		return
+	if statErr != nil || checkErr != nil {
+		return retryLater()
+	}
+	if !unchanged {
+		if statInfo.Size() != committed.size {
+			return true, nil
+		}
+		at := now.Add(i.finalizationWait)
+		return false, &at
 	}
 	if err := os.Remove(source.ArtifactPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return
+		return retryLater()
 	}
-	parent := filepath.Dir(source.ArtifactPath)
+	i.removeEmptyClaudeProjectDir(source.ArtifactPath)
+	return false, nil
+}
+
+func (i *Ingestor) removeEmptyClaudeProjectDir(transcriptPath string) {
+	parent := filepath.Dir(transcriptPath)
 	if isDirectChildDir(i.claudeProjects, parent) {
 		if dirInfo, err := os.Lstat(parent); err == nil && dirInfo.Mode().IsDir() {
 			_ = os.Remove(parent)
