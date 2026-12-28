@@ -1061,9 +1061,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// no PR tab is open.
 	const prSummaryQuery = useSessionScmSummary(session?.id, prTabs.open.length > 0 && Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	const prSummaries = prSummaryQuery.data?.prs;
-	const remoteWorkspaces = useRemoteWorkspaces({ enabled: false }).data;
+	const routedHostIds = useMemo(() => (hostId ? [hostId] : undefined), [hostId]);
+	const remoteWorkspaces = useRemoteWorkspaces({ enabled: false, cachedHostIds: routedHostIds }).data;
 	const remoteSessionWorkspace = hostId ? remoteWorkspaces?.find((workspace) => workspace.hostId === hostId && workspace.id === session?.workspaceId) : undefined;
-	const chatPROwners = useChatPROwners(session, (routedWorkspace ?? sessionWorkspace ?? remoteSessionWorkspace)?.sessions, prSummaries);
+	const claimantSession = remoteSessionWorkspace?.sessions.find((candidate) => candidate.id === session?.id) ?? session;
+	const chatPROwners = useChatPROwners(claimantSession, (routedWorkspace ?? sessionWorkspace ?? remoteSessionWorkspace)?.sessions, prSummaries);
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
 		if (sessionPRUrls === undefined) return;
