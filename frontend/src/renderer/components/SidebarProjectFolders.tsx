@@ -3,7 +3,7 @@ import { DndContext, PointerSensor, pointerWithin, useDroppable, useSensor, useS
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Pin, Trash2 } from "@/components/app-icons";
-import { createFolder, deleteFolder, moveSessionToFolder, renameFolder, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
+import { createFolder, deleteFolder, folderOfSession, moveSessionToFolder, renameFolder, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
@@ -370,6 +370,22 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal, bui
 
 const fileable = () => true;
 
+type PendingDrop = { pinned: boolean; done: Promise<unknown> };
+// Outside the list, so a drop still being saved survives the list folding away and remounting.
+const pendingDrops = new Map<string, PendingDrop>();
+
+/** Runs a session's drops one after another. One that only files skips after a failed one, which already said so. */
+function queueDrop(sessionKey: string, pinned: boolean, run: () => Promise<unknown>, skipAfterFailure: boolean): Promise<unknown> {
+	const before = pendingDrops.get(sessionKey)?.done;
+	const done = !before ? run() : skipAfterFailure ? before.then(run, () => undefined) : before.catch(() => undefined).then(run);
+	const drop = { pinned, done };
+	pendingDrops.set(sessionKey, drop);
+	void done.catch(() => undefined).then(() => {
+		if (pendingDrops.get(sessionKey) === drop) pendingDrops.delete(sessionKey);
+	});
+	return done;
+}
+
 /** The drop target for "no folder": everywhere in the project that is not a folder. */
 export const PROJECT_ROOT_DROP_ID = "project-root";
 export const FOLDER_HOME_DROP_ID = "project-root-home";
@@ -412,28 +428,17 @@ export function ProjectFolderDrag({ scope, folders, pinnedFolderId, sessionOf, c
 	const queryClient = useQueryClient();
 	const { mutateAsync: pinSession } = usePinSession();
 	const { mutateAsync: unpinSession } = useUnpinSession();
-	const pinRequests = useRef(new Map<string, { pinned: boolean; done: Promise<unknown> }>());
 	const sensors = useSensors(useSensor(PointerSensor, DRAG_SENSOR_OPTIONS));
 	const [dragging, setDragging] = useState(false);
 	const [dropId, setDropId] = useState<string | null>(null);
 	const homeRef = useContext(FolderHomeContext);
 	const filedIn = (sessionKey: string) => folders.find((folder) => folder.sessionKeys.includes(sessionKey))?.id ?? PROJECT_ROOT_DROP_ID;
-	// Until a pin request and its refetch finish, the row still shows its old state, so a second drop reads the requested one.
+	// Until a drop and its refetch finish, the row still shows its old state, so the next drop reads the requested one.
 	const isPinned = (sessionKey: string) => {
-		const requested = pinRequests.current.get(sessionKey);
-		if (requested) return requested.pinned;
+		const pending = pendingDrops.get(sessionKey);
+		if (pending) return pending.pinned;
 		const session = sessionOf(sessionKey);
 		return session !== undefined && isPinnedWorker(session);
-	};
-	const setPinned = (sessionKey: string, session: WorkspaceSession, pinned: boolean) => {
-		const before = pinRequests.current.get(sessionKey)?.done ?? Promise.resolve();
-		const done = before.catch(() => undefined).then(() => (pinned ? pinSession(session) : unpinSession(session)));
-		const request = { pinned, done };
-		pinRequests.current.set(sessionKey, request);
-		void done.catch(() => undefined).then(() => {
-			if (pinRequests.current.get(sessionKey) === request) pinRequests.current.delete(sessionKey);
-		});
-		return done;
 	};
 	const failed = (error: unknown) => useUiStore.getState().showGlobalToast(t("shell.couldNotUpdateFolders"), apiErrorMessage(error), "error");
 	const target = (sessionKey: string, overId: string | undefined) => {
@@ -446,14 +451,18 @@ export function ProjectFolderDrag({ scope, folders, pinnedFolderId, sessionOf, c
 		const session = sessionOf(sessionKey);
 		if (!session) return;
 		if (id === pinnedFolderId) {
-			void setPinned(sessionKey, session, true).catch(failed);
+			void queueDrop(sessionKey, true, () => pinSession(session), false).catch(failed);
 			return;
 		}
-		const file = () => {
-			if (canFile(sessionKey) && id !== filedIn(sessionKey)) void moveSessionToFolder(queryClient, scope, sessionKey, id === PROJECT_ROOT_DROP_ID ? null : id);
+		const folderId = id === PROJECT_ROOT_DROP_ID ? null : id;
+		const file = async () => {
+			if (canFile(sessionKey) && folderOfSession(queryClient, scope, sessionKey) !== folderId) await moveSessionToFolder(queryClient, scope, sessionKey, folderId);
 		};
-		if (isPinned(sessionKey)) void setPinned(sessionKey, session, false).then(file, failed);
-		else file();
+		const run = isPinned(sessionKey) ? async () => {
+			await unpinSession(session);
+			await file();
+		} : file;
+		void queueDrop(sessionKey, false, run, run === file).catch(failed);
 	};
 	const showTarget = (id: string | null) => {
 		setDropId(id);

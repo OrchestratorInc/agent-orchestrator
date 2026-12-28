@@ -943,6 +943,14 @@ export const SidebarV2 = memo(function SidebarV2({
 		}
 		lastSelection.current = activeListKey;
 	}, [activeListKey, collapsedPlaces, expandedBots, listedBots, nestedOwners, listEntries, pinnedKeys, setPlaceCollapsed, setWorkersExpanded, setSessionsOpen, setPinnedOpen, sharedSections, setSharedOpen, setSharerCollapsed]);
+	const revealedOnMount = useRef(false);
+	useEffect(() => {
+		if (revealedOnMount.current || !activeListKey) return;
+		const owner = nestedOwners.get(activeListKey) ?? (listEntries.some((entry) => entry.key === activeListKey) ? null : undefined);
+		if (owner === undefined) return;
+		revealedOnMount.current = true;
+		pendingReveal.current ??= { owner, key: activeListKey };
+	}, [activeListKey, listEntries, nestedOwners]);
 	useEffect(() => {
 		const reveal = pendingReveal.current;
 		if (reveal && openFolderOf(reveal.owner, reveal.key)) pendingReveal.current = null;
