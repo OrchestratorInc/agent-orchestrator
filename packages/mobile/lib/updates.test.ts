@@ -3,6 +3,7 @@ import {
 	checkAndDownload,
 	CHECK_STALE_MS,
 	describeUpdateRow,
+	downloadsOnMeteredLink,
 	importantNumber,
 	latestTime,
 	manifestConfig,
@@ -97,6 +98,17 @@ describe("checkAndDownload", () => {
 			fetchUpdateAsync: vi.fn(async () => ({ isNew: true, isRollBackToEmbedded: false }) as never),
 		});
 		expect(await checkAndDownload(a)).toEqual({ kind: "downloaded" });
+	});
+
+	it("leaves an ordinary update for Wi-Fi on a metered link, but not an important one", async () => {
+		const update = (importantUpdate: number) => api({
+			checkForUpdateAsync: vi.fn(async () => ({ isAvailable: true, isRollBackToEmbedded: false, manifest: { extra: { expoClient: { extra: { importantUpdate } } } } }) as never),
+			fetchUpdateAsync: vi.fn(async () => ({ isNew: true, isRollBackToEmbedded: false }) as never),
+		});
+		const ordinary = update(2);
+		expect(await checkAndDownload(ordinary, (check) => downloadsOnMeteredLink(check, 2))).toEqual({ kind: "deferred" });
+		expect(ordinary.fetchUpdateAsync).not.toHaveBeenCalled();
+		expect(await checkAndDownload(update(3), (check) => downloadsOnMeteredLink(check, 2))).toEqual({ kind: "downloaded" });
 	});
 
 	it("treats a rollback directive as something to restart into", async () => {
