@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -47,6 +49,7 @@ func createFollowUp(ctx context.Context, q *gen.Queries, f domain.OrchestratorFo
 // admitPRWatch checks a new PR watch. The writer lock serializes admission with all other writes to the watch
 // list. Every open watch counts, including one that matched but is not delivered yet and one in an archived
 // orchestrator, so no limit can be passed later. A PR a live worker tracks costs no request, so it uses up no limit.
+// Orchestrator's own watch on a worker's PR is always admitted, so a full list never hides that the PR needs the user.
 func admitPRWatch(ctx context.Context, q *gen.Queries, f domain.OrchestratorFollowUp) error {
 	open, err := q.ListAllOpenOrchestratorPRWatches(ctx)
 	if err != nil {
@@ -61,18 +64,20 @@ func admitPRWatch(ctx context.Context, q *gen.Queries, f domain.OrchestratorFoll
 	for _, other := range open {
 		otherRef, _ := domain.ParsePRWatchRef(other.RelatedRef)
 		key := otherRef.Key()
-		if other.ProjectID == string(f.ProjectID) && key == ref.Key() && other.MatchEvent == string(f.MatchEvent) {
+		if other.ProjectID == string(f.ProjectID) && key == ref.Key() && other.MatchEvent == string(f.MatchEvent) &&
+			(f.MatchEvent != domain.PRWatchNeedsUser || ownPRWatch(domain.FollowUpRequester(other.RequestedBy)) == ownPRWatch(f.RequestedBy)) {
 			return domain.ErrDuplicatePRWatch
 		}
 		if tracked[key] {
 			continue
 		}
 		watched[key] = true
-		if other.ProjectID == string(f.ProjectID) {
+		if other.ProjectID == string(f.ProjectID) &&
+			!followsWorkerPR(domain.FollowUpEvent(other.MatchEvent), domain.FollowUpRequester(other.RequestedBy), other.PRSeen) {
 			mine[key] = true
 		}
 	}
-	if tracked[ref.Key()] {
+	if tracked[ref.Key()] || followsWorkerPR(f.MatchEvent, f.RequestedBy, f.PRSeen) {
 		return nil
 	}
 	if !watched[ref.Key()] && len(watched) >= domain.MaxWatchedPRs {
@@ -314,8 +319,10 @@ func (s *Store) MatchPRWatch(ctx context.Context, id, outcome, seen string, at t
 	return n > 0, nil
 }
 
-// AttachNeedsUserWatch returns the project's one open needs_user watch on f's PR, with f's instruction, and creates it
-// when there is none. A new one starts from what the last one saw, so a moment already told is not told again.
+// AttachNeedsUserWatch adds f to the project's open needs_user watch on its PR and creates that watch when there is none.
+// The user's watch and the orchestrator's own stay apart, so each keeps its instruction; both fire in one wake. The
+// standard instruction needs no watch next to another. A new watch starts from what the last one saw, so a moment
+// already told is not told again.
 func (s *Store) AttachNeedsUserWatch(ctx context.Context, f domain.OrchestratorFollowUp) (domain.OrchestratorFollowUp, error) {
 	f = f.WithDefaults()
 	if err := f.Validate(); err != nil {
@@ -327,47 +334,71 @@ func (s *Store) AttachNeedsUserWatch(ctx context.Context, f domain.OrchestratorF
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, errors.Errorf("list needs_user watches on %s: %w", f.RelatedRef, err)
 	}
-	if len(rows) == 0 {
+	var same, other *domain.OrchestratorFollowUp
+	for _, row := range rows {
+		old := followUpFromGen(row)
+		f.PRSeen = old.PRSeen
+		switch {
+		case old.Status != domain.FollowUpOpen:
+		case ownPRWatch(old.RequestedBy) == ownPRWatch(f.RequestedBy):
+			same = &old
+		default:
+			other = &old
+		}
+	}
+	if same != nil {
+		return s.joinNeedsUserWatch(ctx, *same, f.Instruction)
+	}
+	if other != nil && ownPRWatch(f.RequestedBy) && f.Instruction == prwatch.NeedsUserInstruction {
+		return *other, nil
+	}
+	if other == nil || ownPRWatch(f.RequestedBy) || other.Instruction != prwatch.NeedsUserInstruction || !other.DueAt.IsZero() {
 		return createFollowUp(ctx, s.qw, f)
 	}
-	last := followUpFromGen(rows[len(rows)-1])
-	f.PRSeen = last.PRSeen
-	if last.Status != domain.FollowUpOpen {
-		return createFollowUp(ctx, s.qw, f)
-	}
-	if last.RequestedBy != domain.FollowUpRequestedByUser && f.RequestedBy == domain.FollowUpRequestedByUser && last.DueAt.IsZero() {
-		// The user asked for what Orchestrator already follows: theirs, which they see, takes its place.
-		var created domain.OrchestratorFollowUp
-		err := s.inTx(ctx, "replace needs_user watch", func(q *gen.Queries) error {
-			if _, err := q.CloseOrchestratorFollowUp(ctx, gen.CloseOrchestratorFollowUpParams{
-				Status: string(domain.FollowUpSatisfied), ClosedAt: nullTime(f.CreatedAt.UTC()), ID: last.ID,
-			}); err != nil {
-				return err
-			}
-			var err error
-			created, err = createFollowUp(ctx, q, f)
+	// The user asked for what Orchestrator already follows: theirs, which they see, takes its place.
+	var created domain.OrchestratorFollowUp
+	err = s.inTx(ctx, "replace needs_user watch", func(q *gen.Queries) error {
+		if _, err := q.CloseOrchestratorFollowUp(ctx, gen.CloseOrchestratorFollowUpParams{
+			Status: string(domain.FollowUpSatisfied), ClosedAt: nullTime(f.CreatedAt.UTC()), ID: other.ID,
+		}); err != nil {
 			return err
-		})
-		return created, err
-	}
-	if last.RequestedBy == domain.FollowUpRequestedByUser {
-		return last, nil
-	}
-	instruction, fits := prwatch.JoinInstruction(last.Instruction, f.Instruction, domain.MaxReportTextCharacters)
+		}
+		var err error
+		created, err = createFollowUp(ctx, q, f)
+		return err
+	})
+	return created, err
+}
+
+func (s *Store) joinNeedsUserWatch(ctx context.Context, f domain.OrchestratorFollowUp, added string) (domain.OrchestratorFollowUp, error) {
+	instruction, fits := prwatch.JoinInstruction(f.Instruction, added, domain.MaxReportTextCharacters)
 	if !fits {
 		return domain.OrchestratorFollowUp{}, domain.ErrPRWatchInstructionLimit
 	}
-	if instruction == last.Instruction {
-		return last, nil
+	if instruction == f.Instruction {
+		return f, nil
 	}
-	row, err := s.qw.SetOrchestratorFollowUpInstruction(ctx, gen.SetOrchestratorFollowUpInstructionParams{Instruction: instruction, ID: last.ID})
+	row, err := s.qw.SetOrchestratorFollowUpInstruction(ctx, gen.SetOrchestratorFollowUpInstructionParams{Instruction: instruction, ID: f.ID})
 	if err != nil {
-		return domain.OrchestratorFollowUp{}, errors.Errorf("update needs_user watch %s: %w", last.ID, err)
+		return domain.OrchestratorFollowUp{}, errors.Errorf("update needs_user watch %s: %w", f.ID, err)
 	}
 	return followUpFromGen(row), nil
 }
 
-// SetWorkerPRWatches gives every open PR an orchestrator's worker is fixing its needs_user watch.
+// ownPRWatch reports a watch the orchestrator set for itself. One without a recorded requester counts as the user's.
+func ownPRWatch(by domain.FollowUpRequester) bool {
+	return by == domain.FollowUpRequestedByOrchestrator
+}
+
+// followsWorkerPR reports the needs_user watch Orchestrator keeps on a PR one of its workers fixed, which uses up none
+// of the orchestrator's limit, also after the worker ended.
+func followsWorkerPR(event domain.FollowUpEvent, by domain.FollowUpRequester, prSeen string) bool {
+	var seen prwatch.Seen
+	return event == domain.PRWatchNeedsUser && ownPRWatch(by) && json.Unmarshal([]byte(prSeen), &seen) == nil && seen.Needs.Worked
+}
+
+// SetWorkerPRWatches gives every open PR an orchestrator's worker is fixing its needs_user watch, and sets it again after
+// it fired until the PR is merged or closed, also without its worker.
 func (s *Store) SetWorkerPRWatches(ctx context.Context, now time.Time) error {
 	rows, err := s.qr.ListWorkerPRsWithoutWatch(ctx)
 	if err != nil {
@@ -424,7 +455,11 @@ func (s *Store) ListTrackedPRs(ctx context.Context) (map[string]ports.TrackedPR,
 		if err != nil {
 			return nil, err
 		}
-		tracked := ports.TrackedPR{Ref: ref, Handled: row.Handled, PR: watchedFromStored(prRowFromGen(row.PR), comments, reviews)}
+		checks, err := s.ListChecks(ctx, row.PR.URL)
+		if err != nil {
+			return nil, err
+		}
+		tracked := ports.TrackedPR{Ref: ref, Handled: row.Handled, PR: watchedFromStored(prRowFromGen(row.PR), len(checks) > 0, comments, reviews)}
 		worker := prwatch.Worker{
 			Fixing: row.Handled && row.ActivityState != domain.ActivityExited,
 			Busy:   row.ActivityState == domain.ActivityActive,
@@ -445,7 +480,7 @@ func (s *Store) ListTrackedPRs(ctx context.Context) (map[string]ports.TrackedPR,
 	return out, nil
 }
 
-func watchedFromStored(pr domain.PullRequest, comments []domain.PullRequestComment, reviews []domain.PullRequestReview) ports.WatchedPR {
+func watchedFromStored(pr domain.PullRequest, hasChecks bool, comments []domain.PullRequestComment, reviews []domain.PullRequestReview) ports.WatchedPR {
 	out := ports.WatchedPR{
 		Read: ports.WatchedPRFound, Merged: pr.Merged, Closed: pr.Closed, HeadSHA: pr.HeadSHA,
 		Needs: prwatch.Facts{Draft: pr.Draft, Review: string(pr.Review), Merge: string(pr.Mergeability), Queued: pr.MergeQueue != nil, CommentsPartial: pr.ReviewPartial},
@@ -458,10 +493,14 @@ func watchedFromStored(pr domain.PullRequest, comments []domain.PullRequestComme
 	case domain.CIPending:
 		out.CI = ports.WatchedCIPending
 	default:
-		// GitHub calls a head mergeable without a result only when nothing is expected to run on it.
-		if pr.Mergeability == domain.MergeMergeable {
+		// GitHub calls a head mergeable without a result only when nothing is expected to run on it. Checks that start
+		// late are waited for by the watch.
+		if pr.Mergeability == domain.MergeMergeable || !hasChecks {
 			out.CI = ports.WatchedCINone
 		}
+	}
+	if pr.Mergeability == domain.MergeUnknown && strings.EqualFold(pr.ProviderMergeStateStatus, "BEHIND") {
+		out.Needs.Merge = prwatch.MergeBehind
 	}
 	for _, c := range comments {
 		if contract.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {

@@ -181,6 +181,8 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 		out.Needs.Merge = prwatch.MergeConflicting
 	case str(pr["mergeStateStatus"]) == "BLOCKED":
 		out.Needs.Merge = prwatch.MergeBlocked
+	case str(pr["mergeStateStatus"]) == "BEHIND":
+		out.Needs.Merge = prwatch.MergeBehind
 	case str(pr["mergeable"]) == "MERGEABLE" && (str(pr["mergeStateStatus"]) == "CLEAN" || str(pr["mergeStateStatus"]) == "HAS_HOOKS"):
 		out.Needs.Merge = prwatch.MergeMergeable
 	}

@@ -26,12 +26,17 @@ const (
 	MergeMergeable   = "mergeable"
 	MergeConflicting = "conflicting"
 	MergeBlocked     = "blocked"
+	// MergeBehind is a PR that only needs its branch updated with the base branch before it can merge.
+	MergeBehind = "behind"
 )
 
 const (
 	toldReview = "ready_for_review"
 	toldMerge  = "ready_to_merge"
+	toldUpdate = "needs_update"
 	toldStuck  = "stuck:"
+	// toldLeft is said once for a PR no worker is on, whatever is pushed to it, until it is ready or a worker takes it.
+	toldLeft = toldStuck + "left"
 )
 
 // Facts are what a needs_user watch needs to know of an open PR besides its head and CI.
@@ -76,7 +81,7 @@ type Attention struct {
 
 // Waiting reports whether time alone, without a change of the PR, can still make the watch say that it is stuck.
 func (a Attention) Waiting() bool {
-	return a.Worked && a.Problem != "" && a.Told != toldStuck+a.Problem
+	return a.Worked && a.Problem != "" && a.Told != toldStuck+a.Problem && a.Told != toldLeft
 }
 
 // NeedsUserSteps are the PR events that are only a step on the way while a worker fixes the PR.
@@ -132,6 +137,9 @@ func attend(before Attention, pr WatchedPR, now time.Time) (string, Attention) {
 	switch {
 	case f.Worker.Fixing:
 		after.Worked, after.Left = true, time.Time{}
+		if after.Told == toldLeft {
+			after.Told = ""
+		}
 	case after.Worked && after.Left.IsZero():
 		after.Left = now
 	}
@@ -177,13 +185,23 @@ func attend(before Attention, pr WatchedPR, now time.Time) (string, Attention) {
 			checks += ", it is approved"
 		}
 		return "It is ready to merge: " + checks + " and nothing blocks it." + unsure, after
+	case f.Merge == MergeBehind:
+		if f.Worker.Busy || after.Told == toldUpdate {
+			return "", after
+		}
+		after.Told = toldUpdate
+		if f.Review == ReviewApproved {
+			checks += ", it is approved"
+		}
+		return "It is ready except that its branch is behind the base branch: " + checks + " and only an update of the branch is missing before it can merge." + unsure, after
 	}
 	return "", after
 }
 
 func attendProblem(after Attention, pr WatchedPR, kind, text string, now time.Time) (string, Attention) {
 	f := pr.Needs
-	if after.Told == toldMerge || (after.Told == toldReview && kind == "changes") {
+	answer := f.OpenComments || (f.Review == ReviewChangesRequested && !f.Rereview)
+	if after.Told == toldMerge || after.Told == toldUpdate || (after.Told == toldReview && answer) {
 		after.Told = ""
 	}
 	key := kind + ":" + pr.HeadSHA
@@ -197,10 +215,10 @@ func attendProblem(after Attention, pr WatchedPR, kind, text string, now time.Ti
 		return "", after
 	}
 	if !f.Worker.Fixing {
-		if now.Sub(after.Left) < ReleaseGrace {
+		if after.Told == toldLeft || now.Sub(after.Left) < ReleaseGrace {
 			return "", after
 		}
-		after.Told = toldStuck + key
+		after.Told = toldLeft
 		return "It is stuck: " + text + ", and no worker is on it any more.", after
 	}
 	if f.Worker.Busy || now.Sub(after.ProblemSince) < StuckAfter || f.Worker.BlockedAt.After(after.Since) || now.Before(f.Worker.WaitingUntil) {

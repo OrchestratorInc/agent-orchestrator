@@ -446,3 +446,144 @@ func TestCommentsLeftJustBeforeTheWorkerEndedAreToldAfterTheGrace(t *testing.T) 
 	r.look(needs.ReleaseGrace, 1, "nobody took it over")
 	r.lastWakeHas("review comments are still open")
 }
+
+func TestAPRWithoutChecksIsToldForReview(t *testing.T) {
+	r := newPRRig(t)
+	r.watch(domain.PRWatchCIFinished, domain.FollowUpRequestedByOrchestrator, "review it when green")
+	r.observe(domain.CIUnknown, domain.ReviewRequired, domain.MergeBlocked)
+	r.look(time.Minute, 0, "checks may still start")
+	r.look(needs.NoChecksGrace, 1, "none started")
+	r.lastWakeHas("It is ready for review: it has no checks and it needs a person's approval.")
+	r.lastWakeHas("review it when green")
+}
+
+func TestChecksWithoutAResultAreNotMissingChecks(t *testing.T) {
+	r := newPRRig(t)
+	r.pr.CI, r.pr.Review, r.pr.Mergeability, r.pr.UpdatedAt = domain.CIUnknown, domain.ReviewRequired, domain.MergeBlocked, r.now
+	checks := []domain.PullRequestCheck{{Name: "build", CommitHash: "one", Status: domain.PRCheckUnknown, CreatedAt: r.now}}
+	if err := r.store.WriteSCMObservation(r.ctx, r.pr, checks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	r.look(time.Minute, 0, "a check without a result")
+	r.look(time.Hour, 0, "still without a result")
+}
+
+func TestAnEndedWorkersPRIsFollowedUntilItIsMerged(t *testing.T) {
+	r := newPRRig(t)
+	r.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatchLimit = 1 })
+	r.look(time.Minute, 0, "checks running")
+	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
+	r.github.pr = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", CI: ports.WatchedCIPassed,
+		Needs: needs.Facts{Review: needs.ReviewRequired, Merge: needs.MergeBlocked}}
+	r.look(time.Hour, 1, "needs a review")
+	r.lastWakeHas("It is ready for review")
+	r.watch(domain.PRWatchNewCommits, domain.FollowUpRequestedByUser, "tell the user")
+	r.look(time.Hour, 1, "still waiting for the review")
+	r.github.pr.Needs = needs.Facts{Review: needs.ReviewApproved, Merge: needs.MergeMergeable}
+	r.look(time.Hour, 2, "approved")
+	r.lastWakeHas("It is ready to merge")
+	r.look(time.Hour, 2, "not merged yet")
+	r.github.pr.Merged = true
+	r.look(time.Hour, 2, "merged")
+	r.look(time.Hour, 2, "long merged")
+	if open := r.openPRWatches(); len(open) != 0 {
+		t.Fatalf("open after the merge = %+v, want none", open)
+	}
+}
+
+func TestAnEndedWorkersWatchStaysCanceledAndEndsWithAHiddenPR(t *testing.T) {
+	for name, end := range map[string]func(r *prRig){
+		"canceled": func(r *prRig) {
+			if _, err := r.store.CloseOrchestratorFollowUp(r.ctx, r.openPRWatches()[0].ID, domain.FollowUpCanceled, r.now); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"hidden": func(r *prRig) {
+			r.github.pr = ports.WatchedPR{Read: ports.WatchedPRUnreadable}
+			for range needs.MaxMisses {
+				r.now = r.now.Add(time.Hour)
+				if err := r.watcher.Pass(r.ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.look(time.Minute, 1, "GitHub does not show it")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newPRRig(t)
+			r.look(time.Minute, 0, "checks running")
+			r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
+			end(r)
+			r.look(time.Hour, len(r.delivery.sent), "later")
+			if open := r.openPRWatches(); len(open) != 0 {
+				t.Fatalf("open = %+v, want none", open)
+			}
+		})
+	}
+}
+
+func TestAnsweredReviewCommentsMakeItReadyForReviewAgain(t *testing.T) {
+	r := newPRRig(t)
+	observe := func(comments ...domain.PullRequestComment) {
+		r.pr.CI, r.pr.Review, r.pr.Mergeability, r.pr.UpdatedAt = domain.CIPassing, domain.ReviewRequired, domain.MergeBlocked, r.now
+		if err := r.store.WriteSCMObservation(r.ctx, r.pr, nil, nil, nil, comments, ports.ReviewWriteReplace); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe()
+	r.look(time.Minute, 1, "needs a review")
+	comment := domain.PullRequestComment{ID: "c1", ThreadID: "t1", Author: "ann", File: "a.go", Line: 3, Body: "rename this", CreatedAt: r.now}
+	observe(comment)
+	r.look(time.Minute, 1, "the worker answers the comment")
+	comment.Resolved = true
+	observe(comment)
+	r.look(time.Minute, 2, "answered")
+	r.lastWakeHas("It is ready for review")
+}
+
+func TestAPRBehindItsBaseIsTold(t *testing.T) {
+	r := newPRRig(t)
+	r.pr.ProviderMergeable, r.pr.ProviderMergeStateStatus = "MERGEABLE", "BEHIND"
+	r.observe(domain.CIPassing, domain.ReviewApproved, domain.MergeUnknown)
+	r.look(time.Minute, 1, "behind")
+	r.lastWakeHas("its branch is behind the base branch")
+	r.look(time.Hour, 1, "still behind")
+	r.pr.HeadSHA, r.pr.ProviderMergeStateStatus = "two", "CLEAN"
+	r.observe(domain.CIPassing, domain.ReviewApproved, domain.MergeMergeable)
+	r.look(time.Minute, 2, "updated")
+	r.lastWakeHas("It is ready to merge")
+}
+
+func TestTheUsersAndTheOrchestratorsInstructionsAreBothKept(t *testing.T) {
+	user, own := domain.FollowUpRequestedByUser, domain.FollowUpRequestedByOrchestrator
+	for name, set := range map[string]func(r *prRig){
+		"the user first": func(r *prRig) {
+			r.watch(domain.PRWatchNeedsUser, user, "tell the user it can merge")
+			r.watch(domain.PRWatchCIFinished, own, "start the deploy worker")
+		},
+		"the orchestrator first": func(r *prRig) {
+			r.watch(domain.PRWatchCIFinished, own, "start the deploy worker")
+			r.watch(domain.PRWatchNeedsUser, user, "tell the user it can merge")
+		},
+		"set before the worker took it": func(r *prRig) {
+			r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
+			r.watch(domain.PRWatchCIFinished, own, "start the deploy worker")
+			r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = false })
+			r.watch(domain.PRWatchNeedsUser, user, "tell the user it can merge")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newPRRig(t)
+			set(r)
+			r.look(time.Minute, 0, "checks running")
+			if shown, err := r.svc.ListProject(r.ctx, "proj"); err != nil || len(shown) != 1 || shown[0].Instruction != "tell the user it can merge" {
+				t.Fatalf("shown to the user = %+v, %v; want their watch as they set it", shown, err)
+			}
+			r.observe(domain.CIPassing, domain.ReviewApproved, domain.MergeMergeable)
+			r.look(time.Minute, 1, "ready")
+			r.lastWakeHas("tell the user it can merge")
+			r.lastWakeHas("start the deploy worker")
+			r.look(time.Hour, 1, "told once")
+		})
+	}
+}

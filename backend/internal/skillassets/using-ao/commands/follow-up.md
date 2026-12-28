@@ -122,8 +122,9 @@ user's GitHub account can see. `<pr-event>` is:
 - `closed`: it was merged or closed.
 - `needs_user`: a person has to act: it is ready for review (checks passed, a
   person's approval is missing), ready to merge (checks passed, approved if
-  needed, no conflicts), or stuck. Each moment is told once, and again only
-  after the PR stopped being ready. Use this unless you need another event.
+  needed, no conflicts), ready except for an update from its base branch, or
+  stuck. Each moment is told once, and again only after the PR stopped being
+  ready. Use this unless you need another event.
 
 ### PRs your workers are fixing
 
@@ -137,11 +138,13 @@ to merge, or stuck: the worker sat on a problem for 30 minutes, or left it.
   nothing. If both instructions together are over 1000 characters, it is refused
   and nothing changes: shorten yours, or cancel that watch first.
 - One the user asked for (`--requested-by user`) keeps its exact event, such as
-  "tell me when CI finishes".
-- If the worker ends or releases the PR, the watch stays, and Orchestrator looks
-  at the PR on GitHub from then on.
+  "tell me when CI finishes". The user's `needs_user` watch and your own
+  instructions are kept apart, and one wake carries both.
+- If the worker ends or releases the PR, the watch stays, also after it fired,
+  until the PR is merged or closed. Orchestrator looks at the PR on GitHub from
+  then on.
 - These use up none of your PR limit and need no PR watch. Canceling the
-  automatic one does not last: it is set again while a worker is on the PR.
+  automatic one does not last while a worker is on the PR: it is set again.
 
 Orchestrator looks about every 5 minutes, or 15 and more when GitHub's hourly
 allowance runs low, because workers' PRs come first. The wake says what happened

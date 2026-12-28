@@ -780,9 +780,17 @@ SELECT pr.url, p.id AS project_id, CAST((
 FROM pr
 JOIN sessions AS s ON s.id = pr.session_id
 JOIN projects AS p ON p.id = s.project_id
-WHERE s.is_terminated = 0 AND s.kind = 'worker' AND s.branch != '' AND p.archived_at IS NULL
+WHERE s.kind = 'worker' AND s.branch != '' AND p.archived_at IS NULL
   AND pr.pr_state NOT IN ('merged', 'closed')
-  AND (s.auto_inject_ci OR s.auto_inject_review) AND s.started_by_user = 0 AND s.requested_output != 'routine'
+  AND s.started_by_user = 0 AND s.requested_output != 'routine'
+  AND ((s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review)) OR (
+      SELECT f.status = 'fired' AND COALESCE(json_extract(NULLIF(f.pr_seen, ''), '$.needs.worked'), 0) = 1
+        AND COALESCE(json_extract(NULLIF(f.pr_seen, ''), '$.misses'), 0) = 0
+      FROM orchestrator_follow_ups AS f
+      WHERE f.project_id = s.project_id AND f.match_event = 'needs_user'
+        AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
+      ORDER BY f.created_at DESC, f.id DESC LIMIT 1
+  ))
   AND EXISTS (SELECT 1 FROM sessions AS o WHERE o.project_id = s.project_id AND o.kind = 'orchestrator' AND o.is_terminated = 0)
   AND NOT EXISTS (
       SELECT 1 FROM orchestrator_follow_ups AS f
@@ -799,7 +807,8 @@ type ListWorkerPRsWithoutWatchRow struct {
 }
 
 // Open PRs an orchestrator's workers are fixing that no open needs_user watch of that orchestrator follows. A worker the
-// user started themselves, and a hidden routine worker, never wake the orchestrator by themselves.
+// user started themselves, and a hidden routine worker, never wake the orchestrator by themselves. A PR whose worker ended
+// or released it stays listed after its watch fired, unless the watch was canceled or GitHub no longer showed the PR.
 func (q *Queries) ListWorkerPRsWithoutWatch(ctx context.Context) ([]ListWorkerPRsWithoutWatchRow, error) {
 	rows, err := q.db.QueryContext(ctx, listWorkerPRsWithoutWatch)
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/githubci/githubcitest"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
 func TestWatchedPRCurrentChecks(t *testing.T) {
@@ -171,6 +172,9 @@ func TestWatchedPRReadsWhatStillNeedsAPerson(t *testing.T) {
 	pr["latestOpinionatedReviews"].(map[string]any)["pageInfo"] = map[string]any{"hasNextPage": true}
 	if watchedPR(pr).Needs.Rereview {
 		t.Fatal("ready for another review although some reviews were not read")
+	}
+	if needs := watchedPR(map[string]any{"mergeable": "MERGEABLE", "mergeStateStatus": "BEHIND"}).Needs; needs.Merge != prwatch.MergeBehind {
+		t.Fatalf("merge = %q, want behind", needs.Merge)
 	}
 	human := map[string]any{"login": "ann", "__typename": "User"}
 	bot := map[string]any{"login": "lint", "__typename": "Bot"}
