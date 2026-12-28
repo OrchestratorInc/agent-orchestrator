@@ -212,6 +212,8 @@ export interface CloudCpOrgMember {
 	userId: string;
 	email: string;
 	displayName: string;
+	/** Profile photo from the sign-in provider, absent when unavailable. */
+	avatarUrl?: string;
 	role: string;
 	createdAt: string;
 }
