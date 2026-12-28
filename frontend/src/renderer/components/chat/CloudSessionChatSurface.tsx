@@ -2047,9 +2047,10 @@ export function CloudSessionChatSurface({
 			confirmResumePick(pendingPick);
 		}
 	}, [resumePick, movingAccount, accountSwitch.agentMismatch, settingsLocked, modelsBlocked, pendingPick, modelsQuery.isSuccess, awaitingAgyCatalog, unavailablePick]);
+	const liveOwner = live?.canConfigure && createdSession && !accountSwitch.meUserId && !agentAccounts;
 	const modelBlockedReason = movingAccount || accountSwitch.agentMismatch
 		? appI18n.t("agentSwitch.switching")
-		: unavailablePickReason || (resumePick || (modelsBlocked && selectedId)
+		: unavailablePickReason || (resumePick || (modelsBlocked && selectedId && !liveOwner)
 			? appI18n.t(modelsQuery.isError ? "settings.models.unavailable" : "settings.models.loading") : undefined);
 	listedModelsRef.current = { models: listedModels, pendingModel, blockedReason: modelBlockedReason };
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
@@ -2362,7 +2363,8 @@ export function CloudSessionChatSurface({
 			if (shown && !afterSwitch && listed.blockedReason) throw new Error(listed.blockedReason);
 			const turnModel = cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
-			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
+			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" &&
+				(modelsQuery.data?.modes?.includes("plan") || (lock.unrecognised && !modelsQuery.data))
 				? "read-only" : lock.settingsLocked ? undefined : cloud.permissionMode;
 			const composerEpoch = !shown ? undefined : settingsRef.current.key === settingsKey ? leaseRef.current.epoch : ownEpoch;
 			const request = {
