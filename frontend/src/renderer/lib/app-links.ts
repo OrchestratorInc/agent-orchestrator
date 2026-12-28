@@ -56,8 +56,7 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 const PROJECT_SECTIONS: readonly ProjectSettingsSection[] = ["general", "agents", "sandbox", "environment", "scripts", "repositories", "instructions", "secrets", "sharing"];
 /**
  * Project settings pages only a Cloud project has, and pages a remote host's
- * project lacks (SettingsDialog's list). Instructions can be on any project,
- * depending on the daemon; the dialog itself shows General when it is not.
+ * project lacks (SettingsDialog's list). Every project has Instructions.
  */
 const CLOUD_ONLY_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["repositories", "sandbox", "secrets", "sharing"]);
 const LOCAL_MACHINE_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["scripts", "environment"]);

@@ -22795,6 +22795,56 @@ paths:
       summary: Clean up terminated session workspaces
       tags:
       - sessions
+  /api/v1/sessions/move/clone:
+    post:
+      operationId: cloneForSessionMove
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveCloneRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveCloneResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Clone the repositories of a session that moves here, or wait for the
+        clone that runs
+      tags:
+      - sessions
   /api/v1/sessions/move/import:
     post:
       operationId: importSessionMove
@@ -22836,6 +22886,32 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: Start a session moved from AO Cloud
+      tags:
+      - sessions
+  /api/v1/sessions/move/progress:
+    get:
+      operationId: getSessionMoveProgress
+      parameters:
+      - in: query
+        name: moveId
+        required: true
+        schema:
+          minLength: 1
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveProgressResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report how far a move is with each repository on this computer
       tags:
       - sessions
   /api/v1/sessions/move/targets:
@@ -32760,6 +32836,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         timeoutSeconds:
           description: 'Watch only: wake the orchestrator if it has not fired this
@@ -32967,6 +33044,9 @@ components:
           - string
         fastMode:
           type: boolean
+        folder:
+          maxLength: 80
+          type: string
         mode:
           enum:
           - tui
@@ -33900,6 +33980,7 @@ components:
           - new_commits
           - ci_finished
           - closed
+          - needs_user
           type: string
         fireMode:
           enum:
@@ -35543,6 +35624,41 @@ components:
       - path
       - status
       type: object
+    MoveCloneRequest:
+      properties:
+        destinationParent:
+          description: The folder to clone into.
+          minLength: 1
+          type: string
+        moveId:
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9._-]+$
+          type: string
+        name:
+          description: The workspace project's name; required with workspaceRemoteUrls.
+          type: string
+        remoteUrl:
+          minLength: 1
+          type: string
+        workspaceRemoteUrls:
+          description: The other repositories of a session of several, which become
+            one workspace project.
+          items:
+            type: string
+          type: array
+      required:
+      - moveId
+      - remoteUrl
+      - destinationParent
+      type: object
+    MoveCloneResponse:
+      properties:
+        projectId:
+          description: 'Absent while the clone still runs: the same request asked
+            again waits for that clone. It goes on when nobody asks.'
+          type: string
+      type: object
     MoveCompleteRequest:
       properties:
         moveId:
@@ -35771,6 +35887,17 @@ components:
       - changes
       - transcript
       type: object
+    MoveProgressResponse:
+      properties:
+        repositories:
+          description: The repositories being cloned, fetched or pushed; empty when
+            none is.
+          items:
+            $ref: '#/components/schemas/MoveRepositoryProgress'
+          type: array
+      required:
+      - repositories
+      type: object
     MoveRepository:
       properties:
         directory:
@@ -35789,6 +35916,44 @@ components:
       - repoKey
       - url
       - directory
+      type: object
+    MoveRepositoryProgress:
+      properties:
+        attempt:
+          description: The try a clone is at.
+          minimum: 1
+          type: integer
+        bytes:
+          description: What this step has moved so far, when git says.
+          format: int64
+          minimum: 0
+          type: integer
+        done:
+          type: boolean
+        percent:
+          maximum: 100
+          minimum: 0
+          type:
+          - "null"
+          - integer
+        phase:
+          description: What git does now; absent until its remote answers.
+          enum:
+          - enumerating_objects
+          - counting_objects
+          - compressing_objects
+          - receiving_objects
+          - writing_objects
+          - resolving_deltas
+          - updating_files
+          - filtering_content
+          - retrying
+          type: string
+        repository:
+          description: The repository as owner/name.
+          type: string
+      required:
+      - repository
       type: object
     MoveRequest:
       properties:
@@ -41301,6 +41466,9 @@ components:
           type: string
         fastMode:
           type: boolean
+        folder:
+          maxLength: 80
+          type: string
         harness:
           enum:
           - claude-code

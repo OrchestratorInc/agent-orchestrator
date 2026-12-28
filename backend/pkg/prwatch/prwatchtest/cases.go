@@ -75,3 +75,38 @@ func Cases() []Case {
 			Outcome: "GitHub does not show this PR to the user's account, so it is no longer watched."},
 	}
 }
+
+// NeedsUserCases covers a needs_user watch on a worker's PR.
+func NeedsUserCases() []Case {
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	fixing := prwatch.Worker{Fixing: true}
+	pr := func(ci string, needs prwatch.Facts) prwatch.WatchedPR {
+		return prwatch.WatchedPR{Read: prwatch.WatchedPRFound, HeadSHA: "head", CI: ci, Needs: needs}
+	}
+	waiting := prwatch.Attention{Worked: true, Problem: "ci:head", ProblemSince: now.Add(-prwatch.StuckAfter)}
+	return []Case{
+		{Name: "a failure its worker is on waits", Event: prwatch.PRWatchNeedsUser,
+			PR: pr(prwatch.WatchedCIFailed, prwatch.Facts{Worker: fixing}), Now: now},
+		{Name: "ready for review fires", Event: prwatch.PRWatchNeedsUser,
+			PR: pr(prwatch.WatchedCIPassed, prwatch.Facts{Review: prwatch.ReviewRequired, Merge: prwatch.MergeBlocked, Worker: fixing}), Now: now,
+			Outcome: "It is ready for review: its checks passed and it needs a person's approval."},
+		{Name: "ready to merge fires after ready for review", Event: prwatch.PRWatchNeedsUser,
+			Before: prwatch.Seen{Needs: prwatch.Attention{Told: "ready_for_review", Worked: true}},
+			PR:     pr(prwatch.WatchedCIPassed, prwatch.Facts{Review: prwatch.ReviewApproved, Merge: prwatch.MergeMergeable, Worker: fixing}), Now: now,
+			Outcome: "It is ready to merge: its checks passed, it is approved and nothing blocks it."},
+		{Name: "ready to merge is said once", Event: prwatch.PRWatchNeedsUser,
+			Before: prwatch.Seen{Needs: prwatch.Attention{Told: "ready_to_merge", Worked: true}},
+			PR:     pr(prwatch.WatchedCIPassed, prwatch.Facts{Merge: prwatch.MergeMergeable, Worker: fixing}), Now: now},
+		{Name: "stuck fires", Event: prwatch.PRWatchNeedsUser, Before: prwatch.Seen{Needs: waiting},
+			PR: pr(prwatch.WatchedCIFailed, prwatch.Facts{Worker: fixing}), Now: now,
+			Outcome: "It looks stuck: its checks fail, and its worker has done nothing about it for 30 minutes."},
+		{Name: "no checks yet is not ready", Event: prwatch.PRWatchNeedsUser,
+			PR: pr(prwatch.WatchedCINone, prwatch.Facts{Merge: prwatch.MergeMergeable}), Now: now},
+		{Name: "no checks after grace is ready", Event: prwatch.PRWatchNeedsUser,
+			Before: prwatch.Seen{Looked: true, NoChecks: "head", NoChecksAt: now.Add(-prwatch.NoChecksGrace)},
+			PR:     pr(prwatch.WatchedCINone, prwatch.Facts{Merge: prwatch.MergeMergeable}), Now: now,
+			Outcome: "It is ready to merge: it has no checks and nothing blocks it."},
+		{Name: "merged ends a needs_user watch", Event: prwatch.PRWatchNeedsUser,
+			PR: prwatch.WatchedPR{Read: prwatch.WatchedPRFound, Merged: true}, Now: now, Satisfied: true},
+	}
+}
