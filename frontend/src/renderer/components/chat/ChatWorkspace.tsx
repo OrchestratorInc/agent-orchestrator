@@ -5894,7 +5894,7 @@ export function Timeline({
 		const reports = workerUpdateIndex?.latest;
 		const items = withLaunchHarness(reports ? withSpawnedSessions(carried, reports, subagentSessions) : carried, find.gapBeforeSequence);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
+		const visible = withResponseSwitches(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped, movedReports: batchedReports.moved })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))), snapshot);
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		// After the live labels are set, since a label takes the live row a compaction would show on.
@@ -10458,7 +10458,7 @@ const sentEcho = (item: ConversationItem) =>
  * daemon refuses to roll back a turn it still holds open; the stopped banner's
  * Resume and Open shell are the way on.
  */
-function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false }: { controllerStopped?: boolean } = {}): TimelineGroup[] {
+function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false, movedReports }: { controllerStopped?: boolean; movedReports?: ReadonlySet<string> } = {}): TimelineGroup[] {
 	const byTurn = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
@@ -10635,7 +10635,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 	}
 
 	const conversation = subagentsOfConversation(snapshot.items, groups, controllerStopped);
-	const { placed, hosts, waiting } = reportsWhereTheyArrived(groups);
+	const { placed, hosts, waiting } = reportsWhereTheyArrived(groups, byTurn, movedReports);
 	const beside = turnsBeside(placed, byTurn);
 	for (const [host, reports] of hosts) beside.set(host, [...(beside.get(host) ?? []), ...reports].sort((a, b) => a.anchor - b.anchor));
 	const split = [...placed.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds)), ...waiting];
@@ -10672,23 +10672,28 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 }
 
 /** A report queued during another turn cuts that turn where it arrived; the reply to it stays where it happened. */
-function reportsWhereTheyArrived(groups: readonly TimelineGroup[]): { placed: TimelineGroup[]; hosts: Map<TimelineGroup, TimelineGroup[]>; waiting: TimelineGroup[] } {
+function reportsWhereTheyArrived(groups: readonly TimelineGroup[], byTurn: ReadonlyMap<string, ConversationTurn>, movedReports?: ReadonlySet<string>): { placed: TimelineGroup[]; hosts: Map<TimelineGroup, TimelineGroup[]>; waiting: TimelineGroup[] } {
 	const isReport = (item: ConversationItem) => item.kind === "message" && item.role === "user" && workerUpdatesOf(item).some((update) => update.state !== undefined);
 	const hosts = new Map<TimelineGroup, TimelineGroup[]>();
 	const waiting: TimelineGroup[] = [];
-	const reportTurns = new Set(groups.filter((group) => group.turnId && group.items[0] && isReport(group.items[0])));
+	const drawnElsewhere = (group: TimelineGroup) => Boolean(group.turnId && movedReports?.has(group.turnId));
+	const reportTurns = new Set(groups.filter((group) => group.turnId && !drawnElsewhere(group) && group.items[0] && isReport(group.items[0])));
 	if (reportTurns.size === 0) return { placed: [...groups], hosts, waiting };
-	const candidates = groups.filter((group) => group.turnId && !reportTurns.has(group));
+	const candidates = groups.filter((group) => group.turnId && !drawnElsewhere(group) && !reportTurns.has(group));
+	const ranAt = (group: TimelineGroup, when: number) => {
+		const turn = byTurn.get(group.turnId!);
+		return Date.parse(turn?.startedAt ?? "") <= when && (group.live || Date.parse(turn?.completedAt ?? "") > when);
+	};
 	const placed = groups.flatMap((group): TimelineGroup[] => {
 		if (!reportTurns.has(group)) return [group];
 		const moved = group.items.flatMap((item) => {
 			const arrived = carriedFromSequence.get(item) ?? item.sequence;
-			const host = isReport(item) ? candidates.findLast((other) => other.turnId !== group.turnId &&
-				other.items[0]!.sequence < arrived && (other.live || other.items.at(-1)!.sequence > arrived)) : undefined;
+			const host = isReport(item) ? candidates.findLast((other) => other.turnId !== group.turnId && ranAt(other, Date.parse(item.createdAt))) : undefined;
 			return host ? [{ item, host, arrived }] : [];
 		});
 		if (moved.length === 0) return [group];
-		const alone = moved.length === 1 && group.items.length === 1 && !group.live;
+		const settled = !group.outcome || group.outcome.state === "completed";
+		const alone = moved.length === 1 && group.items.length === 1 && !group.live && settled;
 		const reports = moved.map(({ item, host, arrived }, index): TimelineGroup => {
 			const report: TimelineGroup = alone
 				? { ...group, liveStartedAt: item.createdAt, arrivedMidTurn: true }
@@ -10701,7 +10706,7 @@ function reportsWhereTheyArrived(groups: readonly TimelineGroup[]): { placed: Ti
 		const rest = group.items.filter((item) => !movedItems.has(item));
 		const reply = { ...group, key: `${group.key}:reply`, anchor: rest[0]?.sequence ?? moved.at(-1)!.item.sequence, items: rest };
 		if (rest.length > 0) return [...reports, reply];
-		if (group.live) waiting.push(reply);
+		if (group.live || !settled) waiting.push(reply);
 		return reports;
 	});
 	return { placed, hosts, waiting };
