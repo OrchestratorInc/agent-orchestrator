@@ -415,6 +415,26 @@ func (q *Queries) AttachLegacyCompactionsToRollbackAnchor(ctx context.Context, a
 	return err
 }
 
+const attachTurnlessActionToTurn = `-- name: AttachTurnlessActionToTurn :exec
+UPDATE conversation_activities
+SET turn_id = ?1
+WHERE conversation_id = ?2 AND provider_item_id = ?3
+  AND provider_item_id <> '' AND kind = 'ao_action' AND turn_id IS NULL AND status <> 'cancelled'
+`
+
+type AttachTurnlessActionToTurnParams struct {
+	TurnID         sql.NullString
+	ConversationID string
+	ProviderItemID string
+}
+
+// An action recorded outside any turn can later prove to belong to one. The
+// settle that follows bumps the revision.
+func (q *Queries) AttachTurnlessActionToTurn(ctx context.Context, arg AttachTurnlessActionToTurnParams) error {
+	_, err := q.db.ExecContext(ctx, attachTurnlessActionToTurn, arg.TurnID, arg.ConversationID, arg.ProviderItemID)
+	return err
+}
+
 const beginConversationEditProviderWork = `-- name: BeginConversationEditProviderWork :execrows
 UPDATE conversation_edit_deliveries
 SET provider_work_started = 1

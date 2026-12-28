@@ -251,9 +251,6 @@ func predatesSession(rec domain.SessionRecord, createdAt time.Time) bool {
 // recordOwnedAsCreated is stricter than couldHaveOpened: a session can claim
 // another account's PR, so an author that cannot be confirmed leaves the chat as it is.
 func (s *Service) recordOwnedAsCreated(ctx context.Context, id domain.SessionID, pr domain.PullRequest) {
-	if s.githubIdentity == nil {
-		return
-	}
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil || !ok || predatesSession(rec, pr.CreatedAtProvider) {
 		return
@@ -262,7 +259,7 @@ func (s *Service) recordOwnedAsCreated(ctx context.Context, id domain.SessionID,
 	if err != nil {
 		return
 	}
-	identity, err := s.githubIdentity.AuthenticatedIdentityForProvider(ctx, repo.Provider, repo.Host)
+	identity, err := s.branchPRIdentity(ctx, map[string]ports.SCMIdentity{}, repo, pr.URL)
 	if err != nil || !identity.Authored(pr.Author) {
 		return
 	}
