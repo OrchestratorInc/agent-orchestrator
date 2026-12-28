@@ -65,7 +65,6 @@ describe("Codex › Plugins", () => {
 	it("lists installed plugins and marketplaces without searching OpenAI's catalog", async () => {
 		renderTab();
 
-		// The loading state already carries the group title; wait for the data.
 		expect(await screen.findByText("Team plugins")).toBeTruthy();
 		expect(screen.getAllByText("Linear").length).toBeGreaterThan(0);
 		expect(screen.getByText("2 plugins · 1 installed")).toBeTruthy();

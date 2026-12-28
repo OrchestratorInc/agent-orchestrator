@@ -1,5 +1,4 @@
-// Package codexplugins lists, installs and removes Codex plugins and the
-// marketplaces they come from, through Codex's own app-server.
+// Package codexplugins manages Codex plugins and marketplaces through Codex's app-server.
 package codexplugins
 
 import (
@@ -17,23 +16,15 @@ import (
 var ErrInvalid = errors.New("invalid plugin request")
 
 const (
-	// readTimeout bounds one read or search.
-	readTimeout = 2 * time.Minute
-	// changeTimeout bounds an install or a marketplace change, which can clone
-	// a Git repository.
+	readTimeout   = 2 * time.Minute
 	changeTimeout = 5 * time.Minute
-	// RequestBudget is the longest one request can take. The HTTP layer gives
-	// the plugin routes this much instead of the ordinary REST deadline, which
-	// would cut a marketplace clone off halfway.
+	// RequestBudget replaces the REST deadline, which would cut a marketplace clone off halfway.
 	RequestBudget = changeTimeout + time.Minute
-	// DefaultSearchLimit is how many plugins a search returns when not told.
-	// Codex sends every keyword of each plugin, about 1 MB per result, so a
-	// page stays small.
+	// DefaultSearchLimit is small because Codex sends about 1 MB per result.
 	DefaultSearchLimit = 10
 	// MaxSearchLimit caps one page of search results.
 	MaxSearchLimit = 50
-	// curatedMarketplace is Codex's own copy of OpenAI's catalog. It cannot be
-	// removed and goes stale once Codex uses the remote catalog.
+	// curatedMarketplace is Codex's own copy of OpenAI's catalog, which goes stale.
 	curatedMarketplace = "openai-curated"
 )
 
@@ -56,8 +47,7 @@ type Overview struct {
 // Service manages Codex plugins.
 type Service struct {
 	plugins ports.CodexPluginClientFactory
-	// changeMu runs one install or marketplace change at a time: each edits
-	// Codex's config file.
+	// changeMu guards Codex's config file, which every change edits.
 	changeMu sync.Mutex
 }
 
@@ -66,8 +56,7 @@ func New(plugins ports.CodexPluginClientFactory) *Service {
 	return &Service{plugins: plugins}
 }
 
-// Overview lists the installed plugins and the marketplaces on this computer.
-// It leaves out OpenAI's remote catalog, which takes Codex minutes to download.
+// Overview leaves out OpenAI's remote catalog, which takes Codex minutes to download.
 func (s *Service) Overview(ctx context.Context) (Overview, error) {
 	var installed, local ports.CodexPluginCatalog
 	err := s.read(ctx, func(ctx context.Context, client ports.CodexPluginClient) error {
@@ -112,8 +101,7 @@ func (s *Service) Overview(ctx context.Context) (Overview, error) {
 	return out, nil
 }
 
-// Search asks Codex for one page of plugins matching query, in OpenAI's catalog
-// and every added marketplace. A blank query matches nothing.
+// Search finds one page of plugins in OpenAI's catalog and every marketplace.
 func (s *Service) Search(ctx context.Context, query, cursor string, limit int) (ports.CodexPluginPage, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -161,14 +149,14 @@ func (s *Service) Install(ctx context.Context, plugin PluginRef) ([]ports.CodexP
 	return apps, err
 }
 
-// Uninstall removes an installed plugin. Codex uninstalls a plugin from
-// OpenAI's remote catalog by its remote identifier and any other by its ID.
+// Uninstall removes an installed plugin.
 func (s *Service) Uninstall(ctx context.Context, plugin PluginRef) error {
 	ref, err := plugin.codexRef()
 	if err != nil {
 		return err
 	}
 	handle := strings.TrimSpace(plugin.ID)
+	// Given a remote plugin's name@marketplace, Codex reports success but removes nothing.
 	if ref.MarketplacePath == "" && ref.RemoteID != "" {
 		handle = ref.RemoteID
 	}
@@ -240,7 +228,6 @@ func (s *Service) change(ctx context.Context, do func(context.Context, ports.Cod
 
 // PluginRef names a plugin as the overview or a search listed it.
 type PluginRef struct {
-	// ID is name@marketplace.
 	ID              string
 	MarketplacePath string
 	RemoteID        string

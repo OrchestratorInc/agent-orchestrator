@@ -13,11 +13,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 )
 
-// noDeadline marks a request that reached the service with no deadline at all.
 const noDeadline time.Duration = -1
 
-// timeoutProbePlugins reports how long each request had left when it reached
-// the service, or noDeadline.
 type timeoutProbePlugins struct{ budget chan time.Duration }
 
 func (p *timeoutProbePlugins) record(ctx context.Context) {
@@ -69,9 +66,6 @@ func (p *timeoutProbePlugins) UpgradeMarketplaces(ctx context.Context, _ string)
 	return ports.CodexMarketplacesUpgraded{}, nil
 }
 
-// Codex downloads a plugin to install it and clones a Git repository to add a
-// marketplace. The ordinary REST deadline would cancel both halfway, so the
-// plugin routes get the service's own budget.
 func TestCodexPluginRoutesOutlastTheRESTBudget(t *testing.T) {
 	const restBudget = 250 * time.Millisecond
 	svc := &timeoutProbePlugins{budget: make(chan time.Duration, 1)}
@@ -90,7 +84,6 @@ func TestCodexPluginRoutesOutlastTheRESTBudget(t *testing.T) {
 		router.ServeHTTP(response, req)
 		select {
 		case budget := <-svc.budget:
-			// A route with no deadline could hang on a stuck app-server forever.
 			if budget == noDeadline {
 				t.Fatalf("%s reached the service with no deadline, want about %s", tc.path, codexplugins.RequestBudget)
 			}

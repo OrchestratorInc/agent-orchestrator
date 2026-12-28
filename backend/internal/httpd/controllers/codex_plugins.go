@@ -89,9 +89,8 @@ type CodexPluginSearchQuery struct {
 
 // CodexPluginSearchResponse is one page of matching plugins.
 type CodexPluginSearchResponse struct {
-	Plugins []CodexPluginDTO `json:"plugins"`
-	// NextCursor asks for the page after this one; absent on the last page.
-	NextCursor string `json:"nextCursor,omitempty"`
+	Plugins    []CodexPluginDTO `json:"plugins"`
+	NextCursor string           `json:"nextCursor,omitempty"`
 }
 
 // CodexPluginRefQuery names one plugin.
@@ -111,8 +110,7 @@ type CodexPluginDetailResponse struct {
 	Hooks       []string       `json:"hooks"`
 }
 
-// CodexPluginRequest names a plugin to install or uninstall, with the
-// marketplacePath and remoteId it was listed with.
+// CodexPluginRequest names a plugin to install or uninstall.
 type CodexPluginRequest struct {
 	ID              string `json:"id"`
 	MarketplacePath string `json:"marketplacePath,omitempty"`
@@ -132,10 +130,8 @@ type CodexPluginInstallResponse struct {
 
 // AddCodexMarketplaceRequest adds a marketplace.
 type AddCodexMarketplaceRequest struct {
-	// Source is a Git URL, owner/repo on GitHub, or a local folder.
 	Source string `json:"source"`
-	// Ref is a Git branch, tag or commit; omitted uses the default branch.
-	Ref string `json:"ref,omitempty"`
+	Ref    string `json:"ref,omitempty"`
 }
 
 // AddCodexMarketplaceResponse reports the added marketplace.

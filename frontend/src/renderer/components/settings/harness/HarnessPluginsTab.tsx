@@ -16,7 +16,6 @@ type CodexPluginApp = components["schemas"]["ControllersCodexPluginAppDTO"];
 
 const overviewKey = ["codex-plugins", "overview"] as const;
 const searchKey = (query: string) => ["codex-plugins", "search", query] as const;
-/** Typing settles before the catalog is searched. */
 const SEARCH_DEBOUNCE_MS = 250;
 const SEARCH_LIMIT = 10;
 
@@ -86,11 +85,6 @@ function PluginsLoading() {
 	</span>;
 }
 
-/**
- * Codex › Plugins: the plugins Codex loads into every chat on this computer,
- * OpenAI's catalog and any marketplace the user added, all through Codex's own
- * app-server so Codex's config stays the source of truth.
- */
 export function HarnessPluginsTab() {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();

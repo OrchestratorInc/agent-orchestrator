@@ -11,7 +11,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// fakeCodex stands in for Codex's app-server and records what it was asked to do.
 type fakeCodex struct {
 	mu        sync.Mutex
 	opens     int
@@ -171,8 +170,6 @@ func TestInstallNamesThePluginAndItsMarketplace(t *testing.T) {
 	}
 }
 
-// Codex uninstalls a remote plugin by its remote ID; given name@marketplace it
-// answers success and leaves the plugin installed.
 func TestUninstallUsesTheRemoteIDForOpenAIsCatalog(t *testing.T) {
 	svc, codex := newTestService()
 

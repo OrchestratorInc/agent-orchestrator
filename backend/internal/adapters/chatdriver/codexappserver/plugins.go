@@ -12,9 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// PluginFactory opens short-lived Codex app-server clients for its plugins and
-// marketplaces, on the computer's own Codex home. Installing goes through Codex
-// itself, so a plugin lands exactly where the Codex CLI would put it.
+// PluginFactory opens short-lived app-server clients on the computer's own Codex home.
 type PluginFactory struct {
 	resolve func(context.Context) (string, error)
 	home    string
@@ -53,8 +51,7 @@ func (f *PluginFactory) OpenPlugins(ctx context.Context) (ports.CodexPluginClien
 		_ = client.Close()
 		return nil, err
 	}
-	// Nothing here reads Codex's notifications, but an unread channel would
-	// stall the connection behind them.
+	// An unread notification channel would stall the connection.
 	go func() {
 		for n := range client.conn.notifs() {
 			_ = n
@@ -89,8 +86,7 @@ func (c *pluginClient) LocalMarketplaces(ctx context.Context) (ports.CodexPlugin
 	return pluginCatalog(resp.Marketplaces, resp.MarketplaceLoadErrors), nil
 }
 
-// pluginSearchResponse is hand-written: plugin/search arrived in Codex 0.147,
-// after the version codexproto is generated from.
+// pluginSearchResponse is hand-written: codexproto predates plugin/search.
 type pluginSearchResponse struct {
 	Data []struct {
 		Plugin          codexproto.PluginSummary `json:"plugin"`
@@ -214,9 +210,7 @@ func (c *pluginClient) Close() error {
 	return err
 }
 
-// pluginRefParams addresses a plugin the way Codex finds it: by name in a
-// marketplace file, or by its remote identifier in OpenAI's catalog, whose
-// backend does not know plugins by name.
+// pluginRefParams uses the remote ID for OpenAI's catalog, which does not know plugins by name.
 func pluginRefParams(ref ports.CodexPluginRef) map[string]any {
 	params := map[string]any{"pluginName": ref.Name}
 	if ref.MarketplacePath != "" {
@@ -286,8 +280,6 @@ func pluginFromSummary(summary codexproto.PluginSummary, marketplace, marketplac
 	return plugin
 }
 
-// pluginError keeps Codex's own answer readable: an error Codex sent back is
-// its refusal, while a broken connection stays a failure.
 func pluginError(method string, err error) error {
 	var rpcErr *rpcError
 	if errors.As(err, &rpcErr) {

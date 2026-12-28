@@ -16,7 +16,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
 )
 
-// stubCodexPlugins answers every call with the same error, or with fixed data.
 type stubCodexPlugins struct {
 	err       error
 	query     string
