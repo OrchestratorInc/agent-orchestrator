@@ -157,8 +157,9 @@ type SpawnConfig struct {
 	// instead of starting a new conversation.
 	Transfer *SpawnTransfer
 	// BeforeStart, when set, runs once the session has its worktree and artifact
-	// directory, before its agent starts. An Async spawn does not call it.
-	BeforeStart func(ctx context.Context, rec domain.SessionRecord)
+	// directory, before its agent starts; an error ends the spawn. An Async
+	// spawn does not call it.
+	BeforeStart func(ctx context.Context, rec domain.SessionRecord) error
 	// FastMode and AutoCompactWindow are a Chat session's starting Fast mode
 	// and auto-compaction ("200k", "500k", "1m" or "off"), saved with its new
 	// conversation. They are chat settings, not launch options: a spawn that
