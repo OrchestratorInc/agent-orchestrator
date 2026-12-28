@@ -789,3 +789,70 @@ func TestReleaseQueueAndStartQueuedTurnRollsBackAtomically(t *testing.T) {
 		t.Fatalf("FailAutomationRunIfTurnFailed after start = failed:%v err:%v, want false nil", failed, err)
 	}
 }
+
+func TestCancelQueuedTurnIfQueueHeld(t *testing.T) {
+	t.Run("skips cancel when hold cleared and no failure remains", func(t *testing.T) {
+		ctx := context.Background()
+		s, session, conv := seededChatConversation(t)
+		appendBranchPrompt(t, s, session, conv, "generation-root", "a", "First")
+		if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateCompleted, "", testNow); err != nil {
+			t.Fatal(err)
+		}
+		appendBranchPrompt(t, s, session, conv, "generation-root", "queued", "Replacement")
+		cancelled, err := s.CancelQueuedTurnIfQueueHeld(ctx, conv.ID, "turn-queued", testNow.Add(time.Second))
+		if err != nil || cancelled {
+			t.Fatalf("cancelled=%v err=%v, want false nil", cancelled, err)
+		}
+		turn, err := s.TurnByID(ctx, "turn-queued")
+		if err != nil || turn.State != domain.TurnStateQueued {
+			t.Fatalf("turn = %+v err=%v, want still queued", turn, err)
+		}
+	})
+
+	t.Run("skips cancel when a turn is already running", func(t *testing.T) {
+		ctx := context.Background()
+		s, session, conv := seededChatConversation(t)
+		appendBranchPrompt(t, s, session, conv, "generation-root", "a", "Failed")
+		if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, "500 error", testNow); err != nil {
+			t.Fatal(err)
+		}
+		appendBranchPrompt(t, s, session, conv, "generation-root", "running", "Human retry")
+		if err := s.BindTurnToProvider(ctx, "turn-running", "provider-running", testNow.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		appendBranchPrompt(t, s, session, conv, "generation-root", "queued", "Replacement")
+		cancelled, err := s.CancelQueuedTurnIfQueueHeld(ctx, conv.ID, "turn-queued", testNow.Add(2*time.Second))
+		if err != nil || cancelled {
+			t.Fatalf("cancelled=%v err=%v, want false nil", cancelled, err)
+		}
+		turn, err := s.TurnByID(ctx, "turn-queued")
+		if err != nil || turn.State != domain.TurnStateQueued {
+			t.Fatalf("turn = %+v err=%v, want still queued", turn, err)
+		}
+	})
+
+	t.Run("cancels when queue hold is active", func(t *testing.T) {
+		ctx := context.Background()
+		s, session, conv := seededChatConversation(t)
+		appendBranchPrompt(t, s, session, conv, "generation-root", "a", "Rate limited")
+		if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, "You've hit your usage limit.", testNow); err != nil {
+			t.Fatal(err)
+		}
+		if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+			domain.ConversationMessage{ID: "msg-queued", Origin: domain.MessageOriginAutomation, Text: "Replacement"},
+			"turn-queued", testNow.Add(time.Second)); err != nil || !created {
+			t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+		}
+		if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
+			t.Fatalf("expected stored queue hold: held=%v err=%v", held, err)
+		}
+		cancelled, err := s.CancelQueuedTurnIfQueueHeld(ctx, conv.ID, "turn-queued", testNow.Add(time.Second))
+		if err != nil || !cancelled {
+			t.Fatalf("cancelled=%v err=%v, want true nil", cancelled, err)
+		}
+		turn, err := s.TurnByID(ctx, "turn-queued")
+		if err != nil || turn.State != domain.TurnStateCancelled {
+			t.Fatalf("turn = %+v err=%v, want cancelled", turn, err)
+		}
+	})
+}

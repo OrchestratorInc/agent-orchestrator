@@ -463,8 +463,13 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 	now := c.now()
 	c.stopMu.Lock()
 	c.mu.Lock()
+	handoff := c.handoff != controllerHandoffNone
 	deferred := c.stopCleanups > 0 || c.pauseDrainForSwitch || len(c.queueStops) > 0 || c.endpointRefreshInFlight || next.ProviderSwitchJSON != "" || needsRefresh
 	c.mu.Unlock()
+	if handoff {
+		c.stopMu.Unlock()
+		return PromoteQueuedTurnResult{}, ErrControllerHandoff
+	}
 	if canStartAtomically && !deferred {
 		engaged := domain.UserSentMessage(next.Origin, next.SenderSessionID, next.AuthoredByUser)
 		startErr := starter.ReleaseQueueAndStartQueuedTurn(ctx, c.conversation.ID, turnID, engaged, now)

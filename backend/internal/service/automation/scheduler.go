@@ -180,12 +180,12 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		}
 		if state == ports.MessageDeliveryQueued && turnID != "" {
 			if held, err := s.continuedSessionQueueHeld(ctx, store, id, now); err == nil && held {
-				cancelErr := s.cancelQueuedAutomationTurn(context.WithoutCancel(ctx), store, id, turnID, now)
-				if cancelErr == nil {
+				cancelled, cancelErr := s.cancelQueuedAutomationTurnIfHeld(context.WithoutCancel(ctx), store, id, turnID, now)
+				if cancelErr == nil && cancelled {
 					_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, heldContinuedQueueMessage, now)
 					return markErr
 				}
-				if !errors.Is(cancelErr, domain.ErrQueuedTurnNotAvailable) {
+				if cancelErr != nil {
 					_, markErr := store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, id, now)
 					return errors.Join(cancelErr, markErr)
 				}
@@ -298,10 +298,18 @@ type queueHoldReader interface {
 	ConversationQueueHeldByFailedTurn(context.Context, string) (bool, error)
 	ListVisibleRunningTurnProviderIDs(context.Context, string) ([]string, error)
 	NextQueuedTurn(context.Context, string) (domain.QueuedTurn, error)
-	CancelQueuedTurnByID(context.Context, string, string, time.Time) error
+	CancelQueuedTurnIfQueueHeld(context.Context, string, string, time.Time) (bool, error)
+}
+
+func (s *Service) chatDrainPending(sessionID domain.SessionID) bool {
+	checker, ok := s.spawner.(chatDrainPendingChecker)
+	return ok && checker.ChatDrainPending(sessionID)
 }
 
 func (s *Service) continuedSessionQueueHeld(ctx context.Context, store schedulerStore, sessionID domain.SessionID, now time.Time) (bool, error) {
+	if s.chatDrainPending(sessionID) {
+		return false, nil
+	}
 	q, ok := store.(queueHoldReader)
 	if !ok {
 		return false, nil
@@ -328,16 +336,25 @@ func (s *Service) continuedSessionQueueHeld(ctx context.Context, store scheduler
 	return q.ConversationQueueHeldByFailedTurn(ctx, conv.ID)
 }
 
-func (s *Service) cancelQueuedAutomationTurn(ctx context.Context, store schedulerStore, sessionID domain.SessionID, turnID string, now time.Time) error {
+func (s *Service) cancelQueuedAutomationTurnIfHeld(ctx context.Context, store schedulerStore, sessionID domain.SessionID, turnID string, now time.Time) (bool, error) {
 	q, ok := store.(queueHoldReader)
 	if !ok {
-		return errors.New("queue store unavailable")
+		return false, errors.New("queue store unavailable")
 	}
-	conv, err := q.ConversationForSession(ctx, sessionID)
-	if err != nil {
-		return err
+	cancel := func() (bool, error) {
+		conv, err := q.ConversationForSession(ctx, sessionID)
+		if err != nil {
+			return false, err
+		}
+		return q.CancelQueuedTurnIfQueueHeld(ctx, conv.ID, turnID, now)
 	}
-	return q.CancelQueuedTurnByID(ctx, conv.ID, turnID, now)
+	if fence, ok := s.spawner.(chatDrainFence); ok {
+		return fence.WithChatDrainFence(sessionID, cancel)
+	}
+	if s.chatDrainPending(sessionID) {
+		return false, nil
+	}
+	return cancel()
 }
 
 func (s *Service) closeLastRunOrchestrator(ctx context.Context, store schedulerStore, definition domain.Automation) error {

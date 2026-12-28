@@ -3735,6 +3735,62 @@ func (s *Store) CancelAllQueuedTurns(
 	return int(rows), nil
 }
 
+// CancelQueuedTurnIfQueueHeld cancels turnID only while the conversation's
+// queue is still held with no running turn able to drain it.
+func (s *Store) CancelQueuedTurnIfQueueHeld(
+	ctx context.Context,
+	conversationID, turnID string,
+	now time.Time,
+) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	cancelled := false
+	err := s.inTx(ctx, "cancel queued turn if queue held", func(q *gen.Queries) error {
+		held, err := conversationQueueHeld(ctx, q, conversationID, now)
+		if err != nil {
+			return err
+		}
+		if !held {
+			running, err := q.ListVisibleRunningTurnsForConversation(ctx, conversationID)
+			if err != nil {
+				return err
+			}
+			if len(running) > 0 {
+				return nil
+			}
+			if _, err := q.SelectNextQueuedConversationTurn(ctx, conversationID); errors.Is(err, sql.ErrNoRows) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+			settled, err := q.SelectLatestSettledConversationTurn(ctx, conversationID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if settled.State != domain.TurnStateFailed {
+				return nil
+			}
+		}
+		rows, err := q.CancelQueuedConversationTurnByID(ctx, gen.CancelQueuedConversationTurnByIDParams{
+			CompletedAt:    sql.NullTime{Time: now, Valid: true},
+			ID:             turnID,
+			ConversationID: conversationID,
+		})
+		if err != nil {
+			return err
+		}
+		cancelled = rows > 0
+		return nil
+	})
+	if err != nil {
+		return false, errors.Errorf("cancel held queued turn %s: %w", turnID, err)
+	}
+	return cancelled, nil
+}
+
 // CancelQueuedTurnByID removes one undispatched queue item without disturbing
 // later queue items or the running turn.
 func (s *Store) CancelQueuedTurnByID(

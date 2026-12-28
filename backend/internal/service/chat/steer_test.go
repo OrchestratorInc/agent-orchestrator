@@ -1357,6 +1357,62 @@ func TestPromoteQueuedTurnFencesConcurrentFailureBetweenReleaseAndClaim(t *testi
 	}
 }
 
+type nextQueuedHookStore struct {
+	*store.Store
+	mu     sync.Mutex
+	onNext func()
+}
+
+func (s *nextQueuedHookStore) NextQueuedTurn(ctx context.Context, conversationID string) (domain.QueuedTurn, error) {
+	turn, err := s.Store.NextQueuedTurn(ctx, conversationID)
+	s.mu.Lock()
+	hook := s.onNext
+	s.onNext = nil
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return turn, err
+}
+
+func TestPromoteQueuedTurnRejectsForcedHandoffAfterInitialCheck(t *testing.T) {
+	var hookStore *nextQueuedHookStore
+	h, provider := steerHarnessWithStore(t, func(st *store.Store) chatsvc.Store {
+		hookStore = &nextQueuedHookStore{Store: st}
+		return hookStore
+	})
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "do not dispatch", ClientMessageID: "queued-handoff", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failSteerHarnessTurn(t, h, provider)
+	handoffDone := make(chan struct{})
+	hookStore.mu.Lock()
+	hookStore.onNext = func() {
+		go func() {
+			defer close(handoffDone)
+			_, _ = h.ctrl.BeginForcedBranchHandoff(ctx)
+		}()
+		deadline := time.Now().Add(2 * time.Second)
+		for !h.ctrl.HandoffActive() && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	hookStore.mu.Unlock()
+
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); !errors.Is(err, chatsvc.ErrControllerHandoff) {
+		t.Fatalf("PromoteQueuedTurn = %v, want ErrControllerHandoff", err)
+	}
+	<-handoffDone
+	h.ctrl.AbortHandoff()
+	if got := provider.sentTexts(); len(got) != 1 {
+		t.Fatalf("provider received %v, want queued message fenced by forced handoff", got)
+	}
+}
+
 // A provider refusal has not delivered anything, so the exact selected message
 // must return to its original queue position instead of being lost or failed.
 func TestPromoteQueuedTurnRefusalRestoresItsQueuePosition(t *testing.T) {
