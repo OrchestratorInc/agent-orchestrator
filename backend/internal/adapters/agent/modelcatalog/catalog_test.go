@@ -2145,7 +2145,6 @@ func writeFakeModelCLI(t *testing.T, name, stdout, stderr string, exitCode int) 
 }
 
 func TestDiscoverCommandCatalogIgnoresStderrWarnings(t *testing.T) {
-	t.Parallel()
 	binary := writeFakeModelCLI(
 		t,
 		"fake-omp",
@@ -2154,6 +2153,7 @@ func TestDiscoverCommandCatalogIgnoresStderrWarnings(t *testing.T) {
 		0,
 	)
 	home := t.TempDir()
+	t.Parallel()
 	catalog, err := discoverCommandCatalog(context.Background(), "omp", binary, t.TempDir(), map[string]string{"HOME": home, "USERPROFILE": home}, false)
 	if err != nil {
 		t.Fatalf("discoverCommandCatalog() error = %v", err)
@@ -2164,7 +2164,6 @@ func TestDiscoverCommandCatalogIgnoresStderrWarnings(t *testing.T) {
 }
 
 func TestDiscoverCommandCatalogPreservesStderrOnFailure(t *testing.T) {
-	t.Parallel()
 	binary := writeFakeModelCLI(
 		t,
 		"fake-omp-fail",
@@ -2172,6 +2171,7 @@ func TestDiscoverCommandCatalogPreservesStderrOnFailure(t *testing.T) {
 		"Error: provider configuration is invalid\n",
 		1,
 	)
+	t.Parallel()
 	_, err := discoverCommandCatalog(context.Background(), "omp", binary, t.TempDir(), nil, false)
 	if err == nil {
 		t.Fatal("discoverCommandCatalog() error = nil, want failure")
@@ -2182,7 +2182,6 @@ func TestDiscoverCommandCatalogPreservesStderrOnFailure(t *testing.T) {
 }
 
 func TestDiscoverCommandCatalogRetriesEmptyStdoutDespiteStderrWarning(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "seen")
 	stderrPath := filepath.Join(dir, "stderr.txt")
@@ -2211,6 +2210,7 @@ func TestDiscoverCommandCatalogRetriesEmptyStdoutDespiteStderrWarning(t *testing
 	}
 	home := t.TempDir()
 	env := map[string]string{"HOME": home, "USERPROFILE": home, "XDG_CACHE_HOME": t.TempDir(), "XDG_CONFIG_HOME": t.TempDir()}
+	t.Parallel()
 	catalog, err := discoverCommandCatalog(context.Background(), "opencode-v2", binary, t.TempDir(), env, false)
 	if err != nil {
 		t.Fatalf("discoverCommandCatalog() error = %v", err)
@@ -2221,7 +2221,6 @@ func TestDiscoverCommandCatalogRetriesEmptyStdoutDespiteStderrWarning(t *testing
 }
 
 func TestDiscoverFXCatalogIgnoresStderrWarnings(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	statusPath := filepath.Join(dir, "status.json")
 	modelsPath := filepath.Join(dir, "models.json")
@@ -2256,6 +2255,7 @@ func TestDiscoverFXCatalogIgnoresStderrWarnings(t *testing.T) {
 		}
 	}
 	home := t.TempDir()
+	t.Parallel()
 	catalog, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
 		AgentID: "fx", Binary: binary, Env: map[string]string{"HOME": home, "USERPROFILE": home},
 	})
