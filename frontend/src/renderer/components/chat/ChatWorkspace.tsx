@@ -657,6 +657,8 @@ export interface ChatWorkspaceProps {
 		content?: Record<string, unknown>,
 	) => Promise<unknown> | void;
 	onInterrupt?: () => void;
+	/** Whether this person may stop the running turn at all: false hides Stop. */
+	canInterrupt?: boolean;
 	/** Stop was accepted for the running turn and the agent is still winding it down. */
 	stoppingTurn?: boolean;
 	/**
@@ -699,6 +701,16 @@ export interface ChatWorkspaceProps {
 	 * stay available.
 	 */
 	composerLockedPlaceholder?: string;
+	/** Someone else's draft shown in place of the chat box, which keeps its own text; its argument puts the caret back in the box. */
+	composerReader?: (focusComposer: () => void) => ReactNode;
+	/** Draws waiting messages in the chat, tagged "after this turn", instead of above the chat box. */
+	queuedInChat?: boolean;
+	/** Whether this person may steer a waiting message; every one by default. */
+	canSteerQueuedMessage?: (message: ConversationMessage) => boolean;
+	/** What a steered message then runs with, said on its Steer. */
+	steerHint?: string;
+	/** Whether this person may answer what a turn's agent asks for; everyone by default. */
+	canAnswerRequest?: (request: ConversationActivity) => boolean;
 	/** Overrides the ordinary empty-chat hint, without changing artifact or orchestrator guidance. */
 	emptyComposerPlaceholder?: string;
 	sendBlockedReason?: string;
@@ -709,6 +721,9 @@ export interface ChatWorkspaceProps {
 	importBlock?: AgentBlock;
 	/** Every edit of the chat box's draft text or move of its caret. */
 	onComposerInput?: (text: string, caret?: number) => void;
+	/** Text pasted into the chat box, told just before it lands in the draft. */
+	onComposerPaste?: (text: string) => void;
+	onComposerCleared?: () => void;
 	/**
 	 * Shows the turn settings (model, effort, mode) read-only, as for someone
 	 * in a shared session whose owner sets them.
@@ -1129,6 +1144,7 @@ function ChatWorkspaceContent({
 	onDecide,
 	onResolveInput,
 	onInterrupt,
+	canInterrupt = true,
 	stoppingTurn,
 	onContinueTurn,
 	commandError,
@@ -1152,6 +1168,13 @@ function ChatWorkspaceContent({
 	agentSwitch,
 	composerNotice,
 	composerLockedPlaceholder,
+	composerReader,
+	queuedInChat = false,
+	canSteerQueuedMessage: maySteerQueuedMessage,
+	steerHint,
+	canAnswerRequest,
+	onComposerPaste,
+	onComposerCleared,
 	emptyComposerPlaceholder,
 	sendBlockedReason,
 	savedCopy = false,
@@ -1632,7 +1655,7 @@ function ChatWorkspaceContent({
 	// dock, unless a failed turn they started or joined holds the queue.
 	const queuedInline = quietWork && !session?.cloud && !(sendResumesQueue &&
 		(!(wakeTurnIds ?? daemonTurnIds(snapshot)).has(latestSettledTurn?.id ?? "") ||
-			snapshot.items.some((item) => item.turnId === latestSettledTurn?.id && isHumanSteer(item))));
+			snapshot.items.some((item) => item.turnId === latestSettledTurn?.id && isHumanSteer(item)))) || queuedInChat;
 	const visibleQueuedMessages = useMemo(
 		() => queuedInline ? [] : [
 			...queuedMessages.filter(
@@ -2448,13 +2471,18 @@ function ChatWorkspaceContent({
 
 	const editHumanMessage = onEditMessage;
 	const live = providerLive(snapshot);
+	// Ranked only among what this person may answer: someone else's request never hides theirs.
+	const answerableItems = useMemo(
+		() => canAnswerRequest ? snapshot.items.filter((item) => item.kind !== "activity" || item.status !== "pending" || canAnswerRequest(item)) : snapshot.items,
+		[canAnswerRequest, snapshot.items],
+	);
 	const pendingApproval = useMemo(
-		() => latestPendingInteraction(snapshot.items, "approval", turn, live),
-		[snapshot.items, turn, live],
+		() => latestPendingInteraction(answerableItems, "approval", turn, live),
+		[answerableItems, turn, live],
 	);
 	const pendingUserInput = useMemo(
-		() => latestPendingInteraction(snapshot.items, "user_input", turn, live),
-		[snapshot.items, turn, live],
+		() => latestPendingInteraction(answerableItems, "user_input", turn, live),
+		[answerableItems, turn, live],
 	);
 	const reportSetUp = useContext(ReportChatSetUp);
 	const chatAnswered = signInRequired || startupState === "failed" || hasPendingInteraction ||
@@ -2699,15 +2727,23 @@ function ChatWorkspaceContent({
 		[activeRemoteHostId, assetBaseUrl, queuedLocalBaseUrl, snapshot.sessionId],
 	);
 	const queuedPromptActions = useMemo(() => {
-		if (!queuedInline || newWorkDisabled || queuedMessages.length === 0) return undefined;
-		return new Map(queuedMessages.map(({ turnId, message }): [string, QueuedPromptAction] => [turnId, {
-			onEdit: draftPersistenceAvailable && onEditQueuedTurn && (canEditQueuedMessage?.(message) ?? true)
+		const waiting = queuedInChat ? [...queuedMessages, ...pendingQueuedMessages] : queuedMessages;
+		if (!queuedInline || (newWorkDisabled && !queuedInChat) || waiting.length === 0) return undefined;
+		return new Map(waiting.map(({ turnId, message }): [string, QueuedPromptAction] => [turnId, {
+			onEdit: !newWorkDisabled && !turnId.startsWith("local:") && draftPersistenceAvailable && onEditQueuedTurn && (canEditQueuedMessage?.(message) ?? true)
 				? () => beginQueuedEdit(turnId, message.text) : undefined,
-			onDelete: onCancelQueuedTurn && (canCancelQueuedMessage?.(message) ?? true)
+			onDelete: !newWorkDisabled && !turnId.startsWith("local:") && onCancelQueuedTurn && (canCancelQueuedMessage?.(message) ?? true)
 				? () => handleCancelQueuedTurn(turnId) : undefined,
-			busy: Boolean(queueEdit?.clientMessageId) || cancelQueuedTurnPendingTurnId === turnId,
+			busy: Boolean(queueEdit?.clientMessageId) || cancelQueuedTurnPendingTurnId === turnId || promoteQueuedTurnPendingTurnId === turnId,
+			...(queuedInChat ? {
+				waits: true,
+				error: queuedSteerFailures[turnId],
+				...(canSteerQueuedMessage && !turnId.startsWith("local:") && !steeringQueuedTurnIds?.has(turnId) && (maySteerQueuedMessage?.(message) ?? true)
+					? { onSteer: () => void promoteQueuedTurn(turnId), steerHint } : {}),
+			} : {}),
 		}]));
-	}, [beginQueuedEdit, canCancelQueuedMessage, canEditQueuedMessage, cancelQueuedTurnPendingTurnId, draftPersistenceAvailable, handleCancelQueuedTurn, newWorkDisabled, onCancelQueuedTurn, onEditQueuedTurn, queueEdit?.clientMessageId, queuedInline, queuedMessages]);
+	}, [canSteerQueuedMessage, maySteerQueuedMessage, promoteQueuedTurn, promoteQueuedTurnPendingTurnId, queuedInChat, queuedSteerFailures, steerHint, steeringQueuedTurnIds, beginQueuedEdit, canCancelQueuedMessage, canEditQueuedMessage, cancelQueuedTurnPendingTurnId, draftPersistenceAvailable, handleCancelQueuedTurn, newWorkDisabled, onCancelQueuedTurn, onEditQueuedTurn, queueEdit?.clientMessageId, pendingQueuedMessages, queuedInline, queuedMessages]);
+	const focusComposer = useCallback(() => composerFocusRef.current?.focus(), [composerFocusRef]);
 	const composerQueuedDock = useMemo(
 		() =>
 			visibleQueuedMessages.length > 0 ? (
@@ -3414,12 +3450,15 @@ function ChatWorkspaceContent({
 										onQueuedDraftChange={queueEdit ? changeQueuedDraft : undefined}
 										onDraftEmptyChange={setComposerEmpty}
 										onDraftInput={onComposerInput}
+										onDraftPaste={onComposerPaste}
+										onDraftCleared={onComposerCleared}
+										reader={composerReader?.(focusComposer)}
 										queuedDraftScope={queueEdit ? draftScope : undefined}
 										onQueuedAttachmentsChange={changeQueuedStagedAttachments}
 										onQueuedRetainedAttachmentsChange={changeQueuedRetainedAttachments}
 										// A bot's chat has no Stop: a message sent while it works steers it instead.
 										// One that works out of sight keeps it, as the only way to stop that work.
-										onInterrupt={turn && (!bubbleChat || quietWork) && !queueWaiting && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
+										onInterrupt={turn && canInterrupt && (!bubbleChat || quietWork) && !queueWaiting && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
 										stopping={stoppingTurn}
 										quietWork={quietWork}
 										onContinue={canContinue && !queueEdit && !openingStarting ? stableContinueTurn : undefined}
@@ -5997,7 +6036,10 @@ export function Timeline({
 	layoutKey.current = `${snapshot.latestSequence}:${groups.length}`;
 	const laidOutKey = useRef("");
 	const navigableGroups = useMemo(() => groups.filter(groupHasHumanPrompt), [groups]);
-	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex((group) => groupHasHumanPrompt(group) || (hideWakeTurns && group.items.some(isHumanSteer))), [groups, hideWakeTurns]);
+	const queuedPromptActions = useContext(QueuedPromptActions);
+	// A message waiting in the chat leaves the running work where it is.
+	const waits = useCallback((group: TimelineGroup) => Boolean(group.turnId && queuedPromptActions?.get(group.turnId)?.waits), [queuedPromptActions]);
+	const lastHumanPromptIndex = useMemo(() => groups.findLastIndex((group) => (groupHasHumanPrompt(group) && !waits(group)) || (hideWakeTurns && group.items.some(isHumanSteer))), [groups, hideWakeTurns, waits]);
 	const lastPromptIndexRef = useRef(lastHumanPromptIndex);
 	lastPromptIndexRef.current = lastHumanPromptIndex;
 	const hoveredGroup = hoveredMarker === null ? undefined : navigableGroups[hoveredMarker];
@@ -7781,7 +7823,7 @@ export function Timeline({
 								data-bubble-joined={rowGapsAbove?.[index].joined === "user" ? "" : undefined}
 								data-bubble-bot-joined={rowGapsAbove?.[index].joined === "bot" ? "" : undefined}
 								data-bubble-bot-joins-below={rowGapsAbove?.[index + 1]?.joined === "bot" ? "" : undefined}
-								data-chat-scroll-anchor={groupHasHumanPrompt(group) ? "" : undefined}
+								data-chat-scroll-anchor={groupHasHumanPrompt(group) && !waits(group) ? "" : undefined}
 								data-chat-turn={group.key}
 							>
 								{group.key === findGapGroupKey ? <div role="note" className="py-3 text-center text-caption text-muted-foreground">{t("chat.find.gap")}</div> : null}
@@ -8519,6 +8561,11 @@ const TurnGroup = memo(function TurnGroup({
 		if (workerUpdates && (workerUpdatesOf(item).length > 0 || Boolean(botReactionOf(item)))) return false;
 		return true;
 	};
+	const steerAuthor = (run: TimelineRun) => {
+		const item = run.items[0];
+		return item?.kind === "activity" ? item.detail?.authorName : undefined;
+	};
+	const sameSteerAuthor = (left: TimelineRun, right: TimelineRun) => steerAuthor(left) === steerAuthor(right);
 	const hasWaitingReportsUnder = (run: TimelineRun): boolean => {
 		const item = run.items[0];
 		return Boolean(
@@ -8544,8 +8591,8 @@ const TurnGroup = memo(function TurnGroup({
 				const next = list[start + 1];
 				const steerCluster = isClubbableSteerRun(current)
 					? {
-							joinedAbove: Boolean(prev && isClubbableSteerRun(prev) && !hasWaitingReportsUnder(prev)),
-							hideFooter: Boolean(next && !hasWaitingReportsUnder(current) && isClubbableSteerRun(next)),
+							joinedAbove: Boolean(prev && isClubbableSteerRun(prev) && sameSteerAuthor(prev, current) && !hasWaitingReportsUnder(prev)),
+							hideFooter: Boolean(next && !hasWaitingReportsUnder(current) && isClubbableSteerRun(next) && sameSteerAuthor(current, next)),
 						}
 					: undefined;
 				out.push(...[renderWorkerRun(current, steerCluster)].flat());
@@ -8974,9 +9021,7 @@ const TimelineItem = memo(function TimelineItem({
 					status={status}
 					open={disclosureOpen}
 					onOpenChange={(open) => disclosureKey && onDisclosureChange?.(disclosureKey, open)}
-				>
-					{human}
-				</OpeningBrief>
+				/>
 			);
 		}
 		// The note that asks a new orchestrator to open its chat is for the agent only.

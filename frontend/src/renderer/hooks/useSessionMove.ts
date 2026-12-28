@@ -7,6 +7,7 @@ import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
+import { useMoveProgress } from "./useMoveProgress";
 import { useProviderConnections } from "./useProviderConnections";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { apiErrorCode, apiErrorDetails } from "../lib/api-client";
@@ -14,6 +15,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
 import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore } from "../lib/move-finish";
 import { agentLabel } from "../lib/agent-options";
+import { gitRefusalText, ofRepository } from "../lib/cloud-move-state";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
@@ -84,9 +86,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	const hostLabel = sourceHost === LOCAL_HOST ? undefined : labelForHost(sourceHost) ?? sourceHost;
 	const sourceErrorText = (code: string | undefined, message: string, details?: Record<string, unknown>): string => {
 		if (code === MOVE_ORIGIN_AUTH && hostLabel) return t("move.originAuthOnHost", { host: hostLabel });
-		if (code !== MOVE_WRONG_BRANCH || typeof details?.branch !== "string") return message;
-		const text = t("move.unpushedBranch", { branch: details.branch });
-		return typeof details.repository === "string" ? `${details.repository.split("/").slice(1).join("/")}: ${text}` : text;
+		if (code !== MOVE_WRONG_BRANCH || typeof details?.branch !== "string") return gitRefusalText(code, message, details);
+		return ofRepository(details, t("move.unpushedBranch", { branch: details.branch }));
 	};
 	const [step, setStep] = useState<MoveStep>();
 	const [result, setResult] = useState<MoveResult>();
@@ -139,6 +140,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	const moveId = seeded?.moveId ?? "";
 	const cloudRequest = seeded?.cloudRequest ?? NO_CLOUD_REQUEST;
 	const createdProject = seeded?.createdProject ?? NO_CREATED_PROJECT;
+	const progress = useMoveProgress(moveId, moving && step === "export", sourceHost);
 	const [steps, setSteps] = useState<MoveStep[]>(MOVE_STEPS);
 	// Finishing an earlier move needs neither a new preview nor its checks.
 	const finishing = step !== undefined || Boolean(saved);
@@ -151,8 +153,9 @@ export function useSessionMove(session: WorkspaceSession) {
 		},
 	});
 	// What the move would push now, or why it cannot move.
+	const previewKey = ["move-preview", sourceHost, session.id];
 	const preview = useQuery({
-		queryKey: ["move-preview", sourceHost, session.id],
+		queryKey: previewKey,
 		queryFn: async () => {
 			const { data, error: failure } = await clientForSessionHost(sourceHost).GET("/api/v1/sessions/{sessionId}/move/preview", {
 				params: { path: { sessionId: session.id }, query: { repositories: true } },
@@ -409,8 +412,11 @@ export function useSessionMove(session: WorkspaceSession) {
 
 
 	return {
-		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access: severalUnavailable ? undefined : access, accessRepos, needsPlan, repo, repoName, repoNames, renamedFolders, project, newProject, branch,
-		target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript, start,
+		sourceHost, hostLabel, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable,
+		/** Reads what the move would push again, when that is why it cannot run. */
+		checkAgain: previewError !== undefined && unavailable === previewError ? () => void queryClient.resetQueries({ queryKey: previewKey }) : undefined,
+		access: severalUnavailable ? undefined : access, accessRepos, needsPlan, repo, repoName, repoNames, renamedFolders, project, newProject, branch,
+		target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, progress, carriesTranscript, start,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
 	};

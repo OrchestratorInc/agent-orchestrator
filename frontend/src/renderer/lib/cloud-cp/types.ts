@@ -627,7 +627,7 @@ export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
 import type { CloudConnector, CloudConnectors, SessionConnectors } from "../../../../../packages/cloud-client/src/types";
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput, RepositoryRequest } from "../../../../../packages/cloud-client/src/types";
 export type { ProjectRoutineList as CloudCpProjectRoutineList, ProjectFollowUpList as CloudCpProjectFollowUpList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -798,6 +798,7 @@ export type CloudCpCreateOrchestratorRequest = Omit<CreateOrchestratorInput, "co
 export type CloudCpProjectRepository = ProjectRepositoryEntry;
 /** A repository change's answer: the project and its repositories after it. */
 export type CloudCpProjectRepositoryChange = Omit<ProjectRepositoryChange, "project"> & { project: CloudCpProject };
+export type CloudCpRepositoryRequest = RepositoryRequest;
 export type CloudCpEnsureChatRequest = EnsureChatOrchestratorInput;
 /** Where the project's orchestrator is (POST .../orchestrator/ensure-chat). */
 export type CloudCpEnsureChatResult = Omit<EnsureChatOrchestratorResult, "session"> & { session?: CloudCpSession };
@@ -2986,8 +2987,59 @@ export interface CloudCpSessionLive {
 	canConfigure: boolean;
 	/** Changes whenever a merge request in the project is asked for or decided. */
 	mergeRequestsVersion?: string;
+	repositoryRequestsVersion?: string;
 	/** Work the agent left running, and tasks that just failed; absent while there is none and from an older control plane. */
 	backgroundTasks?: CloudCpBackgroundTask[];
+	/** How people write together. Absent, the composer lease applies: a terminal session, or a control plane without shared composers. */
+	collaboration?: CloudCpCollaboration;
+}
+
+/** Everyone who can write in the session sends whenever they like; messages wait their turn in the chat. */
+export interface CloudCpCollaboration {
+	/** Whose messages the person reading the stream may put into the running turn. */
+	steer: "none" | "own" | "any";
+	/** Everyone in `viewers`, in the same order. */
+	people: CloudCpCollaborator[];
+	/** The reader's own last request for write access, while they can only view. */
+	writeRequest?: CloudCpWriteRequest;
+	/** Pending requests, for whoever may decide them. */
+	writeRequests?: CloudCpWriteRequest[];
+}
+
+export interface CloudCpCollaborator {
+	userId: string;
+	/** Stands for them in this session; a name of the app's identity palette. */
+	color: string;
+	canWrite: boolean;
+	typing: boolean;
+	draft?: "visible" | "hidden";
+	selection?: CloudCpArtifactSelection;
+}
+
+/** Text selected in an artifact: which occurrence of quote (white space folded) in the artifact's text. */
+export interface CloudCpArtifactSelection {
+	path: string;
+	quote: string;
+	occurrence: number;
+}
+
+/** What someone is writing now. `revision` moves with every change. */
+export interface CloudCpSessionDraft {
+	userId: string;
+	revision: number;
+	text: string;
+	cursor: number;
+	hidden: boolean;
+}
+
+export interface CloudCpWriteRequest {
+	id: string;
+	sessionId: string;
+	requestedBy: CloudCpPersonRef;
+	status: "pending" | "approved" | "declined";
+	createdAt: string;
+	decidedAt?: string;
+	canAskAgainAt?: string;
 }
 
 /** One background task of the session's agent, shaped as the local daemon reports one. */

@@ -3,7 +3,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Cloud, Folder, Monitor, Plus, Smartphone, StickyNote } from "@/components/app-icons";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useRemoteHostWorkspacesQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
@@ -19,6 +19,8 @@ import { chatDraftScopeKey, getChatComposerMutation, newChatDraftScope, readChat
 import { labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { hostsWithRepo } from "../lib/repo-hosts";
+import { offlineReason } from "../lib/remote-host-offline";
+import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { refreshAfterCreate } from "../lib/created-session";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
@@ -45,7 +47,7 @@ import { sessionUiKey } from "../lib/hosts";
 import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
 import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar, withUltracode } from "./chat/TurnSettingsBar";
-import { DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "./ui/dropdown-menu";
+import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from "./ui/dropdown-menu";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { useUiStore } from "../stores/ui-store";
@@ -983,9 +985,11 @@ function catalogModelFor(choice: { value: string; name: string }, harness: strin
 
 function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onChange }: { orchestrators: boolean; projectId: string; hostId?: string; disabled?: boolean; onChange: (hostId: string | undefined, projectId: string) => void }) {
 	const { t } = useTranslation();
+	const savedHosts = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts);
 	const localWorkspaces = useWorkspaceQuery().data ?? [];
 	const remoteWorkspaces = useRemoteWorkspaces().data ?? [];
-	const workspaces = orchestrators ? [...localWorkspaces, ...remoteWorkspaces]
+	const everyMachine = orchestrators || savedHosts.length > 0;
+	const workspaces = everyMachine ? [...localWorkspaces, ...remoteWorkspaces]
 		: hostId ? remoteWorkspaces.filter((workspace) => workspace.hostId === hostId) : localWorkspaces;
 	const offering = useCloudOffering(orchestrators || !hostId);
 	const cloudStandalone = (orchestrators || !hostId) && offering.ready && Boolean(offering.org) && offering.features.includes(STANDALONE_AGENTS_FEATURE);
@@ -1008,9 +1012,16 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 		value: refKey({ host: host ?? LOCAL_HOST, id }), id, host, label, project,
 		machine: project?.kind === CLOUD_PROJECT_KIND || id === CLOUD_STANDALONE_WORKSPACE_ID ? "cloud" : host ?? LOCAL_HOST,
 	});
+	const savedHost = (id: string) => savedHosts.find((host) => host.hostId === id);
+	const hostStatus = (id: string) => {
+		const host = savedHost(id);
+		if (!host || host.status === "connected") return undefined;
+		return t(host.status === "connecting" ? "remote.reconnectingUnnamed" : "remote.offline");
+	};
 	const options = [
-		...(orchestrators && hostId ? [destination(STANDALONE_WORKSPACE_ID, undefined, t("standalone.sessionOption"))] : []),
-		destination(STANDALONE_WORKSPACE_ID, hostId, t("standalone.sessionOption")),
+		...(everyMachine || !hostId ? [destination(STANDALONE_WORKSPACE_ID, undefined, t("standalone.sessionOption"))] : []),
+		...(everyMachine ? savedHosts.map((host) => ({ ...destination(STANDALONE_WORKSPACE_ID, host.hostId, t("standalone.sessionOption")), disabled: host.status !== "connected" })) : []),
+		...(hostId && !(everyMachine && savedHost(hostId)) ? [destination(STANDALONE_WORKSPACE_ID, hostId, t("standalone.sessionOption"))] : []),
 		...(cloudStandalone || projectId === CLOUD_STANDALONE_WORKSPACE_ID
 			? [destination(CLOUD_STANDALONE_WORKSPACE_ID, undefined, t("standalone.cloudWorkspaceName"))]
 			: []),
@@ -1021,22 +1032,28 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 	const selected = byKey.get(value);
 	const current = selected?.project ?? projects.find((project) => project.id === projectId && project.hostId === hostId);
 	const selectedProjectName = selected?.label ?? current?.name ?? t(orchestrators ? "newTask.selectOrchestrator" : "newTask.selectProject");
-	const hostLabel = hostId ? labelForHost(hostId) ?? hostId : undefined;
+	const machineLabel = (id: string) => labelForHost(id) ?? savedHost(id)?.label ?? id;
+	const hostLabel = hostId ? machineLabel(hostId) : undefined;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
+	const requestCreateProjectOn = useUiStore((state) => state.requestCreateProjectOn);
 	const projectAvatars = useProjectAvatars(orchestrators ? [] : projects);
 	const projectIcon = (id: string, project: WorkspaceSummary | undefined, size: string, className?: string) => {
 		if (orchestrators && project?.identity) return <BotMascot color={project.identity.color} size="xs" className={size} />;
 		return <NewChatProjectIcon project={project} projectId={id} avatarUrl={project ? projectAvatars.get(projectAvatarKey(project)) : undefined} size={size} className={className} />;
 	};
 	const machines = new Set(options.map((option) => option.machine));
-	const showFilter = orchestrators && machines.size > 1;
+	const showFilter = everyMachine && machines.size > 1;
 	const filter = showFilter && machines.has(machine) ? machine : "";
 	const machineName = (id: string) => {
 		if (!id) return t("artifacts.locationAll");
 		if (id === LOCAL_HOST) return t("remote.thisComputer");
 		if (id === "cloud") return t("shell.cloudProjectBadge");
-		return labelForHost(id) ?? id;
+		return machineLabel(id);
 	};
+	const filteredHost = filter ? savedHost(filter) : undefined;
+	const createOn = filter || hostId || LOCAL_HOST;
+	const createHost = createOn === LOCAL_HOST ? undefined : createOn;
+	const createOffered = createOn !== "cloud" && (!createHost || savedHost(createHost)?.status === "connected");
 	return (
 		<SettingsOptionMenu
 			aria-label={`${t(orchestrators ? "newTask.orchestrator" : "newTask.project")}: ${selectedProjectName}`}
@@ -1059,11 +1076,13 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 								{["", ...machines].map((id) => (
 									<DropdownMenuRadioItem key={id} value={id} onSelect={(event) => event.preventDefault()}>
 										{machineName(id)}
+										{hostStatus(id) ? <DropdownMenuShortcut>{hostStatus(id)}</DropdownMenuShortcut> : null}
 									</DropdownMenuRadioItem>
 								))}
 							</DropdownMenuRadioGroup>
 						</DropdownMenuSubContent>
 					</DropdownMenuSub>
+					{filteredHost?.status === "offline" ? <DropdownMenuLabel role="status">{offlineReason(filteredHost, t)}</DropdownMenuLabel> : null}
 					<DropdownMenuSeparator />
 				</>
 			)}
@@ -1075,12 +1094,11 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 			showCaret={false}
 			// Icon and label share the row's colour, so hover changes both together.
 			menuItemClassName="gap-2! [&_svg]:text-current!"
-			// Adding a project opens the local Add Project flow, so remote hosts skip it.
-			action={hostId || (filter && filter !== LOCAL_HOST) ? undefined : {
+			action={createOffered ? {
 				label: t("newTask.createNew"),
 				icon: <Plus aria-hidden="true" className="size-icon-sm shrink-0" />,
-				onSelect: requestCreateProject,
-			}}
+				onSelect: createHost ? () => requestCreateProjectOn(createHost) : requestCreateProject,
+			} : undefined}
 			renderTrigger={() => (
 				<span className="inline-flex min-w-0 items-center gap-1.5">
 					{projectIcon(projectId, current, "size-icon-sm", "text-muted-foreground")}
@@ -1099,7 +1117,7 @@ function NewChatProjectPicker({ orchestrators, projectId, hostId, disabled, onCh
 						{option.project?.kind === CLOUD_PROJECT_KIND ? <CloudMark className="ml-auto" /> : null}
 						{showFilter && option.host ? (
 							<DropdownMenuShortcut className="max-w-1/2">
-								<span className="block truncate">{machineName(option.host)}</span>
+								<span className="block truncate">{hostStatus(option.host) ? `${machineName(option.host)} · ${hostStatus(option.host)}` : machineName(option.host)}</span>
 							</DropdownMenuShortcut>
 						) : null}
 					</>
