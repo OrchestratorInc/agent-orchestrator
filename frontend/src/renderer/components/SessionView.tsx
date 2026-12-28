@@ -184,7 +184,9 @@ import {
 	markSessionArchived,
 	toCloudWorkspaceSession,
 	useCloudSessionQuery,
+	useRemoteHostWorkspacesQuery,
 	useRemoteSessionProject,
+	useRemoteWorkspaces,
 	sameActivityIgnoringClock,
 	useWorkspaceQuery,
 	useWorkspaceSession,
@@ -234,7 +236,8 @@ import {
 	type SessionFileTabState,
 } from "../lib/session-file-tabs";
 import { isMacPlatform } from "../lib/platform";
-import { useShell } from "../lib/shell-context";
+import { useShell, useShellMaybe } from "../lib/shell-context";
+import { HostReconnectingEmpty } from "./HostOfflineStatus";
 import { cn } from "../lib/utils";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { canArchiveWorkerSession, isOrchestratorSession, isWorkerTarget, isScratchpadWorkspace, resolveNextNavigationAfterSessionKill, sessionAgentExited, sessionIsActive, STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSummary } from "../types/workspace";
@@ -941,6 +944,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const setComputerUseUnseen = useUiStore((state) => state.setComputerUseUnseen);
 	const setArtifactsUnseen = useUiStore((state) => state.setArtifactsUnseen);
 	const { daemonStatus } = useShell();
+	const refusingHost = useShellMaybe()?.remoteHosts?.some((host) => host.hostId === hostId && host.status === "offline" && host.failureReason);
 	const resumeStatus = useSessionInterfaceTransitionStatus(canResumeAgent(session) ? session?.id : undefined, hostId);
 	const canResume = canResumeAgent(session, resumeStatus.transition) && !resumeStatus.isLoading && !resumeStatus.statusError;
 	const importBlock = useImportedAgentBlock(session, hostId);
@@ -1060,7 +1064,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// no PR tab is open.
 	const prSummaryQuery = useSessionScmSummary(session?.id, prTabs.open.length > 0 && Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	const prSummaries = prSummaryQuery.data?.prs;
-	const chatPROwners = useChatPROwners(session, (routedWorkspace ?? sessionWorkspace)?.sessions, prSummaries);
+	const routedHostIds = useMemo(() => (hostId ? [hostId] : undefined), [hostId]);
+	const remoteWorkspaces = useRemoteWorkspaces({ enabled: false, cachedHostIds: routedHostIds }).data;
+	const remoteCachedWorkspaces = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: false }).data;
+	const remoteSessionWorkspace = hostId
+		? remoteWorkspaces?.find((workspace) => workspace.hostId === hostId && workspace.id === session?.workspaceId) ??
+			remoteCachedWorkspaces?.find((workspace) => workspace.id === session?.workspaceId)
+		: undefined;
+	const remoteListedSession = remoteSessionWorkspace?.sessions.find((candidate) => candidate.id === session?.id);
+	const claimantSession = remoteListedSession && session && Date.parse(remoteListedSession.updatedAt) > Date.parse(session.updatedAt) ? remoteListedSession : session;
+	const chatPROwners = useChatPROwners(claimantSession, (routedWorkspace ?? sessionWorkspace ?? remoteSessionWorkspace)?.sessions, prSummaries);
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
 		if (sessionPRUrls === undefined) return;
@@ -4253,6 +4266,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			});
 		},
 	);
+	if (!session && hostId && refusingHost) {
+		return (
+			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
+				<PageTopbar />
+				<HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} />
+			</div>
+		);
+	}
 	// A Cloud tab may arrive before the paginated workspace cache contains its
 	// row. Keep the session surface (and its switch control) mounted while the
 	// direct control-plane lookup is in flight; only show "not found" after
@@ -4354,7 +4375,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body" style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}>
 						{session ? <MoveBanner session={session} /> : null}
 						{session?.cloudOrigin && sessionIsActive(session) ? (
-							<BannerRow icon={<CloudMark />} title={t(session.cloudOrigin.walled ? "session.cloudOrigin.walled" : "remote.cloudAgents.full")} detail={t("session.cloudOrigin.startedBy", { name: session.cloudOrigin.name, project: session.cloudOrigin.projectName })}>
+							<BannerRow icon={<CloudMark />} title={t("session.cloudOrigin.startedBy", { name: session.cloudOrigin.name, project: session.cloudOrigin.projectName })}>
 								<Button size="sm" variant="secondary" onClick={() => terminateSession.mutate(session)}>{t("remote.stopSession")}</Button>
 							</BannerRow>
 						) : null}
@@ -4613,7 +4634,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										} as CSSProperties}
 									>
 										<Activity mode={visible ? "visible" : "hidden"}>
-											<SessionPane daemonReady={paneDaemonReady} focusRequested={focusedPaneKey === key && caretPaneKey === key} session={paneSession} theme={theme} />
+											<SessionPane daemonReady={paneDaemonReady} focusRequested={focusedPaneKey === key && caretPaneKey === key} projectSessions={localWorkspaces?.find((workspace) => workspace.id === paneSession.workspaceId)?.sessions} session={paneSession} theme={theme} />
 										</Activity>
 									</div>
 								);

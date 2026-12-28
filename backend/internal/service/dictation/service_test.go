@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -307,6 +308,25 @@ func TestStatusReportsLanguageControlPerModel(t *testing.T) {
 		if m.LanguageControl != wants {
 			t.Fatalf("%s language control = %v, want %v", m.ID, m.LanguageControl, wants)
 		}
+	}
+}
+
+func TestStatusReportsPhononLanguages(t *testing.T) {
+	s := New(t.TempDir())
+	defer s.Close()
+	wants := map[string]int{"phonon-2.5": 25, "phonon-2.5-en": 1}
+	for _, m := range statusForTest(t, s).Models {
+		want, ok := wants[m.ID]
+		if !ok {
+			continue
+		}
+		delete(wants, m.ID)
+		if len(m.Languages) != want || !slices.Contains(m.Languages, "en") || slices.Contains(m.Languages, "hi") {
+			t.Fatalf("%s languages = %v, want %d with English and without Hindi", m.ID, m.Languages, want)
+		}
+	}
+	if len(wants) > 0 {
+		t.Fatalf("status is missing %v", wants)
 	}
 }
 

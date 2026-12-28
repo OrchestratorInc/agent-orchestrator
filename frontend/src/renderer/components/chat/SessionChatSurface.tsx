@@ -308,7 +308,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// The host is connecting or unreachable: the chat is its last saved copy, to read only.
 	const hostUnreachable = Boolean(hostId) && !daemonReady;
 	// Still connected but not answering its checks: a failed read waits out the grace calmly.
-	const hostMissedCheck = useSyncExternalStore(subscribeSavedRemoteHosts, () => Boolean(hostId) && savedRemoteHosts().some((host) => host.hostId === hostId && host.missedCheck === true));
+	const hostMissedCheck = useSyncExternalStore(subscribeSavedRemoteHosts, () => hostId ? savedRemoteHosts().find((host) => host.hostId === hostId)?.missedCheck : undefined);
+	const hostSilent = hostUnreachable || hostMissedCheck === "silent";
 	const restoreRunning = useSessionRestoreInFlight(session, hostId);
 	const restoreInFlight = restoreRunning && !sessionIsActive(session);
 	const {
@@ -875,7 +876,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// A task started from the new chat page already shows its brief, so its first
 	// read keeps that frame instead of flashing a loading state.
 	const openingSend = localEchos.some((echo) => echo.opening);
-	const optimisticChat = ((session.kind === "orchestrator" || openingSend) && isLoading && !renderShellFallback) || optimisticArrival;
+	const optimisticChat = ((session.kind === "orchestrator" || openingSend) && isLoading && !savedSnapshot && !renderShellFallback) || optimisticArrival;
 	const continueIntent = useRef<{ turnId: string; clientMessageId: string; sequence: number } | null>(null);
 	const renderSnapshot =
 		(optimisticArrival
@@ -1420,9 +1421,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				timelineEnd={hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
 				newWorkDisabled={newWorkDisabled || savedCopy}
 				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
-				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
+				sendBlockedReason={hostSilent && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
-				hostAway={Boolean(refreshError) && hostMissedCheck}
+				hostAway={hostMissedCheck !== undefined}
 				importBlock={importBlock}
 				onLinkOpen={openLinkInBrowser}
 				hostLocalLinks={loopbackReach && sessionIsActive(session)}
@@ -1553,7 +1554,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onResolveInput={commands.resolveInput}
 				onInterrupt={commands.interrupt}
 				stoppingTurn={commands.stoppingTurn}
-				onContinueTurn={() => {
+				onContinueTurn={hostSilent ? undefined : () => {
 					const turnId = `${renderSnapshot.conversationId}:${renderSnapshot.activeBranchId ?? ""}:${stoppedTurnId}`;
 					if (continueIntent.current?.turnId !== turnId) {
 						continueIntent.current = { turnId, clientMessageId: crypto.randomUUID(), sequence: renderSnapshot.latestSequence };

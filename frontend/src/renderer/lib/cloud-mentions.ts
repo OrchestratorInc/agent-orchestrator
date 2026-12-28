@@ -1,3 +1,4 @@
+export { parseEventMentions } from "../../../../packages/shared/cloud/conversation-content";
 import type {
 	CloudCpEventMention,
 	CloudCpMentionPerson,
@@ -144,18 +145,7 @@ export function splitByMentions<T extends { name: string; kind?: string; at?: nu
 	return mentionSplitter(mentions)(text);
 }
 
-/** The mentions an event records, each with the name it had when sent; anything malformed is left out. */
-export function parseEventMentions(value: unknown): TimelineMention[] {
-	if (!Array.isArray(value)) return [];
-	return value.flatMap((entry): TimelineMention[] => {
-		if (!entry || typeof entry !== "object") return [];
-		const mention = entry as Record<string, unknown>;
-		if (mention.kind !== "person" && mention.kind !== "team") return [];
-		if (typeof mention.id !== "string" || mention.id === "") return [];
-		if (typeof mention.name !== "string" || mention.name === "") return [];
-		return [{ kind: mention.kind, id: mention.id, name: mention.name }];
-	});
-}
+
 
 /**
  * Whether a send was refused for a mention (422 validation_error on the
