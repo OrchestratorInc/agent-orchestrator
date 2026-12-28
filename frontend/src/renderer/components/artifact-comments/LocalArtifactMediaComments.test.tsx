@@ -92,6 +92,32 @@ describe("LocalArtifactMediaComments", () => {
 		expect(thread).toMatchObject({ comments: [{ body: "Crop this" }], place: { anchor: { region: { x: 0.25 } } } });
 	});
 
+	it("brings a half-typed comment back with the image, and after Escape at the next pick, until it is added", async () => {
+		const open = () => {
+			const view = render(<TooltipProvider><View /></TooltipProvider>);
+			fireEvent.load(screen.getByRole("img"));
+			return view;
+		};
+		const first = open();
+		act(() => useArtifactCommentsStore.getState().setPicking(KEY));
+		click();
+		await userEvent.type(await screen.findByRole("textbox"), "Crop this");
+		first.unmount();
+
+		const second = open();
+		expect(screen.getByRole("textbox")).toHaveValue("Crop this");
+		fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+		expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+		click(300);
+		expect(screen.getByRole("textbox")).toHaveValue("Crop this");
+		await userEvent.type(screen.getByRole("textbox"), "{Enter}");
+		expect(useArtifactCommentsStore.getState().pending[KEY]?.threads?.map((thread) => thread.comments[0]!.body)).toEqual(["Crop this"]);
+		second.unmount();
+
+		open();
+		expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+	});
+
 	it("adds no note on a point of the image without a comment", async () => {
 		render(<TooltipProvider><View /></TooltipProvider>);
 		fireEvent.load(screen.getByRole("img"));

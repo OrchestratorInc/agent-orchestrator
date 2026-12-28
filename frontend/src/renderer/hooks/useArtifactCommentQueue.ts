@@ -364,24 +364,22 @@ export function sendOutcomeKey(outcome: "tooLong" | "waiting"): "artifactComment
 	return outcome === "waiting" ? "artifactComments.local.waiting" : "artifactComments.local.tooLong";
 }
 
-/** Comment boxes as note boxes: a comment becomes a thread on the file; Escape drops the box's text. */
+/** Comment boxes as note boxes: a comment becomes a thread on the file. */
 export function useQueuedArtifactAnnotation(annotation: FileAnnotationModel, queue: ArtifactCommentQueue, enabled = true): FileAnnotationModel {
 	const { add, canSend, version } = queue;
-	// The file may be rewritten while a box is open: its comment is on the version it was opened on.
-	const openedOn = useRef(new Map<string, string | undefined>());
 	return useMemo<FileAnnotationModel>(() => {
 		if (!enabled) return annotation;
 		const keep = (target: ActiveFileAnnotationTarget, text: string, then: ArtifactCommentThen = "note") => {
-			add(target, text, then, openedOn.current.get(fileAnnotationKey(target)));
+			const key = fileAnnotationKey(target);
+			// The file may be rewritten while a box is open: its comment is on the version it was opened on.
+			add(target, text, then, annotation.targets.find((open) => fileAnnotationKey(open) === key)?.writtenOn);
+			// Added, it is no draft any more.
+			annotation.setDraft(target, "");
 			annotation.cancel(target);
 		};
 		return {
 			...annotation,
-			begin: (target) => {
-				const key = fileAnnotationKey(target);
-				if (!annotation.targets.some((open) => fileAnnotationKey(open) === key)) openedOn.current.set(key, version);
-				annotation.begin(target);
-			},
+			begin: (target) => annotation.begin(version ? { ...target, writtenOn: version } : target),
 			add: (target, text) => keep(target, text),
 			addToChat: (target, text) => keep(target, text, "chat"),
 			sendInChat: (target, text) => keep(target, text, "send"),

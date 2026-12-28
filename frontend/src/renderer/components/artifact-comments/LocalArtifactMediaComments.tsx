@@ -10,7 +10,7 @@ import {
 } from "../../../shared/artifact-comments";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { useArtifactZoomController } from "../../lib/artifact-zoom";
-import { useArtifactCommentsStore, type PendingArtifactComment } from "../../stores/artifact-comments-store";
+import { artifactCommentsKey, useArtifactCommentsStore, type PendingArtifactComment } from "../../stores/artifact-comments-store";
 import { ArtifactCommentsMedia } from "./ArtifactCommentsMedia";
 import { ArtifactNoteBox } from "./ArtifactNoteBox";
 import { ShownLocalNote, useDismissShown } from "./LocalArtifactComments";
@@ -48,6 +48,9 @@ function asThread(comment: PendingArtifactComment): ArtifactCommentThread | null
 	};
 }
 
+/** The comment typed but not added on each image or video, kept while the app runs; closed, it waits for the file's next pick. */
+const mediaDrafts = new Map<string, { anchor: ArtifactCommentAnchor; open: boolean; text: string }>();
+
 /** Comments on an unpublished image or video: a point or a box (on a video, at its moment). */
 export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigin, kind, onDraftOpenChange, onError, onStale, positionKey, queue, src, title }: {
 	active?: boolean;
@@ -64,14 +67,19 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 	title: string;
 }) {
 	const { t } = useTranslation();
-	const { addAt, canSend, comments, key, noFeedback } = queue;
+	const { addAt, canSend, comments, key, noFeedback, owner } = queue;
+	const draftsKey = artifactCommentsKey(owner.sessionId, owner.path, owner.hostId);
 	const setDrawn = useContext(LocalMediaDrawnContext);
 	useLayoutEffect(() => {
 		setDrawn?.(true);
 		return () => setDrawn?.(false);
 	}, [setDrawn]);
 	const threads = useMemo(() => comments.flatMap((comment) => asThread(comment) ?? []), [comments]);
-	const [picked, setPicked] = useState<ArtifactCommentAnchor | null>(null);
+	const [restored] = useState(() => {
+		const draft = mediaDrafts.get(draftsKey);
+		return draft?.open ? draft.anchor : null;
+	});
+	const [picked, setPicked] = useState<ArtifactCommentAnchor | null>(restored);
 	// A box left open on a file that no longer takes new comments closes.
 	if (picked && noFeedback) setPicked(null);
 	const pickedRef = useRef(picked);
@@ -145,16 +153,24 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 		};
 	}, [boxLayer, picked, selection, shown, zoomController]);
 	useDismissShown(cardRef, Boolean(shown));
-	const written = useRef(false);
 	const pick = (anchor: ArtifactCommentAnchor) => {
-		if (picked && written.current) {
+		const draft = mediaDrafts.get(draftsKey);
+		if (picked && draft) {
 			cardRef.current?.querySelector("textarea")?.focus({ preventScroll: true });
 			return;
 		}
-		written.current = false;
+		if (draft) mediaDrafts.set(draftsKey, { ...draft, anchor, open: true });
 		setPicked(anchor);
 	};
-	const close = () => setPicked(null);
+	const close = () => {
+		const draft = mediaDrafts.get(draftsKey);
+		if (draft) mediaDrafts.set(draftsKey, { ...draft, open: false });
+		setPicked(null);
+	};
+	const added = () => {
+		mediaDrafts.delete(draftsKey);
+		setPicked(null);
+	};
 	const atAnchors = (anchorKeys: readonly string[]) => comments.filter((item) => item.place.kind === "media" && anchorKeys.includes(artifactCommentAnchorKey(item.place.anchor)));
 	const box = picked || shown ? (
 		<div
@@ -166,22 +182,27 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 		>
 			{picked ? (
 				<ArtifactNoteBox
+					autoFocus={picked !== restored}
 					className="w-full"
+					initialText={mediaDrafts.get(draftsKey)?.text}
 					key={artifactCommentAnchorKey(picked)}
 					label={t("chat.annotation.commentLabel")}
 					onAdd={(text) => {
 						addAt({ kind: "media", anchor: picked }, text);
-						close();
+						added();
 					}}
 					onAddToChat={(text) => {
 						addAt({ kind: "media", anchor: picked }, text, "chat");
-						close();
+						added();
 					}}
 					onClose={close}
-					onDraft={(text) => { written.current = Boolean(text.trim()); }}
+					onDraft={(text) => {
+						if (text.trim()) mediaDrafts.set(draftsKey, { anchor: picked, open: true, text });
+						else mediaDrafts.delete(draftsKey);
+					}}
 					onSendInChat={(text) => {
 						addAt({ kind: "media", anchor: picked }, text, "send");
-						close();
+						added();
 					}}
 					sendDisabled={!canSend}
 				/>
@@ -202,8 +223,8 @@ export function LocalArtifactMediaComments({ active, boxLayer = null, crossOrigi
 					onStale();
 					return true;
 				} : undefined}
-				// Only in comment mode does a click or drag open a new comment.
-				onPick={picking && !noFeedback ? pick : undefined}
+				// Only in comment mode does a click or drag open a new comment; an open one keeps its place drawn.
+				onPick={(picking || picked) && !noFeedback ? pick : undefined}
 				// A pin standing for more threads opens each in turn, then closes.
 				onSelect={(anchorKey, anchorKeys = [anchorKey]) => {
 					const here = atAnchors(anchorKeys);

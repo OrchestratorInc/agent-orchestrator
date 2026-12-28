@@ -128,7 +128,7 @@ describe("ArtifactNoteBox", () => {
 		}
 	});
 
-	it("closes on Escape, adding nothing and keeping no draft", async () => {
+	it("closes on Escape, adding nothing and keeping its text as a draft", async () => {
 		const { onAdd, onClose, onDraft, textbox, view } = setup();
 		await userEvent.type(textbox, "Half a thought");
 		onDraft.mockClear();
@@ -136,7 +136,7 @@ describe("ArtifactNoteBox", () => {
 		expect(onClose).toHaveBeenCalledOnce();
 		expect(onAdd).not.toHaveBeenCalled();
 		view.unmount();
-		expect(onDraft).not.toHaveBeenCalled();
+		expect(onDraft).toHaveBeenCalledExactlyOnceWith("Half a thought");
 	});
 
 	it("needs a comment to add or send, on part of the file too", async () => {

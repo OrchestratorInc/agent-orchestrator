@@ -61,6 +61,7 @@ export function closeOneNoteLayer(container: Element | null, key: string | undef
 
 /** The note box on part of an unpublished artifact; opened on an added note, it edits it. */
 export function ArtifactNoteBox({
+	autoFocus = true,
 	className,
 	initialText = "",
 	label,
@@ -74,6 +75,8 @@ export function ArtifactNoteBox({
 	requireText = false,
 	sendDisabled = false,
 }: {
+	/** Off for a box that comes back with its file: the focus stays where it is. */
+	autoFocus?: boolean;
 	className?: string;
 	initialText?: string;
 	/** What the box comments on, for screen readers: "Comment on the selected text in notes.md". */
@@ -83,7 +86,7 @@ export function ArtifactNoteBox({
 	/** Adds the note and puts it in the chat box: the Add to chat shortcut. Unset while editing. */
 	onAddToChat?: (text: string) => void;
 	onClose: () => void;
-	/** Hears the box's text when it loses focus or goes away, to open with it again. */
+	/** Hears the box's text when it loses focus, closes or goes away, to open with it again. */
 	onDraft?: (text: string) => void;
 	/** Set on a note already added: the box edits it, and this removes it. */
 	onRemove?: () => void;
@@ -120,6 +123,7 @@ export function ArtifactNoteBox({
 	const sendKeys = shortcutBindingKeys({ key: "↵", ctrl: !mac, meta: mac, shift: false, alt: false }, mac);
 	const addKeys = shortcutBindingKeys({ key: "↵", ctrl: false, meta: false, shift: false, alt: false }, mac);
 	useEffect(() => {
+		if (!autoFocus) return;
 		const frame = window.requestAnimationFrame(() => {
 			const textarea = textareaRef.current;
 			if (!textarea) return;
@@ -128,7 +132,7 @@ export function ArtifactNoteBox({
 			textarea.setSelectionRange(textarea.value.length, textarea.value.length);
 		});
 		return () => window.cancelAnimationFrame(frame);
-	}, []);
+	}, [autoFocus]);
 	const empty = !text.trim();
 	const blocked = requireText && empty;
 	const add = (then: "note" | "chat" | "send" = "note") => {
@@ -139,6 +143,7 @@ export function ArtifactNoteBox({
 		else onAdd(text.trim());
 	};
 	const close = () => {
+		if (!done.current) onDraft?.(text);
 		done.current = true;
 		onClose();
 	};

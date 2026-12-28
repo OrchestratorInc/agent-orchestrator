@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { useArtifactCommentQueue, useQueuedArtifactAnnotation, type ArtifactIdentity } from "../hooks/useArtifactCommentQueue";
-import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { artifactDraftKeys, promoteArtifactDraft } from "../stores/artifact-drafts-store";
 import { LocalArtifactCommentMarks, LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
@@ -111,7 +111,7 @@ export function ArtifactFileView({
 	/** The host's file menu, which takes the mode and action buttons instead of the header. */
 	menuActions?: ArtifactMenuActions;
 }) {
-	const boxes = useFileAnnotation(sessionId, { hostId, source: artifactName, sendMessage });
+	const boxes = useFileAnnotation(sessionId, { draftsKey: commentsElsewhere ? undefined : artifactCommentsKey(sessionId, path, hostId), hostId, source: artifactName, sendMessage });
 	// The file's comments are threads on it (on its link once published), sent to the agent from here.
 	const local = !commentsElsewhere;
 	const queue = useArtifactCommentQueue({ artifact, canSend, hostId, name: artifactName, noFeedback, onSent, path, publishedSlug: local ? publishedSlug : null, publishedWithoutComments, sendMessage, sessionId });
