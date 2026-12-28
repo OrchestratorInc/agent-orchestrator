@@ -76,12 +76,11 @@ import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useIsMobile } from "../hooks/use-mobile";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { linkedCloudSessionQueryKey, retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
-import type { CloudCpSession } from "../lib/cloud-cp";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { apiClient, apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId, getApiDaemonStatus, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
@@ -482,7 +481,7 @@ function ShellLayout() {
 			shellRouteKind(state.matches.at(-1)?.pathname ?? state.location.pathname),
 	});
 	const queryClient = useQueryClient();
-	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
+	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp(true, { bindAccount: true });
 	const cloudMeUserId = useCloudMeUserId();
 	const { org: cloudOrg, isLoading: cloudOrgLoading } = useCloudOrg();
 	const cloudScopeKey = `${cloudReady ? "1" : "0"}\0${cloudBaseUrl}\0${cloudUserId}\0${cloudOrg?.id ?? ""}`;
@@ -1642,48 +1641,39 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// only component mounted on every route. The new shell joins the tab strip
 	// of the session on screen; with no session on screen there is nowhere to
 	// show it, so the request is dropped.
-	const openSessionTerminal = useLatestCallback((retry?: () => void) => {
+	useEffect(() => {
+		if (handledShellNonceRef.current === newShellTerminalNonce) return;
+		handledShellNonceRef.current = newShellTerminalNonce;
 		if (!routeParams.sessionId) return;
-		let cloud = scopedSession?.cloud;
-		// An off-page Cloud worker is resolved by SessionView's direct query.
-		// Missing or stale evidence must never send the shortcut to the daemon.
-		if (linkedScope === "cloud") {
-			const project = workspacesRef.current.find((entry) => entry.id === scopedProjectId && entry.kind === CLOUD_PROJECT_KIND);
-			const orgId = project?.cloudOrgId ?? cloudOrg?.id;
-			const queryKey = orgId && cloudUserId ? linkedCloudSessionQueryKey(cloudBaseUrl, orgId, routeParams.sessionId, cloudUserId) : undefined;
-			const lookup = queryKey ? queryClient.getQueryState<CloudCpSession>(queryKey) : undefined;
-			if (retry && cloudReady && queryKey && transientLinkError(lookup?.error)) {
-				cancelUnboundTerminalTypeAhead();
-				void queryClient.refetchQueries({ queryKey, exact: true, type: "active" }).then(retry, retry);
-				return;
-			}
-			const worker = lookup?.status === "success" ? lookup.data : undefined;
-			if (!cloudReady || !orgId || !worker || worker.orgId !== orgId || worker.projectId !== scopedProjectId || worker.id !== routeParams.sessionId
-				|| !scopedProjectId || cloudSessionRouteAmbiguous(workspacesRef.current, scopedProjectId, routeParams.sessionId)) {
-				cancelUnboundTerminalTypeAhead();
-				useUiStore.getState().showGlobalToast(t(transientLinkError(lookup?.error) ? "deepLink.sessionHostUnavailable" : "deepLink.sessionNotFound"));
-				return;
-			}
-			cloud = { orgId };
+		// The shortcut only knows listed sessions. An off-page Cloud worker
+		// can still open a terminal from SessionView, which has its direct read.
+		if (linkedScope === "cloud" && (!cloudReady || !scopedSession?.cloud || !scopedProjectId ||
+			cloudSessionRouteAmbiguous(workspacesRef.current, scopedProjectId, routeParams.sessionId))) {
+			cancelUnboundTerminalTypeAhead();
+			useUiStore.getState().showGlobalToast(t("terminal.shellOpenFailed"));
+			return;
 		}
 		const shell = openShellTerminal.open({
 			projectId: routeParams.hostId ? routeParams.projectId : scopedProjectId,
 			sessionId: routeParams.sessionId,
-			cloud,
-			...(linkedScope === "cloud" ? { linkedAccount: { userId: cloudUserId, baseUrl: cloudBaseUrl } } : {}),
+			cloud: scopedSession?.cloud,
 		});
 		cancelUnboundTerminalTypeAhead();
-		if (shell) setActiveShellTerminal(shell.handleId);
-	});
-	useLayoutEffect(() => {
-		if (handledShellNonceRef.current === newShellTerminalNonce) return;
-		handledShellNonceRef.current = newShellTerminalNonce;
-		let current = true;
-		openSessionTerminal(() => {
-			if (current) openSessionTerminal();
-		});
-		return () => { current = false; };
-	}, [newShellTerminalNonce, openSessionTerminal, linkedScope, cloudScopeKey, routeParams.sessionId, routeParams.hostId, routeParams.projectId]);
+		if (!shell) return;
+		setActiveShellTerminal(shell.handleId);
+	}, [
+		newShellTerminalNonce,
+		openShellTerminal,
+		linkedScope,
+		cloudReady,
+		t,
+		scopedProjectId,
+		scopedSession?.cloud,
+		routeParams.sessionId,
+		routeParams.hostId,
+		routeParams.projectId,
+		setActiveShellTerminal,
+	]);
 
 	// ao-app://billing (Stripe's return page) opens Upgrade only for a
 	// self-serve org; any other org has no plans and lands on general settings.

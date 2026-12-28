@@ -248,7 +248,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: shellMocks.state.workspaces.filter((entry) => entry.kind === "cloud" && !entry.shared), isSuccess: true }),
 	toCloudWorkspace: (project: WorkspaceSummary) => project,
 	useCloudSessionsQuery: () => ({ data: [], isSuccess: true }),
-	linkedCloudSessionQueryKey: (base: string, org: string, session: string, user: string) => ["cloud-session", base, org, session, user],
 	retainLinkedCloudProject: shellMocks.seedProject,
 	useSharedCloudWorkspacesQuery: () => {
 		useShellMockState();
@@ -1318,59 +1317,22 @@ describe("shell new-shell-terminal shortcut subscription", () => {
 		);
 	});
 
-	it.each(["verified", "missing", "late create", "local collision", "other organization", "wrong project"])("keeps a linked off-page worker's terminal off the local daemon (%s)", async (result) => {
+	it.each(["listed", "off-page", "local collision"])("keeps a linked Cloud worker's shortcut off the local daemon (%s)", async (result) => {
 		const route = { projectId: "proj-cloud", sessionId: "worker" };
 		shellMocks.state.routeParams = route;
 		shellMocks.state.linkedSession = { ...route, scope: "cloud" };
 		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
 		shellMocks.state.cloudReady = true;
+		const worker = { id: route.sessionId, cloud: { orgId: "org-1" } };
+		if (result === "listed") setWorkspaces([{ id: route.projectId, kind: "cloud", cloudOrgId: "org-1", sessions: [worker] }] as unknown as WorkspaceSummary[]);
 		if (result === "local collision") setWorkspaces([{ id: route.projectId, sessions: [{ id: route.sessionId }] }] as WorkspaceSummary[]);
-		const worker = {
-			id: "worker",
-			projectId: result === "wrong project" ? "other" : "proj-cloud",
-			orgId: result === "other organization" ? "other" : "org-1",
-		};
-		shellMocks.queryClient.getQueryState.mockImplementation((key: string[]) =>
-			key[0] === "cloud-session" && result !== "missing" && (result !== "late create" || key.length === 4) ? { status: "success", data: worker } : undefined);
 		await renderShell();
 		pressNewShellTerminal();
-		if (result === "verified") expect(shellMocks.openShellTerminal).toHaveBeenCalledExactlyOnceWith({
-			...route, cloud: { orgId: "org-1" }, linkedAccount: { userId: "test-user", baseUrl: "" },
-		});
-		else expect(shellMocks.openShellTerminal).not.toHaveBeenCalled();
-	});
-
-	it.each(["recovers", "denied", "changed route"])("rechecks a linked Cloud worker for the terminal shortcut (%s)", async (result) => {
-		const route = { projectId: "proj-cloud", sessionId: "worker" };
-		shellMocks.state.routeParams = route;
-		shellMocks.state.linkedSession = { ...route, scope: "cloud" };
-		shellMocks.state.cloudOrg = { org: { id: "org-1" }, isLoading: false };
-		shellMocks.state.cloudReady = true;
-		const worker = { id: "worker", projectId: "proj-cloud", orgId: "org-1", cloud: { orgId: "org-1" } };
-		setWorkspaces([{ id: route.projectId, kind: "cloud", cloudOrgId: "org-1", sessions: [worker] }] as unknown as WorkspaceSummary[]);
-		let recovered = false;
-		let release!: () => void;
-		shellMocks.queryClient.getQueryState.mockImplementation((key: string[]) => key[0] !== "cloud-session" ? undefined : recovered
-			? { status: "success", data: worker }
-			: { status: "error", error: new CloudCpError("failed", { status: result === "denied" ? 403 : 503 }) });
-		shellMocks.queryClient.refetchQueries.mockImplementation(async () => {
-			await new Promise<void>((resolve) => { release = resolve; });
-			recovered = true;
-		});
-		const view = await renderShell();
-		pressNewShellTerminal();
-		expect(shellMocks.openShellTerminal).not.toHaveBeenCalled();
-		if (result === "denied") {
-			expect(shellMocks.queryClient.refetchQueries).not.toHaveBeenCalled();
-			return;
+		if (result === "listed") expect(shellMocks.openShellTerminal).toHaveBeenCalledExactlyOnceWith({ ...route, cloud: worker.cloud });
+		else {
+			expect(shellMocks.openShellTerminal).not.toHaveBeenCalled();
+			expect(useUiStore.getState().globalToast?.title).toContain("terminal");
 		}
-		expect(shellMocks.queryClient.refetchQueries).toHaveBeenCalledWith({ queryKey: ["cloud-session", "", "org-1", "worker", "test-user"], exact: true, type: "active" });
-		if (result === "changed route") {
-			shellMocks.state.routeParams = { sessionId: "sess-1" };
-			await act(async () => { view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>); });
-		}
-		await act(async () => { release(); });
-		expect(shellMocks.openShellTerminal).toHaveBeenCalledTimes(result === "recovers" ? 1 : 0);
 	});
 
 	it("preserves the cloud identity for a session-scoped terminal", async () => {
