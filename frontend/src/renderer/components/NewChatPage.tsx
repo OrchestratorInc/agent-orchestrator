@@ -358,7 +358,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const { pending: projectLookupPending, gaveUp: projectLookupGaveUp } = usePlaceLookup(projectMissing, projectId, hostId);
 	useEffect(() => {
 		if (!projectMissing || projectLookupPending || projectLookupGaveUp || pendingLaunch || !onRestoredPlace(hostRemoved && hostId ? hostId : projectId)) return;
-		void navigate({ to: pagePath, search: {}, replace: true });
+		void navigate({ to: pagePath, search: {}, replace: true, state: { scopeReset: true } });
 	}, [hostId, hostRemoved, navigate, pagePath, pendingLaunch, projectId, projectLookupGaveUp, projectLookupPending, projectMissing]);
 	const resolveLaunch = (clientMessageId: string) => {
 		clearPendingLaunch(hostKey, clientMessageId);
