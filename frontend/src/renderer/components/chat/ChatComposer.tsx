@@ -63,6 +63,7 @@ import {
 	memo,
 	Suspense,
 	type ClipboardEvent,
+	type ComponentProps,
 	type DragEvent,
 	type FormEvent,
 	type KeyboardEvent,
@@ -564,6 +565,9 @@ export const ChatComposer = memo(function ChatComposer({
 	onQueuedDraftChange,
 	onDraftEmptyChange,
 	onDraftInput,
+	onDraftPaste,
+	onDraftCleared,
+	reader,
 	queuedDraftScope,
 	onQueuedAttachmentsChange,
 	onQueuedRetainedAttachmentsChange,
@@ -787,6 +791,12 @@ export const ChatComposer = memo(function ChatComposer({
 	onDraftEmptyChange?: (empty: boolean) => void;
 	/** Every edit of the draft text or move of its caret, with the text and caret after it. */
 	onDraftInput?: (text: string, caret?: number) => void;
+	/** Text pasted into the draft, before the draft reports it. */
+	onDraftPaste?: (text: string) => void;
+	/** The box emptied itself: its message was sent or put away. */
+	onDraftCleared?: () => void;
+	/** Shown in place of the form, which stays mounted with its draft. */
+	reader?: ReactNode;
 	queuedDraftScope?: ChatDraftScope;
 	onQueuedAttachmentsChange?: (attachments: ChatDraftAttachment[]) => void;
 	onQueuedRetainedAttachmentsChange?: (attachments: ChatDraftRetainedAttachment[]) => void;
@@ -2110,6 +2120,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const clearEditorView = useCallback(() => {
 		cancelPendingDraftPersist();
 		editorClears.current += 1;
+		onDraftCleared?.();
 		historyBrowse.current = null;
 		textRef.current = "";
 		hasTextRef.current = false;
@@ -2125,7 +2136,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// The cleared text never reaches onEditorChange's save (textRef is already
 		// empty), so the chips saved beside it go here, or a later draft revives them.
 		if (draftScopeKey) writeDraftMentions(draftScopeKey, []);
-	}, [cancelPendingDraftPersist, draftScopeKey]);
+	}, [cancelPendingDraftPersist, draftScopeKey, onDraftCleared]);
 
 	const applyAcceptedDraftResult = useCallback(
 		(result: DraftClearResult) => {
@@ -2856,7 +2867,7 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		if (snapshot.text !== previousText || snapshot.caret !== draftCaretRef.current) {
 			draftCaretRef.current = snapshot.caret;
-			onDraftInput?.(snapshot.text, snapshot.caret);
+			onDraftInput?.(withoutTypedSecret(snapshot.text), snapshot.caret);
 		}
 		if (hasTextRef.current !== snapshot.hasText) {
 			hasTextRef.current = snapshot.hasText;
@@ -2881,7 +2892,7 @@ export const ChatComposer = memo(function ChatComposer({
 			dismissedKeyRef.current = null;
 			setDismissedKey(null);
 		}
-	}, [draftScopeKey, onDraftInput, onQueuedDraftChange, optimisticSend, scheduleDraftPersist]);
+	}, [draftScopeKey, onDraftInput, onQueuedDraftChange, optimisticSend, scheduleDraftPersist, withoutTypedSecret]);
 	// A walk holds one branch's prompts. Once another branch or conversation is
 	// active they are abandoned history, so put the user's own draft back.
 	const walkedScope = useRef(sentMessagesScope);
@@ -4072,15 +4083,17 @@ export const ChatComposer = memo(function ChatComposer({
 	function onPaste(event: ClipboardEvent<HTMLDivElement>) {
 		const asText = plainPasteShortcut.current;
 		plainPasteShortcut.current = false;
-		if (!acceptsFiles()) return;
 		const clipboard = event.clipboardData;
+		const notePaste = () => { if (typeof clipboard?.getData === "function") onDraftPaste?.(clipboard.getData("text/plain")); };
+		if (!acceptsFiles()) return notePaste();
 		const files = clipboardFiles(clipboard);
 		const text = typeof clipboard?.getData === "function" ? clipboard.getData("text/plain") : "";
 		const taken = [...visibleRetainedAttachments, ...fileAttachments.attachments, ...pendingAttachments, ...files].map((file) => file.name);
 		const typesSecret = offersSecretCommand && /^\s*\/secret\s/i.test(textRef.current);
 		const textAsFile = !asText && !typesSecret && !holdAttachments && !historyBrowse.current && !heldSubmitRef.current && !heldDuringSubmit.current && text.length >= PASTED_TEXT_ATTACHMENT_CHARS && taken.length < MAX_ATTACHMENTS;
 		if (textAsFile) files.push(new globalThis.File([text], pastedTextFileName(text, taken), { type: "text/plain" }));
-		else if (files.length === 0) return;
+		else notePaste();
+		if (files.length === 0) return;
 		// A copy carrying both an image and text still pastes its text, unless that
 		// text becomes a file.
 		if (text === "" || textAsFile) event.preventDefault();
@@ -4120,6 +4133,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// No stopPropagation: the shell's window listener must still see the drop
 		// to reset its drag tracking. preventDefault tells it the drop is taken.
 		if (acceptDroppedFiles(Array.from(event.dataTransfer?.files ?? []))) event.preventDefault();
+		else if (typeof event.dataTransfer?.getData === "function") onDraftPaste?.(event.dataTransfer.getData("text/plain"));
 	}
 
 	/**
@@ -4300,7 +4314,7 @@ export const ChatComposer = memo(function ChatComposer({
 			placement.style.removeProperty("--composer-float-height");
 		};
 	}, []);
-	const withQueueStack = (form: ReactElement) =>
+	const withQueueStack = (form: ReactElement<ComponentProps<"form">>) =>
 		(
 			<div className="relative mx-auto flex w-full max-w-3xl flex-col" data-chat-composer-stack="">
 				{requestAnnouncement ? <span key={requestAnnouncementId} role="alert" className="sr-only">{t("chat.request.waiting", { request: requestAnnouncement })}</span> : null}
@@ -4346,7 +4360,8 @@ export const ChatComposer = memo(function ChatComposer({
 					) : null}
 					{notice}
 				</div>
-				{form}
+				{reader}
+				{reader ? cloneElement(form, { hidden: true }) : form}
 				{secretHostId && secretDraft !== undefined ? (
 					<AddSecretDialog
 						hostId={secretHostId}

@@ -64,6 +64,7 @@ export const SERVICE_KEYS_FEATURE = "service-keys";
 export const SECRETS_FEATURE = "secrets";
 /** The control plane takes a secret a person adds to a message (createSessionSecretFile). */
 export const SECRET_FILES_FEATURE = "secret-files";
+export const COMMAND_RUNS_FEATURE = "session.commandRuns";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
  * and titles such a session from its prompt once it starts. Only then may a

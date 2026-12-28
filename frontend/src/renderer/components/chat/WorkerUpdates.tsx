@@ -202,7 +202,8 @@ export const relayedVia = cachedBy((item): { name: string; body: string; automat
 	const via = VIA_PREFIX.exec(text);
 	const name = stored?.trim() || via?.[1]?.trim();
 	const clientMessageId = item.kind === "message" ? item.clientMessageId : item.detail?.clientMessageId;
-	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: stored?.trim() ?? "", body: text, automation: true };
+	const label = item.kind === "message" ? item.senderLabel : item.detail?.senderLabel;
+	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: (stored ?? label)?.trim() ?? "", body: text, automation: true };
 	return name ? { name, body: via ? text.slice(via[0].length) : text } : null;
 });
 
@@ -959,27 +960,21 @@ export function isOpeningBrief(message: ConversationMessage): boolean {
  * drawn as that agent's message, as {@link FromAgent} draws what it sends later:
  * its bot's mascot and name, or its avatar and name. Under it, the task's title
  * and the brief's first line, the whole brief one click away. A sender the
- * session list cannot find keeps `children`, the user's bubble.
+ * session list cannot find (still loading, or not this viewer's to open) draws
+ * as an unlinked orchestrator row, never as the person whose task it is.
  */
-export function OpeningBrief({ message, queued, status, open, onOpenChange, children }: {
+export function OpeningBrief({ message, queued, status, open, onOpenChange }: {
 	message: ConversationMessage;
 	queued?: boolean;
 	/** Where the brief's turn stands (a login refusal), under the card as under the bubble. */
 	status?: ReactNode;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	children: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const title = useContext(OpeningBriefTitle);
 	const projectId = useContext(ChatProject);
 	const source = useWorkerSource(message.senderSessionId?.trim(), message.senderProjectId);
-	if (!source) return <>{children}</>;
-	const { session, workspace } = source;
-	const orchestrator = session.kind === "orchestrator";
-	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
-	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
-	const kind = senderKind(t, source, projectId);
 	const files = agentParts(humanVisibleText(message.text), message.cloudAttachments);
 	const summary = (
 		<>
@@ -987,6 +982,21 @@ export function OpeningBrief({ message, queued, status, open, onOpenChange, chil
 			<BriefSummary messageId={message.id} title={title} body={files.body} open={open} onOpenChange={onOpenChange} />
 		</>
 	);
+	if (!source) {
+		return (
+			<div className="min-w-0" data-chat-focus-id={message.id}>
+				<SenderBubble avatar={<SenderAvatar />} name={t("shell.orchestrator")} createdAt={message.createdAt} queued={queued}>
+					{summary}
+				</SenderBubble>
+				{status ? <div className="mt-1 flex items-center">{status}</div> : null}
+			</div>
+		);
+	}
+	const { session, workspace } = source;
+	const orchestrator = session.kind === "orchestrator";
+	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
+	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
+	const kind = senderKind(t, source, projectId);
 	const row = (
 		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={kind} createdAt={message.createdAt} queued={queued}>
 			{summary}

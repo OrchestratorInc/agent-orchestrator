@@ -8357,6 +8357,7 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		BrowserTemporary:    cfg.BrowserTemporary,
 		ClientRequestID:     cfg.ClientRequestID,
 		ClientRequestHash:   cfg.ClientRequestHash,
+		FileIn:              cfg.FileIn,
 		Kind:                cfg.Kind,
 		CreatedAt:           now,
 		UpdatedAt:           now,
