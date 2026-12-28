@@ -809,11 +809,6 @@ function hastText(node: HastElement): string {
 	return node.children.map((child) => (child.type === "text" ? child.value : child.type === "element" ? hastText(child) : "")).join("");
 }
 
-/** Whether a picture sits anywhere in a link, such as inside emphasis. */
-function containsImage(node: HastElement | undefined): boolean {
-	return node?.children.some((child) => child.type === "element" && (child.tagName === "img" || containsImage(child))) ?? false;
-}
-
 /** Whether a markdown link wraps a picture, which marks itself. */
 function linksImage(node: HastElement | undefined): boolean {
 	return node?.children.some((child) => child.type === "element" && child.tagName === "img") ?? false;
@@ -995,7 +990,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const sentSessionChip = userMessage && route && isSessionLink(route) && !className && !linksImage(node) && text?.trim() ? text.trim() : undefined;
 	const words = writtenWords ?? text ?? (node ? hastText(node) : undefined);
 	const fitsChip = words === undefined || words.trim().length <= LINK_CHIP_MAX_WORDS_LENGTH;
-	const chippable = Boolean(href && !className && !chip && !sentSessionChip && !containsImage(node));
+	const chippable = Boolean(href && !className && !chip && !sentSessionChip && !hasImage(node));
 	const webChip = chippable && linkPreviews && !sessionLink && isWebLink(href!);
 	const site = webChip && text !== undefined && isBareLinkText(href!, text);
 	const worded = webChip && !site && fitsChip;

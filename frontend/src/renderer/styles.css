@@ -3259,6 +3259,8 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md [data-cell-wrap="anywhere"] { @apply min-w-[16ch] wrap-anywhere; }
 .chat-md [data-cell-wrap="never"] { @apply whitespace-nowrap; }
 .chat-md :is(th, td) code { overflow-wrap: inherit; }
+.chat-md :is(th, td) [data-link-chip]:has(> [data-link-words]) { height: auto; }
+.chat-md :is(th, td) [data-link-chip] > [data-link-words] { white-space: normal; }
 
 /* A chip inside markdown set in small text (a plan's explanation, the question dock's
    notes) shrinks with it, so a link does not stand taller than its line. */
