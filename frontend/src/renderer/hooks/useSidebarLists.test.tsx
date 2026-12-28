@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "../lib/query-client";
-import { publishSavedRows, useSavedRowState } from "../lib/sidebar-snapshot";
+import { publishSavedRows, showsSavedProject, useSavedRowState } from "../lib/sidebar-snapshot";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { RemoteHost } from "./useRemoteHosts";
 import { sessionFoldersQueryKey } from "./useSessionFolders";
@@ -225,6 +225,18 @@ describe("useSidebarLists", () => {
 		account.status = "authenticated";
 		rerender({ ...localOnly, remoteHostsSettled: true, workspaces: [...local(), shared], cloudSources: { own: "pending", shared: "ready" } });
 		expect(seen.at(-1)).not.toContain("design");
+	});
+
+	it("counts a Cloud project as saved for as long as its saved row is shown", () => {
+		savedBy({ ...everything, workspaces: [...local(), cloudProject()] });
+		const waiting: Input = { ...everything, cloudSources: { own: "ready", shared: "pending" } };
+		const { rerender, result } = open(waiting);
+		rerender({ ...waiting, workspaces: [project("web", [session("web-1", { isPinned: true })]), local()[1], cloudProject("growth-1")] });
+		expect(rows(result.current)).not.toContain("growth-1");
+		expect([showsSavedProject("web"), showsSavedProject("growth")]).toEqual([false, true]);
+		rerender(everything);
+		expect(rows(result.current)).toContain("growth-1");
+		expect(showsSavedProject("growth")).toBe(false);
 	});
 
 	it("keeps the saved rows, and does not leave a page waiting, when this computer's list cannot be read", () => {

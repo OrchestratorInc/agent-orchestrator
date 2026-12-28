@@ -157,9 +157,10 @@ export function useSidebarLists(input: SidebarInput) {
 	useLayoutEffect(() => {
 		publishSavedRows(scope, saved, live, (source) => {
 			const state = states.get(source) ?? "ready";
+			if (state === "ready" && cloudHeld && (source === "cloud" || source === "shared")) return "pending";
 			return localFailed && (source === "local" || (state === "pending" && (source === "cloud" || source === "shared"))) ? "unread" : state;
 		}, !shown && saved !== undefined);
-	}, [live, localFailed, saved, scope, shown, states]);
+	}, [cloudHeld, live, localFailed, saved, scope, shown, states]);
 
 	const latest = useRef<(() => void) | undefined>(undefined);
 	latest.current = readScope !== undefined && shown && settingsRead && !otherAccount && !cloudHeld
