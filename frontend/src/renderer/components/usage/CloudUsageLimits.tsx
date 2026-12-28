@@ -2,7 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { cloudAgentAccountName, isCloudSubscriptionAccount } from "../../hooks/useCloudAgentAccounts";
+import { cloudAgentAccountName, hasCloudPlanLimits } from "../../hooks/useCloudAgentAccounts";
 import { agentLabel } from "../../lib/agent-options";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimitWindow, CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
 import { formatResetTime, limitWindowPace, usedPercent } from "../../lib/usage-limits";
@@ -10,14 +10,16 @@ import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { formatPlanName } from "../settings/AgentAccountsSection";
+import { CloudCursorLimits } from "./CursorLimits";
 import { LimitWindowBar, LimitWindowPace } from "./UsageLimits";
 
 /**
  * The agents whose plan usage AO Cloud reads, in the local Limits view's order.
  * AO Cloud reads an AGY Google login's per-model quota from Cloud Code when it is
- * signed in and on refresh, as it reads a Codex login's usage.
+ * signed in and on refresh, as it reads a Codex login's usage. A Grok login's
+ * arrives only with the Cloud session it was made in.
  */
-export const CLOUD_LIMIT_AGENTS = ["codex", "claude-code", "agy"] as const;
+export const CLOUD_LIMIT_AGENTS = ["codex", "claude-code", "agy", "grok"] as const;
 
 /** Whether AO Cloud reads plan usage for agent's subscription logins. */
 export function isCloudLimitAgent(agent: string): boolean {
@@ -48,12 +50,13 @@ export function CloudUsageLimits({ accounts, limits, now, className }: {
 	const readings = useMemo(() => new Map(limits.map((reading) => [reading.accountId, reading])), [limits]);
 	const groups = useMemo(
 		() => CLOUD_LIMIT_AGENTS
-			.map((agent) => ({ agent, accounts: accounts.filter((account) => account.agent === agent && isCloudSubscriptionAccount(account)) }))
+			.map((agent) => ({ agent, accounts: accounts.filter((account) => account.agent === agent && hasCloudPlanLimits(account)) }))
 			.filter((group) => group.accounts.length > 0),
 		[accounts],
 	);
+	const cursorAccounts = accounts.filter((account) => account.agent === "cursor");
 	// Only subscription logins have plan limits: API keys don't.
-	if (groups.length === 0) {
+	if (groups.length === 0 && cursorAccounts.length === 0) {
 		return (
 			<div className={cn("flex flex-col items-center gap-1 py-16 text-center", className)} data-usage-cloud-limits="">
 				<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.empty.title")}</p>
@@ -87,6 +90,8 @@ export function CloudUsageLimits({ accounts, limits, now, className }: {
 					</section>
 				);
 			})}
+			{cursorAccounts.length > 0 ? <CloudCursorLimits accounts={cursorAccounts} /> : null}
+			{groups.length === 0 && accounts.length > cursorAccounts.length ? <p className="text-xs text-muted-foreground">{t("usage.cloudLimits.empty.body")}</p> : null}
 		</section>
 	);
 }
