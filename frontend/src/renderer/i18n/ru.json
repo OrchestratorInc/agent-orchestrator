@@ -6082,7 +6082,7 @@
 	"usage.limits.emptyBody": "Войдите в Codex или Claude Code в разделе «Настройки» → «Агенты», чтобы видеть лимиты подписок.",
 	"usage.limits.openSettings": "Открыть настройки агентов",
 	"usage.limits.refreshFailed": "Не удалось обновить лимиты",
-	"usage.limits.cursorUnavailable": "Cursor не передаёт лимиты тарифа другим приложениям. Посмотреть их можно на <link/> или командой /usage в Cursor CLI.",
+	"usage.limits.cursorUnavailable": "Cursor не передаёт лимиты тарифа другим приложениям. Посмотреть их можно на <dashboard>cursor.com/dashboard</dashboard> или командой /usage в Cursor CLI.",
 	"usage.cloudLimits.title": "Аккаунты Cloud",
 	"usage.cloudLimits.stale": "Может быть устаревшим",
 	"usage.cloudLimits.noReading": "Данных пока нет. Они появятся после следующего облачного сеанса этого аккаунта.",

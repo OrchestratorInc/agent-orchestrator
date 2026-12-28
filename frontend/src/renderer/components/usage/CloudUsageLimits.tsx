@@ -53,6 +53,7 @@ export function CloudUsageLimits({ accounts, limits, now, className }: {
 		[accounts],
 	);
 	// Only subscription logins have plan limits: API keys don't.
+	if (groups.length === 0 && accounts.some((account) => account.agent === "cursor")) return null;
 	if (groups.length === 0) {
 		return (
 			<div className={cn("flex flex-col items-center gap-1 py-16 text-center", className)} data-usage-cloud-limits="">
