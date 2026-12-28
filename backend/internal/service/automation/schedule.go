@@ -1,9 +1,10 @@
 package automation
 
 import (
+	"time"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/automationschedule"
-	"time"
 )
 
 type ScheduleInput = automationschedule.Input
