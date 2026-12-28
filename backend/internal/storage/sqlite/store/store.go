@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
@@ -31,6 +33,7 @@ type Store struct {
 	qw                    *gen.Queries // bound to the single writer connection
 	qr                    *gen.Queries // bound to the reader pool
 	writeMu               *contextMutex
+	archiveScan           *semaphore.Weighted
 	usageTelemetryAllowed func() bool
 	// The session search index lives in its own file, search.db
 	// (storage/sqlite/search_db.go), and is optional: nothing outside search
@@ -219,11 +222,12 @@ func (s *Store) conversationReader(ctx context.Context) *gen.Queries {
 // NewStore wraps an opened writer + reader *sql.DB (see Open) as a Store.
 func NewStore(writeDB, readDB *sql.DB) *Store {
 	return &Store{
-		writeDB: writeDB,
-		readDB:  readDB,
-		qw:      gen.New(utcTimes{writeDB}),
-		qr:      gen.New(utcTimes{readDB}),
-		writeMu: newContextMutex(),
+		writeDB:     writeDB,
+		readDB:      readDB,
+		qw:          gen.New(utcTimes{writeDB}),
+		qr:          gen.New(utcTimes{readDB}),
+		writeMu:     newContextMutex(),
+		archiveScan: semaphore.NewWeighted(1),
 	}
 }
 

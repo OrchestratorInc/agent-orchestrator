@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -16,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 func newTestStore(t *testing.T) *sqlite.Store {
@@ -1092,6 +1095,45 @@ func TestListLiveSessionsMatchesTheLiveRowsOfListAllSessions(t *testing.T) {
 	if err != nil || !slices.Equal(harnesses, []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessPrimeAgent}) {
 		t.Fatalf("running harnesses = %v, %v", harnesses, err)
 	}
+}
+
+func TestArchiveScansLeaveRoomForPointReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db, err := sql.Open("sqlite", ":memory:")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		db.SetMaxOpenConns(1)
+		conn, err := db.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		s := store.NewStore(nil, db)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		results := make(chan error, 4)
+		for range 2 {
+			go func() { _, err := s.ListAllSessions(ctx); results <- err }()
+		}
+		go func() { _, err := s.ListSessions(ctx, "project"); results <- err }()
+		synctest.Wait()
+		if got := db.Stats().WaitCount; got != 1 {
+			t.Errorf("%d archive scans waiting on the pool, want 1", got)
+		}
+		go func() { _, _, err := s.GetSession(ctx, "project-1"); results <- err }()
+		synctest.Wait()
+		if got := db.Stats().WaitCount; got != 2 {
+			t.Errorf("%d pool waiters, want one archive scan and one point read", got)
+		}
+		cancel()
+		for range 4 {
+			if err := <-results; !errors.Is(err, context.Canceled) {
+				t.Errorf("cancelled read returned %v", err)
+			}
+		}
+	})
 }
 
 func TestListSubagentSessionsReturnsOnlyThatParentsSubagents(t *testing.T) {
