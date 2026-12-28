@@ -3348,3 +3348,82 @@ func TestListOpenPRsByBranchFiltersOnTheServer(t *testing.T) {
 		t.Fatalf("prs = %+v", prs)
 	}
 }
+
+func TestFetchCIReportsNoPipelineAndThePipelineVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		pipelines    []map[string]any
+		jobs         []map[string]any
+		wantFinished domain.CIState
+		wantNoChecks bool
+	}{
+		{name: "no pipeline", pipelines: []map[string]any{}, wantNoChecks: true},
+		{
+			name:         "optional job failed",
+			pipelines:    []map[string]any{{"id": 100, "status": "success", "sha": "abc123"}},
+			jobs:         []map[string]any{{"id": 1, "name": "opt", "status": "failed", "allow_failure": true}},
+			wantFinished: domain.CIPassing,
+		},
+		{
+			name:         "required manual job has not run",
+			pipelines:    []map[string]any{{"id": 100, "status": "manual", "sha": "abc123"}},
+			jobs:         []map[string]any{{"id": 1, "name": "build", "status": "success"}, {"id": 2, "name": "gate", "status": "manual"}},
+			wantFinished: domain.CIPending,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/v4/projects/myorg%2Fmyrepo/pipelines", func(w http.ResponseWriter, _ *http.Request) {
+				json.NewEncoder(w).Encode(tc.pipelines)
+			})
+			mux.HandleFunc("/api/v4/projects/myorg%2Fmyrepo/pipelines/100/jobs", func(w http.ResponseWriter, _ *http.Request) {
+				json.NewEncoder(w).Encode(tc.jobs)
+			})
+			_, p := testServer(t, mux)
+			ci, err := p.fetchCI(context.Background(), ports.SCMRepo{Provider: "gitlab", Host: "gitlab.com", Owner: "myorg", Name: "myrepo", Repo: "myorg/myrepo"}, "abc123")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ci.Finished != string(tc.wantFinished) || ci.NoChecks != tc.wantNoChecks {
+				t.Fatalf("finished=%q noChecks=%v, want %q/%v", ci.Finished, ci.NoChecks, tc.wantFinished, tc.wantNoChecks)
+			}
+		})
+	}
+}
+
+func TestForkWithoutTargetPipelineConfirmsNoChecksInTheFork(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"pipeline running in the fork", http.StatusOK, `[{"id":7,"status":"running","sha":"abc123"}]`, false},
+		{"no pipeline anywhere", http.StatusOK, `[]`, true},
+		{"unreadable fork", http.StatusForbidden, `{}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			reply := func(path string, status int, body string) {
+				mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(body))
+				})
+			}
+			reply("/api/v4/projects/myorg%2Fmyrepo/merge_requests/1", http.StatusOK, `{"iid":1,"state":"opened","web_url":"https://gitlab.com/myorg/myrepo/-/merge_requests/1","source_branch":"fix","target_branch":"main","sha":"abc123","author":{"username":"alice"},"source_project_id":99,"target_project_id":10}`)
+			reply("/api/v4/projects/99", http.StatusOK, `{"id":99,"path_with_namespace":"contributor/myrepo-fork"}`)
+			reply("/api/v4/projects/myorg%2Fmyrepo/pipelines", http.StatusOK, `[]`)
+			reply("/api/v4/projects/99/pipelines", tc.status, tc.body)
+			reply("/api/v4/projects/myorg%2Fmyrepo/merge_requests/1/approvals", http.StatusOK, `{"approved":false,"approvals_required":0,"approved_by":[]}`)
+			_, p := testServer(t, mux)
+			repo := ports.SCMRepo{Provider: "gitlab", Host: "gitlab.com", Owner: "myorg", Name: "myrepo", Repo: "myorg/myrepo"}
+			obs, err := p.FetchPullRequests(context.Background(), []ports.SCMPRRef{{Repo: repo, Number: 1, URL: "https://gitlab.com/myorg/myrepo/-/merge_requests/1"}})
+			if err != nil || len(obs) != 1 {
+				t.Fatalf("observations = %+v (%v)", obs, err)
+			}
+			if obs[0].CI.NoChecks != tc.want {
+				t.Fatalf("NoChecks = %v, want %v", obs[0].CI.NoChecks, tc.want)
+			}
+		})
+	}
+}

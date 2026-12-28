@@ -42,6 +42,7 @@ The same command runs Orchestrator's own rules (`frontend/oxlint-plugin-ao`). Ea
 | Gradients | `bg-linear-to-b`, `bg-[linear-gradient(…)]` | The surface stack and hairlines; a fade that clips content is a `mask-*` utility |
 | ALL CAPS | `uppercase` | Sentence case written in the copy, without the wide tracking that came with the caps |
 | Buttons | a raw `<button>` outside `components/ui` | `Button` for an action, `Pressable` for a row, card, tab or disclosure |
+| Nested row actions | a compact sidebar icon `Button` (`size="icon-xs"`, or `size="none"` with `size-5`/`size-6`/`size-control-xs`/`size-control-sm`) without `sidebar-icon-action`, or a `Button` inside a `NavRowHighlight` row using the default `--radius-control` | `sidebar-icon-action` in the sidebar (concentric `calc(var(--radius-control) - var(--space-1))`), or a nested radius smaller than the row's `rounded-lg` |
 | Icons and recipes | an import from `lucide-react` or `@mynaui/icons-react`; importing `buttonVariants`, `badgeVariants` or `toggleVariants` | `@/components/app-icons`; render the `components/ui` export (`<Button asChild>`) |
 | `:has()` | a `:has()` anchored to nothing below the root (`[body:has(…)_&]`) | Anchor it to a class, attribute or tag, or use a `has-*` variant |
 | Suppressions | `oxlint-disable-next-line <rule>`, an `eslint-disable` that names a design rule or none (Oxlint honours both), or `@ts-expect-error`, with no reason | `oxlint-disable-next-line <rule> -- <why>`; a deliberate exception always says why |

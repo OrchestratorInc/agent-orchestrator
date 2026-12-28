@@ -361,6 +361,8 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal, bui
 						<DropdownMenuTrigger asChild>
 							<Button
 								aria-label={t("shell.folderActions", { name: folder.name })}
+								// oxlint-disable-next-line shadcn/no-restyle -- sidebar row-action classes keep the button's corner concentric with its row and match SidebarV2's 14px row icons
+								className="sidebar-icon-action [&_svg]:size-icon-sm"
 								data-telemetry-id="sidebar.folder_menu"
 								size="icon-xs"
 								type="button"

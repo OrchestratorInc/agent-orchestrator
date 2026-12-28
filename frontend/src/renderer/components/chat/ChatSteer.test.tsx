@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatComposer } from "./ChatComposer";
+import { BubbleReplies } from "./ChatTimelineItems";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { chatFixture } from "../../lib/chat-fixture";
@@ -1334,6 +1335,288 @@ describe("ChatWorkspace steering", () => {
 		expect(document.querySelectorAll("[data-turn-worked]")).toHaveLength(0);
 		expect(document.querySelectorAll("[data-turn-live-row]")).toHaveLength(1);
 		expect(screen.getAllByText("Steered")).toHaveLength(1);
+		const promptRow = document.querySelector<HTMLElement>('[data-chat-focus-id="u-1"]')!;
+		const promptBubble = promptRow.querySelector<HTMLElement>(".cursor-chat-human-message")!;
+		expect(promptBubble).toHaveClass("rounded-br-xs");
+		expect(promptBubble).not.toHaveClass("rounded-tr-xs");
+		expect(promptRow.querySelector("[data-bubble-actions]")).not.toBeNull();
+		const firstSteerRow = document.querySelector<HTMLElement>('[data-chat-focus-id="steer-1"]')!;
+		const firstSteerBubble = firstSteerRow.querySelector<HTMLElement>("[data-chat-focus-bubble]")!;
+		expect(firstSteerRow).toHaveClass("-mt-1.5");
+		expect(firstSteerBubble).toHaveClass("rounded-tr-xs", "rounded-br-xs");
+		const secondSteerRow = document.querySelector<HTMLElement>('[data-chat-focus-id="steer-2"]')!;
+		const secondSteerBubble = secondSteerRow.querySelector<HTMLElement>("[data-chat-focus-bubble]")!;
+		expect(secondSteerRow).toHaveClass("-mt-1.5");
+		expect(secondSteerBubble).toHaveClass("rounded-tr-xs");
+		expect(secondSteerBubble).not.toHaveClass("rounded-br-xs");
+	});
+
+	it("clubs consecutive human messages sent across turns before any response arrives", () => {
+		const at = (seconds: number) => new Date(Date.parse("2026-12-25T13:00:00Z") + seconds * 1_000).toISOString();
+		render(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					turns: [{ id: "turn-1", state: "running" as const, requestedAt: at(0), startedAt: at(0) }],
+					items: [
+						{
+							kind: "message" as const, id: "u-1", turnId: "turn-1", sequence: 1, revision: 0,
+							role: "user" as const, origin: "human" as const, text: "hello",
+							streaming: false, createdAt: at(0),
+						},
+						{
+							kind: "message" as const, id: "u-2", turnId: "local:m2", sequence: 2, revision: 0,
+							role: "user" as const, origin: "human" as const, text: "what up",
+							streaming: false, delivery: "sending" as const, createdAt: at(2),
+						},
+					],
+				}}
+				onSteer={vi.fn()}
+			/>,
+		);
+
+		const firstRow = document.querySelector<HTMLElement>('[data-chat-focus-id="u-1"]')!;
+		const firstBubble = firstRow.querySelector<HTMLElement>(".cursor-chat-human-message")!;
+		expect(firstBubble).toHaveClass("rounded-br-xs");
+		expect(firstBubble).not.toHaveClass("rounded-tr-xs");
+		expect(firstRow.querySelector("[data-bubble-actions]")).not.toBeNull();
+
+		const secondRow = document.querySelector<HTMLElement>('[data-chat-focus-id="u-2"]')!;
+		const secondTurn = secondRow.closest<HTMLElement>("[data-chat-turn]")!;
+		const secondBubble = secondRow.querySelector<HTMLElement>(".cursor-chat-human-message")!;
+		expect(secondTurn).toHaveStyle({ paddingTop: "4px" });
+		expect(secondRow).not.toHaveClass("-mt-1.5");
+		expect(secondBubble).toHaveClass("rounded-tr-xs");
+		expect(secondBubble).not.toHaveClass("rounded-br-xs");
+		expect(secondRow.querySelector("[data-bubble-actions]")).not.toBeNull();
+	});
+
+	it("does not club an opening human message with a steer from a different author", () => {
+		const turnId = "turn-different-author-steer";
+		const at = (seconds: number) => new Date(Date.parse("2026-12-25T13:00:00Z") + seconds * 1_000).toISOString();
+		render(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					turns: [{ id: turnId, state: "running" as const, requestedAt: at(0), startedAt: at(0) }],
+					items: [
+						{
+							kind: "message" as const, id: "u-1", turnId, sequence: 1, revision: 0,
+							role: "user" as const, origin: "human" as const, authorName: "Alice", text: "hello",
+							streaming: false, createdAt: at(0),
+						},
+						{
+							kind: "activity" as const, id: "steer-1", turnId, sequence: 2, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "what up",
+							detail: { event: "steer" as const, text: "what up", origin: "human" },
+							createdAt: at(2),
+						},
+					],
+				}}
+				onSteer={vi.fn()}
+			/>,
+		);
+
+		const promptRow = document.querySelector<HTMLElement>('[data-chat-focus-id="u-1"]')!;
+		expect(promptRow.querySelector(".cursor-chat-human-message")).not.toHaveClass("rounded-br-xs");
+		expect(promptRow.querySelector("[data-bubble-actions]")).toBeNull();
+		const steerRow = document.querySelector<HTMLElement>('[data-chat-focus-id="steer-1"]')!;
+		expect(steerRow).not.toHaveClass("-mt-1.5");
+		expect(steerRow.querySelector("[data-chat-focus-bubble]")).not.toHaveClass("rounded-tr-xs");
+	});
+
+	it("unclubs a human message and its following steer while the human message is being edited", async () => {
+		const user = userEvent.setup();
+		const turnId = "turn-edit-clubbed";
+		const at = (seconds: number) => new Date(Date.parse("2026-12-25T13:00:00Z") + seconds * 1_000).toISOString();
+		render(
+			<ChatWorkspace
+				onEditMessage={vi.fn(async () => undefined)}
+				snapshot={{
+					...chatFixture,
+					controller: { state: "ready" },
+					hasMoreBefore: false,
+					turns: [{ id: turnId, state: "completed" as const, providerTurnId: "provider-1", requestedAt: at(0), startedAt: at(0), completedAt: at(10) }],
+					items: [
+						{
+							kind: "message" as const, id: "u-1", turnId, sequence: 1, revision: 0,
+							role: "user" as const, origin: "human" as const, text: "hello",
+							streaming: false, editAvailable: true, createdAt: at(0),
+						},
+						{
+							kind: "activity" as const, id: "steer-1", turnId, sequence: 2, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "what up",
+							detail: { event: "steer" as const, text: "what up", origin: "human" },
+							createdAt: at(2),
+						},
+						{
+							kind: "message" as const, id: "a-1", turnId, sequence: 3, revision: 0,
+							role: "assistant" as const, origin: "provider" as const, text: "Hi!",
+							streaming: false, createdAt: at(8),
+						},
+					],
+				}}
+			/>,
+		);
+
+		const steerRow = () => document.querySelector<HTMLElement>('[data-chat-focus-id="steer-1"]')!;
+		expect(steerRow()).toHaveClass("-mt-1.5");
+		expect(steerRow().querySelector("[data-chat-focus-bubble]")).toHaveClass("rounded-tr-xs");
+
+		await user.click(screen.getByRole("button", { name: "Edit user message" }));
+		expect(screen.getByRole("textbox", { name: "Edit message" })).toBeVisible();
+		expect(steerRow()).not.toHaveClass("-mt-1.5");
+		expect(steerRow().querySelector("[data-chat-focus-bubble]")).not.toHaveClass("rounded-tr-xs");
+	});
+
+	it("clubs a pending steer with an opening human message without merging a delivered steer under a pending footer", () => {
+		const turnId = "turn-pending-steer";
+		const at = (seconds: number) => new Date(Date.parse("2026-12-25T13:00:00Z") + seconds * 1_000).toISOString();
+		const view = render(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					turns: [{ id: turnId, state: "running" as const, requestedAt: at(0), startedAt: at(0) }],
+					items: [
+						{
+							kind: "message" as const, id: "u-1", turnId, sequence: 1, revision: 0,
+							role: "user" as const, origin: "human" as const, text: "hello",
+							streaming: false, createdAt: at(0),
+						},
+						{
+							kind: "activity" as const, id: "steer-pending", turnId, sequence: 2, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "wait a second",
+							detail: { event: "steer" as const, text: "wait a second", origin: "human", pending: true, queuedTurnId: "q-1" },
+							createdAt: at(2),
+						},
+					],
+				}}
+				onSteer={vi.fn()}
+			/>,
+		);
+
+		const promptRow = document.querySelector<HTMLElement>('[data-chat-focus-id="u-1"]')!;
+		expect(promptRow.querySelector(".cursor-chat-human-message")).toHaveClass("rounded-br-xs");
+		const pendingRow = document.querySelector<HTMLElement>('[data-chat-focus-id="steer-pending"]')!;
+		expect(pendingRow).toHaveClass("-mt-1.5");
+		expect(pendingRow.querySelector("[data-chat-focus-bubble]")).toHaveClass("rounded-tr-xs");
+		expect(pendingRow.querySelector("[data-chat-focus-bubble]")).not.toHaveClass("rounded-br-xs");
+
+		view.rerender(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					turns: [{ id: turnId, state: "running" as const, requestedAt: at(0), startedAt: at(0) }],
+					items: [
+						{
+							kind: "message" as const, id: "u-1", turnId, sequence: 1, revision: 0,
+							role: "user" as const, origin: "human" as const, text: "hello",
+							streaming: false, createdAt: at(0),
+						},
+						{
+							kind: "activity" as const, id: "steer-delivered", turnId, sequence: 2, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "first steer",
+							detail: { event: "steer" as const, text: "first steer", origin: "human" },
+							createdAt: at(2),
+						},
+						{
+							kind: "activity" as const, id: "steer-pending", turnId, sequence: 3, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "second pending",
+							detail: { event: "steer" as const, text: "second pending", origin: "human", pending: true, queuedTurnId: "q-2" },
+							createdAt: at(4),
+						},
+					],
+				}}
+				onSteer={vi.fn()}
+			/>,
+		);
+
+		const deliveredRow = document.querySelector<HTMLElement>('[data-chat-focus-id="steer-delivered"]')!;
+		expect(within(deliveredRow).getByText("Steered")).toBeVisible();
+		expect(deliveredRow.querySelector("[data-chat-focus-bubble]")).not.toHaveClass("rounded-br-xs");
+		const nextPendingRow = document.querySelector<HTMLElement>('[data-chat-focus-id="steer-pending"]')!;
+		expect(nextPendingRow).not.toHaveClass("-mt-1.5");
+		expect(nextPendingRow.querySelector("[data-chat-focus-bubble]")).not.toHaveClass("rounded-tr-xs");
+	});
+
+	it("does not flatten corners across a lower steer with lead media attachments", () => {
+		const turnId = "turn-steer-lead-media";
+		const at = (seconds: number) => new Date(Date.parse("2026-12-25T13:00:00Z") + seconds * 1_000).toISOString();
+		render(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					turns: [{ id: turnId, state: "running" as const, requestedAt: at(0), startedAt: at(0) }],
+					items: [
+						{
+							kind: "message" as const, id: "u-1", turnId, sequence: 1, revision: 0,
+							role: "user" as const, origin: "human" as const, text: "hello",
+							streaming: false, createdAt: at(0),
+						},
+						{
+							kind: "activity" as const, id: "steer-media", turnId, sequence: 2, revision: 0,
+							activityKind: "system" as const, status: "completed" as const,
+							summary: "inspect this",
+							detail: {
+								event: "steer" as const,
+								text: "inspect this\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-steer123.png",
+								origin: "human",
+							},
+							createdAt: at(2),
+						},
+					],
+				}}
+				onSteer={vi.fn()}
+			/>,
+		);
+
+		const promptRow = document.querySelector<HTMLElement>('[data-chat-focus-id="u-1"]')!;
+		expect(promptRow.querySelector(".cursor-chat-human-message")).not.toHaveClass("rounded-br-xs");
+		expect(promptRow.querySelector("[data-bubble-actions]")).toBeNull();
+		const steerRow = document.querySelector<HTMLElement>('[data-chat-focus-id="steer-media"]')!;
+		expect(steerRow).not.toHaveClass("-mt-1.5");
+		expect(steerRow.querySelector("[data-chat-focus-bubble]")).not.toHaveClass("rounded-tr-xs");
+	});
+
+	it("does not apply plain-chat clubbing classes in bubble chat", () => {
+		const turnId = "turn-bubble-chat";
+		const at = (seconds: number) => new Date(Date.parse("2026-12-25T13:00:00Z") + seconds * 1_000).toISOString();
+		render(
+			<BubbleReplies.Provider value>
+				<ChatWorkspace
+					snapshot={{
+						...chatFixture,
+						turns: [{ id: turnId, state: "running" as const, requestedAt: at(0), startedAt: at(0) }],
+						items: [
+							{
+								kind: "message" as const, id: "u-1", turnId, sequence: 1, revision: 0,
+								role: "user" as const, origin: "human" as const, text: "hello",
+								streaming: false, createdAt: at(0),
+							},
+							{
+								kind: "activity" as const, id: "steer-1", turnId, sequence: 2, revision: 0,
+								activityKind: "system" as const, status: "completed" as const,
+								summary: "what up",
+								detail: { event: "steer" as const, text: "what up", origin: "human" },
+								createdAt: at(2),
+							},
+						],
+					}}
+					onSteer={vi.fn()}
+				/>
+			</BubbleReplies.Provider>,
+		);
+
+		const promptRow = document.querySelector<HTMLElement>('[data-chat-focus-id="u-1"]')!;
+		expect(promptRow.querySelector(".cursor-chat-human-message")).not.toHaveClass("rounded-br-xs");
+		const steerRow = document.querySelector<HTMLElement>('[data-chat-focus-id="steer-1"]')!;
+		expect(steerRow).not.toHaveClass("-mt-1.5");
+		expect(steerRow.querySelector("[data-chat-focus-bubble]")).not.toHaveClass("rounded-tr-xs");
 	});
 
 	it("clubs consecutive steers across an empty assistant placeholder while a turn is running", () => {
