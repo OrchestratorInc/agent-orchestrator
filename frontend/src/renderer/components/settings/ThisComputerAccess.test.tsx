@@ -204,6 +204,7 @@ const VIEW = { name: /^View only/ };
 const OFF = { name: /^Off/ };
 const START = { name: /^Ask first/ };
 const FULL = { name: /^Always allow/ };
+const FULL_ACCESS = { name: /^Full access/ };
 type CloudBridge = { cloudCp: { request: typeof fake.cloudRequest } };
 const cloudBridge = () => (window as unknown as { ao: CloudBridge }).ao.cloudCp;
 const originalCloudRequest = cloudBridge().request;
@@ -219,17 +220,17 @@ const renderAccess = () =>
 
 async function readyAccess() {
 	const group = await screen.findByRole("radiogroup", ACCESS);
-	await waitFor(() => expect(within(group).getByRole("radio", FULL)).toBeEnabled());
+	await waitFor(() => expect(within(group).getByRole("radio", FULL_ACCESS)).toBeEnabled());
 	return group;
 }
 
 function expectOn(group: HTMLElement, on: boolean) {
-	expect(within(group).getByRole("radio", on ? FULL : OFF)).toHaveAttribute("aria-checked", "true");
+	expect(within(group).getByRole("radio", on ? FULL_ACCESS : OFF)).toHaveAttribute("aria-checked", "true");
 }
 
 function flip(group: HTMLElement) {
 	const off = within(group).getByRole("radio", OFF).getAttribute("aria-checked") === "true";
-	fireEvent.click(within(group).getByRole("radio", off ? FULL : OFF));
+	fireEvent.click(within(group).getByRole("radio", off ? FULL_ACCESS : OFF));
 }
 
 const cloudGroup = async () => within(await screen.findByRole("radiogroup", CLOUD));
@@ -705,11 +706,11 @@ it("moves between View only and Full access without turning access off, and Clou
 
 	fireEvent.click(within(access).getByRole("radio", VIEW));
 	await waitFor(() => expect(within(access).getByRole("radio", VIEW)).toHaveAttribute("aria-checked", "true"));
-	await waitFor(() => expect(within(access).getByRole("radio", FULL)).toBeEnabled());
+	await waitFor(() => expect(within(access).getByRole("radio", FULL_ACCESS)).toBeEnabled());
 	expect(screen.getByText("Needs Full access from your devices.")).toBeVisible();
 	expect(cloud.getByRole("radio", START)).toBeDisabled();
 
-	fireEvent.click(within(access).getByRole("radio", FULL));
+	fireEvent.click(within(access).getByRole("radio", FULL_ACCESS));
 	await waitFor(() => expectOn(access, true));
 	await waitFor(() => expect(cloud.getByRole("radio", START)).toBeEnabled());
 	expect(screen.queryByText("Needs Full access from your devices.")).toBeNull();
