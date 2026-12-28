@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -821,6 +822,64 @@ func TestBuildURLRedirectToDifferentHostRejected(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "redirect to different host") {
 		t.Fatalf("error = %q, want redirect to different host", err.Error())
+	}
+}
+
+func TestUntrustedArtifactOriginRejected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("should not reach untrusted server")
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+	runner.TrustedArtifactHost = "trusted-artifacts.example.com"
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "00000000-0000-0000-0000-000000000040",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		BuildURL:  srv.URL + "/builds/evil.apk",
+		TestPlan:  "com.test/runner",
+	})
+	if err == nil {
+		t.Fatal("expected error for untrusted artifact origin")
+	}
+	if !strings.Contains(err.Error(), "not the trusted artifact origin") {
+		t.Fatalf("error = %q, want trusted artifact origin rejection", err.Error())
+	}
+}
+
+func TestTrustedArtifactOriginAllowed(t *testing.T) {
+	apkContent := []byte("trusted-origin-artifact")
+	digest := digestOf(apkContent)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("X-Amz-Signature") != "presigned-sig" {
+			t.Fatal("presigned signature should be preserved")
+		}
+		w.Write(apkContent)
+	}))
+	defer srv.Close()
+
+	srvURL, _ := url.Parse(srv.URL)
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+	runner.TrustedArtifactHost = srvURL.Host
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID:   "00000000-0000-0000-0000-000000000041",
+		Platform:    "android",
+		DeviceID:    "serial-X",
+		BuildRef:    "build-1",
+		BuildDigest: digest,
+		BuildURL:    srv.URL + "/builds/app.apk?X-Amz-Signature=presigned-sig&X-Amz-Credential=abc",
+		TestPlan:    "com.test/runner",
+	})
+	if err != nil {
+		t.Fatalf("trusted origin should be allowed: %v", err)
 	}
 }
 

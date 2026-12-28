@@ -53,8 +53,9 @@ type StartRequest struct {
 }
 
 type Runner struct {
-	Android Platform
-	IOS     Platform
+	Android             Platform
+	IOS                 Platform
+	TrustedArtifactHost string
 
 	mu   sync.Mutex
 	runs map[string]*run
@@ -241,7 +242,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 		return nil
 	}
 
-	safeURL, err := sanitizeBuildURL(req.BuildURL)
+	parsedURL, err := validateBuildURL(req.BuildURL, r.TrustedArtifactHost)
 	if err != nil {
 		return err
 	}
@@ -262,6 +263,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
+	trustedHost := r.TrustedArtifactHost
 	client := &http.Client{
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if len(via) > 2 {
@@ -270,6 +272,9 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 			if next.URL.Scheme != "https" && next.URL.Scheme != "http" {
 				return fmt.Errorf("redirect to disallowed scheme %q", next.URL.Scheme)
 			}
+			if trustedHost != "" && next.URL.Host != trustedHost {
+				return fmt.Errorf("redirect to untrusted host %q (trusted: %q)", next.URL.Host, trustedHost)
+			}
 			origin := via[0].URL.Host
 			if next.URL.Host != origin {
 				return fmt.Errorf("redirect to different host %q (expected %q)", next.URL.Host, origin)
@@ -277,7 +282,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 			return nil
 		},
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, safeURL, nil)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
 		return fmt.Errorf("invalid build URL: %w", err)
 	}
@@ -347,24 +352,21 @@ func verifyDigest(path, expected string) error {
 	return nil
 }
 
-func sanitizeBuildURL(rawURL string) (string, error) {
+func validateBuildURL(rawURL, trustedHost string) (*url.URL, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return "", fmt.Errorf("invalid build URL: %w", err)
+		return nil, fmt.Errorf("invalid build URL: %w", err)
 	}
 	if u.Scheme != "https" && u.Scheme != "http" {
-		return "", fmt.Errorf("build URL scheme must be https or http, got %q", u.Scheme)
+		return nil, fmt.Errorf("build URL scheme must be https or http, got %q", u.Scheme)
 	}
 	if u.Host == "" {
-		return "", errors.New("build URL must have a host")
+		return nil, errors.New("build URL must have a host")
 	}
-	safe := &url.URL{
-		Scheme:   u.Scheme,
-		Host:     u.Host,
-		Path:     u.Path,
-		RawQuery: u.RawQuery,
+	if trustedHost != "" && u.Host != trustedHost {
+		return nil, fmt.Errorf("build URL host %q is not the trusted artifact origin %q", u.Host, trustedHost)
 	}
-	return safe.String(), nil
+	return u, nil
 }
 
 func redactURL(u string) string {
