@@ -7799,6 +7799,8 @@
 	"projectBots.switchMarker.named": "Switched to {{name}}",
 	"projectBots.switchMarker.back": "Switched back to Orchestrator",
 	"projectBots.chat.waiting": "Waiting for the orchestrator to finish before switching it to Chat…",
+	"projectBots.chat.working": "{{name}} is still working in its terminal. Chat opens here when it finishes, and nothing is interrupted.",
+	"projectBots.chat.workingLong": "If it is waiting for your answer, answer it in the terminal.",
 	"projectBots.chat.terminalBusy": "The orchestrator's terminal is still busy or waiting for your answer, so it hasn't moved to Chat. It is still running and nothing was changed. Finish or answer it in the terminal, then retry.",
 	"projectBots.chat.openTerminal": "Open terminal",
 	"projectBots.chat.failed": "The orchestrator couldn't switch to Chat.",

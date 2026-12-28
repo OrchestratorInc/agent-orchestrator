@@ -7659,6 +7659,8 @@
 	"projectBots.switchMarker.named": "{{name}} öğesine geçildi",
 	"projectBots.switchMarker.back": "Orchestrator öğesine geri dönüldü",
 	"projectBots.chat.waiting": "Orkestratörün işini bitirmesi bekleniyor, ardından Sohbet'e geçirilecek…",
+	"projectBots.chat.working": "{{name}} hâlâ terminalinde çalışıyor. İşi bitince sohbet burada açılır ve hiçbir şey kesintiye uğramaz.",
+	"projectBots.chat.workingLong": "Yanıtını bekliyorsa terminalde yanıtla.",
 	"projectBots.chat.terminalBusy": "Orkestratörün terminali hâlâ meşgul veya yanıtını bekliyor, bu yüzden Sohbet'e geçmedi. Hâlâ çalışıyor ve hiçbir şey değiştirilmedi. Terminalde işi bitir veya yanıtla, ardından yeniden dene.",
 	"projectBots.chat.openTerminal": "Terminali aç",
 	"projectBots.chat.failed": "Orkestratör Sohbet'e geçirilemedi.",

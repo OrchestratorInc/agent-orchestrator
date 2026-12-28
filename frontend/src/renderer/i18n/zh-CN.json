@@ -7661,6 +7661,8 @@
 	"projectBots.switchMarker.named": "已切换为 {{name}}",
 	"projectBots.switchMarker.back": "已切换回 Orchestrator",
 	"projectBots.chat.waiting": "正在等待编排器完成后再切换到聊天…",
+	"projectBots.chat.working": "{{name}} 仍在终端中工作。完成后聊天会在此处打开，不会中断任何工作。",
+	"projectBots.chat.workingLong": "如果它在等待你的回答，请在终端中回答。",
 	"projectBots.chat.terminalBusy": "编排器的终端仍在忙碌或等待你的回答，因此尚未切换到聊天。它仍在运行，未作任何更改。请在终端中完成或回答，然后重试。",
 	"projectBots.chat.openTerminal": "打开终端",
 	"projectBots.chat.failed": "编排器无法切换到聊天。",

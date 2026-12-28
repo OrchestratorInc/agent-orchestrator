@@ -206,9 +206,11 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	}, [gone, navigate]);
 
 	const terminalId = ensure.data?.session?.id;
-	const stuck = useStuck(!homeId && !offline && !target.cloudOrgId && (ensure.data?.state === "waiting" || ensure.data?.state === "switching"), ensureKey);
+	// A switch that drains waits for the terminal's turn to end, as "waiting" does.
+	const working = !target.cloudOrgId && (ensure.data?.state === "waiting" || (ensure.data?.state === "switching" && ensure.data.transition?.phase === "draining"));
+	const stuck = useStuck(!homeId && !offline && working, ensureKey);
 	const readinessUnknown = ensure.data?.reasonCode === "AGENT_READINESS_UNKNOWN";
-	const terminalBusy = (stuck && !readinessUnknown) || (ensure.data?.state === "failed" && TERMINAL_BUSY_CODES.includes(ensure.data.reasonCode ?? ""));
+	const terminalBusy = ensure.data?.state === "failed" && TERMINAL_BUSY_CODES.includes(ensure.data.reasonCode ?? "");
 
 	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;
 	if (hostUnsaved) return null;
@@ -224,6 +226,9 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		? { reason: ensure.data.reason }
 		: ensure.error instanceof CloudCpError && PLAN_LIMIT_CODES.includes(ensure.error.code ?? "") ? { reason: ensure.error.message } : undefined;
 	const retry = <Button size="sm" variant="outline" onClick={() => void ensure.refetch()}>{t("projectBots.chat.retry")}</Button>;
+	const openTerminal = terminalId ? (
+		<Button size="sm" variant="outline" onClick={() => void navigate(sessionNavigateTarget(projectId, terminalId, hostId))}>{t("projectBots.chat.openTerminal")}</Button>
+	) : null;
 	const noHome = offline ? reconnecting : guest ? (
 		<BotNotice>{t("projectBots.chat.ownerStarts")}</BotNotice>
 	) : agentMissing ? (
@@ -235,16 +240,16 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	) : ensure.error ? (
 		<BotNotice alert action={retry}>{apiErrorMessage(ensure.error, t("projectBots.chat.failed"))}</BotNotice>
 	) : terminalBusy ? (
-		<BotNotice alert action={
-			<div className="flex gap-2">
-				{terminalId ? <Button size="sm" variant="outline" onClick={() => void navigate(sessionNavigateTarget(projectId, terminalId, hostId))}>{t("projectBots.chat.openTerminal")}</Button> : null}
-				{retry}
-			</div>
-		}>
+		<BotNotice alert action={<div className="flex gap-2">{openTerminal}{retry}</div>}>
 			{t("projectBots.chat.terminalBusy")}
 		</BotNotice>
 	) : ensure.data?.state === "failed" || (stuck && readinessUnknown) ? (
 		<BotNotice alert action={retry}>{ensure.data?.reason || t("projectBots.chat.failed")}</BotNotice>
+	) : working && terminalId && !readinessUnknown ? (
+		<BotNotice action={<div className="flex gap-2">{openTerminal}{stuck ? retry : null}</div>}>
+			{t("projectBots.chat.working", { name: bot.name })}
+			{stuck ? <><br />{t("projectBots.chat.workingLong")}</> : null}
+		</BotNotice>
 	) : ensure.data?.state === "waiting" ? (
 		<BotNotice>{t("projectBots.chat.waiting")}</BotNotice>
 	) : (

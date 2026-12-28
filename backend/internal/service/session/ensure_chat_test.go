@@ -295,6 +295,38 @@ func TestEnsureChatPicksARunnableAgentAndWaitsForTheTurn(t *testing.T) {
 	}
 }
 
+// Each return to V2 keeps the Chat orchestrator that replaced a terminal one, and leaves alone the terminal the user
+// reopened in V1, so its conversation can be reopened after any number of round trips.
+func TestEnsureChatKeepsAReopenedTerminalOverRoundTrips(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: "opencode"}}}
+	started := time.Now().Add(-time.Hour)
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, Harness: "opencode", CreatedAt: started}
+	fc := &ensureChatCommander{fakeCommander: &fakeCommander{}, status: sessionmanager.InterfaceTransitionStatus{ReasonCode: "INTERFACE_HANDOFF_UNSUPPORTED"},
+		chatAgents: map[domain.AgentHarness]bool{"opencode": true}, store: st}
+	fc.spawnFunc = func(c ports.SpawnConfig) domain.SessionRecord {
+		return domain.SessionRecord{ID: "mer-2", ProjectID: c.ProjectID, Kind: c.Kind, Harness: "opencode", Mode: c.RequestedMode, CreatedAt: started.Add(time.Minute)}
+	}
+	svc := &Service{manager: fc, store: &settingsSavingStore{fakeStore: st}}
+	first, err := svc.EnsureChatOrchestrator(context.Background(), "mer")
+	if err != nil || !first.Replaced || len(fc.retired) != 1 {
+		t.Fatalf("first open: %+v, %v, retired %v; want the terminal replaced", first, err, fc.retired)
+	}
+	st.sessions["mer-2"] = first.Session.SessionRecord
+	for trip := 2; trip <= 3; trip++ {
+		reopened := st.sessions["mer-1"]
+		reopened.IsTerminated = false
+		st.sessions["mer-1"] = reopened
+		got, err := svc.EnsureChatOrchestrator(context.Background(), "mer")
+		if err != nil || got.State != EnsureChatReady || got.Session.ID != "mer-2" || got.Replaced {
+			t.Fatalf("open %d: %+v, %v; want the same chat", trip, got, err)
+		}
+		if len(fc.retired) != 1 || len(fc.started) != 0 || st.sessions["mer-1"].IsTerminated {
+			t.Fatalf("open %d: retired %v, switched %v; want the reopened terminal left running", trip, fc.retired, fc.started)
+		}
+	}
+}
+
 // A readiness check that fails says nothing about the agent, so ensure-chat
 // waits and asks again: it never retires the orchestrator or changes the
 // project's agent over one failed probe.

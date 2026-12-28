@@ -130,18 +130,19 @@ describe("ProjectBotView", () => {
 		}
 	});
 
-	it("says a terminal that never goes idle is holding the move up, and offers it and a retry", async () => {
+	it("says the orchestrator is still working in its terminal, and adds a retry when that lasts", async () => {
 		vi.useFakeTimers();
 		try {
 			state.ensure.data = { state: "waiting", reasonCode: "SESSION_TURN_ACTIVE", session: { id: "ao-1" } };
 			const { rerender } = show();
+			expect(screen.getByRole("status")).toHaveTextContent("Ops is still working in its terminal.");
 			act(() => void vi.advanceTimersByTime(29_000));
-			expect(screen.queryByRole("alert")).toBeNull();
-			// Polls that swing between waiting and switching are the same wait.
-			state.ensure.data = { state: "switching", session: { id: "ao-1" } };
+			expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+			// Polls that swing between waiting and draining are the same wait.
+			state.ensure.data = { state: "switching", session: { id: "ao-1" }, transition: { phase: "draining" } };
 			rerender(<ProjectBotView projectId="ao" panelOpen={false} onPanelOpenChange={() => undefined} />);
 			act(() => void vi.advanceTimersByTime(2_000));
-			expect(screen.getByRole("alert")).toHaveTextContent("still running and nothing was changed");
+			expect(screen.getByRole("status")).toHaveTextContent("answer it in the terminal");
 		} finally {
 			vi.useRealTimers();
 		}
@@ -149,6 +150,14 @@ describe("ProjectBotView", () => {
 		expect(navigate).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "ao", sessionId: "ao-1" } });
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(refetch).toHaveBeenCalled();
+	});
+
+	it("says a switch that gave up on a busy terminal left it running", () => {
+		state.ensure.data = { state: "failed", reasonCode: "DRAIN_DECISION_PENDING", session: { id: "ao-1" } };
+		show();
+		expect(screen.getByRole("alert")).toHaveTextContent("still running and nothing was changed");
+		expect(screen.getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 	});
 
 	it("shows why the switch failed with a retry, never a terminal", async () => {
