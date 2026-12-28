@@ -172,12 +172,17 @@ func HoldLogin() (*LoginLock, error) {
 }
 
 func loginPath() (string, error) {
-	if path := os.Getenv("GROK_AUTH_PATH"); path != "" {
-		return path, nil
+	path := os.Getenv("GROK_AUTH_PATH")
+	if path == "" {
+		dir, err := grokConfigDir()
+		if err != nil || dir == "" {
+			return "", err
+		}
+		path = filepath.Join(dir, "auth.json")
 	}
-	dir, err := grokConfigDir()
-	if err != nil || dir == "" {
-		return "", err
+	if !filepath.IsAbs(path) {
+		// Grok resolves it against its own folder, so it names another login in each session.
+		return "", errors.New("the Grok login folder is set to a relative path")
 	}
-	return filepath.Join(dir, "auth.json"), nil
+	return path, nil
 }
