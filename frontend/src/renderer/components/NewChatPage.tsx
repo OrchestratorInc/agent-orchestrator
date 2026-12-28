@@ -12,7 +12,7 @@ import { useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
-import { apiErrorMessage } from "../lib/api-client";
+import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
 import { chatDraftScopeKey, getChatComposerMutation, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
@@ -537,7 +537,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		} catch (error) {
 			if (live.detached) {
 				clearPendingLaunch(hostKey, clientMessageId);
-				reportBackgroundStartFailure(t, live, hostId, live.followUp ? `${text}\n\n${live.followUp.text}` : text, error);
+				reportBackgroundStartFailure(t, live, hostId, text, error);
 				return;
 			}
 			setEcho(undefined);
@@ -922,25 +922,38 @@ function briefName(text: string): string {
 // Each host's open new chat composer, so a restore never replaces typing that was not saved.
 const openNewChatComposers = new Map<string, RefObject<ChatComposerHandle | null>>();
 
-function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: string | undefined, text: string, error: unknown, blocked = false): void {
+function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: string | undefined, text: string, error: unknown): void {
 	const scope = newChatDraftScope(hostId);
+	const offerRestore = (message: string, title: string, body: string, tone: "info" | "error") => {
+		const show = (detail: string) => useUiStore.getState().showGlobalToast(title, detail, {
+			tone, durationMs: 0, dismissible: true, action: { label: t("newTask.restoreBrief"), run: restore },
+		});
+		function restore() {
+			const { composer } = readChatSessionDraft(scope);
+			const open = openNewChatComposers.get(hostId ?? "local")?.current;
+			// The action closes its toast, so a box that is not free yet brings it back with the reason.
+			if (composer.text.trim() || composer.attachments.length > 0 || open?.isEmpty() === false || open?.hasPendingAttachments?.() || composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, message).ok) {
+				show(t("newTask.restoreNeedsEmptyBox"));
+				return;
+			}
+			useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
+			useUiStore.getState().requestNewTask(live.projectId, hostId, { report: live.report });
+		}
+		show(body);
+	};
+
 	const uncertain = sendIsUncertain(error);
 	const reason = uncertain ? t("newTask.backgroundStartUncertain") : apiErrorMessage(error, t("newTask.unableToStart"));
-	const restore = () => {
-		const { composer } = readChatSessionDraft(scope);
-		const open = openNewChatComposers.get(hostId ?? "local")?.current;
-		// The action closes its toast, so a box that is not free yet brings it back with the reason.
-		if (composer.text.trim() || composer.attachments.length > 0 || open?.isEmpty() === false || open?.hasPendingAttachments?.() || composer.delivery || getChatComposerMutation(scope).pending || !writeChatComposerText(scope, text).ok) {
-			reportBackgroundStartFailure(t, live, hostId, text, error, true);
-			return;
-		}
-		useUiStore.setState((state) => ({ newChatDraftRevision: state.newChatDraftRevision + 1 }));
-		useUiStore.getState().requestNewTask(live.projectId, hostId, { report: live.report });
-	};
-	useUiStore.getState().showGlobalToast(
+	if (live.followUp && apiErrorCode(error) === "WORKER_LIMIT_REACHED") {
+		offerRestore(live.followUp.text, t("chat.unsent.label"), briefName(live.followUp.text), "info");
+	} else if (live.followUp) {
+		text += `\n\n${live.followUp.text}`;
+	}
+	offerRestore(
+		text,
 		t(uncertain ? "newTask.backgroundStartMaybe" : "newTask.backgroundStartFailed", { name: live.name }),
-		blocked ? t("newTask.restoreNeedsEmptyBox") : live.hadFiles ? `${reason} ${t("newTask.backgroundFilesNotRestored")}` : reason,
-		{ tone: "error", durationMs: 0, dismissible: true, action: { label: t("newTask.restoreBrief"), run: restore } },
+		live.hadFiles ? `${reason} ${t("newTask.backgroundFilesNotRestored")}` : reason,
+		"error",
 	);
 }
 

@@ -895,6 +895,43 @@ describe("NewChatPage", () => {
 		expect(useUiStore.getState().newTaskRequest?.nonce).not.toBe(nonce);
 	});
 
+	it("keeps a detached follow-up unsent when retrying a brief refused at the worker limit", async () => {
+		useUiStore.setState({ newChatBackgroundStarts: [], globalToasts: [], globalToast: null });
+		let refuse!: (error: unknown) => void;
+		h.launch.mockReturnValueOnce(new Promise<string>((_, fail) => { refuse = fail; })).mockResolvedValue("sess-1");
+		const page = renderPage();
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")); });
+		await waitFor(() => expect(h.launch).toHaveBeenCalled());
+		h.workspace!.composerRef!.current = { focus: vi.fn(), isEmpty: () => false, setDraft: vi.fn(), takeDraft: () => ({ text: "Also add tests", send: true }) };
+		act(() => { useUiStore.setState((state) => ({ newChatResetNonce: state.newChatResetNonce + 1 })); });
+		await act(async () => { await sent; });
+		act(() => page.remount());
+		await act(async () => {
+			refuse(createError("Worker limit reached", 409, "WORKER_LIMIT_REACHED"));
+			await new Promise((done) => setTimeout(done, 0));
+		});
+
+		const { globalToasts } = useUiStore.getState();
+		const brief = globalToasts.find((toast) => toast.body === "Worker limit reached");
+		act(() => brief?.action?.run());
+		const restored = readChatSessionDraft(draftScope).composer.text;
+		expect(restored).toBe("Fix the build");
+		const followUp = globalToasts.find((toast) => toast !== brief);
+		expect(followUp).toMatchObject({ durationMs: 0, body: "Also add tests" });
+		act(() => followUp?.action?.run());
+		expect(readChatSessionDraft(draftScope).composer.text).toBe(restored);
+		const again = useUiStore.getState().globalToast;
+		expect(again?.body).toBe("Send or clear the message box, then restore this one.");
+
+		writeChatComposerText(draftScope, "");
+		await act(async () => { await h.workspace?.onSend?.(restored, undefined, "cid-2"); });
+		expect(h.launch).toHaveBeenLastCalledWith("Fix the build", expect.objectContaining({ clientRequestId: "cid-2" }));
+		act(() => again?.action?.run());
+		expect(readChatSessionDraft(draftScope).composer.text).toBe("Also add tests");
+		expect(h.launch).toHaveBeenCalledTimes(2);
+	});
+
 	it("says a background start whose answer was lost may have started anyway", async () => {
 		useUiStore.setState({ newChatBackgroundStarts: [], globalToasts: [], globalToast: null });
 		let refuse!: (error: unknown) => void;
