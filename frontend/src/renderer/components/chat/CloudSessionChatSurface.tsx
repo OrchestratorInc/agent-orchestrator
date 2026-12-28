@@ -11,7 +11,8 @@ import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { quotesComment } from "../../lib/worker-message";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
@@ -94,6 +95,7 @@ import { CloudBackgroundTasks } from "./CloudBackgroundTasks";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
 import { LOCAL_TURN_PREFIX, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
+import { CommandRunsContext, useCommandRuns } from "./CommandRuns";
 import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment, type CloudAttachment } from "../../lib/cloud-attachments";
 import { approvalStepDown, CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, storedUnsavedApproval, unreadCloudApproval, type CloudApprovalPick } from "../../../../../packages/shared/chat/cloud-approval";
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
@@ -1289,6 +1291,12 @@ function mentionRefusedError(error: unknown, withMentions: boolean): unknown {
 	const reason = mentionRefusal(error);
 	if (!reason) return error;
 	return Object.assign(new AoError("validation_error", appI18n.t(mentionRefusalKey(reason)), { cause: error }), { status: 422 });
+}
+
+/** Why a send or steer (its error from mentionRefusedError) sent nothing; undefined when it may have. */
+function refusedSendReason(error: unknown): string | undefined {
+	if (error instanceof AoError && error.code === "validation_error") return error.message;
+	return error instanceof CloudCpError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429 ? error.message : undefined;
 }
 
 function promptAuthorName(payload: EventPayload, viewerUserId: string | undefined): string | undefined {
@@ -3265,7 +3273,7 @@ export function CloudSessionChatSurface({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
 		// after another session was opened here.
-		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, continuation, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: boolean; continuation?: boolean; sessionId: string; orgId?: string }) => {
+		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, continuation, quotedCommandRunId, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: boolean; continuation?: boolean; quotedCommandRunId?: string; sessionId: string; orgId?: string }) => {
 			if (!cloud || !orgId) throw new Error("Cloud session context is unavailable.");
 			// The picks, mode and composer lease below are the shown session's. A
 			// message to a session no longer shown goes without them, and its worker
@@ -3301,12 +3309,13 @@ export function CloudSessionChatSurface({
 				// people and teams it names travel beside it.
 				...(mentions?.length ? { mentions: mentions.map(mentionToken) } : {}),
 				...(continuation ? { continuation } : {}),
+				...(quotedCommandRunId ? { quotedCommandRunId } : {}),
 			};
 			const message = cloudMessageBody(text, display);
 			// A session whose work is moving takes no messages; the user is told
 			// why in their language (SESSION_MOVING).
 			const post = (body: typeof request) =>
-				client.sendSessionMessage(orgId, sessionId, body, { idempotencyKey: clientMessageId }).catch((error: unknown) => {
+				client.sendSessionMessage(orgId, sessionId, body, { idempotencyKey: clientMessageId, ...(quotesComment(text) ? { quotesOthers: true } : {}) }).catch((error: unknown) => {
 					throw withMoveStateText(error);
 				});
 			try {
@@ -3860,13 +3869,8 @@ export function CloudSessionChatSurface({
 					markTurnEnded(session.id, workerTurn.id, held);
 					return { status: "not-accepted" as const, reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" };
 				}
-				// A refused mention sent nothing: the steer goes back to the draft.
-				const refused = mentionRefusedError(error, Boolean(mentions?.length));
-				if (refused !== error) return { status: "not-accepted" as const, reason: (refused as Error).message };
-				// A 4xx sent nothing; no answer, a server error or a rate limit may have.
-				if (error instanceof CloudCpError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) {
-					return { status: "not-accepted" as const, reason: error.message };
-				}
+				const reason = refusedSendReason(mentionRefusedError(error, Boolean(mentions?.length)));
+				if (reason !== undefined) return { status: "not-accepted" as const, reason };
 				throw error;
 			}
 			leaseRef.current.sent();
@@ -4433,6 +4437,17 @@ export function CloudSessionChatSurface({
 			}))}
 		/>
 	) : undefined;
+	const { controls: commandRuns, dialogs: commandRunDialogs } = useCommandRuns({
+		orgId: cloud?.orgId,
+		sessionId: session.id,
+		enabled: offering.features.includes(COMMAND_RUNS_FEATURE),
+		sendToAgent: readOnly || session.isTerminated === true || lease.locked || newWorkDisabled || controllerTransitioning || pendingSwitch
+			? undefined
+			: (text, clientMessageId, quotedCommandRunId) => {
+				showSend({ clientMessageId, kind: "message", payload: { text } });
+				return send.mutateAsync({ sessionId: session.id, orgId: cloud?.orgId, text, clientMessageId, quotedCommandRunId });
+			},
+	});
 	const failedCommand =
 		shareSettings.error instanceof Error
 			? shareSettings.error
@@ -4465,6 +4480,7 @@ export function CloudSessionChatSurface({
 		{sideChatPanel}
 		<ForkSessionContext.Provider value={session}>
 		<SubagentSourceContext.Provider value={subagentSource}>
+		<CommandRunsContext.Provider value={commandRuns}>
 		<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
 		<ChatWorkspace
 			snapshot={shownSnapshot}
@@ -4686,25 +4702,32 @@ export function CloudSessionChatSurface({
 			} : undefined}
 			onSteer={workerTurn && collaboration?.steer !== "none" && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
 				const files = splitCloudAttachmentReferences(text);
-				if (files.attachmentIds.length && queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)) {
-					// Sent as a message, which carries its files, then steered in from the queue: a steer
-					// the agent does not take leaves the message there, and one that comes as the turn ends runs.
+				if (files.attachmentIds.length
+					? queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)
+					: !attachments?.length && quotesComment(files.text)) {
+					// A steer cannot carry files or the quotesOthers mark: it goes as a message, then is steered in from the queue.
 					const composerEpoch = leaseRef.current.epoch;
 					const key = clientMessageId ?? crypto.randomUUID();
 					showSend({
-						clientMessageId: key, kind: "message", steerInto: workerTurn.id,
-						payload: { text: files.text, attachments: sentCloudAttachments(text, files.attachmentIds), ...(mentions?.length ? { mentions } : {}) },
+						clientMessageId: key, kind: "message", ...(queuedSteerOffered ? { steerInto: workerTurn.id } : {}),
+						payload: { text: files.text, ...(files.attachmentIds.length ? { attachments: sentCloudAttachments(text, files.attachmentIds) } : {}), ...(mentions?.length ? { mentions } : {}) },
 					});
 					return send.mutateAsync({
 						sessionId: session.id, orgId: cloud?.orgId, text: files.text, attachmentIds: files.attachmentIds, clientMessageId: key, mentions,
 					}).then((sent) => {
-						if (conversationOf.current.session.id !== session.id) {
+						if (!queuedSteerOffered || conversationOf.current.session.id !== session.id) {
 							settleSend(cloud?.orgId, session.id, key, { steerInto: undefined });
 							return { status: "accepted" as const };
 						}
 						const queuedTurnId = eventTurnID(sent.event);
 						if (queuedTurnId && composerEpoch !== undefined) steerSendEpochs.current.set(queuedTurnId, composerEpoch);
 						return { status: "accepted" as const, queuedTurnId };
+					}, (error: unknown) => {
+						const reason = refusedSendReason(error);
+						if (reason === undefined) throw error;
+						// The composer says why, so the chat does not say it too.
+						send.reset();
+						return { status: "not-accepted" as const, reason };
 					});
 				}
 				if (attachments?.length || files.attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });
@@ -4884,6 +4907,8 @@ export function CloudSessionChatSurface({
 			workspaceActiveTabKey={workspaceActiveTabKey}
 		/>
 		</HiddenWorkerReportsContext.Provider>
+		{commandRunDialogs}
+		</CommandRunsContext.Provider>
 		</SubagentSourceContext.Provider>
 		</ForkSessionContext.Provider>
 		</PendingSteerDelete.Provider>
