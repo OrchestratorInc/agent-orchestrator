@@ -59,7 +59,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/clineacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commandcodeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/copilotacp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/cursoracp"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/cursoracp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/deepseekharnessacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/devinacp"
 	dockeragentacp "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
