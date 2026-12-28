@@ -2483,7 +2483,8 @@ export function CloudSessionChatSurface({
 	const caughtUp = activation.id === session.id && activation.caughtUp;
 	const steerNow = caughtUp ? queueClock : undefined;
 	const steerHistoryRead = caughtUp && historySettled && !history?.recentUnread;
-	const log = useMemo(() => ({ ...sentLog, sends, queueClock }), [sentLog, sends, queueClock]);
+	const earlierStart = history?.earlierTurnStart;
+	const log = useMemo(() => ({ ...sentLog, sends, queueClock, earlierStart }), [sentLog, sends, queueClock, earlierStart]);
 	const steerDeadline = useMemo(() => nextQueuedSteerDeadline(log.events, queueClock), [log.events, queueClock]);
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const cloudSwitch = useCloudAgentSwitch(session);
@@ -2527,10 +2528,12 @@ export function CloudSessionChatSurface({
 			}
 		}
 		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
-		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : withEndedTurns(log.events, activeEndedTurns(endedTurns[session.id])), me, {
+		const events = log.earlierStart && log.earlierStart.sequence < log.events[0]?.sequence ? [log.earlierStart, ...log.events] : log.events;
+		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : withEndedTurns(events, activeEndedTurns(endedTurns[session.id])), me, {
 			partial: history?.hasOlder || Boolean(fallbackEvents), branches: chatControls.branches, editable: chatControls.editable,
 			sentIds: log.sentIds, wakingTurnIds: log.wakingTurnIds, now: steerNow, recentSends,
 		});
+		if (events !== log.events) projected.oldestSequence = log.events[0].sequence;
 		// A failed Setup is reported by the checklist while the start is failed, as a
 		// failed local start does; once a retry passes, only the Setup that passed stays.
 		const failedSetupDropped = withoutFailedSetupAttempts(projected.items, startFailed);
@@ -2578,17 +2581,33 @@ export function CloudSessionChatSurface({
 	// ends the history reads as pending, never as a new chat's.
 	const quietPage = Boolean(eventsQuery.data && history?.hasOlder && !showsConversation(snapshot.items));
 	const missingTurn = eventsQuery.data && history?.hasOlder && snapshot.hasUnresolvedTurnReference;
-	const readingBack = quietPage && history?.readBack !== "ended";
 	const readBackReady = (quietPage || missingTurn) && !history?.readBack && !recentPending && !history?.recentPending && !olderInFlight;
+	const readingBack = history?.readBack === "running" || (quietPage && !history?.readBack) || Boolean(readBackReady && cloud);
 	const conversationOf = useRef({ session, me, branches: chatControls.branches });
 	conversationOf.current = { session, me, branches: chatControls.branches };
 	useEffect(() => {
 		if (!readBackReady || !cloud) return;
+		const project = (events: CloudCpClientEvent[]) => {
+			const { session, me, branches } = conversationOf.current;
+			return toSnapshot(session, events, me, { partial: true, branches });
+		};
 		void readBackToCloudChat(queryClient, client, cloud.orgId, session.id, {
 			holdsConversation: (events) => {
-				const { session, me, branches } = conversationOf.current;
-				const page = toSnapshot(session, events, me, { partial: true, branches });
+				const page = project(events);
 				return !page.hasUnresolvedTurnReference && showsConversation(page.items);
+			},
+			recoverTurnStart: async (events) => {
+				const page = project(events);
+				if (!page.hasUnresolvedTurnReference) return;
+				const before = events[0].sequence;
+				const older = await client.listChatEvents(cloud.orgId, session.id, { before, limit: 100, types: ["chat.turn_started", ...TURN_OUTCOME_EVENTS] });
+				if (typeof older.hasOlder !== "boolean") return;
+				const start = older.events.findLast((event) => event.type === "chat.turn_started");
+				const id = start && eventTurnID(start);
+				if (!start || !id || start.sequence >= before || page.turns.some((turn) => turn.id === id)) return;
+				if (!events.some((event) => eventTurnID(event) === id)) return;
+				if (older.events.some((event) => event.sequence > start.sequence && TURN_OUTCOME_EVENTS.has(event.type) && eventTurnID(event) === id)) return;
+				return start;
 			},
 		}).catch(() => {});
 	}, [client, cloud, queryClient, readBackReady, session.id]);

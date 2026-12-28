@@ -6305,15 +6305,15 @@ AssertionError: expected refusal telemetry to match
 				: { sessionId: session.id, sequence, type: "chat.turn_completed", payload: { turnId }, createdAt: minute(sequence) };
 		});
 		// The control plane's read back: the newest limit before `before`, cut at since.
-		const serve = (events: CloudCpClientEvent[]) => async (_org: string, _session: string, query: { before?: number; after?: number; limit: number; since?: string }) => {
-			let page = events.filter((event) => event.sequence > (query.after ?? 0) && event.sequence < (query.before ?? Number.MAX_SAFE_INTEGER)).slice(-query.limit);
+		const serve = (events: CloudCpClientEvent[]) => async (_org: string, _session: string, query: { before?: number; after?: number; limit: number; since?: string; types?: string[] }) => {
+			let page = events.filter((event) => (!query.types || query.types.includes(event.type)) && event.sequence > (query.after ?? 0) && event.sequence < (query.before ?? Number.MAX_SAFE_INTEGER)).slice(-query.limit);
 			if (query.since) page = page.filter((event) => event.createdAt >= query.since!);
 			const first = page[0]?.sequence ?? query.before ?? 0;
 			return { events: page, hasMore: false, nextAfter: page.at(-1)?.sequence ?? query.after ?? 0, hasOlder: events.some((event) => event.sequence < first && event.sequence > (query.after ?? 0)), nextBefore: first };
 		};
 		const readBacks = () => cloudMocks.listChatEvents.mock.calls.filter(([, , query]) => query.limit === 200);
-		const mount = (events: CloudCpClientEvent[]) => {
-			cloudMocks.listChatEvents.mockReset().mockImplementation(serve(events));
+		const mount = (events: CloudCpClientEvent[], read = serve(events)) => {
+			cloudMocks.listChatEvents.mockReset().mockImplementation(read);
 			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
 			cloudMocks.chatProps.mockClear();
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -6359,10 +6359,45 @@ AssertionError: expected refusal telemetry to match
 			events[199] = { ...events[199], type: "chat.turn_started", payload: { turnId: "active" } };
 			events[398] = { ...events[398], type: "chat.user_message", payload: { turnId: "next", text: "Next" } };
 			events[399] = { ...events[399], type: "chat.input_resolved", payload: { turnId: "active", requestId: "q", action: "accept" } };
-			mount(events);
-			await waitFor(() => expect(props().snapshot.turns).toMatchObject([{ id: "active", state: "running" }, { id: "next", state: "queued" }]));
+			const held = Promise.withResolvers<void>();
+			const read = serve(events);
+			mount(events, async (...args) => {
+				if (args[2].limit === 200) await held.promise;
+				return read(...args);
+			});
+			await waitFor(() => expect(readBacks()).toHaveLength(1));
+			await waitFor(() => expect(props()).toMatchObject({ loadingOlder: true, snapshot: { hasUnresolvedTurnReference: true } }));
+			expect(props()).toMatchObject({ historyPending: true, canInterrupt: false });
+			held.resolve();
+			await waitFor(() => expect(props()).toMatchObject({
+				historyPending: false, canInterrupt: true, snapshot: { turns: [{ id: "active", state: "running" }, { id: "next", state: "queued" }] },
+			}));
 			expect(readBacks()).toHaveLength(1);
-			expect(props().canInterrupt).toBe(true);
+		});
+
+		it.each([true, false])("checks a referenced turn beyond the read-back bound without skipping older messages (ended: %s)", async (ended) => {
+			const events = history(0, 3000);
+			events[199] = { ...events[199], type: "chat.turn_started", payload: { turnId: "prior" } };
+			if (ended) events[200] = { ...events[200], type: "chat.turn_completed", payload: { turnId: "prior" } };
+			events[2998] = { ...events[2998], type: "chat.user_message", payload: { turnId: "next", text: "Next" } };
+			events[2999] = { ...events[2999], type: "chat.input_resolved", payload: { turnId: "prior", requestId: "q", action: "accept" } };
+			mount(events);
+			await waitFor(() => expect(readBacks()).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES));
+			await waitFor(() => expect(props()).toMatchObject({ historyPending: false, loadingOlder: false, hasOlder: true, canInterrupt: !ended }));
+			expect(props().snapshot.turns).toMatchObject([
+				...(ended ? [] : [{ id: "prior", state: "running", startedAt: minute(200) }]),
+				{ id: "next", state: "queued" },
+			]);
+			if (ended) expect(props().onInterrupt).toBeUndefined();
+			else {
+				cloudMocks.cancelTurn.mockReset().mockResolvedValue({ ok: true });
+				act(() => props().onInterrupt());
+				await waitFor(() => expect(cloudMocks.cancelTurn).toHaveBeenCalledWith("org-1", session.id, "prior"));
+			}
+			const cursor = props().snapshot.oldestSequence;
+			expect(cursor).toBeGreaterThan(201);
+			act(() => props().onLoadOlder());
+			await waitFor(() => expect(readBacks().at(-1)?.[2].before).toBe(cursor));
 		});
 
 		it("does not read back when the newest page holds the conversation", async () => {
