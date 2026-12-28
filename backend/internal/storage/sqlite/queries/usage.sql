@@ -863,6 +863,47 @@ WHERE cleanup_state = 'pending'
       SELECT id FROM usage_sources WHERE artifact_path = ?
   );
 
+-- name: InsertUsageDisposableRetainedPath :exec
+INSERT OR IGNORE INTO usage_disposable_retained_paths (artifact_path, updated_at)
+VALUES (?, ?);
+
+-- name: RetainDisposableUsageSourcesByNativeID :execrows
+UPDATE usage_disposable_sources
+SET cleanup_state = 'retained', updated_at = ?
+WHERE cleanup_state = 'pending'
+  AND had_conflict = 0
+  AND source_id IN (
+      SELECT us.id
+      FROM usage_sources us
+      JOIN usage_bindings ub ON ub.id = us.binding_id
+      WHERE ub.harness = ? AND us.native_session_id = ?
+  );
+
+-- name: InsertUsageDisposableRetainedNativeID :exec
+INSERT OR IGNORE INTO usage_disposable_retained_native_ids (harness, native_session_id, updated_at)
+VALUES (?, ?, ?);
+
+-- name: IsDisposableUsageBlocked :one
+SELECT CAST(
+    EXISTS (
+        SELECT 1
+        FROM usage_disposable_retained_paths r
+        WHERE r.artifact_path = sqlc.arg(artifact_path)
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM usage_disposable_retained_native_ids n
+        WHERE n.harness = sqlc.arg(harness)
+          AND n.native_session_id = sqlc.arg(native_session_id)
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM usage_sources other
+        WHERE other.artifact_path = sqlc.arg(artifact_path)
+          AND other.id <> sqlc.arg(source_id)
+    ) AS INTEGER
+);
+
 -- name: CanDeleteUsageDisposableSource :one
 SELECT CAST(EXISTS (
     SELECT 1
@@ -877,5 +918,16 @@ SELECT CAST(EXISTS (
           FROM usage_sources other
           WHERE other.artifact_path = sqlc.arg(artifact_path)
             AND other.id <> sqlc.arg(source_id)
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM usage_disposable_retained_paths r
+          WHERE r.artifact_path = sqlc.arg(artifact_path)
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM usage_disposable_retained_native_ids n
+          WHERE n.harness = 'claude-code'
+            AND n.native_session_id = us.native_session_id
       )
 ) AS INTEGER);

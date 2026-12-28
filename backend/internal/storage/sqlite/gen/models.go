@@ -1309,6 +1309,17 @@ type UsageCodexSourceDiscovery struct {
 	HasMixedChildTypes     int64
 }
 
+type UsageDisposableRetainedNativeID struct {
+	Harness         string
+	NativeSessionID string
+	UpdatedAt       time.Time
+}
+
+type UsageDisposableRetainedPath struct {
+	ArtifactPath string
+	UpdatedAt    time.Time
+}
+
 type UsageDisposableSource struct {
 	SourceID     int64
 	HadConflict  int64

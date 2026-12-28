@@ -1252,6 +1252,73 @@ func TestBackgroundTranscriptCleanupSafety(t *testing.T) {
 		if _, err := os.Stat(queuedPath); err != nil {
 			t.Fatalf("queued session-start transcript was deleted before queue drained: %v", err)
 		}
+
+		reservedWorkspace := filepath.Join(t.TempDir(), "background-tasks", "title-pre-reserved")
+		mustNoError(t, os.MkdirAll(reservedWorkspace, 0o700))
+		reservedResolved, err := filepath.EvalSymlinks(reservedWorkspace)
+		mustNoError(t, err)
+		reservedDir := strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+				return r
+			}
+			return '-'
+		}, reservedResolved)
+		reservedPath := filepath.Join(claudeRoot, reservedDir, "title-pre-reserved.jsonl")
+		writeLine(t, reservedPath, `{"type":"assistant","sessionId":"title-pre-reserved","cwd":`+strconv.Quote(reservedResolved)+`,"uuid":"u1","message":{"id":"msg-pr","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":8,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
+		mustNoError(t, queue.RecordHook(ctx, resumedSession.ID, usagesvc.HookSignal{
+			Event:           "session-start",
+			Harness:         domain.HarnessClaudeCode,
+			NativeSessionID: "title-pre-reserved",
+			TranscriptPath:  reservedPath,
+			ProviderHint:    "anthropic",
+		}))
+		mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, reservedWorkspace))
+		reservedBinding, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "title-pre-reserved")
+		mustNoError(t, err)
+		reservedSources, err := store.ListUsageSourcesForBinding(ctx, reservedBinding.ID)
+		mustNoError(t, err)
+		if _, found, err := store.GetUsageDisposableSource(ctx, reservedSources[0].ID); err != nil || found {
+			t.Fatalf("pre-reserved path was marked disposable: found=%v err=%v", found, err)
+		}
+
+		nativeWorkspace := filepath.Join(t.TempDir(), "background-tasks", "title-native-owned")
+		mustNoError(t, os.MkdirAll(nativeWorkspace, 0o700))
+		nativeResolved, err := filepath.EvalSymlinks(nativeWorkspace)
+		mustNoError(t, err)
+		nativeDir := strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+				return r
+			}
+			return '-'
+		}, nativeResolved)
+		nativePath := filepath.Join(claudeRoot, nativeDir, "title-native-owned.jsonl")
+		writeLine(t, nativePath, `{"type":"assistant","sessionId":"title-native-owned","cwd":`+strconv.Quote(nativeResolved)+`,"uuid":"u1","message":{"id":"msg-no","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":8,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`+"\n")
+		mustNoError(t, collector.RecordHook(ctx, resumedSession.ID, usagesvc.HookSignal{
+			Event:           "session-start",
+			Harness:         domain.HarnessClaudeCode,
+			NativeSessionID: "title-native-owned",
+			ProviderHint:    "anthropic",
+		}))
+		mustNoError(t, collector.RecordBackgroundTask(ctx, session.ID, session.Harness, nativeWorkspace))
+		nativeBinding, _, err := store.GetUsageBinding(ctx, session.ID, session.Harness, "title-native-owned")
+		mustNoError(t, err)
+		nativeSources, err := store.ListUsageSourcesForBinding(ctx, nativeBinding.ID)
+		mustNoError(t, err)
+		if _, found, err := store.GetUsageDisposableSource(ctx, nativeSources[0].ID); err != nil || found {
+			t.Fatalf("native session owned by regular hook was marked disposable: found=%v err=%v", found, err)
+		}
+
+		retainErr := errors.New("db locked")
+		failingQueue := usagesvc.NewHookQueue(&failRetainHookRecorder{Store: store, claudeRoot: claudeRoot, err: retainErr}, nil)
+		gotErr := failingQueue.RecordHook(ctx, resumedSession.ID, usagesvc.HookSignal{
+			Event:           "session-start",
+			Harness:         domain.HarnessClaudeCode,
+			NativeSessionID: "title-fail",
+			ProviderHint:    "anthropic",
+		})
+		if !errors.Is(gotErr, usagesvc.ErrDisposableRetentionFailed) || !errors.Is(gotErr, retainErr) {
+			t.Fatalf("HookQueue retention error = %v, want ErrDisposableRetentionFailed wrapping %v", gotErr, retainErr)
+		}
 	})
 
 	t.Run("non-ErrNotExist open failure preserves completed source state and resumes cleanup", func(t *testing.T) {
@@ -1321,6 +1388,28 @@ func (s *failDisposableLookupStore) GetUsageDisposableSource(ctx context.Context
 		return domain.UsageDisposableSource{}, false, s.err
 	}
 	return s.Store.GetUsageDisposableSource(ctx, sourceID)
+}
+
+type failRetainHookRecorder struct {
+	*sqlite.Store
+	claudeRoot string
+	err        error
+}
+
+func (f *failRetainHookRecorder) RecordHook(context.Context, domain.SessionID, usagesvc.HookSignal) error {
+	return nil
+}
+
+func (f *failRetainHookRecorder) FinalizeSession(context.Context, domain.SessionID, string, int64) error {
+	return nil
+}
+
+func (f *failRetainHookRecorder) ReactivateSession(context.Context, domain.SessionID, string) error {
+	return nil
+}
+
+func (f *failRetainHookRecorder) RetainDisposableHook(context.Context, domain.SessionID, usagesvc.HookSignal) error {
+	return f.err
 }
 
 type appendOnCompleteStore struct {

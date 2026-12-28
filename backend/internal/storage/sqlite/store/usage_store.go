@@ -244,6 +244,12 @@ func (s *Store) InsertUsageSource(ctx context.Context, rec domain.UsageSourceRec
 		}); err != nil {
 			return err
 		}
+		if err := q.InsertUsageDisposableRetainedPath(ctx, gen.InsertUsageDisposableRetainedPathParams{
+			ArtifactPath: rec.ArtifactPath,
+			UpdatedAt:    timeOrNow(rec.UpdatedAt),
+		}); err != nil {
+			return err
+		}
 		inserted = usageSourceFromGen(row)
 		return nil
 	})
@@ -270,11 +276,22 @@ func (s *Store) InsertDisposableUsageSource(ctx context.Context, rec domain.Usag
 		if err != nil {
 			return err
 		}
-		if err := q.InsertUsageDisposableSource(ctx, gen.InsertUsageDisposableSourceParams{
-			SourceID:  row.ID,
-			UpdatedAt: timeOrNow(at),
-		}); err != nil {
+		blocked, err := q.IsDisposableUsageBlocked(ctx, gen.IsDisposableUsageBlockedParams{
+			ArtifactPath:    rec.ArtifactPath,
+			Harness:         string(domain.HarnessClaudeCode),
+			NativeSessionID: rec.NativeSessionID,
+			SourceID:        row.ID,
+		})
+		if err != nil {
 			return err
+		}
+		if blocked == 0 {
+			if err := q.InsertUsageDisposableSource(ctx, gen.InsertUsageDisposableSourceParams{
+				SourceID:  row.ID,
+				UpdatedAt: timeOrNow(at),
+			}); err != nil {
+				return err
+			}
 		}
 		inserted = usageSourceFromGen(row)
 		return nil
@@ -345,16 +362,52 @@ func (s *Store) RestoreUsageSourceComplete(ctx context.Context, sourceID int64, 
 	return nil
 }
 
-// RetainDisposableUsageSourcesByPath revokes pending cleanup permission for every source at artifactPath.
+// RetainDisposableUsageSourcesByPath revokes pending cleanup permission and
+// reserves artifactPath against future disposable registration.
 func (s *Store) RetainDisposableUsageSourcesByPath(ctx context.Context, artifactPath string, at time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, err := s.qw.RetainDisposableUsageSourcesByPath(ctx, gen.RetainDisposableUsageSourcesByPathParams{
-		UpdatedAt:    timeOrNow(at),
-		ArtifactPath: artifactPath,
+	ts := timeOrNow(at)
+	err := s.inTx(ctx, "retain disposable usage sources by path", func(q *gen.Queries) error {
+		if _, err := q.RetainDisposableUsageSourcesByPath(ctx, gen.RetainDisposableUsageSourcesByPathParams{
+			UpdatedAt:    ts,
+			ArtifactPath: artifactPath,
+		}); err != nil {
+			return err
+		}
+		return q.InsertUsageDisposableRetainedPath(ctx, gen.InsertUsageDisposableRetainedPathParams{
+			ArtifactPath: artifactPath,
+			UpdatedAt:    ts,
+		})
 	})
 	if err != nil {
 		return errors.Errorf("retain disposable usage sources by path: %w", err)
+	}
+	return nil
+}
+
+// RetainDisposableUsageSourcesByNativeID revokes pending cleanup permission and
+// reserves harness/nativeSessionID against future disposable registration.
+func (s *Store) RetainDisposableUsageSourcesByNativeID(ctx context.Context, harness domain.AgentHarness, nativeSessionID string, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	ts := timeOrNow(at)
+	err := s.inTx(ctx, "retain disposable usage sources by native id", func(q *gen.Queries) error {
+		if _, err := q.RetainDisposableUsageSourcesByNativeID(ctx, gen.RetainDisposableUsageSourcesByNativeIDParams{
+			UpdatedAt:       ts,
+			Harness:         harness,
+			NativeSessionID: nativeSessionID,
+		}); err != nil {
+			return err
+		}
+		return q.InsertUsageDisposableRetainedNativeID(ctx, gen.InsertUsageDisposableRetainedNativeIDParams{
+			Harness:         string(harness),
+			NativeSessionID: nativeSessionID,
+			UpdatedAt:       ts,
+		})
+	})
+	if err != nil {
+		return errors.Errorf("retain disposable usage sources by native id: %w", err)
 	}
 	return nil
 }
@@ -423,6 +476,12 @@ func (s *Store) ReplaceUsageSource(
 		if _, err := q.RetainDisposableUsageSourcesByPath(ctx, gen.RetainDisposableUsageSourcesByPathParams{
 			UpdatedAt:    timeOrNow(at),
 			ArtifactPath: rec.ArtifactPath,
+		}); err != nil {
+			return err
+		}
+		if err := q.InsertUsageDisposableRetainedPath(ctx, gen.InsertUsageDisposableRetainedPathParams{
+			ArtifactPath: rec.ArtifactPath,
+			UpdatedAt:    timeOrNow(at),
 		}); err != nil {
 			return err
 		}

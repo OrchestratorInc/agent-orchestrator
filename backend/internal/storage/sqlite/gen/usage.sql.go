@@ -146,6 +146,17 @@ SELECT CAST(EXISTS (
           WHERE other.artifact_path = ?2
             AND other.id <> ?1
       )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM usage_disposable_retained_paths r
+          WHERE r.artifact_path = ?2
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM usage_disposable_retained_native_ids n
+          WHERE n.harness = 'claude-code'
+            AND n.native_session_id = us.native_session_id
+      )
 ) AS INTEGER)
 `
 
@@ -697,6 +708,37 @@ func (q *Queries) InsertModelUsageEvent(ctx context.Context, arg InsertModelUsag
 	return id, err
 }
 
+const insertUsageDisposableRetainedNativeID = `-- name: InsertUsageDisposableRetainedNativeID :exec
+INSERT OR IGNORE INTO usage_disposable_retained_native_ids (harness, native_session_id, updated_at)
+VALUES (?, ?, ?)
+`
+
+type InsertUsageDisposableRetainedNativeIDParams struct {
+	Harness         string
+	NativeSessionID string
+	UpdatedAt       time.Time
+}
+
+func (q *Queries) InsertUsageDisposableRetainedNativeID(ctx context.Context, arg InsertUsageDisposableRetainedNativeIDParams) error {
+	_, err := q.db.ExecContext(ctx, insertUsageDisposableRetainedNativeID, arg.Harness, arg.NativeSessionID, arg.UpdatedAt)
+	return err
+}
+
+const insertUsageDisposableRetainedPath = `-- name: InsertUsageDisposableRetainedPath :exec
+INSERT OR IGNORE INTO usage_disposable_retained_paths (artifact_path, updated_at)
+VALUES (?, ?)
+`
+
+type InsertUsageDisposableRetainedPathParams struct {
+	ArtifactPath string
+	UpdatedAt    time.Time
+}
+
+func (q *Queries) InsertUsageDisposableRetainedPath(ctx context.Context, arg InsertUsageDisposableRetainedPathParams) error {
+	_, err := q.db.ExecContext(ctx, insertUsageDisposableRetainedPath, arg.ArtifactPath, arg.UpdatedAt)
+	return err
+}
+
 const insertUsageDisposableSource = `-- name: InsertUsageDisposableSource :exec
 INSERT OR IGNORE INTO usage_disposable_sources (
     source_id, had_conflict, cleanup_state, updated_at
@@ -819,6 +861,47 @@ func (q *Queries) InsertUsageSource(ctx context.Context, arg InsertUsageSourcePa
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const isDisposableUsageBlocked = `-- name: IsDisposableUsageBlocked :one
+SELECT CAST(
+    EXISTS (
+        SELECT 1
+        FROM usage_disposable_retained_paths r
+        WHERE r.artifact_path = ?1
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM usage_disposable_retained_native_ids n
+        WHERE n.harness = ?2
+          AND n.native_session_id = ?3
+    )
+    OR EXISTS (
+        SELECT 1
+        FROM usage_sources other
+        WHERE other.artifact_path = ?1
+          AND other.id <> ?4
+    ) AS INTEGER
+)
+`
+
+type IsDisposableUsageBlockedParams struct {
+	ArtifactPath    string
+	Harness         string
+	NativeSessionID string
+	SourceID        int64
+}
+
+func (q *Queries) IsDisposableUsageBlocked(ctx context.Context, arg IsDisposableUsageBlockedParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, isDisposableUsageBlocked,
+		arg.ArtifactPath,
+		arg.Harness,
+		arg.NativeSessionID,
+		arg.SourceID,
+	)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const listCompactSessionUsage = `-- name: ListCompactSessionUsage :many
@@ -2015,6 +2098,33 @@ type RestoreUsageSourceCompleteParams struct {
 
 func (q *Queries) RestoreUsageSourceComplete(ctx context.Context, arg RestoreUsageSourceCompleteParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, restoreUsageSourceComplete, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const retainDisposableUsageSourcesByNativeID = `-- name: RetainDisposableUsageSourcesByNativeID :execrows
+UPDATE usage_disposable_sources
+SET cleanup_state = 'retained', updated_at = ?
+WHERE cleanup_state = 'pending'
+  AND had_conflict = 0
+  AND source_id IN (
+      SELECT us.id
+      FROM usage_sources us
+      JOIN usage_bindings ub ON ub.id = us.binding_id
+      WHERE ub.harness = ? AND us.native_session_id = ?
+  )
+`
+
+type RetainDisposableUsageSourcesByNativeIDParams struct {
+	UpdatedAt       time.Time
+	Harness         domain.AgentHarness
+	NativeSessionID string
+}
+
+func (q *Queries) RetainDisposableUsageSourcesByNativeID(ctx context.Context, arg RetainDisposableUsageSourcesByNativeIDParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, retainDisposableUsageSourcesByNativeID, arg.UpdatedAt, arg.Harness, arg.NativeSessionID)
 	if err != nil {
 		return 0, err
 	}

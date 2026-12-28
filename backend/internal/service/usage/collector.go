@@ -53,6 +53,9 @@ var nativeUsageIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // ErrUsageSessionNotFound reports that hook metadata targeted no durable AO session.
 var ErrUsageSessionNotFound = errors.New("usage session not found")
 
+// ErrDisposableRetentionFailed reports that a regular hook could not durably revoke cleanup before queue admission.
+var ErrDisposableRetentionFailed = errors.New("usage disposable retention failed")
+
 type validatedSourceArtifact struct {
 	path     string
 	identity string
@@ -583,7 +586,7 @@ func (c *Collector) RetainDisposableHook(ctx context.Context, sessionID domain.S
 		return nil
 	}
 	mainPath := strings.TrimSpace(signal.TranscriptPath)
-	if mainPath == "" {
+	if mainPath == "" && signal.Event != "session-start" {
 		return nil
 	}
 	disposableStore, ok := c.store.(disposableUsageSourceStore)
@@ -605,6 +608,10 @@ func (c *Collector) RetainDisposableHook(ctx context.Context, sessionID domain.S
 	if signal.NativeSessionID == "" {
 		return nil
 	}
+	now := c.now().UTC()
+	if mainPath == "" {
+		return disposableStore.RetainDisposableUsageSourcesByNativeID(ctx, session.Harness, signal.NativeSessionID, now)
+	}
 	mainArtifact, err := c.validateHookArtifact(ctx, session.Harness, session.ID, mainPath)
 	if err != nil || mainArtifact == nil {
 		return nil
@@ -617,7 +624,10 @@ func (c *Collector) RetainDisposableHook(ctx context.Context, sessionID domain.S
 	if err := c.validateSourceAttribution(ctx, binding, domain.UsageSourceClaudeMain, signal.NativeSessionID, "", mainArtifact.path, ""); err != nil {
 		return nil
 	}
-	return disposableStore.RetainDisposableUsageSourcesByPath(ctx, mainArtifact.path, c.now().UTC())
+	if err := disposableStore.RetainDisposableUsageSourcesByPath(ctx, mainArtifact.path, now); err != nil {
+		return err
+	}
+	return disposableStore.RetainDisposableUsageSourcesByNativeID(ctx, session.Harness, signal.NativeSessionID, now)
 }
 
 func (c *Collector) recordHook(ctx context.Context, sessionID domain.SessionID, signal HookSignal, trustedBackgroundIdentity string) error {
@@ -797,6 +807,13 @@ func (c *Collector) recordHook(ctx context.Context, sessionID domain.SessionID, 
 			return err
 		}
 	} else {
+		if session.Harness == domain.HarnessClaudeCode && signal.Event != BackgroundTaskEvent && !finalizing {
+			if disposableStore, ok := c.store.(disposableUsageSourceStore); ok {
+				if retainErr := disposableStore.RetainDisposableUsageSourcesByNativeID(ctx, session.Harness, signal.NativeSessionID, now); retainErr != nil {
+					return retainErr
+				}
+			}
+		}
 		needsReconcile = true
 	}
 	if subagentArtifact != nil && session.Harness == domain.HarnessClaudeCode {
@@ -1961,6 +1978,9 @@ func (c *Collector) registerHookSource(
 			if retainErr := disposableStore.RetainDisposableUsageSourcesByPath(ctx, artifact.path, now); retainErr != nil {
 				return false, retainErr
 			}
+			if retainErr := disposableStore.RetainDisposableUsageSourcesByNativeID(ctx, binding.Harness, nativeSessionID, now); retainErr != nil {
+				return false, retainErr
+			}
 		}
 	}
 	sources, err := c.store.ListUsageSourcesForBinding(ctx, binding.ID)
@@ -2212,6 +2232,7 @@ type disposableUsageSourceStore interface {
 	InsertDisposableUsageSource(context.Context, domain.UsageSourceRecord, time.Time) (domain.UsageSourceRecord, error)
 	GetUsageDisposableSource(context.Context, int64) (domain.UsageDisposableSource, bool, error)
 	RetainDisposableUsageSourcesByPath(context.Context, string, time.Time) error
+	RetainDisposableUsageSourcesByNativeID(context.Context, domain.AgentHarness, string, time.Time) error
 }
 
 func (c *Collector) completedDisposableClaudeBinding(ctx context.Context, binding domain.UsageBindingRecord) (bool, error) {

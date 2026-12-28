@@ -3167,6 +3167,10 @@ func (c *SessionsController) activity(w http.ResponseWriter, r *http.Request) {
 				envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "SESSION_NOT_FOUND", "Unknown session", nil)
 				return
 			}
+			if errors.Is(err, usagesvc.ErrDisposableRetentionFailed) {
+				envelope.WriteAPIError(w, r, http.StatusServiceUnavailable, "unavailable", "USAGE_RETENTION_FAILED", "Usage retention failed; retry", nil)
+				return
+			}
 			slog.Default().Warn(
 				"usage hook processing failed",
 				"session", sessionID(r),

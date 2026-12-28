@@ -62,9 +62,12 @@ func (q *HookQueue) RecordHook(ctx context.Context, id domain.SessionID, signal 
 	if retainer, ok := q.next.(disposableHookRetainer); ok &&
 		signal.Event != BackgroundTaskEvent &&
 		!finalizingEvent(signal.Event) &&
-		strings.TrimSpace(signal.TranscriptPath) != "" {
+		(signal.Event == "session-start" || strings.TrimSpace(signal.TranscriptPath) != "") {
 		if err := retainer.RetainDisposableHook(ctx, id, signal); err != nil {
-			return err
+			if errors.Is(err, ErrUsageSessionNotFound) {
+				return err
+			}
+			return errors.Errorf("%w: %w", ErrDisposableRetentionFailed, err)
 		}
 	}
 	select {
