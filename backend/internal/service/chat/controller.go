@@ -61,6 +61,7 @@ type Store interface {
 	AppendReviewRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	chatflow.SendStore
 	chatflow.QueueStore
+	chatflow.QueuedEditReceipts
 	chatflow.RetryStore
 	chatflow.SteeringStore
 	chatflow.PromotionStore

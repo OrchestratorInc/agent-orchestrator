@@ -39,10 +39,17 @@ type QueuedMessageEdit struct {
 
 // QueueStore persists queued content and edit revisions atomically.
 type QueueStore interface {
-	QueuedEditDelivery(context.Context, string, string) (string, bool, error)
 	QueuedTurnMessage(context.Context, string, string) (StoredMessage, error)
 	UpdateQueuedTurnMessage(context.Context, string, string, string, string, int64, time.Time, EditDelivery) error
 }
+
+// QueuedEditReceipts reads durable identities for transports that accept edit handles.
+type QueuedEditReceipts interface {
+	QueuedEditDelivery(context.Context, string, string) (string, bool, error)
+}
+
+// ErrQueuedEditReceiptsUnsupported refuses an edit handle without durable receipt storage.
+var ErrQueuedEditReceiptsUnsupported = errors.New("queued edit receipts are unavailable")
 
 // Queue applies queued-message commands within the caller’s serialization boundary.
 type Queue struct {
@@ -77,7 +84,11 @@ func (q Queue) EditQueuedTurn(ctx context.Context, turnID string, edit QueuedMes
 		return err
 	}
 	if delivery.ClientMessageID != "" {
-		hash, found, err := q.Store.QueuedEditDelivery(ctx, q.ConversationID, delivery.ClientMessageID)
+		receipts, ok := q.Store.(QueuedEditReceipts)
+		if !ok {
+			return ErrQueuedEditReceiptsUnsupported
+		}
+		hash, found, err := receipts.QueuedEditDelivery(ctx, q.ConversationID, delivery.ClientMessageID)
 		if err != nil {
 			return err
 		}
