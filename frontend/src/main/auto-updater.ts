@@ -9,7 +9,7 @@ import { hasInFlightMacUpdateRestart, startMacUpdateProgress } from "./mac-updat
 import { getAppImageInstallBlocker, watchAppImageRelaunch } from "./linux-update-relaunch";
 import { markUpdateRelaunch, type RelaunchMarker } from "./update-relaunch-flag";
 import { createUpdateDiagnostics } from "./update-diagnostics";
-import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, readdirSync, statfsSync, writeFileSync } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, readdirSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -283,7 +283,7 @@ let stagedInCurrentProcess = false;
 let macRestartPreparation: Promise<UpdateInstallResult> | undefined;
 let suppressFallbackCheckError: { emitted: boolean } | undefined;
 let updateRestartRequested = false;
-let appImageInstall: { image: string; version: string; marker?: RelaunchMarker; phase: "confirming" | "installing" | "installed" } | undefined;
+let appImageInstall: { image: string; installer: string; version: string; marker?: RelaunchMarker; phase: "confirming" | "installing" | "installed" } | undefined;
 let restartFailureHandler: (() => void) | undefined;
 let macRestartProgress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
 let nativeReadyVersion: string | undefined;
@@ -1788,6 +1788,10 @@ async function runSerializedUpdaterOperation(
 ): Promise<void> {
   recordUpdateDiagnostic("operation-requested", { requestedOperation: operation, requestedRequestId: requestId });
   const run = async () => {
+    if (appImageInstall) {
+      if (operation === "automatic-check") return;
+      throw new AoError("UPDATE_NOT_READY", "Orchestrator is restarting to install an update.");
+    }
     if (nativePreparationBlocked) {
       recordUpdateDiagnostic("operation-blocked", { requestedOperation: operation }, nativePreparationBlocked);
       throw nativePreparationBlocked;
@@ -2259,7 +2263,8 @@ function wireUpdaterEvents(): void {
   eventsWired = true;
   if (appImagePath() !== undefined) {
     app.once("quit", () => {
-      if (!updateRestartRequested && getAppImageInstallBlocker(appImagePath())) autoUpdater.autoInstallOnAppQuit = false;
+      const image = appImagePath();
+      if (!image || getAppImageInstallBlocker(image) || !appImageInstaller(image)) autoUpdater.autoInstallOnAppQuit = false;
     });
   }
   if (process.platform === "darwin") {
@@ -3307,6 +3312,28 @@ function appImagePath(): string | undefined {
     ? process.env.APPIMAGE : undefined;
 }
 
+// AppImageUpdater unlinks the current image before moving this file into place.
+function appImageInstaller(image: string): string | undefined {
+  const installer = (autoUpdater as unknown as { installerPath?: string | null }).installerPath;
+  if (!installer || !path.isAbsolute(installer) || path.resolve(installer) === path.resolve(image)) return;
+  try {
+    const file = lstatSync(installer);
+    if (!file.isFile() || !file.size) return;
+    accessSync(installer, fsConstants.R_OK | fsConstants.X_OK);
+    return installer;
+  } catch {
+    return undefined;
+  }
+}
+
+function requireAppImageInstaller(image: string, expected?: string): string {
+  const installer = appImageInstaller(image);
+  if (installer && (!expected || installer === expected)) return installer;
+  discardStagedBuild();
+  autoUpdater.autoInstallOnAppQuit = false;
+  throw new AoError("UPDATE_NOT_READY", "The downloaded AppImage is no longer available. Check for updates again.");
+}
+
 export function getInstallBlocker(): string | undefined {
   return getMacInstallBlocker() ?? getAppImageInstallBlocker(appImagePath());
 }
@@ -3392,6 +3419,14 @@ export function isUpdateRestartRequested(): boolean { return updateRestartReques
 
 export function clearUpdateRestartRequest(): void {
   if (!updateRestartRequested) return;
+  const marker = appImageInstall?.marker;
+  if (marker && appImageInstall?.phase !== "installed") {
+    try {
+      if (readFileSync(marker.file, "utf8") === marker.contents) unlinkSync(marker.file);
+    } catch (error) {
+      console.warn("Could not clear the cancelled AppImage restart marker", error);
+    }
+  }
   appImageInstall = undefined;
   updateRestartRequested = false;
   macRestartPreparation = undefined;
@@ -3405,6 +3440,7 @@ export function installPendingAppImageUpdate(): boolean {
   try {
     const blocker = getAppImageInstallBlocker(pending.image);
     if (blocker) throw new Error(blocker);
+    requireAppImageInstaller(pending.image, pending.installer);
     if (appImagePath() !== pending.image || !stagedInCurrentProcess || stagedVersion !== pending.version ||
         (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) ||
         (configuredFeedSettings && stagedBuildIsStale(configuredFeedSettings))) {
@@ -3447,7 +3483,8 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     if ((!hasStagedBuild() && !allowConfirmedReplacement) || lastStatus.state === "downloading" || lastStatus.state === "preparing") {
       throw new Error("The update is not ready to install. Check for updates again.");
     }
-    const prepared: { confirmation?: UpdateInstallResult; marker?: RelaunchMarker } = {};
+    const image = appImagePath();
+    const prepared: { confirmation?: UpdateInstallResult } = {};
     try {
       await runSerializedUpdaterOperation("manual-install", async () => {
         prepared.confirmation = await prepareUpdateForRestart(confirmedVersion);
@@ -3469,9 +3506,11 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
         // Signal the next boot that it is a post-update relaunch so the startup loader
         // shows "Updating / Restarting" copy. Kept inside manual-install so no
         // channel write or check can interleave before quitAndInstall below.
+        const installer = image && requireAppImageInstaller(image);
+        let marker: RelaunchMarker | undefined;
         if (escalationStateDir && stagedVersion) {
-          prepared.marker = await Promise.race([
-            markUpdateRelaunch({ stateDir: escalationStateDir, version: stagedVersion, appImage: !!appImagePath() }).catch((err) => {
+          marker = await Promise.race([
+            markUpdateRelaunch({ stateDir: escalationStateDir, version: stagedVersion, appImage: !!image }).catch((err) => {
               console.warn("failed to write post-update relaunch marker:", err);
               return undefined;
             }),
@@ -3480,6 +3519,9 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
         }
         if (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) {
           throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
+        }
+        if (image && installer) {
+          appImageInstall = { image, installer, version: stagedVersion, marker, phase: "confirming" };
         }
       });
     } catch (err) {
@@ -3492,12 +3534,9 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
       throw userFacingInstallError(err);
     }
     if (prepared.confirmation) return prepared.confirmation;
-    const image = appImagePath();
     updateRestartRequested = true;
     try {
       if (image) {
-        if (!stagedVersion) throw new Error("The update is no longer ready to install. Check for updates again.");
-        appImageInstall = { image, version: stagedVersion, marker: prepared.marker, phase: "confirming" };
         app.quit();
       } else {
         recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });

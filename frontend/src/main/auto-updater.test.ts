@@ -339,7 +339,7 @@ async function importAutoUpdater(
 ) {
   vi.resetModules();
   const updaterEvents = new Map<string, UpdaterEventHandler>();
-  class AppImageUpdater {}
+  class AppImageUpdater { installerPath?: string }
   const autoUpdater = Object.assign(new AppImageUpdater(), createAutoUpdaterMock());
   const powerMonitor = new EventEmitter();
   const appEvents = new EventEmitter();
@@ -3738,6 +3738,42 @@ describe("quitAndInstallUpdate", () => {
     }
   });
 
+  it.skipIf(hostPlatform.value !== "linux")("protects the confirmed AppImage during draft flush and refuses a missing installer", async () => {
+    const image = nodePath.join(stateDir, "Orchestrator.AppImage");
+    const installer = nodePath.join(stateDir, "new.AppImage");
+    const restore = stubProcess("linux", "/tmp/.mount_ao/ao");
+    writeFileSync(image, "old", { mode: 0o755 });
+    writeFileSync(installer, "new", { mode: 0o755 });
+    vi.stubEnv("APPIMAGE", image);
+    try {
+      const { module, appEvents, autoUpdater, updaterEvents } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      autoUpdater.installerPath = installer;
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      await module.quitAndInstallUpdate("2.0.0");
+      autoUpdater.checkForUpdates.mockClear().mockImplementationOnce(async () => {
+        rmSync(installer);
+        return { isUpdateAvailable: true, updateInfo: { version: "3.0.0" } };
+      });
+      await module.checkForUpdatesNow(stateDir);
+      expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+      expect(readFileSync(installer, "utf8")).toBe("new");
+      const flag = nodePath.join(stateDir, "update-restart", "relaunch-flag.json");
+      expect(existsSync(flag)).toBe(true);
+      rmSync(installer);
+      expect(module.installPendingAppImageUpdate()).toBe(false);
+      expect(existsSync(flag)).toBe(false);
+      expect(module.isUpdateRestartRequested()).toBe(false);
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+      appEvents.emit("quit");
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+      expect(readFileSync(image, "utf8")).toBe("old");
+    } finally {
+      vi.unstubAllEnvs();
+      restore();
+    }
+  });
+
   it.skipIf(hostPlatform.value !== "linux")("only swaps an AppImage once after a cancelled quit and a second restart request", async () => {
     const image = nodePath.join(stateDir, "Orchestrator.AppImage");
     const restore = stubProcess("linux", "/tmp/.mount_ao/ao");
@@ -3746,6 +3782,8 @@ describe("quitAndInstallUpdate", () => {
     try {
       const { module, appEvents, autoUpdater, updaterEvents } = await importAutoUpdater();
       await module.startAutoUpdates(stateDir);
+      autoUpdater.installerPath = nodePath.join(stateDir, "new.AppImage");
+      writeFileSync(autoUpdater.installerPath, "new", { mode: 0o755 });
       updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
       appEvents.once("before-quit", module.clearUpdateRestartRequest);
       autoUpdater.quitAndInstall.mockImplementationOnce(() => writeFileSync(image, "new"));
