@@ -1296,6 +1296,30 @@ describe("MCP tool rows", () => {
 		expect(container.textContent).not.toContain("iVBOR");
 	});
 
+	it("removes inline bytes from structured results without losing metadata or inventing a missing size", () => {
+		const data = "iVBORw0KGgo=";
+		const result = {
+			truncated: true, bytes: 16384,
+			content: [{ type: "image", mimeType: "image/jpeg" }],
+			structuredContent: {
+				preview: { type: "image", mimeType: "image/png", data, _meta: { page: 2 } },
+				source: { media_type: "image/png", uri: "file:///input.png" },
+				output: "Detected invoice", confidence: 0.97,
+			},
+		};
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "invoice", status: "completed", summary: "Invoice", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Invoice/ }));
+		expect(screen.getByRole("img")).toHaveAttribute("src", `data:image/png;base64,${data}`);
+		expect(screen.getByText("image/jpeg")).toBeInTheDocument();
+		expect(container.textContent).toContain("16 KB");
+		expect(container.textContent).not.toContain(data);
+		expect(JSON.parse(container.querySelector("pre code")!.textContent!)).toEqual({
+			structuredContent: { ...result.structuredContent, preview: { _meta: { page: 2 } } },
+		});
+	});
+
 	it("keeps text and unified diffs in their respective output views", () => {
 		const { container } = render(
 			<>

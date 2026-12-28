@@ -4643,7 +4643,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 }
 
 function splitToolImages(value: unknown) {
-	const images: { src?: string; mime?: string; bytes: number }[] = [];
+	const images: { src?: string; mime?: string; bytes?: number }[] = [];
 
 	function withoutImages(block: unknown): unknown {
 		if (!block || typeof block !== "object") return block;
@@ -4655,23 +4655,32 @@ function splitToolImages(value: unknown) {
 			return kept.length ? kept : undefined;
 		}
 		const record = block as Record<string, unknown>;
-		const source = record.source as Record<string, unknown> | undefined;
-		const raw = record.data ?? source?.data;
-		const imageBlock = record.type === "image" && (raw !== undefined || record.bytes !== undefined || record.mimeType !== undefined);
-		const imageSource = typeof source?.media_type === "string" && /^image\//i.test(source.media_type);
-		if (imageBlock || imageSource) {
-			const mimeType = record.mimeType ?? source?.media_type;
+		const source = record.source && typeof record.source === "object" ? record.source as Record<string, unknown> : undefined;
+		const inlineSource = typeof source?.data === "string" && typeof source.media_type === "string" && /^image\//i.test(source.media_type);
+		const imageBlock = record.type === "image" && ("data" in record || "bytes" in record || "mimeType" in record || source?.media_type !== undefined);
+		let rest: Record<string, unknown> | undefined;
+		if (imageBlock || inlineSource) {
+			const mimeType = inlineSource ? source.media_type : record.mimeType ?? source?.media_type;
 			const mime = typeof mimeType === "string" && /^image\/[a-z0-9.+-]{1,64}$/i.test(mimeType) ? mimeType : undefined;
+			const raw = inlineSource ? source.data : record.data ?? source?.data;
 			const data = typeof raw === "string" ? raw : "";
 			const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
-			const bytes = typeof record.bytes === "number" ? record.bytes : Math.max(0, Math.floor(data.length * 3 / 4) - padding);
+			const bytes = imageBlock && typeof record.bytes === "number" ? record.bytes
+				: data ? Math.max(0, Math.floor(data.length * 3 / 4) - padding) : undefined;
 			const src = mime && data && !record.truncated && !source?.truncated ? `data:${mime};base64,${data}` : undefined;
 			images.push({ src, mime, bytes });
-			return record.text;
+			rest = { ...record };
+			if (imageBlock) {
+				for (const key of ["type", "data", "mimeType", "bytes", "truncated"]) delete rest[key];
+			}
+			if (source) {
+				const metadata = { ...source };
+				for (const key of ["type", "data", "media_type", "truncated"]) delete metadata[key];
+				if (Object.keys(metadata).length) rest.source = metadata;
+				else delete rest.source;
+			}
 		}
-		let rest: Record<string, unknown> | undefined;
-		for (const key of ["text", "content", "output", "data"]) {
-			const child = record[key];
+		for (const [key, child] of Object.entries(rest ?? record)) {
 			if (!child || typeof child !== "object") continue;
 			const kept = withoutImages(child);
 			if (child === kept) continue;
@@ -4680,7 +4689,9 @@ function splitToolImages(value: unknown) {
 			else rest[key] = kept;
 		}
 		if (!rest) return record;
-		return Object.keys(rest).some((key) => key !== "type") ? rest : undefined;
+		const keys = Object.keys(rest);
+		if (!keys.length || (keys.length === 1 && rest.type === "content")) return undefined;
+		return rest;
 	}
 
 	const kept = withoutImages(value);
@@ -4694,7 +4705,7 @@ function ToolContent({ value, result = false }: { value: unknown; result?: boole
 		<>
 			{images.map(({ src, mime, bytes }, index) => (
 				<div key={index} className="min-w-0 text-xs text-muted-foreground">
-					<ChatImage src={src} alt={`${mime ?? t("chat.image.untitled")} (${formatBytes(bytes)})`} />
+					<ChatImage src={src} alt={`${mime ?? t("chat.image.untitled")}${bytes === undefined ? "" : ` (${formatBytes(bytes)})`}`} />
 				</div>
 			))}
 			{!present(kept) ? null : result ? <JsonPayload label="Result" value={kept} /> : <ToolOutput value={kept} />}
