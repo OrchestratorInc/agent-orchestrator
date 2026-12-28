@@ -37,7 +37,7 @@ vi.mock("../lib/platform", async (importOriginal) => ({
 	isWindowsPlatform: isWindowsMock,
 }));
 vi.mock("./useCloudCp", () => ({
-	useCloudCp: () => ({ client: { resumeSession: cloudResumeMock } }),
+	useCloudCp: () => ({ client: { resumeSession: cloudResumeMock }, baseUrl: "https://cp.example.test", userId: "current" }),
 }));
 vi.mock("../stores/terminal-shell-store", () => ({
 	terminalShellRequestValue: (preference: { kind: string; path?: string }) =>
@@ -298,6 +298,21 @@ describe("useOpenShellTerminal", () => {
 		expect(postMock).not.toHaveBeenCalled();
 		const close = renderHook(() => useCloseShellTerminal(), { wrapper: wrapper(queryClient) });
 		await act(async () => close.result.current.mutateAsync(shell.handleId));
+	});
+
+	it("refuses a linked terminal from the previous account before resuming the worker", async () => {
+		const queryClient = new QueryClient();
+		const open = renderHook(() => useOpenShellTerminal(), { wrapper: wrapper(queryClient) });
+		await act(async () => {
+			await expect(open.result.current.mutateAsync({
+				projectId: "project",
+				sessionId: "worker",
+				cloud: { orgId: "org" },
+				linkedAccount: { userId: "previous", baseUrl: "https://cp.example.test" },
+			})).rejects.toThrow();
+		});
+		expect(cloudResumeMock).not.toHaveBeenCalled();
+		expect(postMock).not.toHaveBeenCalled();
 	});
 
 	it("creates cloud shell metadata without asking the local daemon", async () => {

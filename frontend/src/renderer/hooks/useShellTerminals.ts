@@ -31,6 +31,7 @@ import { mockShellTerminals } from "../lib/mock-data";
 import { useShellAgentStore } from "../stores/shell-agent-store";
 import { terminalShellRequestValue, useTerminalShellStore } from "../stores/terminal-shell-store";
 import { useCloudCp } from "./useCloudCp";
+import { useLatestCallback } from "./useStable";
 
 export type ShellTerminal = {
 	/** Runtime handle the terminal mux attaches to, exactly like a session pane's. */
@@ -285,6 +286,7 @@ export function useShellTerminals(hostId?: HostId) {
 }
 
 export type OpenShellTerminalInput = {
+	linkedAccount?: { baseUrl: string; userId: string };
 	paneRequestId?: string;
 	projectId?: string;
 	sessionId?: string;
@@ -360,12 +362,16 @@ export function useOpenShellTerminal(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const queryKey = shellTerminalsQueryKeyForHost(hostId);
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
-	const { client: cloudCpClient } = useCloudCp();
+	const { client: cloudCpClient, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
+	const checkAccount = useLatestCallback((account: NonNullable<OpenShellTerminalInput["linkedAccount"]>) => {
+		if (!userId || account.userId !== userId || account.baseUrl !== baseUrl) throw new Error(appI18n.t("deepLink.sessionNotFound"));
+	});
 	const createShell = async ({
 		projectId,
 		sessionId,
 		shell,
 		cloud,
+		linkedAccount,
 		paneRequestId,
 		optimisticShell,
 		agent,
@@ -387,8 +393,13 @@ export function useOpenShellTerminal(hostId?: HostId) {
 			if (!sessionId) throw new Error("A cloud shell terminal must belong to a session");
 			// Explicitly resume the cloud session before opening its shell, so a
 			// paused sandbox is woken rather than the shell attaching to nothing.
-			// Shared with any resume of the session already in flight.
-			await resumeCloudSession(cloudCpClient, cloud.orgId, sessionId);
+			// A linked shortcut must not adopt a resume started by another
+			// account. A retry of a failed tab must keep the original account too.
+			if (linkedAccount) {
+				checkAccount(linkedAccount);
+				await cloudCpClient.resumeSession(cloud.orgId, sessionId);
+				checkAccount(linkedAccount);
+			} else await resumeCloudSession(cloudCpClient, cloud.orgId, sessionId);
 			const current = queryClient.getQueryData<ShellTerminal[]>(queryKey) ?? [];
 			const shell: ShellTerminal = {
 				handleId: `cloud-shell-${crypto.randomUUID()}`,
@@ -563,8 +574,8 @@ export function useOpenShellTerminal(hostId?: HostId) {
 /** The part of an open request that is sent again on retry. */
 function retryableOpenInput(input: OpenShellTerminalMutationInput | undefined): OpenShellTerminalInput {
 	if (!input) return {};
-	const { projectId, sessionId, shell, cloud, paneRequestId, agent } = input;
-	return { projectId, sessionId, shell, cloud, paneRequestId, agent };
+	const { projectId, sessionId, shell, cloud, linkedAccount, paneRequestId, agent } = input;
+	return { projectId, sessionId, shell, cloud, linkedAccount, paneRequestId, agent };
 }
 
 /** Closes a shell and destroys its PTY. */

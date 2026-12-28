@@ -185,6 +185,10 @@ function isNoAccess(error: unknown): boolean {
 	return error instanceof CloudCpError && (error.status === 404 || error.status === 403);
 }
 
+function transientLinkError(error: unknown): boolean {
+	return error instanceof CloudCpError && !error.retryAfterMs && [0, 408, 500, 502, 503, 504].includes(error.status);
+}
+
 // SessionView can distinguish a Cloud project from a same-id local project
 // only when the route names a session listed solely in the Cloud project.
 function cloudSessionRouteAmbiguous(entries: WorkspaceSummary[], projectId: string, sessionId: string): boolean {
@@ -1638,9 +1642,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// only component mounted on every route. The new shell joins the tab strip
 	// of the session on screen; with no session on screen there is nowhere to
 	// show it, so the request is dropped.
-	useEffect(() => {
-		if (handledShellNonceRef.current === newShellTerminalNonce) return;
-		handledShellNonceRef.current = newShellTerminalNonce;
+	const openSessionTerminal = useLatestCallback((retry?: () => void) => {
 		if (!routeParams.sessionId) return;
 		let cloud = scopedSession?.cloud;
 		// An off-page Cloud worker is resolved by SessionView's direct query.
@@ -1648,14 +1650,18 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (linkedScope === "cloud") {
 			const project = workspacesRef.current.find((entry) => entry.id === scopedProjectId && entry.kind === CLOUD_PROJECT_KIND);
 			const orgId = project?.cloudOrgId ?? cloudOrg?.id;
-			const lookup = orgId && cloudUserId
-				? queryClient.getQueryState<CloudCpSession>(linkedCloudSessionQueryKey(cloudBaseUrl, orgId, routeParams.sessionId, cloudUserId))
-				: undefined;
+			const queryKey = orgId && cloudUserId ? linkedCloudSessionQueryKey(cloudBaseUrl, orgId, routeParams.sessionId, cloudUserId) : undefined;
+			const lookup = queryKey ? queryClient.getQueryState<CloudCpSession>(queryKey) : undefined;
+			if (retry && cloudReady && queryKey && transientLinkError(lookup?.error)) {
+				cancelUnboundTerminalTypeAhead();
+				void queryClient.refetchQueries({ queryKey, exact: true, type: "active" }).then(retry, retry);
+				return;
+			}
 			const worker = lookup?.status === "success" ? lookup.data : undefined;
 			if (!cloudReady || !orgId || !worker || worker.orgId !== orgId || worker.projectId !== scopedProjectId || worker.id !== routeParams.sessionId
 				|| !scopedProjectId || cloudSessionRouteAmbiguous(workspacesRef.current, scopedProjectId, routeParams.sessionId)) {
 				cancelUnboundTerminalTypeAhead();
-				useUiStore.getState().showGlobalToast(t("deepLink.sessionNotFound"));
+				useUiStore.getState().showGlobalToast(t(transientLinkError(lookup?.error) ? "deepLink.sessionHostUnavailable" : "deepLink.sessionNotFound"));
 				return;
 			}
 			cloud = { orgId };
@@ -1664,27 +1670,20 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			projectId: routeParams.hostId ? routeParams.projectId : scopedProjectId,
 			sessionId: routeParams.sessionId,
 			cloud,
+			...(linkedScope === "cloud" ? { linkedAccount: { userId: cloudUserId, baseUrl: cloudBaseUrl } } : {}),
 		});
 		cancelUnboundTerminalTypeAhead();
-		if (!shell) return;
-		setActiveShellTerminal(shell.handleId);
-	}, [
-		newShellTerminalNonce,
-		openShellTerminal,
-		linkedScope,
-		queryClient,
-		cloudUserId,
-		cloudBaseUrl,
-		cloudOrg?.id,
-		cloudReady,
-		t,
-		scopedProjectId,
-		scopedSession?.cloud,
-		routeParams.sessionId,
-		routeParams.hostId,
-		routeParams.projectId,
-		setActiveShellTerminal,
-	]);
+		if (shell) setActiveShellTerminal(shell.handleId);
+	});
+	useLayoutEffect(() => {
+		if (handledShellNonceRef.current === newShellTerminalNonce) return;
+		handledShellNonceRef.current = newShellTerminalNonce;
+		let current = true;
+		openSessionTerminal(() => {
+			if (current) openSessionTerminal();
+		});
+		return () => { current = false; };
+	}, [newShellTerminalNonce, openSessionTerminal, linkedScope, cloudScopeKey, routeParams.sessionId, routeParams.hostId, routeParams.projectId]);
 
 	// ao-app://billing (Stripe's return page) opens Upgrade only for a
 	// self-serve org; any other org has no plans and lands on general settings.
@@ -1766,7 +1765,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				if (!current()) return;
 				// Retry a lost connection or temporary server failure once on
 				// release. Never fall back to the earlier authorization.
-				if (rechecking && error instanceof CloudCpError && !error.retryAfterMs && [0, 408, 500, 502, 503, 504].includes(error.status)) {
+				if (rechecking && transientLinkError(error)) {
 					if (held()) delivery.deferred = read;
 					else read();
 				} else failed?.(error);
