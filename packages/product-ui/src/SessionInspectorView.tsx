@@ -88,6 +88,8 @@ export type InspectorTab = {
 	statusDotClassName?: string;
 	/** Optional inline control before the close button (e.g. browser tab mute toggle). */
 	trailingAction?: ReactNode;
+	/** Wraps the tab in a hover preview, which replaces its native title. */
+	wrap?: (tab: ReactElement) => ReactNode;
 };
 
 export type InspectorLauncherItem = {
@@ -302,7 +304,7 @@ export function SessionInspectorShellView({
 									const selected = activeView === tab.id;
 									if (tab.renderTab) return tab.renderTab(selected, () => onViewChange(tab.id), (event) => selectAdjacentTab(event, index));
 									const closable = Boolean(tab.closable && onCloseTab);
-									return (
+									const frame = (
 										<span
 											className={cn(
 												// One width for every tab, so a longer label never makes its tab wider.
@@ -333,7 +335,7 @@ export function SessionInspectorShellView({
 												onKeyDown={(event) => selectAdjacentTab(event, index)}
 												role="tab"
 												tabIndex={selected ? 0 : -1}
-												title={tab.label}
+												title={tab.wrap ? undefined : tab.label}
 												type="button"
 											>
 												<span className="pointer-events-none relative grid size-icon-md shrink-0 place-items-center [&_svg]:size-icon-sm">
@@ -392,6 +394,7 @@ export function SessionInspectorShellView({
 											) : null}
 										</span>
 									);
+									return tab.wrap ? tab.wrap(frame) : frame;
 								};
 
 								if (onReorderTabs) {
