@@ -2775,6 +2775,15 @@ describe("slash commands", () => {
 		expect(screen.queryByRole("listbox")).toBeNull();
 	});
 
+	it.each(["caf\u00e9", "cafe\u0301"])("picks the exact spelling typed when two skills differ only in it: %j", async (typed) => {
+		const { field } = renderComposer({
+			skills: ["caf\u00e9", "cafe\u0301"].map((name) => ({ name, displayName: name, source: "user" })),
+		});
+		await typeInComposer(field, `/${typed}`);
+
+		await waitFor(() => expect(field.querySelector('[data-composer-token="skill"]')?.textContent).toBe(`/${typed}`));
+	});
+
 	it.each([
 		["review", "review-pr", "-pr"],
 		["cafe", "cafe\u0301", "\u0301"],

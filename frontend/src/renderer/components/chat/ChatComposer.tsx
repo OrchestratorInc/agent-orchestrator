@@ -2983,7 +2983,9 @@ export const ChatComposer = memo(function ChatComposer({
 		if (historyBrowse.current) return;
 		const query = skillSearchKey(trigger.query);
 		if (!query) return;
-		const exact = slashCommands.find((skill) => skillSearchKey(skill.name) === query);
+		const rawQuery = trigger.query.toLowerCase();
+		const exact = slashCommands.find((skill) => skill.name.toLowerCase() === rawQuery)
+			?? slashCommands.find((skill) => skillSearchKey(skill.name) === query);
 		if (!exact || features.some((feature) => feature.id.toLowerCase().startsWith(query))) return;
 		// /model runs on Enter, like a sent command; typing its name only selects it.
 		if ((offersModelCommand && exact.name === MODEL_COMMAND) || (offersClearCommand && exact.name === "clear")) return;
@@ -2991,7 +2993,6 @@ export const ChatComposer = memo(function ChatComposer({
 		// Do not eagerly accept a skill whose full name is also the start of another
 		// skill. The user must still be able to type `/review-pr` when `/review`
 		// exists; Enter remains available to accept the shorter exact match.
-		const rawQuery = trigger.query.toLowerCase();
 		const hasLongerPrefix = slashCommands.some((skill) => {
 			const name = skillSearchKey(skill.name);
 			return name !== query && (name.startsWith(query) || skill.name.toLowerCase().startsWith(rawQuery));
