@@ -4495,6 +4495,7 @@ function CreateProjectButton({
 	// openSignal for ⌘N on every shell route. The collapsed rail button below
 	// reuses this flow via requestCreateProject().
 	const createProjectNonce = useUiStore((state) => state.createProjectNonce);
+	const createProjectHostId = useUiStore((state) => state.createProjectHostId);
 	// Try Cloud (an in-app nudge) opens the same flow on its Cloud step.
 	const createCloudProjectNonce = useUiStore((state) => state.createCloudProjectNonce);
 	const cloudSourceSignal = useMemo(() => (createCloudProjectNonce > 0 ? { source: "cloud" as const, nonce: createCloudProjectNonce } : null), [createCloudProjectNonce]);
@@ -4517,6 +4518,11 @@ function CreateProjectButton({
 		() => (cloneElsewhere && cloneElsewhere.nonce === cloneNonce ? { source: "clone" as const, nonce: cloneElsewhere.nonce, remoteUrl: cloneElsewhere.remoteUrl } : null),
 		[cloneElsewhere, cloneNonce],
 	);
+	const [createSeen, setCreateSeen] = useState(createProjectNonce);
+	if (createProjectNonce !== createSeen) {
+		setCreateSeen(createProjectNonce);
+		if (orchestratorMode !== "v2") setHostId(createProjectHostId);
+	}
 	const host = remoteHosts?.find((candidate) => candidate.hostId === hostId);
 	return (
 		<>
