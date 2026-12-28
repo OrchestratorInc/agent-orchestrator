@@ -462,10 +462,12 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, options clone
 
 	for attempt := 0; ; attempt++ {
 		command := gitrun.Command{Args: []string{"clone", "--origin", "origin"}, EndSilent: options.endSilent, Sizes: options.endSilent, Folder: temporaryPath}
+		answered := false
 		if onProgress != nil {
 			// Git only prints progress to a terminal unless asked.
 			command.Args = append(command.Args, "--progress")
 			command.OnProgress = func(progress gitrun.Progress) {
+				answered = true
 				onProgress(CloneProgress{Phase: progress.Phase, Attempt: attempt + 1, Percent: progress.Percent, Bytes: progress.Bytes})
 			}
 		}
@@ -486,8 +488,9 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, options clone
 		}
 		stalled := errors.Is(err, gitrun.ErrStalled)
 		if stalled || transientCloneFailure(stderr) {
-			if attempt == 2 && stalled {
-				return ClonePreparationResult{}, apierr.Unavailable("GIT_CLONE_STALLED", "The Git server stopped answering, three times in a row. Check your connection, and look for a window asking for a password or SSH key, then try again.")
+			// A server that never answered already had gitrun.SettleLimit to do it.
+			if stalled && (attempt == 2 || !answered) {
+				return ClonePreparationResult{}, apierr.Unavailable("GIT_CLONE_STALLED", "The Git server stopped answering. Check your connection, and look for a window asking for a password or SSH key, then try again.")
 			}
 			if attempt == 2 {
 				return ClonePreparationResult{}, apierr.Unavailable("GIT_CLONE_NETWORK_FAILED", "The connection failed after three attempts. Check your connection, then retry. Your URL and destination have been kept.")

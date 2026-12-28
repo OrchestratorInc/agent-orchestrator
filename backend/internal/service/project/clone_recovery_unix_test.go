@@ -123,25 +123,41 @@ func TestCloneStopsAfterThreeNetworkFailures(t *testing.T) {
 }
 
 func TestCloneForMoveRetriesThenFailsWhenTheRemoteGoesQuiet(t *testing.T) {
-	prev := gitrun.StallLimit
-	gitrun.StallLimit = 300 * time.Millisecond
-	t.Cleanup(func() { gitrun.StallLimit = prev })
-	m := newManager(t)
-	count := cloneTestGit(t, "sleep 60")
-	parent := t.TempDir()
-	var got []projectsvc.CloneProgress
-	_, err := m.(*projectsvc.Service).CloneForMove(t.Context(), projectsvc.CloneInput{RemoteURL: "https://example.test/acme/app.git", DestinationParent: parent}, func(_ int, progress projectsvc.CloneProgress) {
-		got = append(got, progress)
-	})
-	wantCode(t, err, "GIT_CLONE_STALLED")
-	if data, _ := os.ReadFile(count); strings.TrimSpace(string(data)) != "3" {
-		t.Fatalf("attempts = %s, want 3", data)
+	stall, settle := gitrun.StallLimit, gitrun.SettleLimit
+	gitrun.StallLimit, gitrun.SettleLimit = 300*time.Millisecond, time.Second
+	t.Cleanup(func() { gitrun.StallLimit, gitrun.SettleLimit = stall, settle })
+	percent := 10
+	receiving := func(attempt int) projectsvc.CloneProgress {
+		return projectsvc.CloneProgress{Phase: projectsvc.ClonePhaseReceivingObjects, Attempt: attempt, Percent: &percent}
 	}
-	if want := []projectsvc.CloneProgress{{Phase: projectsvc.ClonePhaseRetrying, Attempt: 2}, {Phase: projectsvc.ClonePhaseRetrying, Attempt: 3}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("progress = %+v, want %+v", got, want)
-	}
-	if entries, _ := os.ReadDir(parent); len(entries) != 0 {
-		t.Fatalf("failed clone left files: %v", entries)
+	for name, tc := range map[string]struct {
+		git, attempts string
+		want          []projectsvc.CloneProgress
+	}{
+		"midway": {git: "printf 'Receiving objects:  10%% (1/9)\\r' >&2; sleep 60", attempts: "3", want: []projectsvc.CloneProgress{
+			receiving(1), {Phase: projectsvc.ClonePhaseRetrying, Attempt: 2}, receiving(2), {Phase: projectsvc.ClonePhaseRetrying, Attempt: 3}, receiving(3),
+		}},
+		"from the start": {git: "sleep 60", attempts: "1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newManager(t)
+			count := cloneTestGit(t, tc.git)
+			parent := t.TempDir()
+			var got []projectsvc.CloneProgress
+			_, err := m.(*projectsvc.Service).CloneForMove(t.Context(), projectsvc.CloneInput{RemoteURL: "https://example.test/acme/app.git", DestinationParent: parent}, func(_ int, progress projectsvc.CloneProgress) {
+				got = append(got, progress)
+			})
+			wantCode(t, err, "GIT_CLONE_STALLED")
+			if data, _ := os.ReadFile(count); strings.TrimSpace(string(data)) != tc.attempts {
+				t.Fatalf("attempts = %s, want %s", data, tc.attempts)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("progress = %+v, want %+v", got, tc.want)
+			}
+			if entries, _ := os.ReadDir(parent); len(entries) != 0 {
+				t.Fatalf("failed clone left files: %v", entries)
+			}
+		})
 	}
 }
 

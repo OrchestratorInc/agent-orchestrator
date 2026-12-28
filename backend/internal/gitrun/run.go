@@ -21,7 +21,8 @@ var ErrStalled = errors.New("the remote stopped answering")
 // How long EndSilent allows silence. Tests shorten them.
 var (
 	StallLimit = time.Minute
-	// SettleLimit applies once the data has arrived: resolving a delta, checking commits or a remote hook can write nothing.
+	// SettleLimit applies before git's first progress, as it reads the whole ref list without a word, and once the
+	// data has arrived: resolving a delta, checking commits or a remote hook can write nothing.
 	SettleLimit = 5 * time.Minute
 )
 
@@ -52,10 +53,10 @@ func Run(ctx context.Context, c Command) (stdout, stderr string, err error) {
 	aoprocess.ConfigureTreeTermination(cmd, stopGrace)
 	cmd.WaitDelay = time.Second
 
-	watch := &watcher{last: time.Now(), size: -1, stall: StallLimit, settle: SettleLimit}
+	watch := &watcher{last: time.Now(), size: -1, stall: StallLimit, settle: SettleLimit, patient: true}
 	var out bytes.Buffer
 	lines := progressWriter{sizes: c.Sizes, report: func(p Progress) {
-		watch.settled = p.settled()
+		watch.patient = p.settled()
 		if c.OnProgress != nil {
 			c.OnProgress(p)
 		}
@@ -82,7 +83,7 @@ type watcher struct {
 
 	mu      sync.Mutex
 	last    time.Time
-	settled bool
+	patient bool  // settle applies, not stall
 	size    int64 // of the folder while it is quiet, -1 until measured
 }
 
@@ -128,7 +129,7 @@ func (w *watcher) stalled(folder string) bool {
 			return false
 		}
 	}
-	if w.settled {
+	if w.patient {
 		return quiet >= w.settle
 	}
 	return quiet >= w.stall
