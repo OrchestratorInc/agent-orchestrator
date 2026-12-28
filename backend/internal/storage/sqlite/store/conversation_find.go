@@ -24,8 +24,7 @@ func (s *Store) ConversationFindSource(ctx context.Context, id string) (domain.C
 	if err != nil {
 		return domain.ConversationRecord{}, nil, err
 	}
-	view := *s
-	view.qr = q
+	view := Store{qr: q}
 	floor, err := view.conversationVisibleAfterSequence(ctx, conv)
 	if err != nil {
 		return domain.ConversationRecord{}, nil, err
@@ -61,8 +60,7 @@ func (s *Store) ConversationFindWindow(ctx context.Context, id string, sequence 
 		return domain.ConversationFindWindow{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	view := *s
-	view.qr = s.txQueries(tx)
+	view := Store{qr: s.txQueries(tx)}
 	before := sequence
 	if before > (1<<63-1)-51 {
 		before = 1<<63 - 1
