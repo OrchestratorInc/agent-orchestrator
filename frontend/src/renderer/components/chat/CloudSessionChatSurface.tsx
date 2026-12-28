@@ -466,6 +466,13 @@ export function lastChosenChatSettings(events: readonly CloudCpClientEvent[] | u
 	return undefined;
 }
 
+/** The agent the session's newest recorded switch (or a failed one's move back) left it on; undefined when it never switched. */
+function lastAgentSwitch(events: readonly CloudCpClientEvent[] | undefined): { agent: string; sequence: number } | undefined {
+	const switched = events?.findLast((event) => event.type === "chat.agent_switched");
+	const target = switched && eventPayload(switched).targetHarness;
+	return switched && typeof target === "string" && target !== "" ? { agent: target, sequence: switched.sequence } : undefined;
+}
+
 /** The model a turn's message named, when that message is loaded and named one. */
 function turnModel(events: readonly CloudCpClientEvent[], turnId: string): string | undefined {
 	const message = events.find((event) => event.type === "chat.user_message" && eventTurnID(event) === turnId);
@@ -1012,6 +1019,11 @@ export function fromSessionChatSettings(shared: CloudCpSessionChatSettings | und
 		...(shared?.approvalMode ? { approvalMode: shared.approvalMode } : {}),
 		...(shared?.mode === "read-only" ? { executionMode: "plan" as const } : {}),
 	};
+}
+
+/** Owner-set settings as one comparable value. */
+function sharedSettingsKey(shared: CloudCpSessionChatSettings | undefined): string {
+	return JSON.stringify(toSessionChatSettings(fromSessionChatSettings(shared)));
 }
 
 /** The composer's turn settings, as the session's owner-set settings. */
@@ -1657,6 +1669,12 @@ export function CloudSessionChatSurface({
 	liveStateRef.current = { live, settings: cloudSettings };
 	// The mode being saved from here now.
 	const [saving, setSaving] = useState<{ key: string; mode?: ApprovalMode }>();
+	const agentLeftRef = useRef(false);
+	const heldShareRef = useRef<{ key: string; replaces: string }>(undefined);
+	const dropHeldShare = () => {
+		if (heldShareRef.current) modelUnsavedRef.current.delete(heldShareRef.current.key);
+		heldShareRef.current = undefined;
+	};
 	const closedRef = useRef(false);
 	useEffect(() => {
 		closedRef.current = false;
@@ -1669,12 +1687,24 @@ export function CloudSessionChatSurface({
 			const modelUnsaved = modelUnsavedRef.current.get(settingsKey);
 			const agent = agentsRef.current.get(session.id);
 			const listedAtPick = listedModelsRef.current;
+			const leftAtPick = agentLeftRef.current;
+			const replaces = sharedSettingsKey(cloudSettings);
 			const share = async (failed?: unknown) => {
 				if (!cloud) return;
 				// A pick for the agent before a switch is not the new one's.
 				if (agentsRef.current.get(session.id) !== agent) return;
 				// The mode as it stands now: another device may have changed it since the pick.
 				const shown = settingsRef.current.key === settingsKey;
+				if (!shown && leftAtPick) return;
+				if (shown && agentLeftRef.current) {
+					const heldShare = { key: settingsKey, replaces };
+					heldShareRef.current = heldShare;
+					// A history read begun after the choice is never the one behind.
+					void eventsQuery.refetch().then(({ data, isSuccess }) => {
+						if (isSuccess && heldShareRef.current === heldShare && lastAgentSwitch(data)?.agent !== session.provider) dropHeldShare();
+					});
+					return;
+				}
 				const next = shown ? { ...picked, approvalMode: settingsRef.current.settings.approvalMode } : picked;
 				const held = shown ? liveStateRef.current : undefined;
 				// The save before it got no answer: what Cloud holds is read again first.
@@ -1935,8 +1965,29 @@ export function CloudSessionChatSurface({
 	else if (!eventsQuery.isFetching) historyReadRef.current = settingsKey;
 	const historyRead = historyReadRef.current === settingsKey;
 	const liveCanConfigure = live?.canConfigure === true;
-	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
+	const liveSettingsEmpty = live ? Object.values(live.chatSettings ?? {}).every((value) => value == null) : false;
 	const shareSettingsNow = shareSettings.mutate;
+	const cloudSwitch = useCloudAgentSwitch(session);
+	const lastSwitch = useMemo(() => lastAgentSwitch(eventsQuery.data), [eventsQuery.data]);
+	// The session list and the history refresh apart, so either can be the one behind.
+	const agentsDiffer = lastSwitch !== undefined && lastSwitch.agent !== session.provider;
+	const agreedRef = useRef<{ session: string; agent: string; sequence: number }>(undefined);
+	if (historyRead && !agentsDiffer) agreedRef.current = { session: session.id, agent: session.provider, sequence: lastSwitch?.sequence ?? 0 };
+	else if (agentsDiffer && cloudSwitch.running?.targetHarness === session.provider) agreedRef.current = { session: session.id, ...lastSwitch };
+	const agreed = agreedRef.current?.session === session.id ? agreedRef.current : undefined;
+	const listAhead = agreed !== undefined && agreed.agent !== session.provider && agreed.sequence === lastSwitch?.sequence;
+	const agentLeft = agentsDiffer && !listAhead;
+	agentLeftRef.current = agentLeft;
+	const oldAgentPicksRef = useRef(false);
+	oldAgentPicksRef.current = agentLeft || (cloudSwitch.running !== undefined && cloudSwitch.running.targetHarness !== session.provider);
+	// A late live state can still hold the old agent's settings after the list and history name the new one.
+	const liveSettings = live ? sharedSettingsKey(cloudSettings) : undefined;
+	const lastSettingsRef = useRef<{ session: string; key: string; seen: (string | undefined)[]; before: (string | undefined)[] }>(undefined);
+	useEffect(() => {
+		const last = lastSettingsRef.current;
+		const before = last?.session !== session.id ? [] : last.key === settingsKey ? last.before : last.seen;
+		lastSettingsRef.current = { session: session.id, key: settingsKey, before, seen: [liveSettings, sharedSettingsKey(toSessionChatSettings(ownSettings))] };
+	}, [liveSettings, ownSettings, session.id, settingsKey]);
 	const sentApproval = useMemo(() => lastSentApproval(eventsQuery.data, me), [eventsQuery.data, me]);
 	const approvalReadyRef = useRef<string>(undefined);
 	const { approvalMode: ownApproval, unsavedApproval } = ownSettings;
@@ -1968,17 +2019,38 @@ export function CloudSessionChatSurface({
 	// failed, or an older app dropped it) is saved again until it does. The
 	// history comes first, as it may name the chat's own mode.
 	const seededSettingsRef = useRef("");
+	const seededSwitchesRef = useRef(new Map<string, number>());
 	const approvalUnsaved = liveCanConfigure && (Boolean(unsavedApproval) || (!liveSettingsEmpty && !live?.chatSettings?.approvalMode && !cloudApproval && Boolean(ownApproval)));
 	const { isPending: sharing, isError: shareFailed } = shareSettings;
 	useEffect(() => {
-		if (!liveCanConfigure || oldAgentLive || !historyRead || settingsRef.current.key !== settingsKey) return;
-		const seeds = liveSettingsEmpty && seededSettingsRef.current !== settingsKey && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0;
+		const held = heldShareRef.current;
+		if (!liveCanConfigure || !held) return;
+		const chosenElsewhere = !liveSettingsEmpty && liveSettings !== held.replaces && !lastSettingsRef.current?.before.includes(liveSettings);
+		if (agentLeft && !chosenElsewhere) return;
+		if (chosenElsewhere || held.key !== settingsKey) return dropHeldShare();
+		heldShareRef.current = undefined;
+		seededSettingsRef.current = settingsKey;
+		seededSwitchesRef.current.set(settingsKey, lastSwitch?.sequence ?? 0);
+		shareSettingsNow(settingsRef.current.settings);
+	}, [agentLeft, lastSwitch, liveCanConfigure, liveSettings, liveSettingsEmpty, settingsKey, shareSettingsNow]);
+	useEffect(() => {
+		if (!liveCanConfigure || oldAgentLive || !historyRead || agentLeft || settingsRef.current.key !== settingsKey) return;
+		const first = seededSettingsRef.current !== settingsKey;
+		if (first) {
+			if (live?.chatSettings?.model && lastSettingsRef.current?.before.includes(liveSettings)) return;
+			// Back on an agent already seeded, only a newer switch in the history tells a return from a stale list.
+			const lastSequence = lastSwitch?.sequence ?? 0;
+			const seededAt = seededSwitchesRef.current.get(settingsKey);
+			if (seededAt !== undefined && (agentsDiffer || lastSequence <= seededAt)) return;
+			seededSwitchesRef.current.set(settingsKey, lastSequence);
+		}
+		const seeds = liveSettingsEmpty && first && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0;
 		seededSettingsRef.current = settingsKey;
 		if (seeds) shareSettingsNow(settingsRef.current.settings);
 		if (seeds || !approvalUnsaved || sharing) return;
 		const retry = setTimeout(() => shareSettingsNow({ ...settingsRef.current.settings, approvalOnly: true }), shareFailed ? CLOUD_SETTINGS_SHARE_RETRY_MS : 0);
 		return () => clearTimeout(retry);
-	}, [approvalUnsaved, historyRead, liveCanConfigure, oldAgentLive, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
+	}, [agentLeft, agentsDiffer, approvalUnsaved, historyRead, lastSwitch, live?.chatSettings?.model, liveCanConfigure, liveSettings, oldAgentLive, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
 	const awaitingAgyCatalog = allowFallback && session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	// The agent's own model is never "unavailable": it is what the session runs.
@@ -2272,25 +2344,33 @@ export function CloudSessionChatSurface({
 		}
 		return settingsRef.current.settings;
 	};
+	// Around a switch, the catalog can be the other agent's.
+	const isPlan = (settings: CloudTurnSettings) => settings.executionMode === "plan" &&
+		(Boolean(pendingSwitch) || Boolean(cloudSwitch.running) || agentsDiffer || !modelsQuery.data || modelsQuery.data.modes?.includes("plan") === true);
+	// Read as the user sends, so Plan holds through a switch, a restore or a wait.
+	const planPicked = () => (!settingsLocked || unrecognised) && isPlan(settingsRef.current.settings);
 	const send = useMutation({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
 		// after another session was opened here.
-		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, continuation, quotedCommandRunId, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: boolean; continuation?: boolean; quotedCommandRunId?: string; sessionId: string; orgId?: string }) => {
+		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, plan, continuation, quotedCommandRunId, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: boolean; plan: boolean; continuation?: boolean; quotedCommandRunId?: string; sessionId: string; orgId?: string }) => {
 			if (!cloud || !orgId) throw new Error("Cloud session context is unavailable.");
 			// The picks, mode and composer lease below are the shown session's. A
-			// message to a session no longer shown goes without them, and its worker
-			// derives them from that session.
+			// message to a session no longer shown goes without them (but for Plan), and
+			// its worker derives them from that session.
 			const shown = sessionId === session.id && orgId === cloud.orgId;
 			// A message sent with an agent switch goes to the new agent, which
 			// starts on the model and effort the switch named: the old agent's
 			// picks are not its.
 			const ownEpoch = leaseRef.current.epoch;
+			const oldAgentAtSend = oldAgentPicksRef.current;
 			const sent: CloudTurnSettings = shown && !afterSwitch && (!settingsLocked || unrecognised) ? await settingsToSend() : {};
 			// The lock may have lifted while the message waited.
 			const lock = settingsLockRef.current.key === settingsKey ? settingsLockRef.current : { settingsLocked, unrecognised };
 			const heldApproval = shownDefaultApprovalMode && sent.approvalMode && effectiveApprovalMode(session.provider, shownDefaultApprovalMode, [sent.approvalMode]);
-			const selectedSettings: CloudTurnSettings = !lock.settingsLocked ? sent : lock.unrecognised ? { executionMode: sent.executionMode, approvalMode: heldApproval } : {};
+			const ownPicks: CloudTurnSettings = !lock.settingsLocked ? sent : lock.unrecognised ? { executionMode: sent.executionMode, approvalMode: heldApproval } : {};
+			const selectedSettings: CloudTurnSettings = (settingsRef.current.key === settingsKey ? oldAgentPicksRef.current : oldAgentAtSend)
+				? { ...ownPicks, model: undefined, reasoningEffort: undefined, fastMode: undefined } : ownPicks;
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
 			// cannot run is sent as the mode the composer shows in its place.
@@ -2300,8 +2380,8 @@ export function CloudSessionChatSurface({
 			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel };
 			const turnModel = cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
-			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
-				? "read-only" : lock.settingsLocked ? undefined : cloud.permissionMode;
+			const planned = (plan && (!lock.settingsLocked || lock.unrecognised)) || isPlan(selectedSettings);
+			const mode = planned ? "read-only" : !shown || lock.settingsLocked ? undefined : cloud.permissionMode;
 			const composerEpoch = !shown ? undefined : settingsRef.current.key === settingsKey ? leaseRef.current.epoch : ownEpoch;
 			const request = {
 				text,
@@ -2529,7 +2609,6 @@ export function CloudSessionChatSurface({
 		return () => window.clearTimeout(timer);
 	}, [steerClock, steerDeadline]);
 	// Choosing another agent only records the choice; the switch runs with the next message.
-	const cloudSwitch = useCloudAgentSwitch(session);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
 	const pendingSwitch = chosenSwitch?.harness !== session.provider ? chosenSwitch : undefined;
 	// A pick whose agent the session now runs is done; one is dropped when another tab
@@ -3470,7 +3549,7 @@ export function CloudSessionChatSurface({
 			? undefined
 			: (text, clientMessageId, quotedCommandRunId) => {
 				showSend({ clientMessageId, kind: "message", payload: { text } });
-				return send.mutateAsync({ sessionId: session.id, orgId: cloud?.orgId, text, clientMessageId, quotedCommandRunId });
+				return send.mutateAsync({ sessionId: session.id, orgId: cloud?.orgId, text, clientMessageId, quotedCommandRunId, plan: planPicked() });
 			},
 	});
 	const failedCommand =
@@ -3719,6 +3798,7 @@ export function CloudSessionChatSurface({
 					orgId: cloud?.orgId,
 					text: CONTINUE_STOPPED_TURN_PROMPT,
 					continuation: true,
+					plan: planPicked(),
 					clientMessageId: intent.clientMessageId,
 				}).then((sent) => {
 					// Accepted: a later Continue of the same Stop (after this one is deleted from the queue) is a new message.
@@ -3752,7 +3832,7 @@ export function CloudSessionChatSurface({
 						},
 					});
 					return send.mutateAsync({
-						sessionId: session.id, orgId: cloud?.orgId, text: message.sentText, attachmentIds: message.attachmentIds, clientMessageId: key, mentions,
+						sessionId: session.id, orgId: cloud?.orgId, text: message.sentText, attachmentIds: message.attachmentIds, clientMessageId: key, mentions, plan: planPicked(),
 						...(display ? { display } : {}),
 					}).then((sent) => {
 						if (!queuedSteerOffered || conversationOf.current.session.id !== session.id) {
@@ -3839,6 +3919,7 @@ export function CloudSessionChatSurface({
 					settleSend(retryTarget.orgId, retryTarget.sessionId, clientMessageId, { unanswered: true });
 					throw error;
 				};
+				const plan = planPicked();
 				const sendMessage = (afterSwitch?: boolean) => {
 					if (isOrchestratorSession(session)) {
 						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, session.hostId), Date.now(), { ensureListed: cloud?.orchestratorV2 === true });
@@ -3849,6 +3930,7 @@ export function CloudSessionChatSurface({
 						text: sentText,
 						attachmentIds: message.attachmentIds,
 						clientMessageId,
+						plan,
 						...(content.length ? { display: { text: message.displayText, content } } : {}),
 						...(mentions?.length ? { mentions } : {}),
 						...(afterSwitch ? { afterSwitch } : {}),
